@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accountsapi::PublicJwk;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use lifecycle::Ddl;
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+use sealing::Kek;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -70,67 +70,14 @@ const COLUMNS: [(&str, &str); 7] = [
     ("status", "text"),
 ];
 
-/// The AES-256-GCM key-encryption key the signing keys are sealed under.
-#[derive(Clone)]
-pub(crate) struct SigningKek([u8; 32]);
-
-impl std::fmt::Debug for SigningKek {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SigningKek(..)")
-    }
-}
-
-impl SigningKek {
-    /// Standard base64 of exactly 32 bytes, canonical padding, read from the env variable `env`,
-    /// which its errors name; the error never holds the value.
-    pub(crate) fn parse(env: &str, raw: &str) -> anyhow::Result<SigningKek> {
-        if raw.trim().is_empty() {
-            anyhow::bail!(
-                "invalid {env}: blank; set standard base64 of 32 random bytes \
-                 (openssl rand -base64 32)"
-            );
-        }
-        let bytes = STANDARD.decode(raw).ok().and_then(|b| <[u8; 32]>::try_from(b).ok());
-        match bytes {
-            Some(key) => Ok(SigningKek(key)),
-            None => anyhow::bail!(
-                "invalid {env}: not standard base64 of exactly 32 bytes \
-                 (openssl rand -base64 32)"
-            ),
-        }
-    }
-
-    fn aead(&self) -> LessSafeKey {
-        let key = UnboundKey::new(&AES_256_GCM, &self.0).expect("AES-256 takes a 32-byte key");
-        LessSafeKey::new(key)
-    }
-}
-
 /// The KEK an env value names: unset is `None`; blank, malformed or non-UTF-8 is an error.
-pub(crate) fn kek_from(raw: Option<OsString>) -> anyhow::Result<Option<SigningKek>> {
-    kek_from_as(KEK_ENV, raw)
-}
-
-fn kek_from_as(env: &str, raw: Option<OsString>) -> anyhow::Result<Option<SigningKek>> {
-    let Some(raw) = raw else { return Ok(None) };
-    let raw = raw
-        .into_string()
-        .map_err(|_| anyhow::anyhow!("invalid {env}: not UTF-8"))?;
-    SigningKek::parse(env, &raw).map(Some)
+pub(crate) fn kek_from(raw: Option<OsString>) -> anyhow::Result<Option<Kek>> {
+    Ok(Kek::from_env_value(KEK_ENV, raw)?)
 }
 
 /// [`kek_from`] where an unset variable is an error too.
-pub(crate) fn required_kek(raw: Option<OsString>) -> anyhow::Result<SigningKek> {
-    required_kek_as(KEK_ENV, raw)
-}
-
-fn required_kek_as(env: &str, raw: Option<OsString>) -> anyhow::Result<SigningKek> {
-    kek_from_as(env, raw)?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "{env} is required: standard base64 of 32 random bytes (openssl rand -base64 32) \
-             that seals accounts' OIDC signing keys"
-        )
-    })
+pub(crate) fn required_kek(raw: Option<OsString>) -> anyhow::Result<Kek> {
+    Ok(Kek::required(KEK_ENV, raw)?)
 }
 
 /// The OIDC issuer an env value names: unset is [`accountsapi::DEFAULT_OIDC_ISSUER`]; any
@@ -170,7 +117,7 @@ pub(crate) struct NewKey {
 }
 
 impl NewKey {
-    pub(crate) fn generate(kek: &SigningKek) -> anyhow::Result<NewKey> {
+    pub(crate) fn generate(kek: &Kek) -> anyhow::Result<NewKey> {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .map_err(|_| anyhow::anyhow!("accounts: generate an ES256 signing key"))?;
@@ -179,7 +126,7 @@ impl NewKey {
         let (x, y) = point_coordinates(pair.public_key().as_ref())?;
         let kid = thumbprint(&x, &y);
         let public_jwk = serde_json::to_value(es256_jwk(x, y, kid.clone()))?;
-        let (nonce, sealed_key) = seal(kek, &kid, pkcs8.as_ref())?;
+        let (nonce, sealed_key) = sealing::seal(kek, kid.as_bytes(), pkcs8.as_ref())?;
         Ok(NewKey {
             kid,
             sealed_key,
@@ -297,38 +244,9 @@ pub(crate) fn thumbprint(x: &str, y: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()))
 }
 
-/// Seals `plaintext` under a fresh random nonce with `kid` as the AAD: `(nonce, ciphertext)`.
-pub(crate) fn seal(kek: &SigningKek, kid: &str, plaintext: &[u8]) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-    let mut nonce = [0u8; NONCE_LEN];
-    SystemRandom::new()
-        .fill(&mut nonce)
-        .map_err(|_| anyhow::anyhow!("accounts: draw a signing key nonce"))?;
-    let mut sealed = plaintext.to_vec();
-    kek.aead()
-        .seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(kid.as_bytes()),
-            &mut sealed,
-        )
-        .map_err(|_| anyhow::anyhow!("accounts: seal a signing key"))?;
-    Ok((nonce.to_vec(), sealed))
-}
-
-/// Opens a sealed key; `None` when the KEK, the `kid`, the nonce or the ciphertext differ
-/// from the ones it was sealed with.
-pub(crate) fn open(kek: &SigningKek, kid: &str, nonce: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
-    let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-    let mut buf = sealed.to_vec();
-    let plain = kek
-        .aead()
-        .open_in_place(nonce, Aad::from(kid.as_bytes()), &mut buf)
-        .ok()?;
-    Some(plain.to_vec())
-}
-
 /// Creates `{schema}.signing_keys` and its one-active index after refusing a table of
 /// another shape, then guarantees one active key and opens every live key under `kek`.
-pub(crate) async fn migrate_signing_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
+pub(crate) async fn migrate_signing_keys(pool: &sqlx::PgPool, schema: &str, kek: &Kek) -> anyhow::Result<()> {
     refuse_stale_signing_keys(pool, schema).await?;
     Ddl::new(pool)
         .sql(on_schema(SIGNING_KEYS_DDL, schema))
@@ -390,7 +308,7 @@ pub(crate) struct Rotated {
 /// so two concurrent rotations both succeed, one after the other. The new key's `created_at`
 /// is read after the lock, so a later rotation's key is always the newer one. A table with no
 /// active row is an error and writes nothing.
-pub(crate) async fn rotate_signing_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<Rotated> {
+pub(crate) async fn rotate_signing_key(pool: &sqlx::PgPool, schema: &str, kek: &Kek) -> anyhow::Result<Rotated> {
     let key = NewKey::generate(kek)?;
     let mut tx = pool.begin().await?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -445,20 +363,15 @@ pub async fn reseal_signing_keys(
     new: Option<OsString>,
 ) -> anyhow::Result<Resealed> {
     let old = required_kek(old)?;
-    let new = required_kek_as(NEW_KEK_ENV, new)?;
+    let new = Kek::required(NEW_KEK_ENV, new)?;
     reseal_in(pool, crate::SIGNING_KEYS_SCHEMA, &old, &new).await
 }
 
 /// [`reseal_signing_keys`] on `{schema}.signing_keys`. The table lock is the one rotation
 /// takes, so a rotation or boot insert cannot add a row under the old KEK behind the read.
 /// Each row is opened under the old KEK first and, only when that fails, under the new one.
-pub(crate) async fn reseal_in(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    old: &SigningKek,
-    new: &SigningKek,
-) -> anyhow::Result<Resealed> {
-    if old.0 == new.0 {
+pub(crate) async fn reseal_in(pool: &sqlx::PgPool, schema: &str, old: &Kek, new: &Kek) -> anyhow::Result<Resealed> {
+    if old == new {
         anyhow::bail!(
             "accounts: {KEK_ENV} and {NEW_KEK_ENV} hold the same KEK; set {NEW_KEK_ENV} to a new \
              one (openssl rand -base64 32); no key was re-sealed"
@@ -478,8 +391,8 @@ pub(crate) async fn reseal_in(
     let mut resealed = Vec::with_capacity(rows.len());
     let mut already = Vec::new();
     for (kid, sealed, nonce) in rows {
-        let Some(plain) = open(old, &kid, &nonce, &sealed) else {
-            if open(new, &kid, &nonce, &sealed).is_some() {
+        let Some(plain) = sealing::open(old, kid.as_bytes(), &nonce, &sealed) else {
+            if sealing::open(new, kid.as_bytes(), &nonce, &sealed).is_some() {
                 already.push(kid);
                 continue;
             }
@@ -488,7 +401,7 @@ pub(crate) async fn reseal_in(
                  {KEK_ENV} nor {NEW_KEK_ENV}; no key was re-sealed"
             );
         };
-        let (nonce, sealed) = seal(new, &kid, &plain)?;
+        let (nonce, sealed) = sealing::seal(new, kid.as_bytes(), &plain)?;
         resealed.push((kid, nonce, sealed));
     }
     for (kid, nonce, sealed) in &resealed {
@@ -525,7 +438,7 @@ pub(crate) async fn retire_signing_keys(conn: &mut sqlx::PgConnection, schema: &
 
 /// Inserts a new active ES256 key; does nothing when another boot's active row already holds
 /// the one-active index.
-async fn insert_active_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
+async fn insert_active_key(pool: &sqlx::PgPool, schema: &str, kek: &Kek) -> anyhow::Result<()> {
     let key = NewKey::generate(kek)?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
@@ -542,7 +455,7 @@ async fn insert_active_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) 
 
 /// Opens every `active` and `retiring` row of `{schema}.signing_keys` under `kek`, failing
 /// with the remedy on the first that does not open; the number of `active` rows.
-async fn open_live_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<usize> {
+async fn open_live_keys(pool: &sqlx::PgPool, schema: &str, kek: &Kek) -> anyhow::Result<usize> {
     let rows: Vec<(String, Vec<u8>, Vec<u8>, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, sealed_key, nonce, status FROM {schema}.signing_keys \
          WHERE status IN ('active', 'retiring')"
@@ -551,7 +464,7 @@ async fn open_live_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> 
     .await?;
     let rng = SystemRandom::new();
     for (kid, sealed, nonce, _) in &rows {
-        let opened = open(kek, kid, nonce, sealed)
+        let opened = sealing::open(kek, kid.as_bytes(), nonce, sealed)
             .filter(|der| EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der, &rng).is_ok());
         if opened.is_none() {
             anyhow::bail!(
@@ -566,7 +479,7 @@ async fn open_live_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> 
 
 /// Inserts an ES256 key only when every live row opens under `kek` and none is active, then
 /// re-reads and opens again: a boot whose insert lost the race opens the winner's key.
-async fn ensure_active_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
+async fn ensure_active_key(pool: &sqlx::PgPool, schema: &str, kek: &Kek) -> anyhow::Result<()> {
     let mut active = open_live_keys(pool, schema, kek).await?;
     if active == 0 {
         insert_active_key(pool, schema, kek).await?;

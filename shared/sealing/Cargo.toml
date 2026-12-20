@@ -1,0 +1,13 @@
+[package]
+name = "sealing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# AES-256-GCM sealing of stored secrets under an operator key-encryption key. A shared/ crate: no
+# workspace crate, no tokio, tonic or sqlx (archcheck rule 24).
+[dependencies]
+ring = { workspace = true }
+base64 = { workspace = true }
+thiserror = { workspace = true }

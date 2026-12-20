@@ -17,6 +17,9 @@ members = [
     # LISTEN/NOTIFY re-runs replica-local cache refresh callbacks. Freshness, not delivery.
     "core/invalidation",
     "core/remote",
+    # HTTP calls to operator-configured hosts: the SSRF guard and the client pinned to the
+    # address it validated.
+    "core/outbound",
     # Server->client delivery model (hub shape): connection/target/message vocabulary,
     # the backplane batch codec, and the Sink seam. A leaf — owns no socket, and the
     # gateway's WebSocket transport is what installs a sink behind it.
@@ -228,6 +231,8 @@ members = [
     "shared/plan-markdown",
     # The value of one assignment in a shell script, read by the apikeysctl and splitproof policy checks.
     "shared/shell-assign",
+    # AES-256-GCM sealing of stored secrets under a KEK, used by modules that store secrets.
+    "shared/sealing",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
     # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
@@ -422,6 +427,7 @@ app = { path = "core/app" }
 asyncevents = { path = "core/asyncevents" }
 invalidation = { path = "core/invalidation" }
 remote = { path = "core/remote" }
+outbound = { path = "core/outbound" }
 push = { path = "core/push" }
 metrics = { path = "core/metrics" }
 httpmw = { path = "core/httpmw" }
@@ -490,6 +496,7 @@ lorehubevents = { path = "api/lorehub/events" }
 lorefragment = { path = "shared/lore-fragment" }
 planmarkdown = { path = "shared/plan-markdown" }
 shellassign = { path = "shared/shell-assign" }
+sealing = { path = "shared/sealing" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

@@ -1,0 +1,18 @@
+[package]
+name = "outbound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Process infrastructure for HTTP calls to operator-configured hosts (payment providers, ERP,
+# webhook receivers): the SSRF guard and the client pinned to the address it validated.
+[dependencies]
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+url = { workspace = true }
+ipnet = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread"] }

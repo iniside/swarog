@@ -2415,7 +2415,7 @@ pub struct Accounts {
     svc: OnceLock<Arc<Service>>,
     web_limiter: OnceLock<Arc<httpmw::IpLimiter>>,
     web_limiter_reaper: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    signing_kek: Arc<OnceLock<signing_keys::SigningKek>>,
+    signing_kek: Arc<OnceLock<sealing::Kek>>,
     issuer: OnceLock<String>,
     dev_seed: OnceLock<bool>,
 }
@@ -2439,7 +2439,7 @@ impl Accounts {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_signing_kek(kek: signing_keys::SigningKek) -> Accounts {
+    pub(crate) fn with_signing_kek(kek: sealing::Kek) -> Accounts {
         let accounts = Accounts::new();
         accounts.signing_kek.get_or_init(|| kek);
         accounts

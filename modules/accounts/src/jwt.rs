@@ -17,8 +17,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 
-use crate::signing_keys::{self, Clock, SigningKek, SigningKeys, KEK_ENV};
+use crate::signing_keys::{self, Clock, SigningKeys, KEK_ENV};
 use crate::store::MintedAccess;
+use sealing::Kek;
 
 /// How long the signer uses the signing key it read before reading it again.
 pub(crate) const ACTIVE_KEY_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -115,7 +116,7 @@ pub(crate) struct Tokens {
     issuer: String,
     pool: PgPool,
     schema: String,
-    kek: Arc<OnceLock<SigningKek>>,
+    kek: Arc<OnceLock<Kek>>,
     keys: Arc<SigningKeys>,
     now: Clock,
     active: tokio::sync::Mutex<Option<(Instant, Arc<ActiveKey>)>>,
@@ -123,7 +124,7 @@ pub(crate) struct Tokens {
 
 impl Tokens {
     /// `schema` holds `signing_keys`; `kek` is filled by migrate before anything signs.
-    pub(crate) fn new(pool: PgPool, schema: &str, issuer: String, kek: Arc<OnceLock<SigningKek>>) -> Tokens {
+    pub(crate) fn new(pool: PgPool, schema: &str, issuer: String, kek: Arc<OnceLock<Kek>>) -> Tokens {
         Tokens::with_clock(pool, schema, issuer, kek, Arc::new(Instant::now))
     }
 
@@ -131,7 +132,7 @@ impl Tokens {
         pool: PgPool,
         schema: &str,
         issuer: String,
-        kek: Arc<OnceLock<SigningKek>>,
+        kek: Arc<OnceLock<Kek>>,
         now: Clock,
     ) -> Tokens {
         Tokens {
@@ -326,7 +327,7 @@ impl Tokens {
         .bind(signing_keys::PUBLISH_WINDOW.as_secs_f64())
         .fetch_one(conn)
         .await?;
-        let der = signing_keys::open(kek, &kid, &nonce, &sealed)
+        let der = sealing::open(kek, kid.as_bytes(), &nonce, &sealed)
             .ok_or_else(|| anyhow::anyhow!("accounts: the signing key {kid} does not open under {KEK_ENV}"))?;
         Ok(ActiveKey {
             kid,

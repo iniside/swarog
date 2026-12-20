@@ -7,13 +7,14 @@ use super::hosted_login::client;
 use super::*;
 use crate::jwt::Tokens;
 use crate::signing_keys::{
-    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, reseal_in, seal, thumbprint, Clock, NewKey,
-    SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
+    self, kek_from, migrate_signing_keys, oidc_issuer, required_kek, reseal_in, thumbprint, Clock, NewKey, SigningKeys,
+    JWKS_CACHE_TTL, PUBLISH_WINDOW,
 };
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::signature::{
     EcdsaKeyPair, KeyPair as _, UnparsedPublicKey, ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING,
 };
+use sealing::{open, seal, Kek};
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
@@ -21,8 +22,8 @@ fn os(value: &str) -> Option<OsString> {
     Some(value.into())
 }
 
-fn other_kek() -> SigningKek {
-    SigningKek::parse(crate::KEK_ENV, &STANDARD.encode([9u8; 32])).unwrap()
+fn other_kek() -> Kek {
+    Kek::parse(crate::KEK_ENV, &STANDARD.encode([9u8; 32])).unwrap()
 }
 
 async fn scratch_schema(pool: &PgPool, label: &str) -> String {
@@ -132,7 +133,7 @@ fn a_missing_blank_or_malformed_kek_is_refused_without_echoing_it() {
             assert!(!err.contains(bad.trim()), "the error echoes the KEK: {err}");
         }
     }
-    assert_eq!(format!("{:?}", dev_kek()), "SigningKek(..)");
+    assert_eq!(format!("{:?}", dev_kek()), "Kek(..)");
 }
 
 #[test]
@@ -164,41 +165,6 @@ fn the_issuer_defaults_to_the_monolith_and_refuses_every_other_shape() {
         let err = oidc_issuer(os(bad)).unwrap_err().to_string();
         assert!(err.contains("invalid ACCOUNTS_OIDC_ISSUER"), "{bad:?}: {err}");
     }
-}
-
-#[test]
-fn a_sealed_key_opens_only_with_its_kek_kid_nonce_and_ciphertext() {
-    let kek = dev_kek();
-    let (nonce, sealed) = seal(&kek, "kid-a", b"pkcs8 der").unwrap();
-    assert_eq!(open(&kek, "kid-a", &nonce, &sealed).as_deref(), Some(&b"pkcs8 der"[..]));
-    assert!(
-        open(&kek, "kid-b", &nonce, &sealed).is_none(),
-        "another kid (AAD) opened it"
-    );
-    assert!(
-        open(&other_kek(), "kid-a", &nonce, &sealed).is_none(),
-        "another KEK opened it"
-    );
-    let mut moved_nonce = nonce.clone();
-    moved_nonce[0] ^= 1;
-    assert!(
-        open(&kek, "kid-a", &moved_nonce, &sealed).is_none(),
-        "another nonce opened it"
-    );
-    assert!(
-        open(&kek, "kid-a", &nonce[..11], &sealed).is_none(),
-        "a short nonce opened it"
-    );
-    for at in [0, sealed.len() - 1] {
-        let mut flipped = sealed.clone();
-        flipped[at] ^= 1;
-        assert!(
-            open(&kek, "kid-a", &nonce, &flipped).is_none(),
-            "byte {at} flipped and opened"
-        );
-    }
-    let (again, _) = seal(&kek, "kid-a", b"pkcs8 der").unwrap();
-    assert_ne!(nonce, again, "every seal draws a fresh nonce");
 }
 
 /// `migrate` resolves the KEK before it touches the pool: with no KEK from register and none
@@ -255,7 +221,7 @@ async fn first_boot_inserts_one_active_key_and_a_second_boot_adds_none() {
     assert_eq!(kid, &thumbprint(x, y));
     assert_eq!(jwk["kid"], serde_json::json!(kid));
 
-    let der = open(&dev_kek(), kid, nonce, sealed).expect("the row opens under the dev KEK");
+    let der = open(&dev_kek(), kid.as_bytes(), nonce, sealed).expect("the row opens under the dev KEK");
     let pair =
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &ring::rand::SystemRandom::new()).unwrap();
     let point = pair.public_key().as_ref();
@@ -305,7 +271,7 @@ async fn a_boot_that_loses_the_insert_race_opens_the_winners_key() {
     .execute(&mut *gate)
     .await
     .unwrap();
-    let boot = |kek: SigningKek| {
+    let boot = |kek: Kek| {
         let (pool, schema) = (pool.clone(), schema.clone());
         tokio::spawn(async move { migrate_signing_keys(&pool, &schema, &kek).await })
     };
@@ -325,7 +291,7 @@ async fn a_boot_that_loses_the_insert_race_opens_the_winners_key() {
         panic!("want one boot to win and one to fail: {winners:?} {losers:?}")
     };
     assert!(
-        open(winner, kid, nonce, sealed).is_some(),
+        open(winner, kid.as_bytes(), nonce, sealed).is_some(),
         "the row is not the winner's key"
     );
     let err = format!("{:#}", lost.as_ref().unwrap_err());
@@ -381,7 +347,7 @@ async fn a_key_that_decrypts_but_is_not_pkcs8_fails_boot() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "corrupt").await;
     let kid = key_rows(&pool, &schema).await.remove(0).0;
-    let (nonce, sealed) = seal(&dev_kek(), &kid, b"not pkcs8").unwrap();
+    let (nonce, sealed) = seal(&dev_kek(), kid.as_bytes(), b"not pkcs8").unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET sealed_key = $1, nonce = $2"
     )))
@@ -503,7 +469,7 @@ async fn the_jwks_lists_the_live_public_keys_and_each_verifies_its_own_signature
         );
         let kid = jwk["kid"].as_str().unwrap();
         let (_, _, _, sealed, nonce) = rows.iter().find(|r| r.0 == kid).unwrap();
-        let der = open(&dev_kek(), kid, nonce, sealed).expect("the row opens under the dev KEK");
+        let der = open(&dev_kek(), kid.as_bytes(), nonce, sealed).expect("the row opens under the dev KEK");
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng).unwrap();
         let message = format!("signed with {kid}");
         let signature = pair.sign(&rng, message.as_bytes()).unwrap();
@@ -932,9 +898,9 @@ async fn a_reseal_moves_every_key_to_the_new_kek() {
     assert_eq!(before.len(), after.len());
     for (b, a) in before.iter().zip(&after) {
         assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
-        let plain = open(&dev_kek(), &b.0, &b.4, &b.3).unwrap();
-        assert_eq!(open(&other_kek(), &a.0, &a.4, &a.3), Some(plain));
-        assert!(open(&dev_kek(), &a.0, &a.4, &a.3).is_none());
+        let plain = open(&dev_kek(), b.0.as_bytes(), &b.4, &b.3).unwrap();
+        assert_eq!(open(&other_kek(), a.0.as_bytes(), &a.4, &a.3), Some(plain));
+        assert!(open(&dev_kek(), a.0.as_bytes(), &a.4, &a.3).is_none());
     }
     reboot.unwrap();
 }
@@ -945,7 +911,7 @@ async fn a_reseal_moves_every_key_to_the_new_kek() {
 async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "resealrefuse").await;
-    let (nonce, sealed) = seal(&other_kek(), "~stray", b"key").unwrap();
+    let (nonce, sealed) = seal(&other_kek(), b"~stray", b"key").unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
          VALUES ('~stray', 'ES256', $1, $2, '{{}}'::jsonb, 'retired')"
@@ -956,7 +922,7 @@ async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
     .await
     .unwrap();
     let before = key_rows(&pool, &schema).await;
-    let third = SigningKek::parse(crate::KEK_ENV, &STANDARD.encode([7u8; 32])).unwrap();
+    let third = Kek::parse(crate::KEK_ENV, &STANDARD.encode([7u8; 32])).unwrap();
     let refused = reseal_in(&pool, &schema, &dev_kek(), &third).await;
     let after = key_rows(&pool, &schema).await;
     drop_schema(&pool, &schema).await;
@@ -1020,15 +986,15 @@ async fn a_reseal_finishes_a_mixed_table_and_reports_the_keys_already_moved() {
     for (b, a) in before.iter().zip(&after) {
         assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
         assert!(
-            open(&other_kek(), &a.0, &a.4, &a.3).is_some(),
+            open(&other_kek(), a.0.as_bytes(), &a.4, &a.3).is_some(),
             "{} not under the new KEK",
             a.0
         );
         if a.0 == rotated.active_kid {
             assert_eq!(b, a, "a key already under the new KEK was rewritten");
         } else {
-            let plain = open(&dev_kek(), &b.0, &b.4, &b.3).unwrap();
-            assert_eq!(open(&other_kek(), &a.0, &a.4, &a.3), Some(plain));
+            let plain = open(&dev_kek(), b.0.as_bytes(), &b.4, &b.3).unwrap();
+            assert_eq!(open(&other_kek(), a.0.as_bytes(), &a.4, &a.3), Some(plain));
         }
     }
     reboot.unwrap();

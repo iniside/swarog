@@ -1,0 +1,109 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::dns::{Name, Resolve, Resolving};
+use reqwest::{Method, RequestBuilder, Response};
+use url::{Host, Url};
+
+use crate::guard::{SchemePolicy, Target};
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Builds a [`PinnedClient`] for one [`Target`].
+pub struct ClientBuilder {
+    target: Target,
+    timeout: Duration,
+    connect_timeout: Duration,
+}
+
+impl ClientBuilder {
+    /// A builder for `target`, with a 10 s whole-call timeout and a 5 s connect timeout.
+    pub fn new(target: Target) -> ClientBuilder {
+        ClientBuilder {
+            target,
+            timeout: DEFAULT_TIMEOUT,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+        }
+    }
+
+    /// The limit on a whole call, connect through body.
+    pub fn timeout(mut self, timeout: Duration) -> ClientBuilder {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn connect_timeout(mut self, timeout: Duration) -> ClientBuilder {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// A client that connects only to the target's validated addresses: it resolves no name
+    /// itself, ignores the proxy env, follows no redirect and, under
+    /// [`SchemePolicy::HttpsOnly`] validation, speaks only HTTPS.
+    pub fn build(self) -> Result<PinnedClient, reqwest::Error> {
+        let mut builder = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(self.timeout)
+            .connect_timeout(self.connect_timeout)
+            .https_only(self.target.policy() == SchemePolicy::HttpsOnly)
+            .dns_resolver(Arc::new(NoResolve));
+        if let Some(Host::Domain(name)) = self.target.url().host() {
+            builder = builder.resolve_to_addrs(name, self.target.addrs());
+        }
+        Ok(PinnedClient {
+            http: builder.build()?,
+            target: self.target,
+        })
+    }
+}
+
+struct NoResolve;
+
+impl Resolve for NoResolve {
+    fn resolve(&self, name: Name) -> Resolving {
+        let error = format!("outbound: {} is not the validated host", name.as_str());
+        Box::pin(async move { Err(error.into()) })
+    }
+}
+
+/// An HTTP client pinned to one validated [`Target`].
+pub struct PinnedClient {
+    http: reqwest::Client,
+    target: Target,
+}
+
+impl PinnedClient {
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+
+    /// A request to `url`, which must have the target's scheme, host and port; `None` otherwise.
+    pub fn request(&self, method: Method, url: &Url) -> Option<RequestBuilder> {
+        self.target
+            .same_origin(url)
+            .then(|| self.http.request(method, url.clone()))
+    }
+}
+
+/// Why [`read_capped`] returned no body.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    #[error("the body is over {cap} bytes")]
+    TooLarge { cap: usize },
+    #[error("read the body: {0}")]
+    Read(#[from] reqwest::Error),
+}
+
+/// Reads the body chunk by chunk and refuses it once it passes `cap` bytes, before holding more.
+pub async fn read_capped(response: &mut Response, cap: usize) -> Result<Vec<u8>, ReadError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > cap {
+            return Err(ReadError::TooLarge { cap });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
