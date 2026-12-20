@@ -1,0 +1,47 @@
+[package]
+name = "shipping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The shipping impl module: owns schema `shipping` (shipments, delivery addresses, status
+# records, the fulfil outbox and purge tombstones). An impl crate — no OTHER module imports it;
+# consumers use `shippingapi`.
+[dependencies]
+lifecycle = { workspace = true }
+registry = { workspace = true }
+edge = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+shippingapi = { workspace = true }
+# The edge register_server faces of the two shipping contracts (its own glue).
+shippingrpc = { workspace = true }
+shippingevents = { workspace = true }
+# Order ownership and the fulfilled report go to store through its contract.
+storeapi = { workspace = true }
+# The paid and refunded facts shipping subscribes to.
+storeevents = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+# The purge sweep's raw subscription to `scheduler.fired`, guarding on its name.
+schedulerevents = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+# `bus::TxHandler` returns a `futures::future::BoxFuture`.
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+# The fulfil worker's task, ticker and stop signal.
+tokio = { workspace = true }
+
+[dev-dependencies]
+# The tests install asyncevents' `bus::Transport` to count the `shipping.status_changed` log rows.
+asyncevents = { workspace = true }
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

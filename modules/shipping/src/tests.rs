@@ -1,0 +1,449 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use bus::TxHandler;
+use lifecycle::{Context, Module};
+use opsapi::{Error, Identity, Status};
+use shippingapi::{Address, Delivery, ShipmentStatus, Shipments, SOURCE_ADMIN};
+use sqlx::PgPool;
+use storeapi::{Fulfillment, Orders};
+use testdb::test_pool;
+
+use crate::projection::{self, PurgeSweepHandler};
+use crate::{Service, ShippingModule};
+
+/// Serializes the tests that drain the fulfil outbox or sweep tombstones shared by every test.
+pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Default)]
+pub(crate) struct FakeOrders(Mutex<HashMap<String, String>>);
+
+#[async_trait]
+impl Orders for FakeOrders {
+    async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
+        Ok(self.0.lock().unwrap().get(&order_id).cloned())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FakeFulfillment {
+    pub(crate) calls: Mutex<Vec<(String, String, String)>>,
+    pub(crate) fulfilled: Mutex<HashMap<String, String>>,
+    pub(crate) answer: Mutex<HashMap<String, Status>>,
+}
+
+#[async_trait]
+impl Fulfillment for FakeFulfillment {
+    async fn report_fulfilled(
+        &self,
+        order_id: String,
+        fulfiller: String,
+        idempotency_key: String,
+    ) -> Result<(), Error> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((order_id.clone(), fulfiller, idempotency_key.clone()));
+        if let Some(status) = self.answer.lock().unwrap().get(&order_id) {
+            return Err(Error::new(*status, "scripted answer"));
+        }
+        let mut fulfilled = self.fulfilled.lock().unwrap();
+        match fulfilled.get(&order_id) {
+            Some(key) if *key == idempotency_key => Ok(()),
+            Some(_) => Err(Error::conflict("fulfilled under another key")),
+            None => {
+                fulfilled.insert(order_id, idempotency_key);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl FakeFulfillment {
+    pub(crate) fn calls_for(&self, order_id: &str) -> Vec<(String, String, String)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.0 == order_id)
+            .cloned()
+            .collect()
+    }
+}
+
+pub(crate) struct Kit {
+    pub(crate) pool: PgPool,
+    pub(crate) svc: Arc<Service>,
+    pub(crate) shipments: Arc<dyn Shipments>,
+    pub(crate) delivery: Arc<dyn Delivery>,
+    pub(crate) orders: Arc<FakeOrders>,
+    pub(crate) fulfil: Arc<FakeFulfillment>,
+    _transport: asyncevents::testing::TestTransport,
+}
+
+pub(crate) async fn kit(pool: &PgPool) -> Kit {
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    let orders = Arc::new(FakeOrders::default());
+    let fulfil = Arc::new(FakeFulfillment::default());
+    ctx.registry()
+        .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders.clone());
+    ctx.registry()
+        .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, fulfil.clone());
+    let m = ShippingModule::new();
+    m.register(&ctx).unwrap();
+    m.migrate(&ctx).await.unwrap();
+    m.init(&ctx).unwrap();
+    let reg = ctx.registry();
+    Kit {
+        pool: pool.clone(),
+        svc: m.svc(),
+        shipments: reg.require::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY),
+        delivery: reg.require::<dyn Delivery>(shippingapi::delivery_rpc::REGISTRY_KEY),
+        orders,
+        fulfil,
+        _transport: transport,
+    }
+}
+
+pub(crate) fn uuid() -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+        (nanos >> 32) as u32,
+        (nanos >> 16) as u16,
+        (n >> 12) & 0xfff,
+        n & 0xfff,
+        nanos & 0xffff_ffff_ffff
+    )
+}
+
+pub(crate) fn user() -> Identity {
+    Identity::user(uuid())
+}
+
+pub(crate) fn uid(identity: &Identity) -> String {
+    identity.user_id().unwrap().to_owned()
+}
+
+pub(crate) fn order(k: &Kit, owner: &Identity) -> String {
+    let id = uuid();
+    k.orders.0.lock().unwrap().insert(id.clone(), uid(owner));
+    id
+}
+
+pub(crate) fn address(recipient: &str) -> Address {
+    Address {
+        recipient: recipient.into(),
+        line1: "ul. Prosta 1".into(),
+        line2: String::new(),
+        postal_code: "00-001".into(),
+        city: "Warszawa".into(),
+        country: "PL".into(),
+        phone: String::new(),
+    }
+}
+
+pub(crate) async fn shipment(k: &Kit, owner: &Identity) -> String {
+    let id = order(k, owner);
+    k.delivery
+        .set_address(owner.clone(), id.clone(), address("Jan"))
+        .await
+        .unwrap();
+    id
+}
+
+pub(crate) async fn record(
+    k: &Kit,
+    order_id: &str,
+    status: ShipmentStatus,
+    tracking: &str,
+    key: &str,
+) -> Result<(), Error> {
+    k.shipments
+        .record_status(
+            order_id.into(),
+            status,
+            tracking.into(),
+            SOURCE_ADMIN.into(),
+            key.into(),
+        )
+        .await
+}
+
+pub(crate) async fn mark_paid(k: &Kit, order_id: &str, owner: &Identity) {
+    let mut tx = k.pool.begin().await.unwrap();
+    let e = storeevents::OrderPaid {
+        order_id: order_id.into(),
+        user_id: uid(owner),
+        currency: "PLN".into(),
+        total: 100,
+        lines: Vec::new(),
+    };
+    projection::on_order_paid(&mut tx, &e).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+pub(crate) async fn mark_refunded(k: &Kit, order_id: &str) {
+    let mut tx = k.pool.begin().await.unwrap();
+    let e = storeevents::OrderRefunded {
+        order_id: order_id.into(),
+        reason: storeevents::RefundReason::Refund,
+        lines: Vec::new(),
+    };
+    k.svc.on_order_refunded(&mut tx, &e).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+pub(crate) async fn stored(pool: &PgPool, order_id: &str) -> Option<(String, String)> {
+    sqlx::query_as("SELECT status, tracking FROM shipping.shipments WHERE order_id = $1")
+        .bind(order_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn events(pool: &PgPool, order_id: &str) -> i64 {
+    asyncevents::testing::events_count(pool, "shipping.status_changed", "order_id", order_id)
+        .await
+        .unwrap()
+}
+
+/// Deletes the status_changed events a test appended for these orders from the shared log.
+pub(crate) async fn cleanup(pool: &PgPool, order_id: &str) {
+    asyncevents::testing::cleanup_events(pool, "order_id", order_id)
+        .await
+        .unwrap();
+}
+
+async fn fire(svc: &Arc<Service>, pool: &PgPool, name: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    let handler = PurgeSweepHandler { svc: svc.clone() };
+    let delivery = bus::Delivery {
+        event_id: "test",
+        tx: bus::AnyTx::new(&mut *tx),
+    };
+    let payload = serde_json::to_vec(&serde_json::json!({ "name": name })).unwrap();
+    handler.call(delivery, payload).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_users_order_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let id = order(&k, &owner);
+
+    for (who, order_id) in [
+        (user(), id.clone()),
+        (owner.clone(), uuid()),
+        (owner.clone(), "not-an-id".to_string()),
+    ] {
+        let e = k.delivery.set_address(who, order_id, address("Eve")).await.unwrap_err();
+        assert_eq!(e.status, Status::NotFound);
+    }
+    assert_eq!(stored(&pool, &id).await, None);
+
+    let s = k.delivery.set_address(owner, id.clone(), address("Jan")).await.unwrap();
+    assert_eq!(s.status, ShipmentStatus::Awaiting);
+    assert_eq!(stored(&pool, &id).await, Some(("awaiting".into(), String::new())));
+    assert_eq!(events(&pool, &id).await, 1);
+    cleanup(&pool, &id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_address_checks_the_address_and_the_caller() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let id = order(&k, &owner);
+    let bad = [
+        Address {
+            recipient: String::new(),
+            ..address("x")
+        },
+        Address {
+            country: "pl".into(),
+            ..address("x")
+        },
+        Address {
+            country: "POL".into(),
+            ..address("x")
+        },
+        Address {
+            line1: "a".repeat(shippingapi::MAX_ADDRESS_LINE_BYTES + 1),
+            ..address("x")
+        },
+        Address {
+            phone: "1".repeat(shippingapi::MAX_PHONE_BYTES + 1),
+            ..address("x")
+        },
+    ];
+    for a in bad {
+        let e = k.delivery.set_address(owner.clone(), id.clone(), a).await.unwrap_err();
+        assert_eq!(e.status, Status::Invalid);
+    }
+    let e = k
+        .delivery
+        .set_address(Identity::none(), id.clone(), address("x"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Invalid);
+    assert_eq!(stored(&pool, &id).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_address_replaces_the_address_until_the_shipment_moves() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let id = shipment(&k, &owner).await;
+    k.delivery
+        .set_address(owner.clone(), id.clone(), address("Anna"))
+        .await
+        .unwrap();
+    assert_eq!(
+        k.shipments.address_for(id.clone()).await.unwrap(),
+        Some(address("Anna"))
+    );
+    assert_eq!(events(&pool, &id).await, 1);
+
+    record(&k, &id, ShipmentStatus::Shipped, "T-1", "k1").await.unwrap();
+    let e = k
+        .delivery
+        .set_address(owner, id.clone(), address("Late"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Conflict);
+    assert_eq!(
+        k.shipments.address_for(id.clone()).await.unwrap(),
+        Some(address("Anna"))
+    );
+    assert_eq!(k.shipments.address_for(uuid()).await.unwrap(), None);
+    cleanup(&pool, &id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refunded_order_gets_no_shipment() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let id = order(&k, &owner);
+    mark_paid(&k, &id, &owner).await;
+    mark_refunded(&k, &id).await;
+    let e = k
+        .delivery
+        .set_address(owner, id.clone(), address("Jan"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Conflict);
+    assert_eq!(stored(&pool, &id).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn my_shipments_lists_only_paid_orders() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let unpaid = shipment(&k, &owner).await;
+    let mut paid = Vec::new();
+    for _ in 0..3 {
+        let id = shipment(&k, &owner).await;
+        mark_paid(&k, &id, &owner).await;
+        paid.push(id);
+    }
+    let late = order(&k, &owner);
+    mark_paid(&k, &late, &owner).await;
+    k.delivery
+        .set_address(owner.clone(), late.clone(), address("Jan"))
+        .await
+        .unwrap();
+    paid.push(late);
+    paid.reverse();
+
+    let first = k.delivery.my_shipments(owner.clone(), String::new(), 3).await.unwrap();
+    let ids: Vec<String> = first.items.iter().map(|s| s.order_id.clone()).collect();
+    assert_eq!(ids, paid[..3]);
+    assert_eq!(first.next_cursor, paid[2]);
+    let second = k
+        .delivery
+        .my_shipments(owner.clone(), first.next_cursor, 3)
+        .await
+        .unwrap();
+    let ids: Vec<String> = second.items.iter().map(|s| s.order_id.clone()).collect();
+    assert_eq!(ids, paid[3..]);
+    assert_eq!(second.next_cursor, "");
+    assert!(k.shipments.address_for(unpaid.clone()).await.unwrap().is_some());
+
+    let all = k.delivery.my_shipments(owner.clone(), String::new(), 0).await.unwrap();
+    assert_eq!(all.items.len(), 4);
+    assert!(k
+        .delivery
+        .my_shipments(user(), String::new(), 0)
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    let e = k
+        .delivery
+        .my_shipments(owner.clone(), "garbage".into(), 1)
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Invalid);
+    let e = k.delivery.my_shipments(owner, String::new(), -1).await.unwrap_err();
+    assert_eq!(e.status, Status::Invalid);
+    for id in paid.iter().chain([&unpaid]) {
+        cleanup(&pool, id).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn purge_removes_the_address_and_keeps_the_status_rows() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    let gone = user();
+    let kept = user();
+    let id = shipment(&k, &gone).await;
+    let other = shipment(&k, &kept).await;
+    record(&k, &id, ShipmentStatus::Shipped, "T-9", "k1").await.unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    projection::plant_purged_user(&mut tx, &uid(&gone)).await.unwrap();
+    projection::plant_purged_user(&mut tx, &uid(&gone)).await.unwrap();
+    tx.commit().await.unwrap();
+
+    fire(&k.svc, &pool, "some-other-schedule").await;
+    assert!(k.shipments.address_for(id.clone()).await.unwrap().is_some());
+
+    fire(&k.svc, &pool, projection::PURGE_SCHEDULE_NAME).await;
+    assert_eq!(k.shipments.address_for(id.clone()).await.unwrap(), None);
+    assert!(k.shipments.address_for(other.clone()).await.unwrap().is_some());
+    assert_eq!(stored(&pool, &id).await, Some(("shipped".into(), "T-9".into())));
+    let records: i64 = sqlx::query_scalar("SELECT count(*) FROM shipping.status_records WHERE order_id = $1")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(records, 1);
+    let swept: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM shipping.purged_users WHERE user_id = $1")
+        .bind(uid(&gone))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(swept);
+
+    let again = order(&k, &gone);
+    let e = k.delivery.set_address(gone, again, address("Jan")).await.unwrap_err();
+    assert_eq!(e.status, Status::NotFound);
+    cleanup(&pool, &id).await;
+    cleanup(&pool, &other).await;
+}

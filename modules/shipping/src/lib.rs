@@ -1,0 +1,241 @@
+//! `shipping` — the delivery address and the shipment of a store order. `set_address` checks
+//! ownership through `storeapi::Orders` and creates the `awaiting` shipment; `record_status`
+//! moves it forward only, and `delivered` queues a fulfil job whose worker reports to
+//! `storeapi::Fulfillment` outside the status transaction. `store.order_paid` marks an order
+//! listable, `store.order_refunded` cancels an unshipped shipment, and `user.deleted` plants a
+//! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows.
+
+mod address;
+mod capabilities;
+pub mod conformance;
+mod fulfil;
+mod projection;
+mod service;
+mod status;
+
+pub use fulfil::FULFILLER;
+pub(crate) use service::Service;
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use async_trait::async_trait;
+use lifecycle::{Context, Ddl, Module};
+use shippingapi::{Delivery, Shipments};
+use storeapi::{Fulfillment, Orders};
+
+const SCHEMA_DDL: &str = r#"
+CREATE SCHEMA IF NOT EXISTS shipping;
+
+CREATE TABLE IF NOT EXISTS shipping.shipments (
+	order_id   text        CONSTRAINT shipments_pkey PRIMARY KEY CHECK (octet_length(order_id) BETWEEN 1 AND 128),
+	user_id    text        NOT NULL CHECK (octet_length(user_id) BETWEEN 1 AND 128),
+	status     text        NOT NULL CHECK (status IN ('awaiting', 'shipped', 'delivered', 'cancelled')),
+	tracking   text        NOT NULL DEFAULT '' CHECK (octet_length(tracking) <= 128),
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS shipping.addresses (
+	order_id    text        CONSTRAINT addresses_pkey PRIMARY KEY REFERENCES shipping.shipments (order_id),
+	recipient   text        NOT NULL,
+	line1       text        NOT NULL,
+	line2       text        NOT NULL,
+	postal_code text        NOT NULL,
+	city        text        NOT NULL,
+	country     text        NOT NULL,
+	phone       text        NOT NULL,
+	updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS shipping.status_records (
+	order_id        text        NOT NULL REFERENCES shipping.shipments (order_id),
+	idempotency_key text        NOT NULL,
+	status          text        NOT NULL,
+	tracking        text        NOT NULL,
+	source          text        NOT NULL,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT status_records_pkey PRIMARY KEY (order_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS shipping.order_facts (
+	order_id    text        CONSTRAINT order_facts_pkey PRIMARY KEY,
+	paid_at     timestamptz,
+	refunded_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS shipping.fulfil_jobs (
+	id              text        CONSTRAINT fulfil_jobs_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	order_id        text        NOT NULL REFERENCES shipping.shipments (order_id),
+	state           text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'parked')),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT fulfil_jobs_order_key UNIQUE (order_id)
+);
+
+CREATE TABLE IF NOT EXISTS shipping.purged_users (
+	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	swept_at   timestamptz
+);
+"#;
+
+#[derive(Default)]
+pub struct ShippingModule {
+    svc: OnceLock<Arc<Service>>,
+    worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
+}
+
+impl ShippingModule {
+    pub fn new() -> ShippingModule {
+        ShippingModule::default()
+    }
+
+    pub(crate) fn svc(&self) -> Arc<Service> {
+        self.svc
+            .get()
+            .expect("shipping.register must run before init/migrate")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl Module for ShippingModule {
+    fn name(&self) -> &str {
+        "shipping"
+    }
+
+    fn requires(&self) -> Vec<String> {
+        vec!["store".into()]
+    }
+
+    fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?
+            .clone();
+        let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
+        self.svc
+            .set(svc.clone())
+            .map_err(|_| anyhow::anyhow!("shipping.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Delivery>(shippingapi::delivery_rpc::REGISTRY_KEY, svc);
+        Ok(())
+    }
+
+    async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?;
+        Ddl::new(pool)
+            .sql(SCHEMA_DDL)
+            .index(
+                "shipping.shipments_user_created_idx",
+                "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
+            )
+            .index(
+                "shipping.fulfil_jobs_due_idx",
+                "CREATE INDEX fulfil_jobs_due_idx ON shipping.fulfil_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "shipping.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx ON shipping.purged_users (user_id) WHERE swept_at IS NULL",
+            )
+            .run()
+            .await
+    }
+
+    fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+        let _ = svc
+            .orders
+            .set(ctx.registry().require::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY));
+        let _ = svc.fulfillment.set(
+            ctx.registry()
+                .require::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY),
+        );
+
+        ctx.bus().on_tx(
+            projection::ORDER_PAID_SUB,
+            &storeevents::ORDER_PAID,
+            move |mut delivery, e: storeevents::OrderPaid| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    projection::on_order_paid(conn, &e).await
+                })
+            },
+        );
+
+        let refunds = svc.clone();
+        ctx.bus().on_tx(
+            projection::ORDER_REFUNDED_SUB,
+            &storeevents::ORDER_REFUNDED,
+            move |mut delivery, e: storeevents::OrderRefunded| {
+                let refunds = refunds.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    refunds.on_order_refunded(conn, &e).await
+                })
+            },
+        );
+
+        ctx.bus().on_tx(
+            projection::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    projection::plant_purged_user(conn, &e.user_id).await
+                })
+            },
+        );
+
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: svc.clone() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
+
+        for op in shippingapi::delivery_rpc::operations(svc.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| {
+                shippingrpc::shipments_rpc::register_server(server, svc.clone());
+                shippingrpc::delivery_rpc::register_server(server, svc);
+            }),
+        );
+        ctx.contribute(
+            opsapi::DESCRIBE_SLOT,
+            opsapi::DescribeManifest::concat([
+                shippingrpc::shipments_rpc::describe(),
+                shippingrpc::delivery_rpc::describe(),
+            ]),
+        );
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let task = fulfil::spawn_worker(self.svc(), stop_rx);
+        *self.worker.lock().unwrap() = Some((stop_tx, task));
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let worker = self.worker.lock().unwrap().take();
+        if let Some((stop_tx, task)) = worker {
+            fulfil::stop_worker(stop_tx, task).await;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod status_tests;
+#[cfg(test)]
+mod tests;

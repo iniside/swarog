@@ -1,0 +1,128 @@
+//! Minimal factual probes consumed by `tools/conformance`. Each drives the shipping entry point
+//! against a pool that cannot connect: an at-cap value passes the guard and fails later, an
+//! over-cap value is `Invalid` before any statement.
+
+use std::sync::Arc;
+
+use opsapi::{Identity, Status};
+use shippingapi::{Address, ShipmentStatus, SOURCE_ADMIN};
+
+use crate::service::Service;
+
+const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
+const PROBE_USER: &str = "00000000-0000-4000-8000-000000000000";
+const PROBE_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime")
+}
+
+fn rejected<F, T>(call: impl FnOnce(Service) -> F) -> bool
+where
+    F: std::future::Future<Output = Result<T, opsapi::Error>>,
+{
+    let rt = runtime();
+    let svc = {
+        let _guard = rt.enter();
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(250))
+            .connect_lazy(DEAD_DSN)
+            .expect("lazy pool from a well-formed DSN");
+        Service::new(pool, Arc::new(bus::Bus::new()))
+    };
+    matches!(rt.block_on(call(svc)), Err(e) if e.status == Status::Invalid)
+}
+
+fn text(len: usize) -> String {
+    "a".repeat(len)
+}
+
+fn address() -> Address {
+    Address {
+        recipient: "r".into(),
+        line1: "l".into(),
+        line2: String::new(),
+        postal_code: "p".into(),
+        city: "c".into(),
+        country: "PL".into(),
+        phone: String::new(),
+    }
+}
+
+fn address_rejected(a: Address) -> bool {
+    rejected(|svc| async move { svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a).await })
+}
+
+fn record_rejected(tracking: String, idempotency_key: String) -> bool {
+    rejected(|svc| async move {
+        svc.record_status(
+            PROBE_ID.into(),
+            ShipmentStatus::Shipped,
+            tracking,
+            SOURCE_ADMIN.into(),
+            idempotency_key,
+        )
+        .await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_recipient_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        recipient: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_line1_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        line1: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_line2_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        line2: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_postal_code_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        postal_code: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_city_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        city: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_address_phone_rejected(len: usize) -> bool {
+    address_rejected(Address {
+        phone: text(len),
+        ..address()
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_record_tracking_rejected(len: usize) -> bool {
+    record_rejected(text(len), "k".into())
+}
+
+#[doc(hidden)]
+pub fn conformance_record_idempotency_key_rejected(len: usize) -> bool {
+    record_rejected(String::new(), text(len))
+}

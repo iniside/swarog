@@ -5107,6 +5107,34 @@ name = "shellassign"
 version = "0.1.0"
 
 [[package]]
+name = "shipping"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "asyncevents",
+ "bus",
+ "edge",
+ "futures",
+ "lifecycle",
+ "opsapi",
+ "registry",
+ "schedulerevents",
+ "serde",
+ "serde_json",
+ "shippingapi",
+ "shippingevents",
+ "shippingrpc",
+ "sqlx",
+ "storeapi",
+ "storeevents",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "shippingapi"
 version = "0.1.0"
 dependencies = [

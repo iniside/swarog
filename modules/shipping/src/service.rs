@@ -1,0 +1,104 @@
+use std::sync::{Arc, OnceLock};
+
+use bus::Bus;
+use opsapi::{Error, Identity};
+use shippingapi::ShipmentStatus;
+use sqlx::PgPool;
+use storeapi::{Fulfillment, Orders};
+
+pub(crate) struct Service {
+    pub(crate) pool: PgPool,
+    pub(crate) bus: Arc<Bus>,
+    pub(crate) orders: OnceLock<Arc<dyn Orders>>,
+    pub(crate) fulfillment: OnceLock<Arc<dyn Fulfillment>>,
+}
+
+impl Service {
+    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>) -> Service {
+        Service {
+            pool,
+            bus,
+            orders: OnceLock::new(),
+            fulfillment: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn orders(&self) -> Result<&Arc<dyn Orders>, Error> {
+        self.orders
+            .get()
+            .ok_or_else(|| Error::internal("shipping: store orders are not wired"))
+    }
+
+    pub(crate) fn fulfillment(&self) -> Result<&Arc<dyn Fulfillment>, Error> {
+        self.fulfillment
+            .get()
+            .ok_or_else(|| Error::internal("shipping: store fulfillment is not wired"))
+    }
+}
+
+pub(crate) fn caller(identity: &Identity, what: &str) -> Result<String, Error> {
+    identity
+        .user_id()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::invalid(format!("{what} needs the caller's identity")))
+}
+
+pub(crate) fn internal<E: std::fmt::Display>(e: E) -> Error {
+    tracing::error!(error = %e, "shipping: database error");
+    Error::internal("shipping: database error")
+}
+
+pub(crate) fn is_uuid_text(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+pub(crate) fn status_text(s: ShipmentStatus) -> &'static str {
+    match s {
+        ShipmentStatus::Awaiting => "awaiting",
+        ShipmentStatus::Shipped => "shipped",
+        ShipmentStatus::Delivered => "delivered",
+        ShipmentStatus::Cancelled => "cancelled",
+    }
+}
+
+pub(crate) fn parse_status(s: &str) -> Result<ShipmentStatus, Error> {
+    match s {
+        "awaiting" => Ok(ShipmentStatus::Awaiting),
+        "shipped" => Ok(ShipmentStatus::Shipped),
+        "delivered" => Ok(ShipmentStatus::Delivered),
+        "cancelled" => Ok(ShipmentStatus::Cancelled),
+        other => Err(internal(format!("unknown shipment status {other:?}"))),
+    }
+}
+
+pub(crate) fn event_status(s: ShipmentStatus) -> shippingevents::Status {
+    match s {
+        ShipmentStatus::Awaiting => shippingevents::Status::Awaiting,
+        ShipmentStatus::Shipped => shippingevents::Status::Shipped,
+        ShipmentStatus::Delivered => shippingevents::Status::Delivered,
+        ShipmentStatus::Cancelled => shippingevents::Status::Cancelled,
+    }
+}
+
+pub(crate) async fn emit_status(
+    bus: &Bus,
+    conn: &mut sqlx::PgConnection,
+    order_id: &str,
+    user_id: &str,
+    status: ShipmentStatus,
+    tracking: &str,
+) -> Result<(), bus::Error> {
+    let event = shippingevents::StatusChanged {
+        order_id: order_id.to_owned(),
+        user_id: user_id.to_owned(),
+        status: event_status(status),
+        tracking: tracking.to_owned(),
+    };
+    bus.emit_tx(bus::AnyTx::new(conn), &shippingevents::STATUS_CHANGED, &event)
+        .await
+}
