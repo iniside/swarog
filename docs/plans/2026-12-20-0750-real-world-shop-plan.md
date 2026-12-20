@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 1
+Version: 2
 
 Priority: next
 Area: store
@@ -111,6 +111,9 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   committed lines of every order in `reflected_orders` (orders the feeder knows the ERP already counts), so a level and
   the sales it includes always move together. Levels carry a feeder-monotonic `source_rev`; an older one is ignored.
   `erp` (D7) sends no level for a product while one of its orders for it is between "sent to the ERP" and "confirmed".
+  For Odoo the level is `max(0, min(free_qty, virtual_available))`: `free_qty` alone misses confirmed but unreserved
+  demand (spike, `docs/research/2026-12-20-0805-odoo-spike-summary.md`); an order counts as reflected once
+  `action_confirm` returned.
 - **D4 Order states and attention.** States (Decided 1): `pending → paid → fulfilled`, `refunded`, `chargeback`, and
   `cancelled` for a pending order whose checkout expired. An order carries an **attention** flag with a reason:
   `out_of_stock` (a paid fed or own line's product shows available below zero), `paid_after_cancel` (a verified payment
@@ -141,7 +144,8 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   tests and admin: set a stock level, complete a picking) and `odoo` (JSON-2) implementations, one per process
   (`ERP_PROVIDER`, required when the module is composed), mirroring mail's providers. An `erp-sync` schedule drives a
   sync worker (products, levels with `reflected_orders`, picking states, `retire` of references the ERP no longer
-  returns, tracked in erp's own table). Paid orders go through an `erp` outbox keyed by order id: the worker waits for the
+  returns, tracked in erp's own table). An ERP webhook (Odoo's is unsigned and may repeat) is only a wake-up for an
+  early sync, never trusted data; its secret sits in the URL path. Paid orders go through an `erp` outbox keyed by order id: the worker waits for the
   address, creates and confirms the sales order with the order id as its reference, searching first so a retry makes no
   duplicate; `store.order_refunded` cancels the sales order, or sets an erp attention row if it is already shipped.
 - **D8 Personal data in the ERP.** The ERP is the seller's system and keeps its sales documents (retention duty).
