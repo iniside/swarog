@@ -23,7 +23,7 @@ removes that mode, and the text below marks what applies only to it.
 
 **Binary:** `tracker` on PATH; if it is missing, `target/debug/tracker.exe` from
 the repo root, run from the repo root. Every call goes through
-`tracker --profile <role>`; never plain `lore` (the operator's credentials) and
+`tracker --profile <role>`; never plain `lore` (the operator's credentials; in a slot it answers "[Error] Not authenticated" yet exits 0, so its output is not data) and
 never another role's profile. The commands need a session key: with none of
 `TRACKER_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID` set, set
 `TRACKER_SESSION_ID`.
@@ -61,7 +61,9 @@ the commit and the hand-off change.
    `--take-over` only when that session is gone, as the message says); 115: no free
    slot, the message lists each slot's session and task: report. Put the slot path
    in your report. All the work below is in the slot: edit its files, and begin
-   every shell command with `cd <slot> &&` (the shell starts in the repo root).
+   every shell command with `cd <slot> &&` (the shell starts in the repo root). Lore commands there are
+   `tracker --profile <p> lore -- --repository <slot> ...`: the tracker runs Lore with the slot as its working
+   directory, so path arguments are relative to the slot.
 2. **Work** inside the step's files (in slot mode, under the slot path). Baseline files are left out of the commit; a
    baseline file the step really edits is named with `--include <path>`. Build in
    the slot (`cd <slot> && cargo build ...`) and test only with
@@ -112,8 +114,7 @@ the commit and the hand-off change.
      again, which finds the merge and copies. That recovery is untested: if
      `sync` does not keep the local merge commit, stop and report. In a slot the
      printed `next` is `tracker lore -- --repository <slot> sync main@LATEST`, the
-     push is `tracker lore -- --repository <slot> push`, and conflicts are resolved
-     with `cd <slot>` first (`lore stage` paths resolve against the cwd).
+     push is `tracker lore -- --repository <slot> push`.
    - **130** (conflicts): there is no `next`; stop and report, do not resolve by
      hand (the message says the same). The code means the target did not move after `merge start`, so it
      also appears when the merge changed nothing or is already committed
@@ -221,8 +222,8 @@ A punch-list check after a fix round checks only that list at the new head.
   red, or any structural finding: stop before the merge and take it to the
   owner.
 - Slot mode: `G:/Projects/swarog` stays on `main`, so the main session commits
-  there while steps are out, but its whole git and Lore commit runs as ONE
-  `tracker main run -- "C:/Program Files/Git/bin/bash.exe" -c '<sequence>'`, under the lock `step finish` holds from the merge to
+  there while steps are out, but its whole git and Lore commit is ONE
+  `tracker main commit`, under the lock `step finish` holds from the merge to
   the git copy (`lore-commit` skill). Cwd mode (plan step 10 removes it): while a
   step is out (the working copy is off `main` or its request is open), make no git
   or Lore commits in this folder.

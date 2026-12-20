@@ -13,51 +13,41 @@ was only for the first history copy by `lore-import`).
 
 ## Main session commit
 
-Run in the repo root, from Git Bash, never PowerShell, in both modes: PowerShell 5.1 resolves `tracker` to
-the sh shim and does nothing, strips the inner double quotes, and its `"$(cat <msg>)"` joins the lines with
-spaces, so body and trailer land in the subject. Slot mode (`TRACKER_SLOT_ROOT` set): the folder stays on `main` while steps
-run in slots. `tracker main run -- <program> <args>` holds the main-folder lock (the one
-`tracker step finish` holds from its merge to its git copy) for ONE program only, so the whole
-commit, git and Lore, runs as one locked program: `tracker main run -- "C:/Program Files/Git/bin/bash.exe" -c '<sequence>'`
-(full path: a bare `bash` resolves to System32's WSL `bash.exe`, which fails).
-Separate `main run` calls let a step finish land between them. Nothing else works in the folder.
+Run in the repo root, from Git Bash, never PowerShell: PowerShell 5.1 resolves `tracker` to the sh shim and does
+nothing. The folder stays on `main` while steps run in slots (slot mode, `TRACKER_SLOT_ROOT` set); one command,
+`tracker main commit`, does the whole git and Lore commit under the main-folder lock (the one `tracker step finish`
+holds from its merge to its git copy), so a step finish cannot land between the two commits. Nothing else works in the
+folder.
 
-0. `lore status` must say `On branch main`. Any other branch means an
-   implementer step is out in this working copy (`lore-merge-request`):
-   stop, make no git or Lore commit, and report. Never switch the branch yourself.
-   (In slot mode a step never leaves the main folder off `main`.)
-1. Write the message (subject, body and trailers) to a file in the scratchpad, `<msg>`. The paths
-   to commit go one per line, absolute (`G:/Projects/swarog` joined with the path), to
-   `<targets>` in the scratchpad; Lore v0.16 resolves relative entries from the file's directory.
-   Renames are two paths, delete + add.
-2. One command, steps joined with `&&`:
-   `tracker main run -- "C:/Program Files/Git/bin/bash.exe" -c 'git add -- <paths> && git commit -F <msg> -- <paths> && lore sync main@LATEST && lore stage --targets <targets> && lore commit "$(cat <msg>)" && lore push'`
-   - Always name the paths, in both `git add` and `git commit`: a commit without a pathspec
-     takes whatever is staged, including a merge copy a step finish has staged.
-   - `lore sync main@LATEST` takes the merges that finished steps pushed; your uncommitted
-     edits to other files stay. Exit 44 ("Local modifications prevent synchronization") means an
-     incoming revision changes a file you edited: nothing is committed in Lore yet, the git
-     commit is made. Stop and report; the Lore copy waits until the owner resolves it, then re-run only
-     the Lore part (sync, stage, commit, push) under one `tracker main run`, as in "When the git commit
-     already exists" below. Never `--force`.
-   - Never `lore stage .`, `--scan` or `--force`: they pull in untracked local files
-     (`.claude/launch.json`, untracked `.pyc`, empty dirs).
-   - `lore commit` takes the message as ONE argument, hence `"$(cat <msg>)"`.
-3. Check: `tracker main run -- lore status` says "Local branch in sync with remote" and nothing staged.
+1. Write the message (subject, body and trailers, including `Co-Authored-By`) to a file in the scratchpad, `<msg>`,
+   and the paths to commit to `<paths>`, one per line, relative to the repo root or absolute under it. Renames are two
+   paths, delete + add. Write both files in an earlier call than the command: `git_safety_hook.py` reads `<msg>` for the
+   trailer when the command starts and denies a missing file.
+2. `tracker main commit --message-file <msg> --paths-file <paths>`. It refuses with 111 when the folder is not on Lore
+   `main` (an implementer step is out in this working copy, `lore-merge-request`: stop, make no git or Lore commit, report;
+   never switch the branch yourself), then `git add` and `git commit --cleanup=verbatim` of exactly those paths (the
+   commit-msg hook checks the subject and the `Kind:` line), then `lore sync main@LATEST`, `lore stage --targets` (the
+   command writes that file), `lore commit` with the git message unchanged and `lore push`. Your uncommitted edits to other
+   files stay.
+3. Check: `tracker lore -- status` says "Local branch in sync with remote" and nothing staged.
 
-Cwd mode (no `TRACKER_SLOT_ROOT`): the same sequence without `tracker main run -- ... bash.exe -c`, in Git
-Bash; there is no lock, and no step may be out.
+The same command in cwd mode (no `TRACKER_SLOT_ROOT`), where no step may be out.
 
-When the git commit already exists (made by an agent without the lock, or after exit 44), take its paths from
-the first-parent diff, renames split: `git -c core.quotepath=off diff-tree -r --no-renames
---name-only --no-commit-id <sha>^1 <sha>` (never `git show --name-only`: it drops a rename's old
-path; several commits: `git diff --no-renames --name-only <old> <new>`), and run the same
-command without the `git add` and `git commit` parts.
+A non-zero exit prints its `next`:
 
-Known limit: PreToolUse hooks (`git_safety_hook.py`) do not see commands inside `bash -c '...'` under
-`tracker main run`, so the trailer, no-verify and stash checks do not apply there: write the subject and
-the `Co-Authored-By` trailer yourself. Git's commit-msg hook (`commit_format.py`) still checks the subject
-and the `Kind:` line.
+- 141 `not-changed`: a listed path is not changed in git. 140 `staged-outside`: something outside the list is staged;
+  unstage it. Nothing was committed in either case.
+- 142 `lore-unfinished`: the git commit is made, a Lore command failed. Rerun the same command: it finds the git commit by
+  its message and goes on from the Lore step that stopped (a revision committed but not pushed runs only the push; one
+  already pushed answers "already committed", exit 0). Lore exit 44 ("Local modifications prevent synchronization")
+  means an incoming revision changes a file you edited: stop and report, rerun after the owner resolves it. Never `--force`.
+- 132 `push-refused`: the git commit is made and the Lore revision is local; do not rerun, run no recovery commands,
+  stop and report to the owner.
+
+A git commit made earlier (by an agent without the lock) is the rerun too: the command finds it by its message, so give
+it that commit's message and its paths. Take them from the first-parent diff, renames split: `git -c core.quotepath=off
+diff-tree -r --no-renames --name-only --no-commit-id <sha>^1 <sha>` (never `git show --name-only`: it drops a rename's old
+path). The command looks only at HEAD's last 50 first-parent commits.
 
 ## Implementer steps
 
@@ -68,7 +58,7 @@ Not this skill: the implementer merges in Lore and makes the git copy itself
 
 - "Nothing staged for commit": the change is invisible to Lore (mode-only,
   or a path `.loreignore` excludes). Report it; no Lore commit.
-- Push refused or remote ahead: stop and report; no `--force`, no
+- Push refused or remote ahead (132): stop and report; no `--force`, no
   `--fast-forward-merge` without the owner.
 - Something staged that you did not stage (`lore status` after a failed run): `lore unstage <path>`
   only what this skill staged, report the rest.

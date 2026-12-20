@@ -180,7 +180,7 @@ commands:
   plan move-step <slug> <id> [--after <id>] [--project <key>] [--expected-version <n>]
   plan tags <slug> <id> --tag <t> [--tag <t>]... [--project <key>] [--expected-version <n>]
          (edit a structured plan on the server; without --expected-version the current version is read first; the tags are
-         checked against .agents/shared/plan-tags.toml at the git root of the current directory; move-step without --after
+         checked against .agents/shared/plan-tags.toml at the git or Lore root of the current directory; move-step without --after
          places the step first)
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]

@@ -93,10 +93,10 @@ that did the work, in the adapter's format. Detail: `docs/reference/commit-forma
 Changes go to Lore as ordinary Lore commits, with no `git-commit:`/`git-date:` trailer: that trailer belonged only to
 the first copy of the git history by `lore-import` (owner 2026-12-15). Either side may come first.
 
-- Main session work: `git add -- <paths>`, `git commit` by the same paths, `lore sync main@LATEST`, `lore stage <the
-  commit's changed paths>`, `lore commit "<git message>"` and `lore push`, run as ONE command: `tracker main run --
-  "C:/Program Files/Git/bin/bash.exe" -c '<the sequence joined with &&>'` (`lore-commit` skill). `main run` holds the main-folder lock for one program
-  only, so separate calls let a step finish land between them. Always name the paths; untracked local files stay out.
+- Main session work: `tracker main commit --message-file <msg> --paths-file <paths>` (`lore-commit` skill). One command
+  under the main-folder lock: `git add` and `git commit` of the named paths, then `lore sync main@LATEST`, `lore stage`,
+  `lore commit` with the git message and `lore push`; a rerun goes on from where it stopped. Always name the paths;
+  untracked local files stay out.
 - Implementer steps of a synced plan go through the `lore-merge-request` skill: `tracker step finish` merges in Lore and
   makes the git copy, run by the implementer. The main folder `G:/Projects/swarog` stays on `main`: with `TRACKER_SLOT_ROOT`
   set, the step runs in a slot (a Lore clone under `G:/lore-work` over the shared store `G:/lore-stores`, with its own
