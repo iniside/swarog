@@ -56,6 +56,7 @@ repositories and anonymous browsing; issues, milestones, notifications, activity
 | 10 | Releases | A version pinned to a revision, notes, source ZIP |
 | 11 | Passkeys and TOTP | For web sign-in (none found in `modules/accounts`, `api/accounts`, `core`) |
 | 12 | Backup and restore | One command over the database and the Lore data, with a verified manifest |
+| 14 | Branch cleanup after merge | "Delete the source branch after merging" tick on the merge, and a later "Delete source branch" button on the merged pull request; a per-repository, team or instance "keep the source branch" policy overrides it |
 | 13 | Repository "About" sidebar | On the code page: description, topics, README and License links, commit count, branch count, stars, created date, recent contributors, Watch with a watcher count, Releases and Packages counts, a Languages bar |
 
 Proposed order: 1-2 unlock CI, 3-5 complete review, 6-8 are the argument for game studios.
@@ -67,6 +68,22 @@ and watchers, and the Languages bar. Their Languages bar counts recognised sourc
 metadata at one immutable revision, without reading file contents, shows the six largest languages plus Other, and is
 cached per revision (`Docs/REPOSITORY_LANGUAGES.md`). Releases and Packages rows depend on items 10 and the packages
 we do not plan.
+
+Item 14 was asked for by the owner (2026-12-20): a branch per merge request is the workflow, and most of those branches
+have no reason to exist after the merge. Facts:
+
+- Lore's delete is an archive (`lore branch archive`, wire `BranchDelete`): the branch leaves the listings and its name
+  can be reused, the history stays and the branch can be restored (`G:/References/lore/docs/glossary.md` Archive).
+- SourceLab archives only after the merge succeeded and only while the branch is not the default, not protected and
+  still at the reviewed source revision; a failed archive is reported and never undoes the merge
+  (`Docs/PULL_REQUEST_MERGE_CHECKLIST.md`, `internal/repoapi/pull_merge_source_retention.go`).
+- Ours today: the portal has no branch delete (only the test fake implements `branch_delete`). The owner's note of
+  2026-12-12 in `docs/todo/lorehub.md` says `BranchDelete` works with the user's exchanged repository token. The
+  Branches page already has Active and Stale views and a Merge request column.
+- Our merge is detected from a push, so three places fit: a repository rule that archives the source branch when
+  `review` marks the request merged (needs a service token, since no user is acting), a button on the merged request,
+  and a bulk action on the Branches page for branches whose request is merged. A squash or cherry-pick is not detected
+  as a merge, so those branches would be left to the Stale view.
 
 Not in the table because already ours to do: outbound webhooks (plan `docs/plans/2026-12-20-0950-outbound-webhooks-plan.md`,
 in progress; theirs has no push event beyond a branch poll about once a minute and at most five attempts) and
