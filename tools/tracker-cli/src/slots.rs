@@ -23,6 +23,7 @@ use crate::args::{self, Args};
 use crate::config::{create_dirs, read_json, write_json, Env, Store};
 use crate::lore::{self, Runner};
 use crate::lore_steps::LoreSteps;
+use crate::step::EXIT_WRONG_BRANCH;
 use crate::step_start::parse_scan;
 use crate::step_submit::never;
 use crate::{emit, Ctx, Fail};
@@ -284,6 +285,23 @@ impl MainFolder for Cwd {
     fn lock<'a>(&'a self, store: &Store, command: &str, err: &mut dyn Write) -> Result<Box<dyn Held + 'a>, Fail> {
         Ok(Box::new(main_lock(store, command, err)?))
     }
+}
+
+/// Refuses a main folder that is not both the Lore working copy and the git toplevel, before `rerun` runs there.
+pub(crate) fn require_main_folder(main: &dyn MainFolder, what: &str, rerun: &str) -> Result<(), Fail> {
+    let dir = main.dir()?;
+    if dir.join(".lore").exists() && dir.join(".git").exists() {
+        return Ok(());
+    }
+    Err(Fail::Step {
+        code: EXIT_WRONG_BRANCH,
+        state: "not-main-folder".to_string(),
+        next: None,
+        message: format!(
+            "{what}: {} is not the main folder: it must hold `.lore` and be the git toplevel; run `{rerun}` there",
+            dir.display()
+        ),
+    })
 }
 
 /// Runs the program `TRACKER_SLOT_SWEEP` names, when set, with the freed slot's `target` folder; a failure is a warning.

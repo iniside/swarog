@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use super::{from_top, is_copy, task_commits, Git, GitRunner};
+use super::{first_parent_with_message, from_top, is_copy, task_commits, Git, GitRunner};
 use crate::test_support::TempDir;
 use crate::Fail;
 
@@ -101,5 +101,37 @@ fn a_verbatim_commit_from_a_subfolder_keeps_the_message_and_takes_root_paths() {
         status.trim(),
         "?? sub/",
         "the root a.txt was committed, sub/a.txt was not"
+    );
+}
+
+#[test]
+fn first_parent_with_message_finds_the_commit_whose_whole_message_matches_in_real_git() {
+    let dir = TempDir::new();
+    setup(&dir.path, &["init", "-q"]);
+    setup(&dir.path, &["config", "user.name", "t"]);
+    setup(&dir.path, &["config", "user.email", "t@t"]);
+    setup(&dir.path, &["config", "commit.gpgsign", "false"]);
+    let git = Git(Some(&dir.path));
+    let wanted = "feat(x): add x (p step 1)\n\nBody.\n\nCo-Authored-By: X <x@x>\n";
+    let commits = [
+        ("a.txt", "feat(x): add x (p step 1)\n"),
+        ("b.txt", wanted),
+        ("c.txt", "chore: later\n"),
+    ];
+    for (name, message) in commits {
+        std::fs::write(dir.path.join(name), name).unwrap();
+        let file = dir.path.join(format!("{name}.msg"));
+        std::fs::write(&file, message).unwrap();
+        let file = file.display().to_string();
+        git.run(&["add", "--", &from_top(name)]).unwrap();
+        git.run(&["commit", "--cleanup=verbatim", "-F", &file, "--", &from_top(name)])
+            .unwrap();
+    }
+    let sha = first_parent_with_message(&git, wanted).unwrap().expect("found");
+    let shown = git.run(&["log", "-1", "--format=%B", &sha]).unwrap();
+    assert_eq!(shown.trim_end(), wanted.trim_end());
+    assert_eq!(
+        first_parent_with_message(&git, "feat(x): add x (p step 1)\n\nBody.\n").unwrap(),
+        None
     );
 }

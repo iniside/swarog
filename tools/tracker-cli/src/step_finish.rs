@@ -12,7 +12,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::args::{self, Args};
-use crate::git::{from_top, is_copy, task_commits, GitRunner, TaskLog};
+use crate::git::{from_top, is_copy, staged, task_commits, GitRunner, TaskLog};
 use crate::http::Session;
 use crate::items::on_behalf_of;
 use crate::lore::{self, Runner};
@@ -124,31 +124,6 @@ pub(crate) fn revision_paths(steps: &LoreSteps, parent: &str, revision: &str) ->
     }
     paths.sort();
     paths.dedup();
-    Ok(paths)
-}
-
-/// The paths `git status --porcelain -z` shows staged: the index column is neither blank nor `?`/`!`; a rename or copy
-/// counts both its paths.
-fn staged(git: &dyn GitRunner) -> Result<Vec<String>, Fail> {
-    let output = git.run(&["status", "--porcelain", "-z"])?;
-    let mut entries = output.split('\0').filter(|entry| !entry.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = entries.next() {
-        let (Some(index), Some(path)) = (entry.chars().next(), entry.get(3..)) else {
-            return Err(Fail::failed(format!(
-                "`git status --porcelain -z` printed an entry it cannot read: {entry:?}"
-            )));
-        };
-        let staged = !matches!(index, ' ' | '?' | '!');
-        if staged {
-            paths.push(path.to_string());
-        }
-        if matches!(index, 'R' | 'C') {
-            if let Some(from) = entries.next() {
-                paths.push(from.to_string());
-            }
-        }
-    }
     Ok(paths)
 }
 
@@ -286,23 +261,6 @@ fn copy_sha(git: &dyn GitRunner, key: &str, message: &str) -> Result<Option<Stri
         .map(|(sha, _)| sha))
 }
 
-/// Refuses a main folder that is not both the Lore working copy and the git toplevel.
-fn main_folder(main: &dyn MainFolder, key: &str) -> Result<(), Fail> {
-    let dir = main.dir()?;
-    if dir.join(".lore").exists() && dir.join(".git").exists() {
-        return Ok(());
-    }
-    Err(Fail::Step {
-        code: EXIT_WRONG_BRANCH,
-        state: "not-main-folder".to_string(),
-        next: None,
-        message: format!(
-            "{key}: {} is not the main folder: it must hold `.lore` and be the git toplevel; run `tracker step finish {key}` there",
-            dir.display()
-        ),
-    })
-}
-
 /// Syncs the main folder `folder` to revision `number` of `target`, the merge, or to LATEST when the folder is already
 /// past it (true): the main folder only moves forward. A folder on another branch is 111 before any sync: a sync onto
 /// the target could land behind a later copied merge and would pull a step working there off its branch. A sync
@@ -435,7 +393,7 @@ pub(crate) fn finish_with(
     };
     let lock = match &lease {
         Some(_) if copied_before.is_none() => {
-            main_folder(runs.main, &key)?;
+            slots::require_main_folder(runs.main, &key, &format!("tracker step finish {key}"))?;
             Some(runs.main.lock(session.store(), &format!("step finish {key}"), err)?)
         }
         _ => None,

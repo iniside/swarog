@@ -16,6 +16,7 @@ mod items;
 mod login;
 mod lore;
 mod lore_steps;
+mod main_commit;
 mod milestones;
 mod mr;
 mod plan;
@@ -151,6 +152,8 @@ commands:
   slot release <n> [--force]   (clears the slot's task when its working copy has no change outside the never paths;
          --force clears it regardless and leaves the slot's branch and edits as they are)
   main run -- <program> <args...>   (runs one command in the current directory under the main-folder lock; exits with its code)
+  main commit --message-file <f> --paths-file <f>   (under the main-folder lock: git add and commit of the listed paths,
+         skipped when a recent first-parent commit has the message, then lore sync, stage --targets, commit, push)
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -266,6 +269,7 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         }
         ["lore", rest @ ..] => lore::lore(ctx, args, rest, &lore::Process),
         ["main", "run", rest @ ..] => slots::main_run(ctx, args, rest, err),
+        ["main", "commit", rest @ ..] => main_commit::main_commit(ctx, args, rest, out, err),
         _ => command(ctx, args, &words, out, err).map(|()| 0),
     }
 }

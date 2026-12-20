@@ -1,4 +1,5 @@
-//! The git commands the step commands run in the checkout: `status`, `add`, `commit` and `log`, nothing else.
+//! The git commands the step commands and `main commit` run in the checkout: `status`, `add`, `commit` and `log`,
+//! nothing else.
 
 use std::path::Path;
 use std::process::Command;
@@ -77,6 +78,59 @@ pub fn task_commits(git: &dyn GitRunner, key: &str) -> Result<Vec<(String, Strin
         .filter_map(|commit| commit.trim_start().split_once('\n'))
         .map(|(sha, message)| (sha.trim().to_string(), message.trim().to_string()))
         .filter(|(sha, message)| !sha.is_empty() && !message.is_empty())
+        .collect())
+}
+
+/// The sha of the first-parent commit among HEAD's last 50 whose whole message is `message`, trailing newlines aside.
+pub fn first_parent_with_message(git: &dyn GitRunner, message: &str) -> Result<Option<String>, Fail> {
+    let text = git.run(&["log", "--first-parent", "-n", "50", "-z", "--format=%H%n%B"])?;
+    let wanted = message.trim_end_matches(['\r', '\n']);
+    Ok(text
+        .split('\0')
+        .filter_map(|commit| commit.trim_start_matches('\n').split_once('\n'))
+        .find(|(_, held)| held.trim_end_matches(['\r', '\n']) == wanted)
+        .map(|(sha, _)| sha.trim().to_string()))
+}
+
+/// One `git status --porcelain -z` entry: its index column, its path and a rename's or copy's source.
+pub struct Change {
+    pub index: char,
+    pub path: String,
+    pub from: Option<String>,
+}
+
+/// The entries of `git status --porcelain -z` output.
+pub fn changes(output: &str) -> Result<Vec<Change>, Fail> {
+    let mut entries = output.split('\0').filter(|entry| !entry.is_empty());
+    let mut changes = Vec::new();
+    while let Some(entry) = entries.next() {
+        let (Some(index), Some(path)) = (entry.chars().next(), entry.get(3..)) else {
+            return Err(Fail::failed(format!(
+                "`git status --porcelain -z` printed an entry it cannot read: {entry:?}"
+            )));
+        };
+        let from = if matches!(index, 'R' | 'C') {
+            entries.next().map(str::to_string)
+        } else {
+            None
+        };
+        changes.push(Change {
+            index,
+            path: path.to_string(),
+            from,
+        });
+    }
+    Ok(changes)
+}
+
+/// The paths `git status --porcelain -z` shows staged: the index column is neither blank nor `?`/`!`; a rename or copy
+/// counts both its paths.
+pub fn staged(git: &dyn GitRunner) -> Result<Vec<String>, Fail> {
+    let output = git.run(&["status", "--porcelain", "-z"])?;
+    Ok(changes(&output)?
+        .into_iter()
+        .filter(|change| !matches!(change.index, ' ' | '?' | '!'))
+        .flat_map(|change| std::iter::once(change.path).chain(change.from))
         .collect())
 }
 
