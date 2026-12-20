@@ -379,3 +379,36 @@ fn a_cwd_that_is_not_the_main_folder_is_111_before_the_lock_and_the_merge() {
     assert!(main.log.borrow().is_empty());
     assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
 }
+
+const UNRELATED: &str = "7d1c0b6e2f4a98531c0d7e6b5a4938271605f4e3d2c1b0a99887766554433221";
+
+#[test]
+fn an_unrelated_revision_landing_on_main_before_the_merge_leaves_the_copy_with_the_merge_paths_only() {
+    let dir = caller();
+    lease(&dir, "SWG-74");
+    let folder = main_folder();
+    let moved = REVISION_INFO.replace(BEFORE, UNRELATED);
+    let mut lore = merging(0);
+    lore.extend([
+        (0, moved),
+        on_main(4380),
+        ok(),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+        ok(),
+    ]);
+    let runner = Scripted::new(lore);
+    let git = FakeGit::new(copy_git(&copy_of(&built_message())));
+    let main = fake(&folder.path, &runner, &git);
+    let ran = run_with(&dir, &FLAGS, mergeable(), &SWEEP, &runner, &git, &main);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    let diffs: Vec<&String> = ran
+        .lore
+        .iter()
+        .filter(|command| command.contains("revision diff"))
+        .collect();
+    assert_eq!(diffs, [&format!("--json revision diff {UNRELATED} --target {MERGE}")]);
+    assert_eq!(git.call("add").unwrap(), expected_add());
+    assert_eq!(git.verbs(), ["status", "add", "commit", "log"]);
+    assert_eq!(ran.document()["copied"], true);
+}
