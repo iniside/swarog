@@ -273,7 +273,7 @@ Verification: `cargo test -p sealing -p outbound`, `verifyctl test -- -p account
 cfg entry, `feature_tests.rs` profile list), `cmd/gateway-svc` (stub, `AddrSpec` `STORE_HTTP_ADDR` with prefixes
 `/store/webhooks` and `/store/pay`), conformance entry, processctl fleet entry, opscatalog regeneration. (b) After 1 to 4, before the other
 modules join the profile. (c) Per the add-game-module skill steps 4 and 5; `profile-shop` starts as `[store]`.
-Also (owner, 2026-12-20, from the step 3c review): a test that pages `my_orders` across two orders with the same `created_at` (limit 1), a check that the ops, `EDGE_SLOT` and describe registrations of `store` are present (covered by this step's routing proof), and `store::Service` with the unscoped order loader leaves the crate's public surface. Verification: `cargo test -p server` (feature tests), `cargo build -p store-svc -p gateway-svc`.
+Also (owner, 2026-12-20, from the step 3c review): a test that pages `my_orders` across two orders with the same `created_at` (limit 1), a check that the ops, `EDGE_SLOT` and describe registrations of `store` are present (covered by this step's routing proof), and `store::Service` with the unscoped order loader leaves the crate's public surface. Also the payment provider trait documents `status()` as the order's combined answer over all its sessions at that provider: paid if any session is paid, expired only when none is open (owner, 2026-12-20, from the step 4 review); the fake follows it, with a test of an order with two fake sessions. Verification: `cargo test -p server` (feature tests), `cargo build -p store-svc -p gateway-svc`.
 
 ### Step 7a (SWG-376): Shipping contracts [core-implementer, sonnet, medium]
 
@@ -371,7 +371,7 @@ body, refund, status), the sealed keys (D13), docs for `stripe listen`. (b) Afte
 to anyone (Decided 8). (c) D5; card and BLIK (PLN) through Checkout. Tests: signature vectors (valid, wrong secret,
 expired timestamp, tampered body); mapping of `checkout.session.completed` (paid and unpaid),
 `checkout.session.async_payment_succeeded` and `_failed`, `checkout.session.expired`, `charge.refunded`,
-`charge.dispute.created`. Verification: `verifyctl test -- -p store`.
+`charge.dispute.created`. The Stripe adapter's `status()` follows the combined-answer rule of step 5 (lists the order's sessions). Verification: `verifyctl test -- -p store`.
 
 ### Step 13a (SWG-388): Goldens and verifyctl [core-implementer, sonnet, medium]
 
