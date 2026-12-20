@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: ashfall-game webhook deliveries</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+    .md h2 { font-size: 16px; margin: 0 0 8px; }
+    .md h3 { font-size: 13px; margin: 16px 0 6px; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .clone { display: flex; align-items: center; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clone .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+
+    .secret { font-family: var(--font-mono); font-size: 13px; padding: 8px 10px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); word-break: break-all; }
+    pre.body { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; margin: 0; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .evgrp { margin-bottom: 8px; }
+    .evrow { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko Tanaka#2260</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-settings.html">Settings</a><span class="sep">/</span><a href="repo-webhooks.html">Webhooks</a><span class="sep">/</span><span class="cur">Deliveries</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge ok">admin</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <!-- A signed-in viewer without write access sees here: <span class="ro-chip">Read only</span> (states.html, readonly) -->
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab" href="repo-issues.html">Issues <span class="count">28</span></a>
+        <a class="tab" href="repo-roadmap.html">Roadmap <span class="count">3</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+        <a class="tab on" href="repo-settings.html">Settings</a>
+      </div>
+      <div class="tabs subtabs" style="padding: 0 8px; margin-bottom: 12px">
+        <a class="tab" href="repo-settings.html">General</a>
+        <a class="tab" href="repo-tracker-settings.html">Issues &amp; Docs</a>
+        <a class="tab" href="repo-tracker-duplicates.html">Duplicates <span class="count">3</span></a>
+        <a class="tab on" href="repo-webhooks.html">Webhooks <span class="count">3</span></a>
+      </div>
+
+      <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Deliveries</div><div class="panel-meta"><span class="mono">https://hooks.ashfall.example/lorehub</span> <span class="badge ok">active</span></div></div>
+            <div class="panel-body flush">
+              <table class="tbl">
+                <thead><tr><th>Delivery</th><th>Event type</th><th>State</th><th>Attempts</th><th>Last status</th><th>Created</th><th>Next attempt</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono"><a href="#detail">dl_5e91</a></td><td class="mono">branch.pushed <span class="dim">v1</span></td><td><span class="badge warn">pending</span></td><td>1</td><td>503</td><td class="mono">2026-12-20 11:01</td><td class="mono">2026-12-20 11:06</td></tr>
+                  <tr><td class="mono"><a href="#detail">dl_5e90</a></td><td class="mono">merge_request.merged <span class="dim">v1</span></td><td><span class="badge ok">delivered</span></td><td>1</td><td>200</td><td class="mono">2026-12-20 10:42</td><td class="mono"></td></tr>
+                  <tr id="parked"><td class="mono"><a href="#detail">dl_5e8c</a></td><td class="mono">branch.pushed <span class="dim">v1</span></td><td><span class="badge err">parked</span></td><td>8</td><td>503</td><td class="mono">2026-12-19 22:10</td><td class="mono"></td></tr>
+                  <tr><td class="mono"><a href="#detail">dl_5e7a</a></td><td class="mono">lock.changed <span class="dim">v1</span></td><td><span class="badge ok">delivered</span></td><td>2</td><td>200</td><td class="mono">2026-12-19 09:30</td><td class="mono"></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot"><div class="row" style="justify-content: space-between"><span class="dim small">Newest first. Deliveries and their attempts are kept for 14 days.</span><button class="btn sm" type="button">Older</button></div></div>
+          </div>
+
+          <div class="panel" id="detail">
+            <div class="panel-head"><div class="panel-title">Delivery <span class="mono">dl_5e8c</span></div><div class="panel-meta"><span class="badge err">parked</span></div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              <div class="row" style="gap: 16px; flex-wrap: wrap"><span><span class="dim">Event type</span> <span class="mono">branch.pushed</span> <span class="dim">v1</span></span><span><span class="dim">Created</span> <span class="mono">2026-12-19 22:10 UTC</span></span><span><span class="dim">Attempts</span> 8</span><span><span class="dim">Last status</span> <span class="mono">503</span></span></div>
+              <div class="dim small">The id is also the <span class="mono">webhook-id</span> header, the same for every attempt and redelivery.</div>
+              <div class="dim small">Request body, the envelope as sent</div>
+              <pre class="body">{
+  "type": "branch.pushed",
+  "version": 1,
+  "timestamp": "2026-12-20T10:42:07Z",
+  "resource": { "kind": "repository", "id": "9f3c1d0e5a7b4c2e8d6f1a0b3c5e7d92" },
+  "data": {
+    "branch": { "id": "b_81c2", "name": "main" },
+    "previous_head": "c41f9e2",
+    "head": "7ab03d1",
+    "pushed_by": "user:7f3a9c21",
+    "first_push": false
+  }
+}</pre>
+              <div class="dim small">Bodies are cut at 20 KiB; a cut body is marked <span class="badge plain">truncated</span>.</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Attempts</div><div class="panel-meta">8, oldest first</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="panel" style="box-shadow: none">
+                <div class="panel-head"><div class="panel-title">Attempt 1</div><div class="panel-meta"><span class="badge err">503</span></div></div>
+                <div class="panel-body stack" style="gap: 8px">
+                  <div class="row" style="gap: 16px"><span class="mono">2026-12-19 22:10:02 UTC</span><span class="mono">112 ms</span></div>
+                  
+                  <div class="dim small">Response body</div><pre class="body">upstream unavailable</pre>
+                </div>
+              </div>
+
+              <div class="panel" style="box-shadow: none">
+                <div class="panel-head"><div class="panel-title">Attempt 2</div><div class="panel-meta"><span class="badge err">no response</span></div></div>
+                <div class="panel-body stack" style="gap: 8px">
+                  <div class="row" style="gap: 16px"><span class="mono">2026-12-19 22:10:07 UTC</span><span class="mono">15000 ms</span></div>
+                  <div class="banner err"><div class="grow">Transport error: <span class="mono">timeout</span> (15 s)</div></div>
+                  <div class="dim small">Response body</div><pre class="body"><span class="dim">(none)</span></pre>
+                </div>
+              </div>
+
+              <div class="panel" style="box-shadow: none">
+                <div class="panel-head"><div class="panel-title">Attempt 8</div><div class="panel-meta"><span class="badge err">503</span></div></div>
+                <div class="panel-body stack" style="gap: 8px">
+                  <div class="row" style="gap: 16px"><span class="mono">2026-12-20 21:45:07 UTC</span><span class="mono">95 ms</span></div>
+                  
+                  <div class="dim small">Response body (cut at 4 KiB)</div><pre class="body">upstream unavailable &hellip; <span class="dim">[truncated]</span></pre>
+                </div>
+              </div>
+              <div class="dim small">Attempts 3 to 7 are listed the same way, at +5 min, +30 min, +2 h, +5 h, +10 h and +6 h after the one before (the first at +5 s): 8 attempts over about 23.5 h, then parked.</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Redeliver</div></div>
+            <div class="panel-body"><div class="form">
+              <div class="muted">Queues <span class="mono">dl_5e8c</span> again under the same id with a fresh retry schedule. Allowed for a parked or delivered delivery.</div>
+              <div class="form-actions"><button class="btn primary" type="submit">Redeliver</button></div>
+            </div></div>
+            <div class="panel-body stack" style="gap: 10px; border-top: 1px solid var(--border)">
+              <div class="banner info"><div class="grow">Queued again. A new attempt follows shortly.</div></div>
+              <div class="banner err"><div class="grow">Conflict: this delivery is still pending, or its subscription is disabled. Re-enable the subscription first.</div></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Delivery <span class="mono">dl_5e91</span>, request body cut</div><div class="panel-meta"><span class="badge plain">truncated</span></div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="banner warn"><div class="grow">The request body was cut at 20 KiB (<span class="mono">request_truncated</span>); the receiver got the whole envelope.</div></div>
+              <pre class="body">{
+  "type": "branch.pushed",
+  "version": 1,
+  "timestamp": "2026-12-20T11:01:12Z",
+  "resource": { "kind": "repository", "id": "9f3c1d0e5a7b4c2e8d6f1a0b3c5e7d92" },
+  "data": { "branch": { "id": "b_81c2", "name": "main" }, "previous_head": "7ab03d1", "head": "e90b4a6" &hellip; <span class="dim">[truncated]</span></pre>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Error states</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="banner err"><div class="grow">NotFound: this delivery does not exist, was removed after 14 days, or you cannot see it.</div></div>
+            </div>
+          </div>
+        </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

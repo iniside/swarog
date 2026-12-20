@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: ashfall-game webhooks</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+    .md h2 { font-size: 16px; margin: 0 0 8px; }
+    .md h3 { font-size: 13px; margin: 16px 0 6px; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .clone { display: flex; align-items: center; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clone .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+
+    .secret { font-family: var(--font-mono); font-size: 13px; padding: 8px 10px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); word-break: break-all; }
+    pre.body { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; margin: 0; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .evgrp { margin-bottom: 8px; }
+    .evrow { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko Tanaka#2260</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-settings.html">Settings</a><span class="sep">/</span><span class="cur">Webhooks</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge ok">admin</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <!-- A signed-in viewer without write access sees here: <span class="ro-chip">Read only</span> (states.html, readonly) -->
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab" href="repo-issues.html">Issues <span class="count">28</span></a>
+        <a class="tab" href="repo-roadmap.html">Roadmap <span class="count">3</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+        <a class="tab on" href="repo-settings.html">Settings</a>
+      </div>
+      <div class="tabs subtabs" style="padding: 0 8px; margin-bottom: 12px">
+        <a class="tab" href="repo-settings.html">General</a>
+        <a class="tab" href="repo-tracker-settings.html">Issues &amp; Docs</a>
+        <a class="tab" href="repo-tracker-duplicates.html">Duplicates <span class="count">3</span></a>
+        <a class="tab on" href="repo-webhooks.html">Webhooks <span class="count">3</span></a>
+      </div>
+
+      <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Webhooks</div><div class="panel-meta">3</div></div>
+            <div class="panel-body flush">
+              <table class="tbl">
+                <thead><tr><th>Endpoint</th><th>Event types</th><th>State</th><th>Last delivery</th><th>Creator</th><th class="act"></th></tr></thead>
+                <tbody>
+                  <tr><td><div class="mono">https://hooks.ashfall.example/lorehub</div><div class="dim small">Build server trigger</div></td><td><span class="mono">branch.pushed</span>, <span class="mono">merge_request.merged</span></td><td><span class="badge ok">active</span> <span class="dim small">revision 3</span></td><td><a href="repo-webhook-deliveries.html"><span class="badge ok">delivered</span> 200</a><div class="dim small">2026-12-20 10:42 UTC</div></td><td class="mono">Aiko Tanaka#2260</td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end; flex-wrap: wrap"><button class="btn sm " type="button">Ping</button><button class="btn sm " type="button">Edit</button><button class="btn sm " type="button">Rotate secret</button><button class="btn sm " type="button">Disable</button><button class="btn sm danger-ghost" type="button">Delete</button><a class="btn sm" href="repo-webhook-deliveries.html">Deliveries</a></div></td></tr>
+                  <tr><td><div class="mono">https://chat.ashfall.example/hooks/9f2c</div><div class="dim small">Team chat</div></td><td><span class="mono">merge_request.opened</span>, <span class="mono">merge_request.reviewed</span>, <span class="mono">merge_request.closed</span></td><td><span class="badge err">disabled</span> <span class="dim small">failing: four deliveries parked in a row</span></td><td><a href="repo-webhook-deliveries.html#parked"><span class="badge err">parked</span> 503</a><div class="dim small">2026-12-19 22:10 UTC</div></td><td class="mono">Elena Ruiz#3307</td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end; flex-wrap: wrap"><button class="btn sm " type="button">Ping</button><button class="btn sm " type="button">Edit</button><button class="btn sm primary" type="button">Re-enable</button><button class="btn sm " type="button">Rotate secret</button><button class="btn sm danger-ghost" type="button">Delete</button><a class="btn sm" href="repo-webhook-deliveries.html">Deliveries</a></div></td></tr>
+                  <tr><td><div class="mono">https://old.ashfall.example/hook</div><div class="dim small">Retired CI</div></td><td><span class="mono">lock.changed</span></td><td><span class="badge err">disabled</span> <span class="dim small">creator_lost_access: the creator (unknown user) no longer holds read</span></td><td><span class="dim">no delivery yet</span></td><td><span class="dim">unknown user</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end; flex-wrap: wrap"><button class="btn sm " type="button">Ping</button><button class="btn sm " type="button">Edit</button><button class="btn sm primary" type="button">Re-enable</button><button class="btn sm " type="button">Rotate secret</button><button class="btn sm danger-ghost" type="button">Delete</button></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot"><span class="dim small">Data sources: the portal turns <span class="mono">creator_id</span> into a handle with the <span class="mono">lorehub.users</span> op, one call per page as it does for authors; an id it cannot resolve (or no id) shows "unknown user". The reason text is the portal's fixed sentence for each <span class="mono">DISABLED_*</span> constant, plus that handle.</span></div>
+            <div class="panel-foot"><span class="dim small">Disabled reasons: <span class="mono">manager</span> (someone turned it off), <span class="mono">failing</span> (four deliveries parked in a row), <span class="mono">gone</span> (the endpoint answered 410), <span class="mono">creator_lost_access</span> (the creator no longer holds read), <span class="mono">creator_deleted</span> (the creator's account was deleted). Re-enable makes you the creator and resets the failure count.</span></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Webhook created</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="banner info"><div class="grow">The webhook for <span class="mono">https://hooks.ashfall.example/lorehub</span> is active. Copy its secret now.</div></div>
+              <div class="row" style="gap: 8px"><div class="secret grow">whsec_Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo=</div><button class="btn" type="button">Copy</button></div>
+              <div class="dim small">This is the only time the secret is shown. Receivers verify the <span class="mono">webhook-signature</span> header with it.</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Secret rotated</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="banner info"><div class="grow">The old secret stopped signing at once. Update your receiver with the new one.</div></div>
+              <div class="row" style="gap: 8px"><div class="secret grow">whsec_Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo=</div><button class="btn" type="button">Copy</button></div>
+              <div class="dim small">This is the only time the secret is shown. Receivers verify the <span class="mono">webhook-signature</span> header with it.</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Ping result</div><div class="panel-meta"><span class="badge ok">200</span></div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="dim small">Sent one <span class="mono">webhooks.ping</span> to <span class="mono">https://hooks.ashfall.example/lorehub</span>. A ping is not logged as a delivery and never changes the state or the failure count.</div>
+              <div class="row" style="gap: 16px"><span>Attempt 1</span><span class="mono">2026-12-20 11:02:14 UTC</span><span class="mono">48 ms</span></div>
+              <div class="dim small">Response body</div>
+              <pre class="body">ok</pre>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Ping result</div><div class="panel-meta"><span class="badge err">no response</span></div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="dim small">Sent one <span class="mono">webhooks.ping</span> to <span class="mono">https://old.ashfall.example/hook</span>.</div>
+              <div class="row" style="gap: 16px"><span>Attempt 1</span><span class="mono">2026-12-20 11:03:40 UTC</span><span class="mono">15000 ms</span></div>
+              <div class="banner err"><div class="grow">Transport error: <span class="mono">timeout</span> (15 s)</div></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Add webhook</div></div>
+            <div class="panel-body">
+              <div class="form">
+                <label class="fl" for="au">URL</label>
+                <div><input id="au" class="input mono" style="width: 100%" placeholder="https://hooks.example.com/lorehub" value=""><div class="help">HTTPS, resolving to a public address. At most 2048 bytes.</div></div>
+                <label class="fl" for="ad">Description</label>
+                <div><input id="ad" class="input" style="width: 100%" placeholder="What this endpoint is for" value=""><div class="help">Optional, at most 1024 bytes.</div></div>
+                <div class="fl">Event types</div>
+                <div>
+                  <div class="evgrp"><div class="dim small" style="margin-bottom: 4px">lorehub</div>
+                    <label class="evrow"><input type="checkbox" checked><span class="mono">branch.pushed</span><span class="dim small">v1, a branch moved to a new head. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">branch.created</span><span class="dim small">v1, a branch was created. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">branch.deleted</span><span class="dim small">v1, a branch was deleted. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">lock.changed</span><span class="dim small">v1, a file lock was taken, released or broken. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">repository.changed</span><span class="dim small">v1, the repository was renamed or its visibility changed. Needs <span class="mono">read</span> on the repository.</span></label>
+                  </div>
+                  <div class="evgrp"><div class="dim small" style="margin-bottom: 4px">review</div>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.opened</span><span class="dim small">v1, a merge request was opened. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.updated</span><span class="dim small">v1, a merge request got a new head. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.commented</span><span class="dim small">v1, a comment was added. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.reviewed</span><span class="dim small">v1, a verdict was given. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.closed</span><span class="dim small">v1, a merge request was closed. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.reopened</span><span class="dim small">v1, a merge request was reopened. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.merged</span><span class="dim small">v1, a merge request was merged. Needs <span class="mono">read</span> on the repository.</span></label>
+                  </div>
+                  <div class="help">Every type the sources declare for this kind is listed, from <span class="mono">sources</span>. At least one is required; a type whose read action you do not hold is refused (Forbidden) when you save.</div>
+                </div>
+                
+                <div class="form-actions"><button class="btn primary" type="submit">Add webhook</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Edit webhook</div><div class="panel-meta"><span class="mono">revision 3</span></div></div>
+            <div class="panel-body">
+              <div class="form">
+                <label class="fl" for="eu">URL</label>
+                <div><input id="eu" class="input mono" style="width: 100%" placeholder="https://hooks.example.com/lorehub" value="https://hooks.ashfall.example/lorehub"><div class="help">HTTPS, resolving to a public address. At most 2048 bytes.</div></div>
+                <label class="fl" for="ed">Description</label>
+                <div><input id="ed" class="input" style="width: 100%" placeholder="What this endpoint is for" value="Build server trigger"><div class="help">Optional, at most 1024 bytes.</div></div>
+                <div class="fl">Event types</div>
+                <div>
+                  <div class="evgrp"><div class="dim small" style="margin-bottom: 4px">lorehub</div>
+                    <label class="evrow"><input type="checkbox" checked><span class="mono">branch.pushed</span><span class="dim small">v1, a branch moved to a new head. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">branch.created</span><span class="dim small">v1, a branch was created. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">branch.deleted</span><span class="dim small">v1, a branch was deleted. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">lock.changed</span><span class="dim small">v1, a file lock was taken, released or broken. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">repository.changed</span><span class="dim small">v1, the repository was renamed or its visibility changed. Needs <span class="mono">read</span> on the repository.</span></label>
+                  </div>
+                  <div class="evgrp"><div class="dim small" style="margin-bottom: 4px">review</div>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.opened</span><span class="dim small">v1, a merge request was opened. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.updated</span><span class="dim small">v1, a merge request got a new head. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.commented</span><span class="dim small">v1, a comment was added. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.reviewed</span><span class="dim small">v1, a verdict was given. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.closed</span><span class="dim small">v1, a merge request was closed. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox"><span class="mono">merge_request.reopened</span><span class="dim small">v1, a merge request was reopened. Needs <span class="mono">read</span> on the repository.</span></label>
+                    <label class="evrow"><input type="checkbox" checked><span class="mono">merge_request.merged</span><span class="dim small">v1, a merge request was merged. Needs <span class="mono">read</span> on the repository.</span></label>
+                  </div>
+                  <div class="help">Every type the sources declare for this kind is listed, from <span class="mono">sources</span>. At least one is required; a type whose read action you do not hold is refused (Forbidden) when you save.</div>
+                </div>
+                <div class="dim small" style="grid-column: 1 / -1">Saving names revision 3; if it changed meanwhile you get a conflict. The secret is not shown or changed here (use Rotate secret).</div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save changes</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title" style="color: var(--err)">Delete subscription</div></div>
+            <div class="panel-body"><div class="form">
+              <div class="muted">Deleting <span class="mono">https://old.ashfall.example/hook</span> also deletes its delivery log. This cannot be undone.</div>
+              <div class="form-actions"><button class="btn danger" type="submit">Delete subscription</button><button class="btn" type="button">Cancel</button></div>
+            </div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Webhooks</div><div class="panel-meta">0 (empty list)</div></div>
+            <div class="panel-body"><div class="dim" style="padding: 12px 0">No webhooks yet. Add one below to have this repository POST its events to your URL.</div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Error states</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="banner err"><div class="grow">Invalid: the URL must be HTTPS and resolve to a public address.</div></div>
+              <div class="banner err"><div class="grow">Invalid: pick at least one event type.</div></div>
+              <div class="banner err"><div class="grow">Forbidden: you do not hold <span class="mono">read</span> on this repository, so you cannot subscribe to <span class="mono">branch.pushed</span>.</div></div>
+              <div class="banner err"><div class="grow">The subscription changed since you loaded this page. Reload and try again.</div></div>
+              <div class="banner err"><div class="grow">NotFound: this webhook does not exist (it may have been deleted), or you cannot see it.</div></div>
+              <div class="banner err"><div class="grow">Webhooks are unavailable right now. Try again later.</div></div>
+            </div>
+          </div>
+        </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
