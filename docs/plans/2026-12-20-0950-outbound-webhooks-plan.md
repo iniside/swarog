@@ -1,5 +1,5 @@
 # Outbound webhooks
-Version: 6
+Version: 7
 
 Priority: next
 Area: lore
@@ -79,7 +79,9 @@ Declaration rules:
   read (step 2c).
 - Send: through `core/outbound` (no proxy, no redirects, SSRF guard connecting to the validated address, operator
   allowlist), 15 s timeout, response body kept up to 4 KiB. 2xx is success; 3xx, 4xx, 5xx and transport errors are
-  failures; 410 disables the subscription at once; `retry-after` is honoured up to the next scheduled attempt's cap.
+  failures; 410 disables the subscription at once; `retry-after` (seconds) may lengthen a wait, never shorten it: the wait is the
+  scheduled one or the asked one if longer, capped at the next schedule entry (the scheduled wait for the last; owner,
+  2026-12-20).
 - Retry schedule after the first attempt: 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 6 h (about 23.5 h in all), then the
   delivery is `parked`. A parked delivery adds one to the subscription's consecutive-failure count and a delivered one
   resets it; at 4 the subscription is `disabled` (reason `failing`) and its pending deliveries park. So a dead endpoint is
