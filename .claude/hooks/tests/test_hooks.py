@@ -400,6 +400,60 @@ class HookCases(unittest.TestCase):
             extra.append(("git_safety_hook", shc("git checkout CLAUDE.md", tool, cwd="C:/Windows"), "silent"))
         self.check("git_safety_hook", extra)
 
+    def test_message_files(self):
+        d = _TEMP.name.replace("\\", "/")
+        good, bad = d + "/good.txt", d + "/bad.txt"
+        with open(good, "w", encoding="utf-8") as f:
+            f.write("fix: x\n\n" + TR + "\n")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("fix: x\n")
+        missing = d + "/missing.txt"
+        forms = [
+            "git commit -F %s", "git commit -F%s", "git commit --file %s",
+            "git commit --file=%s", "git commit -aF %s", "git commit --amend -F %s",
+            "tracker main commit --message-file %s --paths-file p.txt",
+            "tracker --profile x main commit --message-file %s --paths-file p.txt",
+            "tracker --profile=x main commit --message-file=%s --paths-file p.txt",
+            "tracker --json main commit --message-file %s --paths-file p.txt",
+            "tracker --json --profile x main commit --message-file %s --paths-file p.txt",
+            "tracker --profile x --json main commit --message-file %s --paths-file p.txt",
+            "tracker --profile=x --json main commit --message-file %s --paths-file p.txt",
+            "git commit -F '%s'", "git commit -F \"%s\"", "git commit --file=\"%s\"",
+            "tracker --json main commit --message-file \"%s\" --paths-file p.txt",
+        ]
+        for tool in SHELL_TOOLS:
+            for form in forms:
+                for path, want in ((good, "silent"), (bad, "deny"), (missing, "deny")):
+                    with self.subTest(tool=tool, form=form, file=os.path.basename(path)):
+                        cmd = form % path
+                        self.assertEqual(run("git_safety_hook", shc(cmd, tool)), want)
+            for cmd in ("git commit -F -", "echo fix | git commit -F -", "git commit -F"):
+                with self.subTest(tool=tool, cmd=cmd):
+                    self.assertEqual(run("git_safety_hook", shc(cmd, tool)), "deny")
+            with self.subTest(tool=tool, cmd="stdin with trailer"):
+                self.assertEqual(
+                    run("git_safety_hook", shc("echo '" + TR + "' | git commit -F -", tool)),
+                    "silent")
+            for sub in ("back\\slash dir", "sp ace"):
+                qd = os.path.join(_TEMP.name, sub)
+                os.makedirs(qd, exist_ok=True)
+                qg, qb = os.path.join(qd, "good.txt"), os.path.join(qd, "bad.txt")
+                with open(qg, "w", encoding="utf-8") as f:
+                    f.write("fix: x\n\n" + TR + "\n")
+                with open(qb, "w", encoding="utf-8") as f:
+                    f.write("fix: x\n")
+                for q in ('"', "'"):
+                    for form in ("git commit -F %s%s%s",
+                                 "tracker --json main commit --message-file %s%s%s"):
+                        for path, want in ((qg, "silent"), (qb, "deny")):
+                            with self.subTest(tool=tool, form=form, quote=q, sub=sub, want=want):
+                                self.assertEqual(
+                                    run("git_safety_hook", shc(form % (q, path, q), tool)), want)
+            with self.subTest(tool=tool, cmd="relative"):
+                self.assertEqual(
+                    run("git_safety_hook", shc("git commit -F nope-" + uuid.uuid4().hex, tool)),
+                    "deny")
+
     def test_post_commit(self):
         extra = [("post_commit_review_reminder", pc(c, t, o), w)
                  for t in SHELL_TOOLS for c, o, w in POST]

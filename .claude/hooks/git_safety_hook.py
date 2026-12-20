@@ -202,6 +202,89 @@ def skips_verify(args):
     return False
 
 
+MSG_FILE_REASON = (
+    "core-rules.md Commit Message Format: the message file must exist before the call and "
+    "end with `Co-Authored-By: Claude <Family> <Version> <noreply@anthropic.com>`, filled "
+    "with the identity that actually executed (see .agents/adapters/claude.md -> Commit "
+    "Trailers). Write the file, with the trailer, in an earlier call, then retry. "
+)
+WORD = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)+")
+WORD_PIECE = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s\"']+)")
+
+
+def raw_words(flat):
+    return ["".join(g for p in WORD_PIECE.findall(w) for g in p) for w in WORD.findall(flat)]
+
+
+def program(word):
+    return re.split(r"[/\\]", word)[-1].lower().removesuffix(".exe")
+
+
+def git_commit_words(words):
+    for i, w in enumerate(words):
+        if w == "commit" and any(program(x) == "git" for x in words[:i]):
+            return words[i + 1:]
+    return None
+
+
+def tracker_main_commit_words(words):
+    for i, w in enumerate(words):
+        if program(w) != "tracker":
+            continue
+        j = i + 1
+        while j < len(words):
+            if words[j] == "--json" or words[j].startswith("--profile="):
+                j += 1
+            elif words[j] == "--profile":
+                j += 2
+            else:
+                break
+        if words[j:j + 2] == ["main", "commit"]:
+            return words[j + 2:]
+    return None
+
+
+SHORT_MSG_FILE = re.compile(r"-[^mFCctuS\W\d]*F(.*)")
+
+
+def commit_message_files(args):
+    files = []
+    for i, a in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if a == "--file" or a == "--message-file":
+            files.append(nxt)
+        elif a.startswith("--file=") or a.startswith("--message-file="):
+            files.append(a.split("=", 1)[1])
+        elif not a.startswith("--"):
+            m = SHORT_MSG_FILE.fullmatch(a)
+            if m:
+                files.append(m.group(1) or nxt)
+    return files
+
+
+def message_file_text(path, cwd):
+    if re.fullmatch(r"/[a-zA-Z]/.*", path) and os.name == "nt":
+        path = path[1] + ":" + path[2:]
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def message_file_denial(path, cwd):
+    if not path or path == "-":
+        return MSG_FILE_REASON + "Standard input cannot be read before the call."
+    try:
+        text = message_file_text(path, cwd)
+    except Exception:
+        return (MSG_FILE_REASON + "The file `%s` could not be read: it must exist before the "
+                "call, at an absolute path or one relative to the session directory." % path)
+    if not TRAILER.search(text):
+        return MSG_FILE_REASON + "The file `%s` has no trailer." % path
+    return None
+
+
 def deny_reason(flat, code, raw_command, cwd):
     if re.search(r"\b(rm|del|remove-item|ri)\b.*\.git[/\\]index(?!\.lock)(\b|$|['\"\s])",
                  flat, re.I):
@@ -245,10 +328,26 @@ def deny_reason(flat, code, raw_command, cwd):
                     "made this turn, with nothing committed since — other agents commit "
                     "on master.")
 
+    words = raw_words(flat)
+    tracker_args = tracker_main_commit_words(words)
+    if tracker_args is not None:
+        for path in commit_message_files(tracker_args):
+            reason = message_file_denial(path, cwd)
+            if reason:
+                return reason
+
     for args in git_args(code, "commit"):
         if skips_verify(args):
             return ("core-rules.md Commit Message Format: never skip the commit-msg hook "
                     "(--no-verify / -n); fix the message instead.")
+        stdin_message = False
+        for path in commit_message_files(git_commit_words(words) or args):
+            if path == "-":
+                stdin_message = True
+                continue
+            reason = message_file_denial(path, cwd)
+            if reason:
+                return reason
         if "--amend" in args or "--no-edit" in args:
             continue
         visible_message = (
@@ -256,6 +355,8 @@ def deny_reason(flat, code, raw_command, cwd):
                 for a in args) or
             "<<" in raw_command or "@'" in raw_command or '@"' in raw_command or
             re.search(r"co-authored-by", raw_command, re.I))
+        if stdin_message and not visible_message:
+            return MSG_FILE_REASON + "Standard input cannot be read before the call."
         if visible_message and not TRAILER.search(raw_command):
             return ("core-rules.md Commit Message Format: every commit message ends with "
                     "`Co-Authored-By: Claude <Family> <Version> <noreply@anthropic.com>`, "
