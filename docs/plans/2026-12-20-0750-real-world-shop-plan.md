@@ -353,7 +353,7 @@ service; sealed secret writes (D13); fake ERP controls). (b) After 10a and 9. (c
 ### Step 10c (SWG-385): Admin views [mockup-implementer, sonnet, medium]
 
 (a) `core/admin` templates and `admin.js` for the 10b providers, per the mockup-implementation skill. (b) After 10b.
-Verification: the admin golden test.
+Also (owner, 2026-12-20): the ERP mockup's "Sync now" button (an erp admin action that runs one sync pass now under the sync lease; its backend part goes to a core-implementer part of this step) and the nav counter on the ERP entry (open attention rows). Verification: the admin golden test.
 
 ### Step 11 (SWG-386): Storefront demo [core-implementer, sonnet, medium]
 
