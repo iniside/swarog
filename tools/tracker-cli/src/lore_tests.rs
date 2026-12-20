@@ -19,12 +19,15 @@ struct Call {
     env: Vec<(String, String)>,
     remove: Vec<String>,
     dir: Option<PathBuf>,
+    /// Came through `capture_all`.
+    all: bool,
 }
 
-/// Records each call and answers with a fixed exit code.
+/// Records each call and answers with a fixed exit code, and `stderr` on `capture_all`.
 struct Recording {
     calls: RefCell<Vec<Call>>,
     code: i32,
+    stderr: String,
 }
 
 impl Recording {
@@ -32,6 +35,14 @@ impl Recording {
         Recording {
             calls: RefCell::new(Vec::new()),
             code,
+            stderr: String::new(),
+        }
+    }
+
+    fn failing(code: i32, stderr: &str) -> Self {
+        Recording {
+            stderr: stderr.to_string(),
+            ..Recording::new(code)
         }
     }
 
@@ -47,6 +58,7 @@ impl Recording {
             env,
             remove,
             dir: dir.map(Path::to_path_buf),
+            all: false,
         });
     }
 }
@@ -74,6 +86,19 @@ impl Runner for Recording {
     ) -> Result<(i32, String), Fail> {
         self.record(program, args, env, remove, dir);
         Ok((self.code, String::new()))
+    }
+
+    fn capture_all(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<(i32, String, String), Fail> {
+        self.record(program, args, env, remove, dir);
+        self.calls.borrow_mut().last_mut().unwrap().all = true;
+        Ok((self.code, String::new(), self.stderr.clone()))
     }
 }
 
@@ -544,4 +569,92 @@ fn lore_command_sets_the_cwd_only_when_a_dir_is_given() {
     let dir = Path::new("G:/slots/slot-1");
     assert_eq!(command("lore", &[], &[], &[], Some(dir)).get_current_dir(), Some(dir));
     assert_eq!(command("lore", &[], &[], &[], None).get_current_dir(), None);
+}
+
+fn repository_call(argv: &[&str]) -> (Option<PathBuf>, Vec<String>) {
+    let dir = root(true, false);
+    let runner = Recording::new(0);
+    assert_eq!(lore_with(&dir.env(), argv, &runner), Ok(0));
+    let calls = runner.calls.borrow();
+    (calls[0].dir.clone(), calls[0].args.clone())
+}
+
+#[test]
+fn a_repository_flag_sets_the_cwd_before_or_after_the_subcommand_and_with_equals() {
+    let repo = TempDir::new();
+    let abs = repo.path.to_str().unwrap().to_string();
+    let (dir, args) = repository_call(&["lore", "--", "--repository", &abs, "status"]);
+    assert_eq!(
+        (dir, args),
+        (
+            Some(repo.path.clone()),
+            vec!["--repository".into(), abs.clone(), "status".into()]
+        )
+    );
+    let (dir, args) = repository_call(&["lore", "--", "stage", "a.rs", "--repository", &abs]);
+    assert_eq!(
+        (dir, args),
+        (
+            Some(repo.path.clone()),
+            vec!["stage".into(), "a.rs".into(), "--repository".into(), abs.clone()]
+        )
+    );
+    let eq = format!("--repository={abs}");
+    let (dir, args) = repository_call(&["lore", "--", "status", &eq]);
+    assert_eq!((dir, args), (Some(repo.path.clone()), vec!["status".into(), eq]));
+}
+
+#[test]
+fn a_relative_repository_is_made_absolute_in_the_cwd_and_the_argument() {
+    let cwd = std::env::current_dir().unwrap();
+    let want = cwd.join("../x");
+    let (dir, args) = repository_call(&["lore", "--", "status", "--repository", "../x"]);
+    assert_eq!(dir, Some(want.clone()));
+    assert_eq!(
+        args,
+        ["status".to_string(), "--repository".into(), want.display().to_string()]
+    );
+    let (dir, args) = repository_call(&["lore", "--", "status", "--repository=../x"]);
+    assert_eq!(dir, Some(want.clone()));
+    assert_eq!(args, ["status".to_string(), format!("--repository={}", want.display())]);
+}
+
+#[test]
+fn a_repository_after_a_bare_double_dash_or_none_leaves_the_cwd_alone() {
+    let (dir, args) = repository_call(&["lore", "--", "stage", "--", "--repository", "../x"]);
+    assert_eq!(dir, None);
+    assert_eq!(args, ["stage", "--", "--repository", "../x"]);
+    let (dir, _) = repository_call(&["lore", "--", "status"]);
+    assert_eq!(dir, None);
+}
+
+fn find_with(runner: &Recording) -> Result<Option<String>, Fail> {
+    let steps = LoreSteps {
+        runner,
+        program: "lore".into(),
+        token: "t".into(),
+        dir: None,
+    };
+    steps.find("swg-1")
+}
+
+#[test]
+fn find_on_not_found_is_quiet_and_returns_none() {
+    let runner = Recording::failing(crate::lore_steps::LORE_NOT_FOUND, "[Error] Not found");
+    assert_eq!(find_with(&runner), Ok(None));
+    let calls = runner.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].all, "the probe must capture stderr instead of inheriting it");
+}
+
+#[test]
+fn find_on_another_failure_carries_the_stderr() {
+    let runner = Recording::failing(1, "[Error] boom\n");
+    let Err(Fail::Failed { message, .. }) = find_with(&runner) else {
+        panic!("expected a refusal");
+    };
+    assert!(
+        message.contains("exited 1") && message.contains("[Error] boom"),
+        "{message}"
+    );
 }

@@ -70,13 +70,21 @@ impl LoreSteps<'_> {
 
     /// The id of branch `name` from `lore branch info <name>`; none when Lore knows no such branch.
     pub(crate) fn find(&self, name: &str) -> Result<Option<String>, Fail> {
-        let (code, stdout) = self.capture(&["branch", "info", name])?;
+        let args: Vec<String> = ["branch", "info", name].map(String::from).to_vec();
+        let (code, stdout, stderr) =
+            self.runner
+                .capture_all(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())?;
         match code {
             0 => {}
             LORE_NOT_FOUND => return Ok(None),
             _ => {
                 return Err(Fail::failed(format!(
-                    "cannot resolve branch {name}: `lore branch info {name}` exited {code}"
+                    "cannot resolve branch {name}: `lore branch info {name}` exited {code}{}",
+                    if stderr.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", stderr.trim_end())
+                    }
                 )))
             }
         }

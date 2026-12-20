@@ -4,7 +4,7 @@
 //! which the Lore CLI would send as the caller's credential and is removed. The child's exit code is
 //! tracker's own exit code (a signal-killed child exits 1), so codes 2 and 3 are the Lore CLI's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::args::Args;
@@ -41,6 +41,18 @@ pub trait Runner {
         remove: &[&str],
         dir: Option<&Path>,
     ) -> Result<(i32, String), Fail>;
+    /// Runs with stdout and stderr both captured; the exit code, stdout and stderr.
+    fn capture_all(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<(i32, String, String), Fail> {
+        let (code, stdout) = self.capture(program, args, env, remove, dir)?;
+        Ok((code, stdout, String::new()))
+    }
 }
 
 /// The real process runner.
@@ -102,6 +114,25 @@ impl Runner for Process {
             String::from_utf8_lossy(&output.stdout).into_owned(),
         ))
     }
+
+    fn capture_all(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<(i32, String, String), Fail> {
+        let output = command(program, args, env, remove, dir)
+            .stdin(Stdio::inherit())
+            .output()
+            .map_err(|err| spawn_failure(program, err))?;
+        Ok((
+            code(output.status),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ))
+    }
 }
 
 /// The Lore binary: `LORE_BIN`, else `lore`.
@@ -144,7 +175,39 @@ pub fn lore(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner) -> Resul
     if let Some(at) = signs {
         lore_args[at] = sign(ctx, args, &lore_args[at])?;
     }
-    runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)], REMOVED_VARS, None)
+    let dir = repository_dir(&mut lore_args)?;
+    runner.run(
+        &program(ctx),
+        &lore_args,
+        &[(TOKEN_VAR, &token)],
+        REMOVED_VARS,
+        dir.as_deref(),
+    )
+}
+
+/// The directory of the first `--repository` before a bare `--`, made absolute in the words too so
+/// Lore does not resolve it again from that directory (it resolves `stage` paths against its cwd).
+fn repository_dir(words: &mut [String]) -> Result<Option<PathBuf>, Fail> {
+    let mut at = 0;
+    while at < words.len() && words[at] != "--" {
+        let (value, prefix) = match words[at].strip_prefix("--repository=") {
+            Some(value) => (value.to_string(), "--repository="),
+            None if words[at] == "--repository" && at + 1 < words.len() => {
+                at += 1;
+                (words[at].clone(), "")
+            }
+            None => {
+                at += 1 + flag_width(&words[at], &[]);
+                continue;
+            }
+        };
+        let cwd =
+            std::env::current_dir().map_err(|err| Fail::failed(format!("cannot read the working directory: {err}")))?;
+        let dir = cwd.join(value);
+        words[at] = format!("{prefix}{}", dir.display());
+        return Ok(Some(dir));
+    }
+    Ok(None)
 }
 
 /// Lore's global flags that take a value, and how many words each takes: they are legal before and
