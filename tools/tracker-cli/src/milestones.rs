@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::args::{self, Args};
 use crate::http::Session;
-use crate::items::{is_uuid, text_of};
+use crate::items::{self, is_uuid, text_of};
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
 
@@ -47,13 +47,7 @@ pub(crate) fn resolve(session: &Session, project: &str, given: &str) -> Result<R
         let milestone = &found["milestone"];
         return Ok(Resolved {
             id: text_of(milestone, "id"),
-            row: Some(Row {
-                title: text_of(milestone, "title"),
-                state: text_of(milestone, "state"),
-                version: milestone["version"]
-                    .as_i64()
-                    .ok_or_else(|| Fail::failed(format!("unreadable milestone answer for {given}: no version")))?,
-            }),
+            row: Some(row_of(milestone, given)?),
         });
     }
     let titles: Vec<String> = rows.iter().map(|row| text_of(&row["milestone"], "title")).collect();
@@ -65,6 +59,54 @@ pub(crate) fn resolve(session: &Session, project: &str, given: &str) -> Result<R
     Err(Fail::usage(format!(
         "no milestone `{given}` in {project}; the milestones are: {known}"
     )))
+}
+
+fn row_of(milestone: &Value, given: &str) -> Result<Row, Fail> {
+    Ok(Row {
+        title: text_of(milestone, "title"),
+        state: text_of(milestone, "state"),
+        version: milestone["version"]
+            .as_i64()
+            .ok_or_else(|| Fail::failed(format!("unreadable milestone answer for {given}: no version")))?,
+    })
+}
+
+/// The row of a resolved milestone: the one the resolver read, else the project's one list answer searched by id; an
+/// id the list lacks is a usage error.
+pub(crate) fn row(session: &Session, project: &str, resolved: &Resolved) -> Result<Row, Fail> {
+    if let Some(row) = &resolved.row {
+        return Ok(row.clone());
+    }
+    let answer = list_answer(session, project)?;
+    rows(&answer)
+        .iter()
+        .find(|row| text_of(&row["milestone"], "id").eq_ignore_ascii_case(&resolved.id))
+        .map(|row| row_of(&row["milestone"], &resolved.id))
+        .unwrap_or_else(|| Err(Fail::usage(format!("no milestone {} in {project}", resolved.id))))
+}
+
+/// A milestone a write targets and the version it expects: `--expected-version` as given, else the row's.
+struct Target {
+    id: String,
+    title: String,
+    version: i64,
+}
+
+fn target(session: &Session, project: &str, given: &str, expected: Option<i64>) -> Result<Target, Fail> {
+    let resolved = resolve(session, project, given)?;
+    let (title, version) = match (expected, &resolved.row) {
+        (Some(version), Some(row)) => (row.title.clone(), version),
+        (Some(version), None) => (resolved.id.clone(), version),
+        (None, _) => {
+            let row = row(session, project, &resolved)?;
+            (row.title, row.version)
+        }
+    };
+    Ok(Target {
+        id: resolved.id,
+        title,
+        version,
+    })
 }
 
 fn list_answer(session: &Session, project: &str) -> Result<Value, Fail> {
@@ -91,6 +133,144 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         answer["unassigned_open"].as_i64().unwrap_or(0)
     ));
     emit(ctx, out, &lines.join("\n"), &answer)
+}
+
+/// `tracker milestone create <title>`: adds an open milestone; no due date or description when not given.
+pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project", "due", "body", "body-file", "on-behalf-of", "model"])?;
+    let title = args::one_word(rest, "the milestone's title")?;
+    let description = items::body(args)?.unwrap_or_default();
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let request = json!({
+        "title": title,
+        "description": description,
+        "due_date": args.value("due")?.unwrap_or_default(),
+        "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
+        "model": items::model(ctx, args)?,
+    });
+    let answer = projects::call(&session, &project, route("tracker.createMilestone"), &request)?;
+    emit(
+        ctx,
+        out,
+        &format!("created {}  {}", text_of(&answer, "title"), text_of(&answer, "id")),
+        &answer,
+    )
+}
+
+/// `tracker milestone edit <m>`: sends only the fields given; `--clear description|due` empties one.
+pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[
+        "project",
+        "expected-version",
+        "current",
+        "title",
+        "due",
+        "body",
+        "body-file",
+        "clear",
+        "on-behalf-of",
+        "model",
+    ])?;
+    let given = args::one_word(rest, "a milestone title or id")?;
+    let expected = items::expected_version(args)?;
+    let title = args.value("title")?.unwrap_or_default();
+    let due = args.value("due")?.unwrap_or_default();
+    let description = items::body(args)?.unwrap_or_default();
+    let clear = clearing(args, !description.is_empty(), !due.is_empty())?;
+    if title.is_empty() && due.is_empty() && description.is_empty() && clear.is_empty() {
+        return Err(Fail::usage(
+            "nothing to change: give --title, --due, --body, --body-file or --clear",
+        ));
+    }
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let target = target(&session, &project, given, expected)?;
+    let request = json!({
+        "milestone": target.id,
+        "expected_version": target.version,
+        "title": title,
+        "description": description,
+        "due_date": due,
+        "clear": clear,
+        "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
+        "model": items::model(ctx, args)?,
+    });
+    let answer = projects::call(&session, &project, route("tracker.editMilestone"), &request)?;
+    emit(
+        ctx,
+        out,
+        &format!("edited {}  (version {})", text_of(&answer, "title"), answer["version"]),
+        &answer,
+    )
+}
+
+/// `--clear` as the op's field names; `description` and `due` only, each once and not also given a value.
+fn clearing(args: &Args, has_description: bool, has_due: bool) -> Result<Vec<&'static str>, Fail> {
+    let mut fields: Vec<&'static str> = Vec::new();
+    for name in args.values("clear") {
+        let (field, given) = match name {
+            "description" => ("description", has_description),
+            "due" => ("due_date", has_due),
+            other => return Err(Fail::usage(format!("--clear {other}: expected description or due"))),
+        };
+        if given {
+            return Err(Fail::usage(format!("--clear {name} with a new value for it")));
+        }
+        if fields.contains(&field) {
+            return Err(Fail::usage(format!("--clear {name} given twice")));
+        }
+        fields.push(field);
+    }
+    Ok(fields)
+}
+
+/// `tracker milestone close|reopen <m>`.
+pub fn change_state(ctx: &Ctx, args: &Args, verb: &str, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project", "expected-version", "current", "on-behalf-of", "model"])?;
+    let given = args::one_word(rest, "a milestone title or id")?;
+    let expected = items::expected_version(args)?;
+    let state = if verb == "close" { "closed" } else { "open" };
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let target = target(&session, &project, given, expected)?;
+    let request = json!({
+        "milestone": target.id,
+        "expected_version": target.version,
+        "state": state,
+        "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
+        "model": items::model(ctx, args)?,
+    });
+    let answer = projects::call(&session, &project, route("tracker.setMilestoneState"), &request)?;
+    emit(
+        ctx,
+        out,
+        &format!(
+            "{} is now {}  (version {})",
+            text_of(&answer, "title"),
+            text_of(&answer, "state"),
+            answer["version"]
+        ),
+        &answer,
+    )
+}
+
+/// `tracker milestone delete <m>`: the items stay, off the milestone.
+pub fn delete(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project", "expected-version", "current", "on-behalf-of", "model"])?;
+    let given = args::one_word(rest, "a milestone title or id")?;
+    let expected = items::expected_version(args)?;
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let target = target(&session, &project, given, expected)?;
+    let request = json!({
+        "milestone": target.id,
+        "expected_version": target.version,
+        "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
+        "model": items::model(ctx, args)?,
+    });
+    let answer = projects::call(&session, &project, route("tracker.deleteMilestone"), &request)?;
+    emit(ctx, out, &format!("deleted {}", target.title), &answer)
 }
 
 /// `tracker milestone show <m>`: the row, the description, the top items, the plans and the last activity.

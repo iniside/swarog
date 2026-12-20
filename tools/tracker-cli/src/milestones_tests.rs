@@ -14,6 +14,7 @@ const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
 const FIRST: &str = "7a7a7a7a-0000-4000-8000-000000000001";
 const SECOND: &str = "7a7a7a7a-0000-4000-8000-000000000002";
 const LIST: &str = r#"{"milestones":[{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","due_date":"2027-01-31","version":3},"done":4,"total":9,"not_done":[{"state":"open","count":3},{"state":"in_progress","count":2}],"top":[]},{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000002","title":"Alpha","state":"closed","due_date":"","version":7},"done":5,"total":5,"not_done":[],"top":[]}],"unassigned_open":6}"#;
+const WRITTEN: &str = r#"{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"closed","description":"","due_date":"","version":4}"#;
 const EMPTY: &str = r#"{"milestones":[],"unassigned_open":0}"#;
 const DETAIL: &str = r#"{"row":{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","description":"Ship the beta","due_date":"2027-01-31","version":3},"done":4,"total":9,"not_done":[{"state":"open","count":3}],"top":[{"key":"TRK-7","title":"Fix it","state":"open","priority":"high"},{"key":"TRK-9","title":"Polish","state":"open","priority":""}]},"plans":[{"slug":"beta-plan","title":"Beta","status":"in progress","done_steps":2,"total_steps":5,"addressed":["TRK-7","TRK-9"]}],"activity":[{"item":"TRK-7","actor":"Agent#1","on_behalf_of":"Boss#0001","model":"opus","at":"2026-12-20T08:00:00Z","changes":{"state":["open","done"]}},{"item":"","actor":"Boss#0001","on_behalf_of":"","model":"","at":"2026-12-19T08:00:00Z","changes":{"due_date":["","2027-01-31"]}}]}"#;
 
@@ -176,4 +177,250 @@ fn an_unknown_title_is_a_usage_error_listing_the_titles() {
     let (code, _, err) = run(&dir.env(), &["milestone", "show", "Gamma"]);
     assert_eq!(code, crate::EXIT_USAGE);
     assert!(err.contains("the milestones are: none"), "{err}");
+}
+
+fn sent(seen: &std::sync::mpsc::Receiver<crate::test_support::Seen>) -> (String, Value) {
+    let request = seen.recv_timeout(WAIT).unwrap();
+    (request.line, serde_json::from_str(&request.body).unwrap())
+}
+
+fn path(suffix: &str) -> String {
+    format!("POST /tracker/projects/{PROJECT_ID}/milestones{suffix} HTTP/1.1")
+}
+
+#[test]
+fn current_takes_the_version_from_the_resolvers_list_answer_and_reads_nothing_else() {
+    let (base, seen) = stub(vec![(200, LIST), (200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["milestone", "close", "beta launch", "--current"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim_end(), "Beta Launch is now closed  (version 4)");
+    assert_eq!(sent(&seen).0, path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/state"));
+    assert_eq!(
+        body,
+        json!({ "milestone": FIRST, "expected_version": 3, "state": "closed", "on_behalf_of": "", "model": "" })
+    );
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn expected_version_sends_the_given_one_not_the_listed_one() {
+    let (base, seen) = stub(vec![(200, LIST), (200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "reopen",
+            "Beta Launch",
+            "--expected-version",
+            "9",
+            "--model",
+            "opus",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sent(&seen).0, path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/state"));
+    assert_eq!(
+        body,
+        json!({ "milestone": FIRST, "expected_version": 9, "state": "open", "on_behalf_of": "", "model": "opus" })
+    );
+}
+
+#[test]
+fn a_uuid_with_current_lists_once_and_looks_the_id_up_in_that_answer() {
+    let (base, seen) = stub(vec![(200, LIST), (200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["milestone", "close", SECOND, "--current"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sent(&seen).0, path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/state"));
+    assert_eq!(body["milestone"], json!(SECOND));
+    assert_eq!(body["expected_version"], json!(7));
+}
+
+#[test]
+fn a_uuid_with_expected_version_makes_no_list_call() {
+    let (base, seen) = stub(vec![(200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["milestone", "close", FIRST, "--expected-version", "3"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sent(&seen).0, path("/state"));
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn a_uuid_the_list_lacks_is_a_usage_error_under_current() {
+    let (base, seen) = stub(vec![(200, LIST)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "close",
+            "7a7a7a7a-0000-4000-8000-0000000000ff",
+            "--current",
+        ],
+    );
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(
+        err.contains("no milestone 7a7a7a7a-0000-4000-8000-0000000000ff in TRK"),
+        "{err}"
+    );
+    assert_eq!(sent(&seen).0, path("/list"));
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn a_write_needs_exactly_one_of_expected_version_and_current() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["milestone", "close", FIRST]);
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(err.contains("exactly one of --expected-version"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn edit_sends_only_the_given_fields_and_maps_clear_due_to_due_date() {
+    let (base, seen) = stub(vec![(200, WRITTEN), (200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--title",
+            "Beta 2",
+            "--clear",
+            "due",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim_end(), "edited Beta Launch  (version 4)");
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/edit"));
+    assert_eq!(
+        body,
+        json!({
+            "milestone": FIRST, "expected_version": 3, "title": "Beta 2", "description": "", "due_date": "",
+            "clear": ["due_date"], "on_behalf_of": "", "model": ""
+        })
+    );
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--due",
+            "2027-02-01",
+            "--body",
+            "Ship it",
+            "--clear",
+            "description",
+        ],
+    );
+    assert_eq!(code, crate::EXIT_USAGE, "{err}");
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--due",
+            "2027-02-01",
+            "--body",
+            "Ship it",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, body) = sent(&seen);
+    assert_eq!(
+        body,
+        json!({
+            "milestone": FIRST, "expected_version": 3, "title": "", "description": "Ship it",
+            "due_date": "2027-02-01", "clear": [], "on_behalf_of": "", "model": ""
+        })
+    );
+}
+
+#[test]
+fn edit_with_nothing_to_change_or_a_bad_clear_is_refused_without_a_call() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["milestone", "edit", FIRST, "--current"]);
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(err.contains("nothing to change"), "{err}");
+    let (code, _, err) = run(
+        &dir.env(),
+        &["milestone", "edit", FIRST, "--current", "--clear", "title"],
+    );
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(err.contains("expected description or due"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn create_sends_empty_due_and_description_when_not_given() {
+    let (base, seen) = stub(vec![(201, WRITTEN), (201, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(
+        &dir.env(),
+        &["milestone", "create", "Beta Launch", "--on-behalf-of", "Boss#0001"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim_end(), format!("created Beta Launch  {FIRST}"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path(""));
+    assert_eq!(
+        body,
+        json!({ "title": "Beta Launch", "description": "", "due_date": "", "on_behalf_of": "Boss#0001", "model": "" })
+    );
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "create",
+            "Beta Launch",
+            "--due",
+            "2027-01-31",
+            "--body",
+            "Ship the beta",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, body) = sent(&seen);
+    assert_eq!(
+        (&body["description"], &body["due_date"]),
+        (&json!("Ship the beta"), &json!("2027-01-31"))
+    );
+}
+
+#[test]
+fn delete_prints_the_title_after_the_204() {
+    let (base, seen) = stub(vec![(200, LIST), (204, "")]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["milestone", "delete", "alpha", "--current"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim_end(), "deleted Alpha");
+    assert_eq!(sent(&seen).0, path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/delete"));
+    assert_eq!(
+        body,
+        json!({ "milestone": SECOND, "expected_version": 7, "on_behalf_of": "", "model": "" })
+    );
 }

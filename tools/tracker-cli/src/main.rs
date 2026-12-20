@@ -110,6 +110,10 @@ commands:
   project repository [--project <key>] <repo-id | ->
   milestone list [--project <key>]   (the roadmap: each milestone with state, due date, done/total and the not-done counts, then the open items on none)
   milestone show <milestone> [--project <key>]   (a title, matched ignoring case, or an id)
+  milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  milestone edit <milestone> (--expected-version <n> | --current) [--title <t>] [--due <d>] [--body <text> | --body-file <path|->]
+            [--clear description|due]... [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  milestone close|reopen|delete <milestone> (--expected-version <n> | --current) [--project <key>] [--on-behalf-of <user>] [--model <m>]
   mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
   mr show <id>
   mr rules [--repo <id> | --project <key>]
@@ -284,6 +288,10 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["project", "repository", rest @ ..] => projects::repository(ctx, args, rest, out),
         ["milestone", "list", rest @ ..] => milestones::list(ctx, args, rest, out),
         ["milestone", "show", rest @ ..] => milestones::show(ctx, args, rest, out),
+        ["milestone", "create", rest @ ..] => milestones::create(ctx, args, rest, out),
+        ["milestone", "edit", rest @ ..] => milestones::edit(ctx, args, rest, out),
+        ["milestone", verb @ ("close" | "reopen"), rest @ ..] => milestones::change_state(ctx, args, verb, rest, out),
+        ["milestone", "delete", rest @ ..] => milestones::delete(ctx, args, rest, out),
         ["mr", "list", rest @ ..] => mr::list(ctx, args, rest, out),
         ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),

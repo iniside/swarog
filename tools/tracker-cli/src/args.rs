@@ -26,6 +26,7 @@ const VALUE_FLAGS: &[&str] = &[
     "distinct-because",
     "body",
     "body-file",
+    "due",
     "on-behalf-of",
     "query",
     "fields",
