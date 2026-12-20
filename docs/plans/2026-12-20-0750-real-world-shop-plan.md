@@ -347,7 +347,7 @@ page.
 (a) `modules/store/src/admin.rs`, `modules/shipping/src/admin.rs`, `modules/erp/src/admin.rs` (control-plane
 providers: the reads and writes the mockups show; refund and wait, and refund of a `payment_mismatch` payment by its payment ref; mark shipped / delivered through the `record_status`
 service; sealed secret writes (D13); fake ERP controls). (b) After 10a and 9. (c) Each module contributes its own pages
-(Decided 6). Tests: per write, the role check and the effect; a secret write never reads back. Also (owner, 2026-12-20): list the ERP products the sync skipped as invalid (SWG-381), with reference and reason. Verification:
+(Decided 6). Tests: per write, the role check and the effect; a secret write never reads back. Also (owner, 2026-12-20): list the ERP products the sync skipped as invalid (SWG-522), with reference and reason. Verification:
 `verifyctl test -- -p store -p shipping -p erp`.
 
 ### Step 10c (SWG-385): Admin views [mockup-implementer, sonnet, medium]
