@@ -89,6 +89,10 @@ OVERLAY_MAP = {
     "docker.yml": ".github/workflows/docker.yml",
 }
 
+OVERLAY_DIRS = {
+    "screenshots": "docs/screenshots",
+}
+
 SKIP_DIR_NAMES = {"target", ".git", "__pycache__", ".pytest_cache"}
 SKIP_SUFFIXES = {".exe", ".pdb", ".pyc"}
 
@@ -300,6 +304,12 @@ def export_tree(repo_root: Path, out_dir: Path, kept_paths: list[str]) -> None:
         dst = out_dir / dst_rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+
+    for src_name, dst_rel in OVERLAY_DIRS.items():
+        src = overlay_root / src_name
+        if not src.is_dir():
+            raise FileNotFoundError(f"Missing overlay directory: {src}")
+        copy_tree(src, out_dir / dst_rel)
 
     # Prune Cargo.lock to the exported workspace without bumping external crates.
     run(["cargo", "metadata", "--format-version", "1", "--offline"], cwd=out_dir, capture=True)
