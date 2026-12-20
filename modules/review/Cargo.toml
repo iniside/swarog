@@ -41,9 +41,14 @@ async-trait = { workspace = true }
 # The conformance probes run each op on a current-thread runtime; the merge-check worker polls.
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 futures = { workspace = true }
+# The webhooks EVENT contract only: review declares itself a webhooks source and requests a dispatch
+# per write (`webhook_source.rs`); webhooks need not run in its process or profile.
+webhooksevents = { workspace = true }
+# The webhook payloads are review's own serde structs, never the `reviewevents` ones.
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
 asyncevents = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
-serde_json = { workspace = true }

@@ -262,6 +262,20 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         assert_eq!(events[0]["description"].as_str(), Some(mr.description.as_str()));
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
+        let sent: Vec<serde_json::Value> = sqlx::query_scalar(
+            "SELECT payload FROM asyncevents.events WHERE topic = 'webhooks.dispatch_requested' \
+               AND payload->>'event_type' = 'merge_request.merged' AND payload->'data'->>'merge_request_id' = $1",
+        )
+        .bind(&mr.id)
+        .fetch_all(&p)
+        .await
+        .unwrap();
+        assert_eq!(sent.len(), 1, "the merge requests one webhook");
+        assert_eq!(sent[0]["event_type"], "merge_request.merged");
+        assert_eq!(sent[0]["resource"].as_str(), Some(repository.as_str()));
+        assert_eq!(sent[0]["data"]["merged_by_id"].as_str(), Some(pusher.as_str()));
+        assert_eq!(sent[0]["data"]["merged_by_handle"], "Pia#0007");
+        assert_eq!(sent[0]["data"]["into_default_branch"], false);
         assert_eq!(events[0]["number"].as_i64(), Some(mr.number));
         assert_eq!(
             events[0]["into_default_branch"].as_bool(),

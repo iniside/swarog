@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use authzapi::{Principal, PrincipalKind, Resources};
-use bus::AnyTx;
 use lorehubapi::{AUTHZ_KIND, READ_ACTION, REVIEW_ACTION, WRITE_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
@@ -14,6 +13,7 @@ use crate::checks::{
 use crate::internal;
 use crate::service::Service;
 use crate::store::{is_open_pair_violation, NewMergeRequest};
+use crate::webhook_source;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Reader<'a> {
@@ -381,8 +381,7 @@ impl Service {
             draft: merge_request.draft,
             reviewer_ids: reviewers.into_iter().map(|(id, _)| id).collect(),
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut **tx), &reviewevents::OPENED, &event)
+        webhook_source::emit(&self.bus, &mut **tx, &reviewevents::OPENED, &event)
             .await
             .map_err(internal)?;
         Ok(merge_request)

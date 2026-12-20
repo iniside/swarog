@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bus::{AnyTx, Delivery, Error as BusError};
+use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use lorehubapi::{MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 use crate::internal;
 use crate::service::Service;
 use crate::store_merge_checks::MergeCheck;
+use crate::webhook_source;
 
 /// `AfterRegistration`: a push from before this module's first boot moves no merge request.
 pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -430,8 +431,7 @@ async fn mark_merged(
             into_default_branch,
             merge_revision: merge_request.merge_revision.clone(),
         };
-        svc.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::MERGED, &event)
+        webhook_source::emit(&svc.bus, &mut *tx, &reviewevents::MERGED, &event)
             .await
             .map_err(internal)?;
     }

@@ -74,6 +74,8 @@ mod state;
 mod timeline;
 #[path = "viewed_tests.rs"]
 mod viewed;
+#[path = "webhook_tests.rs"]
+mod webhook;
 #[path = "write_access_tests.rs"]
 mod write_access;
 
@@ -672,6 +674,13 @@ fn lore_id() -> String {
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
 /// comments cascade), merge checks, auto-opens, tombstones, merge rules, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
+    let _ = sqlx::query(
+        "DELETE FROM asyncevents.events WHERE topic = 'webhooks.dispatch_requested' \
+           AND payload->>'source' = 'review' AND payload->>'resource' = ANY($1)",
+    )
+    .bind(repositories)
+    .execute(pool)
+    .await;
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE payload->>'merge_request_id' IN \
            (SELECT id::text FROM review.merge_requests WHERE repository = ANY($1))",

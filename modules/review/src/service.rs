@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
-use bus::{AnyTx, Bus};
+use bus::Bus;
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
@@ -29,6 +29,7 @@ use crate::public_reads::WithoutUserIds;
 use crate::revision_comments_store::NewRevisionComment;
 use crate::service_helpers::Reader;
 use crate::store::{is_open_pair_violation, NewComment, NewMergeRequest, ReviewerVerdict, Store};
+use crate::webhook_source;
 
 pub struct Service {
     pub(crate) store: Store,
@@ -247,8 +248,7 @@ impl User for Service {
             reviewer_ids: reviewers.into_iter().map(|r| r.user_id).collect(),
             added_reviewer_ids: Vec::new(),
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::UPDATED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -299,8 +299,7 @@ impl User for Service {
             reviewer_ids: reviewers.into_iter().map(|r| r.user_id).collect(),
             added_reviewer_ids: Vec::new(),
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::UPDATED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -381,8 +380,7 @@ impl User for Service {
             reviewer_ids: after.iter().map(|r| r.user_id.clone()).collect(),
             added_reviewer_ids,
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::UPDATED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -465,8 +463,7 @@ impl User for Service {
             mentioned_ids,
             side: comment.side.clone(),
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::COMMENTED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -597,8 +594,7 @@ impl User for Service {
             comment_id,
             mentioned_ids,
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::REVIEWED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::REVIEWED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -699,8 +695,7 @@ impl User for Service {
             actor_id: caller,
             actor_handle,
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::CLOSED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::CLOSED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -747,8 +742,7 @@ impl User for Service {
             actor_id: caller,
             actor_handle,
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::REOPENED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::REOPENED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -855,8 +849,7 @@ impl User for Service {
             mentioned_ids: Vec::new(),
             side: comment.side.clone(),
         };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
+        webhook_source::emit(&self.bus, &mut *tx, &reviewevents::COMMENTED, &event)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;

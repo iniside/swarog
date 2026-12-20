@@ -45,6 +45,7 @@ mod store_rules;
 #[cfg(test)]
 mod tests;
 mod timeline_store;
+mod webhook_source;
 
 pub use service::Service;
 
@@ -309,6 +310,10 @@ pub struct Review {
     liveness: merge_checks::Liveness,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    webhooks: Arc<webhook_source::State>,
+    /// The task re-declaring the webhooks source. Apart from `tasks`, which `stop` awaits for a
+    /// grace: this one never ends, so `stop` aborts it.
+    redeclaring: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Default for Review {
@@ -324,6 +329,8 @@ impl Review {
             liveness: merge_checks::Liveness::default(),
             stop_tx: Mutex::new(None),
             tasks: Mutex::new(Vec::new()),
+            webhooks: Arc::new(webhook_source::State::new()),
+            redeclaring: Mutex::new(None),
         }
     }
 
@@ -510,6 +517,10 @@ impl Module for Review {
                 async move { liveness.check() }
             }),
         );
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            webhook_source::readiness_check(self.webhooks.clone()),
+        );
         Ok(())
     }
 
@@ -519,6 +530,14 @@ impl Module for Review {
         let task = merge_checks::spawn(self.svc(), self.liveness.clone(), stop_rx);
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
         self.tasks.lock().unwrap().push(task);
+        // A task of its own: the declaration loop never ends, and `stop_tasks` waits for `tasks`.
+        let svc = self.svc();
+        let state = self.webhooks.clone();
+        let webhooks = tokio::spawn(async move {
+            let declare = || webhook_source::declare(&svc.store.pool, &svc.bus);
+            webhook_source::keep_declared(&state, tokio::time::sleep, declare).await;
+        });
+        *self.redeclaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(webhooks);
         Ok(())
     }
 
@@ -527,6 +546,11 @@ impl Module for Review {
         let stop_tx = self.stop_tx.lock().unwrap().take();
         let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
         merge_checks::stop_tasks(stop_tx, tasks).await;
+        let redeclaring = self.redeclaring.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(task) = redeclaring {
+            task.abort();
+            let _ = task.await;
+        }
         Ok(())
     }
 }

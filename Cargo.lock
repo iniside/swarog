@@ -4559,11 +4559,13 @@ dependencies = [
  "reviewevents",
  "reviewrpc",
  "schedulerevents",
+ "serde",
  "serde_json",
  "sqlx",
  "testdb",
  "tokio",
  "tracing",
+ "webhooksevents",
 ]
 
 [[package]]
