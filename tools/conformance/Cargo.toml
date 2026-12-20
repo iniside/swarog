@@ -64,3 +64,5 @@ shipping = { workspace = true }
 shippingapi = { workspace = true }
 wallet = { workspace = true }
 walletapi = { workspace = true }
+webhooks = { workspace = true }
+webhooksapi = { workspace = true }

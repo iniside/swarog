@@ -105,6 +105,7 @@ fn spawn_server(dir: &Path, port: u16) -> ServerProcess {
         .env("CLIENT_EDGE_ADDR", format!("127.0.0.1:{}", free_udp_port()))
         .env("DATABASE_URL", testdb::dsn())
         .env("ACCOUNTS_SIGNING_KEK", testdb::DEV_ACCOUNTS_SIGNING_KEK)
+        .env("WEBHOOKS_SECRETS_KEK", testdb::DEV_WEBHOOKS_SECRETS_KEK)
         .env("ACCOUNTS_DEV_SEED", "1")
         .env("APIKEYS_DEV_SEED", "1")
         .env("ACCOUNTS_OPEN_REGISTRATION", "1")

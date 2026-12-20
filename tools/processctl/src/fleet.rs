@@ -227,6 +227,10 @@ pub const PROOF_ACCOUNTS_ISSUER_MONOLITH: &str = "http://127.0.0.1:8080/accounts
 /// its sqlx's ring into processctl's normal deps.
 pub(crate) const DEV_ACCOUNTS_SIGNING_KEK: &str = "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=";
 
+/// The dev `WEBHOOKS_SECRETS_KEK` every launcher that boots webhooks hands it: base64 of the 32 bytes
+/// `swarog-dev-webhooks-secrets-kek!`. A fixed dev value only; a real host generates its own.
+pub(crate) const DEV_WEBHOOKS_SECRETS_KEK: &str = "c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE=";
+
 /// The issuer the split `Development` fleet gives accounts-svc: gateway-svc's origin, the
 /// split's front door. Port 8080 there is characters-svc, so accounts' own default
 /// (the monolith's port) would name the wrong process.
@@ -1047,6 +1051,12 @@ pub fn game_backend_fleet_with_environment(
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
     let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
     peer(&mut shipping.env, "STORE", 9022);
+    // webhooks asks authz-svc whether a subscription's creator may receive an event type.
+    let mut webhooks = service("webhooks-svc", 8107, Some(9024), vec!["authz-svc"]);
+    peer(&mut webhooks.env, "AUTHZ", 9018);
+    webhooks
+        .env
+        .insert("WEBHOOKS_SECRETS_KEK".into(), DEV_WEBHOOKS_SECRETS_KEK.into());
 
     let mut gateway_env = environment.runtime_environment();
     gateway_env.insert("EDGE_CA_CERT".into(), cert.clone());
@@ -1079,6 +1089,7 @@ pub fn game_backend_fleet_with_environment(
         ("TRACKER", 9021),
         ("STORE", 9022),
         ("SHIPPING", 9023),
+        ("WEBHOOKS", 9024),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -1111,6 +1122,7 @@ pub fn game_backend_fleet_with_environment(
             "tracker-svc",
             "store-svc",
             "shipping-svc",
+            "webhooks-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
@@ -1311,6 +1323,7 @@ pub fn game_backend_fleet_with_environment(
         party,
         store,
         shipping,
+        webhooks,
         gateway,
         admin,
     ])
@@ -1338,6 +1351,7 @@ pub fn game_backend_monolith(
         ("ACCOUNTS_OPEN_REGISTRATION", "1".into()),
         ("ACCOUNTS_COOKIE_SECURE", "0".into()),
         ("ACCOUNTS_SIGNING_KEK", DEV_ACCOUNTS_SIGNING_KEK.into()),
+        ("WEBHOOKS_SECRETS_KEK", DEV_WEBHOOKS_SECRETS_KEK.into()),
         ("INVENTORY_DEV_GRANT", "1".into()),
         ("WALLET_DEV_SEED", "1".into()),
         ("TLS_MODE", "off".into()),

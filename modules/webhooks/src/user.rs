@@ -4,7 +4,7 @@
 //! Forbidden. Never log a subscription URL; log subscription ids.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind};
@@ -34,13 +34,19 @@ pub(crate) const NOT_REDELIVERABLE: &str =
 
 pub(crate) struct WebhooksUser {
     pool: PgPool,
-    kek: Kek,
+    /// Filled by the module's `init` (a set KEK) or `migrate` (which fails when it is unset).
+    kek: Arc<OnceLock<Kek>>,
     authz: Arc<dyn AuthzQuery>,
     outbound: Arc<Outbound>,
 }
 
 impl WebhooksUser {
-    pub(crate) fn new(pool: PgPool, kek: Kek, authz: Arc<dyn AuthzQuery>, outbound: Arc<Outbound>) -> WebhooksUser {
+    pub(crate) fn new(
+        pool: PgPool,
+        kek: Arc<OnceLock<Kek>>,
+        authz: Arc<dyn AuthzQuery>,
+        outbound: Arc<Outbound>,
+    ) -> WebhooksUser {
         WebhooksUser {
             pool,
             kek,
@@ -49,8 +55,14 @@ impl WebhooksUser {
         }
     }
 
+    fn kek(&self) -> Result<&Kek, Error> {
+        self.kek
+            .get()
+            .ok_or_else(|| Error::unavailable("webhooks: the secrets KEK is not resolved yet"))
+    }
+
     /// The actions `caller` holds on `resource` of `kind` once it may manage webhooks there.
-    async fn managed(
+    pub(crate) async fn managed(
         &self,
         caller: &str,
         kind: &str,
@@ -105,9 +117,7 @@ impl WebhooksUser {
 
     /// `url` as stored once it is HTTPS and the guard lets it through.
     async fn checked_url(&self, url: &str) -> Result<String, Error> {
-        if url.len() > MAX_URL_BYTES {
-            return Err(Error::invalid(format!("url is longer than {MAX_URL_BYTES} bytes")));
-        }
+        check_url_len(url)?;
         let target = self
             .outbound
             .guard()
@@ -115,9 +125,7 @@ impl WebhooksUser {
             .await
             .map_err(|refused| Error::invalid(refusal(&refused)))?;
         let url = target.url().to_string();
-        if url.len() > MAX_URL_BYTES {
-            return Err(Error::invalid(format!("url is longer than {MAX_URL_BYTES} bytes")));
-        }
+        check_url_len(&url)?;
         Ok(url)
     }
 }
@@ -177,6 +185,13 @@ fn check_target(kind: &str, resource: &str) -> Result<(), Error> {
     }
     if resource.trim().is_empty() || resource.len() > MAX_RESOURCE_BYTES {
         return Err(Error::invalid("resource is empty or too long"));
+    }
+    Ok(())
+}
+
+fn check_url_len(url: &str) -> Result<(), Error> {
+    if url.len() > MAX_URL_BYTES {
+        return Err(Error::invalid(format!("url is longer than {MAX_URL_BYTES} bytes")));
     }
     Ok(())
 }
@@ -308,12 +323,14 @@ impl User for WebhooksUser {
         description: String,
     ) -> Result<Created, Error> {
         let caller = caller(&identity)?;
+        // The byte caps first, before any statement: they say nothing about the resource.
         check_target(&kind, &resource)?;
+        check_url_len(&url)?;
+        check_description(&description)?;
         let catalog = store::catalog(&self.pool, &kind)
             .await
             .map_err(|e| store_error("load catalog", e))?;
         let held = self.managed(&caller, &kind, &resource, &catalog).await?;
-        check_description(&description)?;
         let event_types = checked_types(&event_types, &catalog, &held)?;
         let url = self.checked_url(&url).await?;
         let secret = store::new_secret().map_err(|e| store_error("draw secret", e))?;
@@ -324,7 +341,7 @@ impl User for WebhooksUser {
             .map_err(|e| store_error("acquire connection", e))?;
         let subscription = store::insert_subscription(
             &mut conn,
-            &self.kek,
+            self.kek()?,
             &NewSubscription {
                 kind: &kind,
                 resource: &resource,
@@ -352,12 +369,16 @@ impl User for WebhooksUser {
         active: Option<bool>,
     ) -> Result<Subscription, Error> {
         let caller = caller(&identity)?;
-        let (sub, catalog, held) = self.managed_subscription(&caller, &subscription_id).await?;
-        if sub.revision != revision {
-            return Err(Error::conflict(STALE_REVISION));
+        // The byte caps first, before any statement: they say nothing about the subscription.
+        if let Some(url) = &url {
+            check_url_len(url)?;
         }
         if let Some(description) = &description {
             check_description(description)?;
+        }
+        let (sub, catalog, held) = self.managed_subscription(&caller, &subscription_id).await?;
+        if sub.revision != revision {
+            return Err(Error::conflict(STALE_REVISION));
         }
         let re_enable = active == Some(true) && sub.state != webhooksapi::STATE_ACTIVE;
         // New event types and a re-enable make the caller the creator (store::update_subscription),
@@ -410,7 +431,7 @@ impl User for WebhooksUser {
         let caller = caller(&identity)?;
         self.managed_subscription(&caller, &subscription_id).await?;
         let secret = store::new_secret().map_err(|e| store_error("draw secret", e))?;
-        let revision = store::replace_secret(&self.pool, &self.kek, &subscription_id, &secret)
+        let revision = store::replace_secret(&self.pool, self.kek()?, &subscription_id, &secret)
             .await
             .map_err(|e| store_error("replace secret", e))?
             .ok_or_else(|| Error::not_found(NO_SUBSCRIPTION))?;
@@ -421,7 +442,7 @@ impl User for WebhooksUser {
     async fn ping(&self, identity: Identity, subscription_id: String) -> Result<webhooksapi::Attempt, Error> {
         let caller = caller(&identity)?;
         let (sub, _, _) = self.managed_subscription(&caller, &subscription_id).await?;
-        let (secret, now) = store::secret_now(&self.pool, &self.kek, &subscription_id)
+        let (secret, now) = store::secret_now(&self.pool, self.kek()?, &subscription_id)
             .await
             .map_err(|e| store_error("load secret", e))?
             .ok_or_else(|| Error::not_found(NO_SUBSCRIPTION))?;

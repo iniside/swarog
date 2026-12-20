@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(windows)]
 use crate::build_environment;
 use crate::fleet::{
-    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX,
-    MONOLITH_OVERRIDEABLE_ENV,
+    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, DEV_WEBHOOKS_SECRETS_KEK,
+    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV,
 };
 use crate::{
     check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
@@ -201,6 +201,31 @@ fn accounts_signing_env_in_both_topologies() {
     }
 }
 
+/// webhooks refuses to boot without `WEBHOOKS_SECRETS_KEK` (and so does the monolith that hosts it):
+/// every fleet flavor in both topologies hands it the fixed dev value, and an ambient value in the
+/// operator's shell does not reach it (the dev key is never a real one).
+#[test]
+fn webhooks_secrets_kek_in_both_topologies() {
+    let ambient = EnvironmentSnapshot::from_values([("WEBHOOKS_SECRETS_KEK".into(), "ambient-kek".into())]);
+    for environment in [&EnvironmentSnapshot::from_values([]), &ambient] {
+        for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+            let fleet = game_backend_fleet_with_environment(&inputs(), flavor, environment);
+            let webhooks = fleet.service("webhooks-svc").unwrap();
+            assert_eq!(
+                webhooks.env.get("WEBHOOKS_SECRETS_KEK").map(String::as_str),
+                Some(DEV_WEBHOOKS_SECRETS_KEK),
+                "split {flavor:?}"
+            );
+            let monolith = game_backend_monolith(&inputs(), flavor, environment);
+            assert_eq!(
+                monolith.env.get("WEBHOOKS_SECRETS_KEK").map(String::as_str),
+                Some(DEV_WEBHOOKS_SECRETS_KEK),
+                "monolith {flavor:?}"
+            );
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn inherited_windows_baseline_lookup_is_case_insensitive() {
@@ -323,6 +348,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             None,
             vec!["store-svc"],
         ),
+        ("webhooks-svc", "webhooks-svc", 8107, Some(9024), None, vec!["authz-svc"]),
         (
             "gateway-svc",
             "gateway-svc",
@@ -347,6 +373,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "tracker-svc",
                 "store-svc",
                 "shipping-svc",
+                "webhooks-svc",
             ],
         ),
         (

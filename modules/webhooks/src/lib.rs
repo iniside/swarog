@@ -12,6 +12,9 @@ mod store;
 mod user;
 mod worker;
 
+#[doc(hidden)]
+pub mod conformance;
+
 #[cfg(test)]
 mod test_authz;
 #[cfg(test)]
@@ -32,7 +35,9 @@ use sealing::Kek;
 use sqlx::PgPool;
 use tokio::sync::watch;
 
-/// The env variable holding the KEK the subscription secrets are sealed under.
+/// The env variable holding the KEK the subscription secrets are sealed under. A malformed value
+/// fails `init`; an unset one fails `migrate`, so the harnesses that only build the module list
+/// (topiccheck, requirecheck, conformancecheck) need none, while every real boot does.
 pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
 
 /// The env variable holding the addresses and CIDR networks a subscription URL may resolve to
@@ -141,13 +146,14 @@ CREATE TABLE IF NOT EXISTS webhooks.attempts (
 /// What `start` hands the delivery worker, set in `init`.
 struct Started {
     pool: PgPool,
-    kek: Kek,
     authz: Arc<dyn AuthzQuery>,
     outbound: Arc<send::Outbound>,
 }
 
 pub struct WebhooksModule {
     env: fn(&str) -> Option<OsString>,
+    /// Filled by `init` when the KEK is set, else by `migrate`, which fails when it is unset.
+    kek: Arc<OnceLock<Kek>>,
     started: OnceLock<Started>,
     liveness: worker::Liveness,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
@@ -168,6 +174,7 @@ impl WebhooksModule {
     fn with_env(env: fn(&str) -> Option<OsString>) -> WebhooksModule {
         WebhooksModule {
             env,
+            kek: Arc::new(OnceLock::new()),
             started: OnceLock::new(),
             liveness: worker::Liveness::default(),
             stop_tx: Mutex::new(None),
@@ -194,6 +201,9 @@ impl Module for WebhooksModule {
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?;
+        if self.kek.get().is_none() {
+            let _ = self.kek.set(Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?);
+        }
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -241,7 +251,9 @@ impl Module for WebhooksModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?
             .clone();
-        let kek = Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?;
+        if let Some(kek) = Kek::from_env_value(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))? {
+            let _ = self.kek.set(kek);
+        }
         let outbound = Arc::new(send::Outbound::new(Guard::new(allowlist((self.env)(
             OUTBOUND_ALLOWLIST_ENV,
         ))?)));
@@ -250,7 +262,6 @@ impl Module for WebhooksModule {
             .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let _ = self.started.set(Started {
             pool: pool.clone(),
-            kek: kek.clone(),
             authz: authz.clone(),
             outbound: outbound.clone(),
         });
@@ -263,7 +274,7 @@ impl Module for WebhooksModule {
             }),
         );
 
-        let user = Arc::new(user::WebhooksUser::new(pool, kek, authz, outbound));
+        let user = Arc::new(user::WebhooksUser::new(pool, self.kek.clone(), authz, outbound));
         for op in webhooksapi::user_rpc::operations(user.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -301,7 +312,11 @@ impl Module for WebhooksModule {
             .ok_or_else(|| anyhow::anyhow!("webhooks.init must run before start"))?;
         let w = worker::Worker {
             pool: s.pool.clone(),
-            kek: s.kek.clone(),
+            kek: self
+                .kek
+                .get()
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("webhooks.migrate must resolve {SECRETS_KEK_ENV} before start"))?,
             authz: s.authz.clone(),
             outbound: s.outbound.clone(),
             only: None,

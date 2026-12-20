@@ -432,13 +432,20 @@ async fn the_secret_is_stored_sealed_to_its_row() {
     assert_eq!(store::open_secret(&mut conn, &kek(), &twin).await.unwrap(), None);
 }
 
+/// A malformed KEK fails `init`; an unset one passes it (the module-list harnesses build without
+/// one) and fails `migrate`, which every real boot runs.
 #[tokio::test]
-async fn init_fails_without_a_valid_kek() {
+async fn a_malformed_kek_fails_init_and_a_missing_one_fails_migrate() {
     let Some(pool) = test_pool().await else { return };
-    let ctx = Context::with_db(pool);
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    let authz: Arc<dyn AuthzQuery> = Arc::new(NoAuthz);
+    ctx.registry()
+        .provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, authz);
     let unset = WebhooksModule::with_env(|_| None);
     unset.register(&ctx).unwrap();
-    let err = unset.init(&ctx).unwrap_err().to_string();
+    unset.init(&ctx).unwrap();
+    let err = unset.migrate(&ctx).await.unwrap_err().to_string();
     assert!(err.contains(SECRETS_KEK_ENV) && err.contains("required"), "{err}");
 
     let malformed = WebhooksModule::with_env(|_| Some(OsString::from("c2hvcnQ=")));
@@ -527,7 +534,7 @@ async fn init_wires_the_three_subscriptions() {
     let m = WebhooksModule::with_env(test_env);
     m.register(&ctx).unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(m.started.get().map(|s| &s.kek), Some(&kek()));
+    assert_eq!(m.kek.get(), Some(&kek()));
     transport.deliver_all().await.unwrap();
 
     let kind = unique("kind");

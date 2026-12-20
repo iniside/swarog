@@ -271,6 +271,14 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9023",
     },
+    // webhooks' user ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // providers its routes arrive through `__describe`, so this table supplies only the address.
+    AddrSpec {
+        env_key: "WEBHOOKS_EDGE_ADDR",
+        provider: "webhooks",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9024",
+    },
     // The two passthrough ORIGINS: `/admin` → admin-svc; `/accounts/epic` (the Epic
     // web OAuth flow) and `/accounts/oidc` (the hosted login pages) → accounts-svc's
     // one HTTP origin. A blank default drops every prefix of that origin (the proxy

@@ -29,8 +29,8 @@ features_of() { sed -n 's/^features=//p' <<<"$out"; }
 
 run_modules --profile profile-lorehub
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-lorehub ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lorehub review tracker audit notifications")" ]; then
-  pass "profile-lorehub resolves to base + lorehub, review, tracker, audit, notifications"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lorehub review tracker audit notifications webhooks")" ]; then
+  pass "profile-lorehub resolves to base + lorehub, review, tracker, audit, notifications, webhooks"
 else
   fail "profile-lorehub: rc=$rc out=$out err=$err"
 fi
@@ -60,8 +60,8 @@ fi
 
 run_modules
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-full ] \
-  && [ "$(wc -w <<<"$(modules_of)")" -eq 27 ]; then
-  pass "no selection and no TTY selects the Cargo default (profile-full, 27 modules)"
+  && [ "$(wc -w <<<"$(modules_of)")" -eq 28 ]; then
+  pass "no selection and no TTY selects the Cargo default (profile-full, 28 modules)"
 else
   fail "default selection: rc=$rc out=$out err=$err"
 fi
@@ -110,7 +110,7 @@ keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
 perm_checked=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
 
-today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM SWAROG_FEATURES "
+today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM SWAROG_FEATURES "
 f="$tmp/full.env"
 log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full 2>&1)" || fail "compose profile-full write failed: $log"
 if [ "$(keys_of "$f")" = "$today_keys" ]; then
@@ -158,7 +158,7 @@ fi
 
 f="$tmp/etc/swarog/swarog.env"
 swarog_env_write --target native --file "$f" --host 203.0.113.7 --features profile-lorehub >/dev/null 2>&1
-native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
+native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK PORT CLIENT_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
 swarog_env_db_password dbpw "$f" native
 swarog_env_get tlscert "$f" TLS_CERT_PATH
 if [ "$(keys_of "$f")" = "$native_keys" ] && [[ "$dbpw" =~ ^[0-9a-f]{48}$ ]] && [ "$tlscert" = /etc/swarog/tls/cert.pem ]; then
@@ -176,7 +176,7 @@ if swarog_env_check_features "$old" profile-lorehub 2>"$tmp/err"; then
 else
   grep -q 'set SWAROG_FEATURES in' "$tmp/err" && pass "a different selection is refused with the edit instruction" || fail "refusal text: $(cat "$tmp/err")"
 fi
-swarog_env_check_features "$tmp/lore.env" "audit,lorehub,notifications,review,tracker" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
+swarog_env_check_features "$tmp/lore.env" "audit,lorehub,notifications,review,tracker,webhooks" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
 swarog_env_check_features "$tmp/none.env" profile-game && pass "a missing env file passes the rule" || fail "missing file refused"
 
 swarog_select --recorded "lorehub,review" </dev/null
@@ -255,8 +255,8 @@ run_install "$tmp/d2" --profile profile-game
   && pass "docker-install refuses a selection .env does not record, before building, with the edit instruction" \
   || fail "docker-install mismatch: rc=$rc built=$built $(cat "$tmp/out")"
 
-run_install "$tmp/d2" --modules review,tracker,audit,notifications
-[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,notifications,lorehub,review,tracker" ] \
+run_install "$tmp/d2" --modules review,tracker,audit,notifications,webhooks
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,notifications,lorehub,review,tracker,webhooks" ] \
   && pass "docker-install --modules with the recorded module set builds its closure" \
   || fail "docker-install --modules: rc=$rc built=$built $(cat "$tmp/out")"
 

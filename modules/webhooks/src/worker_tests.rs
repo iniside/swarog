@@ -2,7 +2,7 @@
 //! HTTPS receiver on an allowlisted loopback address. Each fixture's worker claims only its own
 //! subscription's deliveries, so the tests run in parallel.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -50,7 +50,7 @@ async fn fixture() -> Option<Fixture> {
         Guard::new(Allowlist::parse("127.0.0.1").unwrap()),
         receiver.ca_certificate(),
     ));
-    let user = WebhooksUser::new(pool.clone(), kek(), authz.clone(), outbound.clone());
+    let user = WebhooksUser::new(pool.clone(), Arc::new(OnceLock::from(kek())), authz.clone(), outbound.clone());
     let created = user
         .create(
             Identity::user(&admin),

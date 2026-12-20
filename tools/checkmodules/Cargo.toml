@@ -57,6 +57,7 @@ party-svc = { workspace = true }
 authz-svc = { workspace = true }
 lorehub-svc = { workspace = true }
 review-svc = { workspace = true }
+webhooks-svc = { workspace = true }
 store-svc = { workspace = true }
 shipping-svc = { workspace = true }
 

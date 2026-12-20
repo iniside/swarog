@@ -314,6 +314,9 @@ def main() -> int:
         env["LOREHUB_DB_PASSWORD"] = secrets.token_hex(16)
     if not env.get("ACCOUNTS_SIGNING_KEK"):
         env["ACCOUNTS_SIGNING_KEK"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    # Seals the webhook subscription secrets; kept across runs, the outbound allowlist stays unset (empty).
+    if not env.get("WEBHOOKS_SECRETS_KEK"):
+        env["WEBHOOKS_SECRETS_KEK"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
 
     # Inside Docker, server and loreserver/portal talk over the compose network when using local http.
     # For real domains (https://...), the public issuer URL is reachable directly.

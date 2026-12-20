@@ -33,9 +33,9 @@ path = "src/main.rs"
 [features]
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
-profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "webui"]
-# desc: a Lore server: repositories, merge-request review, the project tracker, review notifications and the audit ledger
-profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications"]
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "webhooks", "webui"]
+# desc: a Lore server: repositories, merge-request review, the project tracker, review notifications, outbound webhooks and the audit ledger
+profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications", "webhooks"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
 # desc: a real-world shop: the store with its payment providers, and shipping
@@ -59,6 +59,7 @@ review = ["dep:review", "lorehub"]
 tracker = ["dep:tracker"]
 store = ["dep:store"]
 shipping = ["dep:shipping", "store"]
+webhooks = ["dep:webhooks"]
 webui = ["dep:webui"]
 
 [dependencies]
@@ -91,6 +92,7 @@ review = { workspace = true, optional = true }
 tracker = { workspace = true, optional = true }
 store = { workspace = true, optional = true }
 shipping = { workspace = true, optional = true }
+webhooks = { workspace = true, optional = true }
 webui = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rustls = { workspace = true }

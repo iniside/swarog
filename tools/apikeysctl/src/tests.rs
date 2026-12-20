@@ -264,7 +264,7 @@ async fn create_key_stores_only_the_digest_once() {
 }
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
-/// `scripts/lib/portal.sh`) names every lorehub and review user op, exactly the notifications `list`,
+/// `scripts/lib/portal.sh`) names every lorehub, review and webhooks user op, exactly the notifications `list`,
 /// `markRead` and `markAllRead` (never `delete`), `accounts.me`, every `accountsapi::Profile` op,
 /// every `accountsapi::AgentAccounts` op but `issueAgentSession`, and every `trackerapi` op (both
 /// `auth = "user"` and `auth = "none"` `public*`) except the five CLI-only ops (`claim`, `renew`,
@@ -278,6 +278,7 @@ fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_fiv
         shellassign::quoted_list(&lib, "SWAROG_PORTAL_API_POLICY").expect("the portal policy is one assignment");
     let mut ops: Vec<&str> = lorehubapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
+    ops.extend(webhooksapi::user_rpc::wire_ops().iter().map(|op| op.method));
     ops.extend([
         "notifications.list",
         "notifications.markRead",

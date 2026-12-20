@@ -158,7 +158,7 @@ f="$tmp/etc/swarog.env"
 dsn='postgres://swarog:pw0rd@127.0.0.1:5432/swarog?sslmode=disable'
 log="$(swarog_env_write_proxied --file "$f" --swarog-domain swarog.example --lore-host 159.69.137.186 \
   --database-url "$dsn" 2>&1)" || fail "swarog_env_write_proxied failed: $log"
-want_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR TRUSTED_PROXY_CIDRS ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS LOREHUB_CLONE_HOST ADMIN_DEPLOYMENT_NAME SWAROG_FEATURES "
+want_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK PORT CLIENT_EDGE_ADDR TRUSTED_PROXY_CIDRS ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS LOREHUB_CLONE_HOST ADMIN_DEPLOYMENT_NAME SWAROG_FEATURES "
 expect "swarog.env keys, in order, and no TLS_*" "$(keys_of "$f")" "$want_keys"
 want_values="DATABASE_URL=$dsn
 PORT=127.0.0.1:8080
@@ -172,7 +172,7 @@ LORE_ROOT_DOMAINS=swarog.example,159.69.137.186
 LOREHUB_CLONE_HOST=159.69.137.186
 ADMIN_DEPLOYMENT_NAME=swarog.example
 SWAROG_FEATURES=profile-lorehub"
-expect "swarog.env values" "$(grep -v '^ACCOUNTS_SIGNING_KEK=' "$f")" "$want_values"
+expect "swarog.env values" "$(grep -v '^ACCOUNTS_SIGNING_KEK=\|^WEBHOOKS_SECRETS_KEK=' "$f")" "$want_values"
 kek=""
 swarog_env_get kek "$f" ACCOUNTS_SIGNING_KEK
 if [ -n "$kek" ] && [[ "$log" != *"$kek"* ]] && [[ "$log" != *pw0rd* ]]; then
@@ -193,6 +193,23 @@ if [ "$(cksum <"$f")" = "$sum" ] && [[ "$log" == *"exists, left unchanged"* ]]; 
 else
   fail "existing swarog.env rewritten: $log"
 fi
+# A swarog.env from before webhooks gets a key appended once and keeps it on the next run.
+old="$tmp/etc/old-swarog.env"
+grep -v '^WEBHOOKS_SECRETS_KEK=' "$f" >"$old"
+log="$(swarog_env_write_proxied --file "$old" --swarog-domain swarog.example --lore-host 159.69.137.186 \
+  --database-url "$dsn" 2>&1)" || fail "swarog_env_write_proxied on an old env failed: $log"
+wk=""
+swarog_env_get wk "$old" WEBHOOKS_SECRETS_KEK
+if [ -n "$wk" ] && [ "$(printf %s "$wk" | base64 -d | wc -c)" = 32 ] && [[ "$log" != *"$wk"* ]]; then
+  pass "an old swarog.env gets a 32-byte WEBHOOKS_SECRETS_KEK and the key is not printed"
+else
+  fail "no usable WEBHOOKS_SECRETS_KEK appended: wk=$wk log=$log"
+fi
+oldsum="$(cksum <"$old")"
+swarog_env_write_proxied --file "$old" --swarog-domain swarog.example --lore-host 159.69.137.186 \
+  --database-url "$dsn" >/dev/null 2>&1
+[ "$(cksum <"$old")" = "$oldsum" ] && pass "the appended WEBHOOKS_SECRETS_KEK is kept on the next run" \
+  || fail "WEBHOOKS_SECRETS_KEK changed on a second run"
 swarog_env_check_proxied "$f" swarog.example 159.69.137.186 2>/dev/null \
   && pass "the same answers pass the swarog.env check" || fail "same answers refused"
 swarog_env_check_proxied "$tmp/none.env" a.example b.example \

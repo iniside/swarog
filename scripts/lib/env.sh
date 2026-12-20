@@ -65,6 +65,26 @@ swarog_env_check_features() {
   fi
 }
 
+# swarog_env_ensure_webhooks_kek file: appends WEBHOOKS_SECRETS_KEK (standard base64 of 32 random
+# bytes, what webhooks' Kek::required accepts) when the file holds none, and keeps an existing one:
+# a redeploy of a host installed before webhooks gets the key the new server refuses to boot
+# without. It seals the webhook subscription secrets, so a changed value strands them. The
+# outbound allowlist (WEBHOOKS_OUTBOUND_ALLOWLIST) is never written: unset means empty.
+swarog_env_ensure_webhooks_kek() {
+  local file="$1" have="" key
+  swarog_env_get have "$file" WEBHOOKS_SECRETS_KEK || have=""
+  [ -z "$have" ] || return 0
+  key="$(openssl rand -base64 32)" || { _swarog_err "openssl rand failed"; return 1; }
+  (
+    umask 077
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+      echo >>"$file" || exit 1
+    fi
+    printf 'WEBHOOKS_SECRETS_KEK=%s\n' "$key" >>"$file" || exit 1
+  ) || { _swarog_err "writing WEBHOOKS_SECRETS_KEK to $file failed"; return 1; }
+  echo "${SWAROG_INSTALLER:-install}: $file: WEBHOOKS_SECRETS_KEK generated"
+}
+
 # swarog_env_write --target compose|native --file <path> --host <host>
 #   --features <cargo feature string>
 # Writes the env file unless it exists. compose: the keys compose.yaml reads
@@ -89,10 +109,12 @@ swarog_env_write() {
   esac
   [ -n "$file" ] && [ -n "$host" ] && [ "$have_features" = 1 ] || { _swarog_err "swarog_env_write: --file, --host and --features are required"; return 1; }
   swarog_module_set set "$features" || return 1
-  local has_lorehub=0 has_mail=0
+  local has_lorehub=0 has_mail=0 has_webhooks=0
   case " $set " in *" lorehub "*) has_lorehub=1 ;; esac
+  case " $set " in *" webhooks "*) has_webhooks=1 ;; esac
   case " $set " in *" mail "*) has_mail=1 ;; esac
   if [ -e "$file" ]; then
+    [ "$has_webhooks" = 0 ] || swarog_env_ensure_webhooks_kek "$file" || return 1
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
     return 0
   fi
@@ -107,10 +129,12 @@ swarog_env_write() {
     db_password="$(openssl rand -hex 24)" || exit 1
     # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
     kek="$(openssl rand -base64 32)" || exit 1
+    webhooks_kek="$(openssl rand -base64 32)" || exit 1
     {
       if [ "$target" = compose ]; then
         echo "SWAROG_DB_PASSWORD=$db_password"
         echo "ACCOUNTS_SIGNING_KEK=$kek"
+        [ "$has_webhooks" = 0 ] || echo "WEBHOOKS_SECRETS_KEK=$webhooks_kek"
         echo "SWAROG_BIND=0.0.0.0"
         echo "SWAROG_HTTP_PORT=443"
         echo "TLS_MODE=files"
@@ -119,6 +143,7 @@ swarog_env_write() {
       else
         echo "DATABASE_URL=postgres://swarog:$db_password@127.0.0.1:5432/swarog?sslmode=disable"
         echo "ACCOUNTS_SIGNING_KEK=$kek"
+        [ "$has_webhooks" = 0 ] || echo "WEBHOOKS_SECRETS_KEK=$webhooks_kek"
         echo "PORT=:443"
         echo "CLIENT_EDGE_ADDR=:9100"
         echo "DATABASE_POOL_MAX_CONNECTIONS=20"
@@ -243,6 +268,7 @@ swarog_env_write_proxied() {
   [ -n "$file" ] && [ -n "$swarog" ] && [ -n "$lore_host" ] \
     || { _swarog_err "swarog_env_write_proxied: --file, --swarog-domain and --lore-host are required"; return 1; }
   if [ -e "$file" ]; then
+    swarog_env_ensure_webhooks_kek "$file" || return 1
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
     return 0
   fi
@@ -255,9 +281,11 @@ swarog_env_write_proxied() {
     mkdir -p "$(dirname "$file")" || exit 1
     # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
     kek="$(openssl rand -base64 32)" || exit 1
+    webhooks_kek="$(openssl rand -base64 32)" || exit 1
     {
       echo "DATABASE_URL=$database_url"
       echo "ACCOUNTS_SIGNING_KEK=$kek"
+      echo "WEBHOOKS_SECRETS_KEK=$webhooks_kek"
       echo "PORT=127.0.0.1:8080"
       echo "CLIENT_EDGE_ADDR=127.0.0.1:9100"
       echo "TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128"

@@ -207,6 +207,7 @@ fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
         ("ACCOUNTS_OPEN_REGISTRATION", "1".into()),
         ("ACCOUNTS_COOKIE_SECURE", "0".into()),
         ("ACCOUNTS_SIGNING_KEK", testdb::DEV_ACCOUNTS_SIGNING_KEK.into()),
+        ("WEBHOOKS_SECRETS_KEK", testdb::DEV_WEBHOOKS_SECRETS_KEK.into()),
         (
             "ACCOUNTS_OIDC_ISSUER",
             format!("http://localhost:{HTTP_PORT}/accounts/oidc"),

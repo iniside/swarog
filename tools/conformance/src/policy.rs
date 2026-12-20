@@ -79,6 +79,7 @@ pub fn entries() -> Vec<Entry> {
         store(),
         tracker(),
         wallet(),
+        webhooks(),
     ]
 }
 
@@ -129,6 +130,12 @@ const SHIPPING_UUID_RATIONALE: &str = "an opaque uuid: shipping::service::is_uui
 const SHIPPING_CURSOR_RATIONALE: &str = "an opaque uuid cursor: shipping::address::decode_cursor admits only the empty string or the 36-byte hyphenated hex shape (at most shippingapi::MAX_CURSOR_BYTES) and answers Invalid for anything else before any statement; it is only bound as a keyset parameter, never stored or echoed";
 
 const SHIPPING_ORDER_LOOKUP_RATIONALE: &str = "an order id matched only by equality against a shipping table's order_id; an id naming no row answers NotFound (or None) and nothing is written, so only an existing row's own id is ever stored against it";
+
+const WEBHOOKS_UUID_RATIONALE: &str = "an opaque uuid: webhooks::user::is_uuid admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
+
+const WEBHOOKS_CURSOR_RATIONALE: &str = "an opaque keyset cursor: webhooks::user::decode_cursor admits only the empty string or <micros>.<uuid> within webhooksapi::MAX_CURSOR_BYTES, micros inside Postgres' timestamptz range, and answers Invalid for anything else before the page query; its parts are only bound as keyset parameters, never stored or echoed";
+
+const WEBHOOKS_EVENT_TYPES_RATIONALE: &str = "a closed vocabulary, not free text: webhooks::user::checked_types admits at most MAX_EVENT_TYPES names, each matched by equality against a type the kind's catalog declares, and answers Invalid for any other before the write, so only a declared name is ever stored";
 
 const STORE_UUID_RATIONALE: &str = "an opaque uuid: store::catalog::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
 
@@ -760,6 +767,25 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("wallet.debit", "movement.user_id", Wire), Opaque { rationale: "opaque user UUID passed between domain capabilities" }),
         (key("wallet.debit", "movement.currency", Wire), Validated { cap: walletapi::MAX_CURRENCY_CODE_BYTES, basis: "wallet::currency_code_within_cap runs inside validate_movement, which Wallet::debit runs before it opens the ledger transaction (and Service::apply_on again inside it). The \"wallet debit currency\" CapCase drives Wallet::debit ITSELF against a pool that cannot connect, every other field valid, so at the cap the movement answers Internal and over it Invalid" }),
         (key("wallet.debit", "movement.reason", Wire), Validated { cap: walletapi::MAX_REASON_BYTES, basis: "wallet::reason_within_cap runs inside validate_movement, which Wallet::debit runs before it opens the ledger transaction (and Service::apply_on again inside it). The \"wallet debit reason\" CapCase drives Wallet::debit ITSELF against a pool that cannot connect, every other field valid, so at the cap the movement answers Internal and over it Invalid" }),
+        (key("webhooks.create", "description", External), Validated { cap: webhooksapi::MAX_DESCRIPTION_BYTES, basis: "webhooks::user::check_description caps description among the byte caps User::create checks right after the identity is read, before any statement. The \"webhooks create description\" CapCase drives User::create ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.create", "event_types", External), Opaque { rationale: WEBHOOKS_EVENT_TYPES_RATIONALE }),
+        (key("webhooks.create", "kind", External), Validated { cap: webhooks::conformance::KIND_CAP, basis: "webhooks::user::check_target caps kind among the byte caps User::create checks right after the identity is read, before any statement. The \"webhooks create kind\" CapCase drives User::create ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.create", "resource", External), Validated { cap: webhooks::conformance::RESOURCE_CAP, basis: "webhooks::user::check_target caps resource among the byte caps User::create checks right after the identity is read, before any statement. The \"webhooks create resource\" CapCase drives User::create ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.create", "url", External), Validated { cap: webhooksapi::MAX_URL_BYTES, basis: "webhooks::user::check_url_len caps url among the byte caps User::create checks right after the identity is read (checked_url checks the normalized URL again after the SSRF guard), before any statement. The \"webhooks create url\" CapCase drives User::create ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.delete", "subscription_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.deliveries", "cursor", External), Opaque { rationale: WEBHOOKS_CURSOR_RATIONALE }),
+        (key("webhooks.deliveries", "subscription_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.delivery", "delivery_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.list", "kind", External), Validated { cap: webhooks::conformance::KIND_CAP, basis: "webhooks::user::check_target caps kind as the second statement of User::list, after the identity is read, before any statement. The \"webhooks list kind\" CapCase drives User::list ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.list", "resource", External), Validated { cap: webhooks::conformance::RESOURCE_CAP, basis: "webhooks::user::check_target caps resource as the second statement of User::list, after the identity is read, before any statement. The \"webhooks list resource\" CapCase drives User::list ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.ping", "subscription_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.redeliver", "delivery_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.rotateSecret", "subscription_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.sources", "kind", External), Opaque { rationale: "a lookup key, not stored: User::sources binds kind only as an equality parameter against webhooks.event_types.kind; an unknown kind answers an empty list and nothing is written or echoed" }),
+        (key("webhooks.update", "description", External), Validated { cap: webhooksapi::MAX_DESCRIPTION_BYTES, basis: "webhooks::user::check_description caps description among the byte caps User::update checks right after the identity is read, before the subscription is loaded, before any statement. The \"webhooks update description\" CapCase drives User::update ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
+        (key("webhooks.update", "event_types", External), Opaque { rationale: WEBHOOKS_EVENT_TYPES_RATIONALE }),
+        (key("webhooks.update", "subscription_id", External), Opaque { rationale: WEBHOOKS_UUID_RATIONALE }),
+        (key("webhooks.update", "url", External), Validated { cap: webhooksapi::MAX_URL_BYTES, basis: "webhooks::user::check_url_len caps url among the byte caps User::update checks right after the identity is read, before the subscription is loaded (checked_url checks the normalized URL again after the SSRF guard), before any statement. The \"webhooks update url\" CapCase drives User::update ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
         (key("cp.invoke", "req.action", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.entity.id", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.entity.kind", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
@@ -6138,6 +6164,127 @@ fn all_na(module: &'static str, env_why: &'static str, caps_why: &'static str, o
             (Convention::InputByteCaps, na(caps_why)),
             (Convention::InfraOutage503, na(outage_why)),
             (Convention::ArgonParity, na("this module performs no password hashing")),
+        ],
+    }
+}
+
+fn webhooks() -> Entry {
+    Entry {
+        module: "webhooks",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    // A malformed KEK fails init; an unset one fails only at migrate, which this
+                    // boot never reaches.
+                    EnvCase {
+                        var: "WEBHOOKS_SECRETS_KEK",
+                        bad_value: "hunter2",
+                        expect: "invalid WEBHOOKS_SECRETS_KEK",
+                    },
+                    EnvCase {
+                        var: "WEBHOOKS_OUTBOUND_ALLOWLIST",
+                        bad_value: "hooks.lan",
+                        expect: "invalid WEBHOOKS_OUTBOUND_ALLOWLIST",
+                    },
+                ])),
+            ),
+            (
+                Convention::InputByteCaps,
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "webhooks create kind",
+                        cap: webhooks::conformance::KIND_CAP,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.create", "kind")],
+                        probe: Arc::new(webhooks::conformance::conformance_create_kind_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks create resource",
+                        cap: webhooks::conformance::RESOURCE_CAP,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.create", "resource")],
+                        probe: Arc::new(webhooks::conformance::conformance_create_resource_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks create url",
+                        cap: webhooksapi::MAX_URL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.create", "url")],
+                        probe: Arc::new(webhooks::conformance::conformance_create_url_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks create description",
+                        cap: webhooksapi::MAX_DESCRIPTION_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.create", "description")],
+                        probe: Arc::new(webhooks::conformance::conformance_create_description_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks list kind",
+                        cap: webhooks::conformance::KIND_CAP,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.list", "kind")],
+                        probe: Arc::new(webhooks::conformance::conformance_list_kind_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks list resource",
+                        cap: webhooks::conformance::RESOURCE_CAP,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.list", "resource")],
+                        probe: Arc::new(webhooks::conformance::conformance_list_resource_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks update url",
+                        cap: webhooksapi::MAX_URL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.update", "url")],
+                        probe: Arc::new(webhooks::conformance::conformance_update_url_rejected),
+                    },
+                    CapCase {
+                        name: "webhooks update description",
+                        cap: webhooksapi::MAX_DESCRIPTION_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("webhooks.update", "description")],
+                        probe: Arc::new(webhooks::conformance::conformance_update_description_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
+                    name: "webhooks manager check over an authz that answers Unavailable",
+                    probe: Arc::new(|| {
+                        Box::pin(async {
+                            match webhooks::conformance::conformance_authz_outage().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                Err(error) => OutageClass::Other(format!(
+                                    "unexpected error status {:?}: {}",
+                                    error.status, error.msg
+                                )),
+                                Ok(()) => OutageClass::Other("the manager check passed with authz down".into()),
+                            }
+                        })
+                    }),
+                }])),
+            ),
+            (Convention::ArgonParity, na("webhooks performs no password hashing")),
         ],
     }
 }

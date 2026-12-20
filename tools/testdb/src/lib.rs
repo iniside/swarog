@@ -32,6 +32,11 @@ pub const CONNECT_BOUND: Duration = Duration::from_secs(3);
 /// another KEK fails accounts' boot, so one value keeps them from locking each other out.
 pub const DEV_ACCOUNTS_SIGNING_KEK: &str = "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=";
 
+/// The `WEBHOOKS_SECRETS_KEK` (standard base64 of exactly 32 bytes) every test and every dev and
+/// proof launcher that boots webhooks hands it; dev/test only, never a deployment's. Without it
+/// the module refuses to boot, so `cmd/server` (profile-full) needs it too.
+pub const DEV_WEBHOOKS_SECRETS_KEK: &str = "c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE=";
+
 /// The DSN the live tests target.
 pub fn dsn() -> String {
     std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string())

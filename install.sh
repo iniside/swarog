@@ -54,6 +54,9 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
   - ACCOUNTS_SIGNING_KEK=<openssl rand -base64 32>   on the process hosting accounts: the key
       that seals its token-signing keys. Keep it; a changed KEK refuses boot until
       accounts.signing_keys is dropped, which invalidates every issued token.
+  - WEBHOOKS_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting webhooks: the key that
+      seals webhook subscription secrets. Keep it; a changed KEK strands the stored secrets.
+      WEBHOOKS_OUTBOUND_ALLOWLIST (optional, unset = empty) names the private addresses a URL may reach.
   - ACCOUNTS_OIDC_ISSUER=https://<your-domain>/accounts/oidc   (the public issuer URL).
   - LORE_LOGIN_AUDIENCE=lore-cli   on the process hosting lore: the audience of the Lore CLI
       login client's tokens. Required; unset refuses boot.

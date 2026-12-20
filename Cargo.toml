@@ -268,6 +268,7 @@ members = [
     "cmd/authz-svc",
     "cmd/lorehub-svc",
     "cmd/review-svc",
+    "cmd/webhooks-svc",
     "cmd/tracker-svc",
 ]
 # The patched sqlx-core is third-party code (`vendor/sqlx-core/SWAROG-PATCH.md`), built
@@ -582,6 +583,7 @@ shipping-svc = { path = "cmd/shipping-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lorehub-svc = { path = "cmd/lorehub-svc" }
 review-svc = { path = "cmd/review-svc" }
+webhooks-svc = { path = "cmd/webhooks-svc" }
 tracker-svc = { path = "cmd/tracker-svc" }
 
 [patch.crates-io]

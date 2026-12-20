@@ -51,6 +51,31 @@ fn processctl_fleets_seal_with_the_testdb_kek() {
     }
 }
 
+/// Every processctl process that boots webhooks (the monolith and webhooks-svc) hands it the testdb
+/// webhooks KEK, in both fleet flavors; webhooks refuses to boot without one.
+#[test]
+fn processctl_fleets_seal_webhooks_with_the_testdb_kek() {
+    let inputs = FleetInputs {
+        database_url: "postgres://pin".into(),
+        edge_ca_cert: "run/edge-ca.crt".into(),
+        edge_ca_key: "run/edge-ca.key".into(),
+    };
+    let bare = EnvironmentSnapshot::from_values([]);
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet_with_environment(&inputs, flavor, &bare);
+        let split = fleet.service("webhooks-svc").expect("the fleet has webhooks-svc");
+        let monolith = game_backend_monolith(&inputs, flavor, &bare);
+        for (topology, service) in [("split", split), ("monolith", &monolith)] {
+            assert_eq!(
+                service.env.get("WEBHOOKS_SECRETS_KEK").map(String::as_str),
+                Some(testdb::DEV_WEBHOOKS_SECRETS_KEK),
+                "{topology} {flavor:?} {}",
+                service.name
+            );
+        }
+    }
+}
+
 fn hosts_accounts(service: &ServiceDef) -> bool {
     service.pkg == "server" || service.pkg == "accounts-svc" || service.provider.as_deref() == Some("accounts")
 }
@@ -153,7 +178,7 @@ fn compose_files_are_the_pinned_pair() {
 #[test]
 fn compose_passes_both_accounts_keys_through() {
     let items = server_environment("compose.yaml");
-    for key in ["ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER"] {
+    for key in ["ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER", "WEBHOOKS_SECRETS_KEK"] {
         assert!(
             items.iter().any(|item| item == key),
             "compose.yaml server does not pass {key}"
@@ -202,6 +227,7 @@ fn compose_dev_seals_with_the_testdb_kek_and_names_the_published_port() {
             .collect()
     };
     assert_eq!(values("ACCOUNTS_SIGNING_KEK"), [testdb::DEV_ACCOUNTS_SIGNING_KEK]);
+    assert_eq!(values("WEBHOOKS_SECRETS_KEK"), [testdb::DEV_WEBHOOKS_SECRETS_KEK]);
     let issuer = format!("http://localhost:{}/accounts/oidc", compose_http_port());
     assert_eq!(values("ACCOUNTS_OIDC_ISSUER"), [issuer]);
 }

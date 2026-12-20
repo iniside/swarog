@@ -1,7 +1,7 @@
 //! The `User` ops against the local Postgres, with a fake authz answering per user and resource.
 
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use opsapi::{Error, Identity, Status};
 use outbound::{Allowlist, Guard};
@@ -45,7 +45,7 @@ async fn fixture() -> Option<Fixture> {
     authz.grant(&admin, &repo, &["read", "admin"]);
     let user = WebhooksUser::new(
         pool.clone(),
-        kek(),
+        Arc::new(OnceLock::from(kek())),
         authz.clone(),
         Arc::new(Outbound::new(Guard::new(Allowlist::parse("127.0.0.1").unwrap()))),
     );

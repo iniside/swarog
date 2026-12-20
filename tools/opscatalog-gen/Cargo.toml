@@ -34,6 +34,7 @@ reviewapi = { workspace = true }
 trackerapi = { workspace = true }
 storeapi = { workspace = true }
 shippingapi = { workspace = true }
+webhooksapi = { workspace = true }
 controlplane = { workspace = true }
 anyhow = { workspace = true }
 rpc-contract-model = { workspace = true }

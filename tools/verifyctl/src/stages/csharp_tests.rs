@@ -20,6 +20,7 @@ fn stage_env_pins_the_kek_and_names_the_fixture_port_as_issuer() {
     assert_eq!(issuer[0], format!("http://localhost:{HTTP_PORT}/accounts/oidc"));
     assert_eq!(port[0], format!("127.0.0.1:{HTTP_PORT}"));
     assert_eq!(value("ACCOUNTS_SIGNING_KEK"), [testdb::DEV_ACCOUNTS_SIGNING_KEK]);
+    assert_eq!(value("WEBHOOKS_SECRETS_KEK"), [testdb::DEV_WEBHOOKS_SECRETS_KEK]);
     assert_eq!(value("LORE_LOGIN_AUDIENCE"), [PROOF_LORE_LOGIN_AUDIENCE]);
 }
 
