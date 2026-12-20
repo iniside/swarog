@@ -371,7 +371,7 @@ body, refund, status), the sealed keys (D13), docs for `stripe listen`. (b) Afte
 to anyone (Decided 8). (c) D5; card and BLIK (PLN) through Checkout. Tests: signature vectors (valid, wrong secret,
 expired timestamp, tampered body); mapping of `checkout.session.completed` (paid and unpaid),
 `checkout.session.async_payment_succeeded` and `_failed`, `checkout.session.expired`, `charge.refunded`,
-`charge.dispute.created`. The Stripe adapter's `status()` follows the combined-answer rule of step 5 (lists the order's sessions). Verification: `verifyctl test -- -p store`.
+`charge.dispute.created`. The Stripe adapter's `status()` follows the combined-answer rule of step 5 (lists the order's sessions). Verification: `verifyctl test -- -p store`. Also (owner, 2026-12-20, step 11 review): begin_payment takes a return_url, checked against an allowlist of storefront origins so it cannot redirect a buyer to a foreign site; Stripe Checkout's success and cancel URLs and the fake provider's hosted page both send the buyer back to it; the storefront demo passes it.
 
 ### Step 13a (SWG-388): Goldens and verifyctl [core-implementer, sonnet, medium]
 
@@ -392,4 +392,4 @@ order; `user.deleted` removes the address. (b) After 13a. Verification: splitpro
 
 (a) `docs/roadmap/feature-tracker.md` (store, shipping, erp rows), `docs/reference/module-reference.md`, a
 `docs/reference/shop.md` (composition, Odoo and Stripe setup, env vars), the decisions doc (status line, and mark its
-"Proposed" Seams, Order of work and first-cut providers as superseded by this plan). (b) Last. Also (owner, 2026-12-20): document every ERP_* variable (ERP_PROVIDER, ERP_ODOO_URL, ERP_ODOO_DATABASE, ERP_OUTBOUND_ALLOWLIST, ERP_SECRETS_KEK, ERP_ANONYMIZE_ON_DELETE) and STORE_SECRETS_KEK in the docs, installers, compose files and .env.example; state that Odoo product prices must be tax-included (the adapter sends the paid gross price as price_unit) and check it in the live Odoo test.
+"Proposed" Seams, Order of work and first-cut providers as superseded by this plan). (b) Last. Also (owner, 2026-12-20): document every ERP_* variable (ERP_PROVIDER, ERP_ODOO_URL, ERP_ODOO_DATABASE, ERP_OUTBOUND_ALLOWLIST, ERP_SECRETS_KEK, ERP_ANONYMIZE_ON_DELETE) and STORE_SECRETS_KEK in the docs, installers, compose files and .env.example; state that Odoo product prices must be tax-included (the adapter sends the paid gross price as price_unit) and check it in the live Odoo test. Also (owner, 2026-12-20): step 11's manual run of the storefront against the fake ERP and fake checkout moves here, at the plan's end (a local devctl rollout and a browser walk of /shop: catalog, cart, address, the provider page, my orders, then the admin marks the shipment).
