@@ -384,6 +384,20 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   Areas carry path patterns (`tracker.setAreaPaths`); a project has a step scope mode `off|warn|enforce` (`setScopeMode`, no row
   means warn) and `stepScope` reads the mode with each live area's paths. `step start|submit|finish` log to `step_events` with their scope
   extensions in `step_extensions` (`recordStepEvent`, one transaction; read by `stepEvents`): `docs/reference/tracker-cli.md` Step commands.
+  Milestones (`milestone_schema.rs`, `milestones.rs`): `tracker.milestones` per project (unique title ignoring case, at most
+  `MAX_MILESTONES_PER_PROJECT`) with `milestone_history`; an item is on at most one through a `tracker.links` row of kind
+  `milestone`, written only by `setItemMilestone` and the merge (`link`/`unlink` refuse it). The milestone ops (`listMilestones`,
+  `getMilestone`, their `public*` twins, `createMilestone`, `editMilestone`, `setMilestoneState`, `deleteMilestone`) are in the `User`
+  trait; `setItemMilestone`, `duplicatePairs`, `resolvePair` and `mergeItems` in `Items`. Writes need project `write`, the duplicate
+  ops `admin`; counts cover only items the caller reads. Dedupe job (`dedupe.rs`, `dedupe_schema.rs`, subscription
+  `tracker.dedupe-on-scheduler.v1` on the hourly `tracker-dedupe` schedule): each fire scans up to 64 granted projects never scanned (first) or whose
+  `tracker.dedupe_runs` row is 7 or more days old, one project per transaction, the 5 s budget checked between projects so one scan can run past it, and inserts a `pending`
+  `tracker.duplicate_pairs` row for two open items whose titles reach trigram similarity 0.3 (unique per project and ordered
+  item pair; states `pending`, `dismissed`, `later`, `merged`; `later` returns to `pending` on the next scan, `dismissed` never). It
+  never merges. `mergeItems` (`dedupe_pairs.rs`, one transaction, both versions checked, items of one project, the merged item not
+  closed and not a plan step's task) makes `from` state `duplicate` with a `duplicates` link to `into` and moves the manual item-to-item
+  links (dropping one the survivor already has or one that would point at itself), the comments and an open milestone link the
+  survivor lacks; every other link and the history stay. Lock order: the `tracker-f2-milestones` plan, D12.
   Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and

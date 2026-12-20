@@ -2,7 +2,7 @@
 //! project case-insensitively (`milestones_project_title_idx`), with `version` bumped by every edit and one
 //! `tracker.milestone_history` row per change (`{"field": [old, new]}`, as an item's history). An item is on a
 //! milestone through a `milestone` link in `tracker.links` (`link_schema.rs`), not a column. `tracker.duplicate_pairs`
-//! holds the pairs the weekly scan found, the ordered pair unique per project, and `tracker.dedupe_runs` the last scan
+//! holds the pairs the duplicate scan found, the ordered pair unique per project, and `tracker.dedupe_runs` the last scan
 //! of each project. A NULL `created_by`, `actor` or `resolved_by` is a purged user. A project delete takes its
 //! milestones, their history, its pairs and its run by `ON DELETE CASCADE`, a pair also with either of its items;
 //! `tracker.delete_project` deletes the milestone links with the item ends. The CHECKs repeat `trackerapi`'s caps.

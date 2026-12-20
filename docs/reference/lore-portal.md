@@ -30,14 +30,15 @@ modules it names). The plan it landed under:
   their forms, `/r/{id}/locks`, `/locks` and `/notifications`; and the tracker screens (Tracker, below): unconditionally
   behind `optional_session` + `anonymous_limiter`, `GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`,
   `/t/{key}/docs` and `/t/{key}/docs/{slug}`, and under a linked repository `/r/{id}/issues`, `/r/{id}/issues/{n}`,
-  `/r/{id}/docs` and `/r/{id}/docs/{slug}`; signed in only, `GET`/`POST /tracker/new`, `GET /tracker/my-agents`,
+  `/r/{id}/docs` and `/r/{id}/docs/{slug}`, and the Roadmap `/r/{id}/roadmap` and `/r/{id}/roadmap/{milestone}`; signed in only, `GET`/`POST /tracker/new`, `GET /tracker/my-agents`,
   `POST /tracker/my-agents/release`, `GET`/`POST /t/{key}/items/new`, `POST /t/{key}/i/{item}/fields`, `/state`,
   `/comment`, `/decision`, `/link`, `/unlink` and `/unclaim`, `GET /t/{key}/settings` with `POST /t/{key}/settings/visibility`,
   `/repository`, `/members`, `/members/change`, `/members/remove`, `/areas`, `/areas/rename`, `/areas/archive` and
   `/delete`, and `POST /t/{key}/docs/{slug}/decision` and `/status`; the item forms, the settings routes and the document decision and status are
   also served under `/r/{id}/issues/{n}`, `/r/{id}/issues/new`, `/r/{id}/settings/tracker` and
-  `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` (`portal/src/manage_pages.rs`). On `/r/{id}`,
-  `repo.html` adds conditional **Issues** and **Docs** tabs when a readable linked tracker project is found.
+  `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` (`portal/src/manage_pages.rs`); `POST /t/{key}/i/{item}/milestone` and `/r/{id}/issues/{n}/milestone`;
+  `GET`/`POST /r/{id}/roadmap/new` and `/r/{id}/roadmap/{milestone}/edit`, `POST` `.../close`, `/reopen` and `/delete`; and `GET /r/{id}/settings/tracker/duplicates` with `POST` `/merge`, `/dismiss` and `/later`. On `/r/{id}`,
+  `repo.html` adds conditional **Issues**, **Roadmap** and **Docs** tabs when a readable linked tracker project is found.
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
@@ -52,7 +53,7 @@ handle, an unnamed one is "unknown user", never an id. A signed-in user with no 
 signed-in. Without the two variables, Lore repository browsing and these pages require a session as before.
 
 Public tracker browsing (`GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`, `/t/{key}/docs`,
-`/t/{key}/docs/{slug}`, and the `/r/{id}/issues` and `/r/{id}/docs` twins) is mounted unconditionally behind `optional_session` + `anonymous_limiter` (`portal/src/main.rs`),
+`/t/{key}/docs/{slug}`, and the `/r/{id}/issues`, `/r/{id}/docs` and `/r/{id}/roadmap` pages) is mounted unconditionally behind `optional_session` + `anonymous_limiter` (`portal/src/main.rs`),
 independent of `PORTAL_PUBLIC_CLIENT_ID`: anonymous visitors call the `auth = "none"` `tracker.public*` ops with
 `PORTAL_API_KEY` alone, and private or unknown projects, items, and documents answer identical Not found pages.
 
@@ -103,13 +104,28 @@ Set button (`POST /t/{key}/docs/{slug}/status`, `tracker.setDocumentStatus` with
 change made meanwhile is a Conflict banner), and Provenance shows "Status set by" for the last status change; a plan file has no
 status, so this page or `tracker doc status` is where it is set.
 
+**Roadmap.** A repository's project has one tab bar (Issues, Roadmap, Docs; a signed-in project admin also gets the Issues & Docs
+settings tab and its Duplicates sub-tab, `link_project` in `portal/src/pages.rs`), with no tracker sub-head. The Roadmap tab
+(`/r/{id}/roadmap`, `portal/src/tracker_roadmap_pages.rs`; `?view=timeline` for the timeline) draws the project's milestones from one
+`tracker.listMilestones` answer (`publicMilestones` when signed out), so its done/total counts cover only items the caller reads. A
+milestone page (`/r/{id}/roadmap/{milestone}`, the milestone's id in the path, `tracker_milestone_pages.rs`) reads `getMilestone`
+(`publicMilestone`). A caller with project write also gets New milestone, Edit, Close, Reopen and Delete
+(`tracker_milestone_forms.rs`, the API enforces `write`); an item page shows the item's milestone and a picker that posts
+`setItemMilestone` at the shown `expected_version`; the Items list filters with `milestone:"<title>"` and `no:milestone`
+([tracker-cli](tracker-cli.md)). The Roadmap page, the milestone pages and the milestone forms exist only under `/r/{id}`; the item's milestone POST is also under `/t/{key}`. The Duplicates page
+(`/r/{id}/settings/tracker/duplicates`, `tracker_duplicates_pages.rs`) is for a project admin; anyone else gets the tracker's not-found
+page. It lists up to 20 `pending` pairs (`tracker.duplicatePairs`, most alike first) with the project's last and next scan; a pair offers
+"Merge into" the older item (a `<dialog>` opened by `?confirm=<pair>`, also server-rendered without JavaScript, with a link for the other
+direction, `confirm_dialog.rs`), "Not duplicates" (`dismissed`) and "Later" (hidden until the next scan). The merge needs both items at the
+versions the list showed and is described under tracker in `.claude/rules/domain-modules.md`.
+
 A project linked to a repository is also shown under it: `/r/{id}/issues` (list, `/new`, `/{n}` item page and its forms),
 `/r/{id}/docs` (list, `/{slug}`, decision) and `/r/{id}/settings/tracker` (the project settings) draw the repository's head
 and tabs (`repo-tracker.html`); the `/t/{key}` pages remain. A caller needs the repository listing and tracker `read`;
 repository roles grant no tracker access, so a repository with no project the caller reads answers the tracker's Not
 found. A link to another project's item or document keeps `/t/{other}`; only the page's own project uses `/r/{id}`. On
 `/r/{id}`, `portal/src/browse_pages.rs` calls `tracker.projectByRepository` / `tracker.publicProjectByRepository` under
-`COUNT_BUDGET` to show conditional **Issues** (`/r/{id}/issues`) and **Docs** (`/r/{id}/docs`) tabs, hiding them if the
+`COUNT_BUDGET` to show conditional **Issues** (`/r/{id}/issues`), **Roadmap** (`/r/{id}/roadmap`) and **Docs** (`/r/{id}/docs`) tabs, hiding them if the
 lookup returns Not found, fails, or times out.
 
 A repository without a project gets one from its **Settings** page: the "Issues & Docs" panel (`repo-settings.html`)

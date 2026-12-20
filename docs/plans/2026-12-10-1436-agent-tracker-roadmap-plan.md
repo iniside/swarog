@@ -180,10 +180,11 @@ Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 | — | F1.6 | F1.16 | Swarog in Lore |
 
 Order (decisions I, J, K, L):
-- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI) → F1.13 (incl. F3 portal) → F1.14.
-- **Remaining:** F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
+- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI) → F1.13 (incl. F3 portal) → F1.14 → F2.
+- **Remaining:** F1.15 → F1.16 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
+- F2 milestones, Roadmap tab and duplicate review: `docs/plans/2026-12-18-2215-tracker-f2-milestones-plan.md` (done 2026-12-19).
 - Agent accounts: `docs/plans/2026-12-12-1915-agent-accounts-plan.md` (done 2026-12-13).
 - Portal My agents: `docs/plans/2026-12-13-0950-portal-my-agents-plan.md` (done 2026-12-13).
 
@@ -549,7 +550,8 @@ Done phases (kept for their decisions):
 - Invariants and tests: a re-run copies nothing new; a copied revision carries the git
   message byte for byte.
 
-### F2 Milestones, Roadmap view, dedupe job
+### F2 Milestones, Roadmap view, dedupe job (done 2026-12-19)
+- Built by `docs/plans/2026-12-18-2215-tracker-f2-milestones-plan.md`; the job runs hourly and rescans a project every 7 days (not weekly on a fixed day), and its pair list is for project admins.
 - Milestones per project (object kind `milestone`, linked through the F1 table),
   portal Roadmap tab. Weekly likely-duplicate pair list driven by `scheduler`, shown to
   the owner; merge = state `duplicate` + link, moving links and comments.

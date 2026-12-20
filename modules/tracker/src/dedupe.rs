@@ -1,5 +1,5 @@
-//! The weekly duplicate scan. A `tracker-dedupe` fire scans the projects last scanned [`SCAN_EVERY_DAYS`] or more
-//! days ago, one per `tracker.dedupe_scan_next` statement and so one per transaction (`dedupe_schema.rs`), until
+//! The duplicate scan. The hourly `tracker-dedupe` fire scans the projects never scanned or last scanned
+//! [`SCAN_EVERY_DAYS`] or more days ago, one per `tracker.dedupe_scan_next` statement and so one per transaction (`dedupe_schema.rs`), until
 //! none is due, [`PROJECTS_PER_FIRE`] are scanned or [`BUDGET`] has passed, the budget checked between projects. The
 //! statements run on a transaction-pool connection: the shared clients' `lock_timeout` would end a scan's wait for a
 //! project row that `tracker.delete_project` holds.

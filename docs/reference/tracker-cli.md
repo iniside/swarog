@@ -148,6 +148,15 @@ unlink <item> <kind> <to-kind> <to>
   pusher is declared in the commit message, not verified.
 - `link` and `unlink` of a `lore-revision` take `<repository-id>:<signature>` as `<to>`, 32 and 64 lowercase hex digits; any
   other shape is Invalid. Kind `implemented-by` stays refused for a manual link.
+- `list --query` tokens are `field:value` for `state`, `type`, `priority`, `flag`, `area`, `owner`, `delegate`,
+  `claimed_for`, `on_behalf_of`, `model` and `milestone`; `no:<field>` and `has:<field>` for the same fields but `state` and
+  `type`; `linked:<KEY-n>`; and words. `milestone:` takes a milestone title of the project, case-insensitive and
+  double-quoted when it holds a space (`milestone:"Ashfall Alpha"`); a title the project lacks is Invalid and the error names
+  the project's titles. `--fields` accepts `milestone` (the milestone's id and title); the default fields leave it out.
+- Milestones and duplicate pairs have no CLI command or flag. A milestone is created, edited, closed and set on an item in the
+  portal ([lore-portal](lore-portal.md)); `link` and `unlink` refuse kind `milestone` (Invalid). A merge of two items
+  (`tracker.mergeItems`, project admin, portal only) leaves the merged item in state `duplicate` with a `duplicates` link to the
+  survivor. The pair states `pending`, `dismissed`, `later` and `merged` belong to the portal's Duplicates page.
 - `state` moving an item out of `in-progress` deletes that claim from the local claim file, because the server
   releases a lease when its item leaves `in-progress`.
 - `unclaim` for an agent caller records the agent's parent as `on_behalf_of` in the item's history. A key without a

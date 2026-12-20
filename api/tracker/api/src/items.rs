@@ -762,8 +762,8 @@ pub trait Items: Send + Sync {
         model: String,
     ) -> Result<Item, Error>;
 
-    /// The pending duplicate pairs of `project` the weekly scan found, by similarity (highest first), with both
-    /// items' summaries and the project's last and next scan. The caller needs [`crate::ADMIN`] there (else
+    /// The pending duplicate pairs of `project` the hourly scan job found (it rescans a project 7 days after its
+    /// last scan), by similarity (highest first), with both items' summaries and the project's last and next scan. The caller needs [`crate::ADMIN`] there (else
     /// Forbidden), and a project the caller cannot read is NotFound. Paged as at [`Self::list_items`].
     #[http(
         verb = "POST",
