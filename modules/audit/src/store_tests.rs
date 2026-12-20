@@ -111,7 +111,7 @@ fn filter<'a>(topic: Option<&'a str>, actor: Option<&'a str>, search: &'a str) -
 #[test]
 fn topic_options_are_the_logged_topics() {
     assert_eq!(topic_options(), DURABLE_TOPICS);
-    assert_eq!(topic_options().len(), 28);
+    assert_eq!(topic_options().len(), 31);
 }
 
 #[test]
@@ -617,6 +617,51 @@ async fn derives_every_logged_topic() {
                 "merged".into(),
                 format!("merge_request:mr-{m}"),
                 "Forest · h2".into(),
+            ],
+        ),
+        (
+            "store.order_paid",
+            payload(storeevents::OrderPaid {
+                order_id: format!("o-{m}"),
+                user_id: p.clone(),
+                currency: "EUR".into(),
+                total: 4200,
+                lines: Vec::new(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "order_paid".into(),
+                format!("order:o-{m}"),
+                "4200 EUR".into(),
+            ],
+        ),
+        (
+            "store.order_refunded",
+            payload(storeevents::OrderRefunded {
+                order_id: format!("o-{m}"),
+                reason: storeevents::RefundReason::Chargeback,
+                lines: Vec::new(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "order_refunded".into(),
+                format!("order:o-{m}"),
+                "chargeback".into(),
+            ],
+        ),
+        (
+            "shipping.status_changed",
+            payload(shippingevents::StatusChanged {
+                order_id: format!("o-{m}"),
+                user_id: p.clone(),
+                status: shippingevents::Status::Shipped,
+                tracking: "TRK1".into(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "status_changed".into(),
+                format!("order:o-{m}"),
+                "shipped · TRK1".into(),
             ],
         ),
     ];

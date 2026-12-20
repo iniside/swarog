@@ -243,14 +243,15 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`controlplanerpc::register_face` / `remote_factory`; providers contribute to
   `controlplane::PROVIDER_SLOT`). admin-svc has a DB (schema `admin` + the
   durable plane).
-- **audit** — zero-coupling raw durable sinks for the 28 ledger topics
+- **audit** — zero-coupling raw durable sinks for the 31 ledger topics
   (`character.created/deleted`, `user.registered`, `user.promoted`,
   `user.deleted`, `config.changed`, `match.finished`, `admin.action`,
   `wallet.changed`, `friend.requested/accepted/removed`,
   `group.created/member_joined/member_left/role_changed`,
   `lorehub.branch_pushed/branch_created/branch_deleted/lock_changed/repository_changed`,
-  `review.opened/updated/commented/reviewed/closed/reopened/merged`):
-  twenty-eight independent subscriptions (`audit.<topic-kebab>.v1`) plus a 29th reacting to
+  `review.opened/updated/commented/reviewed/closed/reopened/merged`,
+  `store.order_paid/order_refunded`, `shipping.status_changed`):
+  thirty-one independent subscriptions (`audit.<topic-kebab>.v1`) plus a 32nd reacting to
   `scheduler.fired{audit-prune}` (`AUDIT_RETENTION_DAYS`, default 30). A new logged
   topic is a required edit to `DURABLE_TOPICS`.
 - **scheduler** — each fire runs on its own DEDICATED connection so an abort can

@@ -167,6 +167,9 @@ fn derived_columns() -> String {
          WHEN 'review.closed' THEN {merge_request} \
          WHEN 'review.reopened' THEN {merge_request} \
          WHEN 'review.merged' THEN {merge_request} \
+         WHEN 'store.order_paid' THEN {order} \
+         WHEN 'store.order_refunded' THEN {order} \
+         WHEN 'shipping.status_changed' THEN {order} \
          ELSE '{MISSING}' END",
         admin = field("target"),
         character = subject("character", "character_id"),
@@ -177,6 +180,7 @@ fn derived_columns() -> String {
         group = subject("group", "group_id"),
         repository = subject("repository", "repository"),
         merge_request = subject("merge_request", "merge_request_id"),
+        order = subject("order", "order_id"),
     );
     let detail = format!(
         "CASE topic \
@@ -210,6 +214,9 @@ fn derived_columns() -> String {
          WHEN 'review.closed' THEN {actor_handle} || ' · ' || {title} \
          WHEN 'review.reopened' THEN {actor_handle} || ' · ' || {title} \
          WHEN 'review.merged' THEN {title} || ' · ' || {target_head} \
+         WHEN 'store.order_paid' THEN {total} || ' ' || {currency} \
+         WHEN 'store.order_refunded' THEN {reason} \
+         WHEN 'shipping.status_changed' THEN {status} || ' · ' || {tracking} \
          ELSE '{MISSING}' END",
         admin = field("detail"),
         name = field("name"),
@@ -244,6 +251,9 @@ fn derived_columns() -> String {
         author_handle = field("author_handle"),
         verdict = field("verdict"),
         target_head = field("target_head"),
+        total = field("total"),
+        status = field("status"),
+        tracking = field("tracking"),
     );
     format!(
         "CASE WHEN (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date \

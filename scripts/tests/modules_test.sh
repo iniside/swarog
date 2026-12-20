@@ -37,8 +37,8 @@ fi
 
 run_modules --profile profile-shop
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-shop ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping")" ]; then
-  pass "profile-shop resolves to base + store + shipping"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping notifications")" ]; then
+  pass "profile-shop resolves to base + store + shipping + notifications"
 else
   fail "profile-shop: rc=$rc out=$out err=$err"
 fi
