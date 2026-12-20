@@ -187,6 +187,7 @@ members = [
     "modules/rating",
     "modules/leaderboard",
     "modules/wallet",
+    "modules/store",
     "modules/notifications",
     "modules/mail",
     "modules/friends",
@@ -509,6 +510,7 @@ match_module = { path = "modules/match" }
 rating = { path = "modules/rating" }
 leaderboard = { path = "modules/leaderboard" }
 wallet = { path = "modules/wallet" }
+store = { path = "modules/store" }
 notifications = { path = "modules/notifications" }
 mail = { path = "modules/mail" }
 friends = { path = "modules/friends" }

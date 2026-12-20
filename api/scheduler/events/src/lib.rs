@@ -82,6 +82,9 @@ pub mod schedule_names {
     /// is a week old. The scheduler seeds this schedule (3600s); tracker reacts to `scheduler.fired{name}`
     /// matching it.
     pub const TRACKER_DEDUPE: &str = "tracker-dedupe";
+    /// The minute cadence on which `store` deletes expired stock reservations. The scheduler
+    /// seeds this schedule (60s); store reacts to `scheduler.fired{name}` matching it.
+    pub const STORE_RESERVATIONS: &str = "store-reservations";
     /// The cadence on which EVERY module holding `<schema>.purged_users` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain

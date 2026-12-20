@@ -5475,6 +5475,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bus",
+ "futures",
+ "lifecycle",
+ "opsapi",
+ "schedulerevents",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "storeapi",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "storeapi"
 version = "0.1.0"
 dependencies = [

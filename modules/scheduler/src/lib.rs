@@ -195,6 +195,9 @@ INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('tracker-dedupe', 3600)
 	ON CONFLICT (name) DO NOTHING;
 INSERT INTO scheduler.schedules (name, interval_seconds)
+	VALUES ('store-reservations', 60)
+	ON CONFLICT (name) DO NOTHING;
+INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('user-purge', 300)
 	ON CONFLICT (name) DO NOTHING;"#
     )
