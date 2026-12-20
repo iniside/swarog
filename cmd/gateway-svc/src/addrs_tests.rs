@@ -48,9 +48,11 @@ const FLEET: &[(&str, &str)] = &[
     ("REVIEW_EDGE_ADDR", "127.0.0.1:9020"),
     ("LOREHUB_EDGE_ADDR", "127.0.0.1:9019"),
     ("TRACKER_EDGE_ADDR", "127.0.0.1:9021"),
+    ("STORE_EDGE_ADDR", "127.0.0.1:9022"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
     ("LOREHUB_HTTP_ADDR", "127.0.0.1:8101"),
+    ("STORE_HTTP_ADDR", "127.0.0.1:8105"),
 ];
 
 fn addr(env_key: &str) -> String {
@@ -121,9 +123,11 @@ impl FakeAgent {
             (("review", AddrKind::Edge), Ok(vec![addr("REVIEW_EDGE_ADDR")])),
             (("lorehub", AddrKind::Edge), Ok(vec![addr("LOREHUB_EDGE_ADDR")])),
             (("tracker", AddrKind::Edge), Ok(vec![addr("TRACKER_EDGE_ADDR")])),
+            (("store", AddrKind::Edge), Ok(vec![addr("STORE_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lorehub", AddrKind::Http), Ok(vec![addr("LOREHUB_HTTP_ADDR")])),
+            (("store", AddrKind::Http), Ok(vec![addr("STORE_HTTP_ADDR")])),
         ];
         Self {
             answers,
@@ -269,12 +273,15 @@ async fn standalone_unset_env_is_todays_defaults() {
     assert_eq!(wiring.peer_set_or("review", &["unset"]), vec!["127.0.0.1:9020"]);
     assert_eq!(wiring.peer_set_or("lorehub", &["unset"]), vec!["127.0.0.1:9019"]);
     assert_eq!(wiring.peer_set_or("tracker", &["unset"]), vec!["127.0.0.1:9021"]);
+    assert_eq!(wiring.peer_set_or("store", &["unset"]), vec!["127.0.0.1:9022"]);
     assert_eq!(
         passthroughs(&addrs),
         vec![
             ("/admin".to_string(), String::new()),
             ("/accounts/epic".to_string(), String::new()),
             ("/accounts/oidc".to_string(), String::new()),
+            ("/store/webhooks".to_string(), String::new()),
+            ("/store/pay".to_string(), String::new()),
         ],
         "an unset origin stays BLANK — the proxy table drops the route and it 404s",
     );
@@ -366,9 +373,11 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("review", AddrKind::Edge),
             ("lorehub", AddrKind::Edge),
             ("tracker", AddrKind::Edge),
+            ("store", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
             ("lorehub", AddrKind::Http),
+            ("store", AddrKind::Http),
         ],
     );
 }
@@ -419,6 +428,8 @@ async fn the_accounts_origin_serves_both_browser_prefixes() {
         ("/admin".to_string(), "127.0.0.1:8085".to_string()),
         ("/accounts/epic".to_string(), "127.0.0.1:8084".to_string()),
         ("/accounts/oidc".to_string(), "127.0.0.1:8084".to_string()),
+        ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
+        ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
     ];
     let agent = FakeAgent::healthy();
     let from_agent = resolve_managed(&agent).await.unwrap();
@@ -435,7 +446,7 @@ async fn the_accounts_origin_serves_both_browser_prefixes() {
     let refusing = FakeAgent::healthy().with("accounts", AddrKind::Http, refused(ErrorCode::UnknownPeer));
     let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
     assert_eq!(
-        passthroughs(&blanked)[1..],
+        passthroughs(&blanked)[1..3],
         [
             ("/accounts/epic".to_string(), String::new()),
             ("/accounts/oidc".to_string(), String::new()),
@@ -505,6 +516,8 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
         [
             ("/accounts/epic".to_string(), "127.0.0.1:8084".to_string()),
             ("/accounts/oidc".to_string(), "127.0.0.1:8084".to_string()),
+            ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
+            ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
         ],
     );
 }

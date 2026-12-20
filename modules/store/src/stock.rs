@@ -34,6 +34,27 @@ INSERT INTO store.stock_levels AS cur (product_id, level, source_rev) VALUES ($1
 ON CONFLICT (product_id) DO UPDATE \
    SET level = EXCLUDED.level, source_rev = cur.source_rev + 1, updated_at = now()";
 
+pub(crate) fn check_levels(source: &str, levels: &[StockLevel]) -> Result<(), Error> {
+    check_feed_source(source)?;
+    if levels.len() > MAX_FEED_BATCH {
+        return Err(Error::invalid(format!("at most {MAX_FEED_BATCH} levels per call")));
+    }
+    let mut seen = HashSet::new();
+    for l in levels {
+        check_external_ref(&l.external_ref)?;
+        if !seen.insert(l.external_ref.as_str()) {
+            return Err(Error::invalid(format!(
+                "external_ref {:?} appears twice",
+                l.external_ref
+            )));
+        }
+        if l.level < 0 {
+            return Err(Error::invalid("level must not be negative"));
+        }
+    }
+    Ok(())
+}
+
 impl Service {
     /// Applies each feeder level whose `source_rev` is newer than the stored one; an equal
     /// or older one, and one for an unknown or retired reference, is ignored. Returns the
@@ -44,23 +65,7 @@ impl Service {
         source: &str,
         levels: &[StockLevel],
     ) -> Result<Vec<String>, Error> {
-        check_feed_source(source)?;
-        if levels.len() > MAX_FEED_BATCH {
-            return Err(Error::invalid(format!("at most {MAX_FEED_BATCH} levels per call")));
-        }
-        let mut seen = HashSet::new();
-        for l in levels {
-            check_external_ref(&l.external_ref)?;
-            if !seen.insert(l.external_ref.as_str()) {
-                return Err(Error::invalid(format!(
-                    "external_ref {:?} appears twice",
-                    l.external_ref
-                )));
-            }
-            if l.level < 0 {
-                return Err(Error::invalid("level must not be negative"));
-            }
-        }
+        check_levels(source, levels)?;
         if levels.is_empty() {
             return Ok(Vec::new());
         }
@@ -76,6 +81,13 @@ impl Service {
 
     /// Sets an `own` product's level as the operator enters it; each write bumps its
     /// `source_rev`. An unknown or retired reference is `Status::NotFound`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn set_own_level(&self, external_ref: String, level: i64) -> Result<(), Error> {
         check_external_ref(&external_ref)?;
         if level < 0 {

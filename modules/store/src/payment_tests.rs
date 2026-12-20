@@ -628,3 +628,125 @@ async fn a_refund_that_landed_before_parking_is_recorded_without_a_second_refund
     );
     cleanup(&pool, &id).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fake_status_is_the_combined_answer_over_the_orders_sessions() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let w = wired(&pool).await;
+    let f = fake(&w.svc, &pool);
+    let (p, _) = fed_product(&w.svc, &pool, &unique("f"), 5).await;
+    let who = user();
+    let o = w
+        .svc
+        .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
+        .await
+        .unwrap();
+    let query = StatusQuery {
+        order_id: o.id.clone(),
+        payment_ref: None,
+    };
+    let first = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let first_id = session_id(&first.redirect_url);
+    assert_eq!(f.status(&query).await.unwrap(), PaymentStatus::Open);
+    f.expire_checkout(&first_id).await.unwrap();
+    assert_eq!(f.status(&query).await.unwrap(), PaymentStatus::Expired);
+
+    let checkout = CheckoutOrder {
+        order_id: o.id.clone(),
+        currency: o.currency.clone(),
+        total: o.total,
+    };
+    let expires = SystemTime::now() + Duration::from_secs(600);
+    let second = f.create_checkout(&checkout, expires).await.unwrap();
+    assert_ne!(second.session_id, first_id);
+    assert_eq!(f.create_checkout(&checkout, expires).await.unwrap(), second);
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM store.fake_sessions WHERE order_id = $1")
+        .bind(&o.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 2);
+    assert_eq!(
+        f.status(&query).await.unwrap(),
+        PaymentStatus::Open,
+        "an expired session beside an open one is not expired"
+    );
+
+    f.hosted_page(&second.session_id, FakeAction::Pay).await.unwrap();
+    let PaymentStatus::Paid(fact) = f.status(&query).await.unwrap() else {
+        panic!("a paid session makes the order paid");
+    };
+    assert_eq!(fact.payment_ref, format!("fp_{}", second.session_id));
+    assert_eq!(fact.amount, o.total);
+    cleanup(&pool, &o.id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_of_two_paid_sessions_is_refunded_by_its_own_status() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let w = wired(&pool).await;
+    let f = fake(&w.svc, &pool);
+    let (p, _) = fed_product(&w.svc, &pool, &unique("f"), 5).await;
+    let who = user();
+    let o = w
+        .svc
+        .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
+        .await
+        .unwrap();
+    let first = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let first_id = session_id(&first.redirect_url);
+    f.hosted_page(&first_id, FakeAction::Pay).await.unwrap();
+    let checkout = CheckoutOrder {
+        order_id: o.id.clone(),
+        currency: o.currency.clone(),
+        total: o.total,
+    };
+    let second = f
+        .create_checkout(&checkout, SystemTime::now() + Duration::from_secs(600))
+        .await
+        .unwrap();
+    assert_ne!(second.session_id, first_id);
+    f.hosted_page(&second.session_id, FakeAction::Pay).await.unwrap();
+
+    let PaymentStatus::Paid(a) = f
+        .status(&StatusQuery {
+            order_id: o.id.clone(),
+            payment_ref: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("the first session is paid");
+    };
+    assert_eq!(a.payment_ref, format!("fp_{first_id}"));
+    let b = VerifiedPayment {
+        payment_ref: format!("fp_{}", second.session_id),
+        ..a.clone()
+    };
+    assert_eq!(w.svc.mark_paid(a.clone()).await.unwrap(), PaidOutcome::Paid);
+    assert_eq!(w.svc.mark_paid(b.clone()).await.unwrap(), PaidOutcome::Mismatch);
+
+    w.svc.request_refund(&o.id).await.unwrap();
+    w.svc.request_refund_payment("fake", &b.payment_ref).await.unwrap();
+    w.svc.drain_payment_jobs(1_000).await.unwrap();
+    for paid in [&a, &b] {
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM store.payment_jobs WHERE kind = 'refund' AND ref = $1")
+                .bind(&paid.payment_ref)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(state, "done", "the refund of {} is verified", paid.payment_ref);
+    }
+    let sessions: Vec<String> =
+        sqlx::query_scalar("SELECT state FROM store.fake_sessions WHERE order_id = $1 ORDER BY created_at, id")
+            .bind(&o.id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sessions, vec!["refunded", "refunded"]);
+    assert_eq!(order(&w.svc, &o.id).await.state, OrderState::Refunded);
+    cleanup(&pool, &o.id).await;
+}

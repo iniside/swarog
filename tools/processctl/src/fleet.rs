@@ -1044,6 +1044,7 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut party.env, "ACCOUNTS", 9003);
     // Same push-backplane address and the same no-dependency reasoning as notifications-svc.
     peer(&mut party.env, "GATEWAY", GATEWAY_EDGE_PORT);
+    let mut store = service("store-svc", 8105, Some(9022), vec![]);
 
     let mut gateway_env = environment.runtime_environment();
     gateway_env.insert("EDGE_CA_CERT".into(), cert.clone());
@@ -1074,6 +1075,7 @@ pub fn game_backend_fleet_with_environment(
         ("REVIEW", 9020),
         ("LOREHUB", 9019),
         ("TRACKER", 9021),
+        ("STORE", 9022),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -1081,6 +1083,7 @@ pub fn game_backend_fleet_with_environment(
     gateway_env.insert("ACCOUNTS_HTTP_ADDR".into(), "127.0.0.1:8084".into());
     // lorehub-svc's HTTP origin, reached as the gateway's gRPC passthrough for Lore's `user_url`.
     gateway_env.insert("LOREHUB_HTTP_ADDR".into(), "127.0.0.1:8101".into());
+    gateway_env.insert("STORE_HTTP_ADDR".into(), "127.0.0.1:8105".into());
     let mut gateway = ServiceSpec {
         name: "gateway-svc",
         executable_package: "gateway-svc",
@@ -1103,6 +1106,7 @@ pub fn game_backend_fleet_with_environment(
             "review-svc",
             "lorehub-svc",
             "tracker-svc",
+            "store-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
@@ -1168,6 +1172,7 @@ pub fn game_backend_fleet_with_environment(
     wallet.overrideable_env = &["WALLET_DEV_SEED"];
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
+    store.overrideable_env = &["STORE_FAKE_SECRET"];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());
@@ -1196,6 +1201,7 @@ pub fn game_backend_fleet_with_environment(
         &mut wallet,
         &mut notifications,
         &mut mail,
+        &mut store,
     ] {
         for key in service.overrideable_env {
             if let Some(value) = environment.value(key) {
@@ -1299,6 +1305,7 @@ pub fn game_backend_fleet_with_environment(
         groups,
         storage,
         party,
+        store,
         gateway,
         admin,
     ])

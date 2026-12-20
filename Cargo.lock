@@ -1059,6 +1059,7 @@ dependencies = [
  "server",
  "sqlx",
  "storage-svc",
+ "store-svc",
  "tokio",
  "tracker-svc",
  "wallet-svc",
@@ -1229,6 +1230,8 @@ dependencies = [
  "sqlx",
  "storage",
  "storageapi",
+ "store",
+ "storeapi",
  "syn 2.0.118",
  "tokio",
  "tracker",
@@ -3589,6 +3592,7 @@ dependencies = [
  "reviewapi",
  "rpc-contract-model",
  "storageapi",
+ "storeapi",
  "trackerapi",
  "walletapi",
 ]
@@ -4582,6 +4586,7 @@ dependencies = [
  "opsapi",
  "pgpipe",
  "sqlx",
+ "storeapi",
  "tokio",
 ]
 
@@ -5033,6 +5038,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "storage",
+ "store",
  "testdb",
  "tokio",
  "tracing",
@@ -5520,6 +5526,21 @@ dependencies = [
  "testdb",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "store-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "store",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

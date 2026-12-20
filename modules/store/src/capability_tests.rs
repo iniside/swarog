@@ -179,6 +179,38 @@ async fn my_orders_pages_newest_first_and_hides_other_users() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn my_orders_pages_across_orders_created_at_the_same_instant() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let c = caps(&pool).await;
+    let id = fed(&c, &pool, 10).await;
+    let who = user();
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let o = c
+            .front
+            .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"))
+            .await
+            .unwrap();
+        made.push(o.id);
+    }
+    sqlx::query("UPDATE store.orders SET created_at = '2026-01-01T00:00:00Z' WHERE id = ANY($1)")
+        .bind(&made)
+        .execute(&pool)
+        .await
+        .unwrap();
+    made.sort();
+    made.reverse();
+
+    let first = c.front.my_orders(who.clone(), String::new(), 1).await.unwrap();
+    assert_eq!(first.items.iter().map(|o| o.id.clone()).collect::<Vec<_>>(), made[..1]);
+    assert_eq!(first.next_cursor, made[0]);
+    let second = c.front.my_orders(who.clone(), first.next_cursor, 1).await.unwrap();
+    assert_eq!(second.items.iter().map(|o| o.id.clone()).collect::<Vec<_>>(), made[1..]);
+    assert_eq!(second.next_cursor, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_storefront_call_without_an_identity_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;

@@ -11,6 +11,7 @@
 
 mod capabilities;
 mod catalog;
+pub mod conformance;
 mod fake;
 mod fulfillment;
 mod orders;
@@ -30,7 +31,7 @@ pub use payments::{
     SignedWebhook, StatusQuery, VerifiedEvent, VerifiedReversal, WebhookSink,
 };
 pub use refunds::{JobOutcome, ReversalOutcome, AUTO_REFUND_AFTER_ENV};
-pub use service::Service;
+pub(crate) use service::Service;
 pub use webhooks::WebhookOutcome;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -165,7 +166,7 @@ CREATE TABLE IF NOT EXISTS store.fulfillments (
 
 CREATE TABLE IF NOT EXISTS store.fake_sessions (
 	id         text        CONSTRAINT fake_sessions_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
-	order_id   text        NOT NULL CONSTRAINT fake_sessions_order_key UNIQUE,
+	order_id   text        NOT NULL,
 	amount     bigint      NOT NULL,
 	currency   text        NOT NULL,
 	expires_at timestamptz NOT NULL,
@@ -297,7 +298,7 @@ impl StoreModule {
         StoreModule::default()
     }
 
-    pub fn svc(&self) -> Arc<Service> {
+    pub(crate) fn svc(&self) -> Arc<Service> {
         self.svc
             .get()
             .expect("store.register must run before init/migrate")
@@ -378,6 +379,10 @@ impl Module for StoreModule {
             .index(
                 "store.orders_payment_idx",
                 "CREATE INDEX orders_payment_idx ON store.orders (paid_provider, payment_ref) WHERE payment_ref IS NOT NULL",
+            )
+            .index(
+                "store.fake_sessions_order_idx",
+                "CREATE INDEX fake_sessions_order_idx ON store.fake_sessions (order_id)",
             )
             .index(
                 "store.payment_checks_due_idx",

@@ -10,9 +10,10 @@ use storeapi::{
 };
 use storeevents::RefundReason;
 
-use crate::catalog::{check_feed_source, decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
+use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
 use crate::payments::VerifiedReversal;
 use crate::service::{caller, internal, Service};
+use crate::stock::check_levels;
 
 pub const CHECKOUT_TTL: Duration = Duration::from_secs(35 * 60);
 
@@ -353,11 +354,12 @@ impl Service {
         }
     }
 
-    pub async fn load_order(&self, order_id: &str) -> Result<Option<Order>, Error> {
+    pub(crate) async fn load_order(&self, order_id: &str) -> Result<Option<Order>, Error> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         load_order_on(&mut conn, order_id).await
     }
 
+    #[cfg(test)]
     pub async fn mark_paid(&self, fact: VerifiedPayment) -> Result<PaidOutcome, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let outcome = self.mark_paid_on(&mut tx, &fact).await?;
@@ -487,7 +489,7 @@ impl Service {
         levels: Vec<StockLevel>,
         reflected_orders: Vec<String>,
     ) -> Result<(), Error> {
-        check_feed_source(&source)?;
+        check_levels(&source, &levels)?;
         if reflected_orders.len() > MAX_FEED_BATCH {
             return Err(Error::invalid(format!(
                 "at most {MAX_FEED_BATCH} reflected orders per call"

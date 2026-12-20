@@ -32,6 +32,7 @@ fn feature_states() -> Vec<(&'static str, bool)> {
         "profile-full",
         "profile-lorehub",
         "profile-game",
+        "profile-shop",
         "config",
         "characters",
         "inventory",
@@ -49,6 +50,7 @@ fn feature_states() -> Vec<(&'static str, bool)> {
         "lorehub",
         "review",
         "tracker",
+        "store",
         "webui",
     ]
 }

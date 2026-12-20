@@ -94,8 +94,8 @@ pub trait WebhookSink: Send + Sync {
     async fn deliver(&self, provider: &str, hook: &SignedWebhook) -> Result<(), Error>;
 }
 
-/// One payment provider. `create_checkout` is idempotent per order id, `refund` per
-/// `idempotency_key`: a replay returns the first answer.
+/// One payment provider. `create_checkout` is idempotent per order id while the order's session
+/// there is open, `refund` per `idempotency_key`: a replay returns the first answer.
 #[async_trait]
 pub trait PaymentProvider: Send + Sync {
     fn name(&self) -> &str;
@@ -117,6 +117,10 @@ pub trait PaymentProvider: Send + Sync {
 
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
 
+    /// With `payment_ref` `None`, the order's combined answer over all its sessions at this
+    /// provider: `Paid` when any session is paid, else `Reversed` when any was reversed, else
+    /// `Open` when any is open; `Expired` only when none is open. With `Some(ref)`, the same
+    /// rule over the one session behind that payment only, `Expired` when the order has none.
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError>;
 
     /// The ids of the order's open checkout sessions; `Ok(None)` when the provider cannot list them.
@@ -192,6 +196,13 @@ impl Service {
         self.providers.read().ok()?.by_name.get(name).cloned()
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub fn provider_names(&self) -> Vec<String> {
         self.providers
             .read()

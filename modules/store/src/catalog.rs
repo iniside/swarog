@@ -235,10 +235,24 @@ impl Service {
     }
 
     /// The operator's own products (source `own`), with the feed's upsert semantics.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn upsert_own_products(&self, decls: Vec<ProductDecl>) -> Result<(), Error> {
         self.upsert(SOURCE_OWN, &decls).await
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn retire_own(&self, external_ref: String) -> Result<(), Error> {
         self.retire_ref(SOURCE_OWN, &external_ref).await
     }

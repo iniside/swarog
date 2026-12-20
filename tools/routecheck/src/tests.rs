@@ -1,6 +1,8 @@
 use super::*;
 use opsapi::{AuthReq, RetryMode};
 
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Builds a minimal fixture `Operation` — only the fields `overlap_findings` reads
 /// (`method`/`verb`/`path`) matter; the rest are filler.
 fn fixture_op(method: &str, verb: &str, path: &str) -> Operation {
@@ -331,6 +333,7 @@ fn overlap_bites_a_cross_svc_describe_union_collision() {
 /// this binary that touches env.
 #[test]
 fn workspace_route_sets_are_structurally_equal() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let findings = run_all().expect("routecheck harness must build every process");
     assert!(
         findings.is_empty(),
@@ -338,4 +341,52 @@ fn workspace_route_sets_are_structurally_equal() {
         findings.len(),
         findings.join("\n  - ")
     );
+}
+
+fn process<'a>(routes: &'a [ProcessRoutes], name: &str) -> &'a ProcessRoutes {
+    routes
+        .iter()
+        .find(|p| p.process == name)
+        .unwrap_or_else(|| panic!("{name} missing from the profile"))
+}
+
+#[test]
+fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let storefront: BTreeSet<String> = storeapi::storefront_rpc::describe()
+        .ops
+        .iter()
+        .map(|o| o.method.clone())
+        .collect();
+    assert_eq!(storefront.len(), 6, "{storefront:?}");
+    let wire = methods(&[
+        "store.upsertProducts",
+        "store.setStock",
+        "store.retire",
+        "store.orderOwner",
+        "store.reportFulfilled",
+    ]);
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let (monolith, split) = rt.block_on(async {
+        (
+            observe_profile(&DeploymentProfile::Monolith).expect("monolith builds"),
+            observe_profile(&DeploymentProfile::Split).expect("split builds"),
+        )
+    });
+
+    let server = process(&monolith, "server");
+    assert!(server.op_methods.is_superset(&storefront), "{:?}", server.op_methods);
+    assert!(
+        server.describe_methods.is_superset(&storefront),
+        "{:?}",
+        server.describe_methods
+    );
+
+    let svc = process(&split, "store-svc");
+    assert!(svc.op_methods.is_superset(&storefront), "{:?}", svc.op_methods);
+    assert!(svc.bind_methods.is_superset(&storefront), "{:?}", svc.bind_methods);
+    assert!(svc.local_methods.is_superset(&storefront), "{:?}", svc.local_methods);
+    assert_eq!(svc.describe_methods, storefront);
+    assert!(svc.edge_methods.is_superset(&storefront), "{:?}", svc.edge_methods);
+    assert!(svc.edge_methods.is_superset(&wire), "{:?}", svc.edge_methods);
 }

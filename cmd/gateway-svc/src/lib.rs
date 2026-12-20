@@ -197,5 +197,9 @@ pub fn modules(
             "tracker",
             edge_peer(wiring, edge_list_resolver, "tracker", "127.0.0.1:9021"),
         )),
+        Box::new(remote::Stub::describe_peer(
+            "store",
+            edge_peer(wiring, edge_list_resolver, "store", "127.0.0.1:9022"),
+        )),
     ]
 }

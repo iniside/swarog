@@ -259,6 +259,12 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9021",
     },
+    AddrSpec {
+        env_key: "STORE_EDGE_ADDR",
+        provider: "store",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9022",
+    },
     // The two passthrough ORIGINS: `/admin` → admin-svc; `/accounts/epic` (the Epic
     // web OAuth flow) and `/accounts/oidc` (the hosted login pages) → accounts-svc's
     // one HTTP origin. A blank default drops every prefix of that origin (the proxy
@@ -286,6 +292,14 @@ const ADDR_SPECS: &[AddrSpec] = &[
         provider: "lorehub",
         class: AddrClass::GrpcPassthrough {
             prefixes: &["/lore.user.v1.UserService", "/lore.user.v1.RepositoryRegistryService"],
+        },
+        env_default: "",
+    },
+    AddrSpec {
+        env_key: "STORE_HTTP_ADDR",
+        provider: "store",
+        class: AddrClass::Passthrough {
+            prefixes: &["/store/webhooks", "/store/pay"],
         },
         env_default: "",
     },

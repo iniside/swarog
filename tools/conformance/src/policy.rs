@@ -75,6 +75,7 @@ pub fn entries() -> Vec<Entry> {
         review(),
         scheduler(),
         storage(),
+        store(),
         tracker(),
         wallet(),
     ]
@@ -121,6 +122,14 @@ const CONTROL_PLANE_PREPARE_ITEMS_RATIONALE: &str =
     concat!(control_plane_read_rationale!(), control_plane_items_bound!());
 
 const AUTHZ_PRINCIPAL_KIND_RATIONALE: &str = "a closed vocabulary, not free text: authzapi::PrincipalKind is a two-variant enum (User, Client), so the edge decode refuses any other value and authz stores the compiled literal \"user\" or \"client\", never the caller's bytes";
+
+const STORE_UUID_RATIONALE: &str = "an opaque uuid: store::catalog::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
+
+const STORE_CURSOR_RATIONALE: &str = "an opaque uuid cursor: store::catalog::decode_cursor admits only the empty string or the 36-byte hyphenated hex shape and answers Invalid(\"malformed cursor\") for anything else before any statement; it is only bound as a keyset parameter, never stored or echoed";
+
+const STORE_ORDER_LOOKUP_RATIONALE: &str = "an order id matched only by equality against store.orders.id; an id naming no order answers NotFound (or None) and nothing is written, so only an existing order's own id is ever stored against it";
+
+const STORE_TIMESTAMP_RATIONALE: &str = "a fixed shape, not free text: store::rfc3339::is_rfc3339 admits only an RFC 3339 timestamp (at most 9 fraction digits) in store::catalog::check_decls before the transaction opens and answers Invalid for anything else";
 
 pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     use Exposure::{External, Wire};
@@ -421,6 +430,32 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("storage.put", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address runs as User::put's second statement, after the identity is read and before the store is touched. The \"storage put collection\" CapCase drives that op ITSELF against a pool that cannot connect and discriminates on STATUS: at the cap the collection passes the guard, reaches the store and answers Internal; over the cap the guard answers Invalid first. Delete the guard and the over-cap value reaches the dead store too, so the case goes red rather than passing on the storage_collection_len_check CHECK below it" }),
         (key("storage.put", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call, with its own \"storage put key\" CapCase on User::put and the same status discrimination — both halves sit in the table's btree primary key, where an uncapped value is a 54000 no error mapping can turn into the 400 the contract promises" }),
         (key("storage.put", "value", External), Validated { cap: storageapi::MAX_VALUE_BYTES, basis: "storage::service::validate_value checks the byte length BEFORE it parses the document, inside User::put and ahead of the store. This cap is deliberately NOT paired with storage_value_len_check: the CHECK measures NORMALIZED jsonb text — whitespace dropped, keys reordered, escapes and numbers rewritten — which is a different byte string at a deliberately different number, so it is a backstop rather than a twin and the COLUMN_CAPS pairing must exclude it. The \"storage put value\" CapCase drives User::put ITSELF with a document that is well-formed at every length, so only its length can decide the verdict" }),
+        (key("store.beginPayment", "order_id", External), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
+        (key("store.beginPayment", "provider", External), Opaque { rationale: "a closed vocabulary, not free text: store::Service::begin_payment resolves the name in the provider registry first and answers Invalid(\"unknown payment provider\") for any name no provider registered, before the transaction opens, so only a registered name is ever stored" }),
+        (key("store.getMyOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
+        (key("store.getProduct", "product_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
+        (key("store.listProducts", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
+        (key("store.myOrders", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
+        (key("store.orderOwner", "order_id", Wire), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
+        (key("store.reportFulfilled", "fulfiller", Wire), Validated { cap: store::conformance::MAX_FULFILLER_BYTES, basis: "store::Service::report_fulfilled checks the fulfiller is 1..=MAX_FULFILLER_BYTES bytes before the transaction opens. The \"store report fulfilled fulfiller\" CapCase drives report_fulfilled ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.reportFulfilled", "idempotency_key", Wire), Validated { cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "store::Service::report_fulfilled checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes as its first statement, before the transaction opens. The \"store report fulfilled idempotency key\" CapCase drives report_fulfilled ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.reportFulfilled", "order_id", Wire), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
+        (key("store.retire", "external_ref", Wire), Validated { cap: storeapi::MAX_EXTERNAL_REF_BYTES, basis: "store::catalog::check_external_ref runs in retire_ref before the UPDATE. The \"store retire external ref\" CapCase drives Service::retire ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.retire", "source", Wire), Validated { cap: storeapi::MAX_SOURCE_BYTES, basis: "store::catalog::check_feed_source is the first statement of Service::retire. The \"store retire source\" CapCase drives Service::retire ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.setStock", "levels.external_ref", Wire), Validated { cap: storeapi::MAX_EXTERNAL_REF_BYTES, basis: "store::stock::check_levels runs check_external_ref over every level as the first statement of Service::set_stock, before the transaction opens. The \"store set stock external ref\" CapCase drives Service::set_stock ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.setStock", "reflected_orders", Wire), Opaque { rationale: "order ids matched only by equality against store.order_lines.order_id (= ANY), at most storeapi::MAX_FEED_BATCH of them per call; they are never stored or echoed" }),
+        (key("store.setStock", "source", Wire), Validated { cap: storeapi::MAX_SOURCE_BYTES, basis: "store::stock::check_levels runs check_feed_source as the first statement of Service::set_stock, before the transaction opens. The \"store set stock source\" CapCase drives Service::set_stock ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.startCheckout", "idempotency_key", External), Validated { cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "store::orders::check_cart checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes right after the caller identity in Service::start_checkout, before the replay lookup. The \"store start checkout idempotency key\" CapCase drives start_checkout ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.startCheckout", "lines.product_id", External), Opaque { rationale: "a product id matched only by equality against store.products.id (= ANY) under FOR NO KEY UPDATE; a line naming no product fails the checkout, and the stored order line carries the matched product row's own id, never the caller's bytes" }),
+        (key("store.upsertProducts", "decls.description", Wire), Validated { cap: storeapi::MAX_DESCRIPTION_BYTES, basis: "store::catalog::check_decls runs in Service::upsert before the transaction opens. The \"store upsert products description\" CapCase drives Service::upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.upsertProducts", "decls.external_ref", Wire), Validated { cap: storeapi::MAX_EXTERNAL_REF_BYTES, basis: "store::catalog::check_decls runs check_external_ref over every decl in Service::upsert before the transaction opens. The \"store upsert products external ref\" CapCase drives Service::upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.upsertProducts", "decls.kind", Wire), Opaque { rationale: "a closed vocabulary, not free text: storeapi::ProductKind is an enum, so the edge decode refuses any other value and store binds the compiled literal of the variant" }),
+        (key("store.upsertProducts", "decls.offer.available_from", Wire), Opaque { rationale: STORE_TIMESTAMP_RATIONALE }),
+        (key("store.upsertProducts", "decls.offer.available_until", Wire), Opaque { rationale: STORE_TIMESTAMP_RATIONALE }),
+        (key("store.upsertProducts", "decls.offer.currency", Wire), Opaque { rationale: "a fixed shape, not free text: store::catalog::check_decls admits exactly storeapi::CURRENCY_CODE_BYTES ASCII uppercase letters before the transaction opens and answers Invalid for anything else" }),
+        (key("store.upsertProducts", "decls.offer.price_source", Wire), Opaque { rationale: "a closed vocabulary, not free text: storeapi::PriceSource is an enum, so the edge decode refuses any other value and store binds the compiled literal of the variant" }),
+        (key("store.upsertProducts", "decls.title", Wire), Validated { cap: storeapi::MAX_TITLE_BYTES, basis: "store::catalog::check_decls checks the title is 1..=MAX_TITLE_BYTES bytes in Service::upsert before the transaction opens. The \"store upsert products title\" CapCase drives Service::upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.upsertProducts", "source", Wire), Validated { cap: storeapi::MAX_SOURCE_BYTES, basis: "store::catalog::check_feed_source is the first statement of Service::upsert_products. The \"store upsert products source\" CapCase drives upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("tracker.addArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling, or a project key: tracker::service::project_by_id_or_key answers NotFound for anything that is neither (trackerapi::check_key) before any statement or authz call, and reads the project by a bound parameter, so a malformed value is never persisted, interpolated or echoed" }),
         (key("tracker.addArea", "name", External), Validated { cap: trackerapi::MAX_AREA_NAME_BYTES, basis: "tracker validates the name (1 to MAX_AREA_NAME_BYTES, tracker::areas::check_name) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add area name\" CapCase drives User::add_area itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.addMember", "handle", External), Validated { cap: trackerapi::MAX_HANDLE_BYTES, basis: "tracker validates the handle (at most MAX_HANDLE_BYTES, as accounts caps it) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add member handle\" CapCase drives User::add_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
@@ -4244,6 +4279,138 @@ fn storage() -> Entry {
                 Convention::ArgonParity,
                 na("storage performs no password hashing"),
             ),
+        ],
+    }
+}
+
+fn store() -> Entry {
+    Entry {
+        module: "store",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "STORE_AUTO_REFUND_AFTER",
+                        bad_value: "0",
+                        expect: "STORE_AUTO_REFUND_AFTER",
+                    },
+                    EnvCase {
+                        var: "STORE_AUTO_REFUND_AFTER",
+                        bad_value: "soon",
+                        expect: "STORE_AUTO_REFUND_AFTER",
+                    },
+                ])),
+            ),
+            (
+                Convention::InputByteCaps,
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "store upsert products source",
+                        cap: storeapi::MAX_SOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.upsertProducts", "source")],
+                        probe: Arc::new(store::conformance::conformance_upsert_source_rejected),
+                    },
+                    CapCase {
+                        name: "store upsert products external ref",
+                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.upsertProducts", "decls.external_ref")],
+                        probe: Arc::new(store::conformance::conformance_upsert_external_ref_rejected),
+                    },
+                    CapCase {
+                        name: "store upsert products title",
+                        cap: storeapi::MAX_TITLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.upsertProducts", "decls.title")],
+                        probe: Arc::new(store::conformance::conformance_upsert_title_rejected),
+                    },
+                    CapCase {
+                        name: "store upsert products description",
+                        cap: storeapi::MAX_DESCRIPTION_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.upsertProducts", "decls.description")],
+                        probe: Arc::new(store::conformance::conformance_upsert_description_rejected),
+                    },
+                    CapCase {
+                        name: "store set stock source",
+                        cap: storeapi::MAX_SOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.setStock", "source")],
+                        probe: Arc::new(store::conformance::conformance_set_stock_source_rejected),
+                    },
+                    CapCase {
+                        name: "store set stock external ref",
+                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.setStock", "levels.external_ref")],
+                        probe: Arc::new(store::conformance::conformance_set_stock_external_ref_rejected),
+                    },
+                    CapCase {
+                        name: "store retire source",
+                        cap: storeapi::MAX_SOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.retire", "source")],
+                        probe: Arc::new(store::conformance::conformance_retire_source_rejected),
+                    },
+                    CapCase {
+                        name: "store retire external ref",
+                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.retire", "external_ref")],
+                        probe: Arc::new(store::conformance::conformance_retire_external_ref_rejected),
+                    },
+                    CapCase {
+                        name: "store start checkout idempotency key",
+                        cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.startCheckout", "idempotency_key")],
+                        probe: Arc::new(store::conformance::conformance_checkout_idempotency_key_rejected),
+                    },
+                    CapCase {
+                        name: "store report fulfilled fulfiller",
+                        cap: store::conformance::MAX_FULFILLER_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.reportFulfilled", "fulfiller")],
+                        probe: Arc::new(store::conformance::conformance_fulfilled_fulfiller_rejected),
+                    },
+                    CapCase {
+                        name: "store report fulfilled idempotency key",
+                        cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.reportFulfilled", "idempotency_key")],
+                        probe: Arc::new(store::conformance::conformance_fulfilled_idempotency_key_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                na("store declares no requires() and holds no capability handle; its only payment provider is the in-process fake, so no remote dependency's outage needs classifying, and a failed Postgres read or write is a 500"),
+            ),
+            (Convention::ArgonParity, na("store performs no password hashing")),
         ],
     }
 }

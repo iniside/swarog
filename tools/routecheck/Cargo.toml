@@ -29,3 +29,6 @@ pgpipe = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 anyhow = { workspace = true }
+
+[dev-dependencies]
+storeapi = { workspace = true }

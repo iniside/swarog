@@ -170,6 +170,13 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
 impl Service {
     /// Queues a refund of the order's payment; a parked refund is queued again. The order
     /// moves only when the provider's answer is verified.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn request_refund(&self, order_id: &str) -> Result<(), Error> {
         let state: Option<(String, Option<String>, Option<String>)> =
             sqlx::query_as("SELECT state, paid_provider, payment_ref FROM store.orders WHERE id = $1")
@@ -188,6 +195,13 @@ impl Service {
 
     /// Queues a refund of one payment: the paid payment of a paid order, or a payment kept as
     /// `payment_mismatch`. A parked refund is queued again.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn request_refund_payment(&self, provider: &str, payment_ref: &str) -> Result<(), Error> {
         let found: bool = sqlx::query_scalar(REQUEST_REFUND_SQL)
             .bind(provider)
@@ -202,6 +216,13 @@ impl Service {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub(crate) async fn request_auto_refunds_after(&self, after: Option<Duration>) -> Result<u64, Error> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         request_auto_refunds_on(&mut conn, after).await.map_err(internal)
@@ -328,6 +349,13 @@ impl Service {
         tx.commit().await.map_err(internal)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no caller outside the tests until the operator surface of step 10a"
+        )
+    )]
     pub async fn apply_reversal(&self, fact: &VerifiedReversal) -> Result<ReversalOutcome, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let outcome = self.apply_reversal_on(&mut tx, fact).await?;

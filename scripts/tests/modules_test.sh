@@ -35,6 +35,14 @@ else
   fail "profile-lorehub: rc=$rc out=$out err=$err"
 fi
 
+run_modules --profile profile-shop
+if [ "$rc" = 0 ] && [ "$(features_of)" = profile-shop ] \
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store")" ]; then
+  pass "profile-shop resolves to base + store"
+else
+  fail "profile-shop: rc=$rc out=$out err=$err"
+fi
+
 run_modules --modules review
 if [ "$rc" = 0 ] && [ "$(features_of)" = "lorehub,review" ] \
   && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lorehub review")" ]; then
@@ -52,8 +60,8 @@ fi
 
 run_modules
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-full ] \
-  && [ "$(wc -w <<<"$(modules_of)")" -eq 25 ]; then
-  pass "no selection and no TTY selects the Cargo default (profile-full, 25 modules)"
+  && [ "$(wc -w <<<"$(modules_of)")" -eq 26 ]; then
+  pass "no selection and no TTY selects the Cargo default (profile-full, 26 modules)"
 else
   fail "default selection: rc=$rc out=$out err=$err"
 fi

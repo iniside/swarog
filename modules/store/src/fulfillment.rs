@@ -3,7 +3,7 @@ use storeapi::MAX_IDEMPOTENCY_KEY_BYTES;
 
 use crate::service::{internal, Service};
 
-const MAX_FULFILLER_BYTES: usize = 64;
+pub const MAX_FULFILLER_BYTES: usize = 64;
 
 impl Service {
     pub(crate) async fn report_fulfilled(

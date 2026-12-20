@@ -62,6 +62,7 @@ fn split_process_modules() -> Vec<(&'static str, Vec<Box<dyn Module>>)> {
         ("lorehub-svc", lorehub_svc::modules(&w)),
         ("review-svc", review_svc::modules(&w)),
         ("tracker-svc", tracker_svc::modules(&w)),
+        ("store-svc", store_svc::modules(&w)),
     ]
 }
 

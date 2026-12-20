@@ -62,8 +62,13 @@ pub struct FakeProvider {
 
 type SessionRow = (String, String, i64, String, String, bool);
 
-const SESSION_BY_ORDER_SQL: &str = "\
-SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE order_id = $1";
+const SESSIONS_BY_ORDER_SQL: &str = "\
+SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE order_id = $1 \
+ ORDER BY created_at, id";
+
+const OPEN_SESSION_SQL: &str = "\
+SELECT id FROM store.fake_sessions WHERE order_id = $1 AND state = 'open' AND expires_at > now() \
+ ORDER BY created_at, id LIMIT 1";
 
 const SESSION_BY_ID_SQL: &str = "\
 SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE id = $1";
@@ -248,18 +253,32 @@ impl PaymentProvider for FakeProvider {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| ProviderError::Rejected("expiry before the epoch".into()))?
             .as_secs_f64();
-        let id: String = sqlx::query_scalar(
-            "INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at) \
-             VALUES ($1, $2, $3, to_timestamp($4)) \
-             ON CONFLICT (order_id) DO UPDATE SET order_id = EXCLUDED.order_id RETURNING id",
-        )
-        .bind(&order.order_id)
-        .bind(order.total)
-        .bind(&order.currency)
-        .bind(expires)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(unavailable)?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(&order.order_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let open: Option<String> = sqlx::query_scalar(OPEN_SESSION_SQL)
+            .bind(&order.order_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let id = match open {
+            Some(id) => id,
+            None => sqlx::query_scalar(
+                "INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at) \
+                 VALUES ($1, $2, $3, to_timestamp($4)) RETURNING id",
+            )
+            .bind(&order.order_id)
+            .bind(order.total)
+            .bind(&order.currency)
+            .bind(expires)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?,
+        };
+        tx.commit().await.map_err(unavailable)?;
         Ok(ProviderSession {
             redirect_url: format!("{}/store/pay/fake/{id}", self.base_url),
             session_id: id,
@@ -402,21 +421,32 @@ impl PaymentProvider for FakeProvider {
     }
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
-        let row: Option<SessionRow> = sqlx::query_as(SESSION_BY_ORDER_SQL)
+        let rows: Vec<SessionRow> = sqlx::query_as(SESSIONS_BY_ORDER_SQL)
             .bind(&query.order_id)
-            .fetch_optional(&self.pool)
+            .fetch_all(&self.pool)
             .await
             .map_err(unavailable)?;
-        let Some(row) = row else {
-            return Ok(PaymentStatus::Expired);
-        };
-        Ok(match row.4.as_str() {
-            "open" if row.5 => PaymentStatus::Open,
-            "paid" => PaymentStatus::Paid(payment(&row)),
-            "refunded" => PaymentStatus::Reversed(reversal(&row, RefundReason::Refund)),
-            "chargeback" => PaymentStatus::Reversed(reversal(&row, RefundReason::Chargeback)),
-            _ => PaymentStatus::Expired,
-        })
+        let wanted = query
+            .payment_ref
+            .as_deref()
+            .map(|r| r.strip_prefix(PAYMENT_PREFIX).unwrap_or_default());
+        let mut answer = PaymentStatus::Expired;
+        for row in rows.iter().filter(|row| wanted.is_none_or(|id| row.0 == id)) {
+            match row.4.as_str() {
+                "paid" => return Ok(PaymentStatus::Paid(payment(row))),
+                "refunded" | "chargeback" if !matches!(answer, PaymentStatus::Reversed(_)) => {
+                    let reason = if row.4 == "refunded" {
+                        RefundReason::Refund
+                    } else {
+                        RefundReason::Chargeback
+                    };
+                    answer = PaymentStatus::Reversed(reversal(row, reason));
+                }
+                "open" if row.5 && answer == PaymentStatus::Expired => answer = PaymentStatus::Open,
+                _ => {}
+            }
+        }
+        Ok(answer)
     }
 
     async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {

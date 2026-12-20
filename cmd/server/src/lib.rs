@@ -93,6 +93,8 @@ pub fn modules(
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lorehub and accounts capabilities
         #[cfg(feature = "tracker")]
         Box::new(tracker::Tracker::new()), // projects, members and areas: schema "tracker", declares the tracker resource kind with authz, consumes accounts' Directory
+        #[cfg(feature = "store")]
+        Box::new(store::StoreModule::new()), // real-world shop: schema "store", catalog, stock, orders and payment providers
         Box::new(gw), // HTTP + client QUIC front, auth-once (real accounts sessions)
     ]
 }

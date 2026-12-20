@@ -8,7 +8,7 @@ use opsapi::{Error, Identity};
 
 use crate::payments::Providers;
 
-pub struct Service {
+pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) bus: Arc<Bus>,
     pub(crate) providers: RwLock<Providers>,
