@@ -140,10 +140,14 @@ pub fn parse_tags(text: &str) -> Result<Vec<String>, String> {
     Ok(tags)
 }
 
-/// The allowed tags of the repo holding `file` (its git root's [`TAGS_FILE`]); `None` when there is no such file.
+/// The allowed tags of the repo holding `file` (the [`TAGS_FILE`] of its nearest ancestor with `.git` or `.lore`); `None` when there is no such file.
 pub fn load_allowed(file: &Path) -> Result<Option<Vec<String>>, String> {
     let absolute = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let Some(root) = absolute.ancestors().skip(1).find(|dir| dir.join(".git").exists()) else {
+    let Some(root) = absolute
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join(".git").exists() || dir.join(".lore").exists())
+    else {
         return Ok(None);
     };
     let path = root.join(TAGS_FILE);

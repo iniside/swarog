@@ -259,6 +259,28 @@ fn load_allowed_reads_the_git_roots_file_only_when_present() {
 }
 
 #[test]
+fn load_allowed_finds_the_root_by_git_or_lore_and_accepts_any_tag_without_one() {
+    let list = "agents = [\"core-implementer\"]\n";
+    for marker in [".git", ".lore"] {
+        let dir = crate::test_support::TempDir::new();
+        let sub = dir.path.join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(dir.path.join(marker)).unwrap();
+        std::fs::create_dir_all(dir.path.join(".agents/shared")).unwrap();
+        std::fs::write(dir.path.join(TAGS_FILE), list).unwrap();
+        assert_eq!(
+            load_allowed(&sub.join(FILE)).unwrap(),
+            Some(vec!["core-implementer".to_string()]),
+            "{marker}"
+        );
+    }
+    let dir = crate::test_support::TempDir::new();
+    std::fs::create_dir_all(dir.path.join(".agents/shared")).unwrap();
+    std::fs::write(dir.path.join(TAGS_FILE), list).unwrap();
+    assert_eq!(load_allowed(&dir.path.join(FILE)).unwrap(), None);
+}
+
+#[test]
 fn version_line_under_status_parses_and_absent_is_zero() {
     let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
     let plan = parse("f.md", FILE, &with, None).unwrap();

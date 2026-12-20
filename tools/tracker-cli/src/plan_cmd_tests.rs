@@ -171,6 +171,19 @@ fn a_tag_outside_the_repos_list_is_refused_before_any_call() {
 }
 
 #[test]
+fn a_tag_check_in_a_lore_only_root_uses_its_list() {
+    let dir = TempDir::new();
+    std::fs::create_dir_all(dir.path.join(".lore")).unwrap();
+    std::fs::create_dir_all(dir.path.join(".agents/shared")).unwrap();
+    std::fs::write(dir.path.join(crate::plan::TAGS_FILE), "agents = [\"opus\"]\n").unwrap();
+    let start = dir.path.join("tools");
+    std::fs::create_dir_all(&start).unwrap();
+    assert!(super::check_tags_in(&start, &["opus"]).is_ok());
+    let fail = super::check_tags_in(&start, &["nope"]).unwrap_err();
+    assert!(matches!(&fail, crate::Fail::Usage(m) if m.contains("nope")), "{fail:?}");
+}
+
+#[test]
 fn usage_errors_make_no_call() {
     let (base, seen) = stub(vec![(200, CURRENT)]);
     let dir = caller(&base);

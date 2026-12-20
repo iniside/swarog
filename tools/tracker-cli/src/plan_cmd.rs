@@ -1,8 +1,9 @@
 //! `tracker plan section|remove-section|add-step|remove-step|move-step|tags <slug> ...`: one `tracker.editPlan` call each, at
 //! `--expected-version` or else the version read first. The tags of `add-step` and `tags` are checked against the
-//! `plan-tags.toml` at the git root of the current directory when there is one.
+//! `plan-tags.toml` at the git or Lore root of the current directory when there is one.
 
 use std::io::Write;
+use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
@@ -59,8 +60,13 @@ impl Kind {
 /// The tags checked against the allowed list of the repo holding the current directory; no list allows any.
 fn check_tags(tags: &[&str]) -> Result<(), Fail> {
     let cwd = std::env::current_dir().map_err(|err| Fail::usage(format!("the current directory: {err}")))?;
-    // The file need not exist: its parent, the current directory, is where the search for the git root starts.
-    let allowed = plan::load_allowed(&cwd.join(".tracker-plan-cwd")).map_err(Fail::usage)?;
+    check_tags_in(&cwd, tags)
+}
+
+/// [`check_tags`] for the repo holding `start`.
+fn check_tags_in(start: &Path, tags: &[&str]) -> Result<(), Fail> {
+    // The file need not exist: its parent, `start`, is where the search for the repo root starts.
+    let allowed = plan::load_allowed(&start.join(".tracker-plan-cwd")).map_err(Fail::usage)?;
     check_against(tags, allowed.as_deref())
 }
 
