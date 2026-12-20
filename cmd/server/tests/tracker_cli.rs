@@ -202,6 +202,38 @@ impl Cli {
         }
     }
 
+    /// The plain-text run: exit code, stdout, stderr (no `--json`).
+    fn text(&self, args: &[&str]) -> (i32, String, String) {
+        let output = Command::new(&self.bin)
+            .args(args)
+            .env_remove("TRACKER_PROFILE")
+            .env_remove("TRACKER_CLAIM")
+            .env_remove("TRACKER_ON_BEHALF_OF")
+            .env_remove("TRACKER_MODEL")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env("TRACKER_CONFIG_DIR", &self.root)
+            .env("TRACKER_SESSION_ID", SESSION_ID)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", self.bin.display()));
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// Runs the plain-text form and expects exit `code`; returns stdout.
+    fn say(&self, code: i32, args: &[&str]) -> String {
+        let (got, stdout, stderr) = self.text(args);
+        assert_eq!(
+            got, code,
+            "tracker {args:?}: exit {got} (want {code}); stdout {stdout}; stderr {stderr}"
+        );
+        stdout
+    }
+
     /// Runs and expects exit `code`.
     fn expect(&self, code: i32, args: &[&str]) -> Value {
         let ran = self.run(args);
@@ -684,6 +716,177 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
             "history row {reason}: {history:?}"
         );
     }
+    roadmap_run(&cli, &key, &seeded_key, &distinct_key);
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The roadmap through the real CLI under `dev-key-server` (no role policy): the parent keeps the roadmap, the
+/// agent files items on it, and the title resolver reads closed milestones too.
+fn roadmap_run(cli: &Cli, key: &str, seeded_key: &str, filed_key: &str) {
+    let title = "Beta Launch";
+    let created = cli.say(
+        0,
+        &[
+            "--profile",
+            "parent",
+            "milestone",
+            "create",
+            title,
+            "--due",
+            "2027-03-01",
+            "--body",
+            "first cut",
+        ],
+    );
+    assert!(
+        created.starts_with("created Beta Launch"),
+        "milestone create: {created}"
+    );
+    let edited = cli.say(
+        0,
+        &[
+            "--profile",
+            "parent",
+            "milestone",
+            "edit",
+            title,
+            "--due",
+            "2027-04-15",
+            "--current",
+        ],
+    );
+    assert!(edited.starts_with("edited Beta Launch"), "milestone edit: {edited}");
+
+    let roadmap = cli.say(0, &["--profile", "parent", "milestone", "list"]);
+    assert!(
+        roadmap.contains("Beta Launch  open  due 2027-04-15  0/0 done"),
+        "list after create and edit: {roadmap}"
+    );
+    let shown = cli.say(0, &["--profile", "parent", "milestone", "show", "beta LAUNCH"]);
+    assert!(
+        shown.starts_with("Beta Launch  open  due 2027-04-15") && shown.contains("first cut"),
+        "milestone show by title in another case: {shown}"
+    );
+
+    let set = cli.say(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "set-fields",
+            filed_key,
+            "--milestone",
+            "beta LAUNCH",
+            "--current",
+        ],
+    );
+    assert!(
+        set.contains("milestone set to Beta Launch"),
+        "agent set-fields --milestone: {set}"
+    );
+    let listed = cli.expect(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "list",
+            "--project",
+            key,
+            "--fields",
+            "milestone",
+        ],
+    );
+    let milestone_of = |item_key: &str| -> Value {
+        listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["key"] == json!(item_key))
+            .unwrap_or_else(|| panic!("{item_key} not listed: {listed}"))["milestone"]["title"]
+            .clone()
+    };
+    assert_eq!(
+        milestone_of(filed_key),
+        json!(title),
+        "list --fields milestone: {listed}"
+    );
+    assert_ne!(
+        milestone_of(seeded_key),
+        json!(title),
+        "the other item is on no milestone: {listed}"
+    );
+    let plain = cli.say(
+        0,
+        &["--profile", "agent", "list", "--project", key, "--fields", "milestone"],
+    );
+    let line_of = |item_key: &str| {
+        plain
+            .lines()
+            .find(|line| line.starts_with(item_key))
+            .unwrap_or_else(|| panic!("{item_key} not in the list text: {plain}"))
+            .to_string()
+    };
+    assert!(line_of(filed_key).contains("[Beta Launch]"), "list text: {plain}");
+    assert!(!line_of(seeded_key).contains('['), "list text: {plain}");
+    let item_text = cli.say(0, &["--profile", "agent", "show", filed_key]);
+    assert!(
+        item_text
+            .lines()
+            .next()
+            .is_some_and(|first| first.contains("[Beta Launch]")),
+        "show: {item_text}"
+    );
+    let on_it = cli.say(0, &["--profile", "parent", "milestone", "list"]);
+    assert!(
+        on_it.contains("Beta Launch  open  due 2027-04-15  0/1 done"),
+        "roadmap with the item: {on_it}"
+    );
+
+    let closed = cli.say(0, &["--profile", "parent", "milestone", "close", title, "--current"]);
+    assert!(
+        closed.contains("Beta Launch is now closed"),
+        "milestone close: {closed}"
+    );
+    let before = cli.expect(0, &["--profile", "agent", "--json", "show", seeded_key]);
+    let (code, stdout, stderr) = cli.text(&[
+        "--profile",
+        "agent",
+        "set-fields",
+        seeded_key,
+        "--milestone",
+        title,
+        "--current",
+    ]);
+    assert_eq!(
+        code, 2,
+        "set-fields on a closed milestone: stdout {stdout}; stderr {stderr}"
+    );
+    assert!(
+        stderr.contains("is closed in") && !stderr.contains("no milestone"),
+        "the closed milestone must resolve, then be refused: {stderr}"
+    );
+    let after = cli.expect(0, &["--profile", "agent", "--json", "show", seeded_key]);
+    assert_eq!(
+        after["item"]["version"], before["item"]["version"],
+        "the refused set-fields wrote: {before} then {after}"
+    );
+    assert!(
+        after["item"]["milestone"]["title"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "the refused set-fields moved the item: {after}"
+    );
+
+    let deleted = cli.say(0, &["--profile", "parent", "milestone", "delete", title, "--current"]);
+    assert!(
+        deleted.starts_with("deleted Beta Launch"),
+        "milestone delete: {deleted}"
+    );
+    let item_text = cli.say(0, &["--profile", "agent", "show", filed_key]);
+    assert!(!item_text.contains("[Beta Launch]"), "show after delete: {item_text}");
+    let roadmap = cli.say(0, &["--profile", "parent", "milestone", "list"]);
+    assert!(!roadmap.contains("Beta Launch"), "list after delete: {roadmap}");
 }
