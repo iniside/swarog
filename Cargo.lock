@@ -6637,11 +6637,14 @@ dependencies = [
  "async-trait",
  "asyncevents",
  "authzapi",
+ "base64 0.22.1",
  "bus",
+ "edge",
  "futures",
  "lifecycle",
  "metrics",
  "opsapi",
+ "outbound",
  "prometheus",
  "ring",
  "sealing",
@@ -6653,6 +6656,7 @@ dependencies = [
  "tracing",
  "webhooksapi",
  "webhooksevents",
+ "webhooksrpc",
 ]
 
 [[package]]

@@ -16,6 +16,12 @@ lifecycle = { workspace = true }
 bus = { workspace = true }
 webhooksapi = { workspace = true }
 webhooksevents = { workspace = true }
+# Its own generated glue: the `User` ops served on the edge.
+webhooksrpc = { workspace = true }
+opsapi = { workspace = true }
+edge = { workspace = true }
+# Subscription URLs pass the SSRF guard at create and update.
+outbound = { workspace = true }
 # `user.deleted` disables the deleted creator's subscriptions.
 accountsevents = { workspace = true }
 # The CONTRACT trait only: the creator's rights are checked at create and before every send.
@@ -24,6 +30,8 @@ authzapi = { workspace = true }
 sealing = { workspace = true }
 # Subscription ids are drawn before the secret is sealed, which binds the seal to the row.
 ring = { workspace = true }
+base64 = { workspace = true }
+serde = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -35,7 +43,5 @@ prometheus = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-opsapi = { workspace = true }
-serde = { workspace = true }
 asyncevents = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }

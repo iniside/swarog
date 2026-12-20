@@ -3,13 +3,16 @@
 //! `webhooks.dispatch_requested`, the two command topics `webhooksevents` defines and only this
 //! module consumes. A dispatch becomes one pending delivery per active subscription on its
 //! resource holding its event type, written in the delivery transaction; the send happens later,
-//! outside it.
+//! outside it. Managers of a resource subscribe to it through the `User` ops.
 
 mod projection;
 mod store;
+mod user;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod user_tests;
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
@@ -17,10 +20,23 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
+use outbound::{Allowlist, Guard};
 use sealing::Kek;
 
 /// The env variable holding the KEK the subscription secrets are sealed under.
 pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
+
+/// The env variable holding the addresses and CIDR networks a subscription URL may resolve to
+/// although they are loopback, private, link-local or shared; unset is none.
+pub const OUTBOUND_ALLOWLIST_ENV: &str = "WEBHOOKS_OUTBOUND_ALLOWLIST";
+
+fn allowlist(raw: Option<OsString>) -> anyhow::Result<Allowlist> {
+    let Some(raw) = raw else { return Ok(Allowlist::default()) };
+    let raw = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {OUTBOUND_ALLOWLIST_ENV}: not UTF-8"))?;
+    Allowlist::parse(&raw).map_err(|e| anyhow::anyhow!("invalid {OUTBOUND_ALLOWLIST_ENV}: {e}"))
+}
 
 /// Creates this module's own schema and nothing else.
 ///
@@ -112,7 +128,7 @@ CREATE TABLE IF NOT EXISTS webhooks.attempts (
 
 pub struct WebhooksModule {
     env: fn(&str) -> Option<OsString>,
-    // Read by the user ops and the delivery worker.
+    // Read by the delivery worker.
     #[cfg_attr(not(test), allow(dead_code))]
     kek: OnceLock<Kek>,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -188,12 +204,29 @@ impl Module for WebhooksModule {
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?
+            .clone();
         let kek = Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?;
-        let _ = self.kek.set(kek);
-        let _ = self.authz.set(
-            ctx.registry()
-                .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY),
+        let guard = Guard::new(allowlist((self.env)(OUTBOUND_ALLOWLIST_ENV))?);
+        let authz = ctx
+            .registry()
+            .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
+        let _ = self.kek.set(kek.clone());
+        let _ = self.authz.set(authz.clone());
+
+        let user = Arc::new(user::WebhooksUser::new(pool, kek, authz, guard));
+        for op in webhooksapi::user_rpc::operations(user.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| webhooksrpc::user_rpc::register_server(server, user.clone())),
         );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, webhooksrpc::user_rpc::describe());
 
         ctx.bus().on_tx(
             projection::SOURCE_DECLARED_SUB,

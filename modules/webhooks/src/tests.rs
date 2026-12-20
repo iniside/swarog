@@ -17,18 +17,22 @@ use webhooksevents::{DeclaredEventType, DispatchRequested, SourceDeclared, MAX_D
 
 use crate::projection::{self, DISPATCH_REQUESTED_SUB, SOURCE_DECLARED_SUB, USER_DELETED_SUB};
 use crate::store::{self, NewSubscription};
-use crate::{WebhooksModule, SECRETS_KEK_ENV};
+use crate::{WebhooksModule, OUTBOUND_ALLOWLIST_ENV, SECRETS_KEK_ENV};
 
 const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// Standard base64 of the bytes 0..32.
 const TEST_KEK: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
-fn test_env(name: &str) -> Option<OsString> {
-    (name == SECRETS_KEK_ENV).then(|| OsString::from(TEST_KEK))
+pub(crate) fn test_env(name: &str) -> Option<OsString> {
+    match name {
+        SECRETS_KEK_ENV => Some(OsString::from(TEST_KEK)),
+        OUTBOUND_ALLOWLIST_ENV => Some(OsString::from("127.0.0.1")),
+        _ => None,
+    }
 }
 
-fn kek() -> Kek {
+pub(crate) fn kek() -> Kek {
     Kek::parse("TEST_KEK", TEST_KEK).unwrap()
 }
 
@@ -45,13 +49,13 @@ async fn ensure_schema(pool: &PgPool) {
     m.migrate(&ctx).await.unwrap();
 }
 
-async fn pool() -> Option<PgPool> {
+pub(crate) async fn pool() -> Option<PgPool> {
     let pool = test_pool().await?;
     ensure_schema(&pool).await;
     Some(pool)
 }
 
-fn unique(prefix: &str) -> String {
+pub(crate) fn unique(prefix: &str) -> String {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut b = [0u8; 8];
     SystemRandom::new().fill(&mut b).unwrap();
@@ -59,7 +63,7 @@ fn unique(prefix: &str) -> String {
     format!("{prefix}-{h}")
 }
 
-fn declaration(source: &str, kind: &str, declared_version: u32, types: &[(&str, u32)]) -> SourceDeclared {
+pub(crate) fn declaration(source: &str, kind: &str, declared_version: u32, types: &[(&str, u32)]) -> SourceDeclared {
     SourceDeclared {
         source: source.to_string(),
         kind: kind.to_string(),
@@ -89,7 +93,7 @@ fn request(source: &str, kind: &str, resource: &str, event_type: &str, version: 
     }
 }
 
-async fn declare(pool: &PgPool, d: SourceDeclared) {
+pub(crate) async fn declare(pool: &PgPool, d: SourceDeclared) {
     let mut tx = pool.begin().await.unwrap();
     projection::declare(&mut tx, d).await.unwrap();
     tx.commit().await.unwrap();
@@ -120,6 +124,7 @@ async fn subscribe(pool: &PgPool, kind: &str, resource: &str, types: &[&str], cr
     )
     .await
     .unwrap()
+    .id
 }
 
 async fn deliveries_of(pool: &PgPool, subscription: &str) -> Vec<(String, String)> {
@@ -440,6 +445,14 @@ async fn init_fails_without_a_valid_kek() {
     malformed.register(&ctx).unwrap();
     let err = malformed.init(&ctx).unwrap_err().to_string();
     assert!(err.contains(SECRETS_KEK_ENV) && err.contains("invalid"), "{err}");
+
+    let bad_allowlist = WebhooksModule::with_env(|name| match name {
+        SECRETS_KEK_ENV => Some(OsString::from(TEST_KEK)),
+        _ => Some(OsString::from("10.0.0.0/8, hooks.lan")),
+    });
+    bad_allowlist.register(&ctx).unwrap();
+    let err = bad_allowlist.init(&ctx).unwrap_err().to_string();
+    assert!(err.contains(OUTBOUND_ALLOWLIST_ENV) && err.contains("hooks.lan"), "{err}");
 }
 
 struct NoAuthz;
