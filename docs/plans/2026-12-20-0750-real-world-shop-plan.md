@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 5
+Version: 7
 
 Priority: next
 Area: store
@@ -127,9 +127,9 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   `create_checkout(order, expires_at)`, `expire_checkout`, `verify_webhook(headers, raw_body)`, `refund`, `status`.
   This plan ships `fake` (a simulated hosted page under `/store/pay/fake` that posts a signed webhook) and `stripe` (test
   mode). The order state moves only on a verified provider event or `status()`, never on the customer's return redirect.
-  One constant, `CHECKOUT_TTL` (30 min, Stripe's minimum session expiry), sets both the reservation expiry and the
+  One constant, `CHECKOUT_TTL` (35 min: Stripe's minimum session expiry is 30 min counted from its own session creation, so 5 min of margin; owner, 2026-12-20), sets both the reservation expiry and the
   provider session expiry: start checkout sets the order and reservation expiry to now + `CHECKOUT_TTL`, and begin payment
-  moves both to now + `CHECKOUT_TTL` and gives the provider session the same instant (owner, 2026-12-20); cancelling a pending order also expires its provider session. Webhooks land at
+  moves both to now + `CHECKOUT_TTL` and gives the provider session the same instant (owner, 2026-12-20); cancelling a pending order also expires its provider session; the expire job asks `status()` first, a session counts as closed only when the provider confirms it expired or paid, and a paid answer revives the order with `paid_after_cancel` (owner, 2026-12-20). Webhooks land at
   `/store/webhooks/<provider>` in a store-owned inbox unique on `(provider, event_id)`; the state change and its event are
   emitted in the inbox insert's transaction. Pending orders and refunds are reconciled through `status()` on the
   `store-reconcile` schedule by a worker outside any delivery transaction; no transaction is held across a provider call.
@@ -154,8 +154,11 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   subscribes to `user.deleted` unconditionally (the subscription set does not depend on env); the handler plants a
   tombstone and a worker makes the Odoo call when the flag is on.
 - **D9 Shared code.** Secret sealing (pure crypto) moves from accounts to `shared/sealing`; the outbound HTTP client
-  builder and an SSRF guard (resolve, validate, connect to the validated address; private ranges refused unless an
-  operator allowlist names them, so a LAN Odoo works) go into a `core/outbound` crate, next to the conventions in
+  builder and an SSRF guard (resolve, validate, connect to the validated address; private and loopback ranges refused
+  unless an operator allowlist names them, so a LAN or local Odoo works; metadata addresses can never be allowlisted).
+  Public API (owner, 2026-12-20, shared with the outbound-webhooks plan): `validate(url, scheme policy)` returning a
+  validated target, and a client builder that pins the validated address (no redirects, no proxy, timeouts, capped
+  read); an extra root CA option is added later by outbound-webhooks step 2b go into a `core/outbound` crate, next to the conventions in
   `core/remote/src/resolve.rs`. Accounts switches to `shared/sealing` in the same step (one rail).
 - **D10 Composition.** `profile-shop = [store, shipping, erp, shop demo]` in `cmd/server/Cargo.toml`; the modules join
   `profile-full`. One gateway-svc `AddrSpec` (`STORE_HTTP_ADDR`, prefixes `/store/webhooks` and `/store/pay`, blank
@@ -255,23 +258,22 @@ inbox row; the same `paid` event delivered twice leaves one inbox row and one `o
 delivered before the `paid` one ends the order `refunded` with one of each event; reconcile moves a pending order whose
 provider says paid. Verification: `verifyctl test -- -p store`.
 
+### Step 6 (SWG-375): Sealing and outbound crates [core-implementer, opus, medium]
+
+(a) New `shared/sealing` (moved from `modules/accounts/src/signing_keys.rs`, with neutral error text), new
+`core/outbound` (client builder: no proxy, no redirects, timeouts, capped read; SSRF guard with an allowlist), accounts
+switched to `shared/sealing` (the old functions deleted in this step). (b) Right after step 4 (owner, 2026-12-20; outbound-webhooks steps 2a to 2c build on it), before secrets and outbound calls in steps 8a, 9 and 12. (c) D9, including the public `validate(url, scheme policy)` and the pinned client builder, and the loopback allowlist (metadata never); `accountsctl rotate-kek` keeps working. Tests: seal/open round trip and tamper refusal (moved);
+the guard refuses loopback, private, link-local and metadata addresses, allows an allowlisted private and an allowlisted loopback one, never a metadata address even when allowlisted, refuses http under an https-only policy, refuses a
+host whose second resolution turns private (the connection goes to the validated address), and follows no redirect.
+Verification: `cargo test -p sealing -p outbound`, `verifyctl test -- -p accounts`.
+
 ### Step 5 (SWG-374): store-svc and the shop composition [core-implementer, opus, medium]
 
 (a) `cmd/store-svc`, `cmd/server` (`store` feature, `profile-shop` with its `# desc:` line, `profile-full`, `lib.rs`
 cfg entry, `feature_tests.rs` profile list), `cmd/gateway-svc` (stub, `AddrSpec` `STORE_HTTP_ADDR` with prefixes
 `/store/webhooks` and `/store/pay`), conformance entry, processctl fleet entry, opscatalog regeneration. (b) After 1 to 4, before the other
 modules join the profile. (c) Per the add-game-module skill steps 4 and 5; `profile-shop` starts as `[store]`.
-Verification: `cargo test -p server` (feature tests), `cargo build -p store-svc -p gateway-svc`.
-
-### Step 6 (SWG-375): Sealing and outbound crates [core-implementer, opus, medium]
-
-(a) New `shared/sealing` (moved from `modules/accounts/src/signing_keys.rs`, with neutral error text), new
-`core/outbound` (client builder: no proxy, no redirects, timeouts, capped read; SSRF guard with an allowlist), accounts
-switched to `shared/sealing` (the old functions deleted in this step). (b) Before secrets and outbound calls in steps
-8a, 9 and 12. (c) D9; `accountsctl rotate-kek` keeps working. Tests: seal/open round trip and tamper refusal (moved);
-the guard refuses loopback, private, link-local and metadata addresses, allows an allowlisted private one, refuses a
-host whose second resolution turns private (the connection goes to the validated address), and follows no redirect.
-Verification: `cargo test -p sealing -p outbound`, `verifyctl test -- -p accounts`.
+Also (owner, 2026-12-20, from the step 3c review): a test that pages `my_orders` across two orders with the same `created_at` (limit 1), a check that the ops, `EDGE_SLOT` and describe registrations of `store` are present (covered by this step's routing proof), and `store::Service` with the unscoped order loader leaves the crate's public surface. Verification: `cargo test -p server` (feature tests), `cargo build -p store-svc -p gateway-svc`.
 
 ### Step 7a (SWG-376): Shipping contracts [core-implementer, sonnet, medium]
 
