@@ -1,0 +1,13 @@
+[package]
+name = "webhooksevents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The webhooks command topics: a producer declares its sources and requests dispatches;
+# only the webhooks module consumes them. A producer imports this and nothing of webhooks.
+[dependencies]
+bus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

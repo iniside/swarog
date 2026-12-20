@@ -6549,6 +6549,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "webhooksapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "webhooksevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "webhooksrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "registry",
+ "rpc-macro",
+ "serde_json",
+ "webhooksapi",
+]
+
+[[package]]
 name = "webpki-root-certs"
 version = "1.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
