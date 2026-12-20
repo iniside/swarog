@@ -25,8 +25,8 @@ fn checker_wiring() -> ProcessWiring {
     ProcessWiring::new()
 }
 
-/// The monolith's module set — `cmd/server`'s lib, minus `demos/webui` (excluded by
-/// the lib itself; `cmd/server`'s own `main.rs` is the only place that adds it back)
+/// The monolith's module set — `cmd/server`'s lib, minus `demos/webui` and `demos/shop` (excluded by
+/// the lib itself; `cmd/server`'s own `main.rs` is the only place that adds them back)
 /// and with no client-edge socket allocated.
 pub fn monolith_modules() -> Vec<Box<dyn Module>> {
     server::modules(&checker_wiring(), None, None)

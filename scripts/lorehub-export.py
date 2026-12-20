@@ -45,6 +45,7 @@ DROP_SERVER_DEPS = {
     "storage",
     "party",
     "webui",
+    "shop",
 }
 
 KEEP_SERVER_FEATURES = {

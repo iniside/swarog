@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameBackend shop</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; background: #0e1116; color: #e6edf3; }
+  a { color: #58a6ff; text-decoration: none; }
+  header { display: flex; align-items: center; gap: 20px; padding: 12px 24px; border-bottom: 1px solid #30363d; }
+  header b { font-size: 18px; }
+  header .who { margin-left: auto; color: #8b949e; font-size: 13px; }
+  header a.on { font-weight: 600; color: #e6edf3; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 24px; }
+  h1 { font-size: 22px; margin: 0 0 14px; }
+  h2 { font-size: 16px; margin: 18px 0 8px; }
+  .muted { color: #8b949e; font-size: 12px; }
+  .mono { font-family: ui-monospace, monospace; }
+  .panel { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+  .card { display: block; color: inherit; }
+  .thumb { height: 90px; background: #21262d; border-radius: 6px; margin-bottom: 10px; }
+  .between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+  label { display: block; font-size: 12px; color: #8b949e; margin: 10px 0 4px; }
+  input { padding: 8px 10px; border-radius: 8px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; width: 100%; }
+  input[type=number] { width: 80px; }
+  input[type=radio] { width: auto; }
+  button { padding: 8px 14px; border-radius: 8px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; font-size: 14px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #2a313a; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  button.primary:hover:not(:disabled) { background: #388bfd; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #21262d; }
+  th { color: #8b949e; font-size: 12px; font-weight: 500; }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; border: 1px solid #30363d; }
+  .badge.ok { background: #15321d; border-color: #2ea043; color: #7ee787; }
+  .badge.warn { background: #3a2f12; border-color: #d29922; color: #e3b341; }
+  .badge.err { background: #3a1518; border-color: #f85149; color: #ffa198; }
+  .badge.info { background: #10294a; border-color: #1f6feb; color: #79c0ff; }
+  .banner { padding: 9px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; border: 1px solid #30363d; }
+  .banner.err { background: #3a1518; border-color: #f85149; color: #ffa198; }
+  .banner.info { background: #10294a; border-color: #1f6feb; color: #79c0ff; }
+  .banner.ok { background: #15321d; border-color: #2ea043; color: #7ee787; }
+  .two { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .auth { width: min(420px, 92vw); margin: 60px auto; }
+  .empty { text-align: center; padding: 28px; color: #8b949e; }
+</style>
+</head>
+<body>
+<header id="head"></header>
+<main id="main"></main>
+
+<script>
+const TOKEN = "gb_token";
+const REFRESH = "gb_refresh";
+const CART = "shop_cart";
+const PENDING = "shop_checkout";
+// accountsapi::DEV_GAME_CLIENT_ID, the client the dev launchers seed.
+const CLIENT_ID = "dev-game";
+// The store's registered payment provider; the fake one serves its hosted page at /store/pay/fake/{session}.
+const PROVIDER = "fake";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const token = () => localStorage.getItem(TOKEN);
+const money = (n, cur) => (n / 100).toFixed(2) + " " + cur;
+const when = (s) => String(s || "").replace("T", " ").slice(0, 16);
+
+function store(session) {
+  localStorage.setItem(TOKEN, session.token);
+  localStorage.setItem(REFRESH, session.refresh_token || "");
+}
+function forget() {
+  localStorage.removeItem(TOKEN);
+  localStorage.removeItem(REFRESH);
+}
+
+async function renew() {
+  const rt = localStorage.getItem(REFRESH);
+  if (!rt) return false;
+  const r = await fetch("/accounts/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Api-Key": "dev-key-client" },
+    body: JSON.stringify({ refresh_token: rt }),
+  });
+  if (!r.ok) { forget(); return false; }
+  store(await r.json());
+  return true;
+}
+
+async function raw(path, opts) {
+  opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  opts.headers["X-Api-Key"] = "dev-key-client";
+  const t = token();
+  if (t) opts.headers["Authorization"] = "Bearer " + t;
+  return fetch(path, opts);
+}
+
+// One gateway call; a 401 earns one token renewal and a retry. Resolves the parsed JSON or throws the server's text.
+async function call(method, path, body) {
+  const opts = { method };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  let r = await raw(path, opts);
+  if (r.status === 401 && await renew()) r = await raw(path, opts);
+  if (r.status === 401) { forget(); render(); throw new Error("Please log in."); }
+  if (!r.ok) { const err = new Error(((await r.text()).trim() || r.statusText) + " (" + r.status + ")"); err.status = r.status; throw err; }
+  return r.status === 204 ? null : r.json();
+}
+
+async function pages(path) {
+  let cursor = "", out = [];
+  do {
+    const page = await call("POST", path, { cursor, limit: 100 });
+    out = out.concat(page.items || []);
+    cursor = page.next_cursor || "";
+  } while (cursor);
+  return out;
+}
+
+const cart = () => JSON.parse(localStorage.getItem(CART) || "[]");
+const saveCart = (c) => { localStorage.setItem(CART, JSON.stringify(c)); header(); };
+const cartCount = () => cart().reduce((a, l) => a + l.quantity, 0);
+
+// StockView.available is all the buyer sees: the level minus reservations and committed paid lines.
+function stockBadge(v) {
+  const n = v.stock.available;
+  if (n <= 0) return '<span class="badge err">out of stock</span>';
+  if (n <= 3) return '<span class="badge warn">only ' + n + " left</span>";
+  return '<span class="badge ok">in stock</span>';
+}
+
+function banner(kind, text) { return '<div class="banner ' + kind + '">' + esc(text) + "</div>"; }
+
+function header() {
+  const route = location.hash.replace(/^#\/?/, "").split("/")[0] || "catalog";
+  const nav = [["catalog", "Catalog"], ["cart", "Cart (" + cartCount() + ")"], ["orders", "My orders"]];
+  $("head").innerHTML = "<b>Store</b>" + nav.map((n) =>
+    '<a href="#/' + n[0] + '"' + (n[0] === route || (route === "product" && n[0] === "catalog") || (route === "checkout" && n[0] === "cart") ? ' class="on"' : "") + ">" + n[1] + "</a>").join("") +
+    '<span class="who">' + (token() ? '<a href="#" onclick="logout();return false">Log out</a>' : "") + "</span>";
+}
+
+function logout() { forget(); location.hash = "#/catalog"; render(); }
+
+function authView(msg) {
+  $("main").innerHTML = '<div class="panel auth"><h1>Log in to shop</h1>' + (msg ? banner("err", msg) : "") +
+    '<label>Email</label><input id="email" type="email" autocomplete="username">' +
+    '<label>Password</label><input id="password" type="password" autocomplete="current-password">' +
+    '<div class="row"><button class="primary" onclick="auth(\'login\')">Log in</button><button onclick="auth(\'register\')">Register</button></div>' +
+    '<p class="muted">Dev auth is for local testing only.</p></div>';
+}
+
+async function auth(kind) {
+  const email = $("email").value, password = $("password").value;
+  const body = kind === "register"
+    ? { email, password, displayName: email.split("@")[0], clientId: CLIENT_ID }
+    : { email, password, clientId: CLIENT_ID };
+  const r = await raw("/accounts/" + kind, { method: "POST", body: JSON.stringify(body) });
+  if (!r.ok) return authView(kind + " failed: " + (await r.text()).trim());
+  store(await r.json());
+  render();
+}
+
+async function catalog() {
+  const items = await pages("/store/products/list");
+  if (!items.length) return '<h1>Catalog</h1><div class="panel empty"><b>No products on sale</b><div>Nothing is offered right now.</div></div>';
+  return "<h1>Catalog</h1>" + '<div class="grid">' + items.map((v) =>
+    '<a class="panel card" href="#/product/' + encodeURIComponent(v.product.id) + '"><div class="thumb"></div>' +
+    '<div><b>' + esc(v.product.title) + '</b></div><div class="muted">' + esc(v.product.external_ref) + "</div>" +
+    '<div class="between" style="margin-top:8px"><span class="mono">' + money(v.offer.price, v.offer.currency) + "</span>" + stockBadge(v) + "</div>" +
+    (v.offer.available_until ? '<div class="muted">on sale until ' + esc(when(v.offer.available_until)) + "</div>" : "") + "</a>").join("") + "</div>";
+}
+
+function productView(v) {
+  const out = v.stock.available <= 0;
+  return '<div class="muted"><a href="#/catalog">Catalog</a> / ' + esc(v.product.title) + "</div>" +
+    '<div class="pair" style="margin-top:12px"><div class="thumb" style="height:280px"></div><div>' +
+    "<h1>" + esc(v.product.title) + '</h1><div class="muted">' + esc(v.product.external_ref) + " · " + esc(v.product.kind) + "</div>" +
+    '<div class="mono" style="font-size:22px;margin:12px 0">' + money(v.offer.price, v.offer.currency) + "</div><div>" + stockBadge(v) + "</div>" +
+    '<div class="row"><input id="qty" type="number" min="1" max="' + Math.max(1, v.stock.available) + '" value="1"' + (out ? " disabled" : "") + ">" +
+    '<button class="primary" id="add"' + (out ? " disabled" : "") + ">Add to cart</button></div>" +
+    (out ? '<div class="banner info" style="margin-top:12px">Out of stock. It returns when the shop restocks.</div>' : "") +
+    "<p>" + esc(v.product.description) + "</p></div></div>";
+}
+
+function bindProduct(id, view) {
+  const add = $("add");
+  if (!add) return;
+  add.onclick = () => {
+    const q = Math.max(1, parseInt($("qty").value, 10) || 1);
+    const c = cart();
+    const line = c.find((l) => l.product_id === id);
+    if (line) line.quantity += q;
+    else c.push({ product_id: id, quantity: q, title: view.product.title, external_ref: view.product.external_ref, price: view.offer.price, currency: view.offer.currency });
+    saveCart(c);
+    location.hash = "#/cart";
+  };
+}
+
+function cartTotal(c) { return c.reduce((a, l) => a + l.price * l.quantity, 0); }
+
+function cartView(msg) {
+  const c = cart();
+  if (!c.length) return '<h1>Cart</h1><div class="panel empty"><b>Your cart is empty</b><div>Add something from the <a href="#/catalog">catalog</a>.</div></div>';
+  return "<h1>Cart</h1>" + (msg ? banner("err", msg) : "") +
+    banner("info", "Items are reserved for you for a limited time once you start checkout.") +
+    '<div class="panel"><table><thead><tr><th>Product</th><th>Price</th><th>Qty</th><th>Subtotal</th><th></th></tr></thead><tbody>' +
+    c.map((l, i) => "<tr><td>" + esc(l.title) + '<div class="muted">' + esc(l.external_ref) + '</div></td><td class="mono">' + money(l.price, l.currency) +
+      '</td><td><input type="number" min="1" value="' + l.quantity + '" onchange="setQty(' + i + ', this.value)"></td><td class="mono">' + money(l.price * l.quantity, l.currency) +
+      '</td><td><button onclick="removeLine(' + i + ')">Remove</button></td></tr>').join("") + "</tbody></table></div>" +
+    '<div class="row" style="justify-content:flex-end;gap:16px"><b>Total <span class="mono">' + money(cartTotal(c), c[0].currency) + '</span></b><button class="primary" onclick="location.hash=\'#/checkout\'">Checkout</button></div>';
+}
+
+function setQty(i, v) {
+  const c = cart();
+  c[i].quantity = Math.max(1, parseInt(v, 10) || 1);
+  saveCart(c);
+  render();
+}
+function removeLine(i) {
+  const c = cart();
+  c.splice(i, 1);
+  saveCart(c);
+  render();
+}
+
+const FIELDS = [["recipient", "Recipient", true], ["line1", "Address line 1", true], ["line2", "Address line 2", false], ["postal_code", "Postal code", true], ["city", "City", true], ["country", "Country (2 letters)", true], ["phone", "Phone", false]];
+
+function checkoutView(msg) {
+  const c = cart();
+  if (!c.length) return cartView();
+  const a = JSON.parse(localStorage.getItem("shop_address") || "{}");
+  return "<h1>Checkout</h1>" + '<div class="two"><div class="panel"><h2 style="margin-top:0">Delivery address</h2>' + (msg ? banner("err", msg) : "") +
+    FIELDS.map((f) => "<label>" + f[1] + (f[2] ? " *" : "") + '</label><input id="f_' + f[0] + '" value="' + esc(a[f[0]] || "") + '">').join("") +
+    "<h2>Payment</h2><label><input type=\"radio\" checked> Fake payment provider</label></div>" +
+    '<div class="panel" style="height:max-content"><h2 style="margin-top:0">Summary</h2>' +
+    c.map((l) => "<div>" + esc(l.title) + " x" + l.quantity + "</div>").join("") +
+    '<hr><b>Total <span class="mono">' + money(cartTotal(c), c[0].currency) + '</span></b>' +
+    '<div class="muted" style="margin:8px 0">The address is kept for shipping and deleted with your account.</div>' +
+    '<button class="primary" id="place" style="width:100%" onclick="placeOrder()">Place order and pay</button></div></div>';
+}
+
+function newKey() { return "shop-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10); }
+
+// D6 order: start checkout (cart reserved, pending order), set the delivery address, begin payment, go to the provider's hosted page.
+// The idempotency key and order id survive a failed step, so a retry replays the same order instead of making a second one.
+// A 409 means the order is no longer pending (its checkout expired and was cancelled): the saved key would replay that dead order, so it is dropped.
+async function placeOrder() {
+  const address = {};
+  for (const f of FIELDS) address[f[0]] = $("f_" + f[0]).value.trim();
+  const missing = FIELDS.filter((f) => f[2] && !address[f[0]]).map((f) => f[1]);
+  if (missing.length) return fail(missing.join(", ") + " required.");
+  if (!/^[A-Z]{2}$/.test(address.country)) return fail("Country must be two uppercase letters, for example PL.");
+  localStorage.setItem("shop_address", JSON.stringify(address));
+  const c = cart();
+  const sig = JSON.stringify(c.map((l) => [l.product_id, l.quantity]));
+  let p = JSON.parse(localStorage.getItem(PENDING) || "null");
+  if (!p || p.sig !== sig) p = { sig, key: newKey(), order: "" };
+  $("place").disabled = true;
+  try {
+    if (!p.order) {
+      const o = await call("POST", "/store/checkout", { lines: c.map((l) => ({ product_id: l.product_id, quantity: l.quantity })), idempotency_key: p.key });
+      p.order = o.id;
+      localStorage.setItem(PENDING, JSON.stringify(p));
+    }
+    await call("PUT", "/shipping/orders/" + encodeURIComponent(p.order) + "/address", { address });
+    const s = await call("POST", "/store/orders/" + encodeURIComponent(p.order) + "/pay", { provider: PROVIDER });
+    localStorage.removeItem(PENDING);
+    saveCart([]);
+    $("main").innerHTML = '<h1>Checkout</h1><div class="panel empty"><b>Order ' + esc(p.order) + " created.</b><div>Redirecting to the payment provider. Your reservation holds until " + esc(when(s.expires_at)) +
+      '.</div><div style="margin-top:12px"><a href="#/orders">Back to my orders</a></div></div>';
+    window.location = s.redirect_url;
+  } catch (e) {
+    // Two payment calls racing on one pending order (two tabs) answer 409 too, but the order is
+    // still payable: keep the saved checkout so a retry reuses it instead of opening a second order
+    // that holds stock until the first times out. Any other 409 means the order cannot be paid.
+    const racing = e.status === 409 && /checkout is being opened|no longer at /.test(e.message);
+    if (e.status === 409 && !racing) localStorage.removeItem(PENDING);
+    else localStorage.setItem(PENDING, JSON.stringify(p));
+    fail(e.message);
+  }
+}
+
+function fail(msg) {
+  $("main").innerHTML = checkoutView(msg);
+}
+
+const TONE = { pending: "info", paid: "ok", fulfilled: "ok", refunded: "", chargeback: "err", cancelled: "" };
+const SHIP_TONE = { awaiting: "warn", shipped: "info", delivered: "ok", cancelled: "" };
+
+async function orders() {
+  const [os, ships] = await Promise.all([pages("/store/orders/list"), pages("/shipping/shipments/list")]);
+  if (!os.length) return '<h1>My orders</h1><div class="panel empty"><b>No orders yet</b><div>Orders you place show up here.</div></div>';
+  const byOrder = {};
+  for (const s of ships) byOrder[s.order_id] = s;
+  // Only a paid order has a shipment line: pending and cancelled orders show a note instead.
+  const hasShipment = (o) => o.state !== "pending" && o.state !== "cancelled";
+  const note = { pending: "Waiting for payment", cancelled: "Cancelled before payment" };
+  return "<h1>My orders</h1>" + '<div class="panel"><table><thead><tr><th>Order</th><th>Placed</th><th>Order state</th><th>Shipment</th><th>Tracking</th><th>Total</th></tr></thead><tbody>' +
+    os.map((o) => {
+      const s = hasShipment(o) ? byOrder[o.id] : null;
+      return '<tr><td class="mono">' + esc(o.id) + '</td><td class="muted">' + esc(when(o.created_at)) + '</td><td><span class="badge ' + (TONE[o.state] || "") + '">' + esc(o.state) + "</span></td><td>" +
+        (s ? '<span class="badge ' + (SHIP_TONE[s.status] || "") + '">' + esc(s.status) + "</span>" : '<span class="muted">' + esc(note[o.state] || "no shipment") + "</span>") +
+        '</td><td class="mono">' + (s && s.tracking ? esc(s.tracking) : "—") + '</td><td class="mono">' + money(o.total, o.currency) + "</td></tr>";
+    }).join("") + "</tbody></table></div>" +
+    '<div class="muted" style="margin-top:8px">Only paid orders have a shipment. After paying on the provider page, come back here and reload.</div>';
+}
+
+async function render() {
+  header();
+  if (!token()) return authView();
+  const [route, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  try {
+    if (route === "product" && arg) {
+      const id = decodeURIComponent(arg);
+      const v = await call("GET", "/store/products/" + encodeURIComponent(id));
+      $("main").innerHTML = productView(v);
+      bindProduct(id, v);
+    } else if (route === "cart") $("main").innerHTML = cartView();
+    else if (route === "checkout") $("main").innerHTML = checkoutView();
+    else if (route === "orders") $("main").innerHTML = await orders();
+    else $("main").innerHTML = await catalog();
+  } catch (e) {
+    $("main").innerHTML = banner("err", e.message);
+  }
+}
+
+window.addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>

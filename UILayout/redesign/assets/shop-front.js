@@ -75,10 +75,10 @@
     const mine = [
       { id: "o-7e12", at: "2026-12-20 18:20", state: "pending", total: 48900, ship: null, note: "Waiting for payment" },
       { id: "o-7c08", at: "2026-12-20 17:41", state: "paid", total: 31900, ship: { status: "awaiting", tracking: "" } },
-      { id: "o-7640", at: "2026-12-18 12:10", state: "fulfilled", total: 12900, ship: { status: "shipped", tracking: "DPD-0049913320" } },
+      { id: "o-7640", at: "2026-12-18 12:10", state: "fulfilled", total: 12900, ship: { status: "delivered", tracking: "DPD-0049913320" } },
+      { id: "o-7311", at: "2026-12-15 10:14", state: "refunded", total: 8900, ship: { status: "cancelled", tracking: "" } },
       { id: "o-7102", at: "2026-12-10 09:30", state: "fulfilled", total: 62000, ship: { status: "delivered", tracking: "DPD-0049901177" } },
       { id: "o-7088", at: "2026-12-08 21:02", state: "cancelled", total: 8900, ship: null, note: "Cancelled before payment" },
-      { id: "o-7955", at: "2026-12-17 10:14", state: "refunded", total: 8900, ship: { status: "cancelled", tracking: "" } },
     ];
     if (state === "empty") return shell("orders", `<h1>My orders</h1>${empty("No orders yet", "Orders you place show up here.")}${stateLinks("shop-orders.html", ["default", "empty"])}`);
     const tone = { pending: "info", paid: "ok", fulfilled: "ok", refunded: "", cancelled: "" };

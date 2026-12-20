@@ -17,7 +17,7 @@ const CARGO_TOML: &str = include_str!("../Cargo.toml");
 
 /// Module features whose module `main.rs` pushes itself instead of `modules()` (the
 /// demo SPA, kept out of the lib; see the lib header).
-const MAIN_ONLY: &[&str] = &["webui"];
+const MAIN_ONLY: &[&str] = &["webui", "shop"];
 
 /// Every feature of `cmd/server` with whether this build enabled it. `cfg!` needs a
 /// literal per feature; `feature_states_cover_every_feature` fails when a feature is
@@ -55,6 +55,7 @@ fn feature_states() -> Vec<(&'static str, bool)> {
         "erp",
         "webhooks",
         "webui",
+        "shop",
     ]
 }
 

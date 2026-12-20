@@ -11,8 +11,8 @@
 //!
 //! Two carve-outs, both required to keep the fortress/demos rules holding
 //! textually AND transitively through `tools/checkmodules`:
-//!   - **`demos/webui` is EXCLUDED here.** `main.rs` pushes it onto the returned
-//!     `Vec` itself, after calling `modules()`. If this crate imported `webui`,
+//!   - **`demos/webui` and `demos/shop` are EXCLUDED here.** `main.rs` pushes them onto the returned
+//!     `Vec` itself, after calling `modules()`. If this crate imported `webui` or `shop`,
 //!     `checkmodules → server (this lib)` would become a second consumer of a
 //!     `demos/*` crate, breaking archcheck's "demos importable ONLY by cmd/server"
 //!     rule (the rule can't tell "cmd/server's OWN main" from "a tool that merely

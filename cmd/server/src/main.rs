@@ -82,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
     // `listen`s the same handle after Build — the monolith serves clients over QUIC too.
     let client_plane = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
 
-    // All modules but `webui`, hosted locally via `server::modules` (Step 10) — see
+    // All modules but the demos (`webui`, `shop`), hosted locally via `server::modules` (Step 10) — see
     // that lib's doc comment for why the demo SPA is pushed here instead of inside the
     // lib (keeps `demos/webui` reachable ONLY through cmd/server's OWN main, never
     // through `tools/checkmodules`, which links this crate as a library). The
@@ -97,10 +97,12 @@ async fn main() -> anyhow::Result<()> {
     if let Some(budget) = admission_budget_from_env()? {
         wiring = wiring.with_admission_budget(budget);
     }
-    #[cfg_attr(not(feature = "webui"), allow(unused_mut))]
+    #[cfg_attr(not(any(feature = "webui", feature = "shop")), allow(unused_mut))]
     let mut mods = server::modules(&wiring, Some(client_plane.clone()), Some(push_limits_from_env()?));
     #[cfg(feature = "webui")]
     mods.push(Box::new(webui::WebUi::new())); // dev demo SPA at GET /; monolith-only (the one sanctioned fortress-svc exception)
+    #[cfg(feature = "shop")]
+    mods.push(Box::new(shop::Shop::new())); // storefront demo SPA at GET /shop; monolith-only like webui
 
     // No internal edge server: every provider is in-process in the monolith, so no
     // cross-module call ever crosses the mTLS edge. The client QUIC front IS wired

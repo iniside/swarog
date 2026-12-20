@@ -217,6 +217,7 @@ members = [
     "opscatalog",
     # Non-shipping demo crates — compiled + runnable, monolith-only by design.
     "demos/webui",
+    "demos/shop",
     # orchestrator — Weles, a standalone fleet-supervisor CLI (M0). Zero-sharing by
     # design: no workspace-crate dependencies, only external deps + std. Lives in
     # this workspace for convenience only; it shares no code with core/tools/*.
@@ -554,6 +555,7 @@ tracker = { path = "modules/tracker" }
 lore-wire = { path = "vendor/lore-wire" }
 # ---- Demo crates (demos/): non-shipping, importable ONLY by cmd/server (archcheck). ----
 webui = { path = "demos/webui" }
+shop = { path = "demos/shop" }
 
 # ---- Composition-root libs (cmd/): each cmd/<name> package now also exports a `lib.rs`
 # (Step 10) carrying `pub fn modules(&ProcessWiring, …) -> Vec<Box<dyn Module>>` — the

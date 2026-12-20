@@ -33,13 +33,13 @@ path = "src/main.rs"
 [features]
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
-profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "erp", "webhooks", "webui"]
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "erp", "webhooks", "webui", "shop"]
 # desc: a Lore server: repositories, merge-request review, the project tracker, review notifications, outbound webhooks and the audit ledger
 profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications", "webhooks"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
 # desc: a real-world shop: the store with its payment providers, shipping, its notices and the ERP sync
-profile-shop = ["store", "shipping", "notifications", "erp"]
+profile-shop = ["store", "shipping", "notifications", "erp", "shop"]
 config = ["dep:config"]
 characters = ["dep:characters", "config"]
 inventory = ["dep:inventory", "characters", "config"]
@@ -62,6 +62,7 @@ shipping = ["dep:shipping", "store"]
 erp = ["dep:erp", "store", "shipping"]
 webhooks = ["dep:webhooks"]
 webui = ["dep:webui"]
+shop = ["dep:shop", "store", "shipping"]
 
 [dependencies]
 app = { workspace = true }
@@ -96,6 +97,7 @@ shipping = { workspace = true, optional = true }
 erp = { workspace = true, optional = true }
 webhooks = { workspace = true, optional = true }
 webui = { workspace = true, optional = true }
+shop = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rustls = { workspace = true }
 anyhow = { workspace = true }

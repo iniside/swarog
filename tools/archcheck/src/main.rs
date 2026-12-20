@@ -760,7 +760,7 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     }
 
     // --- 13: demos stay non-shipping — only cmd/server may import a demos/* crate ---
-    // A demo crate (demos/webui) is compiled + runnable but deliberately monolith-only;
+    // A demo crate (demos/webui, demos/shop) is compiled + runnable but deliberately monolith-only;
     // any other consumer (a domain module, gateway-svc, another svc) would promote it
     // to shipping surface without anyone deciding that.
     for pkg in packages {
