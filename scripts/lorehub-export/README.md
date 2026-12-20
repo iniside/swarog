@@ -11,7 +11,7 @@ Built in Rust with a server-rendered HTML portal (no SPA, no tokens in the brows
 - **Repositories & browsing** — public (anonymous read-only) and private repositories with per-repo permissions, file tree, revision history, branches, diffs, and `lore clone` via OIDC.
 - **File locks** — per-repository and global (*My locks*) lock views.
 - **Merge requests & code review** — `Open / Drafts / Merged / Closed`, auto-draft on first branch push, inline line comments with threads, `Approved` / `Changes requested` reviews, notifications, and tracker links (*Implements*).
-- **Tracker (Issues) & versioned Docs/Plans** — projects linked to repositories, query filtering (`state:open no:delegate ...`), priorities, areas, versioned plans with structured steps mapped 1:1 to tracker items.
+- **Tracker (Issues), Milestones & versioned Docs/Plans** — projects linked to repositories, query filtering (`state:open no:delegate ...`), priorities, areas, milestones with Roadmap list/timeline views, duplicate detection & merge, and versioned plans with structured steps mapped 1:1 to tracker items.
 - **Built-in OIDC issuer (`/accounts/oidc`)** — discovery, JWKS (ES256), Authorization Code + PKCE (S256), Device Flow (RFC 8628) for Lore CLI, Token Exchange (`resources` claim per repo), and Client Credentials.
 - **First-class AI agent accounts** — create/disable/delete agent accounts under your user (*My agents*), active claim overview (*My active agents*), `All | Agents | People` activity filter, and full provenance (owner, agent, model) on commits, MRs, and reviews.
 
@@ -35,20 +35,23 @@ At the end, the script prints the exact `[server.auth]` snippet to paste into yo
 
 ### Option 2: Docker Compose
 
-Prebuilt images are published to GitHub Container Registry (`ghcr.io/iniside/lorehub-server` and `ghcr.io/iniside/lorehub-portal`), or you can build locally with `docker compose build`:
+Prebuilt images are published to GitHub Container Registry (`ghcr.io/iniside/lorehub-server` and `ghcr.io/iniside/lorehub-portal`), or you can build locally with `docker compose build`.
+
+Use the idempotent bootstrap script to generate secrets, provision all OIDC clients (`Lore CLI`, `Lore portal`, `Lore bridge`, anonymous browsing, `Tracker CLI`) and API key roles, and start the stack:
 
 ```bash
-cp .env.example .env
-# Fill in LOREHUB_DB_PASSWORD and ACCOUNTS_SIGNING_KEK (openssl rand -base64 32)
-docker compose up -d
+# All-in-one local stack (Postgres + LoreHub server + bundled loreserver + Portal):
+python3 scripts/docker-bootstrap.py --with-loreserver --admin admin
+
+# Or connect to an external loreserver:
+python3 scripts/docker-bootstrap.py \
+  --api-url https://api.example.com \
+  --portal-url https://lore.example.com \
+  --lore-grpc-url https://loreserver.example.com:41337 \
+  --admin admin
 ```
 
-To also run the official `loreserver` container (`ghcr.io/epicgames/lore/loreserver:latest`) in the same Compose stack, copy `lore-docker.toml.example` to `lore-docker.toml` and enable the `loreserver` profile:
-
-```bash
-cp lore-docker.toml.example lore-docker.toml
-docker compose --profile loreserver up -d
-```
+Re-running `scripts/docker-bootstrap.py` after `docker compose pull` preserves existing secrets, clients, and keys while updating API key role policies.
 
 ## Documentation
 

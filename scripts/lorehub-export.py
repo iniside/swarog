@@ -85,6 +85,7 @@ OVERLAY_MAP = {
     "Dockerfile": "Dockerfile",
     "compose.yaml": "compose.yaml",
     "lore-docker.toml.example": "lore-docker.toml.example",
+    "docker-bootstrap.py": "scripts/docker-bootstrap.py",
     "docker.yml": ".github/workflows/docker.yml",
 }
 
