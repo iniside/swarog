@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use crate::args::{self, Args};
 use crate::config::Store;
 use crate::git::{changes, first_parent_with_message, from_top, staged, Git, GitRunner};
-use crate::lore::{self, Runner, REMOVED_VARS, TOKEN_VAR};
+use crate::lore::{self, Runner};
+use crate::lore_steps::LoreSteps;
 use crate::slots::{self, Cwd, MainFolder};
-use crate::step::EXIT_COPY_BLOCKED;
+use crate::step::{EXIT_COPY_BLOCKED, EXIT_LORE_UNFINISHED, EXIT_NOT_CHANGED};
+use crate::step_finish::{on_branch, push_refused, revision_info, PUSH_MOVED};
 use crate::{Ctx, Fail};
 
 const USAGE: &str = "usage: tracker main commit --message-file <file> --paths-file <file>";
@@ -26,6 +28,7 @@ pub(crate) struct LoreRun<'a> {
 /// What the files name: the message as written and the paths relative to the main folder.
 pub(crate) struct Request {
     pub(crate) message_file: PathBuf,
+    pub(crate) paths_file: PathBuf,
     pub(crate) message: String,
     pub(crate) paths: Vec<String>,
 }
@@ -84,16 +87,18 @@ pub(crate) fn read_request(dir: &Path, message_file: &Path, paths_file: &Path) -
     if paths.is_empty() {
         return Err(Fail::usage(format!("{}: no path to commit", paths_file.display())));
     }
-    let message_file =
-        std::path::absolute(message_file).map_err(|err| Fail::failed(format!("{}: {err}", message_file.display())))?;
+    let absolute =
+        |file: &Path| std::path::absolute(file).map_err(|err| Fail::failed(format!("{}: {err}", file.display())));
     Ok(Request {
-        message_file,
+        message_file: absolute(message_file)?,
+        paths_file: absolute(paths_file)?,
         message,
         paths,
     })
 }
 
-/// The git part unless git already holds the commit, then the Lore part, under one hold of the main-folder lock.
+/// On `main` only: the git part unless git already holds the commit, then the Lore part from where an earlier run
+/// stopped, under one hold of the main-folder lock.
 pub(crate) fn commit(
     store: &Store,
     main: &dyn MainFolder,
@@ -107,6 +112,20 @@ pub(crate) fn commit(
     let dir = main.dir()?;
     // Held across git and Lore so a step finish cannot copy a merge between the two commits.
     let _lock = main.lock(store, "main commit", err)?;
+    let steps = LoreSteps {
+        runner: lore.runner,
+        program: lore.program.to_string(),
+        token: lore.token.to_string(),
+        dir: Some(dir.clone()),
+    };
+    let main_id = steps.id("main")?;
+    let (_, status) = on_branch(&steps, &main_id, |on, name| {
+        format!(
+            "main commit: the main folder {} is on {on}, not on {name}: nothing was committed. \
+             Once no step works on that branch there, switch the folder to {name}, then rerun `tracker main commit`",
+            dir.display()
+        )
+    })?;
     let sha = match first_parent_with_message(git, &request.message)? {
         Some(sha) => {
             let _ = writeln!(
@@ -117,6 +136,26 @@ pub(crate) fn commit(
         }
         None => git_commit(git, request)?,
     };
+    let head = status["data"]["revision"].as_str().unwrap_or_default();
+    let ahead = status["data"]["isLocalAhead"].as_i64().unwrap_or(0) != 0;
+    let holds = !head.is_empty() && same(&revision_info(&steps, head)?.message, &request.message);
+    if holds && !ahead {
+        let _ = writeln!(out, "already committed: git {sha}, Lore revision {head}");
+        return Ok(0);
+    }
+    if holds {
+        let _ = writeln!(
+            out,
+            "Lore revision {head} holds the message but is not pushed: only the push runs"
+        );
+        // A remote past the local head refuses this push whatever the rerun, so it is the push refusal, not a rerun.
+        if status["data"]["isRemoteAhead"].as_i64().unwrap_or(0) != 0 {
+            return Err(main_moved(&sha, "main is ahead of the local revision"));
+        }
+        lore_steps(&steps, &[vec!["push"]], request, &sha)?;
+        let _ = writeln!(out, "committed: git {sha}, Lore pushed");
+        return Ok(0);
+    }
     let targets = slots_dir(store)?.join(format!("main-commit-{}.targets", std::process::id()));
     let listed: Vec<String> = request
         .paths
@@ -125,7 +164,18 @@ pub(crate) fn commit(
         .collect();
     fs::write(&targets, listed.join("\n") + "\n")
         .map_err(|err| Fail::failed(format!("{}: {err}", targets.display())))?;
-    let ran = lore_part(lore, &dir, &targets, &request.message, &sha);
+    let listed = targets.display().to_string();
+    let ran = lore_steps(
+        &steps,
+        &[
+            vec!["sync", "main@LATEST"],
+            vec!["stage", "--targets", listed.as_str()],
+            vec!["commit", request.message.as_str()],
+            vec!["push"],
+        ],
+        request,
+        &sha,
+    );
     let _ = fs::remove_file(&targets);
     ran?;
     let _ = writeln!(out, "committed: git {sha}, Lore pushed");
@@ -145,10 +195,12 @@ fn git_commit(git: &dyn GitRunner, request: &Request) -> Result<String, Fail> {
         .map(String::as_str)
         .collect();
     if !unchanged.is_empty() {
-        return Err(Fail::usage(format!(
-            "not changed in git: {}; nothing was committed",
-            unchanged.join(", ")
-        )));
+        return Err(Fail::Step {
+            code: EXIT_NOT_CHANGED,
+            state: "not-changed".to_string(),
+            next: None,
+            message: format!("not changed in git: {}; nothing was committed", unchanged.join(", ")),
+        });
     }
     let foreign: Vec<String> = staged(git)?
         .into_iter()
@@ -177,31 +229,50 @@ fn git_commit(git: &dyn GitRunner, request: &Request) -> Result<String, Fail> {
         .ok_or_else(|| Fail::failed("git committed but `git log` finds no first-parent commit with the message"))
 }
 
-fn lore_part(lore: &LoreRun, dir: &Path, targets: &Path, message: &str, sha: &str) -> Result<(), Fail> {
-    let targets = targets.display().to_string();
-    let steps: [Vec<&str>; 4] = [
-        vec!["sync", "main@LATEST"],
-        vec!["stage", "--targets", targets.as_str()],
-        vec!["commit", message],
-        vec!["push"],
-    ];
-    for words in steps {
-        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        let code = lore.runner.run(
-            lore.program,
-            &words,
-            &[(TOKEN_VAR, lore.token)],
-            REMOVED_VARS,
-            Some(dir),
-        )?;
+fn lore_steps(steps: &LoreSteps, words: &[Vec<&str>], request: &Request, sha: &str) -> Result<(), Fail> {
+    for words in words {
+        let code = steps.run_code(words)?;
+        if words[0] == "push" && PUSH_MOVED.contains(&code) {
+            return Err(main_moved(
+                sha,
+                &format!("the push was refused (lore exited {code}): main moved"),
+            ));
+        }
         if code != 0 {
-            return Err(Fail::failed(format!(
-                "`lore {}` exited {code}; git commit {sha} is made, the Lore commit is not finished",
-                words[0]
-            )));
+            return Err(Fail::Step {
+                code: EXIT_LORE_UNFINISHED,
+                state: "lore-unfinished".to_string(),
+                next: Some(format!(
+                    "tracker main commit --message-file {} --paths-file {}",
+                    request.message_file.display(),
+                    request.paths_file.display()
+                )),
+                message: format!(
+                    "`lore {}` exited {code}; git commit {sha} is made, the Lore commit is not finished: rerun the command, it goes on from there",
+                    words[0]
+                ),
+            });
         }
     }
     Ok(())
+}
+
+/// The push refusal: a rerun repeats the refused push, so next is the sync recovery in the main folder.
+fn main_moved(sha: &str, why: &str) -> Fail {
+    push_refused(
+        "tracker lore --",
+        "main",
+        format!(
+            "git commit {sha} is made and the Lore revision is committed locally, but {why}. \
+             Do not rerun `tracker main commit`, it would push again: `tracker lore -- sync main@LATEST`, resolve any conflicts \
+             and commit in the main folder, then `tracker lore -- push`. The recovery is untested: if sync drops the local \
+             revision, stop and report"
+        ),
+    )
+}
+
+fn same(held: &str, message: &str) -> bool {
+    held.trim_end_matches(['\r', '\n']) == message.trim_end_matches(['\r', '\n'])
 }
 
 fn slots_dir(store: &Store) -> Result<PathBuf, Fail> {

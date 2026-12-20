@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::lore::{REMOVED_VARS, TOKEN_VAR};
 use crate::slots::Held;
 use crate::step::EXIT_WRONG_BRANCH;
 use crate::test_support::TempDir;
@@ -14,6 +15,34 @@ use crate::test_support::TempDir;
 const MESSAGE: &str = "feat(x): add y (some-plan step 1)\n\nBody line.\n\nCo-Authored-By: Someone <s@example.com>\n";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const LOG: &str = "log --first-parent -n 50 -z --format=%H%n%B";
+const MAIN_ID: &str = "841d8dc0fb89edd5855665968a8ed2a4";
+const OTHER_ID: &str = "01a292da261777689f32c2289fa7e875";
+const HEAD: &str = "59ea0898182010c97af9dd761fe0df8076a9a96991d3f53cb7406ed37b3afe93";
+const PARENT: &str = "8ca28caa338a24432aedea8b54b9ea74506c404d344673c19cf30d74dc51a1ef";
+
+struct Folder {
+    branch: &'static str,
+    ahead: bool,
+    remote_ahead: bool,
+    head_message: String,
+}
+
+impl Folder {
+    fn on_main(ahead: bool, head_message: &str) -> Self {
+        Folder {
+            branch: MAIN_ID,
+            ahead,
+            remote_ahead: false,
+            head_message: head_message.to_string(),
+        }
+    }
+}
+
+fn branch_info(id: &str) -> String {
+    let id = if id == "main" { MAIN_ID } else { id };
+    let name = if id == MAIN_ID { "main" } else { "swg-9" };
+    format!("Branch {name}\n  ID: {id}\n  Latest: {HEAD}\n  Remote Latest: {HEAD}\n")
+}
 
 type Journal = RefCell<Vec<String>>;
 
@@ -38,6 +67,7 @@ struct FakeLore<'j> {
     journal: &'j Journal,
     codes: RefCell<VecDeque<i32>>,
     targets: RefCell<Option<String>>,
+    folder: Folder,
 }
 
 impl Runner for FakeLore<'_> {
@@ -70,7 +100,33 @@ impl Runner for FakeLore<'_> {
         _: &[&str],
         _: Option<&Path>,
     ) -> Result<(i32, String), Fail> {
-        panic!("main commit captures no Lore output: {args:?}")
+        self.journal.borrow_mut().push(format!("read lore {}", args.join(" ")));
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let folder = &self.folder;
+        let name = if folder.branch == MAIN_ID { "main" } else { "swg-9" };
+        let complete = r#"{"tagName":"complete","data":{"status":0}}"#;
+        Ok(match words.as_slice() {
+            ["--json", "status"] => (
+                0,
+                format!(
+                    "{}\n{complete}\n",
+                    serde_json::json!({"tagName": "repositoryStatusRevision", "data": {
+                        "branch": folder.branch, "branchName": name, "revision": HEAD, "revisionNumber": 7,
+                        "isLocalAhead": i64::from(folder.ahead), "isRemoteAhead": i64::from(folder.remote_ahead)
+                    }})
+                ),
+            ),
+            ["--json", "revision", "info", HEAD] => (
+                0,
+                format!(
+                    "{}\n{}\n{complete}\n",
+                    serde_json::json!({"tagName": "revisionInfo", "data": {"revisionNumber": 7, "parent": [PARENT, ""]}}),
+                    serde_json::json!({"tagName": "metadata", "data": {"key": "message", "value": {"tagName": "string", "data": folder.head_message}}})
+                ),
+            ),
+            ["branch", "info", id] => (0, branch_info(id)),
+            _ => panic!("unexpected Lore read: {args:?}"),
+        })
     }
 }
 
@@ -135,9 +191,21 @@ struct Ran {
     result: Result<i32, Fail>,
     journal: Vec<String>,
     targets: Option<String>,
+    out: String,
 }
 
 fn run(setup: &Setup, request: &Request, logs: &[String], status: &str, codes: &[i32]) -> Ran {
+    run_on(
+        setup,
+        request,
+        logs,
+        status,
+        codes,
+        Folder::on_main(false, "chore: older"),
+    )
+}
+
+fn run_on(setup: &Setup, request: &Request, logs: &[String], status: &str, codes: &[i32], folder: Folder) -> Ran {
     let journal = Journal::default();
     let git = FakeGit {
         journal: &journal,
@@ -148,6 +216,7 @@ fn run(setup: &Setup, request: &Request, logs: &[String], status: &str, codes: &
         journal: &journal,
         codes: RefCell::new(codes.iter().copied().collect()),
         targets: RefCell::new(None),
+        folder,
     };
     let main = StubMain {
         dir: setup.folder.path.clone(),
@@ -159,12 +228,14 @@ fn run(setup: &Setup, request: &Request, logs: &[String], status: &str, codes: &
         token: "token-1",
     };
     let store = setup.config.store();
-    let result = commit(&store, &main, &git, &lore, request, &mut Vec::new(), &mut Vec::new());
+    let mut out = Vec::new();
+    let result = commit(&store, &main, &git, &lore, request, &mut out, &mut Vec::new());
     let targets = runner.targets.borrow().clone();
     Ran {
         result,
         journal: journal.into_inner(),
         targets,
+        out: String::from_utf8(out).unwrap(),
     }
 }
 
@@ -172,9 +243,22 @@ fn held(message: &str) -> String {
     format!("{SHA}\n{message}\n")
 }
 
+fn before_git() -> Vec<String> {
+    vec![
+        "acquire".to_string(),
+        "read lore branch info main".to_string(),
+        "read lore --json status".to_string(),
+    ]
+}
+
+fn head_read() -> String {
+    format!("read lore --json revision info {HEAD}")
+}
+
 fn lore_steps(dir: &Path, targets: &str) -> Vec<String> {
     let dir = dir.display();
     vec![
+        head_read(),
         format!("lore sync main@LATEST @{dir}"),
         format!("lore stage --targets {targets} @{dir}"),
         format!("lore commit {MESSAGE} @{dir}"),
@@ -200,8 +284,8 @@ fn git_add_and_commit_then_the_lore_commit_run_in_order_in_the_main_folder_insid
     assert_eq!(ran.result, Ok(0));
     let targets = targets_arg(&ran.journal);
     let specs = ":(top,literal)a.rs :(top,literal)gone.rs :(top,literal)new.rs";
-    let mut expected = vec![
-        "acquire".to_string(),
+    let mut expected = before_git();
+    expected.extend([
         format!("git {LOG}"),
         "git status --porcelain -z --untracked-files=all".to_string(),
         "git status --porcelain -z".to_string(),
@@ -211,7 +295,7 @@ fn git_add_and_commit_then_the_lore_commit_run_in_order_in_the_main_folder_insid
             request.message_file.display()
         ),
         format!("git {LOG}"),
-    ];
+    ]);
     expected.extend(lore_steps(&setup.folder.path, &targets));
     expected.push("release".to_string());
     assert_eq!(ran.journal, expected);
@@ -258,7 +342,8 @@ fn a_found_git_commit_skips_the_git_refusals_and_the_git_part() {
     let ran = run(&setup, &request, &[log], "M  other.rs\0", &[]);
     assert_eq!(ran.result, Ok(0));
     let targets = targets_arg(&ran.journal);
-    let mut expected = vec!["acquire".to_string(), format!("git {LOG}")];
+    let mut expected = before_git();
+    expected.push(format!("git {LOG}"));
     expected.extend(lore_steps(&setup.folder.path, &targets));
     expected.push("release".to_string());
     assert_eq!(ran.journal, expected);
@@ -278,8 +363,18 @@ fn a_path_git_does_not_see_changed_is_refused_with_nothing_written() {
     let setup = Setup::new(true);
     let request = setup.request("a.rs\nclean.rs\n").unwrap();
     let ran = run(&setup, &request, &["".to_string()], " M a.rs\0", &[]);
-    let fail = ran.result.unwrap_err();
-    assert!(fail.message().contains("not changed in git: clean.rs"), "{fail:?}");
+    match ran.result {
+        Err(Fail::Step {
+            code,
+            state,
+            next,
+            message,
+        }) => {
+            assert_eq!((code, state.as_str(), next), (EXIT_NOT_CHANGED, "not-changed", None));
+            assert!(message.contains("not changed in git: clean.rs"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
     wrote_nothing(&ran.journal);
 }
 
@@ -353,4 +448,232 @@ fn a_failed_lore_step_stops_the_rest_and_says_the_git_commit_is_made() {
     );
     assert_eq!(ran.journal.last().map(String::as_str), Some("release"));
     assert!(!Path::new(&targets_arg(&ran.journal)).exists());
+}
+
+fn rerun_of(request: &Request) -> String {
+    format!(
+        "tracker main commit --message-file {} --paths-file {}",
+        request.message_file.display(),
+        request.paths_file.display()
+    )
+}
+
+#[test]
+fn a_rerun_after_a_failed_push_runs_only_the_push() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let ran = run_on(
+        &setup,
+        &request,
+        &[held(MESSAGE)],
+        " M other.rs\0",
+        &[],
+        Folder::on_main(true, MESSAGE.trim_end()),
+    );
+    assert_eq!(ran.result, Ok(0));
+    let mut expected = before_git();
+    expected.extend([
+        format!("git {LOG}"),
+        head_read(),
+        format!("lore push @{}", setup.folder.path.display()),
+        "release".to_string(),
+    ]);
+    assert_eq!(ran.journal, expected);
+}
+
+fn is_push_refused(result: &Result<i32, Fail>) {
+    match result {
+        Err(Fail::Step {
+            code,
+            state,
+            next,
+            message,
+        }) => {
+            assert_eq!(*code, crate::step::EXIT_PUSH_REFUSED, "{result:?}");
+            assert_eq!(state, "push-refused");
+            assert_eq!(next.as_deref(), Some("tracker lore -- sync main@LATEST"));
+            assert!(
+                message.contains(SHA) && message.contains("`tracker lore -- push`"),
+                "{message}"
+            );
+        }
+        _ => panic!("not a push refusal: {result:?}"),
+    }
+}
+
+#[test]
+fn a_push_only_rerun_whose_push_lore_refuses_with_41_or_42_is_132_with_the_sync_recovery_and_nothing_after_the_push() {
+    for refused in [41, 42] {
+        let setup = Setup::new(true);
+        let request = setup.request("a.rs\n").unwrap();
+        let ran = run_on(
+            &setup,
+            &request,
+            &[held(MESSAGE)],
+            "",
+            &[refused],
+            Folder::on_main(true, MESSAGE),
+        );
+        is_push_refused(&ran.result);
+        let mut expected = before_git();
+        expected.extend([
+            format!("git {LOG}"),
+            head_read(),
+            format!("lore push @{}", setup.folder.path.display()),
+            "release".to_string(),
+        ]);
+        assert_eq!(ran.journal, expected, "push exit {refused}");
+    }
+}
+
+#[test]
+fn a_push_only_rerun_with_the_remote_ahead_is_132_before_any_push() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let mut folder = Folder::on_main(true, MESSAGE);
+    folder.remote_ahead = true;
+    let ran = run_on(&setup, &request, &[held(MESSAGE)], "", &[], folder);
+    is_push_refused(&ran.result);
+    let mut expected = before_git();
+    expected.extend([format!("git {LOG}"), head_read(), "release".to_string()]);
+    assert_eq!(ran.journal, expected);
+}
+
+#[test]
+fn a_first_run_whose_push_lore_refuses_with_41_is_132_with_the_sync_recovery() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let ran = run(
+        &setup,
+        &request,
+        &["".to_string(), held(MESSAGE)],
+        " M a.rs\0",
+        &[0, 0, 0, 41],
+    );
+    is_push_refused(&ran.result);
+    assert_eq!(
+        ran.journal.iter().rev().nth(1).map(String::as_str),
+        Some(format!("lore push @{}", setup.folder.path.display()).as_str())
+    );
+    assert_eq!(ran.journal.last().map(String::as_str), Some("release"));
+}
+
+#[test]
+fn a_rerun_after_a_failed_lore_commit_runs_sync_stage_commit_and_push() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let first = run(
+        &setup,
+        &request,
+        &["".to_string(), held(MESSAGE)],
+        " M a.rs\0",
+        &[0, 0, 9],
+    );
+    assert!(
+        matches!(
+            first.result,
+            Err(Fail::Step {
+                code: EXIT_LORE_UNFINISHED,
+                ..
+            })
+        ),
+        "{:?}",
+        first.result
+    );
+    let again = run(&setup, &request, &[held(MESSAGE)], "M  a.rs\0", &[]);
+    assert_eq!(again.result, Ok(0));
+    let targets = targets_arg(&again.journal);
+    let mut expected = before_git();
+    expected.push(format!("git {LOG}"));
+    expected.extend(lore_steps(&setup.folder.path, &targets));
+    expected.push("release".to_string());
+    assert_eq!(again.journal, expected);
+}
+
+#[test]
+fn a_pushed_head_with_the_message_is_already_committed_and_nothing_runs() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let ran = run_on(
+        &setup,
+        &request,
+        &[held(MESSAGE)],
+        "",
+        &[],
+        Folder::on_main(false, MESSAGE),
+    );
+    assert_eq!(ran.result, Ok(0));
+    assert!(ran.out.contains("already committed"), "{}", ran.out);
+    let mut expected = before_git();
+    expected.extend([format!("git {LOG}"), head_read(), "release".to_string()]);
+    assert_eq!(ran.journal, expected);
+}
+
+#[test]
+fn each_failed_lore_step_exits_142_with_the_rerun_as_next_and_runs_nothing_after_it() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let words = ["sync", "stage", "commit", "push"];
+    for (at, word) in words.iter().enumerate() {
+        let mut codes = vec![0; at];
+        codes.push(5);
+        let ran = run(&setup, &request, &[held(MESSAGE)], "", &codes);
+        match &ran.result {
+            Err(Fail::Step {
+                code,
+                state,
+                next,
+                message,
+            }) => {
+                assert_eq!((*code, state.as_str()), (EXIT_LORE_UNFINISHED, "lore-unfinished"));
+                assert_eq!(next.as_deref(), Some(rerun_of(&request).as_str()));
+                assert!(message.contains(&format!("`lore {word}` exited 5")), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let writes = ran.journal.iter().filter(|line| line.starts_with("lore ")).count();
+        assert_eq!(writes, at + 1, "{:?}", ran.journal);
+        assert_eq!(ran.journal.last().map(String::as_str), Some("release"));
+    }
+    let ran = run_on(
+        &setup,
+        &request,
+        &[held(MESSAGE)],
+        "",
+        &[5],
+        Folder::on_main(true, MESSAGE),
+    );
+    assert!(
+        matches!(&ran.result, Err(Fail::Step { code: EXIT_LORE_UNFINISHED, next: Some(next), .. }) if *next == rerun_of(&request)),
+        "{:?}",
+        ran.result
+    );
+}
+
+#[test]
+fn a_main_folder_on_another_branch_is_refused_with_111_before_any_git_or_lore_step_and_the_lock_released() {
+    let setup = Setup::new(true);
+    let request = setup.request("a.rs\n").unwrap();
+    let folder = Folder {
+        remote_ahead: false,
+        branch: OTHER_ID,
+        ahead: false,
+        head_message: "chore: older".to_string(),
+    };
+    let ran = run_on(&setup, &request, &["".to_string()], " M a.rs\0", &[], folder);
+    match ran.result {
+        Err(Fail::Step {
+            code,
+            state,
+            next,
+            message,
+        }) => {
+            assert_eq!((code, state.as_str(), next), (EXIT_WRONG_BRANCH, "wrong-branch", None));
+            assert!(message.contains("is on swg-9, not on main"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut expected = before_git();
+    expected.extend([format!("read lore branch info {MAIN_ID}"), "release".to_string()]);
+    assert_eq!(ran.journal, expected);
 }

@@ -31,6 +31,8 @@ pub const EXIT_NOT_OPEN: i32 = 123;
 pub const EXIT_CONFLICT: i32 = 130;
 pub const EXIT_PUSH_REFUSED: i32 = 132;
 pub const EXIT_COPY_BLOCKED: i32 = 140;
+pub const EXIT_NOT_CHANGED: i32 = 141;
+pub const EXIT_LORE_UNFINISHED: i32 = 142;
 
 const PAGE_LIMIT: i64 = 100;
 

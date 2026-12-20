@@ -26,7 +26,18 @@ use crate::{emit, session, Ctx, Fail};
 
 /// Lore's exit codes for a push the remote refused because the branch moved on it (`BranchAdvanced` 41, `Divergent` 42,
 /// lore-base/src/error.rs:263-268).
-const PUSH_MOVED: [i32; 2] = [41, 42];
+pub(crate) const PUSH_MOVED: [i32; 2] = [41, 42];
+
+/// The refusal of a push the remote refused because `name` moved, step finish's and main commit's: 132 push-refused,
+/// whose next is the sync of `name`@LATEST through `lore` (the `tracker lore --` prefix for the folder it ran in).
+pub(crate) fn push_refused(lore: &str, name: &str, message: String) -> Fail {
+    Fail::Step {
+        code: EXIT_PUSH_REFUSED,
+        state: "push-refused".to_string(),
+        next: Some(format!("{lore} sync {name}@LATEST")),
+        message,
+    }
+}
 
 /// Lore's exit code for a sync an incoming change to a locally modified file refused; it changed nothing.
 const SYNC_DIRTY: i32 = 44;
@@ -127,7 +138,6 @@ pub(crate) fn revision_paths(steps: &LoreSteps, parent: &str, revision: &str) ->
     Ok(paths)
 }
 
-/// The name of branch `id`, the id itself when Lore names none.
 /// The working copy's branch id and revision number, with the status event they come from.
 fn folder_status(steps: &LoreSteps) -> Result<(String, i64, Value), Fail> {
     let words = ["--json", "status"];
@@ -143,6 +153,7 @@ fn folder_status(steps: &LoreSteps) -> Result<(String, i64, Value), Fail> {
     ))
 }
 
+/// The name of branch `id`, the id itself when Lore names none.
 fn branch_name(steps: &LoreSteps, id: &str) -> Result<String, Fail> {
     Ok(steps.info(id)?.1.unwrap_or_else(|| id.to_string()))
 }
@@ -225,16 +236,15 @@ fn merge_stopped(stop: MergeStop, key: &str, steps: &LoreSteps, target: &str) ->
                 ),
                 None => ("tracker lore --".to_string(), "locally".to_string(), "there".to_string()),
             };
-            Fail::Step {
-                code: EXIT_PUSH_REFUSED,
-                state: "push-refused".to_string(),
-                next: Some(format!("{lore} sync {name}@LATEST")),
-                message: format!(
+            push_refused(
+                &lore,
+                &name,
+                format!(
                     "{key}: the merge is committed {place} but the push was refused (lore exited {code}): {name} moved. \
                      Do not rerun the merge: `{lore} sync {name}@LATEST`, resolve any conflicts and commit {resolve}, `{lore} push`, \
                      then `tracker step finish {key}`. The recovery is untested: if sync drops the local merge commit, stop and report"
                 ),
-            }
+            )
         }
         stop => stop.into_fail(),
     }
@@ -266,21 +276,13 @@ fn copy_sha(git: &dyn GitRunner, key: &str, message: &str) -> Result<Option<Stri
 /// the target could land behind a later copied merge and would pull a step working there off its branch. A sync
 /// refused over local edits is 140.
 fn sync_main(steps: &LoreSteps, folder: &Path, key: &str, target: &str, number: i64) -> Result<bool, Fail> {
-    let (branch, at_now, status) = folder_status(steps)?;
-    if branch != target {
-        let name = branch_name(steps, target)?;
-        return Err(Fail::Step {
-            code: EXIT_WRONG_BRANCH,
-            state: "wrong-branch".to_string(),
-            next: None,
-            message: format!(
-                "{key}: the main folder {} is on {}, not on the merge's target {name}: nothing was synced; the merge is pushed. \
-                 Once no step works on that branch there, switch the folder to {name}, then `tracker step finish {key}`",
-                folder.display(),
-                text(&status["data"], "branchName")
-            ),
-        });
-    }
+    let (at_now, _) = on_branch(steps, target, |on, name| {
+        format!(
+            "{key}: the main folder {} is on {on}, not on the merge's target {name}: nothing was synced; the merge is pushed. \
+             Once no step works on that branch there, switch the folder to {name}, then `tracker step finish {key}`",
+            folder.display()
+        )
+    })?;
     let later = at_now > number;
     let at = if later {
         format!("{target}@LATEST")
@@ -300,6 +302,24 @@ fn sync_main(steps: &LoreSteps, folder: &Path, key: &str, target: &str, number: 
         }),
         code => Err(stopped(&words, code)),
     }
+}
+
+pub(crate) fn on_branch(
+    steps: &LoreSteps,
+    target: &str,
+    refusal: impl FnOnce(&str, &str) -> String,
+) -> Result<(i64, Value), Fail> {
+    let (branch, number, status) = folder_status(steps)?;
+    if branch != target {
+        let name = branch_name(steps, target)?;
+        return Err(Fail::Step {
+            code: EXIT_WRONG_BRANCH,
+            state: "wrong-branch".to_string(),
+            next: None,
+            message: refusal(&text(&status["data"], "branchName"), &name),
+        });
+    }
+    Ok((number, status))
 }
 
 /// The commands `finish` runs through: Lore, git and the main folder.
