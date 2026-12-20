@@ -105,6 +105,12 @@ async fn loopback_private_link_local_shared_and_metadata_addresses_are_refused()
         ("http://100.100.100.200/", "metadata"),
         ("http://[fd00:ec2::254]/", "metadata"),
         ("http://[::ffff:169.254.169.254]/", "metadata"),
+        ("http://[::169.254.169.254]/", "metadata"),
+        ("http://[::10.0.0.1]/", "private"),
+        ("http://[64:ff9b::a9fe:a9fe]/", "metadata"),
+        ("http://[64:ff9b::7f00:1]/", "loopback"),
+        ("http://[2002:a9fe:a9fe::]/", "metadata"),
+        ("http://[2002:c0a8:101::1]/", "private"),
         ("http://0.0.0.0/", "unspecified"),
         ("http://224.0.0.1/", "multicast"),
         ("http://0x7f.1/", "loopback"),
@@ -129,6 +135,7 @@ async fn an_allowlisted_private_or_loopback_address_passes() {
     assert_eq!(class_of(&g, "http://127.0.0.1:8080/").await, None);
     assert_eq!(class_of(&g, "http://127.0.0.2/").await, Some("loopback"));
     assert_eq!(class_of(&g, "http://192.168.0.1/").await, Some("private"));
+    assert_eq!(class_of(&g, "http://[::ffff:10.0.0.5]/").await, None);
 }
 
 #[tokio::test]
@@ -139,6 +146,9 @@ async fn a_metadata_address_is_refused_even_when_allowlisted() {
         "http://169.254.170.2/",
         "http://100.100.100.200/",
         "http://[fd00:ec2::254]/",
+        "http://[::169.254.169.254]/",
+        "http://[64:ff9b::a9fe:a9fe]/",
+        "http://[2002:a9fe:a9fe::]/",
     ] {
         assert_eq!(class_of(&g, url).await, Some("metadata"), "{url}");
     }
@@ -270,4 +280,71 @@ fn an_allowlist_entry_that_is_no_address_or_network_is_refused() {
         }
     );
     assert_eq!(Allowlist::parse(" ").unwrap(), Allowlist::default());
+}
+
+const SECRET_PARTS: [&str; 3] = ["u:p", "/x", "q=1"];
+
+fn assert_no_secret(what: &str, text: &str) {
+    for part in SECRET_PARTS {
+        assert!(!text.contains(part), "{what} shows {part:?}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_target_debug_shows_no_userinfo_path_or_query() {
+    let resolver = Scripted::new(vec![vec!["93.184.215.14:0"]]);
+    let g = Guard::with_resolver(Allowlist::default(), resolver);
+    let target = g
+        .validate("https://u:p@h.test/x?q=1", SchemePolicy::HttpsOnly)
+        .await
+        .unwrap();
+    let debug = format!("{target:?}");
+    assert_no_secret("Target Debug", &debug);
+    assert!(debug.contains("h.test"), "{debug}");
+}
+
+#[tokio::test]
+async fn a_send_error_shows_no_userinfo_path_or_query() {
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let url = format!("http://u:p@127.0.0.1:{port}/x?q=1");
+    let target = guard("127.0.0.1")
+        .validate(&url, SchemePolicy::HttpOrHttps)
+        .await
+        .unwrap();
+    let client = ClientBuilder::new(target).build().unwrap();
+    let request = client
+        .request(reqwest::Method::POST, &Url::parse(&url).unwrap())
+        .unwrap();
+    let error = client.send(request).await.unwrap_err();
+    assert_no_secret("send error", &format!("{error} {error:?}"));
+}
+
+#[tokio::test]
+async fn a_read_error_shows_no_userinfo_path_or_query() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = sock.read(&mut buf).await.unwrap();
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n01234")
+            .await
+            .unwrap();
+        sock.shutdown().await.ok();
+    });
+    let url = format!("http://u:p@127.0.0.1:{port}/x?q=1");
+    let target = guard("127.0.0.1")
+        .validate(&url, SchemePolicy::HttpOrHttps)
+        .await
+        .unwrap();
+    let client = ClientBuilder::new(target).build().unwrap();
+    let request = client
+        .request(reqwest::Method::GET, &Url::parse(&url).unwrap())
+        .unwrap();
+    let mut response = client.send(request).await.unwrap();
+    let error = read_capped(&mut response, 1000).await.unwrap_err();
+    assert!(matches!(error, ReadError::Read(_)), "{error}");
+    assert_no_secret("read error", &format!("{error} {error:?}"));
 }

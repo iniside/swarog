@@ -71,12 +71,25 @@ pub enum Refused {
     },
 }
 
-/// A URL that passed [`Guard::validate`] and the addresses its host resolved to then.
-#[derive(Clone, Debug)]
+/// A URL that passed [`Guard::validate`] and the addresses its host resolved to then. Its
+/// `Debug` shows the scheme, host and port, never the userinfo, path or query.
+#[derive(Clone)]
 pub struct Target {
     url: Url,
     addrs: Vec<SocketAddr>,
     policy: SchemePolicy,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("scheme", &self.url.scheme())
+            .field("host", &self.url.host_str())
+            .field("port", &self.url.port_or_known_default())
+            .field("addrs", &self.addrs)
+            .field("policy", &self.policy)
+            .finish()
+    }
 }
 
 impl Target {
@@ -165,11 +178,12 @@ impl Guard {
         }
         for addr in &addrs {
             let ip = addr.ip();
-            let refused = match classify(ip) {
+            let seen = embedded_v4(ip);
+            let refused = match classify(seen) {
                 Class::Public => None,
                 Class::Metadata => Some("metadata"),
                 Class::Never(class) => Some(class),
-                Class::Allowlistable(_) if self.allowlist.admits(ip) => None,
+                Class::Allowlistable(_) if self.allowlist.admits(seen) => None,
                 Class::Allowlistable(class) => Some(class),
             };
             if let Some(class) = refused {
@@ -194,11 +208,29 @@ const METADATA: [IpAddr; 4] = [
     IpAddr::V6(Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)),
 ];
 
-fn classify(ip: IpAddr) -> Class {
-    let ip = match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-        v4 => v4,
+/// The IPv4 address an IPv6 one carries: IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible
+/// (::a.b.c.d, not :: or ::1), NAT64 (64:ff9b::/96) or 6to4 (2002::/16); any other address as is.
+fn embedded_v4(ip: IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = ip else {
+        return ip;
     };
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return IpAddr::V4(v4);
+    }
+    let s = v6.segments();
+    let low = |hi: u16, lo: u16| IpAddr::V4(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)));
+    if s[..6] == [0; 6] && !v6.is_unspecified() && !v6.is_loopback() {
+        low(s[6], s[7])
+    } else if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        low(s[6], s[7])
+    } else if s[0] == 0x2002 {
+        low(s[1], s[2])
+    } else {
+        ip
+    }
+}
+
+fn classify(ip: IpAddr) -> Class {
     if METADATA.contains(&ip) {
         return Class::Metadata;
     }

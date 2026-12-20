@@ -53,7 +53,7 @@ impl ClientBuilder {
             builder = builder.resolve_to_addrs(name, self.target.addrs());
         }
         Ok(PinnedClient {
-            http: builder.build()?,
+            http: builder.build().map_err(reqwest::Error::without_url)?,
             target: self.target,
         })
     }
@@ -80,14 +80,21 @@ impl PinnedClient {
     }
 
     /// A request to `url`, which must have the target's scheme, host and port; `None` otherwise.
+    /// Send it with [`PinnedClient::send`]; a caller sending it itself strips the URL from the
+    /// error with [`reqwest::Error::without_url`], since a webhook URL may hold a secret.
     pub fn request(&self, method: Method, url: &Url) -> Option<RequestBuilder> {
         self.target
             .same_origin(url)
             .then(|| self.http.request(method, url.clone()))
     }
+
+    /// Sends `request`; the error carries no URL.
+    pub async fn send(&self, request: RequestBuilder) -> Result<Response, reqwest::Error> {
+        request.send().await.map_err(reqwest::Error::without_url)
+    }
 }
 
-/// Why [`read_capped`] returned no body.
+/// Why [`read_capped`] returned no body. `Read` from [`read_capped`] carries no URL.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("the body is over {cap} bytes")]
@@ -99,7 +106,7 @@ pub enum ReadError {
 /// Reads the body chunk by chunk and refuses it once it passes `cap` bytes, before holding more.
 pub async fn read_capped(response: &mut Response, cap: usize) -> Result<Vec<u8>, ReadError> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(reqwest::Error::without_url)? {
         if body.len() + chunk.len() > cap {
             return Err(ReadError::TooLarge { cap });
         }
