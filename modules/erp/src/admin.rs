@@ -21,6 +21,7 @@ use crate::fake::FakeErp;
 use crate::odoo::OdooErp;
 use crate::secrets::{self, ODOO_API_KEY};
 use crate::service::{internal, Service};
+use crate::sync::mark_due_on;
 
 pub(crate) const MODULE: &str = "erp";
 const SECTION: &str = "shop";
@@ -37,8 +38,10 @@ pub(crate) const SKIPPED: &str = "erp.skipped";
 pub(crate) const JOBS: &str = "erp.jobs";
 pub(crate) const FAKE_PRODUCTS: &str = "erp.fake.products";
 pub(crate) const FAKE_ORDERS: &str = "erp.fake.orders";
+pub(crate) const NAV_ATTENTION: &str = "nav.attention";
 
 pub(crate) const SET_KEY: &str = "set-api-key";
+pub(crate) const SYNC_NOW: &str = "sync-now";
 pub(crate) const ADD_PRODUCT: &str = "fake-add-product";
 pub(crate) const EDIT_PRODUCT: &str = "fake-edit-product";
 pub(crate) const SET_LEVEL: &str = "fake-set-level";
@@ -379,7 +382,7 @@ pub(crate) fn manifest() -> Manifest {
             icon: "server".to_string(),
             order: 40,
             page: ERP_PAGE.to_string(),
-            counter: None,
+            counter: Some(NAV_ATTENTION.to_string()),
         }],
         pages: vec![PageDecl {
             id: ERP_PAGE.to_string(),
@@ -407,6 +410,10 @@ pub(crate) fn manifest() -> Manifest {
                 ..contribution(API_KEY, 5, "Odoo API key")
             },
             contribution(SYNC, 10, "Sync"),
+            ContributionDecl {
+                point: Point::NavCounter,
+                ..contribution(NAV_ATTENTION, 0, "Open attention rows")
+            },
             contribution(ATTENTION, 20, "Attention"),
             contribution(JOBS, 30, "Order jobs needing attention"),
             contribution(SKIPPED, 40, "Skipped invalid products"),
@@ -420,6 +427,14 @@ pub(crate) fn manifest() -> Manifest {
             },
         ],
         actions: vec![
+            action(
+                SYNC_NOW,
+                ActionPoint::PanelTool(SYNC.to_string()),
+                "Sync now",
+                "refresh",
+                10,
+                Then::Invoke,
+            ),
             ActionDecl {
                 min_role: Role::Admin,
                 ..action(
@@ -495,6 +510,8 @@ const SYNC_SQL: &str = "\
 SELECT to_char(s.last_finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), s.last_error, s.source_rev, s.due, \
        (SELECT count(*) FROM erp.synced_products WHERE retired_at IS NULL) \
   FROM erp.sync_state s WHERE s.source = 'erp'";
+
+const OPEN_ATTENTION_SQL: &str = "SELECT count(*) FROM erp.attention WHERE cleared_at IS NULL";
 
 const JOB_COUNTS_SQL: &str = "SELECT state, count(*) FROM erp.order_jobs GROUP BY state ORDER BY state";
 
@@ -710,6 +727,24 @@ impl ErpAdmin {
         }));
         body.tag = Some(tag.to_string());
         Ok(body)
+    }
+
+    async fn nav_counter(&self) -> Result<Primitive, Error> {
+        let open: i64 = sqlx::query_scalar(OPEN_ATTENTION_SQL)
+            .fetch_one(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        if open == 0 {
+            return Ok(Primitive::Empty {
+                title: "Nothing needs attention".to_string(),
+                detail: String::new(),
+            });
+        }
+        Ok(Primitive::Cell(toned(
+            CellKind::Badge,
+            open.to_string(),
+            Some(Tone::Err),
+        )))
     }
 
     async fn attention(&self) -> Result<PanelBody, Error> {
@@ -958,6 +993,18 @@ impl ErpAdmin {
             .ok_or_else(|| Error::not_found(format!("erp: no fake product {reference}")))
     }
 
+    /// Marks the sync due and returns; the sync worker's next tick runs the pass under the sync
+    /// lease. A pass outlives the portal's invoke deadline, so the request never owns one.
+    async fn sync_now(&self) -> Result<InvokeOutcome, Error> {
+        self.setup()?;
+        let mut conn = self.svc.pool.acquire().await.map_err(internal)?;
+        mark_due_on(&mut conn).await.map_err(internal)?;
+        drop(conn);
+        Ok(done(
+            "Sync requested; the next pass starts within a few seconds — see the Sync panel",
+        ))
+    }
+
     async fn set_key(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let setup = self.setup()?;
         let Some(kek) = &setup.kek else {
@@ -1076,6 +1123,7 @@ impl Provider for ErpAdmin {
             CONNECTION => self.connection().await,
             API_KEY => self.api_key().await,
             SYNC => self.sync().await,
+            NAV_ATTENTION => self.nav_counter().await.map(PanelBody::new),
             ATTENTION => self.attention().await,
             JOBS => self.jobs().await,
             SKIPPED => self.skipped().await,
@@ -1098,6 +1146,7 @@ impl Provider for ErpAdmin {
         }
         match req.action.as_str() {
             SET_KEY => self.set_key(&req).await,
+            SYNC_NOW => self.sync_now().await,
             ADD_PRODUCT => {
                 self.fake_only()?;
                 self.add_product(&req).await

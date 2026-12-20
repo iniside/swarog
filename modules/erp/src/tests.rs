@@ -269,6 +269,10 @@ impl ErpAdapter for PickedBeforeCancel {
     }
 }
 
+/// The worker tests that set attention and the nav counter test, which counts every open
+/// `erp.attention` row, run one at a time.
+pub(crate) static ATTENTION_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) struct Kit {
     pub(crate) pool: PgPool,
     pub(crate) svc: Arc<Service>,
@@ -537,6 +541,7 @@ async fn a_refund_after_confirmation_cancels_the_sales_order() {
 #[tokio::test]
 async fn a_refund_after_the_picking_is_done_sets_attention() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = ATTENTION_SERIAL.lock().await;
     let k = kit(&pool).await;
     let order = uuid();
     k.paid(&order).await;
@@ -577,6 +582,7 @@ async fn a_refund_of_a_parked_job_cancels_the_sales_order() {
 #[tokio::test]
 async fn a_picking_done_between_search_and_cancel_sets_attention() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = ATTENTION_SERIAL.lock().await;
     let k = kit(&pool).await;
     let order = uuid();
     k.paid(&order).await;
@@ -726,6 +732,7 @@ fn unique_ref() -> String {
 #[tokio::test]
 async fn a_purged_buyer_parks_the_job_with_address_purged() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = ATTENTION_SERIAL.lock().await;
     let k = kit(&pool).await;
     let (order, user) = (uuid(), uuid());
     k.paid_for(&order, &user, &unique_ref(), 1).await;

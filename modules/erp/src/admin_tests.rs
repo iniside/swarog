@@ -11,7 +11,7 @@ use crate::odoo::double::OdooDouble;
 use crate::secrets::load_secret;
 use crate::tests::odoo::SECRETS_SERIAL;
 use crate::tests::sync::SYNC_SERIAL;
-use crate::tests::{kit, uuid};
+use crate::tests::{kit, uuid, ATTENTION_SERIAL};
 
 const KEK: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
 
@@ -365,6 +365,8 @@ async fn fake_controls_are_refused_when_the_provider_is_odoo() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_show_skipped_products_attention_rows_and_jobs() {
     let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let _a = ATTENTION_SERIAL.lock().await;
     let k = kit(&pool).await;
     let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
     let skipped = format!("BAD-{}", uuid());
@@ -429,6 +431,196 @@ async fn reads_show_skipped_products_attention_rows_and_jobs() {
         .unwrap();
     sqlx::query("DELETE FROM erp.skipped_products WHERE source = 'admin-test' AND external_ref = $1")
         .bind(&skipped)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+type SyncStateRow = (bool, i32, Option<String>, bool);
+
+async fn sync_state(pool: &PgPool) -> SyncStateRow {
+    sqlx::query_as(
+        "SELECT due, generation, last_error, last_finished_at IS NOT NULL FROM erp.sync_state WHERE source = 'erp'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn free_sync(pool: &PgPool) {
+    sqlx::query("UPDATE erp.sync_state SET lease_until = to_timestamp(0), due = false WHERE source = 'erp'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn counter(a: &ErpAdmin) -> i64 {
+    match a.panel(query(NAV_ATTENTION)).await.unwrap().primitive {
+        Primitive::Cell(c) => c.value.parse().unwrap(),
+        Primitive::Empty { .. } => 0,
+        other => panic!("expected a counter cell, got {other:?}"),
+    }
+}
+
+#[test]
+fn sync_now_is_an_operator_tool_of_the_sync_panel_and_the_nav_entry_counts_attention() {
+    let m = manifest();
+    let a = m
+        .actions
+        .iter()
+        .find(|a| a.id == SYNC_NOW)
+        .expect("sync now is declared");
+    assert_eq!(a.min_role, Role::Operator);
+    assert!(matches!(&a.point, ActionPoint::PanelTool(c) if c == SYNC));
+    assert!(matches!(a.then, Then::Invoke));
+    assert_eq!(m.entries[0].counter.as_deref(), Some(NAV_ATTENTION));
+    let c = m
+        .contributions
+        .iter()
+        .find(|c| c.id == NAV_ATTENTION)
+        .expect("the counter is a contribution");
+    assert!(matches!(c.point, Point::NavCounter));
+}
+
+/// Frees the sync claim when the test ends, a panic included, so a test that fails while a pass
+/// holds the claim does not hold it for `SYNC_LEASE` against the other sync tests.
+struct FreeSyncOnDrop(PgPool);
+
+impl Drop for FreeSyncOnDrop {
+    fn drop(&mut self) {
+        let pool = self.0.clone();
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let _ = sqlx::query(
+                    "UPDATE erp.sync_state SET lease_until = to_timestamp(0), due = false WHERE source = 'erp'",
+                )
+                .execute(&pool)
+                .await;
+            })
+        });
+    }
+}
+
+async fn lease_free(pool: &PgPool) -> bool {
+    sqlx::query_scalar("SELECT lease_until <= now() FROM erp.sync_state WHERE source = 'erp'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the_pass() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    free_sync(&pool).await;
+    let _free = FreeSyncOnDrop(pool.clone());
+    let (gated, entered, release) = k.gated_service();
+    let a = ErpAdmin::new(gated.clone(), setup(ProviderKind::Fake, None));
+    let (_, before, _, _) = sync_state(&pool).await;
+
+    let out = tokio::time::timeout(std::time::Duration::from_secs(2), a.invoke(call(SYNC_NOW, None, &[])))
+        .await
+        .expect("Sync now answers without waiting on the pass's ERP calls")
+        .unwrap();
+    match &out {
+        InvokeOutcome::Ok { message, .. } => assert!(message.starts_with("Sync requested"), "{message}"),
+        other => panic!("expected a requested outcome, got {other:?}"),
+    }
+    let (due, generation, _, _) = sync_state(&pool).await;
+    assert!(due, "the request marks the sync due");
+    assert_eq!(generation, before, "the request runs no pass itself");
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let worker = crate::sync::spawn_sync_worker(gated, stopped);
+    tokio::time::timeout(std::time::Duration::from_secs(30), entered.notified())
+        .await
+        .expect("the worker's tick starts the pass");
+    release.add_permits(1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (due, generation, error, finished) = sync_state(&pool).await;
+        if generation == before + 1 && finished && lease_free(&pool).await {
+            assert!(!due, "the pass consumed the due mark");
+            assert_eq!(error, None);
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the worker's pass ends and releases the claim"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+    let (_, generation, _, _) = sync_state(&pool).await;
+    assert_eq!(generation, before + 1, "exactly one pass ran");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_now_is_refused_before_migrate_resolves_the_setup() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    free_sync(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), Arc::new(OnceLock::new()));
+    let (_, before, _, _) = sync_state(&pool).await;
+
+    let e = a.invoke(call(SYNC_NOW, None, &[])).await.unwrap_err();
+    assert_eq!(e.status, Status::Unavailable);
+    let (due, generation, _, _) = sync_state(&pool).await;
+    assert!(!due, "a refused request marks nothing due");
+    assert_eq!(generation, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_nav_counter_counts_the_open_attention_rows() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = ATTENTION_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    let open = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM erp.attention WHERE cleared_at IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = counter(&a).await;
+    assert_eq!(before, open().await);
+
+    let order = uuid();
+    let cleared = uuid();
+    sqlx::query("INSERT INTO erp.order_jobs (order_id, state) VALUES ($1, 'attention'), ($2, 'attention')")
+        .bind(&order)
+        .bind(&cleared)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO erp.attention (order_id, reason, cleared_at) VALUES \
+         ($1, 'refund_after_shipped', NULL), ($1, 'address_purged', NULL)",
+    )
+    .bind(&order)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO erp.attention (order_id, reason, cleared_at) VALUES ($1, 'address_purged', now())")
+        .bind(&cleared)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(counter(&a).await, before + 2, "a cleared row is not counted");
+    assert_eq!(counter(&a).await, open().await);
+
+    let orders = vec![order, cleared];
+    sqlx::query("DELETE FROM erp.attention WHERE order_id = ANY($1)")
+        .bind(&orders)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM erp.order_jobs WHERE order_id = ANY($1)")
+        .bind(&orders)
         .execute(&pool)
         .await
         .unwrap();

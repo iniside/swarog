@@ -214,6 +214,25 @@ struct GatedList {
     release: Arc<tokio::sync::Semaphore>,
 }
 
+impl Kit {
+    /// A service of this kit's source and store whose product list notifies `entered` and then
+    /// waits for a permit on `release`, so a pass it runs holds the sync claim until the test
+    /// lets it go.
+    pub(crate) fn gated_service(&self) -> (Arc<Service>, Arc<tokio::sync::Notify>, Arc<tokio::sync::Semaphore>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let gated = Service::new(self.pool.clone());
+        let _ = gated.adapter.set(Arc::new(GatedList {
+            fake: FakeErp::new(self.pool.clone()),
+            entered: entered.clone(),
+            release: release.clone(),
+        }));
+        let _ = gated.shipments.set(self.shipments.clone());
+        let _ = gated.catalog.set(self.store.clone());
+        (Arc::new(gated), entered, release)
+    }
+}
+
 #[async_trait]
 impl ErpAdapter for GatedList {
     async fn find_sales_order(&self, reference: &str) -> Result<Option<SalesOrder>, ErpError> {
@@ -246,17 +265,7 @@ async fn a_second_sync_of_the_same_source_skips_while_one_runs_and_runs_after() 
     let Some(pool) = test_pool().await else { return };
     let _serial = SYNC_SERIAL.lock().await;
     let k = kit(&pool).await;
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Semaphore::new(0));
-    let gated = Service::new(pool.clone());
-    let _ = gated.adapter.set(Arc::new(GatedList {
-        fake: FakeErp::new(pool.clone()),
-        entered: entered.clone(),
-        release: release.clone(),
-    }));
-    let _ = gated.shipments.set(k.shipments.clone());
-    let _ = gated.catalog.set(k.store.clone());
-    let gated = Arc::new(gated);
+    let (gated, entered, release) = k.gated_service();
 
     k.make_sync_due().await;
     let first = tokio::spawn({
