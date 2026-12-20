@@ -381,7 +381,7 @@ impl Service {
             draft: merge_request.draft,
             reviewer_ids: reviewers.into_iter().map(|(id, _)| id).collect(),
         };
-        webhook_source::emit(&self.bus, &mut **tx, &reviewevents::OPENED, &event)
+        webhook_source::emit(&self.bus, tx, &reviewevents::OPENED, &event)
             .await
             .map_err(internal)?;
         Ok(merge_request)

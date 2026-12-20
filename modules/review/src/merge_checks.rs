@@ -431,7 +431,7 @@ async fn mark_merged(
             into_default_branch,
             merge_revision: merge_request.merge_revision.clone(),
         };
-        webhook_source::emit(&svc.bus, &mut *tx, &reviewevents::MERGED, &event)
+        webhook_source::emit(&svc.bus, &mut tx, &reviewevents::MERGED, &event)
             .await
             .map_err(internal)?;
     }
