@@ -711,7 +711,7 @@ fn find_is_none_for_a_branch_lore_does_not_know() {
     let steps = LoreSteps {
         runner: &runner,
         program: lore::program(&ctx),
-        token: lore::token(&ctx).unwrap(),
+        token: Some(lore::token(&ctx).unwrap()),
         dir: None,
     };
     assert_eq!(steps.find("swg-7").unwrap(), None);

@@ -397,7 +397,7 @@ pub fn commit_and_push(
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
-        token: lore::token(ctx)?,
+        token: Some(lore::token(ctx)?),
         dir: slot.clone(),
     };
     let branch = key.to_ascii_lowercase();
@@ -593,7 +593,7 @@ fn out_of_scope_lines(ctx: &Ctx, runner: &dyn Runner, done: &Submitted, earlier:
             let steps = LoreSteps {
                 runner,
                 program: lore::program(ctx),
-                token: lore::token(ctx)?,
+                token: Some(lore::token(ctx)?),
                 dir: done.slot.clone(),
             };
             let area = pattern_set(&done.patterns)?;

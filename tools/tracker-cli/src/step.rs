@@ -62,7 +62,7 @@ impl LoreBranches<'_> {
         Ok(LoreSteps {
             runner: self.runner,
             program: lore::program(self.ctx),
-            token: lore::token(self.ctx)?,
+            token: Some(lore::token(self.ctx)?),
             dir: self.dir.clone(),
         })
     }

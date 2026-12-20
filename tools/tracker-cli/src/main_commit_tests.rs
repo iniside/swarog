@@ -7,10 +7,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::lore::{REMOVED_VARS, TOKEN_VAR};
 use crate::slots::Held;
 use crate::step::EXIT_WRONG_BRANCH;
-use crate::test_support::TempDir;
+use crate::test_support::{run as cli, TempDir};
 
 const MESSAGE: &str = "feat(x): add y (some-plan step 1)\n\nBody line.\n\nCo-Authored-By: Someone <s@example.com>\n";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -80,8 +79,7 @@ impl Runner for FakeLore<'_> {
         dir: Option<&Path>,
     ) -> Result<i32, Fail> {
         assert_eq!(program, "lore");
-        assert_eq!(env, [(TOKEN_VAR, "token-1")]);
-        assert_eq!(remove, REMOVED_VARS);
+        assert!(env.is_empty() && remove.is_empty(), "{env:?} {remove:?}");
         if args[0] == "stage" {
             *self.targets.borrow_mut() = Some(fs::read_to_string(&args[2]).unwrap());
         }
@@ -96,10 +94,11 @@ impl Runner for FakeLore<'_> {
         &self,
         _: &str,
         args: &[String],
-        _: &[(&str, &str)],
-        _: &[&str],
+        env: &[(&str, &str)],
+        remove: &[&str],
         _: Option<&Path>,
     ) -> Result<(i32, String), Fail> {
+        assert!(env.is_empty() && remove.is_empty(), "{env:?} {remove:?}");
         self.journal.borrow_mut().push(format!("read lore {}", args.join(" ")));
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let folder = &self.folder;
@@ -225,7 +224,7 @@ fn run_on(setup: &Setup, request: &Request, logs: &[String], status: &str, codes
     let lore = LoreRun {
         runner: &runner,
         program: "lore",
-        token: "token-1",
+        token: None,
     };
     let store = setup.config.store();
     let mut out = Vec::new();
@@ -393,6 +392,32 @@ fn a_staged_path_outside_the_paths_file_is_refused_with_140_and_nothing_written(
         other => panic!("{other:?}"),
     }
     wrote_nothing(&ran.journal);
+}
+
+#[test]
+fn a_profile_without_a_lore_session_gets_no_token_lookup() {
+    let setup = Setup::new(true);
+    let dir = TempDir::new();
+    let message = setup.files.path.join("message.txt");
+    let paths = setup.files.path.join("paths.txt");
+    fs::write(&message, MESSAGE).unwrap();
+    fs::write(&paths, "a.rs\n").unwrap();
+    let (code, _, err) = cli(
+        &dir.env(),
+        &[
+            "main",
+            "commit",
+            "--message-file",
+            message.to_str().unwrap(),
+            "--paths-file",
+            paths.to_str().unwrap(),
+        ],
+    );
+    assert!(!err.contains("holds no Lore session"), "{err}");
+    assert!(
+        err.contains("not-main-folder") || err.contains("main folder"),
+        "{code} {err}"
+    );
 }
 
 #[test]

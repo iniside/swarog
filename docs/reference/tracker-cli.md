@@ -478,7 +478,8 @@ main commit --message-file <file> --paths-file <file>
   without one, a path in the file that is not changed in git is 141 `not-changed`, a staged path outside the file is 140
   `staged-outside`, and else `git add -- <paths>` and `git commit --cleanup=verbatim -F <f> -- <paths>` run (the commit-msg
   hook checks the subject). The Lore part is `sync main@LATEST`, `stage --targets`, `commit` with the git message
-  unchanged (no trailers added) and `push`, resuming where an earlier run stopped: a head revision with the message that
+  unchanged (no trailers added) and `push`, all run with the operator's own lore credentials, not a profile token (no
+  `LORE_IDENTITY_TOKEN`, the environment left as it is), resuming where an earlier run stopped: a head revision with the message that
   is pushed is "already committed" (exit 0); one that is not pushed runs only the `push`. A Lore command that fails is 142
   `lore-unfinished` with the rerun as `next`. A refused push (or a remote past the local head) is 132 `push-refused`: the
   git commit and the local Lore revision exist, `next` is `tracker lore -- sync main@LATEST`, then `tracker lore -- push`,

@@ -150,7 +150,7 @@ pub(crate) fn merge_view(
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
-        token: lore::token(ctx)?,
+        token: Some(lore::token(ctx)?),
         dir: dir.map(Path::to_path_buf),
     };
     let (local, source_name) = steps.info(&source)?;

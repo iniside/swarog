@@ -10,26 +10,35 @@ use crate::Fail;
 pub(crate) struct LoreSteps<'a> {
     pub(crate) runner: &'a dyn Runner,
     pub(crate) program: String,
-    pub(crate) token: String,
+    /// The profile's Lore token; None runs Lore with the operator's own credentials: no token variable is set and
+    /// the operator's environment stays as it is.
+    pub(crate) token: Option<String>,
     /// The process cwd for Lore (None: inherit).
     pub(crate) dir: Option<PathBuf>,
 }
 
 impl LoreSteps<'_> {
-    pub(crate) fn env(&self) -> [(&str, &str); 1] {
-        [(TOKEN_VAR, self.token.as_str())]
+    pub(crate) fn env(&self) -> Vec<(&str, &str)> {
+        self.token.iter().map(|token| (TOKEN_VAR, token.as_str())).collect()
+    }
+
+    pub(crate) fn removed(&self) -> &'static [&'static str] {
+        match self.token {
+            Some(_) => REMOVED_VARS,
+            None => &[],
+        }
     }
 
     pub(crate) fn capture(&self, words: &[&str]) -> Result<(i32, String), Fail> {
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
         self.runner
-            .capture(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())
+            .capture(&self.program, &args, &self.env(), self.removed(), self.dir.as_deref())
     }
 
     pub(crate) fn run_code(&self, words: &[&str]) -> Result<i32, Fail> {
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
         self.runner
-            .run(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())
+            .run(&self.program, &args, &self.env(), self.removed(), self.dir.as_deref())
     }
 
     pub(crate) fn run(&self, words: &[&str]) -> Result<(), Fail> {
@@ -73,7 +82,7 @@ impl LoreSteps<'_> {
         let args: Vec<String> = ["branch", "info", name].map(String::from).to_vec();
         let (code, stdout, stderr) =
             self.runner
-                .capture_all(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())?;
+                .capture_all(&self.program, &args, &self.env(), self.removed(), self.dir.as_deref())?;
         match code {
             0 => {}
             LORE_NOT_FOUND => return Ok(None),

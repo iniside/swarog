@@ -30,7 +30,7 @@ fn steps(runner: &Scripted) -> LoreSteps<'_> {
     LoreSteps {
         runner,
         program: "lore".to_string(),
-        token: "token".to_string(),
+        token: Some("token".to_string()),
         dir: None,
     }
 }

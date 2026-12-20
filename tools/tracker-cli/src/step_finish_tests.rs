@@ -702,7 +702,7 @@ fn the_recorded_revision_diff_gives_the_merge_files() {
     let steps = LoreSteps {
         runner: &runner,
         program: "lore".into(),
-        token: "t".into(),
+        token: Some("t".into()),
         dir: None,
     };
     assert_eq!(revision_paths(&steps, BEFORE, MERGE).unwrap(), PATHS);
@@ -716,7 +716,7 @@ fn a_revision_diff_entry_it_cannot_read_stops_the_copy() {
     let steps = LoreSteps {
         runner: &runner,
         program: "lore".into(),
-        token: "t".into(),
+        token: Some("t".into()),
         dir: None,
     };
     assert!(revision_paths(&steps, BEFORE, MERGE).is_err());

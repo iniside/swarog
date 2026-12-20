@@ -554,7 +554,7 @@ fn lore_steps_with_a_dir_hand_it_to_the_runner_on_capture_run_and_info() {
     let steps = LoreSteps {
         runner: &runner,
         program: "lore".into(),
-        token: "t".into(),
+        token: Some("t".into()),
         dir: Some(dir.clone()),
     };
     steps.capture(&["status"]).unwrap();
@@ -562,6 +562,23 @@ fn lore_steps_with_a_dir_hand_it_to_the_runner_on_capture_run_and_info() {
     assert_eq!(steps.info("main").unwrap().0, "r1");
     assert_eq!(runner.commands(), ["status", "sync", "branch info main"]);
     assert_eq!(runner.dirs(), vec![Some(dir); 3]);
+}
+
+#[test]
+fn lore_steps_set_the_token_and_remove_the_access_token_only_with_a_profile_token() {
+    let runner = Scripted::new(vec![]);
+    let steps = |token: Option<&str>| LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: token.map(String::from),
+        dir: None,
+    };
+    let profile = steps(Some("t"));
+    assert_eq!(profile.env(), [(TOKEN_VAR, "t")]);
+    assert_eq!(profile.removed(), REMOVED_VARS);
+    let operator = steps(None);
+    assert!(operator.env().is_empty());
+    assert!(operator.removed().is_empty());
 }
 
 #[test]
@@ -632,7 +649,7 @@ fn find_with(runner: &Recording) -> Result<Option<String>, Fail> {
     let steps = LoreSteps {
         runner,
         program: "lore".into(),
-        token: "t".into(),
+        token: Some("t".into()),
         dir: None,
     };
     steps.find("swg-1")

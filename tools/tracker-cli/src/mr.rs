@@ -550,7 +550,7 @@ fn branch_ids(
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
-        token: lore::token(ctx)?,
+        token: Some(lore::token(ctx)?),
         dir: dir.map(Path::to_path_buf),
     };
     let here = dir.map_or_else(|| "the current directory".to_string(), |dir| dir.display().to_string());

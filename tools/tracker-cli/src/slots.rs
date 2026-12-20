@@ -379,7 +379,7 @@ pub fn release(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runne
         false => Some(LoreSteps {
             runner,
             program: lore::program(ctx),
-            token: lore::token(ctx)?,
+            token: Some(lore::token(ctx)?),
             dir: None,
         }),
     };

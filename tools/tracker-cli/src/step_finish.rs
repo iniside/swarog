@@ -367,7 +367,7 @@ pub(crate) fn finish_with(
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
-        token: lore::token(ctx)?,
+        token: Some(lore::token(ctx)?),
         dir: None,
     };
     let in_slot = LoreSteps {

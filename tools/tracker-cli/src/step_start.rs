@@ -273,7 +273,7 @@ pub fn start(
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
-        token: lore::token(ctx)?,
+        token: Some(lore::token(ctx)?),
         dir: None,
     };
     let task_branch = key.to_ascii_lowercase();

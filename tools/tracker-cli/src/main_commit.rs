@@ -18,11 +18,11 @@ use crate::{Ctx, Fail};
 
 const USAGE: &str = "usage: tracker main commit --message-file <file> --paths-file <file>";
 
-/// The Lore binary and the profile's token it runs with.
+/// The Lore binary and the token it runs with (None: the operator's own credentials).
 pub(crate) struct LoreRun<'a> {
     pub(crate) runner: &'a dyn Runner,
     pub(crate) program: &'a str,
-    pub(crate) token: &'a str,
+    pub(crate) token: Option<&'a str>,
 }
 
 /// What the files name: the message as written and the paths relative to the main folder.
@@ -48,12 +48,11 @@ pub fn main_commit(
     let dir = Cwd.dir()?;
     let request = read_request(&dir, Path::new(message_file), Path::new(paths_file))?;
     let store = Store::open(ctx.env)?;
-    let token = lore::token(ctx)?;
     let program = lore::program(ctx);
     let lore = LoreRun {
         runner: &lore::Process,
         program: &program,
-        token: &token,
+        token: None,
     };
     commit(&store, &Cwd, &Git(Some(&dir)), &lore, &request, out, err)
 }
@@ -115,7 +114,7 @@ pub(crate) fn commit(
     let steps = LoreSteps {
         runner: lore.runner,
         program: lore.program.to_string(),
-        token: lore.token.to_string(),
+        token: lore.token.map(str::to_string),
         dir: Some(dir.clone()),
     };
     let main_id = steps.id("main")?;
