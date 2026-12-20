@@ -339,6 +339,34 @@ fn rpc_modules() -> Vec<RpcModule> {
             lorehubapi::user_rpc::describe().ops,
         ),
         (
+            "storeapi::storefront_rpc",
+            storeapi::storefront_rpc::route_bindings(),
+            storeapi::storefront_rpc::wire_ops(),
+            storeapi::storefront_rpc::body_shapes(),
+            storeapi::storefront_rpc::describe().ops,
+        ),
+        (
+            "storeapi::catalog_feed_rpc",
+            storeapi::catalog_feed_rpc::route_bindings(),
+            storeapi::catalog_feed_rpc::wire_ops(),
+            storeapi::catalog_feed_rpc::body_shapes(),
+            storeapi::catalog_feed_rpc::describe().ops,
+        ),
+        (
+            "storeapi::orders_rpc",
+            storeapi::orders_rpc::route_bindings(),
+            storeapi::orders_rpc::wire_ops(),
+            storeapi::orders_rpc::body_shapes(),
+            storeapi::orders_rpc::describe().ops,
+        ),
+        (
+            "storeapi::fulfillment_rpc",
+            storeapi::fulfillment_rpc::route_bindings(),
+            storeapi::fulfillment_rpc::wire_ops(),
+            storeapi::fulfillment_rpc::body_shapes(),
+            storeapi::fulfillment_rpc::describe().ops,
+        ),
+        (
             "controlplane::control_plane_rpc",
             controlplane::control_plane_rpc::route_bindings(),
             controlplane::control_plane_rpc::wire_ops(),
@@ -387,6 +415,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("groups", groupsevents::golden_samples()),
         ("lorehub", lorehubevents::golden_samples()),
         ("review", reviewevents::golden_samples()),
+        ("store", storeevents::golden_samples()),
     ]
 }
 

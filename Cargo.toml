@@ -171,6 +171,9 @@ members = [
     "api/review/api",
     "api/review/rpc",
     "api/review/events",
+    "api/store/api",
+    "api/store/rpc",
+    "api/store/events",
     # Module implementations — private, reachable only from a cmd/ binary.
     "modules/config",
     "modules/apikeys",
@@ -486,6 +489,9 @@ shellassign = { path = "shared/shell-assign" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }
+storeapi = { path = "api/store/api" }
+storerpc = { path = "api/store/rpc" }
+storeevents = { path = "api/store/events" }
 
 # ---- Generated ops catalog (neutral leaf data crate; imports nothing). ----
 opscatalog = { path = "opscatalog" }

@@ -79,7 +79,7 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// `unsubscribed` matches the allowance ignoring version, and `stale_allowances` needs a
 /// subscriber in every profile. A version-scoped allowance requires a tuple key
 /// (`&[(&str, u32)]`).
-const ALLOW_UNSUBSCRIBED: &[&str] = &[];
+const ALLOW_UNSUBSCRIBED: &[&str] = &["store.order_paid", "store.order_refunded"];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
 /// (plain `on()`). Empty today — the clean tree has zero in-process subscriptions to any
@@ -219,6 +219,8 @@ fn defined_topics() -> Vec<Contract> {
         of(reviewevents::CLOSED.contract()),
         of(reviewevents::REOPENED.contract()),
         of(reviewevents::MERGED.contract()),
+        of(storeevents::ORDER_PAID.contract()),
+        of(storeevents::ORDER_REFUNDED.contract()),
     ]
 }
 

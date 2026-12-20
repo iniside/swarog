@@ -5475,6 +5475,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "storeapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "storeevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "storerpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "registry",
+ "rpc-macro",
+ "serde_json",
+ "storeapi",
+]
+
+[[package]]
 name = "stringprep"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5903,6 +5936,8 @@ dependencies = [
  "serde_json",
  "sqlx",
  "storageapi",
+ "storeapi",
+ "storeevents",
  "tokio",
  "trackerapi",
  "walletapi",

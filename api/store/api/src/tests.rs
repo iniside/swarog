@@ -1,0 +1,285 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use opsapi::{ArgSource, AuthReq, RetryMode};
+use serde_json::json;
+
+use crate::*;
+
+fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
+    [
+        storefront_rpc::wire_ops(),
+        catalog_feed_rpc::wire_ops(),
+        orders_rpc::wire_ops(),
+        fulfillment_rpc::wire_ops(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|op| (op.method, op.retry_mode))
+    .collect()
+}
+
+#[test]
+fn method_names_are_distinct_across_the_four_traits() {
+    let count: usize = [
+        storefront_rpc::wire_ops().len(),
+        catalog_feed_rpc::wire_ops().len(),
+        orders_rpc::wire_ops().len(),
+        fulfillment_rpc::wire_ops().len(),
+    ]
+    .iter()
+    .sum();
+    assert_eq!(wire_modes().len(), count);
+    assert_eq!(count, 11);
+}
+
+#[test]
+fn every_wire_only_method_is_retry_safe() {
+    let modes = wire_modes();
+    for method in [
+        "store.upsertProducts",
+        "store.setStock",
+        "store.retire",
+        "store.orderOwner",
+        "store.reportFulfilled",
+    ] {
+        assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
+    }
+    assert_eq!(modes["store.startCheckout"], RetryMode::OnceAfterReconnect);
+    assert_eq!(modes["store.beginPayment"], RetryMode::OnceAfterReconnect);
+}
+
+#[test]
+fn wire_only_traits_have_no_routes() {
+    assert!(catalog_feed_rpc::describe().ops.is_empty());
+    assert!(orders_rpc::describe().ops.is_empty());
+    assert!(fulfillment_rpc::describe().ops.is_empty());
+}
+
+#[test]
+fn storefront_routes_are_user_authenticated() {
+    let ops: BTreeMap<String, (String, String)> = storefront_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|op| {
+            assert_eq!(op.auth, AuthReq::User, "{}", op.method);
+            (op.method, (op.verb, op.path))
+        })
+        .collect();
+    let expected: BTreeMap<String, (String, String)> = [
+        ("store.listProducts", "POST", "/store/products/list"),
+        ("store.getProduct", "GET", "/store/products/{id}"),
+        ("store.startCheckout", "POST", "/store/checkout"),
+        ("store.beginPayment", "POST", "/store/orders/{id}/pay"),
+        ("store.myOrders", "POST", "/store/orders/list"),
+        ("store.getMyOrder", "GET", "/store/orders/{id}"),
+    ]
+    .into_iter()
+    .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
+    .collect();
+    assert_eq!(ops, expected);
+}
+
+#[test]
+fn begin_payment_takes_the_order_from_the_path() {
+    let op = storefront_rpc::describe()
+        .ops
+        .into_iter()
+        .find(|o| o.method == "store.beginPayment")
+        .expect("beginPayment routed");
+    let sources: BTreeMap<String, ArgSource> = op.args.into_iter().map(|a| (a.param, a.source)).collect();
+    assert_eq!(sources["order_id"], ArgSource::Path { wildcard: "id".into() });
+    assert!(!matches!(sources["provider"], ArgSource::Path { .. }));
+}
+
+#[test]
+fn enums_on_the_wire() {
+    assert_eq!(serde_json::to_value(ProductKind::Physical).unwrap(), json!("physical"));
+    assert_eq!(serde_json::to_value(PriceSource::Fiat).unwrap(), json!("fiat"));
+    let states: Vec<serde_json::Value> = [
+        OrderState::Pending,
+        OrderState::Paid,
+        OrderState::Fulfilled,
+        OrderState::Refunded,
+        OrderState::Chargeback,
+        OrderState::Cancelled,
+    ]
+    .into_iter()
+    .map(|s| serde_json::to_value(s).unwrap())
+    .collect();
+    assert_eq!(
+        states,
+        [
+            json!("pending"),
+            json!("paid"),
+            json!("fulfilled"),
+            json!("refunded"),
+            json!("chargeback"),
+            json!("cancelled")
+        ]
+    );
+    let reasons: Vec<serde_json::Value> = [
+        AttentionReason::OutOfStock,
+        AttentionReason::PaidAfterCancel,
+        AttentionReason::RefundFailed,
+    ]
+    .into_iter()
+    .map(|r| serde_json::to_value(r).unwrap())
+    .collect();
+    assert_eq!(
+        reasons,
+        [
+            json!("out_of_stock"),
+            json!("paid_after_cancel"),
+            json!("refund_failed")
+        ]
+    );
+    assert!(serde_json::from_value::<ProductKind>(json!("virtual")).is_err());
+}
+
+fn offer() -> Offer {
+    Offer {
+        price: 4_999,
+        price_source: PriceSource::Fiat,
+        currency: "PLN".into(),
+        available_from: Some("2026-12-01T00:00:00Z".into()),
+        available_until: None,
+        active: true,
+    }
+}
+
+fn round_trip<T>(value: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let json = serde_json::to_value(value).expect("serializes");
+    let back: T = serde_json::from_value(json).expect("parses");
+    assert_eq!(&back, value);
+}
+
+#[test]
+fn wire_types_round_trip() {
+    let product = Product {
+        id: "p1".into(),
+        source: "erp".into(),
+        external_ref: "SKU-1".into(),
+        kind: ProductKind::Physical,
+        title: "Mug".into(),
+        description: "A mug".into(),
+    };
+    round_trip(&ProductView {
+        product: product.clone(),
+        offer: offer(),
+        stock: StockView { available: 3 },
+    });
+    round_trip(&CartLine {
+        product_id: "p1".into(),
+        quantity: 2,
+    });
+    round_trip(&Order {
+        id: "o1".into(),
+        user_id: "u1".into(),
+        source: "erp".into(),
+        state: OrderState::Paid,
+        currency: "PLN".into(),
+        total: 9_998,
+        lines: vec![OrderLine {
+            index: 0,
+            product_id: "p1".into(),
+            kind: ProductKind::Physical,
+            external_ref: "SKU-1".into(),
+            title: "Mug".into(),
+            quantity: 2,
+            unit_price: 4_999,
+        }],
+        attention: Some(Attention {
+            reason: AttentionReason::OutOfStock,
+            since: "2026-12-20T00:00:00Z".into(),
+        }),
+        created_at: "2026-12-20T00:00:00Z".into(),
+    });
+    round_trip(&CheckoutSession {
+        order_id: "o1".into(),
+        provider: "fake".into(),
+        redirect_url: "http://localhost/store/pay/fake/o1".into(),
+        expires_at: "2026-12-20T00:30:00Z".into(),
+    });
+    round_trip(&ProductDecl {
+        external_ref: "SKU-1".into(),
+        kind: ProductKind::Physical,
+        title: "Mug".into(),
+        description: String::new(),
+        offer: offer(),
+    });
+    round_trip(&StockLevel {
+        external_ref: "SKU-1".into(),
+        level: 7,
+        source_rev: 42,
+    });
+    round_trip(&ProductPage {
+        items: vec![ProductView {
+            product: product.clone(),
+            offer: offer(),
+            stock: StockView { available: 3 },
+        }],
+        next_cursor: "c1".into(),
+    });
+    round_trip(&OrderPage {
+        items: Vec::new(),
+        next_cursor: String::new(),
+    });
+}
+
+#[test]
+fn reserved_sources_differ() {
+    let sources: BTreeSet<&str> = [SOURCE_OWN, SOURCE_VIRTUAL].into_iter().collect();
+    assert_eq!(sources.len(), 2);
+    assert!(sources.iter().all(|s| s.len() <= MAX_SOURCE_BYTES));
+}
+
+#[test]
+fn the_largest_cart_total_fits_in_i64() {
+    let lines = i64::try_from(MAX_CART_LINES).unwrap();
+    let total = MAX_PRICE
+        .checked_mul(MAX_LINE_QUANTITY)
+        .and_then(|line| line.checked_mul(lines));
+    assert!(total.is_some());
+}
+
+#[test]
+fn caps_are_positive() {
+    for cap in [
+        MAX_IDEMPOTENCY_KEY_BYTES,
+        MAX_SOURCE_BYTES,
+        MAX_EXTERNAL_REF_BYTES,
+        MAX_TITLE_BYTES,
+        MAX_DESCRIPTION_BYTES,
+        MAX_PROVIDER_NAME_BYTES,
+        MAX_CART_LINES,
+        MAX_FEED_BATCH,
+        MAX_CURSOR_BYTES,
+    ] {
+        assert!(cap > 0);
+    }
+    assert_eq!(CURRENCY_CODE_BYTES, 3);
+}
+
+#[test]
+fn page_caps_are_pinned() {
+    assert_eq!(MAX_PAGE_LIMIT, 100);
+    assert_eq!(DEFAULT_PAGE_LIMIT, 50);
+    assert!(DEFAULT_PAGE_LIMIT > 0 && DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT);
+}
+
+#[test]
+fn paged_reads_take_cursor_and_limit_from_the_body() {
+    for method in ["store.listProducts", "store.myOrders"] {
+        let op = storefront_rpc::describe()
+            .ops
+            .into_iter()
+            .find(|o| o.method == method)
+            .expect("paged read routed");
+        let params: BTreeSet<String> = op.args.into_iter().map(|a| a.param).collect();
+        let expected: BTreeSet<String> = ["cursor", "limit"].into_iter().map(String::from).collect();
+        assert_eq!(params, expected, "{method}");
+    }
+}

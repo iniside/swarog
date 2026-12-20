@@ -1,0 +1,340 @@
+//! `storeapi` — the store module's pure, transport-free capability contract. The edge glue
+//! lives in `storerpc`.
+//!
+//! All four traits share the `store` prefix, so their method names are globally distinct.
+//!
+//! `CatalogFeed`, `Orders` and `Fulfillment` are wire-only: no `#[http]`, no caller
+//! `Identity`, reachable only by a trusted caller in-process or over the internal edge.
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use rpc_macro::rpc;
+use serde::{Deserialize, Serialize};
+
+/// The source of products the store owns itself (created by the operator in admin).
+pub const SOURCE_OWN: &str = "own";
+
+/// Reserved for in-game products; refused as a product source until the in-game plan.
+pub const SOURCE_VIRTUAL: &str = "virtual";
+
+/// How a product is fulfilled. On the wire as `"physical"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductKind {
+    Physical,
+}
+
+/// What a price is paid in. On the wire as `"fiat"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriceSource {
+    Fiat,
+}
+
+/// A catalog product, keyed `(source, external_ref)`. Store never interprets `source`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Product {
+    pub id: String,
+    pub source: String,
+    pub external_ref: String,
+    pub kind: ProductKind,
+    pub title: String,
+    pub description: String,
+}
+
+/// A product's offer. `price` is in minor units of `currency` (ISO 4217). The window bounds
+/// are RFC 3339 timestamps; an absent bound is open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offer {
+    pub price: i64,
+    pub price_source: PriceSource,
+    pub currency: String,
+    pub available_from: Option<String>,
+    pub available_until: Option<String>,
+    pub active: bool,
+}
+
+/// Units a customer can still buy: level minus live reservations minus committed paid lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StockView {
+    pub available: i64,
+}
+
+/// A product as the storefront shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductView {
+    pub product: Product,
+    pub offer: Offer,
+    pub stock: StockView,
+}
+
+/// One requested cart line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartLine {
+    pub product_id: String,
+    pub quantity: i64,
+}
+
+/// An order's state: `pending → paid → fulfilled`, `refunded`, `chargeback`, and
+/// `cancelled` for a pending order whose checkout expired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderState {
+    Pending,
+    Paid,
+    Fulfilled,
+    Refunded,
+    Chargeback,
+    Cancelled,
+}
+
+/// Why an order needs the operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionReason {
+    OutOfStock,
+    PaidAfterCancel,
+    RefundFailed,
+}
+
+/// An order's attention flag; `since` is an RFC 3339 timestamp.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attention {
+    pub reason: AttentionReason,
+    pub since: String,
+}
+
+/// One line of an order, priced when the checkout started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderLine {
+    pub index: u32,
+    pub product_id: String,
+    pub kind: ProductKind,
+    pub external_ref: String,
+    pub title: String,
+    pub quantity: i64,
+    pub unit_price: i64,
+}
+
+/// An order. Every line has the order's `source`; `total` is in minor units of `currency`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Order {
+    pub id: String,
+    pub user_id: String,
+    pub source: String,
+    pub state: OrderState,
+    pub currency: String,
+    pub total: i64,
+    pub lines: Vec<OrderLine>,
+    pub attention: Option<Attention>,
+    pub created_at: String,
+}
+
+/// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
+/// stops working at `expires_at` (RFC 3339).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutSession {
+    pub order_id: String,
+    pub provider: String,
+    pub redirect_url: String,
+    pub expires_at: String,
+}
+
+/// A feeder's declaration of one product and its offer under the feeder's source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductDecl {
+    pub external_ref: String,
+    pub kind: ProductKind,
+    pub title: String,
+    pub description: String,
+    pub offer: Offer,
+}
+
+/// A feeder's stock level for one product. `source_rev` is monotonic per source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StockLevel {
+    pub external_ref: String,
+    pub level: i64,
+    pub source_rev: i64,
+}
+
+/// Byte cap on an idempotency key.
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+/// Byte cap on a source name.
+pub const MAX_SOURCE_BYTES: usize = 32;
+/// Byte cap on an external reference.
+pub const MAX_EXTERNAL_REF_BYTES: usize = 128;
+/// Byte cap on a product title.
+pub const MAX_TITLE_BYTES: usize = 200;
+/// Byte cap on a product description.
+pub const MAX_DESCRIPTION_BYTES: usize = 4096;
+/// Byte length of an ISO 4217 currency code.
+pub const CURRENCY_CODE_BYTES: usize = 3;
+/// Byte cap on a payment provider or fulfiller name.
+pub const MAX_PROVIDER_NAME_BYTES: usize = 32;
+/// Most lines in one checkout.
+pub const MAX_CART_LINES: usize = 50;
+/// Largest quantity of one line.
+pub const MAX_LINE_QUANTITY: i64 = 1_000;
+/// Largest price in minor units.
+pub const MAX_PRICE: i64 = 1_000_000_000;
+/// Most entries in one `upsert_products` or `set_stock` call (decls, levels, reflected orders).
+pub const MAX_FEED_BATCH: usize = 500;
+/// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
+pub const MAX_CURSOR_BYTES: usize = 256;
+/// Upper bound on the `limit` of every paged read; a larger value is clamped to this.
+pub const MAX_PAGE_LIMIT: i64 = 100;
+/// The page size of a paged read when `limit == 0`.
+pub const DEFAULT_PAGE_LIMIT: i64 = 50;
+
+/// One page of products. `next_cursor` is opaque and empty on the last page: a caller pages
+/// until it is empty, never on a short page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductPage {
+    pub items: Vec<ProductView>,
+    pub next_cursor: String,
+}
+
+/// One page of orders. `next_cursor` is opaque and empty on the last page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderPage {
+    pub items: Vec<Order>,
+    pub next_cursor: String,
+}
+
+/// The customer's store. Each method takes the caller's identity as the leading `Identity`.
+///
+/// A paged read starts at an empty `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a
+/// `limit` above `MAX_PAGE_LIMIT` is clamped to it. A negative `limit`, or a cursor that is
+/// malformed or longer than `MAX_CURSOR_BYTES`, is `Status::Invalid`.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait Storefront: Send + Sync {
+    /// Active products with an open offer window, one page in product id order.
+    #[http(verb = "POST", path = "/store/products/list", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn list_products(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProductPage, Error>;
+
+    /// One product; an unknown id is `Status::NotFound`.
+    #[http(
+        verb = "GET",
+        path = "/store/products/{id}",
+        auth = "user",
+        success = 200,
+        path_args(product_id = "id")
+    )]
+    #[retry_safe]
+    async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error>;
+
+    /// Reserves the lines and creates the caller's pending order. All lines must be products
+    /// of one source (one shipment, one fulfiller per order) whose offers share one currency
+    /// (the order's `currency` and `total`); mixed sources or currencies are
+    /// `Status::Invalid`. Not enough available stock is `Status::Conflict`.
+    ///
+    /// `idempotency_key` is required and scoped to the caller: a replay with the same lines
+    /// returns the original order; the same key with other lines is `Status::Conflict`.
+    #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
+    #[retry_safe]
+    async fn start_checkout(
+        &self,
+        identity: Identity,
+        lines: Vec<CartLine>,
+        idempotency_key: String,
+    ) -> Result<Order, Error>;
+
+    /// Opens a hosted checkout at the named provider for the caller's pending order and
+    /// returns where to send the customer. The order moves only on a verified provider event.
+    ///
+    /// Retry-safe because the order holds at most one open session: while one is open at
+    /// `provider`, a repeat returns it; while one is open at another provider, or for an order
+    /// that is not `pending`, it is `Status::Conflict`.
+    #[http(
+        verb = "POST",
+        path = "/store/orders/{id}/pay",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn begin_payment(
+        &self,
+        identity: Identity,
+        order_id: String,
+        provider: String,
+    ) -> Result<CheckoutSession, Error>;
+
+    /// The caller's orders, one page, newest first.
+    #[http(verb = "POST", path = "/store/orders/list", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error>;
+
+    /// One of the caller's orders; another user's or an unknown order is `Status::NotFound`.
+    #[http(
+        verb = "GET",
+        path = "/store/orders/{id}",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
+}
+
+/// How a feeder (`erp`) keeps its products and stock in the store. `source` is the
+/// feeder's name; `own` and `virtual` are `Status::Invalid`.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait CatalogFeed: Send + Sync {
+    /// Creates or replaces each product and its offer under `(source, decl.external_ref)`.
+    /// Retry-safe because the call is a pure upsert of the given values: a replay writes the
+    /// same rows. A feeder sends one call at a time, so a replay never overtakes a later call.
+    #[retry_safe]
+    async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error>;
+
+    /// In one transaction, sets each level whose `source_rev` is newer than the stored one
+    /// (an equal or older one is ignored as stale) and, for each product whose level this
+    /// call applies, drops that product's committed lines of the orders in `reflected_orders`
+    /// (orders the feeder's level already counts). A line for a product whose level this call
+    /// does not apply stays committed, so a level and the sales it counts move together. An
+    /// unknown order id, or an order of another source, is ignored. Retry-safe because a
+    /// replay carries no newer `source_rev`, so it applies no level and drops no line. A level
+    /// for an unknown or retired reference is ignored.
+    #[retry_safe]
+    async fn set_stock(
+        &self,
+        source: String,
+        levels: Vec<StockLevel>,
+        reflected_orders: Vec<String>,
+    ) -> Result<(), Error>;
+
+    /// Takes the product off sale. Retry-safe: retiring a retired or unknown reference is
+    /// `Ok`.
+    #[retry_safe]
+    async fn retire(&self, source: String, external_ref: String) -> Result<(), Error>;
+}
+
+/// Order facts other modules check without reading store's tables.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait Orders: Send + Sync {
+    /// The user who owns the order; `Ok(None)` for an unknown order.
+    #[retry_safe]
+    async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error>;
+}
+
+/// How the fulfiller of an order reports it done.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait Fulfillment: Send + Sync {
+    /// Moves a `paid` order to `fulfilled`, recording `fulfiller` and `idempotency_key`.
+    /// Retry-safe because the key is required: a report for an order already fulfilled under
+    /// the same key returns `Ok` without a change; under another key, or for an order not
+    /// `paid` (e.g. refunded), it is `Status::Conflict`, which is final: the fulfiller stops
+    /// retrying the report. An unknown order is `Status::NotFound`.
+    #[retry_safe]
+    async fn report_fulfilled(&self, order_id: String, fulfiller: String, idempotency_key: String)
+        -> Result<(), Error>;
+}
+
+#[cfg(test)]
+mod tests;

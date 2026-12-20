@@ -46,6 +46,7 @@ friendsevents = { workspace = true }
 groupsevents = { workspace = true }
 lorehubevents = { workspace = true }
 reviewevents = { workspace = true }
+storeevents = { workspace = true }
 
 # The RPC-contract sources for the `contract-golden` subcommand (Step 6c): each api
 # crate's generated `<snake>_rpc::route_bindings()` carries the impl-free Operation
@@ -73,6 +74,7 @@ authzapi = { workspace = true }
 lorehubapi = { workspace = true }
 reviewapi = { workspace = true }
 trackerapi = { workspace = true }
+storeapi = { workspace = true }
 
 # The SUBSCRIBE sites — the full monolith module set, single-sourced (Step 3,
 # abstraction-leak closures) so this tool and requirecheck can't silently diverge on
