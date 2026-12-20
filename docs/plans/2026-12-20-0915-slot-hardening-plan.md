@@ -1,5 +1,5 @@
 # Slot hardening: the open slot-mode bugs
-Version: 3
+Version: 5
 
 Priority: next
 Area: tracker
@@ -85,7 +85,7 @@ Read 2026-12-20 (researcher, then checked; re-read after b4512d0a, unchanged):
   2. Else refuse before any write when the paths file is empty, a path in it is not changed in git, or a staged path is
      outside it (like finish's `EXIT_COPY_BLOCKED`); then `git add -- <paths>` and `git commit --cleanup=verbatim -F <f>
      -- <paths>`, so the commit-msg hook checks the subject.
-  3. The Lore part in the main folder as cwd, with the profile's Lore token as `tracker lore` uses: `lore sync
+  3. The Lore part in the main folder as cwd, with the operator's own lore credentials (no profile token; corrected 2026-12-20 by SWG-436, see the errata): `lore sync
      main@LATEST`, `lore stage --targets <file>` written from the paths (absolute; a deleted or renamed-away path is
      listed like any other, as the `lore-commit` skill does today), `lore commit` with the git message unchanged (no
      `sign()`: main-session commits carry no `Task`/`Agent`/`Model` trailers and need no claim), `lore push`.
@@ -107,6 +107,19 @@ Read 2026-12-20 (researcher, then checked; re-read after b4512d0a, unchanged):
 - Erratum, Step 2 (landed 45bd3c19): `plan_cmd_tests.rs:167` stays an end-to-end CLI test that reads the process cwd
   (the CLI has no start-directory input); the cwd-independent proof is the two temp-root tests in `plan_tests.rs` and
   `plan_cmd_tests.rs` (reviewer of !159, accepted).
+- Erratum, D5 (landed 6a8719f1): `git commit -F -` stays allowed when a visible heredoc or echo carries the trailer; it is
+  denied only without one. Quoted message-file paths (backslashes, spaces) are read; `--json` and `--profile` in any
+  order before `main commit` are matched (review of !163).
+- Erratum, D4 step 4 (landed 4abd65b6): a Lore failure of `tracker main commit` is 142 `lore-unfinished` (next: the
+  rerun); a push refused because main moved is 132 `push-refused`, and the `lore-commit` skill says stop and report to
+  the owner for it (no recovery commands; the code's own `next`, sync then push, runs outside the lock and is untested).
+  "Not changed in git" is 141 `not-changed`.
+- Erratum, closing keywords: step submits close only the step task, so SWG-224/227/228/229 were set done by hand on
+  2026-12-20 with a comment naming the fixing commits; SWG-136 closed through !166.
+- Erratum, live runs of Step 7 (2026-12-20): the first `tracker main commit` exited 2 because `args.rs` did not register
+  `--message-file`/`--paths-file` (SWG-435, fixed 3e35ad97, now tested through the real parser); the second exited 1
+  because D4 used the profile's Lore token and the main session's profile `owner` holds none (SWG-436, fixed: the Lore part
+  runs with the operator's own lore credentials, authorship unchanged).
 
 ## Steps
 
