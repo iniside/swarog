@@ -85,6 +85,14 @@ pub(crate) fn event_status(s: ShipmentStatus) -> shippingevents::Status {
     }
 }
 
+pub(crate) async fn lock_user(conn: &mut sqlx::PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('shipping.user/' || $1, 0))")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn emit_status(
     bus: &Bus,
     conn: &mut sqlx::PgConnection,

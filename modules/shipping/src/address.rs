@@ -4,7 +4,7 @@ use shippingapi::{
     MAX_CITY_BYTES, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PHONE_BYTES, MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES,
 };
 
-use crate::service::{caller, emit_status, internal, is_uuid_text, parse_status, Service};
+use crate::service::{caller, emit_status, internal, is_uuid_text, lock_user, parse_status, Service};
 
 const LOCK_FACTS_SQL: &str = "\
 INSERT INTO shipping.order_facts (order_id) VALUES ($1) \
@@ -93,6 +93,7 @@ impl Service {
             return Err(Error::not_found("no such order"));
         }
         let mut tx = self.pool.begin().await.map_err(internal)?;
+        lock_user(&mut tx, &user).await.map_err(internal)?;
         let purged: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shipping.purged_users WHERE user_id = $1)")
             .bind(&user)
             .fetch_one(&mut *tx)

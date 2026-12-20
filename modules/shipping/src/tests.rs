@@ -447,3 +447,44 @@ async fn purge_removes_the_address_and_keeps_the_status_rows() {
     cleanup(&pool, &id).await;
     cleanup(&pool, &other).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_address_parked_behind_an_uncommitted_tombstone_sees_it() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let doomed = user();
+    let id = order(&k, &doomed);
+
+    let mut purge = pool.begin().await.unwrap();
+    projection::plant_purged_user(&mut purge, &uid(&doomed)).await.unwrap();
+
+    let delivery = k.delivery.clone();
+    let (who, order_id) = (doomed.clone(), id.clone());
+    let racer = tokio::spawn(async move { delivery.set_address(who, order_id, address("Jan")).await });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let parked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+              AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('shipping.user/' || $1, 0))",
+        )
+        .bind(uid(&doomed))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if parked {
+            break;
+        }
+        assert!(!racer.is_finished(), "set_address ran past the uncommitted tombstone");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "set_address never parked on the user lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    purge.commit().await.unwrap();
+
+    let e = racer.await.unwrap().unwrap_err();
+    assert_eq!(e.status, Status::NotFound);
+    assert_eq!(stored(&pool, &id).await, None);
+    assert_eq!(k.shipments.address_for(id).await.unwrap(), None);
+}

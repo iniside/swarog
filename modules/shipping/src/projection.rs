@@ -5,7 +5,7 @@ use futures::future::BoxFuture;
 use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
 
-use crate::service::{emit_status, Service};
+use crate::service::{emit_status, lock_user, Service};
 
 pub(crate) const ORDER_PAID_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "shipping.order-paid.v1",
@@ -114,6 +114,7 @@ impl Service {
 }
 
 pub(crate) async fn plant_purged_user(conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
+    lock_user(&mut *conn, user_id).await.map_err(bus::Error::transport)?;
     sqlx::query("INSERT INTO shipping.purged_users (user_id) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(user_id)
         .execute(&mut *conn)
