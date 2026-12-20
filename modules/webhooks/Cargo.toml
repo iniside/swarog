@@ -1,0 +1,41 @@
+[package]
+name = "webhooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "services"
+
+# The webhooks impl module: owns schema `webhooks` (the source catalog, the subscriptions with
+# their sealed secrets, the deliveries and their attempts) and consumes the two command topics it
+# defines in `webhooksevents`. An impl crate: no other module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+bus = { workspace = true }
+webhooksapi = { workspace = true }
+webhooksevents = { workspace = true }
+# `user.deleted` disables the deleted creator's subscriptions.
+accountsevents = { workspace = true }
+# The CONTRACT trait only: the creator's rights are checked at create and before every send.
+authzapi = { workspace = true }
+# Subscription secrets are stored sealed under WEBHOOKS_SECRETS_KEK.
+sealing = { workspace = true }
+# Subscription ids are drawn before the secret is sealed, which binds the seal to the row.
+ring = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+tracing = { workspace = true }
+serde_json = { workspace = true }
+metrics = { workspace = true }
+prometheus = { workspace = true }
+
+[dev-dependencies]
+testdb = { workspace = true }
+opsapi = { workspace = true }
+serde = { workspace = true }
+asyncevents = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }

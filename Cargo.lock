@@ -6571,6 +6571,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "webhooks"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "asyncevents",
+ "authzapi",
+ "bus",
+ "futures",
+ "lifecycle",
+ "metrics",
+ "opsapi",
+ "prometheus",
+ "ring",
+ "sealing",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+ "webhooksapi",
+ "webhooksevents",
+]
+
+[[package]]
 name = "webhooksapi"
 version = "0.1.0"
 dependencies = [

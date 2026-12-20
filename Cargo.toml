@@ -196,6 +196,7 @@ members = [
     "modules/store",
     "modules/notifications",
     "modules/mail",
+    "modules/webhooks",
     "modules/friends",
     "modules/groups",
     "modules/storage",
@@ -526,6 +527,7 @@ wallet = { path = "modules/wallet" }
 store = { path = "modules/store" }
 notifications = { path = "modules/notifications" }
 mail = { path = "modules/mail" }
+webhooks = { path = "modules/webhooks" }
 friends = { path = "modules/friends" }
 groups = { path = "modules/groups" }
 storage = { path = "modules/storage" }

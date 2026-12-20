@@ -1,0 +1,215 @@
+//! `webhooks` — outbound webhooks for resources of any authz kind. It knows no producer: a module
+//! declares its sources on `webhooks.source_declared` and requests each send on
+//! `webhooks.dispatch_requested`, the two command topics `webhooksevents` defines and only this
+//! module consumes. A dispatch becomes one pending delivery per active subscription on its
+//! resource holding its event type, written in the delivery transaction; the send happens later,
+//! outside it.
+
+mod projection;
+mod store;
+
+#[cfg(test)]
+mod tests;
+
+use std::ffi::OsString;
+use std::sync::{Arc, OnceLock};
+
+use async_trait::async_trait;
+use authzapi::AuthzQuery;
+use lifecycle::{Context, Ddl, Module};
+use sealing::Kek;
+
+/// The env variable holding the KEK the subscription secrets are sealed under.
+pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
+
+/// Creates this module's own schema and nothing else.
+///
+/// A source's event types live in `event_types`, keyed by `(kind, name)`: the first source to
+/// declare a name owns it, and a newer declaration of that source replaces all of its rows, so a
+/// dropped type leaves the catalog while subscriptions keep holding its name.
+///
+/// `deliveries` is unique on `(event_id, subscription_id)`, the plane's stable delivery id, so a
+/// redelivered dispatch inserts nothing. `body` is the envelope as sent, kept whole because every
+/// retry and redelivery sends the same bytes under the same `webhook-id`.
+const SCHEMA_DDL: &str = r#"
+CREATE SCHEMA IF NOT EXISTS webhooks;
+
+CREATE TABLE IF NOT EXISTS webhooks.sources (
+	source           text        NOT NULL,
+	kind             text        NOT NULL,
+	declared_version bigint      NOT NULL,
+	manage_actions   text[]      NOT NULL,
+	updated_at       timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (source, kind)
+);
+
+CREATE TABLE IF NOT EXISTS webhooks.event_types (
+	kind        text   NOT NULL,
+	name        text   NOT NULL,
+	source      text   NOT NULL,
+	version     bigint NOT NULL,
+	description text   NOT NULL,
+	read_action text   NOT NULL,
+	PRIMARY KEY (kind, name),
+	FOREIGN KEY (source, kind) REFERENCES webhooks.sources (source, kind) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS webhooks.subscriptions (
+	id                   uuid        PRIMARY KEY,
+	kind                 text        NOT NULL,
+	resource             text        NOT NULL,
+	url                  text        NOT NULL,
+	description          text        NOT NULL DEFAULT '',
+	event_types          text[]      NOT NULL,
+	secret_nonce         bytea       NOT NULL,
+	secret_sealed        bytea       NOT NULL,
+	revision             bigint      NOT NULL DEFAULT 1,
+	state                text        NOT NULL DEFAULT 'active',
+	disabled_reason      text,
+	consecutive_failures int         NOT NULL DEFAULT 0,
+	creator_id           text,
+	created_at           timestamptz NOT NULL DEFAULT now(),
+	updated_at           timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT subscriptions_state_check CHECK (state IN ('active','disabled')),
+	CONSTRAINT subscriptions_reason_check CHECK (
+		(state = 'active') = (disabled_reason IS NULL)
+		AND (disabled_reason IS NULL OR disabled_reason IN
+			('manager','failing','gone','creator_lost_access','creator_deleted'))),
+	CONSTRAINT subscriptions_creator_check CHECK (state = 'disabled' OR creator_id IS NOT NULL),
+	CONSTRAINT subscriptions_url_len_check CHECK (octet_length(url) <= 2048),
+	CONSTRAINT subscriptions_description_len_check CHECK (octet_length(description) <= 1024)
+);
+
+CREATE TABLE IF NOT EXISTS webhooks.deliveries (
+	id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+	subscription_id uuid        NOT NULL REFERENCES webhooks.subscriptions (id) ON DELETE CASCADE,
+	event_id        text        NOT NULL,
+	event_type      text        NOT NULL,
+	event_version   bigint      NOT NULL,
+	body            text        NOT NULL,
+	state           text        NOT NULL DEFAULT 'pending',
+	attempts        int         NOT NULL DEFAULT 0,
+	generation      int         NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT deliveries_event_unique UNIQUE (event_id, subscription_id),
+	CONSTRAINT deliveries_state_check CHECK (state IN ('pending','delivered','parked'))
+);
+
+CREATE TABLE IF NOT EXISTS webhooks.attempts (
+	id                 uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+	delivery_id        uuid        NOT NULL REFERENCES webhooks.deliveries (id) ON DELETE CASCADE,
+	number             int         NOT NULL,
+	attempted_at       timestamptz NOT NULL DEFAULT now(),
+	status             int,
+	error              text,
+	duration_ms        bigint      NOT NULL,
+	response_body      text        NOT NULL DEFAULT '',
+	response_truncated boolean     NOT NULL DEFAULT false,
+	CONSTRAINT attempts_response_len_check CHECK (octet_length(response_body) <= 4096)
+);"#;
+
+pub struct WebhooksModule {
+    env: fn(&str) -> Option<OsString>,
+    // Read by the user ops and the delivery worker.
+    #[cfg_attr(not(test), allow(dead_code))]
+    kek: OnceLock<Kek>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    authz: OnceLock<Arc<dyn AuthzQuery>>,
+}
+
+impl Default for WebhooksModule {
+    fn default() -> Self {
+        WebhooksModule::new()
+    }
+}
+
+impl WebhooksModule {
+    pub fn new() -> WebhooksModule {
+        WebhooksModule::with_env(|name| std::env::var_os(name))
+    }
+
+    fn with_env(env: fn(&str) -> Option<OsString>) -> WebhooksModule {
+        WebhooksModule {
+            env,
+            kek: OnceLock::new(),
+            authz: OnceLock::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl Module for WebhooksModule {
+    fn name(&self) -> &str {
+        "webhooks"
+    }
+
+    /// authz answers whether a subscription's creator may receive an event type.
+    fn requires(&self) -> Vec<String> {
+        vec!["authz".into()]
+    }
+
+    fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        ctx.db().ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?;
+        Ok(())
+    }
+
+    async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?;
+        Ddl::new(pool)
+            .sql(SCHEMA_DDL)
+            .index(
+                "webhooks.event_types_source_idx",
+                "CREATE INDEX event_types_source_idx ON webhooks.event_types (source, kind)",
+            )
+            .index(
+                "webhooks.subscriptions_target_idx",
+                "CREATE INDEX subscriptions_target_idx \
+                 ON webhooks.subscriptions (kind, resource) WHERE state = 'active'",
+            )
+            .index(
+                "webhooks.subscriptions_creator_idx",
+                "CREATE INDEX subscriptions_creator_idx \
+                 ON webhooks.subscriptions (creator_id) WHERE creator_id IS NOT NULL",
+            )
+            .index(
+                "webhooks.deliveries_subscription_idx",
+                "CREATE INDEX deliveries_subscription_idx \
+                 ON webhooks.deliveries (subscription_id, created_at DESC, id DESC)",
+            )
+            .index(
+                "webhooks.attempts_delivery_idx",
+                "CREATE INDEX attempts_delivery_idx ON webhooks.attempts (delivery_id, number)",
+            )
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let kek = Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?;
+        let _ = self.kek.set(kek);
+        let _ = self.authz.set(
+            ctx.registry()
+                .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY),
+        );
+
+        ctx.bus().on_tx(
+            projection::SOURCE_DECLARED_SUB,
+            &webhooksevents::SOURCE_DECLARED,
+            projection::on_source_declared,
+        );
+        ctx.bus().on_tx(
+            projection::DISPATCH_REQUESTED_SUB,
+            &webhooksevents::DISPATCH_REQUESTED,
+            projection::on_dispatch_requested,
+        );
+        ctx.bus().on_tx(
+            projection::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            projection::on_user_deleted,
+        );
+        Ok(())
+    }
+}

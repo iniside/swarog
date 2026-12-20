@@ -82,6 +82,16 @@ const NOT_LOGGED: &[(&str, &str)] = &[
          fact about another domain",
     ),
     (
+        "webhooks.source_declared",
+        "a command topic webhooks defines and consumes: a producer's catalog of its \
+         event types, not a fact about a domain",
+    ),
+    (
+        "webhooks.dispatch_requested",
+        "a command topic webhooks defines and consumes: a send request repeating a \
+         producer's own fact, which that producer's topic already logs",
+    ),
+    (
         "client.deleted",
         "audit was not asked to log client deletes; the topic is a purge signal for \
          the client's grants, not a ledger fact",
