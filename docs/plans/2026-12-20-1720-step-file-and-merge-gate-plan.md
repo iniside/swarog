@@ -1,5 +1,5 @@
 # Step file per task and a merge gate that honours changes requested
-Version: 1
+Version: 3
 
 Priority: now
 Area: tracker
@@ -135,6 +135,21 @@ Closes SWG-438.
 
 Closes SWG-500.
 
+### Step 2b (SWG-529): Portal fake gate and the round-limit help text follow the new rule [mockup-implementer, sonnet, medium]
+
+(a) `portal/src/fake_gateway/review.rs` (its copy of `merge_blockers`, ~397-420) and the portal test that drives it, `portal/src/templates/repo-settings.html:117`, `UILayout/portal/repo-settings.html:217`.
+
+(b) After Step 2 (merged, Lore 4853): the fake must follow the rule review now has; before Step 3's live check.
+
+(c) How:
+- The fake's gate follows Step 2's rule: with review required and no override at the head, a current `changes_requested` blocks at any round; the round limit lifts only the approvals blocker; review off and the override lift both. Its doc comment says it mirrors `modules/review/src/rules.rs` `merge_blockers`.
+- A portal test (where the existing fake-gateway gate tests live) of changes requested by a reviewer at the round limit shows the gate closed with the requested-changes blocker; on master it shows it open.
+- The help text says the round limit is how many verdicts one reviewer gives before the gate stops waiting for approvals; changes requested at the head still block. Same wording in the template and the mockup.
+- After the merge the main session republishes the mockup's claude-artifacts copy (Lore Portal mockups).
+- Verification: `verifyctl test -- -p portal`.
+
+Part of SWG-500.
+
 ### Step 3 (SWG-521): Live check with the owner [main, opus, medium]
 
 (a) No code. (b) Last: needs Steps 1-2 merged, the tracker rebuilt in the main folder and the host redeployed.
@@ -145,3 +160,8 @@ Closes SWG-500.
 - On a merge request with a reviewer's round-2 `changes_requested` at the head: `mr show` prints "merge allowed no"
   and the blocker, `step status` is 121.
 - Findings are filed as tracker issues linked discovered-from this step's task; then the plan is set `done`.
+
+## Errata
+
+- 2026-12-20, Step 2 (review of !197): the step text said the write-access case is "open once Rex lost `write`". With one approval required, a Rex who no longer counts leaves "0 of 1 required approvals", so the gate stays closed; the test asserts that. The rule as stated is unchanged; that sentence was wrong.
+- 2026-12-20, Step 2 (review of !197, owner ruling "ok to tak zrob"): the portal's test fake `portal/src/fake_gateway/review.rs:397-420` repeats `merge_blockers` with the old round-limit rule, and the help text of the round limit (`portal/src/templates/repo-settings.html:117`, mockup `UILayout/portal/repo-settings.html:217`) states the old rule. Step 2 merged as is (Lore 4853, git 889907cb); Step 2b brings the fake and the text to the new rule.
