@@ -265,6 +265,7 @@ members = [
     "cmd/party-svc",
     "cmd/store-svc",
     "cmd/shipping-svc",
+    "cmd/erp-svc",
     "cmd/authz-svc",
     "cmd/lorehub-svc",
     "cmd/review-svc",
@@ -580,6 +581,7 @@ storage-svc = { path = "cmd/storage-svc" }
 party-svc = { path = "cmd/party-svc" }
 store-svc = { path = "cmd/store-svc" }
 shipping-svc = { path = "cmd/shipping-svc" }
+erp-svc = { path = "cmd/erp-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lorehub-svc = { path = "cmd/lorehub-svc" }
 review-svc = { path = "cmd/review-svc" }

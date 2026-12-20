@@ -217,7 +217,8 @@ fn spawn_server(dir: &Path, mode: &str, tls_env: &[(&str, &Path)], http_port: u1
         .env("LORE_LOGIN_AUDIENCE", "lore-cli")
         .env("DATABASE_POOL_MAX_CONNECTIONS", "4")
         .env("MAIL_PROVIDER", "log")
-        .env("MAIL_FROM", "dev@localhost");
+        .env("MAIL_FROM", "dev@localhost")
+        .env("ERP_PROVIDER", "fake");
     for (key, path) in tls_env {
         cmd.env(key, path);
     }

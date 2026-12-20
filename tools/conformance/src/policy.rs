@@ -61,6 +61,7 @@ pub fn entries() -> Vec<Entry> {
         authz(),
         characters(),
         config(),
+        erp(),
         friends(),
         gateway(),
         groups(),
@@ -4120,6 +4121,31 @@ fn review() -> Entry {
                 ])),
             ),
             (Convention::ArgonParity, na("review performs no password hashing")),
+        ],
+    }
+}
+
+fn erp() -> Entry {
+    Entry {
+        module: "erp",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![EnvCase {
+                    var: "ERP_PROVIDER",
+                    bad_value: "odoo",
+                    expect: "is not a known ERP provider",
+                }])),
+            ),
+            (
+                Convention::InputByteCaps,
+                na("erp serves no operation: its inputs are bus facts and the ERP adapter's replies, never a caller's bytes"),
+            ),
+            (
+                Convention::InfraOutage503,
+                na("erp serves no operation, so no caller sees a status: a failing store, shipping or ERP call leaves the job or the sync due and is retried by its worker"),
+            ),
+            (Convention::ArgonParity, na("erp performs no password hashing")),
         ],
     }
 }

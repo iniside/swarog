@@ -256,6 +256,8 @@ pub const PROOF_MAIL_PROVIDER: &str = "log";
 /// STARTUP on a provider without a from-address, so the pair is written together.
 pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 
+pub const PROOF_ERP_PROVIDER: &str = "fake";
+
 /// The Lore resource server every fleet flavor declares, in both topologies: lorehub's
 /// `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, and the values `tools/splitproof` asserts an
 /// exchanged token against. A web audience, which no OIDC client may carry, and a template
@@ -1051,6 +1053,9 @@ pub fn game_backend_fleet_with_environment(
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
     let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
     peer(&mut shipping.env, "STORE", 9022);
+    let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
+    peer(&mut erp.env, "STORE", 9022);
+    peer(&mut erp.env, "SHIPPING", 9023);
     // webhooks asks authz-svc whether a subscription's creator may receive an event type.
     let mut webhooks = service("webhooks-svc", 8107, Some(9024), vec!["authz-svc"]);
     peer(&mut webhooks.env, "AUTHZ", 9018);
@@ -1207,6 +1212,7 @@ pub fn game_backend_fleet_with_environment(
     // `/readyz` is red by design — the no-provider readiness check is permanent.
     mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
     mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
+    erp.env.insert("ERP_PROVIDER".into(), PROOF_ERP_PROVIDER.into());
 
     for service in [
         &mut accounts,
@@ -1323,6 +1329,7 @@ pub fn game_backend_fleet_with_environment(
         party,
         store,
         shipping,
+        erp,
         webhooks,
         gateway,
         admin,
@@ -1361,6 +1368,7 @@ pub fn game_backend_monolith(
         // `/readyz` is red by design — the no-provider readiness check is permanent.
         ("MAIL_PROVIDER", PROOF_MAIL_PROVIDER.into()),
         ("MAIL_FROM", PROOF_MAIL_FROM.into()),
+        ("ERP_PROVIDER", PROOF_ERP_PROVIDER.into()),
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),

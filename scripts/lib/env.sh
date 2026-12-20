@@ -85,12 +85,26 @@ swarog_env_ensure_webhooks_kek() {
   echo "${SWAROG_INSTALLER:-install}: $file: WEBHOOKS_SECRETS_KEK generated"
 }
 
+swarog_env_ensure_erp_provider() {
+  local file="$1" have=""
+  swarog_env_get have "$file" ERP_PROVIDER || have=""
+  [ -z "$have" ] || return 0
+  (
+    umask 077
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+      echo >>"$file" || exit 1
+    fi
+    printf 'ERP_PROVIDER=fake\n' >>"$file" || exit 1
+  ) || { _swarog_err "writing ERP_PROVIDER to $file failed"; return 1; }
+  echo "${SWAROG_INSTALLER:-install}: $file: ERP_PROVIDER=fake added"
+}
+
 # swarog_env_write --target compose|native --file <path> --host <host>
 #   --features <cargo feature string>
 # Writes the env file unless it exists. compose: the keys compose.yaml reads
 # from .env. native: also what compose.yaml sets inline (database, ports, paths),
 # with the database role and name swarog on 127.0.0.1. LORE_* and LOREHUB_* only
-# when lorehub is selected, MAIL_* only when mail is.
+# when lorehub is selected, MAIL_* only when mail is, ERP_PROVIDER only when erp is.
 swarog_env_write() {
   local target="" file="" host="" features="" have_features=0 url_host set
   while [ $# -gt 0 ]; do
@@ -109,12 +123,14 @@ swarog_env_write() {
   esac
   [ -n "$file" ] && [ -n "$host" ] && [ "$have_features" = 1 ] || { _swarog_err "swarog_env_write: --file, --host and --features are required"; return 1; }
   swarog_module_set set "$features" || return 1
-  local has_lorehub=0 has_mail=0 has_webhooks=0
+  local has_lorehub=0 has_mail=0 has_webhooks=0 has_erp=0
   case " $set " in *" lorehub "*) has_lorehub=1 ;; esac
   case " $set " in *" webhooks "*) has_webhooks=1 ;; esac
   case " $set " in *" mail "*) has_mail=1 ;; esac
+  case " $set " in *" erp "*) has_erp=1 ;; esac
   if [ -e "$file" ]; then
     [ "$has_webhooks" = 0 ] || swarog_env_ensure_webhooks_kek "$file" || return 1
+    [ "$has_erp" = 0 ] || swarog_env_ensure_erp_provider "$file" || return 1
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
     return 0
   fi
@@ -160,6 +176,9 @@ swarog_env_write() {
         echo "MAIL_PROVIDER=log"
         # Mail goes to the log; an IP literal is not a routable sender domain.
         echo "MAIL_FROM=noreply@localhost"
+      fi
+      if [ "$has_erp" = 1 ]; then
+        echo "ERP_PROVIDER=fake"
       fi
       echo "SWAROG_FEATURES=$features"
     } >"$file" || exit 1

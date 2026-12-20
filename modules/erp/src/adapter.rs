@@ -29,6 +29,27 @@ pub(crate) struct OrderLine {
     pub(crate) unit_price: i64,
 }
 
+/// A product the ERP sells, with its stock level as the adapter counts it (for Odoo
+/// `max(0, min(free_qty, virtual_available))`), which already counts every confirmed sales order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ErpProduct {
+    pub(crate) external_ref: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) price: i64,
+    pub(crate) currency: String,
+    pub(crate) active: bool,
+    pub(crate) level: i64,
+}
+
+/// A done outgoing picking of the sales order whose reference is `reference`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DonePicking {
+    pub(crate) picking_id: String,
+    pub(crate) reference: String,
+    pub(crate) tracking: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewSalesOrder {
     pub(crate) reference: String,
@@ -49,4 +70,9 @@ pub(crate) trait ErpAdapter: Send + Sync {
     async fn confirm_sales_order(&self, id: &str) -> Result<(), ErpError>;
 
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError>;
+
+    /// Every product the ERP sells now; one missing from the answer has vanished.
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError>;
+
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;
 }

@@ -348,7 +348,22 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             None,
             vec!["store-svc"],
         ),
-        ("webhooks-svc", "webhooks-svc", 8107, Some(9024), None, vec!["authz-svc"]),
+        (
+            "erp-svc",
+            "erp-svc",
+            8108,
+            Some(9025),
+            None,
+            vec!["store-svc", "shipping-svc"],
+        ),
+        (
+            "webhooks-svc",
+            "webhooks-svc",
+            8107,
+            Some(9024),
+            None,
+            vec!["authz-svc"],
+        ),
         (
             "gateway-svc",
             "gateway-svc",

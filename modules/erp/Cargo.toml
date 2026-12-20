@@ -14,8 +14,14 @@ category = "economy"
 lifecycle = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
-# The delivery address of a paid order.
+# The delivery address of a paid order, and the shipped report of a done picking.
 shippingapi = { workspace = true }
+# The catalog feed the sync writes products, levels and retirements through.
+storeapi = { workspace = true }
+# The `erp-sync` schedule that makes a sync pass due.
+schedulerevents = { workspace = true }
+# The stable idempotency key of a shipped report.
+sha2 = { workspace = true }
 # The paid and refunded facts erp subscribes to.
 storeevents = { workspace = true }
 # The purge tombstone on `user.deleted`.

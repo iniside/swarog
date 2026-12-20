@@ -35,6 +35,7 @@ services:
       - ADMIN_COOKIE_SECURE=0
       - MAIL_PROVIDER=log
       - MAIL_FROM=dev@localhost
+      - ERP_PROVIDER=fake
     depends_on:
       admin-seed:
         condition: service_completed_successfully

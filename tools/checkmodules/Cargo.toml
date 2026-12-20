@@ -60,6 +60,7 @@ review-svc = { workspace = true }
 webhooks-svc = { workspace = true }
 store-svc = { workspace = true }
 shipping-svc = { workspace = true }
+erp-svc = { workspace = true }
 
 [dev-dependencies]
 # `contract_sources` only — the shared "which files make up a contract crate" walker

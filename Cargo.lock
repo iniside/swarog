@@ -1043,6 +1043,7 @@ dependencies = [
  "characters-svc",
  "config-svc",
  "controlplane",
+ "erp-svc",
  "friends-svc",
  "gateway-svc",
  "groups-svc",
@@ -1698,14 +1699,35 @@ dependencies = [
  "bus",
  "lifecycle",
  "opsapi",
+ "schedulerevents",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "shippingapi",
  "sqlx",
+ "storeapi",
  "storeevents",
  "testdb",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "erp-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app",
+ "edge",
+ "erp",
+ "lifecycle",
+ "metrics",
+ "remote",
+ "shippingrpc",
+ "storerpc",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5055,6 +5077,7 @@ dependencies = [
  "characters",
  "config",
  "edge",
+ "erp",
  "friends",
  "gateway",
  "groups",
@@ -5217,8 +5240,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "edge",
+ "lifecycle",
  "opsapi",
  "registry",
+ "remote",
  "rpc-macro",
  "serde_json",
  "shippingapi",

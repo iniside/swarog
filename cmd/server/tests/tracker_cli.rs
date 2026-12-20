@@ -113,7 +113,8 @@ fn spawn_server(dir: &Path, port: u16) -> ServerProcess {
         .env("LORE_LOGIN_AUDIENCE", "lore-cli")
         .env("DATABASE_POOL_MAX_CONNECTIONS", "8")
         .env("MAIL_PROVIDER", "log")
-        .env("MAIL_FROM", "dev@localhost");
+        .env("MAIL_FROM", "dev@localhost")
+        .env("ERP_PROVIDER", "fake");
     let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))

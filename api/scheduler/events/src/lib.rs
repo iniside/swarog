@@ -89,6 +89,10 @@ pub mod schedule_names {
     /// the auto-refunds that are due. The scheduler seeds this schedule (300s); store reacts to
     /// `scheduler.fired{name}` matching it.
     pub const STORE_RECONCILE: &str = "store-reconcile";
+    /// The minute cadence on which `erp` syncs the ERP's products, stock levels and done
+    /// pickings into store and shipping. The scheduler seeds this schedule (60s); erp reacts to
+    /// `scheduler.fired{name}` matching it.
+    pub const ERP_SYNC: &str = "erp-sync";
     /// The cadence on which EVERY module holding `<schema>.purged_users` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain

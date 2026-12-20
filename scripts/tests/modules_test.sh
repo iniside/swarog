@@ -37,8 +37,8 @@ fi
 
 run_modules --profile profile-shop
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-shop ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping notifications")" ]; then
-  pass "profile-shop resolves to base + store + shipping + notifications"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping notifications erp")" ]; then
+  pass "profile-shop resolves to base + store + shipping + notifications + erp"
 else
   fail "profile-shop: rc=$rc out=$out err=$err"
 fi
@@ -60,8 +60,8 @@ fi
 
 run_modules
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-full ] \
-  && [ "$(wc -w <<<"$(modules_of)")" -eq 28 ]; then
-  pass "no selection and no TTY selects the Cargo default (profile-full, 28 modules)"
+  && [ "$(wc -w <<<"$(modules_of)")" -eq 29 ]; then
+  pass "no selection and no TTY selects the Cargo default (profile-full, 29 modules)"
 else
   fail "default selection: rc=$rc out=$out err=$err"
 fi
@@ -110,7 +110,7 @@ keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
 perm_checked=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
 
-today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM SWAROG_FEATURES "
+today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM ERP_PROVIDER SWAROG_FEATURES "
 f="$tmp/full.env"
 log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full 2>&1)" || fail "compose profile-full write failed: $log"
 if [ "$(keys_of "$f")" = "$today_keys" ]; then
@@ -139,6 +139,20 @@ if [ "$(cat "$f")" = "$before" ] && [[ "$log" == *"exists, left unchanged"* ]]; 
 else
   fail "existing file rewritten: $log"
 fi
+
+f="$tmp/olderp.env"
+swarog_env_write --target compose --file "$f" --host e.example --features profile-full >/dev/null 2>&1
+grep -v '^ERP_PROVIDER=' "$f" >"$f.old" && mv "$f.old" "$f"
+log="$(swarog_env_write --target compose --file "$f" --host e.example --features profile-full 2>&1)"
+if [ "$(grep -c '^ERP_PROVIDER=' "$f")" = 1 ] && grep -qx 'ERP_PROVIDER=fake' "$f" && [[ "$log" == *"ERP_PROVIDER=fake added"* ]]; then
+  pass "an existing profile-full env file without ERP_PROVIDER gets ERP_PROVIDER=fake"
+else
+  fail "ERP_PROVIDER not appended: log=$log keys=$(keys_of "$f")"
+fi
+oldsum="$(cksum <"$f")"
+swarog_env_write --target compose --file "$f" --host e.example --features profile-full >/dev/null 2>&1
+[ "$(cksum <"$f")" = "$oldsum" ] && pass "an existing ERP_PROVIDER is kept on the next run" \
+  || fail "ERP_PROVIDER changed on a second run"
 
 f="$tmp/lore.env"
 swarog_env_write --target compose --file "$f" --host lore.example --features profile-lorehub >/dev/null 2>&1

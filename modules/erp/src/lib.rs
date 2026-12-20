@@ -3,13 +3,16 @@
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
 //! order (with the address from `shippingapi::Shipments`), cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
-//! tombstone. One adapter per process, chosen by `ERP_PROVIDER`.
+//! tombstone. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
+//! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
+//! One adapter per process, chosen by `ERP_PROVIDER`.
 
 mod adapter;
 mod config;
 mod fake;
 mod projection;
 mod service;
+mod sync;
 mod worker;
 
 pub use config::{FAKE_PROVIDER, KNOWN_PROVIDERS, PROVIDER_ENV};
@@ -20,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use shippingapi::Shipments;
+use storeapi::CatalogFeed;
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS erp;
@@ -31,6 +35,8 @@ CREATE TABLE IF NOT EXISTS erp.order_jobs (
 	total           bigint      NOT NULL DEFAULT 0,
 	lines           jsonb,
 	refunded_at     timestamptz,
+	sent_at         timestamptz,
+	reflected_at    timestamptz,
 	state           text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'confirmed', 'cancelled', 'attention', 'parked')),
 	erp_ref         text        NOT NULL DEFAULT '',
 	attempts        integer     NOT NULL DEFAULT 0,
@@ -43,7 +49,7 @@ CREATE TABLE IF NOT EXISTS erp.order_jobs (
 
 CREATE TABLE IF NOT EXISTS erp.attention (
 	order_id   text        NOT NULL REFERENCES erp.order_jobs (order_id),
-	reason     text        NOT NULL CHECK (reason IN ('refund_after_shipped')),
+	reason     text        NOT NULL CHECK (reason IN ('refund_after_shipped', 'address_purged')),
 	created_at timestamptz NOT NULL DEFAULT now(),
 	cleared_at timestamptz,
 	CONSTRAINT attention_pkey PRIMARY KEY (order_id, reason)
@@ -64,15 +70,54 @@ CREATE TABLE IF NOT EXISTS erp.fake_sales_orders (
 	lines        jsonb       NOT NULL,
 	state        text        NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'sale', 'cancel')),
 	picking_done boolean     NOT NULL DEFAULT false,
+	tracking     text        NOT NULL DEFAULT '',
 	created_at   timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS erp.fake_products (
+	external_ref text        CONSTRAINT fake_products_pkey PRIMARY KEY,
+	title        text        NOT NULL,
+	description  text        NOT NULL DEFAULT '',
+	price        bigint      NOT NULL,
+	currency     text        NOT NULL,
+	active       boolean     NOT NULL DEFAULT true,
+	level        bigint      NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS erp.sync_state (
+	source           text        CONSTRAINT sync_state_pkey PRIMARY KEY,
+	due              boolean     NOT NULL DEFAULT true,
+	source_rev       bigint      NOT NULL DEFAULT 0,
+	generation       integer     NOT NULL DEFAULT 0,
+	lease_until      timestamptz NOT NULL DEFAULT to_timestamp(0),
+	last_finished_at timestamptz,
+	last_error       text
+);
+INSERT INTO erp.sync_state (source) VALUES ('erp') ON CONFLICT (source) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS erp.synced_products (
+	external_ref text        CONSTRAINT synced_products_pkey PRIMARY KEY,
+	retired_at   timestamptz,
+	seen_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS erp.picking_reports (
+	picking_id  text        NOT NULL,
+	tracking    text        NOT NULL,
+	order_id    text        NOT NULL,
+	outcome     text        NOT NULL CHECK (outcome IN ('shipped', 'conflict', 'rejected')),
+	reported_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT picking_reports_pkey PRIMARY KEY (picking_id, tracking)
+);
 "#;
+
+type Workers = (tokio::sync::watch::Sender<bool>, Vec<tokio::task::JoinHandle<()>>);
 
 #[derive(Default)]
 pub struct ErpModule {
     provider: Option<String>,
     svc: OnceLock<Arc<Service>>,
-    worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
+    worker: Mutex<Option<Workers>>,
 }
 
 impl ErpModule {
@@ -85,6 +130,13 @@ impl ErpModule {
         ErpModule {
             provider: Some(provider.to_owned()),
             ..ErpModule::default()
+        }
+    }
+
+    fn provider_raw(&self) -> Option<String> {
+        match &self.provider {
+            Some(p) => Some(p.clone()),
+            None => std::env::var(PROVIDER_ENV).ok(),
         }
     }
 
@@ -111,19 +163,19 @@ impl Module for ErpModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("erp requires a DB pool"))?
             .clone();
-        let raw = match &self.provider {
-            Some(p) => Some(p.clone()),
-            None => std::env::var(PROVIDER_ENV).ok(),
-        };
-        let adapter = config::adapter(config::provider_kind(raw.as_deref())?, &pool);
+        if let Some(raw) = self.provider_raw().filter(|v| !v.trim().is_empty()) {
+            config::provider_kind(Some(&raw))?;
+        }
         self.svc
-            .set(Arc::new(Service::new(pool, adapter)))
+            .set(Arc::new(Service::new(pool)))
             .map_err(|_| anyhow::anyhow!("erp.register ran twice"))?;
         Ok(())
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("erp requires a DB pool"))?;
+        let kind = config::provider_kind(self.provider_raw().as_deref())?;
+        let _ = self.svc().adapter.set(config::adapter(kind, pool));
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -144,6 +196,13 @@ impl Module for ErpModule {
             ctx.registry()
                 .require::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY),
         );
+        let _ = svc.catalog.set(
+            ctx.registry()
+                .require::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY),
+        );
+
+        ctx.bus()
+            .on_tx_raw(sync::SYNC_SUB, schedulerevents::FIRED.topic(), Arc::new(sync::SyncDue));
 
         ctx.bus().on_tx(
             projection::ORDER_PAID_SUB,
@@ -181,16 +240,22 @@ impl Module for ErpModule {
     }
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        if self.svc().adapter.get().is_none() {
+            anyhow::bail!("erp.migrate must resolve {PROVIDER_ENV} before start");
+        }
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let task = worker::spawn_worker(self.svc(), stop_rx);
-        *self.worker.lock().unwrap() = Some((stop_tx, task));
+        let tasks = vec![
+            worker::spawn_worker(self.svc(), stop_rx.clone()),
+            sync::spawn_sync_worker(self.svc(), stop_rx),
+        ];
+        *self.worker.lock().unwrap() = Some((stop_tx, tasks));
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
         let worker = self.worker.lock().unwrap().take();
-        if let Some((stop_tx, task)) = worker {
-            worker::stop_worker(stop_tx, task).await;
+        if let Some((stop_tx, tasks)) = worker {
+            worker::stop_worker(stop_tx, tasks).await;
         }
         Ok(())
     }

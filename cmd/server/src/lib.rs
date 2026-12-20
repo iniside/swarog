@@ -97,6 +97,8 @@ pub fn modules(
         Box::new(store::StoreModule::new()), // real-world shop: schema "store", catalog, stock, orders and payment providers
         #[cfg(feature = "shipping")]
         Box::new(shipping::ShippingModule::new()), // delivery address and shipment of a store order: schema "shipping", consumes store's Orders and Fulfillment
+        #[cfg(feature = "erp")]
+        Box::new(erp::ErpModule::new()), // ERP integration: schema "erp", sends paid orders out and syncs products, stock and pickings in
         #[cfg(feature = "webhooks")]
         Box::new(webhooks::WebhooksModule::new()), // outbound webhooks: schema "webhooks", consumes authz, fans events out to subscribers' URLs
         Box::new(gw), // HTTP + client QUIC front, auth-once (real accounts sessions)

@@ -7,34 +7,142 @@ use lifecycle::{Context, Module};
 use opsapi::Error;
 use shippingapi::{Address, ShipmentStatus, Shipments};
 use sqlx::PgPool;
+use storeapi::{CatalogFeed, ProductDecl, StockLevel};
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
-use crate::adapter::{ErpAdapter, ErpError, NewSalesOrder, SalesOrder};
+use crate::adapter::{DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder};
 use crate::config::{provider_kind, ProviderKind};
 use crate::fake::FakeErp;
 use crate::projection;
+use crate::sync::{picking_key, SyncRun};
 use crate::worker::Outcome;
 use crate::{ErpModule, Service};
 
+type Report = (String, ShipmentStatus, String, String, String);
+
 #[derive(Default)]
-struct FakeShipments(Mutex<HashMap<String, Address>>);
+struct FakeShipments {
+    addresses: Mutex<HashMap<String, Address>>,
+    reports: Mutex<Vec<Report>>,
+    unavailable_once_for: Mutex<Option<String>>,
+}
 
 #[async_trait]
 impl Shipments for FakeShipments {
     async fn record_status(
         &self,
-        _order_id: String,
-        _status: ShipmentStatus,
-        _tracking: String,
-        _source: String,
-        _idempotency_key: String,
+        order_id: String,
+        status: ShipmentStatus,
+        tracking: String,
+        source: String,
+        idempotency_key: String,
     ) -> Result<(), Error> {
+        let down = {
+            let mut once = self.unavailable_once_for.lock().unwrap();
+            if once.as_deref() == Some(order_id.as_str()) {
+                once.take().is_some()
+            } else {
+                false
+            }
+        };
+        self.reports
+            .lock()
+            .unwrap()
+            .push((order_id, status, tracking, source, idempotency_key));
+        if down {
+            return Err(Error::unavailable("shipping is down"));
+        }
         Ok(())
     }
 
     async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error> {
-        Ok(self.0.lock().unwrap().get(&order_id).cloned())
+        Ok(self.addresses.lock().unwrap().get(&order_id).cloned())
+    }
+}
+
+/// Store's feed rules (D3): a level applies only with a newer `source_rev`, and drops the
+/// committed lines of the reflected orders for the products whose level it applies.
+#[derive(Default)]
+struct FakeStoreState {
+    products: HashMap<String, ProductDecl>,
+    levels: HashMap<String, (i64, i64)>,
+    committed: Vec<(String, String, i64)>,
+    retired: Vec<String>,
+    stock_calls: Vec<(Vec<StockLevel>, Vec<String>)>,
+}
+
+#[derive(Default)]
+struct FakeCatalog(Mutex<FakeStoreState>);
+
+impl FakeCatalog {
+    fn commit(&self, order_id: &str, external_ref: &str, quantity: i64) {
+        self.0
+            .lock()
+            .unwrap()
+            .committed
+            .push((order_id.into(), external_ref.into(), quantity));
+    }
+
+    fn available(&self, external_ref: &str) -> i64 {
+        let s = self.0.lock().unwrap();
+        let level = s.levels.get(external_ref).map_or(0, |(level, _)| *level);
+        let committed: i64 = s
+            .committed
+            .iter()
+            .filter(|(_, r, _)| r == external_ref)
+            .map(|(_, _, q)| q)
+            .sum();
+        level - committed
+    }
+
+    fn level(&self, external_ref: &str) -> Option<(i64, i64)> {
+        self.0.lock().unwrap().levels.get(external_ref).copied()
+    }
+}
+
+#[async_trait]
+impl CatalogFeed for FakeCatalog {
+    async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
+        assert_eq!(source, projection::SOURCE);
+        let mut s = self.0.lock().unwrap();
+        for d in decls {
+            s.retired.retain(|r| r != &d.external_ref);
+            s.products.insert(d.external_ref.clone(), d);
+        }
+        Ok(())
+    }
+
+    async fn set_stock(
+        &self,
+        source: String,
+        levels: Vec<StockLevel>,
+        reflected_orders: Vec<String>,
+    ) -> Result<(), Error> {
+        assert_eq!(source, projection::SOURCE);
+        let mut s = self.0.lock().unwrap();
+        s.stock_calls.push((levels.clone(), reflected_orders.clone()));
+        for l in levels {
+            if !s.products.contains_key(&l.external_ref) {
+                continue;
+            }
+            if s.levels
+                .get(&l.external_ref)
+                .is_some_and(|(_, rev)| *rev >= l.source_rev)
+            {
+                continue;
+            }
+            s.levels.insert(l.external_ref.clone(), (l.level, l.source_rev));
+            s.committed
+                .retain(|(o, r, _)| !(r == &l.external_ref && reflected_orders.contains(o)));
+        }
+        Ok(())
+    }
+
+    async fn retire(&self, source: String, external_ref: String) -> Result<(), Error> {
+        assert_eq!(source, projection::SOURCE);
+        self.0.lock().unwrap().retired.push(external_ref);
+        Ok(())
     }
 }
 
@@ -56,6 +164,12 @@ impl ErpAdapter for LoseCreateAnswer {
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
         self.0.cancel_sales_order(id).await
     }
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
+        self.0.list_products().await
+    }
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {
+        self.0.done_pickings().await
+    }
 }
 
 /// The fake ERP whose confirm is unreachable.
@@ -75,6 +189,12 @@ impl ErpAdapter for ConfirmDown {
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
         self.0.cancel_sales_order(id).await
     }
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
+        self.0.list_products().await
+    }
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {
+        self.0.done_pickings().await
+    }
 }
 
 /// The fake ERP that rejects the confirm.
@@ -93,6 +213,12 @@ impl ErpAdapter for ConfirmRejected {
     }
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
         self.0.cancel_sales_order(id).await
+    }
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
+        self.0.list_products().await
+    }
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {
+        self.0.done_pickings().await
     }
 }
 
@@ -114,8 +240,14 @@ impl ErpAdapter for PickedBeforeCancel {
         self.fake.confirm_sales_order(id).await
     }
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
-        self.fake.complete_picking(&self.reference).await?;
+        self.fake.complete_picking(&self.reference, "").await?;
         self.fake.cancel_sales_order(id).await
+    }
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
+        self.fake.list_products().await
+    }
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {
+        self.fake.done_pickings().await
     }
 }
 
@@ -124,6 +256,7 @@ struct Kit {
     svc: Arc<Service>,
     fake: FakeErp,
     shipments: Arc<FakeShipments>,
+    store: Arc<FakeCatalog>,
     _transport: asyncevents::testing::TestTransport,
 }
 
@@ -133,6 +266,9 @@ async fn kit(pool: &PgPool) -> Kit {
     let shipments = Arc::new(FakeShipments::default());
     ctx.registry()
         .provide::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY, shipments.clone());
+    let store = Arc::new(FakeCatalog::default());
+    ctx.registry()
+        .provide::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY, store.clone());
     let m = ErpModule::with_provider("fake");
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
@@ -142,6 +278,7 @@ async fn kit(pool: &PgPool) -> Kit {
         svc: m.svc(),
         fake: FakeErp::new(pool.clone()),
         shipments,
+        store,
         _transport: transport,
     }
 }
@@ -215,7 +352,11 @@ impl Kit {
     }
 
     fn set_address(&self, order_id: &str) {
-        self.shipments.0.lock().unwrap().insert(order_id.into(), address());
+        self.shipments
+            .addresses
+            .lock()
+            .unwrap()
+            .insert(order_id.into(), address());
     }
 
     async fn run_with(&self, adapter: &dyn ErpAdapter, order_id: &str) -> bool {
@@ -229,7 +370,7 @@ impl Kit {
     }
 
     async fn run(&self, order_id: &str) -> bool {
-        self.run_with(self.svc.adapter.as_ref(), order_id).await
+        self.run_with(self.svc.adapter(), order_id).await
     }
 
     async fn make_due(&self, order_id: &str) {
@@ -383,7 +524,7 @@ async fn a_refund_after_the_picking_is_done_sets_attention() {
     k.paid(&order).await;
     k.set_address(&order);
     assert!(k.run(&order).await);
-    assert!(k.fake.complete_picking(&order).await.unwrap());
+    assert!(k.fake.complete_picking(&order, "").await.unwrap());
 
     k.refunded(&order, RefundReason::Refund).await;
     assert!(k.run(&order).await);
@@ -445,7 +586,7 @@ async fn a_refund_during_a_confirm_in_flight_is_not_lost() {
     k.set_address(&order);
 
     let job = k.svc.claim_job(Some(&order)).await.unwrap().unwrap();
-    let outcome = k.svc.process_job(k.svc.adapter.as_ref(), &job).await;
+    let outcome = k.svc.process_job(k.svc.adapter(), &job).await;
     assert!(matches!(outcome, Outcome::Confirmed(_)));
     k.refunded(&order, RefundReason::Refund).await;
     k.svc.record_job(&job, outcome).await.unwrap();
@@ -532,4 +673,388 @@ fn erp_provider_is_required_and_known() {
     assert!(provider_kind(None).is_err());
     assert!(provider_kind(Some("")).is_err());
     assert!(provider_kind(Some("odoo")).is_err());
+}
+
+#[tokio::test]
+async fn a_missing_provider_builds_and_fails_at_migrate() {
+    let Some(pool) = test_pool().await else { return };
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    ctx.registry().provide::<dyn Shipments>(
+        shippingapi::shipments_rpc::REGISTRY_KEY,
+        Arc::new(FakeShipments::default()),
+    );
+    ctx.registry().provide::<dyn CatalogFeed>(
+        storeapi::catalog_feed_rpc::REGISTRY_KEY,
+        Arc::new(FakeCatalog::default()),
+    );
+    let m = ErpModule::with_provider("");
+    m.register(&ctx).unwrap();
+    m.init(&ctx).unwrap();
+    let err = m.migrate(&ctx).await.unwrap_err().to_string();
+    assert!(err.contains("ERP_PROVIDER is required"), "{err}");
+    assert!(m.start(&ctx).await.is_err());
+
+    let unknown = ErpModule::with_provider("odoo");
+    let err = unknown.register(&ctx).unwrap_err().to_string();
+    assert!(err.contains("is not a known ERP provider"), "{err}");
+}
+
+/// The sync passes of one source share `erp.sync_state` and the fake ERP's tables, so the sync
+/// tests run one at a time and each asserts only on its own references and orders.
+static SYNC_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn product(external_ref: &str, level: i64) -> ErpProduct {
+    ErpProduct {
+        external_ref: external_ref.into(),
+        title: format!("Desk {external_ref}"),
+        description: String::new(),
+        price: 4_999,
+        currency: "PLN".into(),
+        active: true,
+        level,
+    }
+}
+
+fn unique_ref() -> String {
+    format!("SKU-{}", uuid())
+}
+
+impl Kit {
+    async fn paid_for(&self, order_id: &str, user_id: &str, external_ref: &str, quantity: i64) {
+        let mut conn = self.pool.acquire().await.unwrap();
+        let e = OrderPaid {
+            order_id: order_id.into(),
+            user_id: user_id.into(),
+            currency: "PLN".into(),
+            total: 4_999 * quantity,
+            lines: vec![Line {
+                index: 0,
+                product_id: format!("product-{external_ref}"),
+                kind: "physical".into(),
+                source: projection::SOURCE.into(),
+                external_ref: external_ref.into(),
+                quantity,
+                unit_price: 4_999,
+            }],
+        };
+        projection::on_order_paid(&mut conn, &e).await.unwrap();
+        self.store.commit(order_id, external_ref, quantity);
+    }
+
+    async fn sync(&self) -> SyncRun {
+        self.make_sync_due().await;
+        self.svc.run_sync().await.unwrap()
+    }
+
+    async fn make_sync_due(&self) {
+        let mut conn = self.pool.acquire().await.unwrap();
+        crate::sync::mark_due_on(&mut conn).await.unwrap();
+    }
+
+    async fn reflected(&self, order_id: &str) -> bool {
+        sqlx::query_scalar("SELECT reflected_at IS NOT NULL FROM erp.order_jobs WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn sales_order_id(&self, order_id: &str) -> String {
+        self.sales_orders(order_id).await.remove(0).0
+    }
+
+    fn reports_for(&self, order_id: &str) -> Vec<Report> {
+        self.shipments
+            .reports
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.0 == order_id)
+            .cloned()
+            .collect()
+    }
+
+    fn stock_calls_with(&self, external_ref: &str) -> Vec<(Vec<StockLevel>, Vec<String>)> {
+        self.store
+            .0
+            .lock()
+            .unwrap()
+            .stock_calls
+            .iter()
+            .filter(|(levels, _)| levels.iter().any(|l| l.external_ref == external_ref))
+            .cloned()
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_fake_level_change_reaches_store() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let sku = unique_ref();
+    k.fake.put_product(&product(&sku, 10)).await.unwrap();
+
+    assert!(matches!(k.sync().await, SyncRun::Ran(_)));
+    let (level, first_rev) = k.store.level(&sku).expect("the level reached store");
+    assert_eq!(level, 10);
+    assert_eq!(k.store.0.lock().unwrap().products[&sku].offer.price, 4_999);
+
+    k.fake.put_product(&product(&sku, 7)).await.unwrap();
+    assert!(matches!(k.sync().await, SyncRun::Ran(_)));
+    let (level, rev) = k.store.level(&sku).unwrap();
+    assert_eq!(level, 7);
+    assert!(rev > first_rev, "each pass sends a newer source_rev");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_order_holds_its_level_until_confirmed_then_both_arrive_together() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let sku = unique_ref();
+    k.fake.put_product(&product(&sku, 10)).await.unwrap();
+    k.sync().await;
+    assert_eq!(k.store.available(&sku), 10);
+
+    let order = uuid();
+    k.paid_for(&order, &uuid(), &sku, 2).await;
+    k.set_address(&order);
+    assert_eq!(k.store.available(&sku), 8);
+
+    // The ERP confirms but the answer is lost: the job stays sent and unconfirmed.
+    let down = ConfirmDown(FakeErp::new(pool.clone()));
+    assert!(k.run_with(&down, &order).await);
+    assert_eq!(k.job(&order).await.0, "pending");
+    let so = k.sales_order_id(&order).await;
+    k.fake.confirm_sales_order(&so).await.unwrap();
+
+    k.sync().await;
+    assert_eq!(
+        k.stock_calls_with(&sku).len(),
+        1,
+        "no level for a product with an order in flight"
+    );
+    assert_eq!(k.store.available(&sku), 8, "available does not dip twice");
+
+    k.make_due(&order).await;
+    assert!(k.run(&order).await);
+    assert_eq!(k.job(&order).await.0, "confirmed");
+    k.sync().await;
+    let calls = k.stock_calls_with(&sku);
+    let (levels, reflected) = calls.last().unwrap();
+    assert_eq!(levels.iter().find(|l| l.external_ref == sku).unwrap().level, 8);
+    assert!(
+        reflected.contains(&order),
+        "the level and its reflected order arrive in one call"
+    );
+    assert_eq!(k.store.available(&sku), 8);
+    assert!(k.reflected(&order).await);
+
+    k.sync().await;
+    let calls = k.stock_calls_with(&sku);
+    assert!(
+        !calls.last().unwrap().1.contains(&order),
+        "a reflected order is sent once"
+    );
+}
+
+#[tokio::test]
+async fn a_vanished_product_is_retired_once() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let (kept, gone) = (unique_ref(), unique_ref());
+    k.fake.put_product(&product(&kept, 3)).await.unwrap();
+    k.fake.put_product(&product(&gone, 3)).await.unwrap();
+    k.sync().await;
+
+    k.fake.remove_product(&gone).await.unwrap();
+    k.sync().await;
+    k.sync().await;
+    let retired = k.store.0.lock().unwrap().retired.clone();
+    assert_eq!(retired.iter().filter(|r| **r == gone).count(), 1);
+    assert!(!retired.contains(&kept));
+}
+
+#[tokio::test]
+async fn a_done_picking_marks_the_shipment_shipped_once_under_a_stable_key() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let order = uuid();
+    k.paid_for(&order, &uuid(), &unique_ref(), 1).await;
+    k.set_address(&order);
+    assert!(k.run(&order).await);
+    assert!(k.fake.complete_picking(&order, "TRK-1").await.unwrap());
+
+    *k.shipments.unavailable_once_for.lock().unwrap() = Some(order.clone());
+    k.make_sync_due().await;
+    assert!(k.svc.run_sync().await.is_err(), "shipping down fails the pass");
+    k.sync().await;
+    k.sync().await;
+
+    let reports = k.reports_for(&order);
+    assert_eq!(reports.len(), 2, "one failed call, one accepted, none after");
+    let so = k.sales_order_id(&order).await;
+    let key = picking_key(&DonePicking {
+        picking_id: so,
+        reference: order.clone(),
+        tracking: "TRK-1".into(),
+    });
+    for r in &reports {
+        assert_eq!(r.1, ShipmentStatus::Shipped);
+        assert_eq!(r.2, "TRK-1");
+        assert_eq!(r.3, shippingapi::SOURCE_ERP);
+        assert_eq!(r.4, key, "the retry reuses the key");
+    }
+}
+
+/// The fake ERP whose product list waits until the test lets it go.
+struct GatedList {
+    fake: FakeErp,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait]
+impl ErpAdapter for GatedList {
+    async fn find_sales_order(&self, reference: &str) -> Result<Option<SalesOrder>, ErpError> {
+        self.fake.find_sales_order(reference).await
+    }
+    async fn create_sales_order(&self, order: &NewSalesOrder) -> Result<String, ErpError> {
+        self.fake.create_sales_order(order).await
+    }
+    async fn confirm_sales_order(&self, id: &str) -> Result<(), ErpError> {
+        self.fake.confirm_sales_order(id).await
+    }
+    async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
+        self.fake.cancel_sales_order(id).await
+    }
+    async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
+        self.entered.notify_one();
+        let _permit = self.release.acquire().await.unwrap();
+        self.fake.list_products().await
+    }
+    async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {
+        self.fake.done_pickings().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_sync_of_the_same_source_skips_while_one_runs_and_runs_after() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+    let gated = Service::new(pool.clone());
+    let _ = gated.adapter.set(Arc::new(GatedList {
+        fake: FakeErp::new(pool.clone()),
+        entered: entered.clone(),
+        release: release.clone(),
+    }));
+    let _ = gated.shipments.set(k.shipments.clone());
+    let _ = gated.catalog.set(k.store.clone());
+    let gated = Arc::new(gated);
+
+    k.make_sync_due().await;
+    let first = tokio::spawn({
+        let gated = gated.clone();
+        async move { gated.run_sync().await.unwrap() }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(30), entered.notified())
+        .await
+        .expect("the first sync reaches the ERP");
+
+    k.make_sync_due().await;
+    let second = tokio::time::timeout(std::time::Duration::from_secs(10), k.svc.run_sync())
+        .await
+        .expect("the second sync does not wait on the first one's calls")
+        .unwrap();
+    assert_eq!(second, SyncRun::Skipped);
+
+    release.add_permits(1);
+    let first = tokio::time::timeout(std::time::Duration::from_secs(30), first)
+        .await
+        .expect("the first sync ends once released")
+        .unwrap();
+    assert!(matches!(first, SyncRun::Ran(_)));
+    assert!(
+        matches!(k.svc.run_sync().await.unwrap(), SyncRun::Ran(_)),
+        "the skipped pass stays due and runs once the claim is free"
+    );
+}
+
+/// A store whose product upserts never answer, as a handler still running after the caller's
+/// stream was reset.
+struct HungUpsert;
+
+#[async_trait]
+impl CatalogFeed for HungUpsert {
+    async fn upsert_products(&self, _source: String, _decls: Vec<ProductDecl>) -> Result<(), Error> {
+        std::future::pending().await
+    }
+    async fn set_stock(&self, _: String, _: Vec<StockLevel>, _: Vec<String>) -> Result<(), Error> {
+        Ok(())
+    }
+    async fn retire(&self, _: String, _: String) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_store_call_that_times_out_keeps_the_claim_so_the_next_pass_skips() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    k.fake.put_product(&product(&unique_ref(), 3)).await.unwrap();
+    let hung = Service::new(pool.clone());
+    let _ = hung.adapter.set(Arc::new(FakeErp::new(pool.clone())));
+    let _ = hung.shipments.set(k.shipments.clone());
+    let _ = hung.catalog.set(Arc::new(HungUpsert));
+
+    k.make_sync_due().await;
+    let first = hung.run_sync().await;
+    k.make_sync_due().await;
+    let second = k.svc.run_sync().await;
+    let held: bool =
+        sqlx::query_scalar("SELECT lease_until > now() + interval '500 seconds' FROM erp.sync_state WHERE source = $1")
+            .bind(projection::SOURCE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE erp.sync_state SET lease_until = to_timestamp(0), due = false WHERE source = $1")
+        .bind(projection::SOURCE)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let err = first.expect_err("the pass ends on the timed-out upsert");
+    assert!(err.msg.contains("timed out"), "{}", err.msg);
+    assert_eq!(
+        second.unwrap(),
+        SyncRun::Skipped,
+        "the claim outlives the timed-out call"
+    );
+    assert!(held, "the claim is held for another lease");
+}
+
+#[tokio::test]
+async fn a_purged_buyer_parks_the_job_with_address_purged() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let (order, user) = (uuid(), uuid());
+    k.paid_for(&order, &user, &unique_ref(), 1).await;
+    k.set_address(&order);
+    let mut conn = pool.acquire().await.unwrap();
+    projection::plant_purged_user(&mut conn, &user).await.unwrap();
+    drop(conn);
+
+    assert!(k.run(&order).await);
+    assert_eq!(k.job(&order).await.0, "parked");
+    assert_eq!(k.attention(&order).await, vec!["address_purged".to_owned()]);
+    assert!(k.sales_orders(&order).await.is_empty(), "nothing reaches the ERP");
+    assert!(!k.run(&order).await, "a parked job is not claimed again");
 }

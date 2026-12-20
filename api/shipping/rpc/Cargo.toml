@@ -10,6 +10,8 @@ shippingapi = { workspace = true }
 opsapi = { workspace = true }
 edge = { workspace = true }
 registry = { workspace = true }
+lifecycle = { workspace = true }
+remote = { workspace = true }
 rpc-macro = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }

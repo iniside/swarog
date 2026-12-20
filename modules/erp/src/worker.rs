@@ -50,6 +50,21 @@ WITH f AS ( \
 INSERT INTO erp.attention (order_id, reason) SELECT order_id, 'refund_after_shipped' FROM f \
 ON CONFLICT (order_id, reason) DO NOTHING";
 
+const PURGED_JOB_SQL: &str = "\
+WITH f AS ( \
+  UPDATE erp.order_jobs SET \
+         state = CASE WHEN refunded_at IS NOT NULL THEN 'pending' ELSE 'parked' END, \
+         next_attempt_at = CASE WHEN refunded_at IS NOT NULL THEN now() ELSE next_attempt_at END, \
+         last_error = 'the buyer was deleted and the delivery address purged', updated_at = now() \
+   WHERE order_id = $1 AND generation = $2 RETURNING order_id \
+) \
+INSERT INTO erp.attention (order_id, reason) SELECT order_id, 'address_purged' FROM f \
+ON CONFLICT (order_id, reason) DO NOTHING";
+
+const MARK_SENT_SQL: &str = "\
+UPDATE erp.order_jobs SET sent_at = COALESCE(sent_at, now()), updated_at = now() \
+ WHERE order_id = $1 AND generation = $2";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedJob {
     pub(crate) order_id: String,
@@ -67,6 +82,7 @@ pub(crate) enum Outcome {
     Cancelled(Option<String>),
     Attention(String),
     WaitForAddress,
+    AddressPurged,
     Retry(String),
     Park(String),
 }
@@ -108,7 +124,7 @@ impl Service {
             let Some(job) = self.claim_job(None).await? else {
                 break;
             };
-            self.run_job(self.adapter.as_ref(), &job).await?;
+            self.run_job(self.adapter(), &job).await?;
             ran += 1;
         }
         Ok(ran)
@@ -140,8 +156,10 @@ impl Service {
         ))
     }
 
-    /// Makes no database write: a crash anywhere here leaves the job leased, and the next claim
-    /// finds what the ERP already holds by searching the order id first.
+    /// Writes only `sent_at` (under the claim's generation) before it creates the sales order, so
+    /// the sync sends no level for the order's products until the job is confirmed. A crash
+    /// anywhere here leaves the job leased, and the next claim finds what the ERP already holds
+    /// by searching the order id first.
     pub(crate) async fn process_job(&self, adapter: &dyn ErpAdapter, job: &ClaimedJob) -> Outcome {
         let found = match erp_call(adapter.find_sales_order(&job.order_id)).await {
             Ok(found) => found,
@@ -178,6 +196,11 @@ impl Service {
                     Some(Err(e)) => return Outcome::Park(format!("unreadable order lines: {e}")),
                     None => return Outcome::Park("the job has no paid order lines".into()),
                 };
+                match self.buyer_purged(&job.user_id).await {
+                    Ok(true) => return Outcome::AddressPurged,
+                    Ok(false) => {}
+                    Err(e) => return Outcome::Retry(e.msg),
+                }
                 let shipments = match self.shipments() {
                     Ok(s) => s.clone(),
                     Err(e) => return Outcome::Retry(e.msg),
@@ -194,6 +217,9 @@ impl Service {
                     currency: job.currency.clone(),
                     lines,
                 };
+                if let Err(o) = self.mark_sent(job).await {
+                    return o;
+                }
                 match erp_call(adapter.create_sales_order(&order)).await {
                     Ok(id) => confirm(adapter, id).await,
                     Err(o) => o,
@@ -202,8 +228,40 @@ impl Service {
         }
     }
 
+    async fn buyer_purged(&self, user_id: &str) -> Result<bool, Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM erp.purged_users WHERE user_id = $1)")
+            .bind(user_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal)
+    }
+
+    async fn mark_sent(&self, job: &ClaimedJob) -> Result<(), Outcome> {
+        let marked = sqlx::query(MARK_SENT_SQL)
+            .bind(&job.order_id)
+            .bind(job.generation)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| Outcome::Retry(internal(e).msg))?
+            .rows_affected();
+        if marked == 0 {
+            return Err(Outcome::Retry("the job was claimed again".into()));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn record_job(&self, job: &ClaimedJob, outcome: Outcome) -> Result<(), Error> {
         let (state, erp_ref, error) = match outcome {
+            Outcome::AddressPurged => {
+                tracing::warn!(order_id = %job.order_id, "erp: the buyer was deleted before the sales order; parked with attention");
+                sqlx::query(PURGED_JOB_SQL)
+                    .bind(&job.order_id)
+                    .bind(job.generation)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(internal)?;
+                return Ok(());
+            }
             Outcome::Attention(erp_ref) => {
                 tracing::warn!(order_id = %job.order_id, "erp: refund after the picking is done; attention raised");
                 sqlx::query(ATTENTION_JOB_SQL)
@@ -258,10 +316,12 @@ pub(crate) fn spawn_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -
     })
 }
 
-pub(crate) async fn stop_worker(stop: watch::Sender<bool>, task: JoinHandle<()>) {
+pub(crate) async fn stop_worker(stop: watch::Sender<bool>, tasks: Vec<JoinHandle<()>>) {
     let _ = stop.send(true);
-    let abort = task.abort_handle();
-    if tokio::time::timeout(WORKER_STOP_GRACE, task).await.is_err() {
-        abort.abort();
+    for task in tasks {
+        let abort = task.abort_handle();
+        if tokio::time::timeout(WORKER_STOP_GRACE, task).await.is_err() {
+            abort.abort();
+        }
     }
 }

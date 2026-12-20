@@ -201,6 +201,9 @@ INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('store-reconcile', 300)
 	ON CONFLICT (name) DO NOTHING;
 INSERT INTO scheduler.schedules (name, interval_seconds)
+	VALUES ('erp-sync', 60)
+	ON CONFLICT (name) DO NOTHING;
+INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('user-purge', 300)
 	ON CONFLICT (name) DO NOTHING;"#
     )
