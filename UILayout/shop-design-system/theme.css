@@ -14,3 +14,35 @@
     @apply outline-focus outline-offset-focus-offset outline-accent;
   }
 }
+
+@custom-variant skin-forge (&:where([data-skin="forge"], [data-skin="forge"] *));
+@custom-variant skin-paper (&:where([data-skin="paper"], [data-skin="paper"] *));
+@custom-variant skin-pop (&:where([data-skin="pop"], [data-skin="pop"] *));
+
+@layer base {
+  html[data-scroll-lock] {
+    overflow: hidden;
+  }
+
+  :where(h1, h2, h3)[tabindex="-1"]:focus {
+    outline: none;
+  }
+
+  select {
+    color-scheme: inherit;
+  }
+
+  /* A grid item never grows past its track: scroll areas and long words stay inside the page on a phone. */
+  :where(.grid) > * {
+    min-width: 0;
+  }
+
+  :where(h1, h2, h3) {
+    overflow-wrap: break-word;
+  }
+
+  /* A scroll area contains its visually hidden (absolutely placed) labels, so they cannot widen the page. */
+  :where(.overflow-x-auto, .overflow-y-auto, .overflow-auto) {
+    position: relative;
+  }
+}

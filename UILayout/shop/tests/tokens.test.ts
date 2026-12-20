@@ -234,7 +234,7 @@ describe('the theme', () => {
     expect(lost(without(/^  --breakpoint-lg: .*\n/m))).toEqual(['ds-breakpoint-lg']);
     expect(lost(without(/^@utility motion-heat \{\n(?:  .*\n)*\}\n/m))).toEqual(['ds-transition-heat']);
     expect(lost(without(/^  line-height: var\(--ds-type-title-line\);\n/m))).toEqual(['ds-type-title']);
-    expect(lost(without(/^@utility (?:border|outline|outline-offset)-strong \{\n(?:  .*\n)*\}\n/gm))).toEqual([
+    expect(lost(without(/^@utility (?:border|border-[tblr]|outline|outline-offset)-strong \{\n(?:  .*\n)*\}\n/gm))).toEqual([
       'ds-border-strong',
     ]);
   });

@@ -60,6 +60,18 @@
 @utility border-skin {
   border-width: var(--ds-border);
 }
+@utility border-t-skin {
+  border-top-width: var(--ds-border);
+}
+@utility border-b-skin {
+  border-bottom-width: var(--ds-border);
+}
+@utility border-l-skin {
+  border-left-width: var(--ds-border);
+}
+@utility border-r-skin {
+  border-right-width: var(--ds-border);
+}
 @utility outline-skin {
   outline-width: var(--ds-border);
 }
@@ -68,6 +80,18 @@
 }
 @utility border-hairline {
   border-width: var(--ds-border-hairline);
+}
+@utility border-t-hairline {
+  border-top-width: var(--ds-border-hairline);
+}
+@utility border-b-hairline {
+  border-bottom-width: var(--ds-border-hairline);
+}
+@utility border-l-hairline {
+  border-left-width: var(--ds-border-hairline);
+}
+@utility border-r-hairline {
+  border-right-width: var(--ds-border-hairline);
 }
 @utility outline-hairline {
   outline-width: var(--ds-border-hairline);
@@ -78,6 +102,18 @@
 @utility border-strong {
   border-width: var(--ds-border-strong);
 }
+@utility border-t-strong {
+  border-top-width: var(--ds-border-strong);
+}
+@utility border-b-strong {
+  border-bottom-width: var(--ds-border-strong);
+}
+@utility border-l-strong {
+  border-left-width: var(--ds-border-strong);
+}
+@utility border-r-strong {
+  border-right-width: var(--ds-border-strong);
+}
 @utility outline-strong {
   outline-width: var(--ds-border-strong);
 }
@@ -87,6 +123,18 @@
 @utility border-focus {
   border-width: var(--ds-border-focus);
 }
+@utility border-t-focus {
+  border-top-width: var(--ds-border-focus);
+}
+@utility border-b-focus {
+  border-bottom-width: var(--ds-border-focus);
+}
+@utility border-l-focus {
+  border-left-width: var(--ds-border-focus);
+}
+@utility border-r-focus {
+  border-right-width: var(--ds-border-focus);
+}
 @utility outline-focus {
   outline-width: var(--ds-border-focus);
 }
@@ -95,6 +143,18 @@
 }
 @utility border-focus-offset {
   border-width: var(--ds-border-focus-offset);
+}
+@utility border-t-focus-offset {
+  border-top-width: var(--ds-border-focus-offset);
+}
+@utility border-b-focus-offset {
+  border-bottom-width: var(--ds-border-focus-offset);
+}
+@utility border-l-focus-offset {
+  border-left-width: var(--ds-border-focus-offset);
+}
+@utility border-r-focus-offset {
+  border-right-width: var(--ds-border-focus-offset);
 }
 @utility outline-focus-offset {
   outline-width: var(--ds-border-focus-offset);

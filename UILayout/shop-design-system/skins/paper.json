@@ -1,0 +1,149 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "note": "Light and minimal",
+  "modes": [
+    "dark",
+    "light"
+  ],
+  "motion": "Quiet and exact: short fades, no glow.",
+  "imagery": "The product on white with generous space; flat light, no effects.",
+  "color": {
+    "tokens": [
+      {
+        "name": "ds-color-ground",
+        "value": {
+          "dark": "#111210",
+          "light": "#FAFAF7"
+        },
+        "usage": "Page ground."
+      },
+      {
+        "name": "ds-color-surface",
+        "value": {
+          "dark": "#1A1B18",
+          "light": "#FFFFFF"
+        },
+        "usage": "Cards, panels, inputs."
+      },
+      {
+        "name": "ds-color-raised",
+        "value": {
+          "dark": "#242521",
+          "light": "#F0F0EA"
+        },
+        "usage": "Menus, hovered cards, overlays."
+      },
+      {
+        "name": "ds-color-line",
+        "value": {
+          "dark": "#3A3C36",
+          "light": "#D9D9D0"
+        },
+        "usage": "Hairlines and control edges."
+      },
+      {
+        "name": "ds-color-text",
+        "value": {
+          "dark": "#F2F2EC",
+          "light": "#121212"
+        },
+        "usage": "Primary text."
+      },
+      {
+        "name": "ds-color-muted",
+        "value": {
+          "dark": "#A9AAA1",
+          "light": "#5C5C57"
+        },
+        "usage": "Secondary text, hints, captions."
+      },
+      {
+        "name": "ds-color-accent",
+        "value": {
+          "dark": "#9FD3AA",
+          "light": "#2F5D3A"
+        },
+        "usage": "The single accent: primary action, links, focus ring, glow."
+      },
+      {
+        "name": "ds-color-on-accent",
+        "value": {
+          "dark": "#0D1A10",
+          "light": "#FFFFFF"
+        },
+        "usage": "Text and icons on the accent fill."
+      },
+      {
+        "name": "ds-color-success",
+        "value": {
+          "dark": "#7CC796",
+          "light": "#1F6B3B"
+        },
+        "usage": "Paid, in stock, delivered."
+      },
+      {
+        "name": "ds-color-warning",
+        "value": {
+          "dark": "#EDB64F",
+          "light": "#8A5A00"
+        },
+        "usage": "Low stock, reservation running out."
+      },
+      {
+        "name": "ds-color-danger",
+        "value": {
+          "dark": "#FF7A6E",
+          "light": "#B3261E"
+        },
+        "usage": "Errors, failed payment, out of stock."
+      },
+      {
+        "name": "ds-color-info",
+        "value": {
+          "dark": "#8DBBEA",
+          "light": "#1F5A99"
+        },
+        "usage": "Neutral notices and platform markers."
+      }
+    ]
+  },
+  "type": {
+    "tokens": [
+      {
+        "name": "ds-font-display",
+        "value": "\"Instrument Sans Variable\", \"Instrument Sans Fallback\", system-ui, sans-serif",
+        "usage": "Display and heading face."
+      },
+      {
+        "name": "ds-font-body",
+        "value": "\"Instrument Sans Variable\", \"Instrument Sans Fallback\", system-ui, sans-serif",
+        "usage": "Body and control face."
+      },
+      {
+        "name": "ds-font-mono",
+        "value": "\"JetBrains Mono Variable\", \"JetBrains Mono Fallback\", ui-monospace, monospace",
+        "usage": "Event names, ids, timestamps."
+      },
+      {
+        "name": "ds-display-case",
+        "value": "none",
+        "usage": "Case of display and heading styles."
+      }
+    ]
+  },
+  "shape": {
+    "tokens": [
+      {
+        "name": "ds-radius",
+        "value": "{ds-radius-none}",
+        "usage": "Corner radius of every surface and control in this skin."
+      },
+      {
+        "name": "ds-border",
+        "value": "{ds-border-hairline}",
+        "usage": "Edge width of every surface and control in this skin."
+      }
+    ]
+  }
+}

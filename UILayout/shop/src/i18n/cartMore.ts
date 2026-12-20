@@ -1,0 +1,26 @@
+export const cartMoreText = {
+  en: {
+    dismiss: 'Dismiss',
+    stockChanged: 'Stock moved since you added these',
+    soldOutMoved: (name: string) => `${name} sold out in the meantime, so it moved to saved for later.`,
+    giftCardApply: 'Use card',
+    giftCardOn: (code: string) => `Gift card ${code}`,
+    giftOn: 'Gift mode is on',
+    gapTitle: 'One piece away from free delivery',
+    wishSoldOut: 'Sold out for now',
+    alertsLabel: 'Alerts',
+    savedCount: (n: number) => `${n} waiting`,
+  },
+  pl: {
+    dismiss: 'Zamknij',
+    stockChanged: 'Stan magazynu zmienił się od dodania do koszyka',
+    soldOutMoved: (name: string) => `${name}: w międzyczasie wyprzedane, więc trafia do zapisanych na później.`,
+    giftCardApply: 'Użyj karty',
+    giftCardOn: (code: string) => `Karta podarunkowa ${code}`,
+    giftOn: 'Tryb prezentu włączony',
+    gapTitle: 'Jeden przedmiot dzieli cię od darmowej dostawy',
+    wishSoldOut: 'Chwilowo wyprzedane',
+    alertsLabel: 'Powiadomienia',
+    savedCount: (n: number) => `Czeka: ${n}`,
+  },
+};

@@ -2,69 +2,108 @@
   "id": "forge",
   "name": "Forge",
   "note": "KOVAN, the default",
-  "modes": ["dark", "light"],
+  "modes": [
+    "dark",
+    "light"
+  ],
   "motion": "Weight, heat, glow: slow and physical, one glowing element at a time.",
   "imagery": "The product is the hero on a near-black ground, lit warm from one side; no gradients, no stock photographs.",
   "color": {
     "tokens": [
       {
         "name": "ds-color-ground",
-        "value": { "dark": "#0E0C0A", "light": "#F5F0E8" },
+        "value": {
+          "dark": "#0E0C0A",
+          "light": "#F5F0E8"
+        },
         "usage": "Page ground."
       },
       {
         "name": "ds-color-surface",
-        "value": { "dark": "#181410", "light": "#FFFFFF" },
+        "value": {
+          "dark": "#181410",
+          "light": "#FFFFFF"
+        },
         "usage": "Cards, panels, inputs."
       },
       {
         "name": "ds-color-raised",
-        "value": { "dark": "#231D18", "light": "#EBE4D9" },
+        "value": {
+          "dark": "#231D18",
+          "light": "#EBE4D9"
+        },
         "usage": "Menus, hovered cards, overlays."
       },
       {
         "name": "ds-color-line",
-        "value": { "dark": "#3A3029", "light": "#CFC4B5" },
+        "value": {
+          "dark": "#3A3029",
+          "light": "#CFC4B5"
+        },
         "usage": "Hairlines and control edges."
       },
       {
         "name": "ds-color-text",
-        "value": { "dark": "#F4EDE4", "light": "#1A1512" },
+        "value": {
+          "dark": "#F4EDE4",
+          "light": "#1A1512"
+        },
         "usage": "Primary text."
       },
       {
         "name": "ds-color-muted",
-        "value": { "dark": "#B0A294", "light": "#5E5348" },
+        "value": {
+          "dark": "#B0A294",
+          "light": "#5E5348"
+        },
         "usage": "Secondary text, hints, captions."
       },
       {
         "name": "ds-color-accent",
-        "value": { "dark": "#FF5A1F", "light": "#B93A08" },
+        "value": {
+          "dark": "#FF5A1F",
+          "light": "#B93A08"
+        },
         "usage": "The single accent: primary action, links, focus ring, glow."
       },
       {
         "name": "ds-color-on-accent",
-        "value": { "dark": "#160903", "light": "#FFFFFF" },
+        "value": {
+          "dark": "#160903",
+          "light": "#FFFFFF"
+        },
         "usage": "Text and icons on the accent fill."
       },
       {
         "name": "ds-color-success",
-        "value": { "dark": "#7CC796", "light": "#1F6B3B" },
+        "value": {
+          "dark": "#7CC796",
+          "light": "#1F6B3B"
+        },
         "usage": "Paid, in stock, delivered."
       },
       {
         "name": "ds-color-warning",
-        "value": { "dark": "#EDB64F", "light": "#8A5A00" },
+        "value": {
+          "dark": "#EDB64F",
+          "light": "#8A5A00"
+        },
         "usage": "Low stock, reservation running out."
       },
       {
         "name": "ds-color-danger",
-        "value": { "dark": "#FF7A6E", "light": "#B3261E" },
+        "value": {
+          "dark": "#FF7A6E",
+          "light": "#B3261E"
+        },
         "usage": "Errors, failed payment, out of stock."
       },
       {
         "name": "ds-color-info",
-        "value": { "dark": "#8DBBEA", "light": "#1F5A99" },
+        "value": {
+          "dark": "#8DBBEA",
+          "light": "#1F5A99"
+        },
         "usage": "Neutral notices and platform markers."
       }
     ]
@@ -73,17 +112,17 @@
     "tokens": [
       {
         "name": "ds-font-display",
-        "value": "\"Barlow Condensed\", \"Arial Narrow\", sans-serif",
+        "value": "\"Barlow Condensed\", \"Barlow Condensed Fallback\", \"Arial Narrow\", sans-serif",
         "usage": "Display and heading face."
       },
       {
         "name": "ds-font-body",
-        "value": "\"Instrument Sans\", system-ui, sans-serif",
+        "value": "\"Instrument Sans Variable\", \"Instrument Sans Fallback\", system-ui, sans-serif",
         "usage": "Body and control face."
       },
       {
         "name": "ds-font-mono",
-        "value": "\"JetBrains Mono\", ui-monospace, monospace",
+        "value": "\"JetBrains Mono Variable\", \"JetBrains Mono Fallback\", ui-monospace, monospace",
         "usage": "Event names, ids, timestamps."
       },
       {

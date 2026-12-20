@@ -20,6 +20,10 @@ export default defineConfig({
       '@react-three/drei',
       'lucide-react',
       '@testing-library/react',
+      '@fontsource-variable/instrument-sans',
+      '@fontsource-variable/bricolage-grotesque',
+      '@fontsource-variable/jetbrains-mono',
+      '@fontsource/barlow-condensed',
     ],
   },
   server: {

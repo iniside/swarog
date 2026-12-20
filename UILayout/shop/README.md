@@ -1,0 +1,187 @@
+# KOVAN demo shop
+
+A working mockup of a shop built on Swarog. KOVAN is a made-up Polish forge that sells hand-forged
+kitchen knives, pans, axes and fire tools. **Nothing is sold and no money moves**: every screen runs on
+mock data behind one typed API layer (`src/api/`).
+
+The app is built only from the KOVAN design system in `../shop-design-system/` (tokens, skins,
+components, 3D viewer). Nothing from the design system is copied into this folder.
+
+## Run it
+
+Needs Node 24 or newer.
+
+```bash
+cd UILayout/shop
+npm install
+npm run dev        # development server
+npm run build      # production build into dist/ (relative paths: open dist/index.html from any static server)
+npm run typecheck  # TypeScript, strict
+npm test           # token checks and the "no raw styles in app code" check
+npm run tokens     # regenerate ../shop-design-system/tokens.css and theme.generated.css from tokens.json + skins/*.json
+```
+
+The repository also serves the built app: start the `admin-mockups` preview (a static server on
+`UILayout/`) and open `http://localhost:8765/shop/dist/index.html`.
+
+Routes are hash routes (`index.html#/cart`). Inside an iframe the app switches to an in-memory router,
+so it can be embedded without touching the host page's address.
+
+## The demo bar
+
+The slim bar at the top of every shop page:
+
+| Control | What it does |
+| --- | --- |
+| Play demo | Runs one scripted journey with "Under the hood" on: intent search → product → 3D configurator → cart → checkout → payment confirmation → ERP confirmation → shipment → delivered. It calls the same flow functions the pages call (`src/demo/play.ts`). |
+| Jump to a state | Search box over 122 named states: every page, and each page's edge cases (reservation expiring, payment declined, out of stock after payment, amount mismatch, empty, loading, backend down …). |
+| Forge / Paper / Pop | Switches the skin live. |
+| Dark / Light | Each skin has both. |
+| Shopper / Business | B2C or B2B view (net prices, company features). |
+| PL / EN | Every string is in both languages. Prices are in PLN. |
+| Network | Normal, slow, empty, backend down: drives the loading, empty and error state of every page. |
+| Under the hood | Shows what the platform does: an animated system diagram (Shop, Swarog, Odoo, Stripe), a live event stream with payloads, and markers on data that came from the ERP or the payment provider. A side rail from 1536 px wide; a button with a live ticker below that. |
+
+Features the backend does not have yet are marked **Planned** in the event stream and in the library.
+
+## Page map
+
+### Shop
+
+| Route | Page |
+| --- | --- |
+| `/` | Home: hero, categories, "Forged this week" drop with countdown and waitlist, personalised rows, proof, how it is made |
+| `/products` | Product listing: filters in the URL (`category`, `max`, `stock`, `wood`, `engr`, `rating`, `sort`), grid or list, mobile filter drawer |
+| `/search?q=` | Search: classic results with facets and "did you mean", or the agent's reasoned picks for a request written in plain words |
+| `/product/:id` | Product page: gallery and 3D view, variants, live stock, engraving, buy box, ask-the-agent, specs, care, reviews with agent summary, questions, bundles, recommendations |
+| `/product/:id/configure` | 3D configurator: handle wood, finish, engraving, live itemised price |
+| `/compare` | Compare up to three products, with the agent's comparison on one criterion |
+| `/wishlist` | Wishlist with price-drop and back-in-stock alerts |
+| `/cart` | Cart: stock re-check, one-supplier rule, save for later, gift mode, sets, promo and gift-card codes, free-delivery meter |
+
+### Checkout
+
+| Route | Page |
+| --- | --- |
+| `/checkout` | Sign in or continue as guest; starting reserves the stock for 35 minutes |
+| `/checkout/address` | Address (saved addresses, company and NIP in the business view, gift recipient and date) |
+| `/checkout/delivery` | Courier, parcel locker picked on a map, pickup at the forge |
+| `/checkout/payment` | Review and pay (card or BLIK) |
+| `/pay/:checkoutId` | Simulated payment-provider page (outside the shop shell; test values only; demo outcome picker) |
+| `/checkout/confirming/:orderId` | "Confirming your payment": the order is pending until the provider's confirmation arrives |
+| `/checkout/confirmed/:orderId` | Order confirmed |
+| `/checkout/expired` | Reservation expired; reserve again |
+
+### Account
+
+| Route | Page |
+| --- | --- |
+| `/signin`, `/register`, `/reset` | Sign in, register, reset password |
+| `/account` | Overview |
+| `/account/profile`, `/account/addresses`, `/account/notifications` | Profile and settings |
+| `/account/orders` | Order history |
+| `/account/orders/:id` | Order detail in every order and shipment state, live tracking, the four edge cases, the agent's plain-words explanation |
+| `/account/orders/:id/return` | Return request: guided conversation or classic form |
+| `/account/returns/:id` | Refund status |
+| `/account/loyalty` | Points and tiers |
+| `/account/subscriptions` | Subscriptions (care oil, sharpening) |
+| `/account/alerts` | Back-in-stock, price-drop and drop-waitlist alerts |
+| `/account/gift-cards` | Gift cards: balance, buy, send on a date |
+| `/account/agent` | My agent: connection, budget and limits, approvals, activity |
+
+### Business (B2B)
+
+| Route | Page |
+| --- | --- |
+| `/b2b` | Company account (or the entry prompt) |
+| `/b2b/users` | Company users, roles, spending limits |
+| `/b2b/bulk` | Bulk order from a pasted list of codes |
+| `/b2b/catalogue` | Net-price catalogue with quantity breaks |
+| `/b2b/invoices` | Invoices; `?invoice=<id>` opens one as a Polish VAT invoice |
+| `/b2b/approvals` | Order approvals: manager and buyer views |
+
+### Other
+
+| Route | Page |
+| --- | --- |
+| `/about` | About the forge and this demo |
+| `/care`, `/care/:id` | Care guides |
+| `/contact`, `/faq` | Contact form (sends nothing), searchable FAQ |
+| `/library` | Component library: every token and component in every state; a switch shows each specimen in all three skins |
+| `/maintenance` | Maintenance page (outside the shop shell) |
+| any other path | 404 |
+
+The assistant chat panel opens from "Ask" in the header on every shop page.
+
+## Where things live
+
+```
+src/api/contract/   typed contracts, one per area (catalog, orders, checkout, account, agent, b2b, browse, content, help)
+src/api/            the mock implementations behind those contracts; src/api/mock/seed/ holds the data
+src/api/mock/control.ts   latency and fault switch used by every call (respond())
+src/state/          client state: cart, checkout flow, session, settings, lists, chat, hood events, demo clock
+src/pages/          one file per page
+src/features/       page parts grouped by area (agent, checkout, orders, product, browse, b2b, hood, library …)
+src/i18n/           bilingual dictionaries, one per area
+src/demo/           demo states (states/*.ts) and the Play demo script (play.ts)
+src/app/            router (Root.tsx), shell, demo bar, state views
+tests/              token checks and the rule that app code has no inline styles, raw colours or arbitrary values
+```
+
+Swapping the mock for a real backend means implementing the contracts in `src/api/contract/`.
+
+### 3D models
+
+The viewer draws a procedural model for every product (blade, pan, axe …) from the design system's
+`src/three/procedural.ts`. To use a real model, put a `.gltf` or `.glb` file next to
+`../shop-design-system/src/three/models/chef-knife.gltf` and add it to the `models` map in
+`src/api/mock/seed/catalog.ts` (family id → file URL). The chef knife already loads a glTF file this
+way. If a file fails to load, the viewer falls back to the procedural model.
+
+### Scripted checks
+
+`window.kovanDemo.states()` lists the demo states; `window.kovanDemo.enter(id)` prepares one and
+returns its path. This is how the states were swept in a browser.
+
+## What was checked
+
+- `npm run typecheck`: clean. `npm test`: 64 of 64 pass. `npm run build`: builds.
+- Every route and all 122 demo states were opened in a browser at desktop width, and again at 375 px:
+  each renders its heading, none crashes, the console stays free of errors, and no page scrolls sideways
+  at 375 px (one exception below).
+- Play demo was watched end to end once (search → … → order confirmed).
+- Looked at by eye: home, product, configurator, agent search, cart, checkout steps, order confirmed,
+  order detail, the hood rail, Forge dark and Pop light, the mobile home and delivery step.
+
+## Missing or partial
+
+Not everything was looked at by eye, and nothing was tested with a screen reader. Known gaps:
+
+- **Accessibility is built in but not audited.** Focus handling, live regions and keyboard patterns are in
+  the components; no manual keyboard pass over every page and no screen-reader pass was done. The `line`
+  colour on the page background is below 3:1 (it is decorative; controls carry a second cue).
+  `Button size="sm"` and `Chip` are 36 px high, under the 44 px target, and are used in dense rows.
+- **No component or end-to-end tests.** The tests cover the token build and the styling rule only.
+- **`/pay/:id` and `/maintenance` have no demo bar** (they are deliberately outside the shop shell). The
+  provider page shows the Play demo caption; leaving maintenance is by its link back to the shop.
+- **Play demo does not drive the chat panel**; the agent part of the run is the intent search.
+- **Hood rail needs 1536 px.** Below that the panel is a sheet behind a button; a ticker shows each new event.
+- **One real glTF model** (chef knife, generated by a script). Every other product uses the procedural model.
+- **Checkout rescue:** "Keep my place" confirms and emits a planned event but does not move the timer;
+  undoing a swap restores the cart, not the reservation list.
+- **Cart:** the "stock moved since you added this" banner is coded but the mock stock never changes, so it
+  does not show. Saved-for-later items can be moved back but not deleted.
+- **Orders:** "Pay the rest" on an amount mismatch resolves through the mock without a payment page.
+  The expected refund date is an estimate (5 days).
+- **Returns:** whole lines only in the guided flow; an exchange is recorded as a reason; no seeded return
+  is in the rejected state; the note in the classic form is not stored.
+- **Notifications:** the loyalty topic and "pause everything" are kept locally, not in the account API.
+- **B2B:** undo of an approval decision bypasses the mock API. The open VAT invoice is 7 px wider than a
+  375 px screen. Seller and bank details on invoices are deliberately fake.
+- **Library:** with "all three skins" on, radio groups in the three copies of a specimen share a name, so
+  picking in one copy can clear another. `ProviderFrame`, `Article` and `MobileNav` are described, not
+  mounted (they own a page landmark or are fixed to the screen).
+- **Polish copy** is written to be gender-neutral but was not proofread by a native reader.
+- **Bundle:** one 1.7 MB script (530 kB gzipped) plus a 600 kB 3D chunk; no route-level code splitting.
+- **Agent features are scripted.** Search, answers, summaries and the chat follow rules over the mock data
+  (`src/features/agent/`); there is no model call.

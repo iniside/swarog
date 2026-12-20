@@ -1,0 +1,56 @@
+export const shellText = {
+  en: {
+    jump: 'Jump to a state',
+    jumpShort: 'States',
+    pickerTitle: 'Jump to a state',
+    search: 'Find a state',
+    searchPlaceholder: 'Checkout expired, refund, B2B…',
+    count: (n: number) => (n === 1 ? '1 state' : `${n} states`),
+    none: (q: string) => `No state matches "${q}". Try a page name or a word like "refund".`,
+    current: 'You are here',
+    close: 'Close',
+    controls: 'Controls',
+    controlsTitle: 'Demo controls',
+    network: 'Network',
+    netNormal: 'Normal network',
+    netSlow: 'Slow network',
+    netEmpty: 'Empty responses',
+    netDown: 'Backend down',
+    play: 'Play demo',
+    stop: 'Stop',
+    stopDemo: 'Stop the demo',
+    playing: 'Demo playing',
+    step: (step: number, total: number) => `Step ${step} of ${total}`,
+    progress: 'Demo progress',
+  },
+  pl: {
+    jump: 'Przejdź do stanu',
+    jumpShort: 'Stany',
+    pickerTitle: 'Przejdź do stanu',
+    search: 'Znajdź stan',
+    searchPlaceholder: 'Wygasła rezerwacja, zwrot, B2B…',
+    count: (n: number) => {
+      const tens = n % 100;
+      const ones = n % 10;
+      if (n === 1) return '1 stan';
+      if (ones >= 2 && ones <= 4 && (tens < 12 || tens > 14)) return `${n} stany`;
+      return `${n} stanów`;
+    },
+    none: (q: string) => `Żaden stan nie pasuje do „${q}”. Spróbuj nazwy strony albo słowa w rodzaju „zwrot”.`,
+    current: 'Tu jesteś',
+    close: 'Zamknij',
+    controls: 'Ustawienia',
+    controlsTitle: 'Ustawienia demo',
+    network: 'Sieć',
+    netNormal: 'Zwykła sieć',
+    netSlow: 'Wolna sieć',
+    netEmpty: 'Puste odpowiedzi',
+    netDown: 'Backend nie działa',
+    play: 'Odtwórz demo',
+    stop: 'Zatrzymaj',
+    stopDemo: 'Zatrzymaj demo',
+    playing: 'Demo w toku',
+    step: (step: number, total: number) => `Krok ${step} z ${total}`,
+    progress: 'Postęp demo',
+  },
+};

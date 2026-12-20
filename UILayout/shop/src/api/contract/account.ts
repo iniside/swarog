@@ -1,0 +1,140 @@
+import type { Lang, Text } from './catalog';
+import type { Address } from './orders';
+
+export interface Profile {
+  customer_id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  language: Lang;
+  member_since: number;
+  password_changed_at: number;
+}
+
+export interface SavedAddress {
+  id: string;
+  label: string;
+  address: Address;
+  is_default: boolean;
+}
+
+export type Channel = 'email' | 'sms' | 'push';
+export type Topic = 'orders' | 'back_in_stock' | 'price_drops' | 'drops' | 'agent_approvals';
+export type NotificationSettings = Record<Topic, Record<Channel, boolean>>;
+
+export type TierId = 'apprentice' | 'journeyman' | 'master';
+
+export interface Tier {
+  id: TierId;
+  name: Text;
+  threshold: number;
+  perks: Text[];
+}
+
+export interface PointsEntry {
+  id: string;
+  at: number;
+  label: Text;
+  points: number;
+  order_id?: string;
+}
+
+export interface Voucher {
+  code: string;
+  amount: number;
+  points: number;
+  created_at: number;
+}
+
+export interface LoyaltyAccount {
+  balance: number;
+  year_points: number;
+  history: PointsEntry[];
+  vouchers: Voucher[];
+}
+
+export type SubscriptionState = 'active' | 'paused' | 'cancelled';
+
+export interface Subscription {
+  id: string;
+  family_id: string;
+  product_id: string;
+  quantity: number;
+  interval_months: number;
+  next_at: number;
+  unit_price: number;
+  state: SubscriptionState;
+  started_at: number;
+  skipped?: number;
+}
+
+export type GiftCardState = 'active' | 'scheduled' | 'spent';
+
+export interface GiftCardEntry {
+  at: number;
+  label: Text;
+  amount: number;
+}
+
+export interface GiftCard {
+  code: string;
+  initial: number;
+  state: GiftCardState;
+  received_from?: string;
+  recipient?: string;
+  message?: string;
+  deliver_on?: number;
+  bought: boolean;
+  history: GiftCardEntry[];
+}
+
+export interface GiftCardPurchase {
+  amount: number;
+  recipient_name: string;
+  recipient_email: string;
+  message: string;
+  deliver_on: number;
+}
+
+export interface AlertTargets {
+  price_targets: Record<string, number>;
+  stock_since: Record<string, number>;
+}
+
+export interface Registration {
+  name: string;
+  email: string;
+  password: string;
+  marketing: boolean;
+}
+
+export interface AuthApi {
+  signIn(email: string, password: string): Promise<{ customer_id: string }>;
+  register(input: Registration): Promise<{ customer_id: string }>;
+  requestReset(email: string): Promise<void>;
+  completeReset(password: string): Promise<void>;
+}
+
+export interface AccountApi {
+  profile(customer_id: string): Promise<Profile>;
+  saveProfile(customer_id: string, patch: Partial<Omit<Profile, 'customer_id' | 'member_since'>>): Promise<Profile>;
+  changePassword(customer_id: string, current: string, next: string): Promise<void>;
+  addresses(customer_id: string): Promise<SavedAddress[]>;
+  saveAddress(customer_id: string, address: Omit<SavedAddress, 'id' | 'is_default'> & { id?: string }): Promise<SavedAddress>;
+  removeAddress(customer_id: string, id: string): Promise<SavedAddress>;
+  restoreAddress(customer_id: string, address: SavedAddress): Promise<void>;
+  setDefaultAddress(customer_id: string, id: string): Promise<void>;
+  notifications(customer_id: string): Promise<NotificationSettings>;
+  saveNotifications(customer_id: string, settings: NotificationSettings): Promise<void>;
+  loyalty(customer_id: string): Promise<LoyaltyAccount>;
+  redeem(customer_id: string, points: number): Promise<Voucher>;
+  subscriptions(customer_id: string): Promise<Subscription[]>;
+  startSubscription(customer_id: string, input: { product_id: string; interval_months: number }): Promise<Subscription>;
+  updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skipped' | 'quantity'>>): Promise<Subscription>;
+  giftCards(customer_id: string): Promise<GiftCard[]>;
+  buyGiftCard(customer_id: string, input: GiftCardPurchase): Promise<GiftCard>;
+  checkGiftCard(code: string): Promise<{ code: string; balance: number } | null>;
+  alertTargets(customer_id: string): Promise<AlertTargets>;
+  setPriceTarget(customer_id: string, family_id: string, target: number): Promise<void>;
+}

@@ -121,6 +121,9 @@ const themeRules = [
     (token, key) => ({
       utilities: [
         ...utility(`border-${key}`, [['border-width', ref(token.name)]]),
+        ...[['t', 'top'], ['b', 'bottom'], ['l', 'left'], ['r', 'right']].flatMap(([short, side]) =>
+          utility(`border-${short}-${key}`, [[`border-${side}-width`, ref(token.name)]]),
+        ),
         ...utility(`outline-${key}`, [['outline-width', ref(token.name)]]),
         ...utility(`outline-offset-${key}`, [['outline-offset', ref(token.name)]]),
       ],
