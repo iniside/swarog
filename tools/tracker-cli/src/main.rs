@@ -108,7 +108,7 @@ commands:
   agent disable|enable|delete <agent>
   project show [--project <key>]
   project repository [--project <key>] <repo-id | ->
-  milestone list [--project <key>]   (the roadmap: each milestone with state, due date, done/total and the not-done counts, then the open items on none)
+  milestone list [--project <key>]   (the roadmap: each milestone with state, due date, done/total and the not-done counts, then the count of open items on none)
   milestone show <milestone> [--project <key>]   (a title, matched ignoring case, or an id)
   milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--project <key>] [--on-behalf-of <user>] [--model <m>]
   milestone edit <milestone> (--expected-version <n> | --current) [--title <t>] [--due <d>] [--body <text> | --body-file <path|->]

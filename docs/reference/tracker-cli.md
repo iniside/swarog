@@ -93,6 +93,12 @@ limit in `docs/todo/tracker.md`). The profile's account is not changed by `--mod
 ready [--project <key>] [--limit <n>]
 project show [--project <key>]
 project repository [--project <key>] <repo-id | ->
+milestone list [--project <key>]
+milestone show <milestone> [--project <key>]
+milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--project <key>]
+milestone edit <milestone> (--expected-version <n> | --current) [--title <t>] [--due <d>] [--body <text> | --body-file <path|->]
+               [--clear description|due]... [--project <key>]
+milestone close|reopen|delete <milestone> (--expected-version <n> | --current) [--project <key>]
 claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
 unclaim [--claim <item>]
 renew [--claim <item>] [--ttl <secs>]
@@ -123,7 +129,7 @@ commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item
         [--by <user-id>] [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
 set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
-           [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>] [--clear <field>]...
+           [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--milestone <title|id>] [--owner <h>] [--delegate <h>] [--clear <field>]...
 link <item> <kind> <to-kind> <to>
 unlink <item> <kind> <to-kind> <to>
 ```
@@ -134,7 +140,10 @@ unlink <item> <kind> <to-kind> <to>
 - Writes name the user they act for with `--on-behalf-of`, else `TRACKER_ON_BEHALF_OF`, else the profile's, and the
   model with `--model`, else `TRACKER_MODEL`.
 - `set-fields` sends only the fields given; the repeated `--flag` values are the item's whole new set, and `--clear`
-  (`delegate`, `area`, `flags`, `body` or `priority`) empties a field.
+  (`delegate`, `area`, `flags`, `body`, `priority` or `milestone`) empties a field. `--milestone` puts the item on a
+  milestone of its project: a title (case-insensitive) or a uuid. A milestone the project lacks or one that is closed is
+  refused before any write, and `--milestone` with `--clear milestone` is a usage error. Given with other fields it is a second
+  call after the fields; if that call fails, the message ends "(the fields were set, at version <n>)".
 - `project show` prints the project's key, name, visibility, linked Lore repository and the actions the caller holds.
   `project repository <repo-id>` links the project to a Lore repository and `-` unlinks it. Linking needs project admin
   plus lorehub `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
@@ -153,8 +162,12 @@ unlink <item> <kind> <to-kind> <to>
   `type`; `linked:<KEY-n>`; and words. `milestone:` takes a milestone title of the project, case-insensitive and
   double-quoted when it holds a space (`milestone:"Ashfall Alpha"`); a title the project lacks is Invalid and the error names
   the project's titles. `--fields` accepts `milestone` (the milestone's id and title); the default fields leave it out.
-- Milestones and duplicate pairs have no CLI command or flag. A milestone is created, edited, closed and set on an item in the
-  portal ([lore-portal](lore-portal.md)); `link` and `unlink` refuse kind `milestone` (Invalid). A merge of two items
+- `milestone list` prints the project's roadmap: each milestone with state, due date, done/total and the not-done counts, then
+  the count of open items on no milestone. `<milestone>` is a title, matched ignoring case, or an id, and closed milestones match.
+  `create`, `edit`, `close`, `reopen` and `delete` need write on the project; `--body` is the description, `--due` the due
+  date and `--clear description|due` empties one. `show` always tags an item on a milestone with `[<title>]`;
+  `list` does so only with `--fields milestone`.
+- Duplicate pairs have no CLI command or flag; `link` and `unlink` refuse kind `milestone` (Invalid). A merge of two items
   (`tracker.mergeItems`, project admin, portal only) leaves the merged item in state `duplicate` with a `duplicates` link to the
   survivor. The pair states `pending`, `dismissed`, `later` and `merged` belong to the portal's Duplicates page.
 - `state` moving an item out of `in-progress` deletes that claim from the local claim file, because the server
@@ -486,6 +499,8 @@ Runbook for an implementer and a reviewer agent on one repository:
    `agent-implementer` holds the tracker item ops and the review ops list, openCounts, get, create, edit, ready,
    setReviewers, comment, resolve, viewed, viewedFiles, close, reopen, rules and overrideReview; `agent-reviewer` holds
    tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
+   Of the milestone ops the implementer holds `tracker.listMilestones`, `tracker.getMilestone` and `tracker.setItemMilestone`, the
+   reviewer the two reads; neither holds the milestone writes (create, edit, close, reopen, delete).
    Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
