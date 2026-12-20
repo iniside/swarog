@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 7
+Version: 8
 
 Priority: next
 Area: store
@@ -129,7 +129,7 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   mode). The order state moves only on a verified provider event or `status()`, never on the customer's return redirect.
   One constant, `CHECKOUT_TTL` (35 min: Stripe's minimum session expiry is 30 min counted from its own session creation, so 5 min of margin; owner, 2026-12-20), sets both the reservation expiry and the
   provider session expiry: start checkout sets the order and reservation expiry to now + `CHECKOUT_TTL`, and begin payment
-  moves both to now + `CHECKOUT_TTL` and gives the provider session the same instant (owner, 2026-12-20); cancelling a pending order also expires its provider session; the expire job asks `status()` first, a session counts as closed only when the provider confirms it expired or paid, and a paid answer revives the order with `paid_after_cancel` (owner, 2026-12-20). Webhooks land at
+  moves both to now + `CHECKOUT_TTL` and gives the provider session the same instant (owner, 2026-12-20); cancelling a pending order also expires its provider session; the expire job asks `status()` first, a session counts as closed only when the provider confirms it expired or paid, and a paid answer revives the order with `paid_after_cancel` (owner, 2026-12-20). The provider `status(order, payment_ref)` answers two questions (owner, 2026-12-20, step 5 review): with no payment ref it is the order's combined answer over its sessions (paid if any is paid, expired only when none is open); with a payment ref it answers for that payment only, which the refund check uses. Webhooks land at
   `/store/webhooks/<provider>` in a store-owned inbox unique on `(provider, event_id)`; the state change and its event are
   emitted in the inbox insert's transaction. Pending orders and refunds are reconciled through `status()` on the
   `store-reconcile` schedule by a worker outside any delivery transaction; no transaction is held across a provider call.
