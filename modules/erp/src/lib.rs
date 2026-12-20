@@ -36,9 +36,9 @@ use sealing::Kek;
 use shippingapi::Shipments;
 use storeapi::CatalogFeed;
 
-const SCHEMA_DDL: &str = r#"
-CREATE SCHEMA IF NOT EXISTS erp;
+const SCHEMA_CREATE_DDL: &str = "CREATE SCHEMA IF NOT EXISTS erp;";
 
+const SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS erp.order_jobs (
 	order_id        text        CONSTRAINT order_jobs_pkey PRIMARY KEY CHECK (octet_length(order_id) BETWEEN 1 AND 128),
 	user_id         text        NOT NULL DEFAULT '',
@@ -139,8 +139,6 @@ CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (
 "#;
 
 const SECRETS_DDL: &str = r#"
-CREATE SCHEMA IF NOT EXISTS erp;
-
 CREATE TABLE IF NOT EXISTS erp.secrets (
 	name       text        CONSTRAINT secrets_pkey PRIMARY KEY,
 	nonce      bytea       NOT NULL,
@@ -154,7 +152,7 @@ pub async fn set_odoo_key(pool: &sqlx::PgPool, kek: Option<OsString>, key: &str)
     if key.trim().is_empty() {
         anyhow::bail!("erp: the Odoo API key is empty");
     }
-    Ddl::new(pool).sql(SECRETS_DDL).run().await?;
+    Ddl::new(pool).sql(SCHEMA_CREATE_DDL).sql(SECRETS_DDL).run().await?;
     secrets::store_secret(pool, &kek, secrets::ODOO_API_KEY, key).await
 }
 
@@ -263,6 +261,7 @@ impl Module for ErpModule {
             odoo: None,
         };
         Ddl::new(pool)
+            .sql(SCHEMA_CREATE_DDL)
             .sql(SCHEMA_DDL)
             .sql(SECRETS_DDL)
             .index(
