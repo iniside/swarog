@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KOVAN shop: home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0C0A}
+a{color:#F4EDE4}a:hover{color:#FF5A1F}
+button,input{font-family:inherit}
+@keyframes ember{from{opacity:.55}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="background: #0E0C0A; color: #F4EDE4; font-family: 'Instrument Sans', system-ui, sans-serif; font-size: 16px; line-height: 1.5">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 24px; background: #F4EDE4; color: #160903; font-size: 13px; font-weight: 600">
+<span style="font-family: 'JetBrains Mono', monospace; font-weight: 500">DEMO</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">Skin: Forge ▾</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">Dark</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">Under the hood: off</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">B2C</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">EN</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">State: Home · default ▾</span>
+<span style="flex: 1"></span>
+<span style="padding: 4px 12px; background: #C2410C; color: #FFFFFF; border-radius: 2px">▶ Play demo</span>
+</div>
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 40px; padding: 20px clamp(20px, 5vw, 80px); border-bottom: 1px solid #231D18">
+<a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none">
+<svg width="32" height="32" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="5" r="2.5" fill="#FF5A1F"></circle><path d="M4 14H34V12H44V18C44 21 40 24 34 24H31C30 28 30 31 33 34H36V39H12V34H15C18 31 18 28 17 24C11 24 6 20 4 14Z" fill="#F4EDE4"></path></svg>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 30px; letter-spacing: 0.14em; line-height: 1">KOVAN</span>
+</a>
+<nav style="display: flex; flex-wrap: wrap; gap: 8px 28px; font-weight: 600; font-size: 15px">
+<a href="#" style="text-decoration: none">Knives</a><a href="#" style="text-decoration: none">Pans</a><a href="#" style="text-decoration: none">Axes and fire</a><a href="#" style="text-decoration: none">Home and care</a><a href="#" style="text-decoration: none; color: #FF5A1F">This week's drop</a>
+</nav>
+<div style="flex: 1 1 280px; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; background: #181410; border: 1px solid #3A3029; border-radius: 2px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B0A294" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+<input type="text" aria-label="Search or describe what you need" placeholder="Try “gift for my father who cooks a lot, under 400 zł”" style="flex: 1; min-width: 0; background: transparent; border: 0; color: #F4EDE4; font-size: 15px; outline: none">
+</div>
+<div style="display: flex; gap: 4px">
+<button type="button" aria-label="Wishlist" style="width: 44px; height: 44px; background: transparent; border: 0; color: #F4EDE4"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"></path></svg></button>
+<button type="button" aria-label="Account" style="width: 44px; height: 44px; background: transparent; border: 0; color: #F4EDE4"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c1-5 15-5 16 0"></path></svg></button>
+<button type="button" aria-label="Cart, 2 items" style="position: relative; width: 44px; height: 44px; background: transparent; border: 0; color: #F4EDE4"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M5 8h14l-1.5 12h-11Z"></path><path d="M9 8a3 3 0 0 1 6 0"></path></svg><span style="position: absolute; right: 2px; top: 2px; min-width: 18px; height: 18px; border-radius: 9px; background: #FF5A1F; color: #160903; font-size: 11px; font-weight: 600; line-height: 18px">2</span></button>
+</div>
+</header>
+
+<section style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 32px; padding: clamp(40px, 7vw, 104px) clamp(20px, 5vw, 80px); background: radial-gradient(ellipse 60% 80% at 82% 8%, #4A2A16 0%, #1A130E 45%, #0E0C0A 78%)">
+<div style="flex: 1 1 460px; display: flex; flex-direction: column; gap: 28px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #B0A294">Hand-forged in small batches · Wrocław</span>
+<h1 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: clamp(64px, 10vw, 152px); line-height: 0.86; text-transform: uppercase; letter-spacing: -0.01em">Struck by hand.<br><span style="color: #FF5A1F">Kept for life.</span></h1>
+<p style="margin: 0; max-width: 480px; font-size: 18px; color: #B0A294">Kitchen knives, carbon-steel pans, axes and fire tools. Each one heated, hammered and quenched at our anvil, then sent to yours.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<a href="Product.dc.html" style="height: 60px; padding: 0 28px; background: #FF5A1F; color: #160903; border-radius: 2px; font-weight: 600; font-size: 17px; text-decoration: none; display: inline-flex; align-items: center; box-shadow: 0 0 40px rgba(255,90,31,.35)">Shop the chef's knife</a>
+<a href="#drop" style="height: 60px; padding: 0 28px; border: 1px solid #3A3029; border-radius: 2px; font-weight: 600; font-size: 17px; text-decoration: none; display: inline-flex; align-items: center">See this week's drop</a>
+</div>
+</div>
+<div style="flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<svg viewBox="0 0 600 190" style="width: 100%; transform: rotate(-8deg); filter: drop-shadow(0 30px 40px rgba(0,0,0,.6))" role="img" aria-label="Placeholder silhouette of the chef's knife; a 3D render goes here"><path d="M20 118 360 62q26-4 32 18v38Z" fill="#9AA2A8"></path><path d="M20 118 392 104v14Z" fill="#D5DADD"></path><rect x="392" y="72" width="16" height="46" fill="#3A3029"></rect><path d="M408 74h152q22 2 20 26-2 18-24 18H408Z" fill="#4A3526"></path><circle cx="450" cy="96" r="5" fill="#B0A294"></circle><circle cx="520" cy="96" r="5" fill="#B0A294"></circle></svg>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 14px; color: #B0A294"><span>Chef's knife 210 mm · smoked oak</span><span><b style="color: #F4EDE4">389,00 zł</b> · <span style="color: #EDB64F">3 left</span></span></div>
+</div>
+</section>
+
+<section style="padding: clamp(40px, 6vw, 88px) clamp(20px, 5vw, 80px); display: flex; flex-direction: column; gap: 28px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 48px; text-transform: uppercase; line-height: 1">Four benches</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 20px">
+<sc-for list="{{ cats }}" as="c" hint-placeholder-count="4">
+<a href="#" style="flex: 1 1 240px; text-decoration: none; display: flex; flex-direction: column; justify-content: space-between; gap: 72px; padding: 24px; min-height: 240px; box-sizing: border-box; background: radial-gradient(ellipse at 80% 10%, #33241A 0%, #181410 60%); border: 1px solid #231D18; border-radius: 2px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">{{ c.count }}</span>
+<span style="display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 44px; text-transform: uppercase; line-height: 0.95">{{ c.name }}</span><span style="font-size: 14px; color: #B0A294">{{ c.line }}</span></span>
+</a>
+</sc-for>
+</div>
+</section>
+
+<section id="drop" style="margin: 0 clamp(20px, 5vw, 80px); padding: clamp(24px, 4vw, 56px); border: 1px solid #FF5A1F; border-radius: 2px; display: flex; flex-wrap: wrap; gap: 40px; align-items: center; background: #140F0B; box-shadow: 0 0 80px rgba(255,90,31,.12)">
+<div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 20px">
+<span style="align-self: flex-start; padding: 4px 8px; border-radius: 2px; background: #FF5A1F; color: #160903; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em">Forged this week</span>
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: clamp(48px, 6vw, 88px); text-transform: uppercase; line-height: 0.9">Damascus santoku, batch of 24</h2>
+<p style="margin: 0; max-width: 460px; color: #B0A294">120 folded layers, walnut handle. When they're gone the fire moves on to next week's piece.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center">
+<div style="display: flex; gap: 8px; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 44px; line-height: 1" role="timer" aria-label="Time left in this drop">
+<sc-for list="{{ clock }}" as="u" hint-placeholder-count="4"><span style="display: flex; flex-direction: column; align-items: center; gap: 4px"><span style="min-width: 64px; text-align: center; padding: 10px 8px; background: #181410; border: 1px solid #3A3029; border-radius: 2px; font-variant-numeric: tabular-nums">{{ u.v }}</span><span style="font-family: 'JetBrains Mono', monospace; font-weight: 400; font-size: 11px; color: #B0A294">{{ u.l }}</span></span></sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 200px; flex: 1"><div style="display: flex; justify-content: space-between; font-size: 14px"><span>17 of 24 claimed</span><span style="color: #EDB64F">7 left</span></div><div style="height: 6px; background: #231D18; border-radius: 3px"><div style="height: 6px; width: 71%; background: #FF5A1F; border-radius: 3px; box-shadow: 0 0 12px rgba(255,90,31,.6); animation: ember 1.8s cubic-bezier(.4,0,.6,1) infinite alternate"></div></div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px"><a href="#" style="height: 48px; padding: 0 20px; background: #FF5A1F; color: #160903; border-radius: 2px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center">Claim one · 1 290,00 zł</a><a href="#" style="height: 48px; padding: 0 20px; border: 1px solid #3A3029; border-radius: 2px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center">Join the waitlist for next week</a></div>
+</div>
+<div style="flex: 1 1 320px; min-width: 0; aspect-ratio: 4 / 3; background: radial-gradient(ellipse at 78% 12%, #5A3219 0%, #181410 64%); border-radius: 2px; display: flex; align-items: center; justify-content: center">
+<svg viewBox="0 0 600 190" style="width: 84%" aria-hidden="true"><path d="M40 118 330 60q46-4 62 22v36Z" fill="#8A9298"></path><path d="M70 104q60-22 120-8t120-10" stroke="#C9CFD3" stroke-width="3" fill="none"></path><path d="M60 112q70-18 130-6t150-8" stroke="#5E666C" stroke-width="3" fill="none"></path><path d="M408 74h152q22 2 20 26-2 18-24 18H408Z" fill="#6B4A2F"></path><rect x="392" y="72" width="16" height="46" fill="#3A3029"></rect></svg>
+</div>
+</section>
+
+<section style="padding: clamp(40px, 6vw, 88px) clamp(20px, 5vw, 80px); display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 48px; text-transform: uppercase; line-height: 1">Picked for you, Marta</h2>
+<span style="font-size: 14px; color: #B0A294">Why these: you bought the 28 cm pan in October and looked at the chef's knife twice this week. <a href="#" style="color: #FF5A1F">Change what we use</a></span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 20px">
+<sc-for list="{{ picks }}" as="p" hint-placeholder-count="4">
+<a href="Product.dc.html" style="flex: 1 1 240px; text-decoration: none; display: flex; flex-direction: column; gap: 12px">
+<div style="position: relative; aspect-ratio: 4 / 5; background: radial-gradient(ellipse at 75% 15%, #3B2A1D 0%, #181410 62%); border: 1px solid #231D18; border-radius: 2px; display: flex; align-items: flex-end; padding: 14px; box-sizing: border-box"><span style="font-size: 13px; color: #B0A294; line-height: 1.4">{{ p.why }}</span></div>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 24px; text-transform: uppercase; line-height: 1.1">{{ p.name }}</span>
+<span style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-weight: 600; font-size: 18px">{{ p.price }}</span><span style="font-size: 13px; color: {{ p.stockColor }}">{{ p.stock }}</span></span>
+</a>
+</sc-for>
+</div>
+</section>
+
+<section style="padding: 0 clamp(20px, 5vw, 80px) clamp(40px, 6vw, 88px); display: flex; flex-wrap: wrap; gap: 20px">
+<blockquote style="flex: 2 1 420px; margin: 0; padding: clamp(24px, 4vw, 48px); background: #181410; border-radius: 2px; display: flex; flex-direction: column; gap: 20px"><span style="color: #FF5A1F; letter-spacing: 3px" role="img" aria-label="5 of 5 stars">★★★★★</span><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: clamp(28px, 3.4vw, 44px); text-transform: uppercase; line-height: 1.05">“Two years of daily cooking and it still shaves a tomato. The patina tells the story.”</span><span style="font-size: 14px; color: #B0A294">Tomasz, Kraków · verified buyer of the chef's knife 210 mm</span></blockquote>
+<div style="flex: 1 1 280px; padding: clamp(24px, 4vw, 48px); border: 1px solid #231D18; border-radius: 2px; display: flex; flex-direction: column; gap: 16px; font-size: 15px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">at the anvil right now</span>
+<span><span style="color: #FF5A1F">●</span> Someone in Gdańsk bought a carbon-steel pan, 4 min ago</span>
+<span><span style="color: #B0A294">●</span> 12 people have the fire poker in their cart</span>
+<span><span style="color: #B0A294">●</span> 4.8 average from 1 240 reviews</span>
+</div>
+</section>
+
+<footer style="padding: 40px clamp(20px, 5vw, 80px); border-top: 1px solid #231D18; display: flex; flex-wrap: wrap; gap: 24px 64px; font-size: 14px; color: #B0A294">
+<span style="flex: 1 1 240px">KOVAN is a demo shop running on Swarog. Nothing here is sold for real.</span>
+<a href="#" style="color: #B0A294">About the forge</a><a href="#" style="color: #B0A294">Care guides</a><a href="#" style="color: #B0A294">Contact</a><a href="#" style="color: #B0A294">FAQ</a><a href="#" style="color: #B0A294">Component library</a>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3100}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { left: 2 * 86400 + 7 * 3600 + 42 * 60 + 18 }; }
+componentDidMount() { this.timer = setInterval(() => this.setState((s) => ({ left: Math.max(0, s.left - 1) })), 1000); }
+componentWillUnmount() { clearInterval(this.timer); }
+renderVals() {
+const t = this.state.left;
+const pad = (n) => String(n).padStart(2, '0');
+const clock = [{ v: pad(Math.floor(t / 86400)), l: 'days' }, { v: pad(Math.floor(t % 86400 / 3600)), l: 'hours' }, { v: pad(Math.floor(t % 3600 / 60)), l: 'min' }, { v: pad(t % 60), l: 'sec' }];
+const cats = [
+{ name: 'Knives', count: '5 pieces', line: 'Chef, santoku, paring, bread, cleaver' },
+{ name: 'Pans', count: '3 pieces', line: 'Carbon steel, seasoned at the forge' },
+{ name: 'Axes and fire', count: '4 pieces', line: 'Felling axe, hatchet, poker, tongs' },
+{ name: 'Home and care', count: '4 pieces', line: 'Hooks, candle holders, oil, sharpening' }
+];
+const picks = [
+{ name: "Chef's knife 210 mm", price: '389,00 zł', stock: '3 left', stockColor: '#EDB64F', why: 'You looked at this twice this week' },
+{ name: 'Care oil 100 ml', price: '39,00 zł', stock: 'In stock', stockColor: '#7CC796', why: 'Your pan is due for re-seasoning' },
+{ name: 'Paring knife 90 mm', price: '189,00 zł', stock: 'In stock', stockColor: '#7CC796', why: 'Often bought with the chef\'s knife' },
+{ name: 'Wall hook, set of 3', price: '119,00 zł', stock: 'In stock', stockColor: '#7CC796', why: 'Holds the pan you own' }
+];
+return { clock, cats, picks };
+}
+}
+</script>
+</body>
+</html>

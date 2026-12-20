@@ -58,5 +58,8 @@ tls/
 /experiments/jvm-quarkus-sketch/**/.idea/
 /experiments/jvm-quarkus-sketch/**/.quarkus/
 /experiments/jvm-quarkus-sketch/**/run/
+# UILayout/shop/.gitignore
+/UILayout/shop/node_modules/
+/UILayout/shop/dist/
 # global git excludes (~/.config/git/ignore)
 **/.claude/settings.local.json

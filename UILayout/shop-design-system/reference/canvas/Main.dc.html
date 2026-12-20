@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KOVAN design system: foundations</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Bricolage+Grotesque:wght@600;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.tt{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:15px}
+.tt th,.tt td{text-align:left;padding:12px 12px 12px 0;border-bottom:1px solid #231D18}
+.tt thead th{border-bottom:1px solid #3A3029}
+.tt tbody tr:last-child th,.tt tbody tr:last-child td{border-bottom:0}
+a{color:#FF5A1F}a:hover{color:#FF8A5C}
+@keyframes heat{from{box-shadow:0 0 0 0 rgba(255,90,31,0)}to{box-shadow:0 0 48px 4px rgba(255,90,31,.45)}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 3140px; box-sizing: border-box; padding: 80px; background: #0E0C0A; color: #F4EDE4; font-family: 'Instrument Sans', system-ui, sans-serif; display: flex; flex-direction: column; gap: 72px">
+
+<div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #3A3029; padding-bottom: 40px">
+<div style="display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; align-items: center; gap: 16px">
+<svg width="56" height="56" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="5" r="2.5" fill="#FF5A1F"></circle><path d="M4 14H34V12H44V18C44 21 40 24 34 24H31C30 28 30 31 33 34H36V39H12V34H15C18 31 18 28 17 24C11 24 6 20 4 14Z" fill="#F4EDE4"></path></svg>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 56px; letter-spacing: 0.14em; line-height: 1">KOVAN</span>
+</div>
+<h1 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 120px; line-height: 0.9; text-transform: uppercase; letter-spacing: -0.01em">Fire and steel.<br><span style="color: #FF5A1F">One accent.</span></h1>
+</div>
+<div style="max-width: 400px; display: flex; flex-direction: column; gap: 12px; font-size: 16px; line-height: 1.5; color: #B0A294">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #F4EDE4">shop-design-system / foundations</span>
+<span>Every value below is a token. Components read semantic roles only, so the three skins swap without touching layout code.</span>
+</div>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; align-items: baseline; gap: 16px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 48px; text-transform: uppercase; line-height: 1">Colour roles in three skins</h2>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #B0A294">color.{role} · dark and light for each</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+<sc-for list="{{ skins }}" as="skin" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase">{{ skin.name }}</span>
+<span style="font-size: 14px; color: #B0A294">{{ skin.note }}</span>
+</div>
+<sc-for list="{{ skin.modes }}" as="m" hint-placeholder-count="2">
+<div style="background: {{ m.ground }}; color: {{ m.text }}; border: 1px solid {{ m.line }}; border-radius: {{ skin.radius }}; padding: 24px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<span style="font-family: {{ skin.display }}; font-weight: 800; font-size: 40px; line-height: 1; text-transform: {{ skin.case }}">Forged to last</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{ m.muted }}">{{ m.label }}</span>
+</div>
+<div style="display: flex; gap: 12px; align-items: center">
+<span style="background: {{ m.accent }}; color: {{ m.onAccent }}; padding: 12px 20px; border-radius: {{ skin.radius }}; font-weight: 600; font-size: 15px">Add to cart</span>
+<span style="border: 1px solid {{ m.line }}; background: {{ m.surface }}; padding: 12px 20px; border-radius: {{ skin.radius }}; font-weight: 600; font-size: 15px">Compare</span>
+<span style="color: {{ m.muted }}; font-size: 14px">3 left</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ m.swatches }}" as="s" hint-placeholder-count="8">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="height: 40px; background: {{ s.hex }}; border: 1px solid {{ m.line }}; border-radius: {{ skin.radius }}"></div>
+<span style="font-size: 12px; font-weight: 600">{{ s.role }}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: {{ m.muted }}">{{ s.hex }}</span>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; gap: 16px; font-size: 12px; font-weight: 600">
+<span style="color: {{ m.success }}">● success</span><span style="color: {{ m.warning }}">● warning</span><span style="color: {{ m.danger }}">● danger</span><span style="color: {{ m.info }}">● info</span>
+</div>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 48px; text-transform: uppercase; line-height: 1">Type scale</h2>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 96px; line-height: 0.9; text-transform: uppercase">Kute ręcznie</span>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 72px; line-height: 0.95; text-transform: uppercase">Nóż szefa 210 mm</span>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 48px; line-height: 1; text-transform: uppercase">Forged this week</span>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; line-height: 1.1; text-transform: uppercase">Carbon-steel pan, 28 cm</span>
+<span style="font-size: 22px; font-weight: 600; line-height: 1.3">Title: handle in smoked oak, satin finish</span>
+<span style="font-size: 18px; line-height: 1.5">Body large: every blade is heated, hammered and quenched by hand in our forge.</span>
+<span style="font-size: 16px; line-height: 1.5; color: #B0A294">Body: zażółć gęślą jaźń. Reserved for you for 35 minutes while you check out.</span>
+<span style="font-size: 14px; line-height: 1.45; color: #B0A294">Small: delivery by courier, parcel locker or pickup at the forge.</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #B0A294">Mono: stock.level.received · 14:02:11.482</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 0; font-size: 15px; align-self: end">
+<table class="tt"><thead><tr><th scope="col" style="width: 30%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">token</th><th scope="col" style="width: 20%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">size / line</th><th scope="col" style="width: 14%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">weight</th><th scope="col" style="width: 36%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">family</th></tr></thead><tbody>
+<tr><th scope="row" style="font-weight: 400">type.display.2xl</th><td>96 / 0.9</td><td>800</td><td>Barlow Condensed, caps</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.display.xl</th><td>72 / 0.95</td><td>800</td><td>Barlow Condensed, caps</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.display.lg</th><td>48 / 1.0</td><td>700</td><td>Barlow Condensed, caps</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.heading</th><td>32 / 1.1</td><td>700</td><td>Barlow Condensed, caps</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.title</th><td>22 / 1.3</td><td>600</td><td>Instrument Sans</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.body.lg</th><td>18 / 1.5</td><td>400</td><td>Instrument Sans</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.body</th><td>16 / 1.5</td><td>400</td><td>Instrument Sans</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.small</th><td>14 / 1.45</td><td>400</td><td>Instrument Sans</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.caption</th><td>12 / 1.4</td><td>600</td><td>Instrument Sans</td></tr>
+<tr><th scope="row" style="font-weight: 400">type.mono</th><td>13 / 1.5</td><td>400</td><td>JetBrains Mono</td></tr>
+</tbody></table>
+<span style="margin-top: 16px; font-size: 14px; line-height: 1.5; color: #B0A294">Paper swaps the display face for Instrument Sans in sentence case; Pop uses Bricolage Grotesque. Sizes and line heights stay the same in every skin, so nothing reflows.</span>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Spacing</h2>
+<sc-for list="{{ spaces }}" as="sp" hint-placeholder-count="10">
+<div style="display: flex; align-items: center; gap: 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294"><span style="width: 76px">{{ sp.token }}</span><span style="width: 36px; color: #F4EDE4">{{ sp.px }}</span><div style="height: 12px; width: {{ sp.w }}; background: #FF5A1F"></div></div>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Radius and borders</h2>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; font-size: 13px">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="height: 88px; background: #181410; border: 1px solid #3A3029; border-radius: 2px"></div><span style="font-weight: 600">Forge · 2 px</span><span style="color: #B0A294">Struck, squared edges</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="height: 88px; background: #181410; border: 1px solid #3A3029; border-radius: 0"></div><span style="font-weight: 600">Paper · 0 px</span><span style="color: #B0A294">Hairlines only</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="height: 88px; background: #181410; border: 2px solid #F4EDE4; border-radius: 20px"></div><span style="font-weight: 600">Pop · 20 px</span><span style="color: #B0A294">2 px ink outline</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">
+<span>radius.none · sm · md · lg · pill</span>
+<span>border.hairline 1px · border.strong 2px · border.focus 2px + 2px offset in color.accent</span>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Elevation</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; font-size: 13px">
+<div style="background: #181410; border: 1px solid #3A3029; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 4px"><span style="font-weight: 600">elevation.1</span><span style="color: #B0A294">Surface, hairline</span></div>
+<div style="background: #231D18; border: 1px solid #3A3029; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 12px 32px rgba(0,0,0,.5)"><span style="font-weight: 600">elevation.2</span><span style="color: #B0A294">Raised: menus, cards on hover</span></div>
+<div style="background: #231D18; border: 1px solid #3A3029; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 32px 80px rgba(0,0,0,.7)"><span style="font-weight: 600">elevation.3</span><span style="color: #B0A294">Overlay: modals, drawers</span></div>
+<div style="background: #181410; border: 1px solid #FF5A1F; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 0 48px 4px rgba(255,90,31,.45); animation: heat 2.4s cubic-bezier(.4,0,.6,1) infinite alternate"><span style="font-weight: 600">elevation.glow</span><span style="color: #B0A294">Heat: the one live thing</span></div>
+</div>
+<span style="font-size: 14px; line-height: 1.5; color: #B0A294">On dark, depth comes from a lighter surface, not a heavier shadow. Glow is reserved for the element the platform is acting on.</span>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: 2fr 1fr; gap: 48px">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Motion: weight, heat, glow</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+<sc-for list="{{ motions }}" as="mo" hint-placeholder-count="4">
+<div style="background: #181410; border: 1px solid #3A3029; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<svg viewBox="0 0 100 60" style="width: 100%; height: auto" role="img" aria-label="{{ mo.name }} easing curve"><path d="M0 60H100" stroke="#3A3029" stroke-width="1" fill="none"></path><path d="{{ mo.curve }}" stroke="#FF5A1F" stroke-width="2.5" fill="none" stroke-linecap="round"></path></svg>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 26px; text-transform: uppercase; line-height: 1">{{ mo.name }}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">{{ mo.spec }}</span>
+<span style="font-size: 14px; line-height: 1.45; color: #B0A294">{{ mo.use }}</span>
+</div>
+</sc-for>
+</div>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">duration.instant 90ms · quick 160ms · base 280ms · slow 520ms · heavy 900ms · with reduced motion every transition becomes a 1ms cross-fade</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Breakpoints and layers</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 2; color: #B0A294">
+<div><span style="color: #F4EDE4">sm</span> 480<br><span style="color: #F4EDE4">md</span> 768<br><span style="color: #F4EDE4">lg</span> 1024<br><span style="color: #F4EDE4">xl</span> 1280<br><span style="color: #F4EDE4">2xl</span> 1536</div>
+<div><span style="color: #F4EDE4">z.sticky</span> 100<br><span style="color: #F4EDE4">z.header</span> 200<br><span style="color: #F4EDE4">z.demobar</span> 300<br><span style="color: #F4EDE4">z.drawer</span> 400<br><span style="color: #F4EDE4">z.modal</span> 500<br><span style="color: #F4EDE4">z.toast</span> 600<br><span style="color: #F4EDE4">z.tooltip</span> 700</div>
+</div>
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3140}}'>
+class Component extends DCLogic {
+renderVals() {
+const roles = ['ground','surface','raised','line','text','muted','accent','on-accent'];
+const mode = (label, v, st) => ({ label, ground: v[0], surface: v[1], raised: v[2], line: v[3], text: v[4], muted: v[5], accent: v[6], onAccent: v[7], success: st[0], warning: st[1], danger: st[2], info: st[3], swatches: v.map((hex, i) => ({ role: roles[i], hex })) });
+const dk = ['#7CC796','#EDB64F','#FF7A6E','#8DBBEA'];
+const lt = ['#1F6B3B','#8A5A00','#B3261E','#1F5A99'];
+const skins = [
+{ name: 'Forge', note: 'KOVAN, the default', radius: '2px', display: "'Barlow Condensed', sans-serif", case: 'uppercase', modes: [
+mode('forge · dark', ['#0E0C0A','#181410','#231D18','#3A3029','#F4EDE4','#B0A294','#FF5A1F','#160903'], dk),
+mode('forge · light', ['#F5F0E8','#FFFFFF','#EBE4D9','#CFC4B5','#1A1512','#5E5348','#B93A08','#FFFFFF'], lt)] },
+{ name: 'Paper', note: 'Light and minimal', radius: '0px', display: "'Instrument Sans', sans-serif", case: 'none', modes: [
+mode('paper · light', ['#FAFAF7','#FFFFFF','#F0F0EA','#D9D9D0','#121212','#5C5C57','#2F5D3A','#FFFFFF'], lt),
+mode('paper · dark', ['#111210','#1A1B18','#242521','#3A3C36','#F2F2EC','#A9AAA1','#9FD3AA','#0D1A10'], dk)] },
+{ name: 'Pop', note: 'Bold and colourful', radius: '20px', display: "'Bricolage Grotesque', sans-serif", case: 'none', modes: [
+mode('pop · light', ['#FFF3D1','#FFFFFF','#FFE38A','#17103A','#17103A','#4E4673','#4B2BFF','#FFFFFF'], lt),
+mode('pop · dark', ['#17103A','#221852','#2F2270','#5A4BB0','#FFF6DD','#C2B8F0','#FFD400','#17103A'], dk)] }
+];
+const spaces = [['space.1',4],['space.2',8],['space.3',12],['space.4',16],['space.6',24],['space.8',32],['space.12',48],['space.16',64],['space.24',96],['space.32',128]].map(([token, px]) => ({ token, px: px + '', w: px * 2 + 'px' }));
+const motions = [
+{ name: 'Strike', spec: '160ms · (.2, 0, 0, 1)', curve: 'M0 60C20 60 0 0 100 0', use: 'Press, toggle, variant change. Fast in, dead stop.' },
+{ name: 'Drop', spec: '520ms · (.3, 1.3, .5, 1)', curve: 'M0 60C30 -18 50 0 100 0', use: 'Add to cart, drawers. Lands with weight, settles once.' },
+{ name: 'Heat', spec: '900ms · (.4, 0, .6, 1)', curve: 'M0 60C40 60 60 0 100 0', use: 'Glow rising on the live element and event path.' },
+{ name: 'Cool', spec: '1400ms · (.1, .6, .2, 1)', curve: 'M0 60C10 24 20 0 100 0', use: 'Glow fading after an event, payment confirmed.' }
+];
+return { skins, spaces, motions };
+}
+}
+</script>
+</body>
+</html>

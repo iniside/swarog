@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KOVAN design system: commerce, platform and agent components</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#FF5A1F}a:hover{color:#FF8A5C}
+button{font-family:inherit}
+@keyframes pulse{from{opacity:.35}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 2380px; box-sizing: border-box; padding: 80px; background: #0E0C0A; color: #F4EDE4; font-family: 'Instrument Sans', system-ui, sans-serif; font-size: 15px; display: flex; flex-direction: column; gap: 56px">
+
+<div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #3A3029; padding-bottom: 32px">
+<h1 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 96px; line-height: 0.9; text-transform: uppercase">Commerce,<br>platform, agents</h1>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #B0A294; max-width: 480px; text-align: right; line-height: 1.6">The product is the hero. The platform speaks plainly, with the technical name beside it. The agent proposes; the person confirms.</span>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Demo bar</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 16px; background: #F4EDE4; color: #160903; font-size: 13px; font-weight: 600; border-radius: 2px">
+<span style="font-family: 'JetBrains Mono', monospace; font-weight: 500; padding-right: 12px; border-right: 1px solid #B0A294">DEMO</span>
+<span style="display: inline-flex; border: 1px solid #160903; border-radius: 2px"><span style="padding: 6px 10px; background: #160903; color: #F4EDE4">Forge</span><span style="padding: 6px 10px">Paper</span><span style="padding: 6px 10px">Pop</span></span>
+<span style="display: inline-flex; border: 1px solid #160903; border-radius: 2px"><span style="padding: 6px 10px; background: #160903; color: #F4EDE4">Dark</span><span style="padding: 6px 10px">Light</span></span>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid #160903; border-radius: 2px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C2410C"></span>Under the hood: on</span>
+<span style="display: inline-flex; border: 1px solid #160903; border-radius: 2px"><span style="padding: 6px 10px; background: #160903; color: #F4EDE4">B2C</span><span style="padding: 6px 10px">B2B</span></span>
+<span style="display: inline-flex; border: 1px solid #160903; border-radius: 2px"><span style="padding: 6px 10px">PL</span><span style="padding: 6px 10px; background: #160903; color: #F4EDE4">EN</span></span>
+<span style="padding: 6px 10px; border: 1px solid #160903; border-radius: 2px">State: Order · paid, item out of stock ▾</span>
+<span style="flex: 1"></span>
+<span style="padding: 6px 14px; background: #C2410C; color: #FFFFFF; border-radius: 2px">▶ Play demo</span>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">product card · default</span>
+<div style="position: relative; aspect-ratio: 4 / 5; background: radial-gradient(ellipse at 75% 15%, #3B2A1D 0%, #181410 62%); border: 1px solid #231D18; border-radius: 2px; display: flex; align-items: center; justify-content: center">
+<svg viewBox="0 0 200 60" style="width: 78%" aria-hidden="true"><path d="M6 40 118 22q9-1 10 6v12Z" fill="#8E969C"></path><rect x="128" y="25" width="64" height="15" rx="5" fill="#4A3526"></rect></svg>
+<span style="position: absolute; left: 12px; top: 12px; padding: 4px 8px; border-radius: 2px; background: #FF5A1F; color: #160903; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em">New drop</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 24px; text-transform: uppercase; line-height: 1.1">Chef's knife 210 mm</span><span style="font-size: 14px; color: #B0A294">Carbon steel · smoked oak</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-weight: 600; font-size: 18px">389,00 zł</span><span style="font-size: 13px; color: #EDB64F">3 left</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">product card · hover</span>
+<div style="position: relative; aspect-ratio: 4 / 5; background: radial-gradient(ellipse at 75% 15%, #5A3219 0%, #181410 66%); border: 1px solid #FF5A1F; border-radius: 2px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 48px rgba(255,90,31,.25)">
+<svg viewBox="0 0 200 200" style="width: 62%" aria-hidden="true"><circle cx="86" cy="104" r="62" fill="#2B2B2C" stroke="#8E969C" stroke-width="6"></circle><rect x="142" y="42" width="56" height="12" rx="6" transform="rotate(-38 142 42)" fill="#8E969C"></rect></svg>
+<button type="button" style="position: absolute; left: 12px; right: 12px; bottom: 12px; height: 44px; background: #FF5A1F; color: #160903; border: 0; border-radius: 2px; font-weight: 600; font-size: 15px">Quick add</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 24px; text-transform: uppercase; line-height: 1.1">Carbon-steel pan 28 cm</span><span style="font-size: 14px; color: #B0A294">Pre-seasoned · forged handle</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-weight: 600; font-size: 18px">279,00 zł <span style="font-weight: 400; font-size: 14px; color: #B0A294; text-decoration: line-through">329,00 zł</span></span><span style="font-size: 13px; color: #7CC796">In stock</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">product card · out of stock</span>
+<div style="position: relative; aspect-ratio: 4 / 5; background: #141110; border: 1px solid #231D18; border-radius: 2px; display: flex; align-items: center; justify-content: center">
+<svg viewBox="0 0 200 200" style="width: 56%; opacity: .45" aria-hidden="true"><rect x="94" y="30" width="12" height="150" rx="5" fill="#4A3526"></rect><path d="M106 34h40q22 26 6 58h-46Z" fill="#8E969C"></path></svg>
+<span style="position: absolute; left: 12px; top: 12px; padding: 4px 8px; border-radius: 2px; border: 1px solid #B0A294; color: #B0A294; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em">Out of stock</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 24px; text-transform: uppercase; line-height: 1.1">Felling axe 1.2 kg</span><span style="font-size: 14px; color: #B0A294">Back at the anvil next week</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-weight: 600; font-size: 18px; color: #B0A294">549,00 zł</span><a href="#" style="font-size: 13px; font-weight: 600">Tell me when it's back</a></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">3D viewer frame</span>
+<div style="position: relative; aspect-ratio: 4 / 5; background: radial-gradient(ellipse at 75% 15%, #3B2A1D 0%, #110F0D 62%); border: 1px solid #3A3029; border-radius: 2px; display: flex; align-items: center; justify-content: center">
+<svg viewBox="0 0 200 60" style="width: 82%; transform: rotate(-18deg)" aria-hidden="true"><path d="M6 40 118 22q9-1 10 6v12Z" fill="#A9B1B7"></path><rect x="128" y="25" width="64" height="15" rx="5" fill="#5B3F2B"></rect></svg>
+<span style="position: absolute; left: 12px; top: 12px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B0A294">glTF · drag to rotate</span>
+<div style="position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; border: 1px solid #3A3029; border-radius: 2px; background: #181410"><button type="button" aria-label="Zoom in" style="width: 44px; height: 44px; background: transparent; border: 0; color: #F4EDE4; font-size: 18px">+</button><button type="button" aria-label="Zoom out" style="width: 44px; height: 44px; background: transparent; border: 0; border-top: 1px solid #3A3029; color: #F4EDE4; font-size: 18px">−</button></div>
+<span style="position: absolute; left: 12px; bottom: 12px; font-size: 12px; color: #B0A294">Engraving preview: <b style="color: #F4EDE4">TATA · 1962</b></span>
+</div>
+<span style="font-size: 14px; color: #B0A294; line-height: 1.45">Image slots keep a fixed 4:5 ratio. Until renders arrive they show a lit silhouette, never a fake photo.</span>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Price, stock, variants</h2>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 56px; line-height: 1">389,00 zł</span><span style="font-size: 13px; color: #B0A294">gross, incl. 23% VAT · B2C</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 56px; line-height: 1">316,26 zł <span style="font-size: 24px; color: #B0A294">net</span></span><span style="font-size: 13px; color: #B0A294">389,00 zł gross · your price list: Bistro −8% · B2B</span></div>
+<div style="display: flex; align-items: baseline; gap: 12px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 40px; line-height: 1; color: #FF5A1F">279,00 zł</span><span style="color: #B0A294; text-decoration: line-through">329,00 zł</span><span style="font-size: 13px; color: #B0A294">lowest in 30 days: 299,00 zł</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; font-weight: 600">
+<span style="color: #7CC796">● In stock</span><span style="color: #EDB64F">● 3 left</span><span style="color: #B0A294">● Out of stock</span><span style="color: #8DBBEA">● Forged to order, 9 days</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 13px; font-weight: 600">Handle wood: <span style="color: #B0A294; font-weight: 400">Smoked oak</span></span>
+<div style="display: flex; gap: 10px">
+<span style="width: 44px; height: 44px; border-radius: 50%; background: #4A3526; outline: 2px solid #FF5A1F; outline-offset: 3px"></span>
+<span style="width: 44px; height: 44px; border-radius: 50%; background: #6B4A2F"></span>
+<span style="width: 44px; height: 44px; border-radius: 50%; background: #C9B28A"></span>
+<span style="width: 44px; height: 44px; border-radius: 50%; background: #1C1A19; border: 1px solid #3A3029; opacity: .5; box-sizing: border-box" title="Out of stock"></span>
+</div>
+<span style="font-size: 13px; font-weight: 600">Blade length</span>
+<div style="display: flex; gap: 8px; font-weight: 600; font-size: 14px">
+<span style="height: 44px; padding: 0 16px; border: 1px solid #3A3029; border-radius: 2px; display: inline-flex; align-items: center">180 mm</span>
+<span style="height: 44px; padding: 0 16px; border: 1px solid #F4EDE4; background: #F4EDE4; color: #160903; border-radius: 2px; display: inline-flex; align-items: center">210 mm</span>
+<span style="height: 44px; padding: 0 16px; border: 1px dashed #3A3029; color: #8A7D70; border-radius: 2px; display: inline-flex; align-items: center; text-decoration: line-through">240 mm</span>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Cart line and summary</h2>
+<div style="display: flex; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid #3A3029">
+<div style="width: 80px; height: 100px; flex: none; background: radial-gradient(ellipse at 75% 15%, #3B2A1D 0%, #181410 62%); border-radius: 2px; display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 200 60" style="width: 80%" aria-hidden="true"><path d="M6 40 118 22q9-1 10 6v12Z" fill="#8E969C"></path><rect x="128" y="25" width="64" height="15" rx="5" fill="#4A3526"></rect></svg></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 6px"><span style="font-weight: 600">Chef's knife 210 mm</span><span style="font-size: 13px; color: #B0A294">Smoked oak · satin · engraved “TATA · 1962”</span><div style="display: flex; justify-content: space-between; align-items: center; margin-top: auto"><span style="font-size: 14px; color: #B0A294">Qty 1 · <a href="#">Remove</a></span><span style="font-weight: 600">429,00 zł</span></div></div>
+</div>
+<div style="background: #181410; border: 1px solid #3A3029; border-radius: 2px; padding: 20px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between"><span style="color: #B0A294">Items</span><span>708,00 zł</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #B0A294">Promo KUZNIA10</span><span style="color: #7CC796">−70,80 zł</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #B0A294">Gift card</span><span style="color: #7CC796">−100,00 zł</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #B0A294">Courier</span><span>Free</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid #3A3029; padding-top: 12px"><span style="font-weight: 600">To pay</span><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 36px; line-height: 1">537,20 zł</span></div>
+<span style="font-size: 13px; color: #B0A294">Reserved for you for <b style="color: #F4EDE4">34:12</b></span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div style="border: 2px solid #FF5A1F; border-radius: 2px; padding: 14px; display: flex; flex-direction: column; gap: 4px"><span style="font-weight: 600">BLIK</span><span style="font-size: 13px; color: #B0A294">6-digit code from your bank app</span></div>
+<div style="border: 1px solid #3A3029; border-radius: 2px; padding: 14px; display: flex; flex-direction: column; gap: 4px"><span style="font-weight: 600">Card</span><span style="font-size: 13px; color: #B0A294">Visa, Mastercard</span></div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Timeline</h2>
+<div style="display: flex; flex-direction: column">
+<div style="display: flex; gap: 14px"><div style="display: flex; flex-direction: column; align-items: center"><span style="width: 14px; height: 14px; border-radius: 50%; background: #7CC796"></span><span style="width: 2px; flex: 1; background: #7CC796"></span></div><div style="padding-bottom: 20px; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Order placed</span><span style="font-size: 13px; color: #B0A294">Mon 14 Dec, 14:02</span></div></div>
+<div style="display: flex; gap: 14px"><div style="display: flex; flex-direction: column; align-items: center"><span style="width: 14px; height: 14px; border-radius: 50%; background: #7CC796"></span><span style="width: 2px; flex: 1; background: #7CC796"></span></div><div style="padding-bottom: 20px; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Payment confirmed by your bank</span><span style="font-size: 13px; color: #B0A294">14:03 · BLIK</span></div></div>
+<div style="display: flex; gap: 14px"><div style="display: flex; flex-direction: column; align-items: center"><span style="width: 14px; height: 14px; border-radius: 50%; background: #FF5A1F; box-shadow: 0 0 16px rgba(255,90,31,.8); animation: pulse 1.2s cubic-bezier(.4,0,.6,1) infinite alternate"></span><span style="width: 2px; flex: 1; background: #3A3029"></span></div><div style="padding-bottom: 20px; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">On its way</span><span style="font-size: 13px; color: #B0A294">Courier · tracking 6123 0098 4471</span></div></div>
+<div style="display: flex; gap: 14px"><div style="display: flex; flex-direction: column; align-items: center"><span style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid #3A3029; box-sizing: border-box"></span></div><div style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; color: #B0A294">Delivered</span><span style="font-size: 13px; color: #B0A294">Expected Wed 16 Dec</span></div></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; border: 1px dashed #B0A294; border-radius: 2px; padding: 14px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">“under the hood” inline marker</span>
+<span style="display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid #FF5A1F; border-radius: 12px; font-size: 13px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #FF5A1F"></span>Stock is live from the ERP <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B0A294">stock.level.received</span></span>
+</div>
+</div>
+</section>
+
+<section style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Event card and system diagram</h2>
+<div style="position: relative; width: 592px; height: 252px; background: #110F0D; border: 1px solid #231D18; border-radius: 2px">
+<svg role="img" aria-label="From Shop to Swarog: checkout started" width="87" height="8" viewBox="0 0 87 8" preserveAspectRatio="none" style="position: absolute; left: 156px; top: 52px; width: 87px; height: 8px; overflow: visible; fill: none; stroke: #FF5A1F; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#FF5A1F" stroke="none" style="stroke: none; fill: #FF5A1F; fill: context-stroke"/></marker></defs><path d="M 0 4 L 83 4" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="From Swarog to Odoo: order sent to the ERP" width="87" height="8" viewBox="0 0 87 8" preserveAspectRatio="none" style="position: absolute; left: 380px; top: 52px; width: 87px; height: 8px; overflow: visible; fill: none; stroke: #FF5A1F; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#FF5A1F" stroke="none" style="stroke: none; fill: #FF5A1F; fill: context-stroke"/></marker></defs><path d="M 0 4 L 83 4" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<svg role="img" aria-label="From Stripe up to Swarog: payment webhook" width="8" height="67" viewBox="0 0 8 67" preserveAspectRatio="none" style="position: absolute; left: 308px; top: 89px; width: 8px; height: 67px; overflow: visible; fill: none; stroke: #6E6257; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6E6257" stroke="none" style="stroke: none; fill: #6E6257; fill: context-stroke"/></marker></defs><path d="M 4 67 L 4 4" marker-end="url(#dc-arrow-head-filled-3)"></path></svg>
+<div style="position: absolute; left: 24px; top: 24px; width: 132px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #181410; border: 1px solid #3A3029; border-radius: 2px"><span><b>Shop</b><br><span style="font-size: 12px; color: #B0A294">what you see</span></span></div>
+<div style="position: absolute; left: 244px; top: 24px; width: 136px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #231D18; border: 1px solid #FF5A1F; border-radius: 2px; box-shadow: 0 0 32px rgba(255,90,31,.4)"><span><b>Swarog</b><br><span style="font-size: 12px; color: #B0A294">the platform</span></span></div>
+<div style="position: absolute; left: 468px; top: 24px; width: 100px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #181410; border: 1px solid #FF5A1F; border-radius: 2px"><span><b>Odoo</b><br><span style="font-size: 12px; color: #B0A294">ERP</span></span></div>
+<div style="position: absolute; left: 244px; top: 156px; width: 136px; height: 64px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #181410; border: 1px solid #3A3029; border-radius: 2px"><span><b>Stripe</b><br><span style="font-size: 12px; color: #B0A294">payments</span></span></div>
+<div style="position: absolute; left: 404px; top: 172px; width: 164px; font-size: 13px; line-height: 16px; color: #B0A294">The lit path is the event happening right now.</div>
+</div>
+<div style="background: #181410; border: 1px solid #FF5A1F; border-radius: 2px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 0 32px rgba(255,90,31,.2)">
+<div style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294"><span>14:03:07.412</span><span>Swarog → Odoo</span></div>
+<span style="font-weight: 600; font-size: 17px">We sent your order to the warehouse system</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #FF5A1F">erp.order.push · sale.order create</span>
+<pre style="margin: 0; padding: 12px; background: #0E0C0A; border-radius: 2px; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6; color: #B0A294; white-space: pre-wrap">{ "order": "KV-10482", "lines": 2,
+  "total": "537.20 PLN", "reservation": "rsv_8f2c" }</pre>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Agent: message, suggestion, diff, citation</h2>
+<div style="display: flex; gap: 12px"><span style="width: 32px; height: 32px; flex: none; border-radius: 50%; border: 1px solid #FF5A1F; display: inline-flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="#FF5A1F" aria-hidden="true"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10Z"></path></svg></span><div style="display: flex; flex-direction: column; gap: 6px"><span style="line-height: 1.5">I built a cart for a first carbon-steel kitchen, 62 zł under your 800 zł budget. Nothing is bought until you confirm.</span><span style="font-size: 12px; color: #B0A294">Agent · proposes, never pays</span></div></div>
+<div style="display: flex; flex-direction: column; border: 1px solid #3A3029; border-radius: 2px; font-size: 14px">
+<div style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #3A3029; border-left: 0"><span style="width: 20px; font-family: 'JetBrains Mono', monospace; font-weight: 500; color: #7CC796">+</span><span style="flex: 1">Chef's knife 210 mm, smoked oak</span><span style="color: #7CC796; font-weight: 600">+389,00 zł</span></div>
+<div style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #3A3029"><span style="width: 20px; font-family: 'JetBrains Mono', monospace; font-weight: 500; color: #EDB64F">~</span><span style="flex: 1">Pan 24 cm <span style="color: #B0A294">swapped for</span> Pan 28 cm <span style="color: #B0A294">(you cook for four)</span></span><span style="color: #EDB64F; font-weight: 600">+40,00 zł</span></div>
+<div style="display: flex; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #3A3029"><span style="width: 20px; font-family: 'JetBrains Mono', monospace; font-weight: 500; color: #FF7A6E">−</span><span style="flex: 1; text-decoration: line-through; color: #B0A294">Steel wool scrubber</span><span style="color: #FF7A6E; font-weight: 600">−19,00 zł</span></div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px"><span>Cart: <span style="color: #B0A294; text-decoration: line-through">328,00 zł</span> → <b>738,00 zł</b></span><span style="display: flex; gap: 8px"><button type="button" style="height: 44px; padding: 0 16px; background: transparent; color: #F4EDE4; border: 1px solid #3A3029; border-radius: 2px; font-weight: 600">Reject</button><button type="button" style="height: 44px; padding: 0 16px; background: #FF5A1F; color: #160903; border: 0; border-radius: 2px; font-weight: 600">Accept changes</button></span></div>
+</div>
+<div style="border: 1px solid #3A3029; border-radius: 2px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B0A294">agent suggestion · checkout rescue</span>
+<span style="line-height: 1.5">The walnut handle just sold out. Smoked oak is in stock at the same price and ships today. Swap it and keep your reservation?</span>
+<div style="display: flex; gap: 8px"><button type="button" style="height: 44px; padding: 0 16px; background: #F4EDE4; color: #160903; border: 0; border-radius: 2px; font-weight: 600">Swap to smoked oak</button><button type="button" style="height: 44px; padding: 0 16px; background: transparent; color: #F4EDE4; border: 1px solid #3A3029; border-radius: 2px; font-weight: 600">Wait for walnut</button></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #181410; border-radius: 2px">
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: #B0A294"><span style="font-weight: 600; color: #F4EDE4">[2] Care guide · Carbon steel</span><span style="font-family: 'JetBrains Mono', monospace">score 0.87</span></div>
+<span style="font-size: 14px; line-height: 1.55; color: #B0A294">…wash by hand and dry at once. <mark style="background: rgba(255,90,31,.25); color: #F4EDE4; padding: 1px 2px">A carbon-steel blade holds its edge far longer than stainless and is easy to touch up at home</mark>, which suits someone who cooks every day…</span>
+</div>
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2380}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KOVAN shop: product page with Under the hood</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0C0A}
+a{color:#FF5A1F}a:hover{color:#FF8A5C}
+button,input{font-family:inherit}
+.spec{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:15px}
+.spec th,.spec td{text-align:left;padding:12px 12px;border-bottom:1px solid #231D18;vertical-align:top}
+.spec tbody tr:last-child th,.spec tbody tr:last-child td{border-bottom:0}
+@keyframes glow{from{box-shadow:0 0 0 rgba(255,90,31,0)}to{box-shadow:0 0 32px rgba(255,90,31,.45)}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="background: #0E0C0A; color: #F4EDE4; font-family: 'Instrument Sans', system-ui, sans-serif; font-size: 16px; line-height: 1.5">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 24px; background: #F4EDE4; color: #160903; font-size: 13px; font-weight: 600">
+<span style="font-family: 'JetBrains Mono', monospace; font-weight: 500">DEMO</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">Skin: Forge ▾</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">Dark</span>
+<span style="padding: 4px 10px; background: #160903; color: #F4EDE4; border-radius: 2px; display: inline-flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #FF5A1F"></span>Under the hood: on</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">B2C</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">EN</span>
+<span style="padding: 4px 10px; border: 1px solid #160903; border-radius: 2px">State: Product · 3 left ▾</span>
+<span style="flex: 1"></span>
+<span style="padding: 4px 12px; background: #C2410C; color: #FFFFFF; border-radius: 2px">▶ Play demo</span>
+</div>
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 40px; padding: 16px clamp(20px, 4vw, 56px); border-bottom: 1px solid #231D18">
+<a href="Home.dc.html" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: #F4EDE4">
+<svg width="28" height="28" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="5" r="2.5" fill="#FF5A1F"></circle><path d="M4 14H34V12H44V18C44 21 40 24 34 24H31C30 28 30 31 33 34H36V39H12V34H15C18 31 18 28 17 24C11 24 6 20 4 14Z" fill="#F4EDE4"></path></svg>
+<span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 26px; letter-spacing: 0.14em; line-height: 1">KOVAN</span>
+</a>
+<span style="flex: 1; font-size: 14px; color: #B0A294">Shop / Knives / <span style="color: #F4EDE4">Chef's knife 210 mm</span></span>
+<span style="font-size: 14px; font-weight: 600">Cart · {{ cartCount }}</span>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start">
+
+<main style="flex: 999 1 560px; min-width: 0; padding: clamp(20px, 4vw, 56px); display: flex; flex-direction: column; gap: 56px">
+<div style="display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start">
+
+<div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="position: relative; aspect-ratio: 4 / 5; background: radial-gradient(ellipse at 78% 10%, #4A2A16 0%, #15110E 58%); border: 1px solid #231D18; border-radius: 2px; display: flex; align-items: center; justify-content: center; overflow: hidden">
+<svg viewBox="0 0 600 190" style="width: 92%; transform: rotate(-24deg); filter: drop-shadow(0 30px 30px rgba(0,0,0,.6))" role="img" aria-label="Placeholder model of the chef's knife; drag to rotate in the real viewer"><path d="M20 118 360 62q26-4 32 18v38Z" fill="#9AA2A8"></path><path d="M20 118 392 104v14Z" fill="#D5DADD"></path><rect x="392" y="72" width="16" height="46" fill="#3A3029"></rect><path d="M408 74h152q22 2 20 26-2 18-24 18H408Z" fill="{{ handle }}" style="transition: fill .52s cubic-bezier(.4,0,.6,1)"></path><circle cx="450" cy="96" r="5" fill="#B0A294"></circle><circle cx="520" cy="96" r="5" fill="#B0A294"></circle></svg>
+<span style="position: absolute; left: 14px; top: 14px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B0A294">3D · drag to rotate · scroll to zoom</span>
+<div style="position: absolute; right: 14px; top: 14px; display: flex; border: 1px solid #3A3029; border-radius: 2px; background: #181410; font-size: 13px; font-weight: 600"><span style="padding: 8px 12px; background: #F4EDE4; color: #160903">3D</span><span style="padding: 8px 12px">Photos</span></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<div style="aspect-ratio: 1 / 1; background: #181410; border: 1px solid #FF5A1F; border-radius: 2px"></div><div style="aspect-ratio: 1 / 1; background: #181410; border: 1px solid #231D18; border-radius: 2px"></div><div style="aspect-ratio: 1 / 1; background: #181410; border: 1px solid #231D18; border-radius: 2px"></div><div style="aspect-ratio: 1 / 1; background: #181410; border: 1px solid #231D18; border-radius: 2px"></div>
+</div>
+</div>
+
+<div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h1 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: clamp(48px, 5vw, 80px); line-height: 0.9; text-transform: uppercase">Chef's knife 210 mm</h1>
+<span style="font-size: 14px; color: #B0A294"><span style="color: #FF5A1F; letter-spacing: 2px" role="img" aria-label="4.8 of 5 stars">★★★★★</span> 4.8 · <a href="#reviews">212 reviews</a> · 18 questions</span>
+</div>
+<div style="display: flex; align-items: baseline; gap: 12px"><span style="font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 56px; line-height: 1">{{ price }}</span><span style="font-size: 13px; color: #B0A294">incl. VAT · free courier over 300 zł</span></div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 14px; font-weight: 600">Handle wood: <span style="color: #B0A294; font-weight: 400">{{ woodName }}</span></span>
+<div style="display: flex; gap: 12px">
+<sc-for list="{{ woods }}" as="w" hint-placeholder-count="4"><button type="button" aria-label="{{ w.label }}" aria-pressed="{{ w.on }}" disabled="{{ w.out }}" onClick="{{ w.pick }}" style="width: 44px; height: 44px; border-radius: 50%; background: {{ w.hex }}; border: 1px solid #3A3029; outline: {{ w.ring }}; outline-offset: 3px; opacity: {{ w.op }}; cursor: pointer; transition: outline-color .16s cubic-bezier(.2,0,0,1)"></button></sc-for>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<span style="font-weight: 600; color: #EDB64F">● 3 left</span>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px; border: 1px solid #FF5A1F; border-radius: 12px; font-size: 12px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #FF5A1F"></span>Live from the ERP, 6 s ago <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B0A294">stock.level.received</span></span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<div style="display: inline-flex; border: 1px solid {{ qtyBorder }}; border-radius: 2px; background: #181410">
+<button type="button" aria-label="Decrease quantity" onClick="{{ dec }}" style="width: 48px; height: 58px; background: transparent; border: 0; color: #F4EDE4; font-size: 20px; cursor: pointer">−</button>
+<span aria-live="polite" style="width: 48px; height: 58px; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; border-left: 1px solid #3A3029; border-right: 1px solid #3A3029">{{ qty }}</span>
+<button type="button" aria-label="Increase quantity" onClick="{{ inc }}" style="width: 48px; height: 58px; background: transparent; border: 0; color: #F4EDE4; font-size: 20px; cursor: pointer">+</button>
+</div>
+<button type="button" onClick="{{ add }}" style="flex: 1 1 200px; height: 60px; padding: 0 28px; background: #FF5A1F; color: #160903; border: 0; border-radius: 2px; font-weight: 600; font-size: 17px; cursor: pointer; box-shadow: 0 0 40px rgba(255,90,31,.3)">{{ addLabel }}</button>
+</div>
+<sc-if value="{{ refused }}" hint-placeholder-val="{{ false }}"><span role="alert" style="font-size: 14px; color: #FF7A6E">Only 3 left at the forge, so we can't add a fourth. Want us to tell you when more are forged?</span></sc-if>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 16px; background: #181410; border-radius: 2px; font-size: 14px">
+<span><b>Order in the next 2 h 14 min</b> and the courier has it tomorrow, Tue 22 Dec.</span>
+<span style="color: #B0A294">Parcel locker: Wed 23 Dec · Pickup at the forge: today from 16:00</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 14px; font-weight: 600"><a href="#">Configure and engrave</a><a href="#">Compare</a><a href="#">Save to wishlist</a><a href="#">Tell me if the price drops</a></div>
+</div>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 16px; padding: clamp(20px, 3vw, 32px); border: 1px solid #3A3029; border-radius: 2px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<span style="width: 32px; height: 32px; flex: none; border-radius: 50%; border: 1px solid #FF5A1F; display: inline-flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="#FF5A1F" aria-hidden="true"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10Z"></path></svg></span>
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">Ask about this knife</h2>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" onClick="{{ ask }}" style="min-height: 44px; padding: 0 16px; border-radius: 22px; background: {{ askBg }}; color: {{ askFg }}; border: 1px solid #3A3029; font-size: 14px; font-weight: 600; cursor: pointer">Can it go in the dishwasher?</button>
+<span style="min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid #3A3029; font-size: 14px; display: inline-flex; align-items: center">Will it rust?</span>
+<span style="min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid #3A3029; font-size: 14px; display: inline-flex; align-items: center">Is it good for a left-handed cook?</span>
+</div>
+<sc-if value="{{ asked }}" hint-placeholder-val="{{ true }}">
+<p style="margin: 0; max-width: 640px">No. Carbon steel must be washed by hand and dried straight away; a dishwasher will rust the blade and crack the oak. I've highlighted where that comes from in the specification below. <span style="font-size: 13px; color: #B0A294">Source: spec, row “Care” · care guide “Carbon steel”</span></p>
+</sc-if>
+<table class="spec">
+<thead><tr><th scope="col" style="width: 28%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">Specification</th><th scope="col" style="width: 72%; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 400; color: #B0A294">Value</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 600">Steel</th><td>80CrV2 carbon steel, 60 HRC</td></tr>
+<tr><th scope="row" style="font-weight: 600">Blade</th><td>210 mm long, 2.4 mm spine, 50/50 grind</td></tr>
+<tr><th scope="row" style="font-weight: 600">Weight</th><td>186 g, balanced at the bolster</td></tr>
+<tr><th scope="row" style="font-weight: 600; background: {{ hl }}; transition: background .9s cubic-bezier(.4,0,.6,1)">Care</th><td style="background: {{ hl }}; transition: background .9s cubic-bezier(.4,0,.6,1)">Hand wash only, dry at once, oil monthly. Not dishwasher safe.</td></tr>
+<tr><th scope="row" style="font-weight: 600">Supplier</th><td>KOVAN forge, stocked in Odoo warehouse WRO-1</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="reviews" style="display: flex; flex-wrap: wrap; gap: 24px">
+<div style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 32px; text-transform: uppercase; line-height: 1">What 212 buyers say</h2>
+<span style="font-size: 13px; color: #B0A294">Summary written by the agent. Every claim links to the reviews behind it.</span>
+</div>
+<div style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; padding: 20px; background: #181410; border-radius: 2px"><span style="font-weight: 600; color: #7CC796">Praised</span><span>Holds an edge for months <a href="#">[41 reviews]</a></span><span>Balance and the oak handle <a href="#">[28]</a></span><span>Arrived sharper than expected <a href="#">[19]</a></span></div>
+<div style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; padding: 20px; background: #181410; border-radius: 2px"><span style="font-weight: 600; color: #EDB64F">Complaints</span><span>Patina surprised first-time owners <a href="#">[12 reviews]</a></span><span>No sheath in the box <a href="#">[7]</a></span></div>
+</section>
+</main>
+
+<aside aria-label="Under the hood" style="flex: 1 1 340px; min-width: 0; align-self: stretch; padding: 24px; background: #110F0D; border-left: 1px solid #231D18; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 28px; text-transform: uppercase; line-height: 1">Under the hood</h2><span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #7CC796">● live</span></div>
+<p style="margin: 0; font-size: 14px; color: #B0A294">What the platform does while you shop, in plain words.</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-weight: 600">
+<span style="padding: 8px 10px; border: 1px solid {{ n.shop }}; border-radius: 2px; transition: border-color .9s">Shop</span><span aria-hidden="true" style="color: {{ n.a1 }}">→</span>
+<span style="padding: 8px 10px; border: 1px solid #FF5A1F; border-radius: 2px; background: #231D18; animation: glow 1.4s cubic-bezier(.4,0,.6,1) infinite alternate">Swarog</span><span aria-hidden="true" style="color: {{ n.a2 }}">→</span>
+<span style="padding: 8px 10px; border: 1px solid {{ n.odoo }}; border-radius: 2px; transition: border-color .9s">Odoo</span>
+<span style="padding: 8px 10px; border: 1px solid #3A3029; border-radius: 2px; color: #B0A294">Stripe</span>
+</div>
+<sc-for list="{{ events }}" as="e" hint-placeholder-count="3">
+<div style="background: #181410; border: 1px solid {{ e.bd }}; border-radius: 2px; padding: 14px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B0A294"><span>{{ e.time }}</span><span>{{ e.route }}</span></div>
+<span style="font-weight: 600; font-size: 15px; line-height: 1.35">{{ e.plain }}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #FF5A1F">{{ e.tech }}</span>
+<pre style="margin: 4px 0 0; padding: 10px; background: #0E0C0A; border-radius: 2px; font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.6; color: #B0A294; white-space: pre-wrap">{{ e.payload }}</pre>
+</div>
+</sc-for>
+<span style="font-size: 13px; color: #B0A294">Add the knife to your cart or pick another wood to see new events arrive.</span>
+</aside>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { wood: 'oak', qty: 1, refused: false, asked: false, cart: 2, log: [] }; }
+push(ev) { this.setState((s) => ({ log: [ev].concat(s.log).slice(0, 2) })); }
+renderVals() {
+const s = this.state;
+const defs = [
+{ id: 'oak', label: 'Smoked oak', hex: '#4A3526', price: 389 },
+{ id: 'walnut', label: 'Walnut', hex: '#6B4A2F', price: 389 },
+{ id: 'ash', label: 'Ash, pale', hex: '#C9B28A', price: 409 },
+{ id: 'bog', label: 'Bog oak, out of stock', hex: '#1C1A19', price: 469, out: true }
+];
+const cur = defs.find((d) => d.id === s.wood);
+const woods = defs.map((d) => ({ label: d.label, hex: d.hex, on: d.id === s.wood, out: !!d.out, op: d.out ? '0.4' : '1', ring: d.id === s.wood ? '2px solid #FF5A1F' : '2px solid transparent',
+pick: () => { this.setState({ wood: d.id }); this.push({ time: 'just now', route: 'Odoo → Swarog → Shop', plain: 'We checked stock for the ' + d.label.toLowerCase() + ' handle', tech: 'stock.level.received', payload: '{ "sku": "KV-CHEF-210-' + d.id.toUpperCase() + '", "available": 3 }', bd: '#FF5A1F' }); } }));
+const base = [{ time: '14:02:11', route: 'Odoo → Swarog → Shop', plain: 'The warehouse told us 3 knives are left', tech: 'stock.level.received', payload: '{ "sku": "KV-CHEF-210-OAK", "available": 3,\n  "warehouse": "WRO-1" }', bd: '#3A3029' }];
+const lit = s.log.length > 0;
+return {
+cartCount: s.cart + '', handle: cur.hex, woodName: cur.label, woods, qty: s.qty + '', refused: s.refused, asked: s.asked,
+price: cur.price + ',00 zł', qtyBorder: s.refused ? '#FF7A6E' : '#3A3029', addLabel: 'Add to cart · ' + cur.price * s.qty + ',00 zł',
+askBg: s.asked ? '#F4EDE4' : 'transparent', askFg: s.asked ? '#160903' : '#F4EDE4', hl: s.asked ? 'rgba(255,90,31,.22)' : 'transparent',
+n: { shop: lit ? '#FF5A1F' : '#3A3029', odoo: lit ? '#FF5A1F' : '#3A3029', a1: lit ? '#FF5A1F' : '#6E6257', a2: lit ? '#FF5A1F' : '#6E6257' },
+events: s.log.concat(base),
+inc: () => this.setState((p) => p.qty >= 3 ? { refused: true } : { qty: p.qty + 1 }),
+dec: () => this.setState((p) => ({ qty: Math.max(1, p.qty - 1), refused: false })),
+add: () => { this.setState((p) => ({ cart: p.cart + p.qty })); this.push({ time: 'just now', route: 'Shop → Swarog', plain: 'Added to your cart. Nothing is reserved until checkout starts', tech: 'cart.line.added', payload: '{ "sku": "KV-CHEF-210-' + s.wood.toUpperCase() + '", "qty": ' + s.qty + ' }', bd: '#FF5A1F' }); },
+ask: () => this.setState({ asked: true })
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+@theme {
+  --text-*: initial;
+}
+
+@layer base {
+  html {
+    @apply bg-ground text-text type-body;
+  }
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline-style: solid;
+    @apply outline-focus outline-offset-focus-offset outline-accent;
+  }
+}
