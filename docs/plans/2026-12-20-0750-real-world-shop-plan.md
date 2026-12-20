@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 4
+Version: 5
 
 Priority: next
 Area: store
@@ -128,7 +128,8 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   This plan ships `fake` (a simulated hosted page under `/store/pay/fake` that posts a signed webhook) and `stripe` (test
   mode). The order state moves only on a verified provider event or `status()`, never on the customer's return redirect.
   One constant, `CHECKOUT_TTL` (30 min, Stripe's minimum session expiry), sets both the reservation expiry and the
-  provider session expiry; cancelling a pending order also expires its provider session. Webhooks land at
+  provider session expiry: start checkout sets the order and reservation expiry to now + `CHECKOUT_TTL`, and begin payment
+  moves both to now + `CHECKOUT_TTL` and gives the provider session the same instant (owner, 2026-12-20); cancelling a pending order also expires its provider session. Webhooks land at
   `/store/webhooks/<provider>` in a store-owned inbox unique on `(provider, event_id)`; the state change and its event are
   emitted in the inbox insert's transaction. Pending orders and refunds are reconciled through `status()` on the
   `store-reconcile` schedule by a worker outside any delivery transaction; no transaction is held across a provider call.
@@ -247,9 +248,9 @@ Storefront call without an identity is refused. Verification: `verifyctl test --
 
 (a) `modules/store`: `ctx.mount` of `/store/webhooks/<provider>` and `/store/pay/fake`, the inbox table unique on
 `(provider, event_id)`, the per-provider signature check before any parse, the `store-reconcile` schedule (seed and
-constant, additive) with its worker for pending orders, refunds and auto-refund. (b) After 3b. (c) The handler verifies,
+constant, additive) with its worker for pending orders, refunds and auto-refund. Also (owner, 2026-12-20, from the step 3b review): begin payment moves the order and reservation expiry to now + `CHECKOUT_TTL` and passes the same instant as the provider session expiry (D5); the refund outbox can target a payment by (provider, payment ref), so a `payment_mismatch` payment (and a session a provider opened after another provider took the row over) can be refunded; a refund or chargeback event that arrives before the paid event is recorded and applied when the payment lands, never dropped; a refund still in flight at the provider when the retry budget runs out stays pending for reconciliation instead of becoming `refund_failed`; reconciliation expires a provider session that was never recorded after a take-over when the provider can list it. (b) After 3c. (c) The handler verifies,
 inserts into the inbox and applies the fact in one transaction; a duplicate event answers 200; any verified event answers
-2xx fast; reconciliation calls `status()` outside any delivery transaction. Tests: a bad signature is refused with no
+2xx fast; reconciliation calls `status()` outside any delivery transaction. Tests: begin payment several minutes after start checkout gives the session an expiry of now + `CHECKOUT_TTL` and moves the reservation; a mismatched payment is refunded by its payment ref; a bad signature is refused with no
 inbox row; the same `paid` event delivered twice leaves one inbox row and one `order_paid`, and a `refunded` event
 delivered before the `paid` one ends the order `refunded` with one of each event; reconcile moves a pending order whose
 provider says paid. Verification: `verifyctl test -- -p store`.
@@ -342,7 +343,7 @@ page.
 ### Step 10b (SWG-384): Admin providers for store, shipping and erp [core-implementer, opus, medium]
 
 (a) `modules/store/src/admin.rs`, `modules/shipping/src/admin.rs`, `modules/erp/src/admin.rs` (control-plane
-providers: the reads and writes the mockups show; refund and wait; mark shipped / delivered through the `record_status`
+providers: the reads and writes the mockups show; refund and wait, and refund of a `payment_mismatch` payment by its payment ref; mark shipped / delivered through the `record_status`
 service; sealed secret writes (D13); fake ERP controls). (b) After 10a and 9. (c) Each module contributes its own pages
 (Decided 6). Tests: per write, the role check and the effect; a secret write never reads back. Verification:
 `verifyctl test -- -p store -p shipping -p erp`.
