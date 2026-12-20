@@ -110,9 +110,10 @@ pub(crate) fn user_label(handle: &str) -> &str {
 }
 
 /// Why the author may not merge yet under `rules`; empty when the merge is allowed. `reviewers` are
-/// the rows that count, the reviewers who may review now (`Service::gates`). Review blocks
-/// only while `review_required` is on, no reviewer's rounds have reached the round limit and the
-/// author's `override_head` is not the current source head.
+/// the rows that count, the reviewers who may review now (`Service::gates`). Review blocks only
+/// while `review_required` is on and the author's `override_head` is not the current source head;
+/// then a counting reviewer's changes requested at the current head block at any round, and a
+/// counting reviewer whose rounds reached the round limit lifts only the approvals requirement.
 pub(crate) fn merge_blockers(
     merge_request: &MergeRequest,
     reviewers: &[Reviewer],
@@ -127,7 +128,7 @@ pub(crate) fn merge_blockers(
         blockers.push("the merge request is a draft".to_string());
     }
     let overridden = !override_head.is_empty() && override_head == merge_request.source_head;
-    if overridden || !rules.review_required || reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
+    if overridden || !rules.review_required {
         return blockers;
     }
     for reviewer in reviewers
@@ -139,8 +140,9 @@ pub(crate) fn merge_blockers(
             user_label(&reviewer.handle)
         ));
     }
+    let at_round_limit = reviewers.iter().any(|r| r.rounds >= rules.round_limit);
     let approvals = approvals_at_head(reviewers);
-    if approvals < rules.approvals_required {
+    if !at_round_limit && approvals < rules.approvals_required {
         blockers.push(format!(
             "{approvals} of {} required approvals at the current head",
             rules.approvals_required

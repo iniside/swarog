@@ -328,8 +328,8 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
         verdict(&f, &rex, &changes.id, VERDICT_REQUEST_CHANGES).await;
         assert_eq!(
             gate(&f, &author, &changes.id).await,
-            (true, Vec::new()),
-            "changes requested at the round limit"
+            (false, asked.clone()),
+            "changes requested at the round limit still block"
         );
 
         let draft = create_with(&f, &author, &repository, &target, 1, &["Rex#0002"]).await;
@@ -384,8 +384,67 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
         verdict(&f, &rex, &limit_draft.id, VERDICT_REQUEST_CHANGES).await;
         assert_eq!(
             gate(&f, &author, &limit_draft.id).await,
-            is_draft,
-            "a draft blocks at the round limit"
+            (
+                false,
+                vec![
+                    "the merge request is a draft".to_string(),
+                    "Rex#0002 requested changes at the current head".to_string(),
+                ]
+            ),
+            "a draft and changes requested block at the round limit"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_round_limit_lifts_only_the_approvals_and_an_override_lifts_changes_requested() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex, admin) = (user(), user(), user());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
+        for who in [&author, &rex, &admin] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.authz
+            .grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        set(&f, &admin, &repository, rules_of(true, 1, 1), 0).await.unwrap();
+        let asked = (false, vec!["Rex#0002 requested changes at the current head".to_string()]);
+
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
+        verdict(&f, &rex, &mr.id, VERDICT_REQUEST_CHANGES).await;
+        assert_eq!(
+            gate(&f, &author, &mr.id).await,
+            asked.clone(),
+            "changes requested at round limit 1 block, the approvals do not"
+        );
+        let head = rev('f');
+        super::merge_checks::push_by(&f, &p, &repository, &mr.source_branch, &mr.source_head, &head, None).await;
+        assert_eq!(
+            gate(&f, &author, &mr.id).await,
+            (true, Vec::new()),
+            "no verdict and 0 approvals at the head pass at the round limit"
+        );
+        verdict(&f, &rex, &mr.id, VERDICT_REQUEST_CHANGES).await;
+        assert_eq!(
+            gate(&f, &author, &mr.id).await,
+            asked,
+            "changes requested past the round limit block"
+        );
+        f.svc
+            .override_review(Identity::user(&author), mr.id.clone(), head, "ship it".to_string())
+            .await
+            .unwrap();
+        assert_eq!(
+            gate(&f, &author, &mr.id).await,
+            (true, Vec::new()),
+            "an override at the head lifts changes requested"
         );
     })
     .await;

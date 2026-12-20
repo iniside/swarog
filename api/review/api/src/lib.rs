@@ -329,10 +329,10 @@ pub struct MergeRequestView {
     /// The gate is advisory; a merge is a Lore push review only observes.
     #[serde(default)]
     pub merge_allowed: bool,
-    /// Why the merge is not allowed, one sentence each: the merge request is not open, is a draft, a
-    /// reviewer requested changes at the current head while no reviewer's `rounds` reached
-    /// [`RepositoryRules::round_limit`], or (with `review_required`) fewer current approvals than
-    /// [`RepositoryRules::approvals_required`] while no reviewer's `rounds` reached the limit.
+    /// Why the merge is not allowed, one sentence each: the merge request is not open, is a draft, or
+    /// (with `review_required`) a reviewer requested changes at the current head, at any round, or
+    /// fewer current approvals than [`RepositoryRules::approvals_required`] while no reviewer's
+    /// `rounds` reached [`RepositoryRules::round_limit`].
     /// Only a reviewer who holds `write` on the repository now counts, in each of these.
     /// Only the first two remain while `override_head` is the current source head. A reviewer is
     /// named by handle, `unknown user` when the handle was cleared, never by user id.
@@ -370,9 +370,9 @@ pub const MAX_APPROVALS_REQUIRED: i64 = 10;
 pub struct RepositoryRules {
     /// Whether a merge needs `approvals_required` approvals at the current head.
     pub review_required: bool,
-    /// The verdicts one reviewer may give before the gate stops waiting for review: once the
-    /// [`Reviewer::rounds`] of any reviewer holding `write` reach it, approvals and changes
-    /// requested no longer block.
+    /// The verdicts one reviewer may give before the gate stops waiting for approvals: once the
+    /// [`Reviewer::rounds`] of any reviewer holding `write` reach it, missing approvals no longer
+    /// block. Changes requested at the current head still block at any round.
     pub round_limit: i64,
     pub approvals_required: i64,
     /// Whether the author may merge despite changes requested.

@@ -307,8 +307,9 @@ counts approved reviewers who are `current`; only reviewers who hold `write` or 
 `review_required`, `round_limit` (default 2, at most 20), `approvals_required` (default 1), `override_allowed` and the
 `revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
 a draft; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
-current approvals than required (with it off only not-open and draft block). Those two stop blocking once any counted reviewer's
-`rounds` reaches `round_limit`; an author's override at the current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
+current approvals than required (with it off only not-open and draft block). Missing approvals stop blocking once any counted
+reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. An author's override at
+the current head lifts both. The gate is advisory: the merge is a Lore push that review only observes.
 
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 

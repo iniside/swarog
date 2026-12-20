@@ -283,6 +283,7 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let (author, wes, rex, admin) = (user(), user(), user(), user());
+    let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &wes, &rex] {
             f.authz.grant_write(who, &repository);
@@ -363,11 +364,31 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
             )
             .await
             .unwrap();
+        let asked = (0, false, vec!["Rex#0003 requested changes at the current head".to_string()]);
+        assert_eq!(
+            gates(&f, &author, &limited.id).await,
+            [asked.clone(), asked.clone()],
+            "changes requested by a writer at the round limit still block"
+        );
+        f.authz.revoke_write(&rex, &repository);
+        assert_eq!(
+            gates(&f, &author, &limited.id).await,
+            [none_yet.clone(), none_yet.clone()],
+            "the changes requested and the round limit of a user who lost write"
+        );
+        f.authz.grant_write(&rex, &repository);
+        assert_eq!(
+            gates(&f, &author, &limited.id).await,
+            [asked.clone(), asked],
+            "write again, the changes requested count again"
+        );
+        super::merge_checks::push_by(&f, &p, &repository, &limited.source_branch, &limited.source_head, &rev('f'), None)
+            .await;
         let at_limit = (0, true, Vec::new());
         assert_eq!(
             gates(&f, &author, &limited.id).await,
             [at_limit.clone(), at_limit.clone()],
-            "a writer at the round limit"
+            "a writer at the round limit lifts the approvals"
         );
         f.authz.revoke_write(&rex, &repository);
         assert_eq!(
