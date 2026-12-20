@@ -732,3 +732,230 @@ fn an_unknown_or_archived_area_name_is_a_usage_error_listing_the_live_areas() {
     }
     next_none(&seen);
 }
+
+const M_OPEN: &str = "7a7a7a7a-0000-4000-8000-000000000001";
+const MILESTONES: &str = r#"{"milestones":[{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","due_date":"","version":3},"done":0,"total":1,"not_done":[],"top":[]},{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000002","title":"Alpha","state":"closed","due_date":"","version":7},"done":1,"total":1,"not_done":[],"top":[]}],"unassigned_open":0}"#;
+const ON_BETA: &str = r#"{"key":"TRK-7","title":"Fix it","state":"open","version":6,"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch"}}"#;
+const OFF_BETA: &str =
+    r#"{"key":"TRK-7","title":"Fix it","state":"open","version":6,"milestone":{"id":"","title":""}}"#;
+const DETAIL_ON_BETA: &str = r#"{"item":{"key":"TRK-7","title":"Fix it","state":"open","version":4,"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch"}},"comments":[],"links":[],"more_comments":false,"more_links":false}"#;
+
+#[test]
+fn a_milestone_alone_is_one_set_item_milestone_call() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, ON_BETA)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--expected-version",
+            "4",
+            "--milestone",
+            "beta launch",
+            "--model",
+            "m-1",
+        ],
+    );
+    assert_eq!(
+        (code, out.trim()),
+        (0, "TRK-7 milestone set to Beta Launch  (version 6)"),
+        "{err}"
+    );
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/milestone HTTP/1.1");
+    assert_eq!(
+        body,
+        json!({ "expected_version": 4, "milestone": M_OPEN, "on_behalf_of": "", "model": "m-1" })
+    );
+    next_none(&seen);
+}
+
+#[test]
+fn fields_and_a_milestone_make_set_fields_then_the_milestone_at_the_answered_version() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, ITEM), (200, ON_BETA)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--expected-version",
+            "4",
+            "--title",
+            "New",
+            "--milestone",
+            M_OPEN,
+        ],
+    );
+    assert_eq!(
+        (code, out.trim()),
+        (0, "TRK-7 milestone set to Beta Launch  (version 6)"),
+        "{err}"
+    );
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    let (line, body) = next(&seen);
+    assert_eq!(
+        (line.as_str(), body["title"].as_str()),
+        ("POST /tracker/items/TRK-7/fields HTTP/1.1", Some("New"))
+    );
+    assert_eq!(body["clear"], json!([]));
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/milestone HTTP/1.1");
+    assert_eq!(
+        (body["expected_version"].as_i64(), body["milestone"].as_str()),
+        (Some(5), Some(M_OPEN))
+    );
+}
+
+#[test]
+fn the_milestone_call_is_skipped_when_set_fields_already_answers_that_milestone() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, ON_BETA)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--expected-version",
+            "4",
+            "--title",
+            "New",
+            "--milestone",
+            "Beta Launch",
+        ],
+    );
+    assert_eq!((code, out.trim()), (0, "TRK-7 fields set  (version 6)"), "{err}");
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    assert!(next(&seen).0.ends_with("/items/TRK-7/fields HTTP/1.1"));
+    next_none(&seen);
+}
+
+#[test]
+fn a_milestone_the_item_is_already_on_under_current_writes_nothing() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, DETAIL_ON_BETA)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &["set-fields", "TRK-7", "--current", "--milestone", "Beta Launch"],
+    );
+    assert_eq!(
+        (code, out.trim()),
+        (0, "TRK-7 milestone already Beta Launch  (version 4)"),
+        "{err}"
+    );
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    assert!(next(&seen).0.ends_with("/items/TRK-7/get HTTP/1.1"));
+    next_none(&seen);
+}
+
+#[test]
+fn a_closed_milestone_is_refused_before_any_write() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, MILESTONES)]);
+    let dir = caller(&base, None);
+    for extra in [vec![], vec!["--title", "New"]] {
+        let mut argv = vec!["set-fields", "TRK-7", "--expected-version", "4", "--milestone", "Alpha"];
+        argv.extend(extra);
+        let (code, out, err) = run(&dir.env(), &argv);
+        assert_eq!((code, out.as_str()), (crate::EXIT_USAGE, ""), "{argv:?}");
+        assert!(err.contains("closed"), "{err}");
+    }
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    assert!(next(&seen).0.ends_with("/milestones/list HTTP/1.1"));
+    next_none(&seen);
+}
+
+#[test]
+fn a_failing_second_call_reports_the_version_the_fields_were_set_at() {
+    let (base, seen) = stub(vec![(200, MILESTONES), (200, ITEM), (409, "tracker: version conflict")]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--expected-version",
+            "4",
+            "--title",
+            "New",
+            "--milestone",
+            "Beta Launch",
+        ],
+    );
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains("tracker: version conflict"), "{err}");
+    assert!(err.contains("fields were set, at version 5"), "{err}");
+    for _ in 0..3 {
+        next(&seen);
+    }
+}
+
+#[test]
+fn clear_milestone_sends_an_empty_milestone_and_never_reaches_set_fields_clear() {
+    let (base, seen) = stub(vec![(200, OFF_BETA), (200, ON_BETA), (200, OFF_BETA)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &["set-fields", "TRK-7", "--expected-version", "4", "--clear", "milestone"],
+    );
+    assert_eq!(
+        (code, out.trim()),
+        (0, "TRK-7 milestone set to none  (version 6)"),
+        "{err}"
+    );
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/milestone HTTP/1.1");
+    assert_eq!(
+        (body["expected_version"].as_i64(), body["milestone"].as_str()),
+        (Some(4), Some(""))
+    );
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--expected-version",
+            "4",
+            "--clear",
+            "milestone",
+            "--clear",
+            "area",
+            "--title",
+            "x",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (line, body) = next(&seen);
+    assert_eq!(
+        (line.as_str(), body["clear"].clone()),
+        ("POST /tracker/items/TRK-7/fields HTTP/1.1", json!(["area"]))
+    );
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/milestone HTTP/1.1");
+    assert_eq!(
+        (body["expected_version"].as_i64(), body["milestone"].as_str()),
+        (Some(6), Some(""))
+    );
+}
+
+#[test]
+fn milestone_with_clear_milestone_is_refused_before_any_io() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(
+        &dir.env(),
+        &[
+            "set-fields",
+            "TRK-7",
+            "--current",
+            "--milestone",
+            "Beta Launch",
+            "--clear",
+            "milestone",
+        ],
+    );
+    assert_eq!((code, out.as_str()), (crate::EXIT_USAGE, ""));
+    assert!(err.contains("not both"), "{err}");
+    next_none(&seen);
+}

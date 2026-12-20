@@ -16,6 +16,7 @@ use crate::args::{self, Args};
 use crate::auth::now_secs;
 use crate::claims::{self, summary};
 use crate::http::Session;
+use crate::milestones;
 use crate::routes::route;
 use crate::{emit, projects, session, Ctx, Fail};
 
@@ -372,10 +373,22 @@ pub(crate) fn version(session: &Session, key: &str, given: Option<i64>) -> Resul
     if let Some(version) = given {
         return Ok(version);
     }
-    let detail = session.call(route("tracker.getItem"), &[("key", key)], Some(&json!({})))?;
-    detail["item"]["version"]
+    item_version(&current_item(session, key)?, key)
+}
+
+fn current_item(session: &Session, key: &str) -> Result<Value, Fail> {
+    let mut detail = session.call(route("tracker.getItem"), &[("key", key)], Some(&json!({})))?;
+    Ok(detail["item"].take())
+}
+
+fn item_version(item: &Value, key: &str) -> Result<i64, Fail> {
+    item["version"]
         .as_i64()
         .ok_or_else(|| Fail::failed(format!("unreadable item answer for {key}: no version")))
+}
+
+fn milestone_id(item: &Value) -> String {
+    text_of(&item["milestone"], "id").to_ascii_lowercase()
 }
 
 /// Sends only the fields given: an empty one is unchanged. Repeated `--flag`s are the item's whole
@@ -391,6 +404,7 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
         "priority",
         "flag",
         "area",
+        "milestone",
         "owner",
         "delegate",
         "clear",
@@ -400,14 +414,60 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
     let key = args::one_word(rest, "an item key")?;
     let given = expected_version(args)?;
     let text = body(args)?.unwrap_or_default();
+    let milestone = args.value("milestone")?;
+    let clear: Vec<&str> = args
+        .values("clear")
+        .into_iter()
+        .filter(|field| *field != "milestone")
+        .collect();
+    let clear_milestone = clear.len() != args.values("clear").len();
+    if milestone.is_some() && clear_milestone {
+        return Err(Fail::usage("give --milestone or --clear milestone, not both"));
+    }
     let session = Session::open(ctx)?;
-    // An item key is `<PROJECT>-<n>`; its project names the areas a `--area` name is looked up in.
-    let area = area_id(
-        &session,
-        key.rsplit_once('-').map_or(key, |(project, _)| project),
-        args.value("area")?.unwrap_or_default(),
-    )?;
-    let version = version(&session, key, given)?;
+    // An item key is `<PROJECT>-<n>`; its project names the areas and milestones a name is looked up in.
+    let project = key.rsplit_once('-').map_or(key, |(project, _)| project);
+    let area = area_id(&session, project, args.value("area")?.unwrap_or_default())?;
+    let wanted = match milestone {
+        Some(given) => {
+            let resolved = milestones::resolve(&session, project, given)?;
+            if milestones::row(&session, project, &resolved)?.state == "closed" {
+                return Err(Fail::usage(format!("milestone `{given}` is closed in {project}")));
+            }
+            Some(resolved.id)
+        }
+        None if clear_milestone => Some(String::new()),
+        None => None,
+    };
+    let fields_given = ["title", "type", "priority", "area", "owner", "delegate"]
+        .iter()
+        .any(|name| args.has(name))
+        || !text.is_empty()
+        || !clear.is_empty()
+        || !args.values("flag").is_empty();
+    let (version, read) = match given {
+        Some(version) => (version, None),
+        None => {
+            let item = current_item(&session, key)?;
+            (item_version(&item, key)?, Some(item))
+        }
+    };
+    if wanted.is_some() && !fields_given {
+        let wanted = wanted.unwrap_or_default();
+        if read.as_ref().is_some_and(|item| milestone_id(item) == wanted) {
+            let item = read.unwrap_or_default();
+            return emit(
+                ctx,
+                out,
+                &format!(
+                    "{key} milestone already {}  (version {version})",
+                    milestone_label(&item, &wanted)
+                ),
+                &item,
+            );
+        }
+        return set_milestone(ctx, args, &session, key, version, &wanted, out);
+    }
     let request = json!({
         "expected_version": version,
         "title": args.value("title")?.unwrap_or_default(),
@@ -418,15 +478,66 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
         "area": area,
         "owner": args.value("owner")?.unwrap_or_default(),
         "delegate": args.value("delegate")?.unwrap_or_default(),
-        "clear": args.values("clear"),
+        "clear": clear,
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
         "model": model(ctx, args)?,
     });
     let answer = session.call(route("tracker.setFields"), &[("key", key)], Some(&request))?;
+    let Some(wanted) = wanted.filter(|wanted| *wanted != milestone_id(&answer)) else {
+        return emit(
+            ctx,
+            out,
+            &format!("{key} fields set  (version {})", answer["version"]),
+            &answer,
+        );
+    };
+    let at = item_version(&answer, key)?;
+    set_milestone(ctx, args, &session, key, at, &wanted, out).map_err(|fail| match fail {
+        Fail::Failed { status, message } => Fail::Failed {
+            status,
+            message: format!("{message} (the fields were set, at version {at})"),
+        },
+        other => other,
+    })
+}
+
+fn milestone_label(item: &Value, id: &str) -> String {
+    if id.is_empty() {
+        return "none".to_string();
+    }
+    let title = text_of(&item["milestone"], "title");
+    if title.is_empty() {
+        id.to_string()
+    } else {
+        title
+    }
+}
+
+/// `tracker.setItemMilestone` at `version`; an empty `wanted` takes the item off its milestone.
+fn set_milestone(
+    ctx: &Ctx,
+    args: &Args,
+    session: &Session,
+    key: &str,
+    version: i64,
+    wanted: &str,
+    out: &mut dyn Write,
+) -> Result<(), Fail> {
+    let request = json!({
+        "expected_version": version,
+        "milestone": wanted,
+        "on_behalf_of": on_behalf_of(ctx, args, session)?,
+        "model": model(ctx, args)?,
+    });
+    let answer = session.call(route("tracker.setItemMilestone"), &[("key", key)], Some(&request))?;
     emit(
         ctx,
         out,
-        &format!("{key} fields set  (version {})", answer["version"]),
+        &format!(
+            "{key} milestone set to {}  (version {})",
+            milestone_label(&answer, wanted),
+            answer["version"]
+        ),
         &answer,
     )
 }

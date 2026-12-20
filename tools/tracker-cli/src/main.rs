@@ -188,7 +188,8 @@ commands:
          [--limit <n>] [--cursor <c>]   (pushed commits, newest push first)
   state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
   set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
-         [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>] [--clear <field>]...
+         [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--milestone <title|id>] [--owner <h>]
+         [--delegate <h>] [--clear <field>]...
   link <item> <kind> <to-kind> <to>
   unlink <item> <kind> <to-kind> <to>
   lore [--profile <name>] [--task <item>] [--agent <type>] [--model <m>] -- <lore args...>   (runs LORE_BIN, else lore on PATH,
@@ -197,7 +198,8 @@ commands:
 
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
---flag values are the whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
+--flag values are the whole new set and --clear (delegate, area, flags, body, priority or milestone) empties a field; --milestone puts the item on a milestone of its project
+(a second call after the fields, never together with --clear milestone). create exits 3 when it found likely duplicates and created nothing.
 step commands exit 0 or with their state's code: 110 staged changes at start, or uncommitted work on the task branch
 without the session's baseline, or a newly taken slot with uncommitted changes, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),

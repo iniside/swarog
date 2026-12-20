@@ -37,6 +37,15 @@ fn the_scope_ops_are_posts_to_the_scope_paths() {
 }
 
 #[test]
+fn set_item_milestone_is_a_post_to_the_items_milestone_path() {
+    let found = route("tracker.setItemMilestone");
+    assert_eq!(
+        (found.method, found.path),
+        (Method::Post, "/tracker/items/{key}/milestone")
+    );
+}
+
+#[test]
 fn the_milestone_reads_are_posts_to_the_milestones_paths() {
     let list = route("tracker.listMilestones");
     assert_eq!(
