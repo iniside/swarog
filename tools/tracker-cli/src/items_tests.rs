@@ -236,6 +236,19 @@ fn create_needs_a_title_and_a_project() {
 }
 
 #[test]
+fn show_prints_the_milestone_tag_once_and_none_without_one() {
+    let (base, _seen) = stub(vec![(200, DETAIL_ON_BETA), (200, DETAIL)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["show", "TRK-7"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.matches("[Beta Launch]").count(), 1, "{out}");
+    assert_eq!(out.lines().next(), Some("TRK-7  open  Fix it  [Beta Launch]"), "{out}");
+    let (code, out, _) = run(&dir.env(), &["show", "TRK-7"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains('['), "{out}");
+}
+
+#[test]
 fn show_prints_the_item_and_json_is_the_answer() {
     let (base, seen) = stub(vec![(200, DETAIL), (200, DETAIL)]);
     let dir = caller(&base, None);

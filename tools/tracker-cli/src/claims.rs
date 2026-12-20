@@ -231,6 +231,10 @@ pub fn summary(item: &Value) -> String {
             line.push_str(field(name));
         }
     }
+    let milestone = item["milestone"]["title"].as_str().unwrap_or_default();
+    if !milestone.is_empty() {
+        line.push_str(&format!("  [{milestone}]"));
+    }
     if !field("claim_expires_at").is_empty() {
         line.push_str(&format!("  (claimed until {})", field("claim_expires_at")));
     }

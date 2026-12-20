@@ -70,6 +70,15 @@ fn live() -> u64 {
 }
 
 #[test]
+fn summary_tags_a_titled_milestone_and_only_that() {
+    let on = json!({"key":"TRK-7","title":"Fix it","milestone":{"id":"m-1","title":"Beta Launch"}});
+    assert_eq!(summary(&on), "TRK-7  Fix it  [Beta Launch]");
+    let off = json!({"key":"TRK-7","title":"Fix it","milestone":{"id":"","title":""}});
+    assert_eq!(summary(&off), "TRK-7  Fix it");
+    assert_eq!(summary(&json!({"key":"TRK-7","title":"Fix it"})), "TRK-7  Fix it");
+}
+
+#[test]
 fn rfc3339_reads_utc_fractions_and_offsets() {
     assert_eq!(rfc3339_secs("1970-01-01T00:00:00Z"), Some(0));
     assert_eq!(rfc3339_secs("2026-12-12T23:00:00Z"), Some(1_797_116_400));
