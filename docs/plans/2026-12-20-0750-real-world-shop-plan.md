@@ -221,7 +221,7 @@ transition. (c) A verified payment for a `cancelled` order revives it as `paid` 
 double start with one key creates one order; a paid transition emits exactly one `order_paid` (count the log rows);
 `set_stock` with a level that already includes an order and that order in `reflected_orders` leaves available
 unchanged (without the reflected list it would drop twice); a level drop under committed
-flags `out_of_stock`; a payment after cancel revives the order with the flag. Verification: `verifyctl test -- -p store`.
+flags `out_of_stock`; a payment after cancel revives the order with the flag; a reflected order whose product gets no applied level in that call keeps its committed line, and an unknown or other-source order id is ignored; a cart mixing offer currencies is Invalid (contract rules from step 1). Verification: `verifyctl test -- -p store`.
 
 ### Step 3b (SWG-372): Payment registry, fake provider and refunds [core-implementer, opus, medium]
 
@@ -229,8 +229,7 @@ flags `out_of_stock`; a payment after cancel revives the order with the flag. Ve
 page handler, signed webhook sender), begin payment, the refund request outbox and worker, `store.order_refunded` on a
 verified refund or chargeback, release of committed lines of a refunded unsettled order, `STORE_AUTO_REFUND_AFTER`,
 `Fulfillment::report_fulfilled`. (b) After 3a; before the webhook route. (c) No transaction is held across a provider
-call: the worker claims a row, calls, then records. Cancel expires the provider session. Tests: begin payment twice
-returns one session; a refund request survives a worker crash between call and record (the second attempt sees the
+call: the worker claims a row, calls, then records. Cancel expires the provider session. Tests: begin payment twice returns one session, at another provider while one is open is Conflict, for an order that is not pending is Conflict; a refund request survives a worker crash between call and record (the second attempt sees the
 provider's answer); a refund of a committed line releases it; auto-refund fires only past the threshold and only when
 the env is set; `report_fulfilled` twice with one key is one transition. Verification: `verifyctl test -- -p store`.
 
@@ -249,8 +248,7 @@ provider says paid. Verification: `verifyctl test -- -p store`.
 
 (a) `cmd/store-svc`, `cmd/server` (`store` feature, `profile-shop` with its `# desc:` line, `profile-full`, `lib.rs`
 cfg entry, `feature_tests.rs` profile list), `cmd/gateway-svc` (stub, `AddrSpec` `STORE_HTTP_ADDR` with prefixes
-`/store/webhooks` and `/store/pay`), conformance entry, topiccheck `ALLOW_UNSUBSCRIBED` for `store.order_paid` and
-`store.order_refunded` until step 8b, processctl fleet entry, opscatalog regeneration. (b) After 1 to 4, before the other
+`/store/webhooks` and `/store/pay`), conformance entry, processctl fleet entry, opscatalog regeneration. (b) After 1 to 4, before the other
 modules join the profile. (c) Per the add-game-module skill steps 4 and 5; `profile-shop` starts as `[store]`.
 Verification: `cargo test -p server` (feature tests), `cargo build -p store-svc -p gateway-svc`.
 
