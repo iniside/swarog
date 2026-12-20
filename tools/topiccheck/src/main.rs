@@ -87,6 +87,7 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 const ALLOW_UNSUBSCRIBED: &[&str] = &[
     "store.order_paid",
     "store.order_refunded",
+    "shipping.status_changed",
     "webhooks.dispatch_requested",
     "webhooks.source_declared",
 ];
@@ -231,6 +232,7 @@ fn defined_topics() -> Vec<Contract> {
         of(reviewevents::MERGED.contract()),
         of(storeevents::ORDER_PAID.contract()),
         of(storeevents::ORDER_REFUNDED.contract()),
+        of(shippingevents::STATUS_CHANGED.contract()),
         of(webhooksevents::SOURCE_DECLARED.contract()),
         of(webhooksevents::DISPATCH_REQUESTED.contract()),
     ]

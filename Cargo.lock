@@ -5107,6 +5107,39 @@ name = "shellassign"
 version = "0.1.0"
 
 [[package]]
+name = "shippingapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "shippingevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "shippingrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "registry",
+ "rpc-macro",
+ "serde_json",
+ "shippingapi",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6003,6 +6036,8 @@ dependencies = [
  "schedulerevents",
  "serde",
  "serde_json",
+ "shippingapi",
+ "shippingevents",
  "sqlx",
  "storageapi",
  "storeapi",

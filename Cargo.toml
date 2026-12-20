@@ -177,6 +177,9 @@ members = [
     "api/store/api",
     "api/store/rpc",
     "api/store/events",
+    "api/shipping/api",
+    "api/shipping/rpc",
+    "api/shipping/events",
     "api/webhooks/api",
     "api/webhooks/rpc",
     "api/webhooks/events",
@@ -505,6 +508,9 @@ reviewevents = { path = "api/review/events" }
 storeapi = { path = "api/store/api" }
 storerpc = { path = "api/store/rpc" }
 storeevents = { path = "api/store/events" }
+shippingapi = { path = "api/shipping/api" }
+shippingrpc = { path = "api/shipping/rpc" }
+shippingevents = { path = "api/shipping/events" }
 webhooksapi = { path = "api/webhooks/api" }
 webhooksrpc = { path = "api/webhooks/rpc" }
 webhooksevents = { path = "api/webhooks/events" }

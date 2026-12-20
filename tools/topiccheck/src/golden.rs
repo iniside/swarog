@@ -367,6 +367,20 @@ fn rpc_modules() -> Vec<RpcModule> {
             storeapi::fulfillment_rpc::describe().ops,
         ),
         (
+            "shippingapi::shipments_rpc",
+            shippingapi::shipments_rpc::route_bindings(),
+            shippingapi::shipments_rpc::wire_ops(),
+            shippingapi::shipments_rpc::body_shapes(),
+            shippingapi::shipments_rpc::describe().ops,
+        ),
+        (
+            "shippingapi::delivery_rpc",
+            shippingapi::delivery_rpc::route_bindings(),
+            shippingapi::delivery_rpc::wire_ops(),
+            shippingapi::delivery_rpc::body_shapes(),
+            shippingapi::delivery_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),
@@ -423,6 +437,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("lorehub", lorehubevents::golden_samples()),
         ("review", reviewevents::golden_samples()),
         ("store", storeevents::golden_samples()),
+        ("shipping", shippingevents::golden_samples()),
         ("webhooks", webhooksevents::golden_samples()),
     ]
 }

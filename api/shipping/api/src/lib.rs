@@ -1,0 +1,154 @@
+//! `shippingapi` — the shipping module's pure, transport-free capability contract. The edge
+//! glue lives in `shippingrpc`.
+//!
+//! Shipping holds the delivery address; it reaches `store` only through `storeapi` and store
+//! calls nothing here. `Shipments` is wire-only: no `#[http]`, no caller `Identity`, reachable
+//! only by a trusted caller in-process or over the internal edge. `Delivery` is the customer's
+//! side.
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use rpc_macro::rpc;
+use serde::{Deserialize, Serialize};
+
+/// Where a shipment is. On the wire as `"awaiting"`, `"shipped"`, `"delivered"` or
+/// `"cancelled"`. A status only moves forward: `awaiting` to `shipped` or `cancelled`,
+/// `shipped` to `delivered`; `delivered` and `cancelled` are final.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipmentStatus {
+    Awaiting,
+    Shipped,
+    Delivered,
+    Cancelled,
+}
+
+/// Byte cap on `Address::recipient`.
+pub const MAX_RECIPIENT_BYTES: usize = 100;
+/// Byte cap on `Address::line1` and `Address::line2`.
+pub const MAX_ADDRESS_LINE_BYTES: usize = 200;
+/// Byte cap on `Address::postal_code`.
+pub const MAX_POSTAL_CODE_BYTES: usize = 20;
+/// Byte cap on `Address::city`.
+pub const MAX_CITY_BYTES: usize = 100;
+/// Byte length of `Address::country`, an ISO 3166-1 alpha-2 code of two ASCII uppercase letters.
+pub const COUNTRY_CODE_BYTES: usize = 2;
+/// Byte cap on `Address::phone`.
+pub const MAX_PHONE_BYTES: usize = 32;
+/// Byte cap on a tracking number.
+pub const MAX_TRACKING_BYTES: usize = 128;
+/// Byte cap on an idempotency key.
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+/// Byte cap on a source name.
+pub const MAX_SOURCE_BYTES: usize = 32;
+/// The source name of the ERP fulfiller.
+pub const SOURCE_ERP: &str = "erp";
+/// The source name of the admin page.
+pub const SOURCE_ADMIN: &str = "admin";
+/// The closed set of values `record_status` accepts as `source`; any other is `Status::Invalid`.
+pub const SHIPMENT_SOURCES: [&str; 2] = [SOURCE_ERP, SOURCE_ADMIN];
+/// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
+pub const MAX_CURSOR_BYTES: usize = 256;
+/// Upper bound on the `limit` of `my_shipments`; a larger value is clamped to this.
+pub const MAX_PAGE_LIMIT: i64 = 100;
+/// The page size of `my_shipments` when `limit == 0`.
+pub const DEFAULT_PAGE_LIMIT: i64 = 50;
+
+/// A delivery address. Only `shipping` stores it; no event carries it.
+///
+/// `recipient`, `line1`, `postal_code`, `city` and `country` are required: empty, or longer
+/// than their `MAX_*_BYTES` cap, is `Status::Invalid`. `line2` and `phone` are optional (empty
+/// allowed) but capped the same way. `country` must be exactly `COUNTRY_CODE_BYTES` ASCII
+/// uppercase letters.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub recipient: String,
+    pub line1: String,
+    pub line2: String,
+    pub postal_code: String,
+    pub city: String,
+    /// ISO 3166-1 alpha-2 country code, two ASCII uppercase letters.
+    pub country: String,
+    pub phone: String,
+}
+
+/// One order's shipment. `tracking` is empty until a tracking number is recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shipment {
+    pub order_id: String,
+    pub status: ShipmentStatus,
+    pub tracking: String,
+}
+
+/// One page of the caller's shipments. `next_cursor` is opaque and empty on the last page: a
+/// caller pages until it is empty, never on a short page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShipmentPage {
+    pub items: Vec<Shipment>,
+    pub next_cursor: String,
+}
+
+/// What the fulfilling side (`erp`, the admin page) tells shipping and reads back.
+#[rpc(prefix = "shipping")]
+#[async_trait]
+pub trait Shipments: Send + Sync {
+    /// Moves the order's shipment to `status` and records `tracking` (empty keeps the stored
+    /// one), emitting `shipping.status_changed`. `source` must be one of `SHIPMENT_SOURCES`;
+    /// `idempotency_key` is required and scoped to the order. A `tracking` longer than
+    /// `MAX_TRACKING_BYTES`, a `source` outside `SHIPMENT_SOURCES` or longer than
+    /// `MAX_SOURCE_BYTES`, and an empty key or one longer than `MAX_IDEMPOTENCY_KEY_BYTES` are
+    /// `Status::Invalid`.
+    ///
+    /// Retry-safe because the key is required: a replay under a known key of this order with the
+    /// same `(status, tracking)` is `Ok` with no change; the same key with different arguments
+    /// is `Status::Conflict`. Under a new key, the same status with a tracking number newly
+    /// added or changed is accepted and updates the tracking (so tracking can be set after
+    /// `shipped`); the same status with the same tracking, and a backward or otherwise illegal
+    /// move, is `Status::Conflict`. `Status::Conflict` is final: the caller stops retrying. An
+    /// order with no shipment (no address set) is `Status::NotFound`.
+    #[retry_safe]
+    async fn record_status(
+        &self,
+        order_id: String,
+        status: ShipmentStatus,
+        tracking: String,
+        source: String,
+        idempotency_key: String,
+    ) -> Result<(), Error>;
+
+    /// The delivery address of the order; `Ok(None)` when none is set (or it was purged).
+    #[retry_safe]
+    async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error>;
+}
+
+/// The customer's side of shipping. Each method takes the caller's identity as the leading
+/// `Identity`.
+#[rpc(prefix = "shipping")]
+#[async_trait]
+pub trait Delivery: Send + Sync {
+    /// Sets the delivery address of the caller's own order and creates its `awaiting` shipment
+    /// on the first call. Another user's or an unknown order is `Status::NotFound`; an order
+    /// whose shipment is past `awaiting` is `Status::Conflict`. An `address` that breaks the
+    /// rules on `Address` is `Status::Invalid`. Retry-safe because it
+    /// replaces the address with the given value.
+    #[http(
+        verb = "PUT",
+        path = "/shipping/orders/{id}/address",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn set_address(&self, identity: Identity, order_id: String, address: Address) -> Result<Shipment, Error>;
+
+    /// The caller's shipments, one page, newest first. A paged read starts at an empty
+    /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above
+    /// `MAX_PAGE_LIMIT` is clamped to it. A negative `limit`, or a cursor that is malformed or
+    /// longer than `MAX_CURSOR_BYTES`, is `Status::Invalid`.
+    #[http(verb = "POST", path = "/shipping/shipments/list", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_shipments(&self, identity: Identity, cursor: String, limit: i64) -> Result<ShipmentPage, Error>;
+}
+
+#[cfg(test)]
+mod tests;

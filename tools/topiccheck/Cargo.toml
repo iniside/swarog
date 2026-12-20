@@ -47,6 +47,7 @@ groupsevents = { workspace = true }
 lorehubevents = { workspace = true }
 reviewevents = { workspace = true }
 storeevents = { workspace = true }
+shippingevents = { workspace = true }
 webhooksevents = { workspace = true }
 
 # The RPC-contract sources for the `contract-golden` subcommand (Step 6c): each api
@@ -76,6 +77,7 @@ lorehubapi = { workspace = true }
 reviewapi = { workspace = true }
 trackerapi = { workspace = true }
 storeapi = { workspace = true }
+shippingapi = { workspace = true }
 webhooksapi = { workspace = true }
 
 # The SUBSCRIBE sites — the full monolith module set, single-sourced (Step 3,

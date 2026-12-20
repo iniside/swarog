@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+
+use opsapi::{ArgSource, AuthReq, RetryMode};
+use serde_json::json;
+
+use crate::*;
+
+#[test]
+fn method_names_are_distinct_and_counted() {
+    let ops: Vec<_> = [shipments_rpc::wire_ops(), delivery_rpc::wire_ops()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
+    assert_eq!(names.len(), ops.len());
+    assert_eq!(ops.len(), 4);
+}
+
+#[test]
+fn every_method_is_retry_safe() {
+    for op in [shipments_rpc::wire_ops(), delivery_rpc::wire_ops()]
+        .into_iter()
+        .flatten()
+    {
+        assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
+    }
+}
+
+#[test]
+fn shipments_is_wire_only() {
+    assert!(shipments_rpc::describe().ops.is_empty());
+}
+
+#[test]
+fn delivery_routes_are_user_authenticated() {
+    let ops: BTreeMap<String, (String, String)> = delivery_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|op| {
+            assert_eq!(op.auth, AuthReq::User, "{}", op.method);
+            (op.method, (op.verb, op.path))
+        })
+        .collect();
+    let expected: BTreeMap<String, (String, String)> = [
+        ("shipping.setAddress", "PUT", "/shipping/orders/{id}/address"),
+        ("shipping.myShipments", "POST", "/shipping/shipments/list"),
+    ]
+    .into_iter()
+    .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
+    .collect();
+    assert_eq!(ops, expected);
+}
+
+#[test]
+fn set_address_takes_the_order_from_the_path() {
+    let op = delivery_rpc::describe()
+        .ops
+        .into_iter()
+        .find(|o| o.method == "shipping.setAddress")
+        .expect("setAddress routed");
+    let sources: BTreeMap<String, ArgSource> = op.args.into_iter().map(|a| (a.param, a.source)).collect();
+    assert_eq!(sources["order_id"], ArgSource::Path { wildcard: "id".into() });
+    assert!(!matches!(sources["address"], ArgSource::Path { .. }));
+}
+
+#[test]
+fn statuses_on_the_wire() {
+    let wire: Vec<serde_json::Value> = [
+        ShipmentStatus::Awaiting,
+        ShipmentStatus::Shipped,
+        ShipmentStatus::Delivered,
+        ShipmentStatus::Cancelled,
+    ]
+    .into_iter()
+    .map(|s| serde_json::to_value(s).unwrap())
+    .collect();
+    assert_eq!(
+        wire,
+        [
+            json!("awaiting"),
+            json!("shipped"),
+            json!("delivered"),
+            json!("cancelled")
+        ]
+    );
+    assert!(serde_json::from_value::<ShipmentStatus>(json!("lost")).is_err());
+}
+
+#[test]
+fn wire_types_round_trip() {
+    let address = Address {
+        recipient: "Ann".into(),
+        line1: "1 Main St".into(),
+        line2: String::new(),
+        postal_code: "00-001".into(),
+        city: "Warsaw".into(),
+        country: "PL".into(),
+        phone: "+48123456789".into(),
+    };
+    let shipment = Shipment {
+        order_id: "o1".into(),
+        status: ShipmentStatus::Shipped,
+        tracking: "T-1".into(),
+    };
+    let page = ShipmentPage {
+        items: vec![shipment.clone()],
+        next_cursor: "c".into(),
+    };
+    for v in [
+        serde_json::to_value(&address),
+        serde_json::to_value(&shipment),
+        serde_json::to_value(&page),
+    ] {
+        assert!(v.is_ok());
+    }
+    let back: Address = serde_json::from_value(serde_json::to_value(&address).unwrap()).unwrap();
+    assert_eq!(back, address);
+    let back: ShipmentPage = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
+    assert_eq!(back, page);
+}
+
+#[test]
+fn caps_are_positive_and_pinned() {
+    for cap in [
+        MAX_RECIPIENT_BYTES,
+        MAX_ADDRESS_LINE_BYTES,
+        MAX_POSTAL_CODE_BYTES,
+        MAX_CITY_BYTES,
+        MAX_PHONE_BYTES,
+        MAX_TRACKING_BYTES,
+        MAX_IDEMPOTENCY_KEY_BYTES,
+        MAX_SOURCE_BYTES,
+        MAX_CURSOR_BYTES,
+    ] {
+        assert!(cap > 0);
+    }
+    assert_eq!(COUNTRY_CODE_BYTES, 2);
+    assert_eq!(MAX_PAGE_LIMIT, 100);
+    assert_eq!(DEFAULT_PAGE_LIMIT, 50);
+    assert!(DEFAULT_PAGE_LIMIT > 0 && DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT);
+}
+
+#[test]
+fn sources_are_a_closed_set_within_the_cap() {
+    assert_eq!(SHIPMENT_SOURCES, ["erp", "admin"]);
+    assert!(SHIPMENT_SOURCES
+        .iter()
+        .all(|s| !s.is_empty() && s.len() <= MAX_SOURCE_BYTES));
+}
+
+#[test]
+fn paged_read_takes_cursor_and_limit_from_the_body() {
+    let op = delivery_rpc::describe()
+        .ops
+        .into_iter()
+        .find(|o| o.method == "shipping.myShipments")
+        .expect("paged read routed");
+    let params: std::collections::BTreeSet<String> = op.args.into_iter().map(|a| a.param).collect();
+    let expected: std::collections::BTreeSet<String> = ["cursor", "limit"].into_iter().map(String::from).collect();
+    assert_eq!(params, expected);
+}
