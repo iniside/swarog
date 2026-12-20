@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 2
+Version: 3
 
 Priority: next
 Area: store
@@ -232,6 +232,16 @@ verified refund or chargeback, release of committed lines of a refunded unsettle
 call: the worker claims a row, calls, then records. Cancel expires the provider session. Tests: begin payment twice returns one session, at another provider while one is open is Conflict, for an order that is not pending is Conflict; a refund request survives a worker crash between call and record (the second attempt sees the
 provider's answer); a refund of a committed line releases it; auto-refund fires only past the threshold and only when
 the env is set; `report_fulfilled` twice with one key is one transition. Verification: `verifyctl test -- -p store`.
+
+### Step 3c (SWG-407): Store trait implementations and wiring [core-implementer, opus, medium]
+
+(a) `modules/store`: implementations of `storeapi::Storefront`, `CatalogFeed`, `Orders` and `Fulfillment` over the service
+methods of steps 2 to 3b, their registration (`registry::provide`, `EDGE_SLOT`, the ops slot, the describe wiring the
+add-game-module skill step 3 lists), and the trait-level tests. (b) After 3b, when every trait method has its service
+method; before step 4 and step 5, which serve and route them. (c) The traits only forward: no behaviour moves into them,
+and no service method stays reachable another way (one rail). Tests: each trait method reaches its service method through
+the registered capability in the monolith (a call per method, including a wire-only one with no `Identity`), and a
+Storefront call without an identity is refused. Verification: `verifyctl test -- -p store`.
 
 ### Step 4 (SWG-373): Webhook ingress, inbox and reconciliation [core-implementer, opus, medium]
 
