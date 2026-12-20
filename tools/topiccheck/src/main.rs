@@ -85,8 +85,6 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// so nothing subscribes yet. Step 3 removes them from this list (`stale_allowances` fails
 /// until it does).
 const ALLOW_UNSUBSCRIBED: &[&str] = &[
-    "store.order_paid",
-    "store.order_refunded",
     "shipping.status_changed",
     "webhooks.dispatch_requested",
     "webhooks.source_declared",

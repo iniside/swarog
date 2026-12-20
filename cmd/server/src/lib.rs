@@ -95,6 +95,8 @@ pub fn modules(
         Box::new(tracker::Tracker::new()), // projects, members and areas: schema "tracker", declares the tracker resource kind with authz, consumes accounts' Directory
         #[cfg(feature = "store")]
         Box::new(store::StoreModule::new()), // real-world shop: schema "store", catalog, stock, orders and payment providers
+        #[cfg(feature = "shipping")]
+        Box::new(shipping::ShippingModule::new()), // delivery address and shipment of a store order: schema "shipping", consumes store's Orders and Fulfillment
         Box::new(gw), // HTTP + client QUIC front, auth-once (real accounts sessions)
     ]
 }

@@ -32,3 +32,4 @@ anyhow = { workspace = true }
 
 [dev-dependencies]
 storeapi = { workspace = true }
+shippingapi = { workspace = true }

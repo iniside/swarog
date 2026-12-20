@@ -60,5 +60,7 @@ storage = { workspace = true }
 storageapi = { workspace = true }
 store = { workspace = true }
 storeapi = { workspace = true }
+shipping = { workspace = true }
+shippingapi = { workspace = true }
 wallet = { workspace = true }
 walletapi = { workspace = true }

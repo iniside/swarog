@@ -105,6 +105,8 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.timeline", verb: "POST", path: "/review/merge-requests/{merge_request_id}/timeline", auth: "user", success: 200, path_args: &[("merge_request_id", "merge_request_id")] },
     OpInfo { method: "review.viewed", verb: "POST", path: "/review/merge-requests/{id}/viewed", auth: "user", success: 204, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.viewedFiles", verb: "POST", path: "/review/merge-requests/{id}/viewed/list", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
+    OpInfo { method: "shipping.myShipments", verb: "POST", path: "/shipping/shipments/list", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "shipping.setAddress", verb: "PUT", path: "/shipping/orders/{id}/address", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "storage.delete", verb: "DELETE", path: "/storage/{collection}/{key}", auth: "user", success: 204, path_args: &[("collection", "collection"), ("key", "key")] },
     OpInfo { method: "storage.get", verb: "POST", path: "/storage/{collection}/{key}/get", auth: "user", success: 200, path_args: &[("collection", "collection"), ("key", "key")] },
     OpInfo { method: "storage.list", verb: "POST", path: "/storage/list", auth: "user", success: 200, path_args: &[] },

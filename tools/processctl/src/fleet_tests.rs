@@ -316,6 +316,14 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
         ("store-svc", "store-svc", 8105, Some(9022), None, vec![]),
         (
+            "shipping-svc",
+            "shipping-svc",
+            8106,
+            Some(9023),
+            None,
+            vec!["store-svc"],
+        ),
+        (
             "gateway-svc",
             "gateway-svc",
             8082,
@@ -338,6 +346,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "lorehub-svc",
                 "tracker-svc",
                 "store-svc",
+                "shipping-svc",
             ],
         ),
         (

@@ -1057,6 +1057,7 @@ dependencies = [
  "rpc-contract-model",
  "scheduler-svc",
  "server",
+ "shipping-svc",
  "sqlx",
  "storage-svc",
  "store-svc",
@@ -1227,6 +1228,8 @@ dependencies = [
  "reviewapi",
  "rpc-contract-model",
  "scheduler",
+ "shipping",
+ "shippingapi",
  "sqlx",
  "storage",
  "storageapi",
@@ -3591,6 +3594,7 @@ dependencies = [
  "ratingapi",
  "reviewapi",
  "rpc-contract-model",
+ "shippingapi",
  "storageapi",
  "storeapi",
  "trackerapi",
@@ -4588,6 +4592,7 @@ dependencies = [
  "lifecycle",
  "opsapi",
  "pgpipe",
+ "shippingapi",
  "sqlx",
  "storeapi",
  "tokio",
@@ -5039,6 +5044,7 @@ dependencies = [
  "rustls",
  "scheduler",
  "serde_json",
+ "shipping",
  "sqlx",
  "storage",
  "store",
@@ -5135,6 +5141,23 @@ dependencies = [
  "testdb",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "shipping-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "remote",
+ "shipping",
+ "storerpc",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5633,8 +5656,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "edge",
+ "lifecycle",
  "opsapi",
  "registry",
+ "remote",
  "rpc-macro",
  "serde_json",
  "storeapi",

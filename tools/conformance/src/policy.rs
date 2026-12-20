@@ -74,6 +74,7 @@ pub fn entries() -> Vec<Entry> {
         rating(),
         review(),
         scheduler(),
+        shipping(),
         storage(),
         store(),
         tracker(),
@@ -122,6 +123,12 @@ const CONTROL_PLANE_PREPARE_ITEMS_RATIONALE: &str =
     concat!(control_plane_read_rationale!(), control_plane_items_bound!());
 
 const AUTHZ_PRINCIPAL_KIND_RATIONALE: &str = "a closed vocabulary, not free text: authzapi::PrincipalKind is a two-variant enum (User, Client), so the edge decode refuses any other value and authz stores the compiled literal \"user\" or \"client\", never the caller's bytes";
+
+const SHIPPING_UUID_RATIONALE: &str = "an opaque uuid: shipping::service::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
+
+const SHIPPING_CURSOR_RATIONALE: &str = "an opaque uuid cursor: shipping::address::decode_cursor admits only the empty string or the 36-byte hyphenated hex shape (at most shippingapi::MAX_CURSOR_BYTES) and answers Invalid for anything else before any statement; it is only bound as a keyset parameter, never stored or echoed";
+
+const SHIPPING_ORDER_LOOKUP_RATIONALE: &str = "an order id matched only by equality against a shipping table's order_id; an id naming no row answers NotFound (or None) and nothing is written, so only an existing row's own id is ever stored against it";
 
 const STORE_UUID_RATIONALE: &str = "an opaque uuid: store::catalog::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
 
@@ -419,6 +426,21 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("review.viewed", "revision", External), Validated { cap: reviewapi::REVISION_LEN, basis: "review::checks::check_revision admits only REVISION_LEN lowercase hex characters on a mark and an unmark alike, before any store read. The \"review viewed revision\" CapCase drives User::viewed itself (exact: one admitted length)" }),
         (key("review.viewedFiles", "cursor", External), Validated { cap: reviewapi::MAX_VIEWED_CURSOR_BYTES, basis: "review::checks::decode_file_cursor checks MAX_VIEWED_CURSOR_BYTES before the base64 decode and refuses a cursor that is not base64 or not UTF-8 and a decoded file that is empty, over MAX_FILE_BYTES or holding a NUL, before any store read. The \"review viewed files cursor\" CapCase drives User::viewed_files itself and discriminates on the verdict, both arms being Status::Invalid: at the cap the filler decodes to bytes that are not UTF-8 and is refused as malformed, over it the cap verdict answers first" }),
         (key("review.viewedFiles", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::viewed_files calls it first. The \"review viewed files merge request id\" CapCase drives User::viewed_files itself" }),
+        (key("shipping.addressFor", "order_id", Wire), Opaque { rationale: SHIPPING_ORDER_LOOKUP_RATIONALE }),
+        (key("shipping.myShipments", "cursor", External), Opaque { rationale: SHIPPING_CURSOR_RATIONALE }),
+        (key("shipping.recordStatus", "idempotency_key", Wire), Validated { cap: shippingapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "shipping::status::check_record caps idempotency key as the first statement of Service::record_status, before the transaction opens. The \"shipping record status idempotency key\" CapCase drives record_status ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.recordStatus", "order_id", Wire), Opaque { rationale: SHIPPING_ORDER_LOOKUP_RATIONALE }),
+        (key("shipping.recordStatus", "source", Wire), Opaque { rationale: "a closed vocabulary, not free text: shipping::status::check_record admits only a name in shippingapi::SHIPMENT_SOURCES and answers Invalid for anything else before the transaction opens, so only a listed name is ever stored" }),
+        (key("shipping.recordStatus", "status", Wire), Opaque { rationale: "a closed vocabulary, not free text: shippingapi::ShipmentStatus is an enum, so the edge decode refuses any other value and shipping binds the compiled literal of the variant" }),
+        (key("shipping.recordStatus", "tracking", Wire), Validated { cap: shippingapi::MAX_TRACKING_BYTES, basis: "shipping::status::check_record caps tracking as the first statement of Service::record_status, before the transaction opens. The \"shipping record status tracking\" CapCase drives record_status ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.city", External), Validated { cap: shippingapi::MAX_CITY_BYTES, basis: "shipping::address::check_address caps city in Service::set_address before the transaction opens. The \"shipping set address city\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.country", External), Opaque { rationale: "a fixed shape, not free text: shipping::address::check_address admits exactly shippingapi::COUNTRY_CODE_BYTES ASCII uppercase letters before the transaction opens and answers Invalid for anything else" }),
+        (key("shipping.setAddress", "address.line1", External), Validated { cap: shippingapi::MAX_ADDRESS_LINE_BYTES, basis: "shipping::address::check_address caps line1 in Service::set_address before the transaction opens. The \"shipping set address line1\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.line2", External), Validated { cap: shippingapi::MAX_ADDRESS_LINE_BYTES, basis: "shipping::address::check_address caps line2 in Service::set_address before the transaction opens. The \"shipping set address line2\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.phone", External), Validated { cap: shippingapi::MAX_PHONE_BYTES, basis: "shipping::address::check_address caps phone in Service::set_address before the transaction opens. The \"shipping set address phone\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.postal_code", External), Validated { cap: shippingapi::MAX_POSTAL_CODE_BYTES, basis: "shipping::address::check_address caps postal code in Service::set_address before the transaction opens. The \"shipping set address postal code\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "address.recipient", External), Validated { cap: shippingapi::MAX_RECIPIENT_BYTES, basis: "shipping::address::check_address caps recipient in Service::set_address before the transaction opens. The \"shipping set address recipient\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "order_id", External), Opaque { rationale: SHIPPING_UUID_RATIONALE }),
         (key("storage.delete", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address is the SAME authority the put rows state — User::delete calls it as its second statement, after the identity is read and before any store work, so the collection bound and its wording are shared, not restated. The \"storage delete collection\" CapCase drives User::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("storage.delete", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call User::delete makes before any store work; one helper words the collection and key verdicts identically. The \"storage delete key\" CapCase drives User::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("storage.get", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address, called by User::get before any store work — the same helper put and delete call, so the three ops cannot drift to different bounds. The \"storage get collection\" CapCase drives User::get ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
@@ -4279,6 +4301,113 @@ fn storage() -> Entry {
                 Convention::ArgonParity,
                 na("storage performs no password hashing"),
             ),
+        ],
+    }
+}
+
+fn shipping() -> Entry {
+    Entry {
+        module: "shipping",
+        stances: vec![
+            (Convention::EnvValidation, na("shipping reads no environment variables")),
+            (
+                Convention::InputByteCaps,
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "shipping set address recipient",
+                        cap: shippingapi::MAX_RECIPIENT_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.recipient")],
+                        probe: Arc::new(shipping::conformance::conformance_address_recipient_rejected),
+                    },
+                    CapCase {
+                        name: "shipping set address line1",
+                        cap: shippingapi::MAX_ADDRESS_LINE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.line1")],
+                        probe: Arc::new(shipping::conformance::conformance_address_line1_rejected),
+                    },
+                    CapCase {
+                        name: "shipping set address line2",
+                        cap: shippingapi::MAX_ADDRESS_LINE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.line2")],
+                        probe: Arc::new(shipping::conformance::conformance_address_line2_rejected),
+                    },
+                    CapCase {
+                        name: "shipping set address postal code",
+                        cap: shippingapi::MAX_POSTAL_CODE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.postal_code")],
+                        probe: Arc::new(shipping::conformance::conformance_address_postal_code_rejected),
+                    },
+                    CapCase {
+                        name: "shipping set address city",
+                        cap: shippingapi::MAX_CITY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.city")],
+                        probe: Arc::new(shipping::conformance::conformance_address_city_rejected),
+                    },
+                    CapCase {
+                        name: "shipping set address phone",
+                        cap: shippingapi::MAX_PHONE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.setAddress", "address.phone")],
+                        probe: Arc::new(shipping::conformance::conformance_address_phone_rejected),
+                    },
+                    CapCase {
+                        name: "shipping record status tracking",
+                        cap: shippingapi::MAX_TRACKING_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.recordStatus", "tracking")],
+                        probe: Arc::new(shipping::conformance::conformance_record_tracking_rejected),
+                    },
+                    CapCase {
+                        name: "shipping record status idempotency key",
+                        cap: shippingapi::MAX_IDEMPOTENCY_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("shipping.recordStatus", "idempotency_key")],
+                        probe: Arc::new(shipping::conformance::conformance_record_idempotency_key_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
+                    name: "shipping set_address over an Orders capability that answers Unavailable",
+                    probe: Arc::new(|| {
+                        Box::pin(async {
+                            match shipping::conformance::conformance_orders_outage().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                Err(error) => OutageClass::Other(format!(
+                                    "unexpected error status {:?}: {}",
+                                    error.status, error.msg
+                                )),
+                                Ok(_) => {
+                                    OutageClass::Other("set_address succeeded with the Orders capability down".into())
+                                }
+                            }
+                        })
+                    }),
+                }])),
+            ),
+            (Convention::ArgonParity, na("shipping performs no password hashing")),
         ],
     }
 }

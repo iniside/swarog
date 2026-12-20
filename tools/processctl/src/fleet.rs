@@ -1045,6 +1045,8 @@ pub fn game_backend_fleet_with_environment(
     // Same push-backplane address and the same no-dependency reasoning as notifications-svc.
     peer(&mut party.env, "GATEWAY", GATEWAY_EDGE_PORT);
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
+    let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
+    peer(&mut shipping.env, "STORE", 9022);
 
     let mut gateway_env = environment.runtime_environment();
     gateway_env.insert("EDGE_CA_CERT".into(), cert.clone());
@@ -1076,6 +1078,7 @@ pub fn game_backend_fleet_with_environment(
         ("LOREHUB", 9019),
         ("TRACKER", 9021),
         ("STORE", 9022),
+        ("SHIPPING", 9023),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -1107,6 +1110,7 @@ pub fn game_backend_fleet_with_environment(
             "lorehub-svc",
             "tracker-svc",
             "store-svc",
+            "shipping-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
@@ -1306,6 +1310,7 @@ pub fn game_backend_fleet_with_environment(
         storage,
         party,
         store,
+        shipping,
         gateway,
         admin,
     ])

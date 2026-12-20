@@ -7,6 +7,10 @@ use std::sync::Arc;
 use opsapi::{Identity, Status};
 use shippingapi::{Address, ShipmentStatus, SOURCE_ADMIN};
 
+use async_trait::async_trait;
+use opsapi::Error;
+use storeapi::Orders;
+
 use crate::service::Service;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
@@ -34,6 +38,15 @@ where
         Service::new(pool, Arc::new(bus::Bus::new()))
     };
     matches!(rt.block_on(call(svc)), Err(e) if e.status == Status::Invalid)
+}
+
+struct UnavailableOrders;
+
+#[async_trait]
+impl Orders for UnavailableOrders {
+    async fn order_owner(&self, _order_id: String) -> Result<Option<String>, Error> {
+        Err(Error::new(Status::Unavailable, "orders offline"))
+    }
 }
 
 fn text(len: usize) -> String {
@@ -125,4 +138,19 @@ pub fn conformance_record_tracking_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_record_idempotency_key_rejected(len: usize) -> bool {
     record_rejected(String::new(), text(len))
+}
+
+#[doc(hidden)]
+pub async fn conformance_orders_outage() -> Result<(), Error> {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .connect_lazy(DEAD_DSN)
+        .expect("lazy pool from a well-formed DSN");
+    let svc = Service::new(pool, Arc::new(bus::Bus::new()));
+    svc.orders
+        .set(Arc::new(UnavailableOrders) as Arc<dyn Orders>)
+        .unwrap_or_else(|_| panic!("orders OnceLock set once"));
+    svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address())
+        .await
+        .map(|_| ())
 }

@@ -49,6 +49,7 @@ const FLEET: &[(&str, &str)] = &[
     ("LOREHUB_EDGE_ADDR", "127.0.0.1:9019"),
     ("TRACKER_EDGE_ADDR", "127.0.0.1:9021"),
     ("STORE_EDGE_ADDR", "127.0.0.1:9022"),
+    ("SHIPPING_EDGE_ADDR", "127.0.0.1:9023"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
     ("LOREHUB_HTTP_ADDR", "127.0.0.1:8101"),
@@ -124,6 +125,7 @@ impl FakeAgent {
             (("lorehub", AddrKind::Edge), Ok(vec![addr("LOREHUB_EDGE_ADDR")])),
             (("tracker", AddrKind::Edge), Ok(vec![addr("TRACKER_EDGE_ADDR")])),
             (("store", AddrKind::Edge), Ok(vec![addr("STORE_EDGE_ADDR")])),
+            (("shipping", AddrKind::Edge), Ok(vec![addr("SHIPPING_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lorehub", AddrKind::Http), Ok(vec![addr("LOREHUB_HTTP_ADDR")])),
@@ -274,6 +276,7 @@ async fn standalone_unset_env_is_todays_defaults() {
     assert_eq!(wiring.peer_set_or("lorehub", &["unset"]), vec!["127.0.0.1:9019"]);
     assert_eq!(wiring.peer_set_or("tracker", &["unset"]), vec!["127.0.0.1:9021"]);
     assert_eq!(wiring.peer_set_or("store", &["unset"]), vec!["127.0.0.1:9022"]);
+    assert_eq!(wiring.peer_set_or("shipping", &["unset"]), vec!["127.0.0.1:9023"]);
     assert_eq!(
         passthroughs(&addrs),
         vec![
@@ -374,6 +377,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("lorehub", AddrKind::Edge),
             ("tracker", AddrKind::Edge),
             ("store", AddrKind::Edge),
+            ("shipping", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
             ("lorehub", AddrKind::Http),

@@ -390,3 +390,42 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
     assert!(svc.edge_methods.is_superset(&storefront), "{:?}", svc.edge_methods);
     assert!(svc.edge_methods.is_superset(&wire), "{:?}", svc.edge_methods);
 }
+
+#[test]
+fn shipping_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let delivery: BTreeSet<String> = shippingapi::delivery_rpc::describe()
+        .ops
+        .iter()
+        .map(|o| o.method.clone())
+        .collect();
+    assert_eq!(delivery.len(), 2, "{delivery:?}");
+    let wire = methods(&["shipping.recordStatus", "shipping.addressFor"]);
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let (monolith, split) = rt.block_on(async {
+        (
+            observe_profile(&DeploymentProfile::Monolith).expect("monolith builds"),
+            observe_profile(&DeploymentProfile::Split).expect("split builds"),
+        )
+    });
+
+    let server = process(&monolith, "server");
+    assert!(server.op_methods.is_superset(&delivery), "{:?}", server.op_methods);
+    assert!(
+        server.describe_methods.is_superset(&delivery),
+        "{:?}",
+        server.describe_methods
+    );
+
+    let svc = process(&split, "shipping-svc");
+    assert!(svc.op_methods.is_superset(&delivery), "{:?}", svc.op_methods);
+    assert!(svc.bind_methods.is_superset(&delivery), "{:?}", svc.bind_methods);
+    assert!(svc.local_methods.is_superset(&delivery), "{:?}", svc.local_methods);
+    assert!(
+        svc.describe_methods.is_superset(&delivery),
+        "{:?}",
+        svc.describe_methods
+    );
+    assert!(svc.edge_methods.is_superset(&delivery), "{:?}", svc.edge_methods);
+    assert!(svc.edge_methods.is_superset(&wire), "{:?}", svc.edge_methods);
+}

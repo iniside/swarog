@@ -33,6 +33,7 @@ partyapi = { workspace = true }
 reviewapi = { workspace = true }
 trackerapi = { workspace = true }
 storeapi = { workspace = true }
+shippingapi = { workspace = true }
 controlplane = { workspace = true }
 anyhow = { workspace = true }
 rpc-contract-model = { workspace = true }

@@ -58,6 +58,7 @@ authz-svc = { workspace = true }
 lorehub-svc = { workspace = true }
 review-svc = { workspace = true }
 store-svc = { workspace = true }
+shipping-svc = { workspace = true }
 
 [dev-dependencies]
 # `contract_sources` only — the shared "which files make up a contract crate" walker

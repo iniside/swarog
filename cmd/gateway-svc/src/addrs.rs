@@ -265,6 +265,12 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9022",
     },
+    AddrSpec {
+        env_key: "SHIPPING_EDGE_ADDR",
+        provider: "shipping",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9023",
+    },
     // The two passthrough ORIGINS: `/admin` → admin-svc; `/accounts/epic` (the Epic
     // web OAuth flow) and `/accounts/oidc` (the hosted login pages) → accounts-svc's
     // one HTTP origin. A blank default drops every prefix of that origin (the proxy
