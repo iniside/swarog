@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 8
+Version: 9
 
 Priority: next
 Area: store
@@ -160,7 +160,7 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   validated target, and a client builder that pins the validated address (no redirects, no proxy, timeouts, capped
   read); an extra root CA option is added later by outbound-webhooks step 2b go into a `core/outbound` crate, next to the conventions in
   `core/remote/src/resolve.rs`. Accounts switches to `shared/sealing` in the same step (one rail).
-- **D10 Composition.** `profile-shop = [store, shipping, erp, shop demo]` in `cmd/server/Cargo.toml`; the modules join
+- **D10 Composition.** `profile-shop = [store, shipping, erp, notifications, shop demo]` (notifications for the shipped and delivered notices, owner 2026-12-20) in `cmd/server/Cargo.toml`; the modules join
   `profile-full`. One gateway-svc `AddrSpec` (`STORE_HTTP_ADDR`, prefixes `/store/webhooks` and `/store/pay`, blank
   default = 404, as accounts).
 - **D11 Store keeps orders after account deletion.** Orders are sales records and hold no personal data beyond the
@@ -323,7 +323,7 @@ sent and confirmed, `retire` of vanished references, done outgoing pickings to `
 topiccheck (drop the store allow entries), processctl, opscatalog. (b) After 8a. Sync of one source never runs concurrently (one worker per source under the claim lease), because store's level and new-product upserts lock in input order for new rows and two writers of one source could deadlock (step 2 leftovers, owner 2026-12-20); a test pins that a second sync of the same source waits or skips while one runs. (c) D3, D7. Tests: a fake level change
 reaches store; a product with an unconfirmed order gets no level until it is confirmed, and then the level and
 `reflected_orders` arrive together (available does not dip twice); a vanished product is retired; a done picking marks
-the shipment shipped once. The `record_status` idempotency key for a done picking is stable per (order, status, tracking), e.g. picking id plus status plus tracking, never a fresh key per sync pass (step 7a review). Verification: `verifyctl test -- -p erp`, `cargo test -p server`.
+the shipment shipped once. The `record_status` idempotency key for a done picking is stable per (order, status, tracking), e.g. picking id plus status plus tracking, never a fresh key per sync pass (step 7a review). Also (owner, 2026-12-20, step 8a review): an order job whose buyer has a purge tombstone (address gone) parks at once with an attention reason `address_purged` instead of waiting for an address. Verification: `verifyctl test -- -p erp`, `cargo test -p server`.
 
 ### Step 9 (SWG-382): Odoo adapter [core-implementer, opus, medium]
 
