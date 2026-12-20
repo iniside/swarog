@@ -1,5 +1,5 @@
 # Slot hardening: the open slot-mode bugs
-Version: 2
+Version: 3
 
 Priority: next
 Area: tracker
@@ -99,6 +99,14 @@ Read 2026-12-20 (researcher, then checked; re-read after b4512d0a, unchanged):
   `--file=<f>` and of `tracker [--profile <p>] main commit --message-file <f>`, and applies the existing `Co-Authored-By`
   rule. The hook runs before the command, so the file must exist when the call starts: a missing or unreadable file, and
   `-F -`, are denied with a message saying to write the file in an earlier call. Accepted cost.
+- D6 (owner, 2026-12-20, after the Step 3a review: "ok to tak zrob"). `tracker main commit` checks, under the lock and
+  before the D4.1 lookup, that the main folder's Lore branch is `main`, and otherwise refuses with 111 `wrong-branch`
+  and nothing run; the check is one helper shared with `step finish`'s `sync_main` (`step_finish.rs:268-281`). The
+  "a path is not changed in git" refusal of D4.2 becomes a coded state like `staged-outside` (not the usage exit 2).
+  Both land in Step 3b. The `lore-commit` skill's step 0 stays until Step 5 points the skill at the command.
+- Erratum, Step 2 (landed 45bd3c19): `plan_cmd_tests.rs:167` stays an end-to-end CLI test that reads the process cwd
+  (the CLI has no start-directory input); the cwd-independent proof is the two temp-root tests in `plan_tests.rs` and
+  `plan_cmd_tests.rs` (reviewer of !159, accepted).
 
 ## Steps
 
@@ -141,11 +149,14 @@ part; the Lore commit message equals the git message (no trailers added). `comme
 
 ### Step 3b (SWG-401): tracker main commit, the resume [core-implementer, opus, medium]
 
-(a) `tools/tracker-cli/src/main_commit.rs`, `main_commit_tests.rs`. Closes SWG-224 (with Steps 4 and 5).
+(a) `tools/tracker-cli/src/main_commit.rs`, `main_commit_tests.rs`, `step_finish.rs` (`sync_main`'s branch check moves into the shared helper) and the file the helper lands in. Closes SWG-224 (with Steps 4 and 5).
 (b) After 3a.
-(c) D4 step 4. Tests: `lore push` failed once → rerun runs only `push`; `lore commit` failed → rerun runs sync, stage,
+(c) D4 step 4 and D6. Tests: `lore push` failed once → rerun runs only `push`; `lore commit` failed → rerun runs sync, stage,
 commit, push; head already carries the message → "already committed", exit 0, nothing run; each failure exits non-zero
-with `next`. Revert the resume and the push-only test fails. No live commit here; the first live run is Step 7's.
+with `next`. D6: a main folder on another Lore branch → 111 `wrong-branch` with no git or Lore write and the lock released;
+`step finish`'s wrong-branch behaviour unchanged (its existing tests); a listed path git does not see changed → the new coded
+refusal, nothing run. Revert the resume and the push-only test fails; revert the branch check and the 111 test fails. No live
+commit here; the first live run is Step 7's.
 
 ### Step 4 (SWG-402): The hook checks message files [core-implementer, sonnet, low]
 
