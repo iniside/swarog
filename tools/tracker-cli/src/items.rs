@@ -100,7 +100,7 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
 }
 
 /// Whether `value` is a uuid, the shape an area id has.
-fn is_uuid(value: &str) -> bool {
+pub(crate) fn is_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(n, b)| {
             if matches!(n, 8 | 13 | 18 | 23) {
@@ -359,7 +359,7 @@ pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
 }
 
 /// `--expected-version`, or `None` for `--current`; exactly one must be given.
-fn expected_version(args: &Args) -> Result<Option<i64>, Fail> {
+pub(crate) fn expected_version(args: &Args) -> Result<Option<i64>, Fail> {
     let given = args::int(args, "expected-version")?;
     if given.is_some() == args.has("current") {
         return Err(Fail::usage("give exactly one of --expected-version <n> and --current"));
@@ -368,7 +368,7 @@ fn expected_version(args: &Args) -> Result<Option<i64>, Fail> {
 }
 
 /// The version a write expects: the one given, else the item's as read now.
-fn version(session: &Session, key: &str, given: Option<i64>) -> Result<i64, Fail> {
+pub(crate) fn version(session: &Session, key: &str, given: Option<i64>) -> Result<i64, Fail> {
     if let Some(version) = given {
         return Ok(version);
     }

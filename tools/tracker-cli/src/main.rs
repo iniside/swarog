@@ -16,6 +16,7 @@ mod items;
 mod login;
 mod lore;
 mod lore_steps;
+mod milestones;
 mod mr;
 mod plan;
 mod plan_cmd;
@@ -107,6 +108,8 @@ commands:
   agent disable|enable|delete <agent>
   project show [--project <key>]
   project repository [--project <key>] <repo-id | ->
+  milestone list [--project <key>]   (the roadmap: each milestone with state, due date, done/total and the not-done counts, then the open items on none)
+  milestone show <milestone> [--project <key>]   (a title, matched ignoring case, or an id)
   mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
   mr show <id>
   mr rules [--repo <id> | --project <key>]
@@ -279,6 +282,8 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
         ["project", "show", rest @ ..] => projects::show(ctx, args, rest, out),
         ["project", "repository", rest @ ..] => projects::repository(ctx, args, rest, out),
+        ["milestone", "list", rest @ ..] => milestones::list(ctx, args, rest, out),
+        ["milestone", "show", rest @ ..] => milestones::show(ctx, args, rest, out),
         ["mr", "list", rest @ ..] => mr::list(ctx, args, rest, out),
         ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),

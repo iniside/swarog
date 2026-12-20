@@ -37,6 +37,20 @@ fn the_scope_ops_are_posts_to_the_scope_paths() {
 }
 
 #[test]
+fn the_milestone_reads_are_posts_to_the_milestones_paths() {
+    let list = route("tracker.listMilestones");
+    assert_eq!(
+        (list.method, list.path),
+        (Method::Post, "/tracker/projects/{id}/milestones/list")
+    );
+    let get = route("tracker.getMilestone");
+    assert_eq!(
+        (get.method, get.path),
+        (Method::Post, "/tracker/projects/{id}/milestones/get")
+    );
+}
+
+#[test]
 fn the_step_event_ops_are_posts_to_the_step_events_paths() {
     let record = route("tracker.recordStepEvent");
     assert_eq!(

@@ -1,0 +1,237 @@
+//! `tracker milestone`: the roadmap (`list`), one milestone (`show`) and the resolver every milestone command uses to
+//! turn a title or an id into a milestone of the project.
+
+use std::io::Write;
+
+use serde_json::{json, Value};
+
+use crate::args::{self, Args};
+use crate::http::Session;
+use crate::items::{is_uuid, text_of};
+use crate::routes::route;
+use crate::{emit, projects, Ctx, Fail};
+
+/// A milestone as `tracker.listMilestones` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub title: String,
+    pub state: String,
+    pub version: i64,
+}
+
+/// A milestone named on the command line: its id, and its row when the list was read to find it (a uuid is
+/// passed through unread, so `row` is `None`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Resolved {
+    pub id: String,
+    pub row: Option<Row>,
+}
+
+/// `given` as a milestone of `project`: a uuid is passed through, any other value is a title matched ignoring case
+/// against one list of the project's milestones, closed ones included; an unknown title is a usage error
+/// listing the titles.
+pub(crate) fn resolve(session: &Session, project: &str, given: &str) -> Result<Resolved, Fail> {
+    if is_uuid(given) {
+        return Ok(Resolved {
+            id: given.to_ascii_lowercase(),
+            row: None,
+        });
+    }
+    let answer = list_answer(session, project)?;
+    let rows = rows(&answer);
+    let wanted = given.to_lowercase();
+    if let Some(found) = rows
+        .iter()
+        .find(|row| text_of(&row["milestone"], "title").to_lowercase() == wanted)
+    {
+        let milestone = &found["milestone"];
+        return Ok(Resolved {
+            id: text_of(milestone, "id"),
+            row: Some(Row {
+                title: text_of(milestone, "title"),
+                state: text_of(milestone, "state"),
+                version: milestone["version"]
+                    .as_i64()
+                    .ok_or_else(|| Fail::failed(format!("unreadable milestone answer for {given}: no version")))?,
+            }),
+        });
+    }
+    let titles: Vec<String> = rows.iter().map(|row| text_of(&row["milestone"], "title")).collect();
+    let known = if titles.is_empty() {
+        "none".to_string()
+    } else {
+        titles.join(", ")
+    };
+    Err(Fail::usage(format!(
+        "no milestone `{given}` in {project}; the milestones are: {known}"
+    )))
+}
+
+fn list_answer(session: &Session, project: &str) -> Result<Value, Fail> {
+    projects::call(session, project, route("tracker.listMilestones"), &json!({}))
+}
+
+fn rows(answer: &Value) -> &[Value] {
+    answer["milestones"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// `tracker milestone list`: the roadmap, one line per milestone as the server orders them, then the open items on none.
+pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project"])?;
+    args::no_words(rest)?;
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let answer = list_answer(&session, &project)?;
+    let mut lines: Vec<String> = rows(&answer).iter().map(row_line).collect();
+    if lines.is_empty() {
+        lines.push(format!("no milestones in {project}"));
+    }
+    lines.push(format!(
+        "unassigned open: {}",
+        answer["unassigned_open"].as_i64().unwrap_or(0)
+    ));
+    emit(ctx, out, &lines.join("\n"), &answer)
+}
+
+/// `tracker milestone show <m>`: the row, the description, the top items, the plans and the last activity.
+pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project"])?;
+    let given = args::one_word(rest, "a milestone title or id")?;
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let found = resolve(&session, &project, given)?;
+    let answer = projects::call(
+        &session,
+        &project,
+        route("tracker.getMilestone"),
+        &json!({ "milestone": found.id }),
+    )?;
+    emit(ctx, out, &render(&answer), &answer)
+}
+
+fn or_dash(text: String) -> String {
+    if text.is_empty() {
+        "-".to_string()
+    } else {
+        text
+    }
+}
+
+/// `<title>  <state>  due <date|->  <done>/<total> done  (<n> <state>, ...)`.
+fn row_line(row: &Value) -> String {
+    let milestone = &row["milestone"];
+    let not_done: Vec<String> = row["not_done"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| format!("{} {}", entry["count"].as_i64().unwrap_or(0), text_of(entry, "state")))
+        .collect();
+    let mut line = format!(
+        "{}  {}  due {}  {}/{} done",
+        text_of(milestone, "title"),
+        text_of(milestone, "state"),
+        or_dash(text_of(milestone, "due_date")),
+        row["done"].as_i64().unwrap_or(0),
+        row["total"].as_i64().unwrap_or(0)
+    );
+    if !not_done.is_empty() {
+        line.push_str(&format!("  ({})", not_done.join(", ")));
+    }
+    line
+}
+
+fn render(detail: &Value) -> String {
+    let row = &detail["row"];
+    let mut lines = vec![row_line(row)];
+    let description = text_of(&row["milestone"], "description");
+    if !description.is_empty() {
+        lines.push(String::new());
+        lines.push(description);
+    }
+    let top = row["top"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !top.is_empty() {
+        lines.push(String::new());
+        lines.push("top items:".to_string());
+        for item in top {
+            lines.push(format!(
+                "  {}  {}  {}  {}",
+                text_of(item, "key"),
+                text_of(item, "state"),
+                or_dash(text_of(item, "priority")),
+                text_of(item, "title")
+            ));
+        }
+    }
+    let plans = detail["plans"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !plans.is_empty() {
+        lines.push(String::new());
+        lines.push("plans:".to_string());
+        for plan in plans {
+            let addressed: Vec<&str> = plan["addressed"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            lines.push(format!(
+                "  {}  {}  {}/{} steps  addresses {}",
+                text_of(plan, "slug"),
+                text_of(plan, "status"),
+                plan["done_steps"].as_i64().unwrap_or(0),
+                plan["total_steps"].as_i64().unwrap_or(0),
+                addressed.join(", ")
+            ));
+        }
+    }
+    let activity = detail["activity"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !activity.is_empty() {
+        lines.push(String::new());
+        lines.push("activity:".to_string());
+        lines.extend(activity.iter().map(activity_line));
+    }
+    lines.join("\n")
+}
+
+/// `<at>  <actor>[ for <user>][ (<model>)]  <item|milestone>  <field: old -> new, ...>`.
+fn activity_line(entry: &Value) -> String {
+    let mut who = text_of(entry, "actor");
+    let behalf = text_of(entry, "on_behalf_of");
+    if !behalf.is_empty() {
+        who.push_str(&format!(" for {behalf}"));
+    }
+    let model = text_of(entry, "model");
+    if !model.is_empty() {
+        who.push_str(&format!(" ({model})"));
+    }
+    let changes: Vec<String> = entry["changes"]
+        .as_object()
+        .map(|fields| {
+            fields
+                .iter()
+                .map(|(field, pair)| format!("{field}: {} -> {}", plain(&pair[0]), plain(&pair[1])))
+                .collect()
+        })
+        .unwrap_or_default();
+    let item = text_of(entry, "item");
+    format!(
+        "  {}  {who}  {}  {}",
+        text_of(entry, "at"),
+        if item.is_empty() { "milestone" } else { item.as_str() },
+        changes.join(", ")
+    )
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) if text.is_empty() => "-".to_string(),
+        Value::String(text) => text.clone(),
+        Value::Null => "-".to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+#[path = "milestones_tests.rs"]
+mod milestones_tests;
