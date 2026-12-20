@@ -21,6 +21,9 @@ use crate::views::UNKNOWN_USER;
 
 #[path = "review_revisions.rs"]
 mod revisions;
+#[cfg(test)]
+#[path = "review_gate_tests.rs"]
+mod gate_tests;
 
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
@@ -397,7 +400,7 @@ impl Reviews {
 
     /// Why the author may not merge yet, in the words of review's `merge_blockers` under its default rules (review
     /// required, one approval, the stored `rules`, or the defaults): the open state and the draft
-    /// first, then, unless a reviewer's rounds reached the limit, the current change requests and the approvals.
+    /// first, then the current change requests at any round, then the approvals unless a reviewer's rounds reached the limit.
     fn blockers(&self, merge_request: &Value, reviewers: &[Value], approvals: usize) -> Vec<String> {
         if merge_request["state"] != "open" {
             return vec![format!(
@@ -412,11 +415,7 @@ impl Reviews {
         let rules = self.rules.clone().unwrap_or_else(default_rules);
         let round_limit = rules["round_limit"].as_i64().unwrap_or(2);
         let required = rules["approvals_required"].as_i64().unwrap_or(1);
-        if rules["review_required"] == false
-            || reviewers
-                .iter()
-                .any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit)
-        {
+        if rules["review_required"] == false {
             return blockers;
         }
         for r in reviewers
@@ -430,7 +429,10 @@ impl Reviews {
                 .unwrap_or_default();
             blockers.push(format!("{who} requested changes at the current head"));
         }
-        if (approvals as i64) < required {
+        let at_round_limit = reviewers
+            .iter()
+            .any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit);
+        if !at_round_limit && (approvals as i64) < required {
             blockers.push(format!(
                 "{approvals} of {required} required approvals at the current head"
             ));
