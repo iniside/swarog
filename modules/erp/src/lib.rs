@@ -109,6 +109,14 @@ CREATE TABLE IF NOT EXISTS erp.picking_reports (
 	reported_at timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT picking_reports_pkey PRIMARY KEY (picking_id, tracking)
 );
+
+CREATE TABLE IF NOT EXISTS erp.skipped_products (
+	source       text        NOT NULL,
+	external_ref text        NOT NULL,
+	reason       text        NOT NULL,
+	seen_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT skipped_products_pkey PRIMARY KEY (source, external_ref)
+);
 "#;
 
 type Workers = (tokio::sync::watch::Sender<bool>, Vec<tokio::task::JoinHandle<()>>);

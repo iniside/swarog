@@ -7,7 +7,7 @@ use lifecycle::{Context, Module};
 use opsapi::Error;
 use shippingapi::{Address, ShipmentStatus, Shipments};
 use sqlx::PgPool;
-use storeapi::{CatalogFeed, ProductDecl, StockLevel};
+use storeapi::{CatalogFeed, ProductDecl, StockLevel, MAX_TITLE_BYTES};
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
@@ -105,6 +105,12 @@ impl FakeCatalog {
 impl CatalogFeed for FakeCatalog {
     async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
         assert_eq!(source, projection::SOURCE);
+        if decls
+            .iter()
+            .any(|d| d.title.is_empty() || d.title.len() > MAX_TITLE_BYTES)
+        {
+            return Err(Error::invalid(format!("title must be 1..={MAX_TITLE_BYTES} bytes")));
+        }
         let mut s = self.0.lock().unwrap();
         for d in decls {
             s.retired.retain(|r| r != &d.external_ref);
@@ -1057,4 +1063,116 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
     assert_eq!(k.attention(&order).await, vec!["address_purged".to_owned()]);
     assert!(k.sales_orders(&order).await.is_empty(), "nothing reaches the ERP");
     assert!(!k.run(&order).await, "a parked job is not claimed again");
+}
+
+async fn skipped_reason(pool: &PgPool, external_ref: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT reason FROM erp.skipped_products WHERE source = $1 AND external_ref = $2")
+        .bind(projection::SOURCE)
+        .bind(external_ref)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_invalid_product_does_not_block_the_valid_ones_and_is_recorded() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let (good, bad) = (unique_ref(), unique_ref());
+    k.fake.put_product(&product(&good, 5)).await.unwrap();
+    k.fake
+        .put_product(&ErpProduct {
+            title: String::new(),
+            ..product(&bad, 4)
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(k.sync().await, SyncRun::Ran(_)));
+    assert_eq!(k.store.level(&good).map(|(level, _)| level), Some(5));
+    assert!(!k.store.0.lock().unwrap().products.contains_key(&bad));
+    assert!(k.stock_calls_with(&bad).is_empty(), "an invalid product sends no level");
+    let reason = skipped_reason(&pool, &bad)
+        .await
+        .expect("the invalid product is recorded");
+    assert!(reason.contains("title"), "{reason}");
+    assert_eq!(skipped_reason(&pool, &good).await, None);
+
+    k.sync().await;
+    assert!(
+        !k.store.0.lock().unwrap().retired.contains(&bad),
+        "an invalid product is not retired"
+    );
+
+    k.fake.remove_product(&bad).await.unwrap();
+    k.sync().await;
+    assert_eq!(skipped_reason(&pool, &bad).await, None);
+}
+
+#[tokio::test]
+async fn a_product_fixed_in_the_erp_clears_its_skipped_row() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let sku = unique_ref();
+    k.fake
+        .put_product(&ErpProduct {
+            title: "x".repeat(MAX_TITLE_BYTES + 1),
+            ..product(&sku, 6)
+        })
+        .await
+        .unwrap();
+    k.sync().await;
+    assert!(skipped_reason(&pool, &sku).await.is_some());
+    assert_eq!(k.store.level(&sku), None);
+
+    k.fake.put_product(&product(&sku, 6)).await.unwrap();
+    k.sync().await;
+    assert_eq!(
+        skipped_reason(&pool, &sku).await,
+        None,
+        "a fixed product clears its row"
+    );
+    assert_eq!(k.store.level(&sku).map(|(level, _)| level), Some(6));
+}
+
+/// A store that refuses every product upload.
+struct RejectedUpsert;
+
+#[async_trait]
+impl CatalogFeed for RejectedUpsert {
+    async fn upsert_products(&self, _source: String, _decls: Vec<ProductDecl>) -> Result<(), Error> {
+        Err(Error::unavailable("store is down"))
+    }
+    async fn set_stock(&self, _: String, _: Vec<StockLevel>, _: Vec<String>) -> Result<(), Error> {
+        Ok(())
+    }
+    async fn retire(&self, _: String, _: String) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn done_pickings_are_reported_when_the_product_upload_fails() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    k.fake.put_product(&product(&unique_ref(), 3)).await.unwrap();
+    let order = uuid();
+    k.paid_for(&order, &uuid(), &unique_ref(), 1).await;
+    k.set_address(&order);
+    assert!(k.run(&order).await);
+    assert!(k.fake.complete_picking(&order, "TRK-9").await.unwrap());
+    let down = Service::new(pool.clone());
+    let _ = down.adapter.set(Arc::new(FakeErp::new(pool.clone())));
+    let _ = down.shipments.set(k.shipments.clone());
+    let _ = down.catalog.set(Arc::new(RejectedUpsert));
+
+    k.make_sync_due().await;
+    let err = down.run_sync().await.expect_err("the failed upload fails the pass");
+    assert!(err.msg.contains("store is down"), "{}", err.msg);
+    let reports = k.reports_for(&order);
+    assert_eq!(reports.len(), 1, "the done picking is reported anyway");
+    assert_eq!(reports[0].1, ShipmentStatus::Shipped);
 }

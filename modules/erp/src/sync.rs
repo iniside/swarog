@@ -10,7 +10,10 @@ use opsapi::{Error, Status};
 use sha2::{Digest, Sha256};
 use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
-use storeapi::{Offer, PriceSource, ProductDecl, ProductKind, StockLevel, MAX_FEED_BATCH};
+use storeapi::{
+    Offer, PriceSource, ProductDecl, ProductKind, StockLevel, CURRENCY_CODE_BYTES, MAX_DESCRIPTION_BYTES,
+    MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH, MAX_PRICE, MAX_TITLE_BYTES,
+};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -28,7 +31,7 @@ pub(crate) const SYNC_SCHEDULE_NAME: &str = schedulerevents::schedule_names::ERP
 
 /// How long one pass holds the source's sync claim. A pass starts no call that could end after
 /// it, and a call that timed out holds the claim for another `SYNC_LEASE` from release, since its
-/// handler may still run; so two passes of one source never write to store at once.
+/// handler may still run; that hold is long enough to cover any store handler that finishes.
 pub(crate) const SYNC_LEASE: Duration = Duration::from_secs(600);
 const SYNC_TICK: Duration = Duration::from_secs(5);
 
@@ -66,6 +69,13 @@ ON CONFLICT (external_ref) DO UPDATE SET retired_at = NULL, seen_at = now()";
 const VANISHED_SQL: &str = "\
 SELECT external_ref FROM erp.synced_products \
  WHERE retired_at IS NULL AND NOT (external_ref = ANY($1::text[])) ORDER BY external_ref";
+
+const SKIPPED_SQL: &str = "\
+INSERT INTO erp.skipped_products (source, external_ref, reason) SELECT $1, * FROM unnest($2::text[], $3::text[]) \
+ON CONFLICT (source, external_ref) DO UPDATE SET reason = EXCLUDED.reason, seen_at = now()";
+
+const UNSKIPPED_SQL: &str = "\
+DELETE FROM erp.skipped_products WHERE source = $1 AND NOT (external_ref = ANY($2::text[]))";
 
 const PICKING_KNOWN_SQL: &str = "\
 SELECT EXISTS (SELECT 1 FROM erp.picking_reports WHERE picking_id = $1 AND tracking = $2), \
@@ -174,6 +184,25 @@ fn decl(p: &ErpProduct) -> ProductDecl {
     }
 }
 
+fn invalid_reason(p: &ErpProduct) -> Option<String> {
+    if p.external_ref.is_empty() || p.external_ref.len() > MAX_EXTERNAL_REF_BYTES {
+        return Some(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
+    }
+    if p.title.is_empty() || p.title.len() > MAX_TITLE_BYTES {
+        return Some(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
+    }
+    if p.description.len() > MAX_DESCRIPTION_BYTES {
+        return Some(format!("description must be at most {MAX_DESCRIPTION_BYTES} bytes"));
+    }
+    if !(0..=MAX_PRICE).contains(&p.price) {
+        return Some(format!("price must be 0..={MAX_PRICE}"));
+    }
+    if p.currency.len() != CURRENCY_CODE_BYTES || !p.currency.bytes().all(|c| c.is_ascii_uppercase()) {
+        return Some("currency must be an ISO 4217 code such as PLN".into());
+    }
+    None
+}
+
 /// Stable per (picking, status, tracking), so a replay of the same report reuses its key.
 pub(crate) fn picking_key(p: &DonePicking) -> String {
     let mut h = Sha256::new();
@@ -264,9 +293,24 @@ impl Service {
     }
 
     async fn sync_pass(&self, lease: &Lease) -> Result<SyncReport, Error> {
-        let catalog = self.catalog()?.clone();
         let mut report = SyncReport::default();
+        let catalog = self.sync_catalog(lease, &mut report).await;
+        let shipped = self.report_pickings(lease).await;
+        match (catalog, shipped) {
+            (Ok(()), Ok(n)) => {
+                report.shipped = n;
+                Ok(report)
+            }
+            (Err(e), Ok(_)) | (Ok(()), Err(e)) => Err(e),
+            (Err(e), Err(p)) => {
+                tracing::warn!(error = %p.msg, "erp: reporting done pickings failed");
+                Err(e)
+            }
+        }
+    }
 
+    async fn sync_catalog(&self, lease: &Lease, report: &mut SyncReport) -> Result<(), Error> {
+        let catalog = self.catalog()?.clone();
         let counted = self.counted_orders().await?;
         let products = lease
             .call("list products", async {
@@ -275,7 +319,42 @@ impl Service {
             .await?;
         let held = self.held_refs(&counted).await?;
 
-        let decls: Vec<ProductDecl> = products.iter().map(decl).collect();
+        let mut times: BTreeMap<&str, usize> = BTreeMap::new();
+        for p in &products {
+            *times.entry(p.external_ref.as_str()).or_default() += 1;
+        }
+        let mut skipped: BTreeMap<String, String> = BTreeMap::new();
+        for p in &products {
+            let reason = if times[p.external_ref.as_str()] > 1 {
+                Some("external_ref appears more than once in the ERP list".to_string())
+            } else {
+                invalid_reason(p)
+            };
+            if let Some(reason) = reason {
+                skipped.insert(p.external_ref.clone(), reason);
+            }
+        }
+        let (skipped_refs, reasons): (Vec<String>, Vec<String>) = skipped.clone().into_iter().unzip();
+        sqlx::query(SKIPPED_SQL)
+            .bind(SOURCE)
+            .bind(&skipped_refs)
+            .bind(&reasons)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        sqlx::query(UNSKIPPED_SQL)
+            .bind(SOURCE)
+            .bind(&skipped_refs)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        let listed: Vec<String> = products.iter().map(|p| p.external_ref.clone()).collect();
+        let products: Vec<&ErpProduct> = products
+            .iter()
+            .filter(|p| !skipped.contains_key(&p.external_ref))
+            .collect();
+
+        let decls: Vec<ProductDecl> = products.iter().map(|p| decl(p)).collect();
         for chunk in decls.chunks(MAX_FEED_BATCH) {
             lease
                 .call(
@@ -285,9 +364,9 @@ impl Service {
                 .await?;
         }
         report.upserted = decls.len();
-        let listed: Vec<String> = products.iter().map(|p| p.external_ref.clone()).collect();
+        let synced: Vec<String> = products.iter().map(|p| p.external_ref.clone()).collect();
         sqlx::query(MARK_SEEN_SQL)
-            .bind(&listed)
+            .bind(&synced)
             .execute(&self.pool)
             .await
             .map_err(internal)?;
@@ -362,9 +441,7 @@ impl Service {
                 .map_err(internal)?;
             report.retired += 1;
         }
-
-        report.shipped = self.report_pickings(lease).await?;
-        Ok(report)
+        Ok(())
     }
 
     async fn counted_orders(&self) -> Result<BTreeMap<String, BTreeSet<String>>, Error> {
