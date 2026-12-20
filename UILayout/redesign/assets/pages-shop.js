@@ -1,0 +1,195 @@
+// Shop admin pages: store (products, orders, providers), shipping, erp. Spec for the admin ports of steps 10b/10c/11.
+(() => {
+  const { icon, esc, panel, table, kpi, frag, badge, props, rowMenuBtn } = UI;
+  const D = DATA;
+  const S = D.shop;
+  const P = window.PAGES;
+  const pg = (module, prim) => ({ module, point: "page", prim });
+  const shop = ["Shop", "store-orders.html"];
+  const qs = () => new URLSearchParams(location.search);
+  const m = (n, c) => S.money(n, c);
+  const mono = t => `<span class="mono">${esc(t)}</span>`;
+  const dim = t => `<span class="dim">${esc(t)}</span>`;
+  const dash = `<span class="muted">—</span>`;
+  const none = t => `<span class="muted">${t}</span>`;
+  // A secret is never shown back: a badge says set / not set, the field only replaces it.
+  const secretField = (o) => `<div class="field"><label class="field-label">${esc(o.label)} <span class="tag">write-only</span></label>
+<div class="row" style="gap:8px;align-items:center">${o.set ? badge("set", "ok") : badge("not set", "warn")}
+  ${o.set && o.updated ? dim("replaced " + o.updated) : ""}</div>
+<div class="row" style="gap:8px;margin-top:6px"><input class="input" type="password" autocomplete="off" style="width:320px" placeholder="${o.set ? "Replace the secret…" : "Enter the secret…"}">
+  <button class="btn primary" onclick="UI.toast('${o.set ? "Secret replaced" : "Secret set"}')">${o.set ? "Replace" : "Set"}</button></div>
+<div class="muted" style="font-size:12px;margin-top:4px">${o.help}</div></div>`;
+  const orderTone = { pending: "info", paid: "ok", fulfilled: "ok", refunded: "", chargeback: "err", cancelled: "" };
+  const reasonLabel = { out_of_stock: "out of stock", paid_after_cancel: "paid after cancel", refund_failed: "refund failed", payment_mismatch: "payment mismatch" };
+  const reasonTone = { out_of_stock: "warn", paid_after_cancel: "err", refund_failed: "err", payment_mismatch: "err" };
+
+  // ---------- store: products and offers ----------
+  UI.defineMenu("product", ref => {
+const p = S.products.find(x => x.ref === ref);
+return [{ c: { module: "store", point: "entity.product.row_action", prim: "MenuAction" }, label: "store", items: p.source === "erp" ? [
+  { label: "Owned by the ERP: edit it there", icon: "lock", disabled: "ERP products are synced, not edited in the portal" },
+] : [
+  { label: "Edit offer…", icon: "edit", run: "UI.toast('Offer form…','info')" },
+  { label: "Set stock level…", icon: "box", run: "UI.toast('Stock level…','info')" },
+  { label: p.retired ? "Already retired" : "Retire product…", icon: "ban", danger: true, disabled: p.retired ? "retired products stay retired" : undefined, run: "UI.toast('Retire…','info')" },
+] }];
+  });
+  P.storeProducts = {
+meta: { nav: "store.products", crumbs: [shop, ["Products & offers"]] },
+render: () => {
+  const st = S.products;
+  const k = [
+    kpi({ c: pg("store", "KpiTile"), label: "Products", icon: "box", value: String(st.length), delta: `${st.filter(p => p.retired).length} retired` }),
+    kpi({ c: pg("store", "KpiTile"), label: "From the ERP", icon: "server", value: String(st.filter(p => p.source === "erp").length), delta: "synced, read-only here" }),
+    kpi({ c: pg("store", "KpiTile"), label: "Own", icon: "edit", value: String(st.filter(p => p.source === "own").length), delta: "created in the portal" }),
+    kpi({ c: pg("store", "KpiTile"), label: "Out of stock", icon: "alert", value: String(st.filter(p => p.level === 0 && !p.retired).length), delta: "level 0" }),
+  ].join("");
+  const t = panel({ c: pg("store", "DataTable"), flush: true, title: "Products and offers", meta: String(st.length),
+    tools: `<button class="btn primary" onclick="UI.toast('New own product form…','info')">${icon("plus")} New own product</button>`,
+    body: table({ searchPlaceholder: "Title or reference", filters: [{ k: "Source", v: "any" }, { k: "State", v: "any" }],
+      cols: [{ label: "Product" }, { label: "Reference" }, { label: "Source" }, { label: "Price", num: true }, { label: "Offer" }, { label: "Window" }, { label: "Stock", num: true }, { label: "Held", num: true }, { label: "" }],
+      rows: st.map(p => [`<span style="font-weight:500">${esc(p.title)}</span><div class="muted" style="font-size:11.5px">${p.id} · ${p.kind || "physical"}</div>`, mono(p.ref),
+        badge(p.source, p.source === "erp" ? "info" : ""), `<span class="mono">${m(p.price, p.currency)}</span>`,
+        p.retired ? badge("retired", "") + `<div class="muted" style="font-size:11.5px">${p.retired}</div>` : p.active ? badge("active", "ok") : badge("inactive", "warn"),
+        p.from || p.until ? `<span class="dim">${p.from || "…"} → ${p.until || "…"}</span>` : dash,
+        p.level === 0 ? `<span style="color:var(--err);font-weight:600">0</span>` : String(p.level), p.held ? String(p.held) : dash, ""]),
+      rowMenu: (r, i) => rowMenuBtn("product", st[i].ref), total: `${st.length} products`, page: "1 / 1" }) });
+  const note = `<div class="banner info">${icon("info")} ERP products come from the sync and cannot be edited here; their price, active flag and stock level follow the ERP. Skipped invalid ERP products are listed on the <a href="erp.html">ERP page</a>.</div>`;
+  return P.head("Products & offers", "The store catalog: a product, its fiat offer and its stock level.", "") + note + `<div class="grid g-tiles" style="margin:12px 0">${k}</div>` + t;
+},
+  };
+
+  // ---------- store: orders ----------
+  P.refundByRef = (provider, ref) => {
+const mm = S.mismatches.find(x => x.ref === ref);
+UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon warn">${icon("coins")}</div><div><h2>Refund payment ${esc(ref)}</h2><div class="muted" style="font-size:12px">Refunds by payment ref, with the payment provider ${esc(provider)}.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
+  { label: "Provider", value: provider, mono: true, disabled: true },
+  { label: "Payment ref", value: ref, mono: true, required: true, help: "The payment to refund; it may belong to an order or sit in the mismatch list." },
+  { label: "Amount", value: mm ? m(mm.amount, mm.currency) : "full payment", disabled: true, help: "The store refunds the whole payment." },
+] })}${mm ? `<div class="banner info" style="margin-top:10px">${icon("info")} After the provider verifies the refund, the <span class="tag">payment_mismatch</span> reason on ${esc(mm.order)} is cleared and its mismatch row is removed. The refund stays in the refund history.</div>` : ""}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn danger" onclick="UI.closeModal();UI.toast('Refund requested')">Request refund</button></div>`);
+  };
+  P.waitOrder = id => UI.toast(`${id} left in the queue; nothing was changed`, "info");
+  const ordActions = o => {
+const refundable = o.attention.some(a => ["payment_mismatch", "paid_after_cancel", "out_of_stock", "refund_failed"].includes(a.reason));
+const ref = o.ref || (S.mismatches.find(x => x.order === o.id) || {}).ref;
+if (!o.attention.length || !ref) return "";
+return `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('fake','${ref}')">${icon("coins")} Refund</button><button class="btn sm" title="Records nothing; the order stays in the queue" onclick="PAGES.waitOrder('${o.id}')">${icon("clock")} Wait</button></span>`;
+  };
+  P.storeOrders = {
+meta: { nav: "store.orders", crumbs: [shop, ["Orders"]] },
+render: () => {
+  const after = qs().get("stage") === "after";
+  const tab = P.ordTab || "attention";
+  // After a verified refund of the mismatch payment: reason and mismatch row gone, refund kept in the history.
+  const orders = S.orders.map(o => after && o.id === "o-79a0" ? { ...o, attention: [] } : o);
+  const mism = after ? [] : S.mismatches;
+  const hist = after ? [S.mismatchRefund, ...S.refunds] : S.refunds;
+  const counts = [["attention", "Needs attention", orders.filter(o => o.attention.length).length], ["pending", "Pending", orders.filter(o => o.state === "pending").length], ["paid", "Paid", orders.filter(o => o.state === "paid").length], ["fulfilled", "Fulfilled", orders.filter(o => o.state === "fulfilled").length], ["closed", "Refunded, chargeback, cancelled", orders.filter(o => ["refunded", "chargeback", "cancelled"].includes(o.state)).length]];
+  const list = orders.filter(o => tab === "attention" ? o.attention.length : tab === "closed" ? ["refunded", "chargeback", "cancelled"].includes(o.state) : o.state === tab);
+  const stageBar = `<div class="banner ${after ? "ok" : "info"}">${icon(after ? "check" : "info")} Page state: <b>${after ? "after the verified refund of pay_fk_c409" : "before refunding the mismatch payment pay_fk_c409"}</b>. <a href="store-orders.html?stage=${after ? "before" : "after"}" style="margin-left:8px">Show ${after ? "before" : "after"}</a></div>`;
+  const q = panel({ c: pg("store", "WorkQueue"), flush: true, title: "Orders", meta: "attention queue",
+    body: `<div class="q-counts">${counts.map(([k, l, n]) => `<div class="q-count ${tab === k ? "on" : ""}" onclick="PAGES.ordTab='${k}';REG.render()"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>` +
+      (list.length ? table({ searchPlaceholder: "Order id, user or payment ref", filters: [{ k: "Source", v: "any" }],
+        cols: [{ label: "Order" }, { label: "User" }, { label: "State" }, { label: "Needs attention" }, { label: "Total", num: true }, { label: "Payment" }, { label: "Created" }, { label: "" }],
+        rows: list.map(o => [mono(o.id), UI.userCell(o.user), badge(o.state, orderTone[o.state]),
+          o.attention.length ? o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + `<div class="muted" style="font-size:11.5px">since ${a.since}</div>`).join("") : dash,
+          `<span class="mono">${m(o.total, o.currency)}</span>`, o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
+          dim(o.at), ordActions(o)]),
+        total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) });
+  const mp = panel({ c: pg("store", "DataTable"), flush: true, title: "Payment mismatches", meta: String(mism.length),
+    body: mism.length ? table({ pager: false, cols: [{ label: "Payment" }, { label: "Order" }, { label: "Paid", num: true }, { label: "Why" }, { label: "Seen" }, { label: "" }],
+      rows: mism.map(x => [`<span class="tag">${x.provider}:${x.ref}</span>`, mono(x.order), `<span class="mono">${m(x.amount, x.currency)}</span>`, esc(x.why), dim(x.at),
+        `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('${x.provider}','${x.ref}')">${icon("coins")} Refund this payment</button><button class="btn sm" title="Records nothing; the order stays in the queue" onclick="PAGES.waitOrder('${x.order}')">${icon("clock")} Wait</button></span>`]) })
+      : UI.stateBlock("empty", { title: "No mismatched payments", detail: "A refund that the provider verified removed the row.", icon: "check", actions: "" }) });
+  const rh = panel({ c: pg("store", "DataTable"), flush: true, title: "Refund history", meta: "by payment ref",
+    tools: `<button class="btn sm" onclick="PAGES.refundByRef('fake','')">${icon("coins")} Refund by payment ref…</button>`,
+    body: table({ pager: false, cols: [{ label: "Payment" }, { label: "Order" }, { label: "Amount", num: true }, { label: "State" }, { label: "Requested" }, { label: "Last error", wrap: true }],
+      rows: hist.map(x => [`<span class="tag">${x.provider}:${x.ref}</span>`, mono(x.order), `<span class="mono">${m(x.amount, x.currency)}</span>`, badge(x.state, x.state === "done" ? "ok" : x.state === "parked" ? "err" : "info"),
+        dim(x.at), x.err ? `<span class="mono" style="font-size:11.5px">${esc(x.err)}</span>` : (x.ref === "pay_fk_c409" ? none("mismatch cleared") : dash)]) }) });
+  const waitNote = `<div class="muted" style="font-size:12px;margin-top:8px">Wait records nothing: the order stays in the queue until it is handled by hand (restocked, refunded by payment ref, or refunded automatically after STORE_AUTO_REFUND_AFTER).</div>`;
+  return P.head("Orders", "Orders, the attention queue and refunds by payment ref.", "") + stageBar + waitNote + `<div class="stack" style="margin-top:12px">${q}${mp}${rh}</div>`;
+},
+  };
+
+  // ---------- store: providers ----------
+  P.storeProviders = {
+meta: { nav: "store.providers", crumbs: [shop, ["Payment providers"]] },
+render: () => {
+  const unset = qs().get("secret") === "unset";
+  const cards = S.providers.map(p => {
+    const set = p.secretSet && !unset;
+    return panel({ c: pg("store", "Form"), title: `${esc(p.label)} <span class="tag">${p.name}</span>`, meta: set ? badge("registered", "ok") : badge("not registered", "warn"),
+      body: `<div style="padding:12px 14px">${props([["Provider", mono(p.name)], ["Webhook endpoint", mono(p.webhook)], ["Webhook inbox", `${p.inbox} events · last ${p.lastEvent}`], ["Checkout sessions", String(p.sessions)]])}
+        ${secretField({ label: "Webhook secret", set, help: p.secretNote + ". It is stored sealed and never shown back; enter a new value to replace it." + (set ? "" : " Without it the provider stays unregistered and checkout cannot take payment.") })}</div>` });
+  }).join("");
+  const sw = `<div class="banner info">${icon("info")} Secret state: <b>${unset ? "not set" : "set"}</b>. <a href="store-providers.html${unset ? "" : "?secret=unset"}" style="margin-left:8px">Show ${unset ? "set" : "not set"}</a></div>`;
+  return P.head("Payment providers", "Registered payment providers and their write-only secrets.", "") + sw + `<div class="stack" style="margin-top:12px">${cards}</div>`;
+},
+  };
+
+  // ---------- shipping ----------
+  P.markShipped = id => UI.modal(`${frag({ module: "shipping", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("send")}</div><div><h2>Mark ${esc(id)} shipped</h2><div class="muted" style="font-size:12px">The buyer sees the tracking number in My orders.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
+{ label: "Tracking number", required: true, mono: true, value: "", help: "At most 128 bytes. Replaying the same request (same idempotency key) is a no-op; a new request with the same tracking is a conflict (already shipped with this tracking); a new tracking number replaces the old one." },
+  ] })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${id} marked shipped')">Mark shipped</button></div>`);
+  P.markDelivered = id => UI.confirm({ c: { module: "shipping", point: "page", prim: "ConfirmAction" }, title: `Mark ${id} delivered?`, tone: "info", icon: "check", body: "The shipment moves from shipped to delivered. It cannot go back.", impact: [["Order", id], ["Status", `${badge("shipped", "info")} → ${badge("delivered", "ok")}`]], confirm: "Mark delivered", done: `${id} delivered` });
+  const shipTone = { awaiting: "warn", shipped: "info", delivered: "ok", cancelled: "" };
+  P.shipping = {
+meta: { nav: "shipping", crumbs: [shop, ["Shipping"]] },
+render: () => {
+  const sh = S.shipments;
+  const n = s => sh.filter(x => x.status === s).length;
+  const k = ["awaiting", "shipped", "delivered", "cancelled"].map(s => kpi({ c: pg("shipping", "KpiTile"), label: s[0].toUpperCase() + s.slice(1), value: String(n(s)), delta: s === "awaiting" ? "paid, not yet shipped" : "" })).join("");
+  const acts = x => x.status === "awaiting" ? `<button class="btn sm primary" ${x.purged ? "disabled title=\"the address was purged\"" : ""} onclick="PAGES.markShipped('${x.order}')">${icon("send")} Mark shipped</button>`
+    : x.status === "shipped" ? `<button class="btn sm" onclick="PAGES.markDelivered('${x.order}')">${icon("check")} Mark delivered</button>` : "";
+  const t = panel({ c: pg("shipping", "DataTable"), flush: true, title: "Shipments", meta: String(sh.length),
+    body: table({ searchPlaceholder: "Order id, user or tracking", filters: [{ k: "Status", v: "any" }],
+      cols: [{ label: "Order" }, { label: "Buyer" }, { label: "Status" }, { label: "Tracking" }, { label: "Ship to" }, { label: "Updated" }, { label: "" }],
+      rows: sh.map(x => [mono(x.order), UI.userCell(x.user), badge(x.status, shipTone[x.status]), x.tracking ? mono(x.tracking) : dash,
+        x.purged ? badge("address purged", "err") : `${esc(x.recipient)}<div class="muted" style="font-size:11.5px">${esc(x.city)}, ${esc(x.country)}</div>`, dim(x.at), `<span class="row" style="justify-content:flex-end">${acts(x)}</span>`]),
+      total: `${sh.length} shipments`, page: "1 / 1" }) });
+  const jobs = panel({ c: pg("shipping", "DataTable"), flush: true, title: "Fulfilment jobs needing attention", meta: String(S.fulfilJobs.length),
+    body: S.fulfilJobs.length ? table({ pager: false, cols: [{ label: "Order" }, { label: "State" }, { label: "Attempts", num: true }, { label: "Last error", wrap: true }],
+      rows: S.fulfilJobs.map(j => [mono(j.order), badge(j.state, "err"), String(j.attempts), `<span class="mono" style="font-size:11.5px">${esc(j.err)}</span>`]) }) : UI.stateBlock("empty", { title: "No parked fulfilment jobs", detail: "Every delivered shipment was reported to the store.", icon: "check", actions: "" }) });
+  return P.head("Shipping", "Shipments of paid orders: mark shipped with a tracking number, then delivered.", "") + `<div class="grid g-tiles" style="margin-bottom:12px">${k}</div><div class="stack">${t}${jobs}</div>`;
+},
+  };
+
+  // ---------- erp ----------
+  P.erp = {
+meta: { nav: "erp", crumbs: [shop, ["ERP"]] },
+render: () => {
+  const e = S.erp;
+  const provider = qs().get("provider") || e.provider;
+  const fake = provider === "fake";
+  const keySet = qs().get("key") !== "unset" && e.keySet;
+  const conn = panel({ c: pg("erp", "Form"), title: "Connection", meta: badge(provider, fake ? "" : "info"),
+    body: `<div style="padding:12px 14px">${props([["Provider", `${mono(provider)} <span class="muted">fake | odoo</span>`],
+      ["Odoo URL", fake ? none("not used by the fake provider") : mono(e.url)], ["Odoo database", fake ? none("not used by the fake provider") : mono(e.database)],
+      ["Outbound allowlist", mono(e.allowlist)], ["Anonymize on delete", e.anonymize ? badge("on", "ok") : badge("off", "")]])}
+      ${fake ? "" : secretField({ label: "Odoo API key", set: keySet, updated: e.keyUpdated, help: "Sealed with the ERP key-encryption key and never shown back. Enter a new value to replace it." })}
+      <div class="muted" style="font-size:12px;margin-top:8px">The provider, URL, database and allowlist come from the process environment and are shown read-only. <a href="erp.html?provider=${fake ? "odoo" : "fake"}">Show ${fake ? "odoo" : "fake"} provider</a> · <a href="erp.html?key=${keySet ? "unset" : "set"}">Show key ${keySet ? "not set" : "set"}</a></div></div>` });
+  const sync = panel({ c: pg("erp", "PropertyList"), title: "Sync", meta: e.sync.lastError ? badge("failed", "err") : badge("ok", "ok"),
+    tools: `<button class="btn sm" onclick="UI.toast('Sync requested')">${icon("refresh")} Sync now</button>`,
+    body: `<div style="padding:12px 14px">${props([["Last sync", `${e.sync.lastFinished} <span class="muted">(${e.sync.lastError ? "failed" : "succeeded"})</span>`], ["Last error", e.sync.lastError ? mono(e.sync.lastError) : dash], ["Source revision", String(e.sync.sourceRev)], ["Products synced", String(e.sync.products)], ["Sync queued", e.sync.due ? "yes" : "no"]])}
+      <div style="margin-top:10px" class="row">${Object.entries(e.jobs).map(([k, v]) => `<span class="badge ${k === "attention" || k === "parked" ? "warn" : ""}">${k} ${v}</span>`).join(" ")}<span class="muted" style="font-size:12px">order jobs</span></div></div>` });
+  const att = panel({ c: pg("erp", "DataTable"), flush: true, title: "Attention", meta: String(e.attention.filter(a => !a.cleared).length) + " open",
+    body: table({ pager: false, cols: [{ label: "Order" }, { label: "Reason" }, { label: "Since" }, { label: "Cleared" }],
+      rows: e.attention.map(a => [mono(a.order), badge(a.reason.replace(/_/g, " "), a.cleared ? "" : "err"), dim(a.at), a.cleared ? dim(a.cleared) : none("open")]) }) });
+  const skip = panel({ c: pg("erp", "DataTable"), flush: true, title: "Skipped invalid products", meta: String(e.skipped.length), tools: `<span class="muted" style="font-size:12px">erp.skipped_products</span>`,
+    body: e.skipped.length ? table({ pager: false, cols: [{ label: "Reference" }, { label: "Reason", wrap: true }, { label: "Seen" }],
+      rows: e.skipped.map(s => [mono(s.ref), esc(s.reason), dim(s.seen)]) }) : UI.stateBlock("empty", { title: "No skipped products", detail: "Every product of the last sync was valid.", icon: "check", actions: "" }) });
+  let fakePanels = "";
+  if (fake) {
+    const fp = panel({ c: pg("erp", "DataTable"), flush: true, title: "Fake ERP: products", meta: String(e.fakeProducts.length), tools: `<button class="btn sm">${icon("plus")} Add product</button>`,
+      body: table({ pager: false, cols: [{ label: "Reference" }, { label: "Title" }, { label: "Price", num: true }, { label: "Active" }, { label: "Stock level", num: true }, { label: "" }],
+        rows: e.fakeProducts.map(p => [mono(p.ref), esc(p.title), `<span class="mono">${m(p.price, p.currency)}</span>`, `<span class="toggle ${p.active ? "on" : ""}" role="switch" onclick="this.classList.toggle('on')"></span>`, `<input class="input" style="width:70px;text-align:right" value="${p.level}">`, `<button class="btn sm" onclick="UI.toast('Saved in the fake ERP')">Save</button>`]) }) });
+    const fo = panel({ c: pg("erp", "DataTable"), flush: true, title: "Fake ERP: sales orders", meta: String(e.fakeOrders.length),
+      body: table({ pager: false, cols: [{ label: "Sales order" }, { label: "Reference" }, { label: "Customer" }, { label: "State" }, { label: "Picking" }, { label: "Tracking" }, { label: "" }],
+        rows: e.fakeOrders.map(o => [mono(o.id), mono(o.reference), esc(o.customer), badge(o.state, o.state === "sale" ? "ok" : ""), o.picking ? badge("done", "ok") : badge("open", "warn"), o.tracking ? mono(o.tracking) : `<input class="input" style="width:150px" placeholder="tracking">`,
+          o.state === "sale" && !o.picking ? `<button class="btn sm primary" onclick="UI.toast('Picking reported shipped')">${icon("send")} Complete picking</button>` : ""]) }) });
+    fakePanels = fp + fo;
+  } else fakePanels = `<div class="banner info">${icon("info")} The fake ERP controls appear only when the provider is <span class="tag">fake</span>.</div>`;
+  return P.head("ERP", "Product sync and order forwarding to the ERP, plus what needs an operator.", "") + `<div class="grid g-2" style="margin-bottom:12px">${conn}${sync}</div><div class="stack">${att}${skip}${fakePanels}</div>`;
+},
+  };
+})();
