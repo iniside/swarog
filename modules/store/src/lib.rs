@@ -1,17 +1,19 @@
 //! `store` — the real-world shop: catalog products keyed `(source, external_ref)` with one
 //! offer each, per-product stock levels with a feeder-monotonic `source_rev`, and stock
-//! reservations with an expiry.
+//! reservations with an expiry, and orders with their lines and the paid transition.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
-//! reservations. A reservation takes the product row locks in product-id order inside
+//! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
 //! `store.reserve`, so two checkouts racing for the last unit cannot both win.
 
 mod catalog;
+mod orders;
 mod rfc3339;
 mod service;
 mod stock;
 mod sweep;
 
+pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
 pub use service::Service;
 
 use std::sync::{Arc, OnceLock};
@@ -63,6 +65,41 @@ CREATE TABLE IF NOT EXISTS store.reservations (
 	expires_at timestamptz NOT NULL,
 	CONSTRAINT reservations_pkey PRIMARY KEY (hold_id, product_id)
 );
+
+CREATE TABLE IF NOT EXISTS store.orders (
+	id              text        CONSTRAINT orders_pkey PRIMARY KEY,
+	user_id         text        NOT NULL CHECK (octet_length(user_id) BETWEEN 1 AND 128),
+	idempotency_key text        NOT NULL CHECK (octet_length(idempotency_key) BETWEEN 1 AND 128),
+	source          text        NOT NULL CHECK (octet_length(source) BETWEEN 1 AND 32),
+	state           text        NOT NULL
+		CHECK (state IN ('pending', 'paid', 'fulfilled', 'refunded', 'chargeback', 'cancelled')),
+	currency        text        NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+	total           bigint      NOT NULL CHECK (total >= 0),
+	expires_at      timestamptz NOT NULL,
+	attention       text        CHECK (attention IN ('out_of_stock', 'paid_after_cancel', 'refund_failed')),
+	attention_since timestamptz,
+	paid_provider   text,
+	payment_ref     text,
+	paid_at         timestamptz,
+	cancelled_at    timestamptz,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT orders_user_key_key UNIQUE (user_id, idempotency_key),
+	CONSTRAINT orders_attention_since_check CHECK ((attention IS NULL) = (attention_since IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS store.order_lines (
+	order_id     text    NOT NULL REFERENCES store.orders (id),
+	idx          integer NOT NULL CHECK (idx >= 0),
+	product_id   text    NOT NULL REFERENCES store.products (id),
+	kind         text    NOT NULL,
+	external_ref text    NOT NULL,
+	title        text    NOT NULL,
+	quantity     bigint  NOT NULL CHECK (quantity > 0),
+	unit_price   bigint  NOT NULL CHECK (unit_price >= 0),
+	committed    boolean NOT NULL DEFAULT false,
+	CONSTRAINT order_lines_pkey PRIMARY KEY (order_id, idx)
+);
 "#;
 
 const FUNCTIONS_DDL: &str = r#"
@@ -71,6 +108,8 @@ LANGUAGE sql STABLE AS $fn$
 	SELECT COALESCE((SELECT s.level FROM store.stock_levels s WHERE s.product_id = p_product), 0)
 	     - COALESCE((SELECT sum(r.quantity) FROM store.reservations r
 	                  WHERE r.product_id = p_product AND r.expires_at > now()), 0)::bigint
+	     - COALESCE((SELECT sum(l.quantity) FROM store.order_lines l
+	                  WHERE l.product_id = p_product AND l.committed), 0)::bigint
 $fn$;
 
 CREATE OR REPLACE FUNCTION store.reserve(
@@ -147,7 +186,7 @@ impl Module for StoreModule {
             .ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?
             .clone();
         self.svc
-            .set(Arc::new(Service::new(pool)))
+            .set(Arc::new(Service::new(pool, ctx.bus().clone())))
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
         Ok(())
     }
@@ -165,6 +204,14 @@ impl Module for StoreModule {
                 "store.reservations_expires_idx",
                 "CREATE INDEX reservations_expires_idx ON store.reservations (expires_at)",
             )
+            .index(
+                "store.order_lines_committed_idx",
+                "CREATE INDEX order_lines_committed_idx ON store.order_lines (product_id) WHERE committed",
+            )
+            .index(
+                "store.orders_pending_expiry_idx",
+                "CREATE INDEX orders_pending_expiry_idx ON store.orders (expires_at) WHERE state = 'pending'",
+            )
             .run()
             .await
     }
@@ -177,6 +224,8 @@ impl Module for StoreModule {
     }
 }
 
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

@@ -33,7 +33,8 @@ const LIST_SQL: &str = concat!(
 const GET_SQL: &str = concat!(product_select!(), "WHERE p.id = $1");
 
 // Every writer of several product rows locks them in id order, as store.reserve does.
-const LOCK_EXISTING_SQL: &str = "SELECT 1 FROM store.products WHERE source = $1 AND external_ref = ANY ($2) \
+pub(crate) const LOCK_EXISTING_SQL: &str =
+    "SELECT 1 FROM store.products WHERE source = $1 AND external_ref = ANY ($2) \
      ORDER BY id FOR NO KEY UPDATE";
 
 const UPSERT_SQL: &str = "\

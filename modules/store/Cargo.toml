@@ -9,12 +9,13 @@ publish = false
 category = "economy"
 
 # The store impl module: owns schema `store` (catalog products and offers, stock levels,
-# reservations). An impl crate — no OTHER module imports it; consumers use `storeapi`.
+# reservations, orders and their lines). An impl crate — no OTHER module imports it; consumers use `storeapi`.
 [dependencies]
 lifecycle = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 storeapi = { workspace = true }
+storeevents = { workspace = true }
 # The reservation sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }
 sqlx = { workspace = true }
@@ -27,6 +28,8 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The paid-transition tests install asyncevents' `bus::Transport` to count the `store.order_paid` log rows.
+asyncevents = { workspace = true }
 testdb = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde_json = { workspace = true }

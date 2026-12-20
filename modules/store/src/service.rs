@@ -1,14 +1,18 @@
+use std::sync::Arc;
+
+use bus::Bus;
 use sqlx::PgPool;
 
 use opsapi::Error;
 
 pub struct Service {
     pub(crate) pool: PgPool,
+    pub(crate) bus: Arc<Bus>,
 }
 
 impl Service {
-    pub(crate) fn new(pool: PgPool) -> Service {
-        Service { pool }
+    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>) -> Service {
+        Service { pool, bus }
     }
 }
 

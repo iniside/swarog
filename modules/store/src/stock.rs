@@ -25,13 +25,14 @@ ON CONFLICT (product_id) DO UPDATE \
  WHERE cur.source_rev < EXCLUDED.source_rev \
 RETURNING cur.product_id";
 
+const LOCK_OWN_PRODUCT_SQL: &str = "\
+SELECT id FROM store.products WHERE source = $2 AND external_ref = $1 AND retired_at IS NULL \
+   FOR NO KEY UPDATE";
+
 const SET_OWN_LEVEL_SQL: &str = "\
-INSERT INTO store.stock_levels AS cur (product_id, level, source_rev) \
-SELECT p.id, $2, 1 FROM store.products p \
- WHERE p.source = $3 AND p.external_ref = $1 AND p.retired_at IS NULL \
+INSERT INTO store.stock_levels AS cur (product_id, level, source_rev) VALUES ($1, $2, 1) \
 ON CONFLICT (product_id) DO UPDATE \
-   SET level = EXCLUDED.level, source_rev = cur.source_rev + 1, updated_at = now() \
-RETURNING cur.product_id";
+   SET level = EXCLUDED.level, source_rev = cur.source_rev + 1, updated_at = now()";
 
 impl Service {
     /// Applies each feeder level whose `source_rev` is newer than the stored one; an equal
@@ -80,16 +81,23 @@ impl Service {
         if level < 0 {
             return Err(Error::invalid("level must not be negative"));
         }
-        let applied: Option<String> = sqlx::query_scalar(SET_OWN_LEVEL_SQL)
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let product: Option<String> = sqlx::query_scalar(LOCK_OWN_PRODUCT_SQL)
             .bind(&external_ref)
-            .bind(level)
             .bind(SOURCE_OWN)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        applied
-            .map(|_| ())
-            .ok_or_else(|| Error::not_found("no such own product"))
+        let Some(product) = product else {
+            return Err(Error::not_found("no such own product"));
+        };
+        sqlx::query(SET_OWN_LEVEL_SQL)
+            .bind(&product)
+            .bind(level)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)
     }
 
     /// Reserves `lines` under `hold_id` until `ttl` from now, on the caller's

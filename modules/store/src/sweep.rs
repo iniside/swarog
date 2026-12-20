@@ -22,8 +22,8 @@ struct FiredName {
     name: String,
 }
 
-/// Deletes expired reservations. They already count for nothing in `store.available`, so
-/// the sweep only keeps the table small.
+/// Cancels expired pending orders, then deletes expired reservations. Expired reservations
+/// already count for nothing in `store.available`, so deleting them only keeps the table small.
 pub(crate) struct ReservationSweep;
 
 impl TxHandler for ReservationSweep {
@@ -35,6 +35,18 @@ impl TxHandler for ReservationSweep {
             }
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let started = std::time::Instant::now();
+            loop {
+                let cancelled = crate::orders::cancel_expired_on(&mut *conn, SWEEP_BATCH)
+                    .await
+                    .map_err(BusError::transport)?;
+                if cancelled < SWEEP_BATCH {
+                    break;
+                }
+                if started.elapsed() >= SWEEP_BUDGET {
+                    tracing::warn!("store: order expiry hit its budget — resuming next fire");
+                    return Ok(());
+                }
+            }
             // Rows this transaction already deleted stay in the index; the watermark skips them.
             let mut watermark = "-infinity".to_string();
             loop {
