@@ -219,9 +219,7 @@ fn embedded_v4(ip: IpAddr) -> IpAddr {
     }
     let s = v6.segments();
     let low = |hi: u16, lo: u16| IpAddr::V4(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)));
-    if s[..6] == [0; 6] && !v6.is_unspecified() && !v6.is_loopback() {
-        low(s[6], s[7])
-    } else if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+    if (s[..6] == [0; 6] && !v6.is_unspecified() && !v6.is_loopback()) || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         low(s[6], s[7])
     } else if s[0] == 0x2002 {
         low(s[1], s[2])
