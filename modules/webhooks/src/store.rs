@@ -8,7 +8,11 @@ use webhooksevents::{DispatchRequested, SourceDeclared};
 /// RFC 3339 UTC text of a timestamptz column.
 macro_rules! ts {
     ($col:literal) => {
-        concat!("to_char(", $col, " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+        concat!(
+            "to_char(",
+            $col,
+            " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+        )
     };
 }
 
@@ -191,7 +195,7 @@ fn secret_aad(id: &str) -> Vec<u8> {
 }
 
 /// A random version 4 UUID in its hyphenated text form.
-fn new_id() -> anyhow::Result<String> {
+pub(crate) fn new_id() -> anyhow::Result<String> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut b = [0u8; 16];
     SystemRandom::new()
@@ -241,14 +245,33 @@ pub(crate) async fn insert_subscription(
 }
 
 /// The secret of subscription `id`; `None` when it does not open under `kek`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) async fn open_secret(conn: &mut PgConnection, kek: &Kek, id: &str) -> anyhow::Result<Option<String>> {
     let (nonce, sealed): (Vec<u8>, Vec<u8>) =
         sqlx::query_as("SELECT secret_nonce, secret_sealed FROM webhooks.subscriptions WHERE id = $1::uuid")
             .bind(id)
             .fetch_one(conn)
             .await?;
-    Ok(sealing::open(kek, &secret_aad(id), &nonce, &sealed).and_then(|p| String::from_utf8(p).ok()))
+    Ok(open_sealed(kek, id, &nonce, &sealed))
+}
+
+/// The secret sealed to subscription `id`'s row; `None` when it does not open under `kek`.
+pub(crate) fn open_sealed(kek: &Kek, id: &str, nonce: &[u8], sealed: &[u8]) -> Option<String> {
+    sealing::open(kek, &secret_aad(id), nonce, sealed).and_then(|p| String::from_utf8(p).ok())
+}
+
+/// The secret of subscription `id` (`None` when it does not open under `kek`) with the time now as
+/// RFC 3339 UTC; `None` when the row is gone.
+pub(crate) async fn secret_now(pool: &PgPool, kek: &Kek, id: &str) -> sqlx::Result<Option<(Option<String>, String)>> {
+    let row: Option<(Vec<u8>, Vec<u8>, String)> = sqlx::query_as(concat!(
+        "SELECT secret_nonce, secret_sealed, ",
+        ts!("now()"),
+        " FROM webhooks.subscriptions WHERE id = $1::uuid"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(nonce, sealed, now)| (open_sealed(kek, id, &nonce, &sealed), now)))
 }
 
 /// The catalog of one kind as stored: its sources, each with its manage actions and event types.

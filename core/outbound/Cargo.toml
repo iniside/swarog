@@ -13,6 +13,16 @@ tokio = { workspace = true, features = ["net"] }
 url = { workspace = true }
 ipnet = { workspace = true }
 thiserror = { workspace = true }
+rcgen = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+
+[features]
+# `testing`: a local HTTPS receiver with a minted CA, for the tests of crates that send through this one.
+testing = ["dep:rcgen", "dep:rustls", "dep:tokio-rustls", "tokio/io-util", "tokio/rt"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread"] }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }

@@ -452,7 +452,10 @@ async fn init_fails_without_a_valid_kek() {
     });
     bad_allowlist.register(&ctx).unwrap();
     let err = bad_allowlist.init(&ctx).unwrap_err().to_string();
-    assert!(err.contains(OUTBOUND_ALLOWLIST_ENV) && err.contains("hooks.lan"), "{err}");
+    assert!(
+        err.contains(OUTBOUND_ALLOWLIST_ENV) && err.contains("hooks.lan"),
+        "{err}"
+    );
 }
 
 struct NoAuthz;
@@ -524,8 +527,7 @@ async fn init_wires_the_three_subscriptions() {
     let m = WebhooksModule::with_env(test_env);
     m.register(&ctx).unwrap();
     m.init(&ctx).unwrap();
-    assert!(m.authz.get().is_some());
-    assert_eq!(m.kek.get(), Some(&kek()));
+    assert_eq!(m.started.get().map(|s| &s.kek), Some(&kek()));
     transport.deliver_all().await.unwrap();
 
     let kind = unique("kind");

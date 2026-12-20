@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::dns::{Name, Resolve, Resolving};
-use reqwest::{Method, RequestBuilder, Response};
+use reqwest::{Certificate, Method, RequestBuilder, Response};
 use url::{Host, Url};
 
 use crate::guard::{SchemePolicy, Target};
@@ -15,6 +15,7 @@ pub struct ClientBuilder {
     target: Target,
     timeout: Duration,
     connect_timeout: Duration,
+    roots: Vec<Certificate>,
 }
 
 impl ClientBuilder {
@@ -24,6 +25,7 @@ impl ClientBuilder {
             target,
             timeout: DEFAULT_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            roots: Vec::new(),
         }
     }
 
@@ -35,6 +37,12 @@ impl ClientBuilder {
 
     pub fn connect_timeout(mut self, timeout: Duration) -> ClientBuilder {
         self.connect_timeout = timeout;
+        self
+    }
+
+    /// Trusts `cert` as a root beside the built-in roots.
+    pub fn add_root_certificate(mut self, cert: Certificate) -> ClientBuilder {
+        self.roots.push(cert);
         self
     }
 
@@ -51,6 +59,9 @@ impl ClientBuilder {
             .dns_resolver(Arc::new(NoResolve));
         if let Some(Host::Domain(name)) = self.target.url().host() {
             builder = builder.resolve_to_addrs(name, self.target.addrs());
+        }
+        for cert in self.roots {
+            builder = builder.add_root_certificate(cert);
         }
         Ok(PinnedClient {
             http: builder.build().map_err(reqwest::Error::without_url)?,
@@ -101,6 +112,21 @@ pub enum ReadError {
     TooLarge { cap: usize },
     #[error("read the body: {0}")]
     Read(#[from] reqwest::Error),
+}
+
+/// Reads the body up to `cap` bytes and stops there; answers those bytes and whether the body
+/// went on past them.
+pub async fn read_prefix(response: &mut Response, cap: usize) -> Result<(Vec<u8>, bool), ReadError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(reqwest::Error::without_url)? {
+        let room = cap - body.len();
+        if chunk.len() > room {
+            body.extend_from_slice(&chunk[..room]);
+            return Ok((body, true));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, false))
 }
 
 /// Reads the body chunk by chunk and refuses it once it passes `cap` bytes, before holding more.

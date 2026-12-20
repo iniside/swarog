@@ -1,86 +1,21 @@
 //! The `User` ops against the local Postgres, with a fake authz answering per user and resource.
 
-use std::collections::HashMap;
 use std::fmt::Debug;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use async_trait::async_trait;
-use authzapi::{Actions, AuthzQuery, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use opsapi::{Error, Identity, Status};
 use outbound::{Allowlist, Guard};
 use sqlx::PgPool;
 use webhooksapi::{User, DISABLED_BY_MANAGER, STATE_ACTIVE, STATE_DISABLED};
 use webhooksevents::{DeclaredEventType, SourceDeclared, MAX_LOGGED_BODY_BYTES};
 
+use crate::send::Outbound;
 use crate::store;
+use crate::test_authz::FakeAuthz;
 use crate::tests::{declaration, declare, kek, pool, unique};
 use crate::user::{WebhooksUser, URL_NOT_HTTPS, URL_NOT_PUBLIC, URL_NOT_VALID};
 
 const URL: &str = "https://127.0.0.1/in";
-
-/// Actions per `(user, resource)`; a user with none holds nothing.
-#[derive(Default)]
-struct FakeAuthz {
-    held: Mutex<HashMap<(String, String), Vec<String>>>,
-}
-
-impl FakeAuthz {
-    fn grant(&self, user: &str, resource: &str, actions: &[&str]) {
-        self.held.lock().unwrap().insert(
-            (user.to_string(), resource.to_string()),
-            actions.iter().map(|a| a.to_string()).collect(),
-        );
-    }
-}
-
-#[async_trait]
-impl AuthzQuery for FakeAuthz {
-    async fn actions(&self, principal: Principal, _: String, resource: Option<String>) -> Result<Actions, Error> {
-        let resource = resource.expect("webhooks always asks on the resource");
-        let held = self
-            .held
-            .lock()
-            .unwrap()
-            .get(&(principal.id, resource))
-            .cloned()
-            .unwrap_or_default();
-        Ok(Actions {
-            global: Vec::new(),
-            resource: held,
-        })
-    }
-    async fn resources_for(
-        &self,
-        _: Principal,
-        _: String,
-        _: String,
-        _: Option<String>,
-        _: u32,
-    ) -> Result<Resources, Error> {
-        unimplemented!()
-    }
-    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
-        unimplemented!()
-    }
-    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unimplemented!()
-    }
-    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unimplemented!()
-    }
-    async fn grants_of(&self, _: Principal, _: String, _: Option<String>, _: u32) -> Result<GrantsPage, Error> {
-        unimplemented!()
-    }
-    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
-        unimplemented!()
-    }
-    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
-        unimplemented!()
-    }
-    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
-        unimplemented!()
-    }
-}
 
 struct Fixture {
     pool: PgPool,
@@ -112,7 +47,7 @@ async fn fixture() -> Option<Fixture> {
         pool.clone(),
         kek(),
         authz.clone(),
-        Guard::new(Allowlist::parse("127.0.0.1").unwrap()),
+        Arc::new(Outbound::new(Guard::new(Allowlist::parse("127.0.0.1").unwrap()))),
     );
     Some(Fixture {
         pool,
@@ -182,14 +117,34 @@ async fn a_reader_who_is_not_a_manager_is_forbidden_and_a_non_reader_not_found()
     for (caller, want) in [(&reader, Status::Forbidden), (&stranger, Status::NotFound)] {
         let list = f.user.list(me(caller), f.kind.clone(), f.repo.clone()).await;
         assert_eq!(status_of(list), want, "list");
-        assert_eq!(status_of(f.create(caller, URL, &["branch.pushed"]).await), want, "create");
+        assert_eq!(
+            status_of(f.create(caller, URL, &["branch.pushed"]).await),
+            want,
+            "create"
+        );
         let update = f
             .user
-            .update(me(caller), sub.id.clone(), sub.revision, None, None, Some("x".into()), None)
+            .update(
+                me(caller),
+                sub.id.clone(),
+                sub.revision,
+                None,
+                None,
+                Some("x".into()),
+                None,
+            )
             .await;
         assert_eq!(status_of(update), want, "update");
-        assert_eq!(status_of(f.user.delete(me(caller), sub.id.clone()).await), want, "delete");
-        assert_eq!(status_of(f.user.rotate_secret(me(caller), sub.id.clone()).await), want, "rotate");
+        assert_eq!(
+            status_of(f.user.delete(me(caller), sub.id.clone()).await),
+            want,
+            "delete"
+        );
+        assert_eq!(
+            status_of(f.user.rotate_secret(me(caller), sub.id.clone()).await),
+            want,
+            "rotate"
+        );
         let page = f.user.deliveries(me(caller), sub.id.clone(), String::new(), 10).await;
         assert_eq!(status_of(page), want, "deliveries");
     }
@@ -198,8 +153,14 @@ async fn a_reader_who_is_not_a_manager_is_forbidden_and_a_non_reader_not_found()
         .delete(me(&f.admin), "00000000-0000-4000-8000-000000000000".into())
         .await;
     assert_eq!(status_of(unknown), Status::NotFound);
-    assert_eq!(status_of(f.user.delete(me(&f.admin), "not-a-uuid".into()).await), Status::NotFound);
-    assert_eq!(f.user.list(me(&f.admin), f.kind.clone(), f.repo.clone()).await.unwrap(), vec![sub]);
+    assert_eq!(
+        status_of(f.user.delete(me(&f.admin), "not-a-uuid".into()).await),
+        Status::NotFound
+    );
+    assert_eq!(
+        f.user.list(me(&f.admin), f.kind.clone(), f.repo.clone()).await.unwrap(),
+        vec![sub]
+    );
 }
 
 #[tokio::test]
@@ -225,20 +186,32 @@ async fn a_type_the_caller_cannot_read_is_forbidden() {
 
     let keeper = unique("keeper");
     f.authz.grant(&keeper, &f.repo, &["read", "read_secrets", "admin"]);
-    let secret_sub = f
-        .create(&keeper, URL, &["secret.changed"])
-        .await
-        .unwrap()
-        .subscription;
+    let secret_sub = f.create(&keeper, URL, &["secret.changed"]).await.unwrap().subscription;
     let disabled = f
         .user
-        .update(me(&keeper), secret_sub.id.clone(), secret_sub.revision, None, None, None, Some(false))
+        .update(
+            me(&keeper),
+            secret_sub.id.clone(),
+            secret_sub.revision,
+            None,
+            None,
+            None,
+            Some(false),
+        )
         .await
         .unwrap();
     // Re-enabling makes the caller the creator, so it must read every type the subscription holds.
     let re_enable = f
         .user
-        .update(me(&f.admin), disabled.id.clone(), disabled.revision, None, None, None, Some(true))
+        .update(
+            me(&f.admin),
+            disabled.id.clone(),
+            disabled.revision,
+            None,
+            None,
+            None,
+            Some(true),
+        )
         .await;
     assert_eq!(status_of(re_enable), Status::Forbidden);
 }
@@ -274,10 +247,25 @@ async fn an_undeclared_type_and_a_url_not_https_or_refused_are_invalid() {
     assert_eq!(status_of(update), Status::Invalid);
     let update = f
         .user
-        .update(me(&f.admin), sub.id.clone(), sub.revision, None, Some(types(&["nope"])), None, None)
+        .update(
+            me(&f.admin),
+            sub.id.clone(),
+            sub.revision,
+            None,
+            Some(types(&["nope"])),
+            None,
+            None,
+        )
         .await;
     assert_eq!(status_of(update), Status::Invalid);
-    assert_eq!(f.user.list(me(&f.admin), f.kind.clone(), f.repo.clone()).await.unwrap().len(), 1);
+    assert_eq!(
+        f.user
+            .list(me(&f.admin), f.kind.clone(), f.repo.clone())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -319,13 +307,29 @@ async fn update_is_compare_and_set_on_revision_and_re_enable_resets_and_takes_ov
 
     let stale = f
         .user
-        .update(me(&f.admin), sub.id.clone(), sub.revision, None, None, Some("old form".into()), None)
+        .update(
+            me(&f.admin),
+            sub.id.clone(),
+            sub.revision,
+            None,
+            None,
+            Some("old form".into()),
+            None,
+        )
         .await;
     assert_eq!(status_of(stale), Status::Conflict);
 
     let disabled = f
         .user
-        .update(me(&f.admin), sub.id.clone(), changed.revision, None, None, None, Some(false))
+        .update(
+            me(&f.admin),
+            sub.id.clone(),
+            changed.revision,
+            None,
+            None,
+            None,
+            Some(false),
+        )
         .await
         .unwrap();
     assert_eq!(disabled.state, STATE_DISABLED);
@@ -340,7 +344,15 @@ async fn update_is_compare_and_set_on_revision_and_re_enable_resets_and_takes_ov
     f.authz.grant(&other, &f.repo, &["read", "admin"]);
     let enabled = f
         .user
-        .update(me(&other), sub.id.clone(), disabled.revision, None, None, None, Some(true))
+        .update(
+            me(&other),
+            sub.id.clone(),
+            disabled.revision,
+            None,
+            None,
+            None,
+            Some(true),
+        )
         .await
         .unwrap();
     assert_eq!(enabled.state, STATE_ACTIVE);
@@ -359,7 +371,15 @@ async fn changing_the_event_types_makes_the_caller_the_creator_and_other_changes
 
     let described = f
         .user
-        .update(me(&other), sub.id.clone(), sub.revision, None, None, Some("deploys".into()), None)
+        .update(
+            me(&other),
+            sub.id.clone(),
+            sub.revision,
+            None,
+            None,
+            Some("deploys".into()),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(described.creator_id.as_deref(), Some(f.admin.as_str()));
@@ -397,7 +417,15 @@ async fn changing_the_event_types_makes_the_caller_the_creator_and_other_changes
 
     let stale = f
         .user
-        .update(me(&f.admin), sub.id.clone(), retyped.revision, None, Some(types(&["branch.pushed"])), None, None)
+        .update(
+            me(&f.admin),
+            sub.id.clone(),
+            retyped.revision,
+            None,
+            Some(types(&["branch.pushed"])),
+            None,
+            None,
+        )
         .await;
     assert_eq!(status_of(stale), Status::Conflict);
     let listed = f.user.list(me(&f.admin), f.kind.clone(), f.repo.clone()).await.unwrap();
@@ -449,7 +477,10 @@ async fn delivery_reads_cut_bodies_while_the_stored_envelope_stays_whole() {
 
     let reader = unique("reader");
     f.authz.grant(&reader, &f.repo, &["read"]);
-    assert_eq!(status_of(f.user.delivery(me(&reader), id.clone()).await), Status::Forbidden);
+    assert_eq!(
+        status_of(f.user.delivery(me(&reader), id.clone()).await),
+        Status::Forbidden
+    );
     assert_eq!(status_of(f.user.delivery(me(&unique("x")), id).await), Status::NotFound);
 }
 
@@ -486,7 +517,11 @@ async fn deliveries_page_newest_first_through_the_cursor() {
     // Postgres' first timestamptz still pages; a cursor past either end of its range is malformed
     // rather than a store failure.
     let first_instant = format!("-210866803200000000.{oldest}");
-    let page = f.user.deliveries(me(&f.admin), sub.id.clone(), first_instant, 2).await.unwrap();
+    let page = f
+        .user
+        .deliveries(me(&f.admin), sub.id.clone(), first_instant, 2)
+        .await
+        .unwrap();
     assert!(page.deliveries.is_empty());
     for micros in ["-210866804200000000", &i64::MIN.to_string(), &i64::MAX.to_string()] {
         let cursor = format!("{micros}.{oldest}");
@@ -512,7 +547,9 @@ async fn the_secret_is_stored_sealed_and_shown_only_by_create_and_rotate() {
         .fetch_one(&f.pool)
         .await
         .unwrap();
-    assert!(!sealed.windows(created.secret.len()).any(|w| w == created.secret.as_bytes()));
+    assert!(!sealed
+        .windows(created.secret.len())
+        .any(|w| w == created.secret.as_bytes()));
     let mut conn = f.pool.acquire().await.unwrap();
     assert_eq!(
         store::open_secret(&mut conn, &kek(), &id).await.unwrap().as_deref(),
@@ -522,10 +559,21 @@ async fn the_secret_is_stored_sealed_and_shown_only_by_create_and_rotate() {
     let listed = f.user.list(me(&f.admin), f.kind.clone(), f.repo.clone()).await.unwrap();
     let updated = f
         .user
-        .update(me(&f.admin), id.clone(), created.subscription.revision, None, None, Some("d".into()), None)
+        .update(
+            me(&f.admin),
+            id.clone(),
+            created.subscription.revision,
+            None,
+            None,
+            Some("d".into()),
+            None,
+        )
         .await
         .unwrap();
-    for shown in [serde_json::to_string(&listed).unwrap(), serde_json::to_string(&updated).unwrap()] {
+    for shown in [
+        serde_json::to_string(&listed).unwrap(),
+        serde_json::to_string(&updated).unwrap(),
+    ] {
         assert!(!shown.contains(&created.secret[webhooksapi::SECRET_PREFIX.len()..]));
     }
 

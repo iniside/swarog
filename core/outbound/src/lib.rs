@@ -8,8 +8,11 @@
 mod client;
 mod guard;
 
-pub use client::{read_capped, ClientBuilder, PinnedClient, ReadError};
+pub use client::{read_capped, read_prefix, ClientBuilder, PinnedClient, ReadError};
 pub use guard::{Allowlist, AllowlistError, Guard, Refused, SchemePolicy, Target};
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 #[cfg(test)]
 mod tests;

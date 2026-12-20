@@ -9,43 +9,54 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind};
 use opsapi::{Error, Identity, Status};
-use outbound::{Guard, Refused, SchemePolicy};
+use outbound::{Refused, SchemePolicy};
 use sealing::Kek;
 use sqlx::PgPool;
 use webhooksapi::{
-    Created, Delivery, DeliveryPage, OfferedEventType, RotatedSecret, Subscription, User, MAX_CURSOR_BYTES,
-    MAX_DESCRIPTION_BYTES, MAX_PAGE_LIMIT, MAX_URL_BYTES,
+    Created, Delivery, DeliveryPage, Envelope, EnvelopeResource, OfferedEventType, RotatedSecret, Subscription, User,
+    MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_PAGE_LIMIT, MAX_URL_BYTES, PING_EVENT_TYPE,
 };
 use webhooksevents::MAX_LOGGED_BODY_BYTES;
 
+use crate::outbox;
 use crate::projection::{MAX_EVENT_TYPES, MAX_NAME_BYTES, MAX_RESOURCE_BYTES};
+use crate::send::Outbound;
 use crate::store::{self, Catalog, Changes, NewSubscription, PageAfter};
 
 pub(crate) const NO_RESOURCE: &str = "no such resource";
 pub(crate) const NO_SUBSCRIPTION: &str = "no such subscription";
 pub(crate) const NO_DELIVERY: &str = "no such delivery";
-pub(crate) const NOT_A_MANAGER: &str = "managing webhooks on this resource needs a manage action of every source of its kind";
+pub(crate) const NOT_A_MANAGER: &str =
+    "managing webhooks on this resource needs a manage action of every source of its kind";
 pub(crate) const STALE_REVISION: &str = "the subscription changed since it was read";
+pub(crate) const NOT_REDELIVERABLE: &str =
+    "only a parked or delivered delivery of an active subscription is queued again";
 
 pub(crate) struct WebhooksUser {
     pool: PgPool,
     kek: Kek,
     authz: Arc<dyn AuthzQuery>,
-    guard: Guard,
+    outbound: Arc<Outbound>,
 }
 
 impl WebhooksUser {
-    pub(crate) fn new(pool: PgPool, kek: Kek, authz: Arc<dyn AuthzQuery>, guard: Guard) -> WebhooksUser {
+    pub(crate) fn new(pool: PgPool, kek: Kek, authz: Arc<dyn AuthzQuery>, outbound: Arc<Outbound>) -> WebhooksUser {
         WebhooksUser {
             pool,
             kek,
             authz,
-            guard,
+            outbound,
         }
     }
 
     /// The actions `caller` holds on `resource` of `kind` once it may manage webhooks there.
-    async fn managed(&self, caller: &str, kind: &str, resource: &str, catalog: &Catalog) -> Result<HashSet<String>, Error> {
+    async fn managed(
+        &self,
+        caller: &str,
+        kind: &str,
+        resource: &str,
+        catalog: &Catalog,
+    ) -> Result<HashSet<String>, Error> {
         if catalog.types().next().is_none() {
             return Err(Error::not_found(NO_RESOURCE));
         }
@@ -62,7 +73,11 @@ impl WebhooksUser {
         if !catalog.types().any(|(_, t)| held.contains(&t.read_action)) {
             return Err(Error::not_found(NO_RESOURCE));
         }
-        if !catalog.0.iter().all(|s| s.manage_actions.iter().any(|a| held.contains(a))) {
+        if !catalog
+            .0
+            .iter()
+            .all(|s| s.manage_actions.iter().any(|a| held.contains(a)))
+        {
             return Err(Error::forbidden(NOT_A_MANAGER));
         }
         Ok(held)
@@ -94,7 +109,8 @@ impl WebhooksUser {
             return Err(Error::invalid(format!("url is longer than {MAX_URL_BYTES} bytes")));
         }
         let target = self
-            .guard
+            .outbound
+            .guard()
             .validate(url, SchemePolicy::HttpsOnly)
             .await
             .map_err(|refused| Error::invalid(refusal(&refused)))?;
@@ -109,7 +125,7 @@ impl WebhooksUser {
 /// The caller's message for a refused URL. The guard's own text names the addresses the host
 /// resolved to and the resolver's error; handing those back would let a caller map internal
 /// hostnames, so every refusal past the parse says the same thing.
-fn refusal(refused: &Refused) -> &'static str {
+pub(crate) fn refusal(refused: &Refused) -> &'static str {
     match refused {
         Refused::Scheme(_) => URL_NOT_HTTPS,
         Refused::Url(_) | Refused::NoHost => URL_NOT_VALID,
@@ -189,7 +205,11 @@ fn checked_types(types: &[String], catalog: &Catalog, held: &HashSet<String>) ->
     for name in &types {
         match catalog.offered(name) {
             Some(t) => offered.push(t),
-            None => return Err(Error::invalid(format!("event type {name:?} is not offered for this kind"))),
+            None => {
+                return Err(Error::invalid(format!(
+                    "event type {name:?} is not offered for this kind"
+                )))
+            }
         }
     }
     if let Some(t) = offered.iter().find(|t| !held.contains(&t.read_action)) {
@@ -400,8 +420,39 @@ impl User for WebhooksUser {
 
     async fn ping(&self, identity: Identity, subscription_id: String) -> Result<webhooksapi::Attempt, Error> {
         let caller = caller(&identity)?;
-        self.managed_subscription(&caller, &subscription_id).await?;
-        Err(Error::unavailable("webhooks: ping is not served yet"))
+        let (sub, _, _) = self.managed_subscription(&caller, &subscription_id).await?;
+        let (secret, now) = store::secret_now(&self.pool, &self.kek, &subscription_id)
+            .await
+            .map_err(|e| store_error("load secret", e))?
+            .ok_or_else(|| Error::not_found(NO_SUBSCRIPTION))?;
+        let Some(secret) = secret else {
+            tracing::error!(subscription = %subscription_id, "webhooks: the secret does not open under the KEK");
+            return Err(Error::unavailable("webhooks: the subscription secret is unavailable"));
+        };
+        let envelope = Envelope {
+            event_type: PING_EVENT_TYPE.to_string(),
+            version: 1,
+            timestamp: now.clone(),
+            resource: EnvelopeResource {
+                kind: sub.kind,
+                id: sub.resource,
+            },
+            data: serde_json::json!({}),
+        };
+        let body = serde_json::to_string(&envelope).map_err(|e| store_error("encode ping", e))?;
+        let id = store::new_id().map_err(|e| store_error("draw ping id", e))?;
+        let permit = self.outbound.permit().await;
+        let sent = self.outbound.send(&permit, &sub.url, &secret, &id, &body).await;
+        tracing::info!(subscription = %subscription_id, status = ?sent.status, error = ?sent.error, "webhooks: ping sent");
+        Ok(webhooksapi::Attempt {
+            number: 1,
+            attempted_at: now,
+            status: sent.status.map(u32::from),
+            error: sent.error,
+            duration_ms: sent.duration_ms,
+            response_body: sent.response_body,
+            response_truncated: sent.response_truncated,
+        })
     }
 
     async fn deliveries(
@@ -461,13 +512,24 @@ impl User for WebhooksUser {
     async fn redeliver(&self, identity: Identity, delivery_id: String) -> Result<(), Error> {
         let caller = caller(&identity)?;
         self.managed_delivery(&caller, &delivery_id).await?;
-        Err(Error::unavailable("webhooks: redeliver is not served yet"))
+        if !outbox::redeliver(&self.pool, &delivery_id)
+            .await
+            .map_err(|e| store_error("redeliver", e))?
+        {
+            return Err(Error::conflict(NOT_REDELIVERABLE));
+        }
+        tracing::info!(delivery = %delivery_id, "webhooks: delivery queued again");
+        Ok(())
     }
 }
 
 impl WebhooksUser {
     /// Delivery `id` once `caller` may manage its subscription.
-    async fn managed_delivery(&self, caller: &str, id: &str) -> Result<(store::StoredDelivery, HashSet<String>), Error> {
+    async fn managed_delivery(
+        &self,
+        caller: &str,
+        id: &str,
+    ) -> Result<(store::StoredDelivery, HashSet<String>), Error> {
         if !is_uuid(id) {
             return Err(Error::not_found(NO_DELIVERY));
         }

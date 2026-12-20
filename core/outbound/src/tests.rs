@@ -348,3 +348,56 @@ async fn a_read_error_shows_no_userinfo_path_or_query() {
     assert!(matches!(error, ReadError::Read(_)), "{error}");
     assert_no_secret("read error", &format!("{error} {error:?}"));
 }
+
+#[tokio::test]
+async fn a_client_trusts_an_added_root_and_without_it_refuses_the_receiver() {
+    let receiver = testing::HttpsReceiver::start().await;
+    let guard = Guard::new(Allowlist::parse("127.0.0.1").unwrap());
+    let url = Url::parse(&receiver.url("/in")).unwrap();
+
+    let target = guard.validate(url.as_str(), SchemePolicy::HttpsOnly).await.unwrap();
+    let untrusting = ClientBuilder::new(target).build().unwrap();
+    let request = untrusting.request(reqwest::Method::POST, &url).unwrap().body("x");
+    assert!(
+        untrusting.send(request).await.is_err(),
+        "the minted CA is not a built-in root"
+    );
+    assert!(receiver.received().is_empty());
+
+    let target = guard.validate(url.as_str(), SchemePolicy::HttpsOnly).await.unwrap();
+    let trusting = ClientBuilder::new(target)
+        .add_root_certificate(receiver.ca_certificate())
+        .build()
+        .unwrap();
+    let request = trusting.request(reqwest::Method::POST, &url).unwrap().body("hello");
+    let response = trusting.send(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let received = receiver.received();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].method, "POST");
+    assert_eq!(received[0].path, "/in");
+    assert_eq!(received[0].body, b"hello");
+}
+
+#[tokio::test]
+async fn read_prefix_keeps_the_first_bytes_and_says_whether_the_body_went_on() {
+    let receiver = testing::HttpsReceiver::start().await;
+    receiver.reply(testing::Reply::status(200).body("0123456789"));
+    receiver.reply(testing::Reply::status(200).body("0123456789"));
+    let guard = Guard::new(Allowlist::parse("127.0.0.1").unwrap());
+    let url = Url::parse(&receiver.url("/in")).unwrap();
+    for (cap, want, went_on) in [(4, &b"0123"[..], true), (10, &b"0123456789"[..], false)] {
+        let target = guard.validate(url.as_str(), SchemePolicy::HttpsOnly).await.unwrap();
+        let client = ClientBuilder::new(target)
+            .add_root_certificate(receiver.ca_certificate())
+            .build()
+            .unwrap();
+        let mut response = client
+            .send(client.request(reqwest::Method::GET, &url).unwrap())
+            .await
+            .unwrap();
+        let (body, cut) = read_prefix(&mut response, cap).await.unwrap();
+        assert_eq!(body, want);
+        assert_eq!(cut, went_on);
+    }
+}

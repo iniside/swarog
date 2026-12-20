@@ -5,23 +5,32 @@
 //! resource holding its event type, written in the delivery transaction; the send happens later,
 //! outside it. Managers of a resource subscribe to it through the `User` ops.
 
+mod outbox;
 mod projection;
+mod send;
 mod store;
 mod user;
+mod worker;
 
+#[cfg(test)]
+mod test_authz;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod user_tests;
+#[cfg(test)]
+mod worker_tests;
 
 use std::ffi::OsString;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
 use outbound::{Allowlist, Guard};
 use sealing::Kek;
+use sqlx::PgPool;
+use tokio::sync::watch;
 
 /// The env variable holding the KEK the subscription secrets are sealed under.
 pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
@@ -31,7 +40,9 @@ pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
 pub const OUTBOUND_ALLOWLIST_ENV: &str = "WEBHOOKS_OUTBOUND_ALLOWLIST";
 
 fn allowlist(raw: Option<OsString>) -> anyhow::Result<Allowlist> {
-    let Some(raw) = raw else { return Ok(Allowlist::default()) };
+    let Some(raw) = raw else {
+        return Ok(Allowlist::default());
+    };
     let raw = raw
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid {OUTBOUND_ALLOWLIST_ENV}: not UTF-8"))?;
@@ -46,7 +57,8 @@ fn allowlist(raw: Option<OsString>) -> anyhow::Result<Allowlist> {
 ///
 /// `deliveries` is unique on `(event_id, subscription_id)`, the plane's stable delivery id, so a
 /// redelivered dispatch inserts nothing. `body` is the envelope as sent, kept whole because every
-/// retry and redelivery sends the same bytes under the same `webhook-id`.
+/// retry and redelivery sends the same bytes under the same `webhook-id`. A delivery is pruned
+/// once `updated_at` is past the retention.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS webhooks;
 
@@ -126,13 +138,20 @@ CREATE TABLE IF NOT EXISTS webhooks.attempts (
 	CONSTRAINT attempts_response_len_check CHECK (octet_length(response_body) <= 4096)
 );"#;
 
+/// What `start` hands the delivery worker, set in `init`.
+struct Started {
+    pool: PgPool,
+    kek: Kek,
+    authz: Arc<dyn AuthzQuery>,
+    outbound: Arc<send::Outbound>,
+}
+
 pub struct WebhooksModule {
     env: fn(&str) -> Option<OsString>,
-    // Read by the delivery worker.
-    #[cfg_attr(not(test), allow(dead_code))]
-    kek: OnceLock<Kek>,
-    #[cfg_attr(not(test), allow(dead_code))]
-    authz: OnceLock<Arc<dyn AuthzQuery>>,
+    started: OnceLock<Started>,
+    liveness: worker::Liveness,
+    stop_tx: Mutex<Option<watch::Sender<bool>>>,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Default for WebhooksModule {
@@ -149,8 +168,10 @@ impl WebhooksModule {
     fn with_env(env: fn(&str) -> Option<OsString>) -> WebhooksModule {
         WebhooksModule {
             env,
-            kek: OnceLock::new(),
-            authz: OnceLock::new(),
+            started: OnceLock::new(),
+            liveness: worker::Liveness::default(),
+            stop_tx: Mutex::new(None),
+            task: Mutex::new(None),
         }
     }
 }
@@ -195,8 +216,20 @@ impl Module for WebhooksModule {
                  ON webhooks.deliveries (subscription_id, created_at DESC, id DESC)",
             )
             .index(
+                "webhooks.deliveries_due_idx",
+                "CREATE INDEX deliveries_due_idx ON webhooks.deliveries (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "webhooks.deliveries_prune_idx",
+                "CREATE INDEX deliveries_prune_idx ON webhooks.deliveries (updated_at)",
+            )
+            .index(
                 "webhooks.attempts_delivery_idx",
                 "CREATE INDEX attempts_delivery_idx ON webhooks.attempts (delivery_id, number)",
+            )
+            .index(
+                "webhooks.attempts_prune_idx",
+                "CREATE INDEX attempts_prune_idx ON webhooks.attempts (attempted_at)",
             )
             .run()
             .await?;
@@ -209,14 +242,28 @@ impl Module for WebhooksModule {
             .ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?
             .clone();
         let kek = Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?;
-        let guard = Guard::new(allowlist((self.env)(OUTBOUND_ALLOWLIST_ENV))?);
+        let outbound = Arc::new(send::Outbound::new(Guard::new(allowlist((self.env)(
+            OUTBOUND_ALLOWLIST_ENV,
+        ))?)));
         let authz = ctx
             .registry()
             .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
-        let _ = self.kek.set(kek.clone());
-        let _ = self.authz.set(authz.clone());
+        let _ = self.started.set(Started {
+            pool: pool.clone(),
+            kek: kek.clone(),
+            authz: authz.clone(),
+            outbound: outbound.clone(),
+        });
+        let liveness = self.liveness.clone();
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            httpmw::ReadyCheck::new("webhooks-delivery", move || {
+                let liveness = liveness.clone();
+                async move { liveness.check() }
+            }),
+        );
 
-        let user = Arc::new(user::WebhooksUser::new(pool, kek, authz, guard));
+        let user = Arc::new(user::WebhooksUser::new(pool, kek, authz, outbound));
         for op in webhooksapi::user_rpc::operations(user.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -243,6 +290,34 @@ impl Module for WebhooksModule {
             &accountsevents::USER_DELETED,
             projection::on_user_deleted,
         );
+        Ok(())
+    }
+
+    /// Spawns the delivery worker on its own task, so the start deadline does not bound it.
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let s = self
+            .started
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("webhooks.init must run before start"))?;
+        let w = worker::Worker {
+            pool: s.pool.clone(),
+            kek: s.kek.clone(),
+            authz: s.authz.clone(),
+            outbound: s.outbound.clone(),
+            only: None,
+        };
+        let (stop_tx, stop_rx) = watch::channel(false);
+        *self.task.lock().unwrap() = Some(worker::spawn(w, self.liveness.clone(), stop_rx));
+        *self.stop_tx.lock().unwrap() = Some(stop_tx);
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        // Before the signal, so the loop's exit reads as controlled.
+        self.liveness.set_stopping();
+        let stop_tx = self.stop_tx.lock().unwrap().take();
+        let task = self.task.lock().unwrap().take();
+        worker::stop(stop_tx, task).await;
         Ok(())
     }
 }

@@ -3602,9 +3602,12 @@ name = "outbound"
 version = "0.1.0"
 dependencies = [
  "ipnet",
+ "rcgen",
  "reqwest",
+ "rustls",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
  "url",
 ]
 
@@ -6669,11 +6672,13 @@ dependencies = [
  "bus",
  "edge",
  "futures",
+ "httpmw",
  "lifecycle",
  "metrics",
  "opsapi",
  "outbound",
  "prometheus",
+ "reqwest",
  "ring",
  "sealing",
  "serde",

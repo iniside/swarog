@@ -20,8 +20,11 @@ webhooksevents = { workspace = true }
 webhooksrpc = { workspace = true }
 opsapi = { workspace = true }
 edge = { workspace = true }
-# Subscription URLs pass the SSRF guard at create and update.
+# Subscription URLs pass the SSRF guard at create, at update and before every send.
 outbound = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+httpmw = { workspace = true }
 # `user.deleted` disables the deleted creator's subscriptions.
 accountsevents = { workspace = true }
 # The CONTRACT trait only: the creator's rights are checked at create and before every send.
@@ -45,3 +48,4 @@ prometheus = { workspace = true }
 testdb = { workspace = true }
 asyncevents = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+outbound = { workspace = true, features = ["testing"] }
