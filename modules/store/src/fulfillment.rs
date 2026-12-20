@@ -6,7 +6,7 @@ use crate::service::{internal, Service};
 const MAX_FULFILLER_BYTES: usize = 64;
 
 impl Service {
-    pub async fn report_fulfilled(
+    pub(crate) async fn report_fulfilled(
         &self,
         order_id: String,
         fulfiller: String,

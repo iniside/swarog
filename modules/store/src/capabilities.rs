@@ -1,0 +1,84 @@
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use storeapi::{
+    CartLine, CatalogFeed, CheckoutSession, Fulfillment, Order, OrderPage, Orders, ProductDecl, ProductPage,
+    ProductView, StockLevel, Storefront,
+};
+
+use crate::service::Service;
+
+#[async_trait]
+impl Storefront for Service {
+    async fn list_products(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProductPage, Error> {
+        Service::list_products(self, identity, cursor, limit).await
+    }
+
+    async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error> {
+        Service::get_product(self, identity, product_id).await
+    }
+
+    async fn start_checkout(
+        &self,
+        identity: Identity,
+        lines: Vec<CartLine>,
+        idempotency_key: String,
+    ) -> Result<Order, Error> {
+        Service::start_checkout(self, identity, lines, idempotency_key).await
+    }
+
+    async fn begin_payment(
+        &self,
+        identity: Identity,
+        order_id: String,
+        provider: String,
+    ) -> Result<CheckoutSession, Error> {
+        Service::begin_payment(self, identity, order_id, provider).await
+    }
+
+    async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {
+        Service::my_orders(self, identity, cursor, limit).await
+    }
+
+    async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        Service::get_my_order(self, identity, order_id).await
+    }
+}
+
+#[async_trait]
+impl CatalogFeed for Service {
+    async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
+        Service::upsert_products(self, source, decls).await
+    }
+
+    async fn set_stock(
+        &self,
+        source: String,
+        levels: Vec<StockLevel>,
+        reflected_orders: Vec<String>,
+    ) -> Result<(), Error> {
+        Service::set_stock(self, source, levels, reflected_orders).await
+    }
+
+    async fn retire(&self, source: String, external_ref: String) -> Result<(), Error> {
+        Service::retire(self, source, external_ref).await
+    }
+}
+
+#[async_trait]
+impl Orders for Service {
+    async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
+        Service::order_owner(self, order_id).await
+    }
+}
+
+#[async_trait]
+impl Fulfillment for Service {
+    async fn report_fulfilled(
+        &self,
+        order_id: String,
+        fulfiller: String,
+        idempotency_key: String,
+    ) -> Result<(), Error> {
+        Service::report_fulfilled(self, order_id, fulfiller, idempotency_key).await
+    }
+}

@@ -8,6 +8,7 @@
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
 //! `store.reserve`, so two checkouts racing for the last unit cannot both win.
 
+mod capabilities;
 mod catalog;
 mod fake;
 mod fulfillment;
@@ -32,6 +33,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
+use storeapi::{CatalogFeed, Fulfillment, Orders, Storefront};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
 const SCHEMA_DDL: &str = r#"
@@ -276,9 +278,18 @@ impl Module for StoreModule {
             .ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?
             .clone();
         let auto_refund_after = refunds::auto_refund_after(std::env::var(AUTO_REFUND_AFTER_ENV).ok().as_deref())?;
+        let svc = Arc::new(Service::new(pool, ctx.bus().clone(), auto_refund_after));
         self.svc
-            .set(Arc::new(Service::new(pool, ctx.bus().clone(), auto_refund_after)))
+            .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -304,6 +315,10 @@ impl Module for StoreModule {
                 "CREATE INDEX orders_pending_expiry_idx ON store.orders (expires_at) WHERE state = 'pending'",
             )
             .index(
+                "store.orders_user_created_idx",
+                "CREATE INDEX orders_user_created_idx ON store.orders (user_id, created_at DESC, id DESC)",
+            )
+            .index(
                 "store.payment_jobs_due_idx",
                 "CREATE INDEX payment_jobs_due_idx ON store.payment_jobs (next_attempt_at) WHERE state = 'pending'",
             )
@@ -319,10 +334,37 @@ impl Module for StoreModule {
         let sweep: Arc<dyn bus::TxHandler> = Arc::new(sweep::ReservationSweep);
         ctx.bus()
             .on_tx_raw(sweep::RESERVATIONS_SUB, schedulerevents::FIRED.topic(), sweep);
+
+        let svc = self.svc();
+        for op in storeapi::storefront_rpc::operations(svc.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| {
+                storerpc::storefront_rpc::register_server(server, svc.clone());
+                storerpc::catalog_feed_rpc::register_server(server, svc.clone());
+                storerpc::orders_rpc::register_server(server, svc.clone());
+                storerpc::fulfillment_rpc::register_server(server, svc);
+            }),
+        );
+        ctx.contribute(
+            opsapi::DESCRIBE_SLOT,
+            opsapi::DescribeManifest::concat([
+                storerpc::storefront_rpc::describe(),
+                storerpc::catalog_feed_rpc::describe(),
+                storerpc::orders_rpc::describe(),
+                storerpc::fulfillment_rpc::describe(),
+            ]),
+        );
         Ok(())
     }
 }
 
+#[cfg(test)]
+mod capability_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

@@ -5,12 +5,12 @@ use bus::AnyTx;
 use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, CartLine, Order, OrderLine, OrderState, ProductKind, StockLevel, MAX_CART_LINES,
-    MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
+    Attention, AttentionReason, CartLine, Order, OrderLine, OrderPage, OrderState, ProductKind, StockLevel,
+    MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
 };
 
-use crate::catalog::{check_feed_source, LOCK_EXISTING_SQL};
-use crate::service::{internal, Service};
+use crate::catalog::{check_feed_source, decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
+use crate::service::{caller, internal, Service};
 
 pub const CHECKOUT_TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -46,6 +46,13 @@ const ORDER_SQL: &str = concat!(
     ts!("created_at"),
     " FROM store.orders WHERE id = $1"
 );
+
+const MY_ORDERS_SQL: &str = "\
+SELECT o.id FROM store.orders o \
+ WHERE o.user_id = $1 \
+   AND ($2::text IS NULL OR (o.created_at, o.id) < \
+        (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $2 AND c.user_id = $1)) \
+ ORDER BY o.created_at DESC, o.id DESC LIMIT $3";
 
 const ATTENTION_SQL: &str = concat!(
     "SELECT reason, ",
@@ -251,16 +258,13 @@ async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Optio
 }
 
 impl Service {
-    pub async fn start_checkout(
+    pub(crate) async fn start_checkout(
         &self,
         identity: Identity,
         lines: Vec<CartLine>,
         idempotency_key: String,
     ) -> Result<Order, Error> {
-        let user = identity
-            .user_id()
-            .ok_or_else(|| Error::invalid("start checkout needs the caller's identity"))?
-            .to_owned();
+        let user = caller(&identity, "start checkout")?;
         check_cart(&lines, &idempotency_key)?;
         if let Some(order) = self.replay(&user, &idempotency_key, &lines).await? {
             return Ok(order);
@@ -286,12 +290,50 @@ impl Service {
         }
     }
 
-    pub async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
+    pub(crate) async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
         sqlx::query_scalar("SELECT user_id FROM store.orders WHERE id = $1")
             .bind(&order_id)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)
+    }
+
+    pub(crate) async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {
+        let user = caller(&identity, "list my orders")?;
+        let after = decode_cursor(&cursor)?;
+        let limit = resolve_limit(limit)?;
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        let ids: Vec<String> = sqlx::query_scalar(MY_ORDERS_SQL)
+            .bind(&user)
+            .bind(after)
+            .bind(limit + 1)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let more = ids.len() as i64 > limit;
+        let mut items = Vec::with_capacity(ids.len().min(limit as usize));
+        for id in ids.iter().take(limit as usize) {
+            let order = load_order_on(&mut conn, id)
+                .await?
+                .ok_or_else(|| internal(format!("order {id} vanished while paging")))?;
+            items.push(order);
+        }
+        let next_cursor = match (more, items.last()) {
+            (true, Some(last)) => last.id.clone(),
+            _ => String::new(),
+        };
+        Ok(OrderPage { items, next_cursor })
+    }
+
+    pub(crate) async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        let user = caller(&identity, "get my order")?;
+        if !is_uuid_text(&order_id) {
+            return Err(Error::not_found("no such order"));
+        }
+        match self.load_order(&order_id).await? {
+            Some(order) if order.user_id == user => Ok(order),
+            _ => Err(Error::not_found("no such order")),
+        }
     }
 
     pub async fn load_order(&self, order_id: &str) -> Result<Option<Order>, Error> {
@@ -392,7 +434,7 @@ impl Service {
         Ok(outcome)
     }
 
-    pub async fn set_stock(
+    pub(crate) async fn set_stock(
         &self,
         source: String,
         levels: Vec<StockLevel>,

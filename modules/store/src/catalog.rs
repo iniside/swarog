@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use opsapi::Error;
+use opsapi::{Error, Identity};
 use storeapi::{
     Offer, PriceSource, Product, ProductDecl, ProductKind, ProductPage, ProductView, StockView, CURRENCY_CODE_BYTES,
     DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH,
@@ -8,7 +8,7 @@ use storeapi::{
 };
 
 use crate::rfc3339::is_rfc3339;
-use crate::service::{db_code, internal, Service};
+use crate::service::{caller, db_code, internal, Service};
 
 macro_rules! product_select {
     () => {
@@ -223,13 +223,13 @@ pub(crate) fn is_uuid_text(s: &str) -> bool {
 
 impl Service {
     /// `CatalogFeed::upsert_products`: a feeder's products and offers under `source`.
-    pub async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
+    pub(crate) async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
         check_feed_source(&source)?;
         self.upsert(&source, &decls).await
     }
 
     /// `CatalogFeed::retire`.
-    pub async fn retire(&self, source: String, external_ref: String) -> Result<(), Error> {
+    pub(crate) async fn retire(&self, source: String, external_ref: String) -> Result<(), Error> {
         check_feed_source(&source)?;
         self.retire_ref(&source, &external_ref).await
     }
@@ -244,7 +244,13 @@ impl Service {
     }
 
     /// `Storefront::list_products`.
-    pub async fn list_products(&self, cursor: String, limit: i64) -> Result<ProductPage, Error> {
+    pub(crate) async fn list_products(
+        &self,
+        identity: Identity,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ProductPage, Error> {
+        caller(&identity, "list products")?;
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let rows: Vec<ProductRow> = sqlx::query_as(LIST_SQL)
@@ -268,7 +274,8 @@ impl Service {
 
     /// `Storefront::get_product`: any product by id, retired ones included, so an order's
     /// lines stay readable; the offer reads inactive once the product is retired.
-    pub async fn get_product(&self, product_id: String) -> Result<ProductView, Error> {
+    pub(crate) async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error> {
+        caller(&identity, "get product")?;
         if !is_uuid_text(&product_id) {
             return Err(Error::not_found("no such product"));
         }

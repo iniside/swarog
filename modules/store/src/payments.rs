@@ -9,7 +9,7 @@ use storeapi::CheckoutSession;
 use storeevents::RefundReason;
 
 use crate::orders::VerifiedPayment;
-use crate::service::{internal, Service};
+use crate::service::{caller, internal, Service};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProviderError {
@@ -175,16 +175,13 @@ impl Service {
             .unwrap_or_default()
     }
 
-    pub async fn begin_payment(
+    pub(crate) async fn begin_payment(
         &self,
         identity: Identity,
         order_id: String,
         provider: String,
     ) -> Result<CheckoutSession, Error> {
-        let user = identity
-            .user_id()
-            .ok_or_else(|| Error::invalid("begin payment needs the caller's identity"))?
-            .to_owned();
+        let user = caller(&identity, "begin payment")?;
         let Some(chosen) = self.provider(&provider) else {
             return Err(Error::invalid(format!("unknown payment provider {provider:?}")));
         };

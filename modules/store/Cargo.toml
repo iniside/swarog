@@ -12,9 +12,13 @@ category = "economy"
 # reservations, orders and their lines). An impl crate — no OTHER module imports it; consumers use `storeapi`.
 [dependencies]
 lifecycle = { workspace = true }
+registry = { workspace = true }
+edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 storeapi = { workspace = true }
+# The edge register_server faces of the four store contracts (its own glue).
+storerpc = { workspace = true }
 storeevents = { workspace = true }
 # The reservation sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }

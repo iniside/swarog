@@ -4,7 +4,7 @@ use std::time::Duration;
 use bus::Bus;
 use sqlx::PgPool;
 
-use opsapi::Error;
+use opsapi::{Error, Identity};
 
 use crate::payments::Providers;
 
@@ -24,6 +24,13 @@ impl Service {
             auto_refund_after,
         }
     }
+}
+
+pub(crate) fn caller(identity: &Identity, what: &str) -> Result<String, Error> {
+    identity
+        .user_id()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::invalid(format!("{what} needs the caller's identity")))
 }
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> Error {
