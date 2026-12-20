@@ -57,6 +57,7 @@ repositories and anonymous browsing; issues, milestones, notifications, activity
 | 11 | Passkeys and TOTP | For web sign-in (none found in `modules/accounts`, `api/accounts`, `core`) |
 | 12 | Backup and restore | One command over the database and the Lore data, with a verified manifest |
 | 14 | Branch cleanup after merge | "Delete the source branch after merging" tick on the merge, and a later "Delete source branch" button on the merged pull request; a per-repository, team or instance "keep the source branch" policy overrides it |
+| 15 | Explore tab and public repository search | A top-level Explore page listing the public repositories with a "Find a repository" box, plus the same search in the header on every page |
 | 13 | Repository "About" sidebar | On the code page: description, topics, README and License links, commit count, branch count, stars, created date, recent contributors, Watch with a watcher count, Releases and Packages counts, a Languages bar |
 
 Proposed order: 1-2 unlock CI, 3-5 complete review, 6-8 are the argument for game studios.
@@ -84,6 +85,12 @@ have no reason to exist after the merge. Facts:
   `review` marks the request merged (needs a service token, since no user is acting), a button on the merged request,
   and a bulk action on the Branches page for branches whose request is merged. A squash or cherry-pick is not detected
   as a merge, so those branches would be left to the Stale view.
+
+Item 15 was asked for by the owner (2026-12-20, from a screenshot of their Explore page). Ours today: one Repositories
+page; a visitor sees the public repositories (`lorehub.publicList`), a signed-in user sees those merged with the ones
+they may read, with no separate view of public ones. Its filter (`?q=`, `portal/src/browse_pages.rs:203-217`) matches
+name and description in the portal over the fetched listing, which is cut at 1,000 entries, so it is not a search in
+lorehub. There is no Explore entry in the navigation and no search box in the header.
 
 Not in the table because already ours to do: outbound webhooks (plan `docs/plans/2026-12-20-0950-outbound-webhooks-plan.md`,
 in progress; theirs has no push event beyond a branch poll about once a minute and at most five attempts) and
