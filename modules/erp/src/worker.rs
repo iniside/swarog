@@ -12,7 +12,8 @@ use crate::service::{internal, Service};
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
 /// The bound on each ERP or shipping call the worker makes.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// The most calls one job makes: search, address, create, confirm.
+/// The most calls one job makes: search, address, create, confirm; each ends, all its HTTP
+/// requests included, within `CALL_TIMEOUT`.
 pub(crate) const CALLS_PER_JOB: u32 = 4;
 const BACKOFF_MAX_SECS: f64 = 300.0;
 const WORKER_TICK: Duration = Duration::from_secs(5);
@@ -87,7 +88,7 @@ pub(crate) enum Outcome {
     Park(String),
 }
 
-fn backoff_secs(attempts: i32) -> f64 {
+pub(crate) fn backoff_secs(attempts: i32) -> f64 {
     let exp = attempts.clamp(1, 16) as u32 - 1;
     f64::from(2u32.pow(exp)).min(BACKOFF_MAX_SECS)
 }

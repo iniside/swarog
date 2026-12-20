@@ -26,6 +26,11 @@ sha2 = { workspace = true }
 storeevents = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
+# The Odoo JSON-2 calls go through the SSRF guard to the validated address.
+outbound = { workspace = true }
+reqwest = { workspace = true }
+# The Odoo API key is stored sealed under ERP_SECRETS_KEK.
+sealing = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -38,4 +43,4 @@ tokio = { workspace = true }
 [dev-dependencies]
 asyncevents = { workspace = true }
 testdb = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }

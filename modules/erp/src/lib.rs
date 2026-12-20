@@ -3,21 +3,29 @@
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
 //! order (with the address from `shippingapi::Shipments`), cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
-//! tombstone. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
+//! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
+//! customers. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
 //! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
-//! One adapter per process, chosen by `ERP_PROVIDER`.
+//! One adapter per process, chosen by `ERP_PROVIDER`: `fake` or `odoo` (JSON-2).
 
 mod adapter;
+mod anonymize;
 mod config;
 mod fake;
+mod odoo;
 mod projection;
+mod secrets;
 mod service;
 mod sync;
 mod worker;
 
-pub use config::{FAKE_PROVIDER, KNOWN_PROVIDERS, PROVIDER_ENV};
+pub use config::{
+    ANONYMIZE_ENV, FAKE_PROVIDER, KNOWN_PROVIDERS, ODOO_DATABASE_ENV, ODOO_PROVIDER, ODOO_URL_ENV,
+    OUTBOUND_ALLOWLIST_ENV, PROVIDER_ENV, SECRETS_KEK_ENV,
+};
 pub(crate) use service::Service;
 
+use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -117,34 +125,70 @@ CREATE TABLE IF NOT EXISTS erp.skipped_products (
 	seen_at      timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT skipped_products_pkey PRIMARY KEY (source, external_ref)
 );
+
+CREATE TABLE IF NOT EXISTS erp.secrets (
+	name       text        CONSTRAINT secrets_pkey PRIMARY KEY,
+	nonce      bytea       NOT NULL,
+	sealed     bytea       NOT NULL,
+	updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (
+	user_id         text        CONSTRAINT anonymize_attempts_pkey PRIMARY KEY,
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text
+);
 "#;
 
 type Workers = (tokio::sync::watch::Sender<bool>, Vec<tokio::task::JoinHandle<()>>);
 
-#[derive(Default)]
 pub struct ErpModule {
     provider: Option<String>,
+    env: config::Env,
     svc: OnceLock<Arc<Service>>,
+    odoo: OnceLock<Arc<odoo::OdooErp>>,
+    anonymize: OnceLock<bool>,
     worker: Mutex<Option<Workers>>,
+}
+
+impl Default for ErpModule {
+    fn default() -> Self {
+        ErpModule::new()
+    }
 }
 
 impl ErpModule {
     pub fn new() -> ErpModule {
-        ErpModule::default()
+        ErpModule::with_env(None, |name| std::env::var_os(name))
+    }
+
+    fn with_env(provider: Option<String>, env: config::Env) -> ErpModule {
+        ErpModule {
+            provider,
+            env,
+            svc: OnceLock::new(),
+            odoo: OnceLock::new(),
+            anonymize: OnceLock::new(),
+            worker: Mutex::new(None),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn with_provider(provider: &str) -> ErpModule {
-        ErpModule {
-            provider: Some(provider.to_owned()),
-            ..ErpModule::default()
-        }
+        ErpModule::with_env(Some(provider.to_owned()), |_| None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_env(env: config::Env) -> ErpModule {
+        ErpModule::with_env(None, env)
     }
 
     fn provider_raw(&self) -> Option<String> {
         match &self.provider {
             Some(p) => Some(p.clone()),
-            None => std::env::var(PROVIDER_ENV).ok(),
+            None => (self.env)(PROVIDER_ENV).and_then(|v: OsString| v.into_string().ok()),
         }
     }
 
@@ -183,7 +227,11 @@ impl Module for ErpModule {
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("erp requires a DB pool"))?;
         let kind = config::provider_kind(self.provider_raw().as_deref())?;
-        let _ = self.svc().adapter.set(config::adapter(kind, pool));
+        let anonymize = config::anonymize_on_delete(self.env)?;
+        let odoo_settings = match kind {
+            config::ProviderKind::Fake => None,
+            config::ProviderKind::Odoo => Some(config::odoo_settings(self.env)?),
+        };
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -195,7 +243,18 @@ impl Module for ErpModule {
                 "CREATE INDEX fake_sales_orders_reference_idx ON erp.fake_sales_orders (reference, created_at)",
             )
             .run()
-            .await
+            .await?;
+        let adapter: Arc<dyn adapter::ErpAdapter> = match odoo_settings {
+            None => config::fake_adapter(pool),
+            Some(settings) => {
+                let odoo = Arc::new(odoo::connect(pool, settings).await?);
+                let _ = self.odoo.set(odoo.clone());
+                odoo
+            }
+        };
+        let _ = self.svc().adapter.set(adapter);
+        let _ = self.anonymize.set(anonymize);
+        Ok(())
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -251,11 +310,17 @@ impl Module for ErpModule {
         if self.svc().adapter.get().is_none() {
             anyhow::bail!("erp.migrate must resolve {PROVIDER_ENV} before start");
         }
+        if let Some(odoo) = self.odoo.get() {
+            odoo.check().await?;
+        }
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let tasks = vec![
+        let mut tasks = vec![
             worker::spawn_worker(self.svc(), stop_rx.clone()),
-            sync::spawn_sync_worker(self.svc(), stop_rx),
+            sync::spawn_sync_worker(self.svc(), stop_rx.clone()),
         ];
+        if self.anonymize.get() == Some(&true) {
+            tasks.push(anonymize::spawn_anonymize_worker(self.svc(), stop_rx));
+        }
         *self.worker.lock().unwrap() = Some((stop_tx, tasks));
         Ok(())
     }

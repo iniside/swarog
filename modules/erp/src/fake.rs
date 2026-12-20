@@ -1,7 +1,11 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 
-use crate::adapter::{DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState};
+use shippingapi::Address;
+
+use crate::adapter::{
+    DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState, ANONYMIZED_NAME,
+};
 
 pub(crate) struct FakeErp {
     pool: PgPool,
@@ -233,5 +237,24 @@ impl ErpAdapter for FakeErp {
                 tracking,
             })
             .collect())
+    }
+
+    async fn anonymize_customer(&self, customer: &str) -> Result<(), ErpError> {
+        let address = Address {
+            recipient: ANONYMIZED_NAME.to_owned(),
+            line1: String::new(),
+            line2: String::new(),
+            postal_code: String::new(),
+            city: String::new(),
+            country: String::new(),
+            phone: String::new(),
+        };
+        sqlx::query("UPDATE erp.fake_sales_orders SET address = $2::jsonb WHERE customer = $1")
+            .bind(customer)
+            .bind(json(&address)?)
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }

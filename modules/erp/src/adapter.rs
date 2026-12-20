@@ -8,6 +8,8 @@ pub(crate) enum ErpError {
     Unavailable(String),
 }
 
+pub(crate) const ANONYMIZED_NAME: &str = "Deleted customer";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SalesOrderState {
     Draft,
@@ -75,4 +77,8 @@ pub(crate) trait ErpAdapter: Send + Sync {
     async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError>;
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;
+
+    /// Strips the personal data from every customer record made for `customer` (a deleted user);
+    /// a customer with none is done.
+    async fn anonymize_customer(&self, customer: &str) -> Result<(), ErpError>;
 }
