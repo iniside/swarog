@@ -216,7 +216,7 @@ is only on read, step 2c). Verification: `verifyctl test -- -p webhooks`.
 (a) `cmd/webhooks-svc` (with an authz stub), `cmd/server` (`webhooks` feature in `profile-lorehub` and `profile-full`,
 `lib.rs` cfg entry, `feature_tests.rs`), `cmd/gateway-svc` (webhooks stub), `tools/checkmodules` Split profile,
 `tools/processctl` fleet and its snapshot test, `tools/conformance` policy and input golden, `tools/opscatalog-gen`,
-topiccheck's `defined_topics()` (`tools/topiccheck/src/main.rs:182`) and golden, audit `NOT_LOGGED` entries for both topics ("command topics webhooks defines and consumes"),
+topiccheck: remove both `webhooks.*` entries from `ALLOW_UNSUBSCRIBED` (SWG-496 added them with `defined_topics()` and the golden entries; `--durability-strict` must then see a subscriber in the monolith and Split profiles alike),
 a `WEBHOOKS_SECRETS_KEK` in every launcher that boots the module (the processctl fleet env, devctl, the
 splitproof fleet, the `cmd/server` test harness, both compose files) with a fixed dev value, `scripts/lore-install.sh`
 (generate and keep a real one, leave the outbound allowlist empty) and the host profile used at redeploy, and the new ops
