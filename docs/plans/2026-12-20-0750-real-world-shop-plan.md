@@ -289,7 +289,7 @@ fulfil outbox and worker calling `Fulfillment::report_fulfilled` on `delivered`;
 `user-purge` sweep). (b) After 7a and step 5. (c) D6; `requires`: `store`. Tests: another user's order id is refused;
 status moves only forward; a replayed `record_status` is a no-op; refund cancels an `awaiting` shipment and leaves a
 `shipped` one; a crash between `delivered` and the store call still reports once; purge removes the address and keeps
-the status rows. Verification: `verifyctl test -- -p shipping`.
+the status rows. `my_shipments` lists only shipments of paid orders; an address saved for a never-paid order stays stored but is not listed (owner, 2026-12-20, step 7a review). Verification: `verifyctl test -- -p shipping`.
 
 ### Step 7c (SWG-378): shipping-svc and composition [core-implementer, sonnet, medium]
 
@@ -323,7 +323,7 @@ sent and confirmed, `retire` of vanished references, done outgoing pickings to `
 topiccheck (drop the store allow entries), processctl, opscatalog. (b) After 8a. Sync of one source never runs concurrently (one worker per source under the claim lease), because store's level and new-product upserts lock in input order for new rows and two writers of one source could deadlock (step 2 leftovers, owner 2026-12-20); a test pins that a second sync of the same source waits or skips while one runs. (c) D3, D7. Tests: a fake level change
 reaches store; a product with an unconfirmed order gets no level until it is confirmed, and then the level and
 `reflected_orders` arrive together (available does not dip twice); a vanished product is retired; a done picking marks
-the shipment shipped once. Verification: `verifyctl test -- -p erp`, `cargo test -p server`.
+the shipment shipped once. The `record_status` idempotency key for a done picking is stable per (order, status, tracking), e.g. picking id plus status plus tracking, never a fresh key per sync pass (step 7a review). Verification: `verifyctl test -- -p erp`, `cargo test -p server`.
 
 ### Step 9 (SWG-382): Odoo adapter [core-implementer, opus, medium]
 
@@ -339,7 +339,7 @@ one ignored test against `scripts/odoo-demo` when `ODOO_TEST_URL` is set. Verifi
 refund / wait actions, providers with write-only secret fields), shipping page (shipments, mark shipped with tracking,
 mark delivered), ERP page (connection, secret, last sync, attention rows, fake controls), registry entries; storefront
 mockups (catalog, product, cart, checkout with address, my orders with shipment status). (b) Before the admin and
-storefront code (the mockup is the spec). (c) Ugly is fine; republish the claude-artifacts copy. Verification: open each
+storefront code (the mockup is the spec). (c) Ugly is fine; republish the claude-artifacts copy. A verified refund of a `payment_mismatch` payment clears that reason and its `payment_mismatches` row automatically; the refund stays in the refund history (owner, 2026-12-20, step 5 review). Verification: open each
 page.
 
 ### Step 10b (SWG-384): Admin providers for store, shipping and erp [core-implementer, opus, medium]
