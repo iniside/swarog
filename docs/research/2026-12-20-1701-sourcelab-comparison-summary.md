@@ -56,8 +56,17 @@ repositories and anonymous browsing; issues, milestones, notifications, activity
 | 10 | Releases | A version pinned to a revision, notes, source ZIP |
 | 11 | Passkeys and TOTP | For web sign-in (none found in `modules/accounts`, `api/accounts`, `core`) |
 | 12 | Backup and restore | One command over the database and the Lore data, with a verified manifest |
+| 13 | Repository "About" sidebar | On the code page: description, topics, README and License links, commit count, branch count, stars, created date, recent contributors, Watch with a watcher count, Releases and Packages counts, a Languages bar |
 
 Proposed order: 1-2 unlock CI, 3-5 complete review, 6-8 are the argument for game studios.
+
+Item 13 was asked for by the owner (2026-12-20, from a screenshot of their sidebar). Our repository page
+(`portal/src/templates/repo.html`) shows the description, the branch count, the clone URL and a private Pin. Not there:
+topics, README and License links, the commit count, the created date, recent contributors, a public star count, Watch
+and watchers, and the Languages bar. Their Languages bar counts recognised source bytes by file name from Lore tree
+metadata at one immutable revision, without reading file contents, shows the six largest languages plus Other, and is
+cached per revision (`Docs/REPOSITORY_LANGUAGES.md`). Releases and Packages rows depend on items 10 and the packages
+we do not plan.
 
 Not in the table because already ours to do: outbound webhooks (plan `docs/plans/2026-12-20-0950-outbound-webhooks-plan.md`,
 in progress; theirs has no push event beyond a branch poll about once a minute and at most five attempts) and
