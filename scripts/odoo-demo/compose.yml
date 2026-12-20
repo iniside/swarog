@@ -1,0 +1,31 @@
+# Local Odoo 19 Community with demo data for the real-world shop spike (plan real-world-shop, step 0).
+# Up:   docker compose -f scripts/odoo-demo/compose.yml up -d db
+#       docker compose -f scripts/odoo-demo/compose.yml run --rm odoo odoo -d shop -i sale_management,stock --with-demo --stop-after-init
+#       docker compose -f scripts/odoo-demo/compose.yml run --rm odoo odoo -d shop -i base_automation --stop-after-init
+#       docker compose -f scripts/odoo-demo/compose.yml up -d odoo
+# Results and the API calls: docs/research/2026-12-20-0805-odoo-spike-summary.md
+# Down: docker compose -f scripts/odoo-demo/compose.yml down -v
+name: swarog-odoo-demo
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+      POSTGRES_DB: postgres
+    volumes:
+      - db:/var/lib/postgresql/data
+  odoo:
+    image: odoo:19
+    depends_on: [db]
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: odoo
+    ports:
+      - "127.0.0.1:8069:8069"
+    volumes:
+      - data:/var/lib/odoo
+volumes:
+  db:
+  data:
