@@ -112,6 +112,7 @@ mod streams;
 mod token;
 mod user;
 mod users;
+mod webhook_source;
 
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -276,6 +277,12 @@ pub struct Lorehub {
     /// when [`default_role::ROLE_VAR`] is unset.
     default_role: OnceLock<Option<(String, Arc<dyn AuthzQuery>)>>,
     default_role_state: Arc<CatalogState>,
+    /// The pool and bus the webhooks source declaration is emitted on, set by `init`.
+    webhooks: OnceLock<(sqlx::PgPool, Arc<bus::Bus>)>,
+    webhooks_state: Arc<CatalogState>,
+    /// The task re-declaring the webhooks source; apart from `declaring`, which ends once authz
+    /// has the declarations, because this one never ends.
+    redeclaring: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Default for Lorehub {
@@ -303,6 +310,9 @@ impl Lorehub {
             revisions: Arc::default(),
             default_role: OnceLock::new(),
             default_role_state: Arc::new(CatalogState::new("lorehub default global role not checked yet".into())),
+            webhooks: OnceLock::new(),
+            webhooks_state: Arc::new(CatalogState::new("lorehub webhooks source not declared yet".into())),
+            redeclaring: Mutex::new(None),
         }
     }
 
@@ -499,6 +509,11 @@ impl Module for Lorehub {
             users: directory,
             clients,
         };
+        let _ = self.webhooks.set((pool.clone(), ctx.bus().clone()));
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            catalog::readiness_check(webhook_source::READY_CHECK, self.webhooks_state.clone()),
+        );
         let mut admin =
             admin::LorehubAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
@@ -562,12 +577,18 @@ impl Module for Lorehub {
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
         let catalog = self.catalog()?;
+        let (pool, bus) = self
+            .webhooks
+            .get()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("lorehub.init must run before start"))?;
+        let webhooks_state = self.webhooks_state.clone();
         let state = self.catalog_state.clone();
         let server = self.server.get().cloned().flatten();
         let server_state = self.server_state.clone();
         let default_role = self.default_role.get().cloned().flatten();
         let default_role_state = self.default_role_state.clone();
-        let task = tokio::spawn(async move {
+        let authz = async move {
             catalog::declare_until_done(&*catalog, &state, tokio::time::sleep).await;
             // Side by side: a resource server authz refuses until an operator acts must not keep
             // the role check from running.
@@ -583,8 +604,14 @@ impl Module for Lorehub {
                 }
             };
             tokio::join!(server, role);
+        };
+        *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::spawn(authz));
+        // A task of its own: the webhooks declaration needs no authz.
+        let webhooks = tokio::spawn(async move {
+            let declare = || webhook_source::declare(&pool, &bus);
+            webhook_source::keep_declared(&webhooks_state, tokio::time::sleep, declare).await;
         });
-        *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        *self.redeclaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(webhooks);
         if let Some(bridge) = self.bridge.get() {
             bridge.start();
         }
@@ -595,8 +622,9 @@ impl Module for Lorehub {
         if let Some(bridge) = self.bridge.get() {
             bridge.stop().await;
         }
-        let task = self.declaring.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(task) = task {
+        let tasks =
+            [&self.declaring, &self.redeclaring].map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).take());
+        for task in tasks.into_iter().flatten() {
             task.abort();
             let _ = task.await;
         }

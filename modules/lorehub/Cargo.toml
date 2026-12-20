@@ -36,6 +36,9 @@ blake3 = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 lorehubevents = { workspace = true }
+# The webhooks EVENT contract only: lorehub declares itself a webhooks source and requests a
+# dispatch per fact (`webhook_source.rs`); webhooks need not run in its process or profile.
+webhooksevents = { workspace = true }
 # The accounts EVENT contract only: `user.registered` and `user.promoted` grant the default
 # global role (`default_role.rs`).
 accountsevents = { workspace = true }

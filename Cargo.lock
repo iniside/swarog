@@ -3100,6 +3100,7 @@ dependencies = [
  "tokio-rustls",
  "tonic",
  "tracing",
+ "webhooksevents",
 ]
 
 [[package]]

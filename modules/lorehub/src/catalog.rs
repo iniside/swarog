@@ -206,7 +206,7 @@ pub(crate) async fn declare_server_until_done<S, F>(
     .await;
 }
 
-async fn until_done<S, F, D, A>(what: &str, state: &CatalogState, mut sleep: S, mut declare: D)
+pub(crate) async fn until_done<S, F, D, A>(what: &str, state: &CatalogState, mut sleep: S, mut declare: D)
 where
     S: FnMut(Duration) -> F,
     F: Future<Output = ()>,
@@ -218,7 +218,7 @@ where
         match declare().await {
             Ok(()) => {
                 state.set(Ok(()));
-                tracing::info!(kind = KIND, "lorehub: {what} declared with authz");
+                tracing::info!(kind = KIND, "lorehub: {what} declared");
                 return;
             }
             Err(e) => {

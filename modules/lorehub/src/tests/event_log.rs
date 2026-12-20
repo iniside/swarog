@@ -1,4 +1,4 @@
-//! The one writer of `lorehub.events`: no emit outside `event_log.rs`, and the lock times the
+//! The one writer of `lorehub.events`: no emit outside `event_log.rs` but the webhooks source declaration, and the lock times the
 //! reconcile writes as `timestamptz` literals.
 
 use crate::client::micros;
@@ -26,15 +26,20 @@ fn only_the_event_log_emits() {
     // is exempt, every other emit in the file is still reported.
     let prune_test = src.join("tests").join("prune.rs");
     let fired = ["schedulerevents::", "FIRED"].concat();
+    // The webhooks source declaration is no `lorehub.*` event: only its one line is exempt.
+    let declaring = src.join("webhook_source.rs");
+    let declared = ["webhooksevents::", "SOURCE_DECLARED"].concat();
     let mut files = Vec::new();
     sources(&src, &mut files);
     assert!(files.contains(&helper), "the scan sees {}", helper.display());
     assert!(files.contains(&prune_test), "the scan sees {}", prune_test.display());
+    assert!(files.contains(&declaring), "the scan sees {}", declaring.display());
     let mut bare = Vec::new();
     for file in files.iter().filter(|file| **file != helper) {
         let text = std::fs::read_to_string(file).unwrap();
         for (n, line) in text.lines().enumerate() {
-            if line.contains(&needle) && !line.contains(&fired) {
+            let exempt = line.contains(&fired) || (*file == declaring && line.contains(&declared));
+            if line.contains(&needle) && !exempt {
                 bare.push(format!("{}:{}", file.display(), n + 1));
             }
         }

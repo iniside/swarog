@@ -1429,7 +1429,13 @@ async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
         .await
         .unwrap();
     sqlx::query("DELETE FROM asyncevents.events WHERE topic LIKE 'lorehub.%' AND payload->>'repository' = ANY($1)")
-        .bind(hex)
+        .bind(&hex)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1 AND payload->>'resource' = ANY($2)")
+        .bind(webhooksevents::DISPATCH_REQUESTED.topic())
+        .bind(&hex)
         .execute(pool)
         .await
         .unwrap();
