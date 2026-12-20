@@ -62,6 +62,8 @@ const VALUE_FLAGS: &[&str] = &[
     "extend",
     "extend-area",
     "why",
+    "message-file",
+    "paths-file",
     "desc",
     "co-author",
     "tag",

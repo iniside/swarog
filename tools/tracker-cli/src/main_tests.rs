@@ -25,6 +25,30 @@ fn help_on_a_prefix_lists_every_command_under_it() {
 }
 
 #[test]
+fn main_commit_flags_pass_the_parser_and_reach_the_request() {
+    let dir = std::env::temp_dir().join(format!("tracker-main-commit-flags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let message = dir.join("message.txt");
+    std::fs::write(&message, "subject\n").unwrap();
+    let paths = dir.join("absent-paths.txt");
+    let (message, paths) = (message.to_str().unwrap(), paths.to_str().unwrap());
+    let spaced = ["main", "commit", "--message-file", message, "--paths-file", paths];
+    let inline_message = format!("--message-file={message}");
+    let inline_paths = format!("--paths-file={paths}");
+    let inline = ["main", "commit", inline_message.as_str(), inline_paths.as_str()];
+    for argv in [&spaced[..], &inline[..]] {
+        let (code, _, err) = run_cli(argv);
+        assert!(!err.contains("unknown flag"), "{argv:?}: {err}");
+        assert_ne!(code, 0, "{argv:?}");
+        assert!(
+            err.contains("absent-paths.txt"),
+            "{argv:?} did not reach reading the paths file: {err}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn help_on_milestone_lists_the_milestone_commands() {
     for argv in [&["help", "milestone"][..], &["milestone", "--help"]] {
         let (code, out, err) = run_cli(argv);
