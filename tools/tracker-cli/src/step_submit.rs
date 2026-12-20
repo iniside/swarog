@@ -27,7 +27,6 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::auth::now_secs;
 use crate::claims::{items, rfc3339_secs};
-use crate::config::read_json;
 use crate::http::Session;
 use crate::items::on_behalf_of;
 use crate::lore::{self, my_claims, Runner};
@@ -39,7 +38,7 @@ use crate::step::{
     self, Branches, GitLog, Step, StepState, EXIT_CLAIMED, EXIT_NEVER, EXIT_OUT_OF_SCOPE, EXIT_STAGED,
     EXIT_WRONG_BRANCH,
 };
-use crate::step_start::{lore_ok, parse_scan, Baseline, Scan};
+use crate::step_start::{lore_ok, parse_scan, session_step, Baseline, Scan};
 use crate::{emit, session, Ctx, Fail};
 
 /// Paths no step commits, in any scope mode, read as `.gitignore` reads them: a pattern without `/` matches at
@@ -327,10 +326,10 @@ fn added_parent(scan: &Scan, path: &str, changed: &[String]) -> bool {
         && changed.iter().any(|file| file.starts_with(path))
 }
 
-/// The baseline `step start` saved for task `key` in the session file `stem`.
+/// The baseline `step start` saved for task `key` in session `stem` (`step_start::session_step`).
 pub(crate) fn saved_baseline(session: &Session, stem: &str, key: &str) -> Result<Baseline, Fail> {
-    read_json::<Baseline>(&session.store().step_path(session.name(), stem))?
-        .filter(|saved| saved.task.eq_ignore_ascii_case(key))
+    session_step(session.store(), session.name(), stem, key)?
+        .map(|(_, saved)| saved)
         .ok_or_else(|| {
             Fail::failed(format!(
                 "{key}: this session holds no baseline for it: run `tracker step start {key}` first"

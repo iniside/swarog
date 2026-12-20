@@ -162,42 +162,51 @@ pub(crate) fn lore_ok(steps: &LoreSteps, words: &[&str]) -> Result<(), Fail> {
     }
 }
 
-/// The step file another session of the profile saved for `task` (the newest when several, a file for another task is
-/// left alone): that session, the file and its baseline.
+/// Session `stem`'s step for `task` and the file it was read from: its per-task file, else the legacy session file when
+/// that names `task` (a step started by an older binary). New writes go to the per-task file only.
+pub(crate) fn session_step(
+    store: &Store,
+    profile: &str,
+    stem: &str,
+    task: &str,
+) -> Result<Option<(PathBuf, Baseline)>, Fail> {
+    for path in [
+        store.step_path(profile, stem, task),
+        store.legacy_step_path(profile, stem),
+    ] {
+        if let Some(saved) = read_json::<Baseline>(&path)?.filter(|saved| saved.task.eq_ignore_ascii_case(task)) {
+            return Ok(Some((path, saved)));
+        }
+    }
+    Ok(None)
+}
+
+/// The step file another session of the profile saved for `task` (the newest when several; a file for another task,
+/// also of this session, is left alone): that session, the file and its baseline.
 fn other_step(
     store: &Store,
     profile: &str,
     own: &str,
     task: &str,
 ) -> Result<Option<(String, PathBuf, Baseline)>, Fail> {
-    let mut found: Vec<(std::time::SystemTime, PathBuf, Baseline)> = Vec::new();
-    for path in store.step_files(profile)? {
-        if path.file_stem().and_then(|stem| stem.to_str()) == Some(own) {
+    let mut found: Vec<(std::time::SystemTime, String, PathBuf, Baseline)> = Vec::new();
+    for from in store.step_sessions(profile)? {
+        if from == own {
             continue;
         }
-        let Some(saved) = read_json::<Baseline>(&path)
-            .ok()
-            .flatten()
-            .filter(|saved| saved.task.eq_ignore_ascii_case(task))
-        else {
+        // A file another session is writing or left broken is skipped, not an error of this session.
+        let Some((path, saved)) = session_step(store, profile, &from, task).ok().flatten() else {
             continue;
         };
         let modified = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .unwrap_or(std::time::UNIX_EPOCH);
-        found.push((modified, path, saved));
+        found.push((modified, from, path, saved));
     }
     Ok(found
         .into_iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-        .map(|(_, path, saved)| {
-            let from = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or_default()
-                .to_string();
-            (from, path, saved)
-        }))
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)))
+        .map(|(_, from, path, saved)| (from, path, saved)))
 }
 
 /// Moves session `from`'s claim on `task` and its step file (when there is one) to session `own`.
@@ -215,7 +224,7 @@ fn move_step(
     let Some((path, saved)) = step else {
         return Ok(None);
     };
-    write_json(&store.step_path(profile, own), &saved)?;
+    write_json(&store.step_path(profile, own, task), &saved)?;
     std::fs::remove_file(&path).map_err(|err| Fail::failed(format!("{}: {err}", path.display())))?;
     Ok(Some(saved))
 }
@@ -401,7 +410,10 @@ fn save_baseline(request: &Request, changed: Vec<String>) -> Result<Baseline, Fa
         agent: request.agent.to_string(),
     };
     write_json(
-        &request.session.store().step_path(request.session.name(), &request.stem),
+        &request
+            .session
+            .store()
+            .step_path(request.session.name(), &request.stem, request.key),
         &first,
     )?;
     Ok(first)
@@ -434,8 +446,7 @@ fn in_cwd<'a>(request: &Request, steps: LoreSteps<'a>) -> Result<Prepared<'a>, F
         });
     }
 
-    let own = read_json::<Baseline>(&session.store().step_path(session.name(), &request.stem))?
-        .filter(|saved| saved.task.eq_ignore_ascii_case(key));
+    let own = session_step(session.store(), session.name(), &request.stem, key)?.map(|(_, saved)| saved);
     let (own, adopted) = match own {
         Some(own) => (Some(own), false),
         // A step continues only on its own branch: on main an old file is an abandoned attempt, never a step in progress.
@@ -477,8 +488,7 @@ fn in_cwd<'a>(request: &Request, steps: LoreSteps<'a>) -> Result<Prepared<'a>, F
 fn in_slot<'a>(request: &Request, config: &SlotConfig, cwd: LoreSteps<'a>) -> Result<Prepared<'a>, Fail> {
     let Request { session, key, .. } = request;
     let store = session.store();
-    let mut own = read_json::<Baseline>(&store.step_path(session.name(), &request.stem))?
-        .filter(|saved| saved.task.eq_ignore_ascii_case(key));
+    let mut own = session_step(store, session.name(), &request.stem, key)?.map(|(_, saved)| saved);
     let mut adopted = false;
     if own.is_none() {
         let step = other_step(store, session.name(), &request.stem, key)?;

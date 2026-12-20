@@ -151,7 +151,12 @@ fn document(ran: &Ran) -> Value {
 }
 
 fn baseline_text(dir: &TempDir) -> String {
-    std::fs::read_to_string(dir.store().step_path("me", "s1")).unwrap_or_default()
+    task_baseline_text(dir, "SWG-7")
+}
+
+/// Session s1's step file for `task`.
+fn task_baseline_text(dir: &TempDir, task: &str) -> String {
+    std::fs::read_to_string(dir.store().step_path("me", "s1", task)).unwrap_or_default()
 }
 
 fn requests(ran: &Ran) -> Vec<&str> {
@@ -362,7 +367,7 @@ fn a_rerun_on_the_task_branch_creates_and_switches_nothing_and_ignores_staged_wo
 }
 
 #[test]
-fn a_start_for_another_task_takes_a_fresh_baseline_and_a_rerun_keeps_its_own() {
+fn a_start_for_another_task_takes_a_fresh_baseline_beside_the_first_and_a_rerun_keeps_its_own() {
     let (dir, first) = fresh(vec![(200, CLAIM), (200, EVENT)], vec![scan(), missing(), ok(), ok()]);
     assert_eq!(first.code, 0, "{}{}", first.out, first.err);
     let lighter: String = scan()
@@ -381,11 +386,29 @@ fn a_start_for_another_task_takes_a_fresh_baseline_and_a_rerun_keeps_its_own() {
         vec![(0, lighter.clone()), missing(), ok(), ok()],
     );
     assert_eq!(other.code, 0, "{}{}", other.out, other.err);
-    let saved = baseline_text(&dir);
+    let saved = task_baseline_text(&dir, "SWG-8");
     assert!(!saved.contains("launch.json") && saved.contains("SWG-8"), "{saved}");
+    // SWG-438: the second task's start leaves the first task's baseline, so its submit still finds it.
+    let first_saved = baseline_text(&dir);
+    assert!(
+        first_saved.contains("launch.json") && first_saved.contains("SWG-7"),
+        "{first_saved}"
+    );
+    assert_ne!(first_saved, saved);
     let again = run_key(&dir, "SWG-8", &FLAGS, vec![(200, EVENT)], vec![scan(), exists(), ok()]);
     assert_eq!(again.code, 0, "{}{}", again.out, again.err);
-    assert_eq!(baseline_text(&dir), saved);
+    assert_eq!(task_baseline_text(&dir, "SWG-8"), saved);
+    assert_eq!(baseline_text(&dir), first_saved);
+}
+
+#[test]
+fn the_task_key_names_one_file_whatever_its_case() {
+    let dir = caller("http://unused");
+    assert_eq!(
+        dir.store().step_path("me", "s1", "swg-7"),
+        dir.store().step_path("me", "s1", "SWG-7")
+    );
+    assert!(dir.store().step_path("me", "s1", "swg-7").ends_with("s1/SWG-7.json"));
 }
 
 #[test]
@@ -433,7 +456,7 @@ fn other_session(dir: &TempDir, session: &str, task: &str, paths: &[&str], lease
         baseline: paths.iter().map(|path| path.to_string()).collect(),
         agent: "core-implementer".into(),
     };
-    write_json(&dir.store().step_path("me", session), &baseline).unwrap();
+    write_json(&dir.store().step_path("me", session, task), &baseline).unwrap();
     if lease {
         let held = Held {
             key: task.into(),
@@ -446,6 +469,92 @@ fn other_session(dir: &TempDir, session: &str, task: &str, paths: &[&str], lease
         )
         .unwrap();
     }
+}
+
+/// A step file in the layout of older binaries, `steps/me/<session>.json`, naming `task`.
+fn legacy_step(dir: &TempDir, session: &str, task: &str, paths: &[&str]) {
+    let baseline = Baseline {
+        task: task.into(),
+        baseline: paths.iter().map(|path| path.to_string()).collect(),
+        agent: "core-implementer".into(),
+    };
+    write_json(&dir.store().legacy_step_path("me", session), &baseline).unwrap();
+}
+
+/// This session's live lease on `task`.
+fn own_claim(dir: &TempDir, task: &str) {
+    let held = Held {
+        key: task.into(),
+        token: "tok-s1".into(),
+        expires_at: 32_503_680_000,
+    };
+    write_json(&dir.store().claim_path("me", "s1"), &ClaimFile { claims: vec![held] }).unwrap();
+}
+
+#[test]
+fn a_rerun_reads_this_sessions_legacy_step_file_and_writes_no_per_task_file() {
+    let dir = caller("http://unused");
+    legacy_step(&dir, "s1", "SWG-7", &["legacy.md"]);
+    own_claim(&dir, "SWG-7");
+    // On the task branch with uncommitted work: without the legacy baseline this is the 110 refusal.
+    let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let document = document(&ran);
+    assert_eq!(document["adopted"], false);
+    assert_eq!(document["baseline"], serde_json::json!(["legacy.md"]));
+    assert!(dir.store().legacy_step_path("me", "s1").exists());
+    assert_eq!(baseline_text(&dir), "", "no migration");
+}
+
+#[test]
+fn a_per_task_file_wins_over_the_legacy_file_of_the_same_task() {
+    let dir = caller("http://unused");
+    legacy_step(&dir, "s1", "SWG-7", &["legacy.md"]);
+    let own = Baseline {
+        task: "SWG-7".into(),
+        baseline: vec!["per-task.md".into()],
+        agent: "core-implementer".into(),
+    };
+    write_json(&dir.store().step_path("me", "s1", "SWG-7"), &own).unwrap();
+    own_claim(&dir, "SWG-7");
+    let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["baseline"], serde_json::json!(["per-task.md"]));
+}
+
+#[test]
+fn a_legacy_file_naming_another_task_is_not_this_tasks_baseline() {
+    let dir = caller("http://unused");
+    legacy_step(&dir, "s1", "SWG-8", &["other-task.md"]);
+    let ran = run(&dir, vec![], vec![scan_on("swg-7")]);
+    assert_eq!(ran.code, 110, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["state"], "uncommitted-work");
+    assert!(dir.store().legacy_step_path("me", "s1").exists());
+}
+
+#[test]
+fn adoption_from_another_sessions_legacy_file_moves_it_to_the_per_task_path() {
+    let dir = caller("http://unused");
+    legacy_step(&dir, "s0", "SWG-7", &["only-this.md"]);
+    other_session(&dir, "s0", "SWG-8", &["other-task.md"], false);
+    let held = Held {
+        key: "SWG-7".into(),
+        token: "tok-s0".into(),
+        expires_at: 32_503_680_000,
+    };
+    write_json(&dir.store().claim_path("me", "s0"), &ClaimFile { claims: vec![held] }).unwrap();
+    let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["adopted"], true);
+    assert_eq!(paths_of(&baseline_text(&dir)), ["only-this.md"]);
+    assert!(
+        !dir.store().legacy_step_path("me", "s0").exists(),
+        "the legacy file moved"
+    );
+    assert!(
+        dir.store().step_path("me", "s0", "SWG-8").exists(),
+        "the other task stays"
+    );
 }
 
 #[test]
@@ -466,7 +575,7 @@ fn a_new_session_adopts_the_other_sessions_baseline_and_lease_and_continues_as_a
     assert_eq!(document["claimed"], false);
     assert_eq!(document["baseline"], serde_json::json!(["only-this.md"]));
     assert_eq!(paths_of(&baseline_text(&dir)), ["only-this.md"]);
-    assert!(!dir.store().step_path("me", "s0").exists(), "the file moved");
+    assert!(!dir.store().step_path("me", "s0", "SWG-7").exists(), "the file moved");
     let moved = crate::claims::load(&dir.store().claim_path("me", "s1")).unwrap();
     assert_eq!(moved.claims.len(), 1);
     assert_eq!(moved.claims[0].token, "tok-s0");
@@ -488,7 +597,10 @@ fn on_main_another_sessions_file_is_not_adopted_and_a_fresh_baseline_is_saved() 
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     assert_eq!(document(&ran)["adopted"], false);
     assert!(baseline_text(&dir).contains("launch.json") && !baseline_text(&dir).contains("stale.md"));
-    assert!(dir.store().step_path("me", "s0").exists(), "the old file stays");
+    assert!(
+        dir.store().step_path("me", "s0", "SWG-7").exists(),
+        "the old file stays"
+    );
 }
 
 #[test]
@@ -500,7 +612,10 @@ fn the_newest_of_several_other_sessions_files_is_adopted() {
     let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     assert_eq!(paths_of(&baseline_text(&dir)), ["newer.md"]);
-    assert!(dir.store().step_path("me", "s2").exists(), "the older file stays");
+    assert!(
+        dir.store().step_path("me", "s2", "SWG-7").exists(),
+        "the older file stays"
+    );
 }
 
 #[test]
@@ -515,7 +630,7 @@ fn a_step_file_for_another_task_is_not_adopted() {
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     assert_eq!(document(&ran)["adopted"], false);
     assert!(baseline_text(&dir).contains("launch.json") && !baseline_text(&dir).contains("other-task.md"));
-    assert!(dir.store().step_path("me", "s0").exists());
+    assert!(dir.store().step_path("me", "s0", "SWG-8").exists());
 }
 
 fn slot_env(dir: &TempDir) -> [(String, String); 3] {
@@ -825,6 +940,60 @@ fn take_over_adopts_the_other_sessions_step_and_continues_a_rerun_on_a_dirty_slo
     assert_eq!(leases(&dir)[0].session, "s1");
     assert!(claim_file(&dir, "s1").contains("tok-s0"));
     assert!(!claim_file(&dir, "s0").contains("SWG-7"));
+}
+
+#[test]
+fn take_over_moves_only_that_tasks_file_and_leaves_the_other_sessions_other_task() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-7", &["only-this.md"], true);
+    other_session(&dir, "s0", "SWG-8", &["other-task.md"], false);
+    lease(&dir, 1, "s0", "SWG-7", SlotState::Ready);
+    let mut flags = FLAGS.to_vec();
+    flags.push("--take-over");
+    let ran = run_slot_with(
+        &dir,
+        &flags,
+        true,
+        vec![(200, EVENT)],
+        vec![slot_scan("swg-7", &["src/work.rs"]), exists()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(paths_of(&baseline_text(&dir)), ["only-this.md"]);
+    assert!(
+        !dir.store().step_path("me", "s0", "SWG-7").exists(),
+        "the task's file moved"
+    );
+    let left = std::fs::read_to_string(dir.store().step_path("me", "s0", "SWG-8")).unwrap();
+    assert_eq!(paths_of(&left), ["other-task.md"], "the other task's file stays");
+}
+
+#[test]
+fn take_over_from_a_legacy_file_moves_it_to_the_per_task_path_and_removes_it() {
+    let dir = caller("http://unused");
+    legacy_step(&dir, "s0", "SWG-7", &["only-this.md"]);
+    let held = Held {
+        key: "SWG-7".into(),
+        token: "tok-s0".into(),
+        expires_at: 32_503_680_000,
+    };
+    write_json(&dir.store().claim_path("me", "s0"), &ClaimFile { claims: vec![held] }).unwrap();
+    lease(&dir, 1, "s0", "SWG-7", SlotState::Ready);
+    let mut flags = FLAGS.to_vec();
+    flags.push("--take-over");
+    let ran = run_slot_with(
+        &dir,
+        &flags,
+        true,
+        vec![(200, EVENT)],
+        vec![slot_scan("swg-7", &["src/work.rs"]), exists()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["baseline"], serde_json::json!(["only-this.md"]));
+    assert_eq!(paths_of(&baseline_text(&dir)), ["only-this.md"]);
+    assert!(
+        !dir.store().legacy_step_path("me", "s0").exists(),
+        "the legacy file is removed"
+    );
 }
 
 #[test]

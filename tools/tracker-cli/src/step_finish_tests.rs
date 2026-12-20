@@ -338,6 +338,40 @@ fn a_mergeable_step_merges_then_commits_exactly_the_merge_paths_with_the_message
     assert_eq!(event["model"], "claude-x");
 }
 
+/// A step started by an older binary: its baseline is the legacy session file `steps/me/s1.json`, and `finish` without
+/// `--agent` reads the signing agent from it.
+#[test]
+fn finish_without_agent_reads_the_agent_from_a_legacy_step_file() {
+    let dir = caller();
+    let legacy = crate::step_start::Baseline {
+        task: "SWG-74".into(),
+        baseline: vec![],
+        agent: "core-implementer".into(),
+    };
+    crate::config::write_json(&dir.store().legacy_step_path("me", "s1"), &legacy).unwrap();
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(true)),
+        (200, EVENT),
+    ];
+    let mut lore = merging(0);
+    lore.extend([(0, REVISION_INFO.to_string()), (0, REVISION_DIFF.to_string())]);
+    let copy = copy_of(&built_message());
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
+    let ran = run(&dir, &["--co-author", CO], http, lore, &git);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(git.call("commit").unwrap(), expected_commit(&copy));
+    assert_eq!(ran.document()["merged"], true);
+}
+
 #[test]
 fn an_already_merged_rerun_skips_the_merge_and_copies_from_the_recorded_message() {
     let dir = caller();

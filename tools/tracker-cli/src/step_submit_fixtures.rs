@@ -59,7 +59,7 @@ pub(super) fn caller() -> TempDir {
         agent: "core-implementer".into(),
     };
     let stem = session::key(&env(&dir)).unwrap().stem();
-    write_json(&store.step_path("me", &stem), &baseline).unwrap();
+    write_json(&store.step_path("me", &stem, "SWG-7"), &baseline).unwrap();
     dir
 }
 

@@ -365,7 +365,10 @@ task is a usage error. It needs no claim and writes nothing.
 
 - `start` reads `lore --json status --scan`: staged changes on `main` are 110 and a branch other than `main` or
   `swg-<n>` is 111. It saves the files already modified or untracked as the session's **baseline** for the task
-  (`steps/<profile>/<session>.json` beside the claim files; kept when the same task re-runs; a session with no file of its own adopts the newest
+  (`steps/<profile>/<session>/<TASK>.json` beside the claim files, one file per task so a session holding several tasks keeps
+  each baseline, the key upper-cased; a legacy `steps/<profile>/<session>.json` of an older binary is still read, never
+  written, when it names the task and no per-task file exists, and an adoption moves it to the per-task path; kept when
+  the same task re-runs; a session with no file of its own for the task adopts the newest
   file another session of the profile saved for the same task, moves it and that session's lease to its own session key and
   continues as a re-run, and a file for another task is never adopted; on the task branch with uncommitted work and no
   baseline it is 110), claims the task with `--model` (114 when someone else holds a live

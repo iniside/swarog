@@ -193,13 +193,13 @@ fn a_baseline_file_is_left_out_unless_include_names_it() {
 fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
     let dir = caller();
     let store = dir.store();
-    std::fs::remove_file(store.step_path("me", "s1")).unwrap();
+    std::fs::remove_file(store.step_path("me", "s1", "SWG-7")).unwrap();
     let baseline = Baseline {
         task: "SWG-7".into(),
         baseline: vec!["notes.md".into()],
         agent: "core-implementer".into(),
     };
-    write_json(&store.step_path("me", "s0"), &baseline).unwrap();
+    write_json(&store.step_path("me", "s0", "SWG-7"), &baseline).unwrap();
     let held = crate::claims::Held {
         key: "SWG-7".into(),
         token: "tok-s0".into(),
@@ -258,6 +258,92 @@ fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
     assert!(ran.commit_message().contains("Task: SWG-7"));
+}
+
+/// SWG-438: the session starts SWG-8 after SWG-7 (both baselines saved), and the submit of SWG-7 still finds its own.
+#[test]
+fn a_second_task_started_in_the_session_leaves_the_first_tasks_baseline_for_its_submit() {
+    let dir = caller();
+    let (base, _seen) = stub(vec![
+        (
+            200,
+            r#"{"token":"tok-8","item":{"key":"SWG-8","claim_expires_at":"2999-01-01T00:00:00Z","claimed_for":""}}"#,
+        ),
+        (200, r#"{"id":1}"#),
+    ]);
+    let store = dir.store();
+    let mut me = store.profile("me").unwrap().unwrap();
+    me.gateway = base;
+    store.save_profile("me", &me).unwrap();
+    let argv: Vec<String> = [
+        "--json",
+        "step",
+        "start",
+        "SWG-8",
+        "--agent",
+        "core-implementer",
+        "--model",
+        "claude-x",
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
+    let parsed = args::parse(&argv).unwrap();
+    let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+    let runner = Scripted::new(vec![
+        scan("main", &[("other-task.md", "add", "")], false, false),
+        (79, String::new()),
+        (0, String::new()),
+        (0, String::new()),
+    ]);
+    let env = env(&dir);
+    let ctx = Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner)
+        .unwrap_or_else(|fail| panic!("{}", fail.message()));
+    let started: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(started["baseline"], json!(["other-task.md"]));
+
+    let ran = run(&dir, &M, task(""), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
+}
+
+/// A step started by an older binary: its baseline is the legacy session file, read when no per-task file exists.
+#[test]
+fn submit_reads_a_legacy_step_file_of_the_task() {
+    let dir = caller();
+    let store = dir.store();
+    std::fs::remove_file(store.step_path("me", "s1", "SWG-7")).unwrap();
+    let legacy = Baseline {
+        task: "SWG-7".into(),
+        baseline: vec!["notes.md".into(), "docs/guide.md".into(), "x.pyc".into()],
+        agent: "core-implementer".into(),
+    };
+    write_json(&store.legacy_step_path("me", "s1"), &legacy).unwrap();
+    let ran = run(&dir, &M, task(""), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage portal/app.js");
+}
+
+#[test]
+fn submit_does_not_read_a_legacy_step_file_of_another_task() {
+    let dir = caller();
+    let store = dir.store();
+    std::fs::remove_file(store.step_path("me", "s1", "SWG-7")).unwrap();
+    let legacy = Baseline {
+        task: "SWG-8".into(),
+        baseline: vec!["notes.md".into()],
+        agent: "core-implementer".into(),
+    };
+    write_json(&store.legacy_step_path("me", "s1"), &legacy).unwrap();
+    let ran = run(&dir, &M, task(""), committed(changed(WORK)));
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    assert!(ran.out.contains("no baseline"), "{}", ran.out);
 }
 
 #[test]

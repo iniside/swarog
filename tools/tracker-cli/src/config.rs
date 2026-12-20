@@ -135,13 +135,58 @@ impl Store {
         self.root.join("reviews").join(name).join(format!("{session}.json"))
     }
 
-    pub fn step_path(&self, name: &str, session: &str) -> PathBuf {
+    /// Session `session`'s step baseline file for `task`: `steps/<profile>/<session>/<TASK>.json`, the key upper-cased
+    /// so `swg-7` and `SWG-7` are one file. The session stem holds no `/` or `.`, so the directory name is the session.
+    pub fn step_path(&self, name: &str, session: &str, task: &str) -> PathBuf {
+        self.root
+            .join("steps")
+            .join(name)
+            .join(session)
+            .join(format!("{}.json", task.to_ascii_uppercase()))
+    }
+
+    /// The one-file-per-session layout of older binaries, `steps/<profile>/<session>.json`: read only, never written.
+    pub fn legacy_step_path(&self, name: &str, session: &str) -> PathBuf {
         self.root.join("steps").join(name).join(format!("{session}.json"))
     }
 
-    /// The profile's step baseline files (one per session), sorted by name.
+    /// The profile's legacy step files (`legacy_step_path`, files only), sorted by name.
     pub fn step_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
-        json_files(&self.root.join("steps").join(name))
+        Ok(json_files(&self.root.join("steps").join(name))?
+            .into_iter()
+            .filter(|path| path.is_file())
+            .collect())
+    }
+
+    /// The sessions of the profile holding step files: each session directory and each legacy file's stem, sorted and
+    /// without repeats.
+    pub fn step_sessions(&self, name: &str) -> Result<Vec<String>, Fail> {
+        let dir = self.root.join("steps").join(name);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(Fail::failed(format!("{}: {err}", dir.display()))),
+        };
+        let mut dirs = Vec::new();
+        for entry in entries {
+            let path = entry
+                .map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?
+                .path();
+            if path.is_dir() {
+                dirs.push(path);
+            }
+        }
+        let legacy = self.step_files(name)?;
+        let mut sessions: Vec<String> = dirs
+            .iter()
+            .filter_map(|path| path.file_name())
+            .chain(legacy.iter().filter_map(|path| path.file_stem()))
+            .filter_map(|session| session.to_str())
+            .map(str::to_string)
+            .collect();
+        sessions.sort();
+        sessions.dedup();
+        Ok(sessions)
     }
 
     /// The slot leases and the slot locks.
