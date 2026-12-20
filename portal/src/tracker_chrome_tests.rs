@@ -297,7 +297,14 @@ fn settings_sub_tabs_show_duplicates_for_project_admins_only() {
         user(),
         "settings",
     );
-    assert!(!html.contains("Duplicates") && !html.contains("subtabs"), "{html}");
+    assert!(
+        !html.contains("Duplicates") && !html.contains("Issues &amp; Docs"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"<a class="tab" href="{r}/settings/webhooks">Webhooks</a>"#)),
+        "{html}"
+    );
 }
 
 #[test]

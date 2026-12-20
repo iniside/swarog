@@ -983,3 +983,6 @@ mod tests;
 #[cfg(test)]
 #[path = "manage_tracker_tests.rs"]
 mod tracker_tests;
+#[cfg(test)]
+#[path = "webhooks_pages_tests.rs"]
+mod webhooks_tests;

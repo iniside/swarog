@@ -1,0 +1,32 @@
+{% extends "repo.html" %}
+{% block head %}
+  {{- super() }}
+  {%- import "webhook-parts.html" as parts %}
+  {{- parts.styles() }}
+{% endblock %}
+{% block crumb_tail %}{% import "webhook-parts.html" as parts %}{{ parts.crumb_tail(repo) }}{% endblock %}
+{% block body %}
+      <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.tone }}"><div class="grow">{{ banner.text }}</div></div>
+          {%- endif %}
+          {%- if sub %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Deliveries</div><div class="panel-meta"><span class="mono">{{ sub.url }}</span> {% if sub.active %}<span class="badge ok">active</span>{% else %}<span class="badge err">disabled</span>{% endif %}</div></div>
+            <div class="panel-body flush">
+              <table class="tbl">
+                <thead><tr><th>Delivery</th><th>Event type</th><th>State</th><th>Attempts</th><th>Last status</th><th>Created</th><th>Next attempt</th></tr></thead>
+                <tbody>
+                  {%- for row in rows %}
+                  <tr><td class="mono"><a href="{{ row.href }}">{{ row.id }}</a></td><td class="mono">{{ row.event_type }} <span class="dim">v{{ row.version }}</span></td><td><span class="badge {{ row.tone }}">{{ row.state }}</span></td><td>{{ row.attempts }}</td><td>{{ row.last_status }}</td><td class="mono">{{ row.created }}</td><td class="mono">{{ row.next }}</td></tr>
+                  {%- else %}
+                  <tr><td colspan="7"><span class="dim">No deliveries in the last 14 days.</span></td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot"><div class="row" style="justify-content: space-between"><span class="dim small">Newest first. Deliveries and their attempts are kept for 14 days.</span>{% if older %}<a class="btn sm" href="{{ older }}">Older</a>{% endif %}</div></div>
+          </div>
+          {%- endif %}
+      </div>
+{% endblock %}

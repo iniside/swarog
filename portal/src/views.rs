@@ -224,6 +224,7 @@ impl Views {
             .chain(&crate::tracker_item_detail::TEMPLATES)
             .chain(&crate::tracker_settings_pages::TEMPLATES)
             .chain(&crate::tracker_duplicates_pages::TEMPLATES)
+            .chain(&crate::webhooks_pages::TEMPLATES)
             .chain(&crate::tracker_docs_pages::TEMPLATES)
             .chain(&crate::tracker_roadmap_pages::TEMPLATES)
             .chain(&crate::tracker_milestone_pages::TEMPLATES)

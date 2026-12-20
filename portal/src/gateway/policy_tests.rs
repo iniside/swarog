@@ -6,7 +6,7 @@
 //! calls some test makes. [`Gateway`](super::Gateway)'s `call` and `send` are private, so only `gateway.rs` and
 //! the files under `gateway/` (nested modules included) reach the gateway; the test reads all of them but the
 //! `*_tests.rs` files (the directory tree is walked, so a new file is read too). Every string literal there that starts with a gateway domain's path
-//! (`lorehub/`, `review/`, `notifications/`, `accounts/`, `tracker/`, with or without a leading `/`) must be a
+//! (`lorehub/`, `review/`, `notifications/`, `accounts/`, `tracker/`, `webhooks/`, with or without a leading `/`) must be a
 //! [`PATHS`] entry or a path of [`tracker::ROUTES`](super::tracker::ROUTES) /
 //! [`accounts::ROUTES`](super::accounts::ROUTES), whose `wire` names the op, and each `merge_request_path` /
 //! `public_merge_request_path` call's op segment is a literal whose whole path is a [`PATHS`] entry. A literal or a
@@ -18,7 +18,14 @@ use std::path::Path;
 use super::{accounts, tracker};
 
 /// The path prefixes of the gateway domains the portal calls.
-const DOMAINS: [&str; 5] = ["lorehub/", "review/", "notifications/", "accounts/", "tracker/"];
+const DOMAINS: [&str; 6] = [
+    "lorehub/",
+    "review/",
+    "notifications/",
+    "accounts/",
+    "tracker/",
+    "webhooks/",
+];
 
 /// The path helpers of `gateway/review.rs` and the path prefix each puts before its op segment.
 const HELPERS: [(&str, &str); 2] = [
@@ -26,9 +33,9 @@ const HELPERS: [(&str, &str); 2] = [
     ("merge_request_path(", "review/merge-requests/{}/"),
 ];
 
-/// Each lorehub, review and inbox path the client calls (no leading `/`, every `{..}` placeholder written `{}`) and its
-/// op, as the contracts bind it (`api/lorehub/api/src/lib.rs`, `api/review/api/src/lib.rs`,
-/// `api/notifications/api/src/lib.rs`).
+/// Each lorehub, review, inbox and webhooks path the client calls (no leading `/`, every `{..}` placeholder written `{}`)
+/// and its op, as the contracts bind it (`api/lorehub/api/src/lib.rs`, `api/review/api/src/lib.rs`,
+/// `api/notifications/api/src/lib.rs`, `api/webhooks/api/src/lib.rs`).
 const PATHS: &[(&str, &str)] = &[
     ("lorehub/repositories/list", "lorehub.list"),
     ("lorehub/public/repositories/list", "lorehub.publicList"),
@@ -79,6 +86,16 @@ const PATHS: &[(&str, &str)] = &[
     ("notifications/list", "notifications.list"),
     ("notifications/{}/read", "notifications.markRead"),
     ("notifications/read", "notifications.markAllRead"),
+    ("webhooks/sources/list", "webhooks.sources"),
+    ("webhooks/subscriptions/list", "webhooks.list"),
+    ("webhooks/subscriptions", "webhooks.create"),
+    ("webhooks/subscriptions/{}/update", "webhooks.update"),
+    ("webhooks/subscriptions/{}/delete", "webhooks.delete"),
+    ("webhooks/subscriptions/{}/rotate-secret", "webhooks.rotateSecret"),
+    ("webhooks/subscriptions/{}/ping", "webhooks.ping"),
+    ("webhooks/subscriptions/{}/deliveries/list", "webhooks.deliveries"),
+    ("webhooks/deliveries/{}/get", "webhooks.delivery"),
+    ("webhooks/deliveries/{}/redeliver", "webhooks.redeliver"),
 ];
 
 /// `path` without a leading `/`, each `{..}` placeholder written `{}`.

@@ -1,0 +1,58 @@
+{% extends "repo.html" %}
+{% block head %}
+  {{- super() }}
+  {%- import "webhook-parts.html" as parts %}
+  {{- parts.styles() }}
+{% endblock %}
+{% block crumb_tail %}{% import "webhook-parts.html" as parts %}{{ parts.crumb_tail(repo) }}{% endblock %}
+{% block body %}
+      {%- import "webhook-parts.html" as parts %}
+      <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.tone }}"><div class="grow">{{ banner.text }}</div></div>
+          {%- endif %}
+          {%- if delivery %}
+          <div class="panel" id="detail">
+            <div class="panel-head"><div class="panel-title">Delivery <span class="mono">{{ delivery.id }}</span></div><div class="panel-meta"><span class="badge {{ delivery.tone }}">{{ delivery.state }}</span>{% if delivery.request_truncated %} <span class="badge plain">truncated</span>{% endif %}</div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              <div class="row" style="gap: 16px; flex-wrap: wrap"><span><span class="dim">Event type</span> <span class="mono">{{ delivery.event_type }}</span> <span class="dim">v{{ delivery.version }}</span></span><span><span class="dim">Created</span> <span class="mono">{{ delivery.created }}</span></span><span><span class="dim">Attempts</span> {{ delivery.attempts }}</span>{% if delivery.last_status %}<span><span class="dim">Last status</span> <span class="mono">{{ delivery.last_status }}</span></span>{% endif %}</div>
+              <div class="dim small">The id is also the <span class="mono">webhook-id</span> header, the same for every attempt and redelivery.</div>
+              {%- if delivery.request_truncated %}
+              <div class="banner warn"><div class="grow">The request body was cut at 20 KiB (<span class="mono">request_truncated</span>); the receiver got the whole envelope.</div></div>
+              {%- endif %}
+              <div class="dim small">Request body, the envelope as sent</div>
+              <pre class="body">{{ delivery.request_body }}{% if delivery.request_truncated %} &hellip; <span class="dim">[truncated]</span>{% endif %}</pre>
+              <div class="dim small">Bodies are cut at 20 KiB; a cut body is marked <span class="badge plain">truncated</span>.</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Attempts</div><div class="panel-meta">{{ attempts|length }}, oldest first</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              {%- for a in attempts %}
+              <div class="panel" style="box-shadow: none">
+                <div class="panel-head"><div class="panel-title">Attempt {{ a.number }}</div><div class="panel-meta"><span class="badge {{ a.tone }}">{{ a.status }}</span></div></div>
+                <div class="panel-body stack" style="gap: 8px">
+                  {{- parts.attempt_lines(a) }}
+                </div>
+              </div>
+              {%- else %}
+              <div class="dim">No attempt yet.</div>
+              {%- endfor %}
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Redeliver</div></div>
+            <div class="panel-body"><form class="form" method="post" action="{{ delivery.action }}">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <div class="muted">Queues <span class="mono">{{ delivery.id }}</span> again under the same id with a fresh retry schedule. Allowed for a parked or delivered delivery.</div>
+              <div class="form-actions"><button class="btn primary" type="submit">Redeliver</button></div>
+            </form></div>
+            {%- if redelivered %}
+            <div class="panel-body stack" style="gap: 10px; border-top: 1px solid var(--border)">
+              <div class="banner {{ redelivered.tone }}"><div class="grow">{{ redelivered.text }}</div></div>
+            </div>
+            {%- endif %}
+          </div>
+          {%- endif %}
+      </div>
+{% endblock %}

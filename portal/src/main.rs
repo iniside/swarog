@@ -63,6 +63,7 @@ mod tracker_roadmap_pages;
 mod tracker_settings_pages;
 mod views;
 mod visitor;
+mod webhooks_pages;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -255,6 +256,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(tracker_duplicates_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::require_session,
+            )),
+        )
+        .merge(
+            counted(webhooks_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
                 auth::routes::require_session,
             )),

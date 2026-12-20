@@ -1,0 +1,46 @@
+{% extends "repo.html" %}
+{% block head %}
+  {{- super() }}
+  {%- import "webhook-parts.html" as parts %}
+  {{- parts.styles() }}
+{% endblock %}
+{% block crumb_tail %}{% import "webhook-parts.html" as parts %}{{ parts.crumb_tail(repo) }}{% endblock %}
+{% block body %}
+      {%- import "webhook-parts.html" as parts %}
+      <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.tone }}"><div class="grow">{{ banner.text }}</div></div>
+          {%- endif %}
+          {%- if edit %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Edit webhook</div><div class="panel-meta"><span class="mono">revision {{ edit.revision }}</span></div></div>
+            <div class="panel-body">
+              {%- if edit.banner %}
+              <div class="banner {{ edit.banner.tone }}" style="margin-bottom: 12px"><div class="grow">{{ edit.banner.text }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ edit.action }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="revision" value="{{ edit.revision }}">
+                <input type="hidden" name="shown_url" value="{{ edit.shown_url }}">
+                <input type="hidden" name="shown_description" value="{{ edit.shown_description }}">
+                {%- for type in edit.shown_types %}
+                <input type="hidden" name="shown_event_types" value="{{ type }}">
+                {%- endfor %}
+                {{- parts.fields(edit, "e") }}
+                <div class="dim small" style="grid-column: 1 / -1">Saving names revision {{ edit.revision }}; if it changed meanwhile you get a conflict. The secret is not shown or changed here (use Rotate secret).</div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save changes</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" id="delete">
+            <div class="panel-head"><div class="panel-title" style="color: var(--err)">Delete subscription</div></div>
+            <div class="panel-body"><form class="form" method="post" action="{{ href }}/delete">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <div class="muted">Deleting <span class="mono">{{ url }}</span> also deletes its delivery log. This cannot be undone.</div>
+              <div class="form-actions"><button class="btn danger" type="submit">Delete subscription</button><a class="btn" href="{{ base }}">Cancel</a></div>
+            </form></div>
+          </div>
+          {%- endif %}
+      </div>
+{% endblock %}

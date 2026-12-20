@@ -58,14 +58,19 @@
         <a class="tab{% if tab is defined and tab == "settings" %} on{% endif %}" href="{{ repo.tracker_settings }}">Settings</a>
         {%- endif %}
       </div>
-      {%- if tab is defined and tab == "settings" and repo.tracker_settings %}
+      {%- if tab is defined and tab == "settings" and (repo.tracker_settings or repo.settings) %}
       {%- set subtab = subtab if subtab is defined else ("tracker" if project is defined else "general") %}
       <div class="tabs subtabs" style="padding: 0 8px; margin-bottom: 12px">
         {%- if repo.settings %}
         <a class="tab{% if subtab == "general" %} on{% endif %}" href="{{ repo.href }}/settings">General</a>
         {%- endif %}
+        {%- if repo.tracker_settings %}
         <a class="tab{% if subtab == "tracker" %} on{% endif %}" href="{{ repo.tracker_settings }}">Issues &amp; Docs</a>
         <a class="tab{% if subtab == "duplicates" %} on{% endif %}" href="{{ repo.tracker_duplicates }}">Duplicates{% if duplicates_count is defined %} <span class="count">{{ duplicates_count }}</span>{% endif %}</a>
+        {%- endif %}
+        {%- if repo.settings %}
+        <a class="tab{% if subtab == "webhooks" %} on{% endif %}" href="{{ repo.href }}/settings/webhooks">Webhooks{% if webhooks_count is defined and webhooks_count is not none %} <span class="count">{{ webhooks_count }}</span>{% endif %}</a>
+        {%- endif %}
       </div>
       {%- endif %}
       {%- block body %}{% endblock %}

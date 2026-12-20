@@ -23,6 +23,7 @@ pub(crate) mod inbox;
 pub(crate) mod review;
 pub(crate) mod tracker;
 pub(crate) mod tracker_types;
+pub(crate) mod webhooks;
 
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";

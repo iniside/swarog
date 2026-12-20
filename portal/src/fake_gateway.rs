@@ -8,7 +8,7 @@
 //! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
 //! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`) and `POST /lorehub/public/repositories/{id}/users` (`lorehub.publicUsers`), `POST /lorehub/activity`
 //! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
-//! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
+//! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`), the five agent account ops (`accounts`) and the webhooks ops (`webhooks`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::convert::Infallible;
@@ -32,6 +32,7 @@ pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
 pub(crate) mod tracker;
+pub(crate) mod webhooks;
 
 /// One call as the fake took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +140,8 @@ pub(crate) struct State {
     pub(crate) profile: accounts::Profile,
     /// The tracker projects, items, documents and injection knobs served by the tracker ops.
     pub(crate) tracker: tracker::Tracker,
+    /// The subscriptions, deliveries and injection knobs served by the webhooks ops.
+    pub(crate) webhooks: webhooks::Webhooks,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -186,6 +189,7 @@ impl FakeGateway {
             .merge(inbox::routes())
             .merge(accounts::routes())
             .merge(tracker::routes())
+            .merge(webhooks::routes())
             .fallback(unrouted)
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

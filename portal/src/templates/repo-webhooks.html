@@ -1,0 +1,78 @@
+{% extends "repo.html" %}
+{% block head %}
+  {{- super() }}
+  {%- import "webhook-parts.html" as parts %}
+  {{- parts.styles() }}
+{% endblock %}
+{% block crumb_tail %}{% import "webhook-parts.html" as parts %}{{ parts.crumb_tail(repo) }}{% endblock %}
+{% block body %}
+      {%- import "webhook-parts.html" as parts %}
+      <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.tone }}"><div class="grow">{{ banner.text }}</div></div>
+          {%- endif %}
+          {%- if rows is not none %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Webhooks</div><div class="panel-meta">{{ rows|length }}</div></div>
+            {%- if rows %}
+            <div class="panel-body flush">
+              <table class="tbl">
+                <thead><tr><th>Endpoint</th><th>Event types</th><th>State</th><th>Last delivery</th><th>Creator</th><th class="act"></th></tr></thead>
+                <tbody>
+                  {%- for row in rows %}
+                  <tr><td><div class="mono">{{ row.url }}</div>{% if row.description %}<div class="dim small">{{ row.description }}</div>{% endif %}</td><td>{% for type in row.event_types %}<span class="mono">{{ type }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</td><td>{% if row.active %}<span class="badge ok">active</span> <span class="dim small">revision {{ row.revision }}</span>{% else %}<span class="badge err">disabled</span> <span class="dim small">{{ row.reason }}</span>{% endif %}</td><td>{% if row.last %}<a href="{{ row.last.href }}"><span class="badge {{ row.last.tone }}">{{ row.last.state }}</span> {{ row.last.status }}</a>{% if row.last.when %}<div class="dim small">{{ row.last.when }}</div>{% endif %}{% else %}<span class="dim">no delivery yet</span>{% endif %}</td><td>{% if row.creator %}<span class="mono">{{ row.creator }}</span>{% else %}<span class="dim">unknown user</span>{% endif %}</td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end; flex-wrap: wrap"><form method="post" action="{{ row.href }}/ping" style="display: contents"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="url" value="{{ row.url }}"><button class="btn sm" type="submit">Ping</button></form><a class="btn sm" href="{{ row.href }}">Edit</a>{% if not row.active %}<form method="post" action="{{ row.href }}/active" style="display: contents"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="active" value="true"><input type="hidden" name="revision" value="{{ row.revision }}"><button class="btn sm primary" type="submit">Re-enable</button></form>{% endif %}<form method="post" action="{{ row.href }}/rotate" style="display: contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" type="submit">Rotate secret</button></form>{% if row.active %}<form method="post" action="{{ row.href }}/active" style="display: contents"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="active" value="false"><input type="hidden" name="revision" value="{{ row.revision }}"><button class="btn sm" type="submit">Disable</button></form>{% endif %}<a class="btn sm danger-ghost" href="{{ row.href }}#delete">Delete</a>{% if row.last %}<a class="btn sm" href="{{ row.href }}/deliveries">Deliveries</a>{% endif %}</div></td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            {%- else %}
+            <div class="panel-body"><div class="dim" style="padding: 12px 0">No webhooks yet. Add one below to have this repository POST its events to your URL.</div></div>
+            {%- endif %}
+          </div>
+          {%- endif %}
+          {%- if secret %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">{% if secret.created %}Webhook created{% else %}Secret rotated{% endif %}</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              {%- if secret.created %}
+              <div class="banner info"><div class="grow">The webhook for <span class="mono">{{ secret.url }}</span> is active. Copy its secret now.</div></div>
+              {%- else %}
+              <div class="banner info"><div class="grow">The old secret stopped signing at once. Update your receiver with the new one.</div></div>
+              {%- endif %}
+              <div class="row" style="gap: 8px"><div class="secret grow">{{ secret.secret }}</div><button class="btn" type="button" data-copy="{{ secret.secret }}">Copy</button></div>
+              <div class="dim small">This is the only time the secret is shown. Receivers verify the <span class="mono">webhook-signature</span> header with it.</div>
+            </div>
+          </div>
+          {%- endif %}
+          {%- if ping %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Ping result</div><div class="panel-meta"><span class="badge {{ ping.attempt.tone }}">{{ ping.attempt.status }}</span></div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="dim small">Sent one <span class="mono">webhooks.ping</span> to <span class="mono">{{ ping.url }}</span>. A ping is not logged as a delivery and never changes the state or the failure count.</div>
+              <div class="row" style="gap: 16px"><span>Attempt {{ ping.attempt.number }}</span><span class="mono">{{ ping.attempt.when }}</span><span class="mono">{{ ping.attempt.duration }} ms</span></div>
+              {%- if ping.attempt.error %}
+              <div class="banner err"><div class="grow">Transport error: <span class="mono">{{ ping.attempt.error }}</span></div></div>
+              {%- else %}
+              <div class="dim small">Response body{% if ping.attempt.truncated %} (cut at 4 KiB){% endif %}</div>
+              <pre class="body">{% if ping.attempt.body %}{{ ping.attempt.body }}{% if ping.attempt.truncated %} &hellip; <span class="dim">[truncated]</span>{% endif %}{% else %}<span class="dim">(none)</span>{% endif %}</pre>
+              {%- endif %}
+            </div>
+          </div>
+          {%- endif %}
+          {%- if add %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Add webhook</div></div>
+            <div class="panel-body">
+              {%- if add.banner %}
+              <div class="banner {{ add.banner.tone }}" style="margin-bottom: 12px"><div class="grow">{{ add.banner.text }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ add.action }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                {{- parts.fields(add, "a") }}
+                <div class="form-actions"><button class="btn primary" type="submit">Add webhook</button></div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
+      </div>
+{% endblock %}
