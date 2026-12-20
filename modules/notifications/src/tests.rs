@@ -75,6 +75,7 @@ pub(crate) async fn wired_for_delivery(pool: &PgPool) -> (Context, Arc<Service>,
     ensure_schema(pool).await;
     reset_subscription(pool, WALLET_CHANGED_SUB.id).await;
     reset_subscription(pool, USER_PROMOTED_SUB.id).await;
+    reset_subscription(pool, crate::projection::SHIPPING_STATUS_SUB.id).await;
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let m = NotificationsModule::new();
@@ -3198,6 +3199,85 @@ async fn a_list_body_without_the_filter_fields_lists_everything() {
     let page: Page = serde_json::from_slice(&body.unwrap()).unwrap();
     assert_eq!(page.items.len(), 2, "no filter applies: {page:?}");
     assert_eq!(page.unread, 1);
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+async fn emit_shipping(
+    ctx: &Context,
+    pool: &PgPool,
+    order_id: &str,
+    user_id: &str,
+    status: shippingevents::Status,
+    tracking: &str,
+) {
+    let mut tx = pool.begin().await.unwrap();
+    let changed = shippingevents::StatusChanged {
+        order_id: order_id.into(),
+        user_id: user_id.into(),
+        status,
+        tracking: tracking.into(),
+    };
+    ctx.bus()
+        .emit_tx(AnyTx::new(&mut *tx), &shippingevents::STATUS_CHANGED, &changed)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn shipping_rows(pool: &PgPool, user_id: &str) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT kind, body FROM notifications.messages WHERE user_id = $1::uuid ORDER BY kind")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// One notice per notifying status, the tracking number in the shipped one, nothing for
+/// `awaiting` and `cancelled`; a second event for an already-noticed `(order, status)`, as a
+/// replay produces, adds no row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shipment_status_adds_one_notice_and_a_replay_adds_nothing() {
+    use shippingevents::Status;
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
+    let pid = unique_user(&pool).await;
+    let order = unique_user(&pool).await;
+
+    for status in [Status::Awaiting, Status::Shipped, Status::Delivered, Status::Cancelled] {
+        emit_shipping(&ctx, &pool, &order, &pid, status, "TRACK-9").await;
+    }
+    assert_eq!(transport.deliver_all().await.unwrap(), 4);
+    let rows = shipping_rows(&pool, &pid).await;
+    assert_eq!(rows.len(), 2, "only shipped and delivered notify: {rows:?}");
+    assert_eq!(rows[0].0, crate::projection::KIND_SHIPMENT_DELIVERED);
+    assert!(!rows[0].1.contains("TRACK-9"), "{rows:?}");
+    assert_eq!(rows[1].0, crate::projection::KIND_SHIPMENT_SHIPPED);
+    assert!(rows[1].1.contains("TRACK-9"), "{rows:?}");
+
+    emit_shipping(&ctx, &pool, &order, &pid, Status::Shipped, "TRACK-9").await;
+    emit_shipping(&ctx, &pool, &order, &pid, Status::Delivered, "").await;
+    assert_eq!(transport.deliver_all().await.unwrap(), 2);
+    assert_eq!(shipping_rows(&pool, &pid).await, rows, "a replay must add nothing");
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+/// No tracking at `shipped` gives the plain notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shipped_notice_without_tracking_omits_the_number() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
+    let pid = unique_user(&pool).await;
+    let order = unique_user(&pool).await;
+
+    emit_shipping(&ctx, &pool, &order, &pid, shippingevents::Status::Shipped, "").await;
+    assert_eq!(transport.deliver_all().await.unwrap(), 1);
+    let rows = shipping_rows(&pool, &pid).await;
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].1.contains("Tracking"), "{rows:?}");
 
     cleanup(&pool, &[&pid]).await;
 }

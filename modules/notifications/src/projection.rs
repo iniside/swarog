@@ -10,6 +10,8 @@ pub(crate) const KIND_WALLET_CREDIT: &str = "wallet.credit";
 pub(crate) const KIND_ACCOUNT_PROMOTED: &str = "account.promoted";
 pub(crate) const KIND_FRIEND_REQUESTED: &str = "friend.requested";
 pub(crate) const KIND_FRIEND_ACCEPTED: &str = "friend.accepted";
+pub(crate) const KIND_SHIPMENT_SHIPPED: &str = "shipping.shipped";
+pub(crate) const KIND_SHIPMENT_DELIVERED: &str = "shipping.delivered";
 
 pub(crate) const WALLET_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "notifications.wallet-changed.v1",
@@ -33,6 +35,12 @@ pub(crate) const FRIEND_REQUESTED_SUB: bus::SubscriptionSpec = bus::Subscription
 /// As [`FRIEND_REQUESTED_SUB`].
 pub(crate) const FRIEND_ACCEPTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "notifications.friend-accepted.v1",
+    start: bus::StartPosition::AfterRegistration,
+};
+
+/// As [`FRIEND_REQUESTED_SUB`]: `Genesis` would replay every retained shipment status into the buyers' inboxes.
+pub(crate) const SHIPPING_STATUS_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "notifications.shipping-status-changed.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 
@@ -282,6 +290,60 @@ pub(crate) fn on_friend_accepted<'a>(
                 title: "Friend request accepted",
                 body: &friend_accepted_body(&e),
                 source_event_id: event_id,
+                ..Default::default()
+            },
+        )
+        .await
+    })
+}
+
+pub(crate) fn shipped_body(tracking: &str) -> String {
+    if tracking.is_empty() {
+        "Your order has been shipped.".to_string()
+    } else {
+        format!("Your order has been shipped. Tracking number: {tracking}.")
+    }
+}
+
+/// The dedup key of one shipment notice: `shipping.status_changed` carries at most one event
+/// per `(order_id, status)`, so a redelivery, or a second event for the pair, inserts nothing.
+/// It stays disjoint from the operator keys (`admin-send-mail-` prefix).
+fn shipment_key(order_id: &str, kind: &str) -> String {
+    format!("{kind}:{order_id}")
+}
+
+/// A notice for the buyer on `shipped` and `delivered` only. The tracking number shows only
+/// when it was recorded by `shipped`: one set afterwards emits no event.
+pub(crate) fn on_shipping_status_changed<'a>(
+    svc: Arc<Service>,
+    mut delivery: Delivery<'a>,
+    e: shippingevents::StatusChanged,
+) -> BoxFuture<'a, Result<(), BusError>> {
+    Box::pin(async move {
+        let (kind, title, body) = match e.status {
+            shippingevents::Status::Shipped => (
+                KIND_SHIPMENT_SHIPPED,
+                "Your order has shipped",
+                shipped_body(&e.tracking),
+            ),
+            shippingevents::Status::Delivered => (
+                KIND_SHIPMENT_DELIVERED,
+                "Your order was delivered",
+                "Your order has been delivered.".to_string(),
+            ),
+            shippingevents::Status::Awaiting | shippingevents::Status::Cancelled => return Ok(()),
+        };
+        let conn = delivery.tx.downcast::<PgConnection>()?;
+        let key = shipment_key(&e.order_id, kind);
+        deliver_or_skip(
+            &svc,
+            conn,
+            &NewNotification {
+                user_id: &e.user_id,
+                kind,
+                title,
+                body: &body,
+                source_event_id: &key,
                 ..Default::default()
             },
         )

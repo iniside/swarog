@@ -218,6 +218,15 @@ impl Module for NotificationsModule {
             move |delivery, e: accountsevents::UserDeleted| projection::on_user_deleted(purge_svc.clone(), delivery, e),
         );
 
+        let shipping_svc = svc.clone();
+        ctx.bus().on_tx(
+            projection::SHIPPING_STATUS_SUB,
+            &shippingevents::STATUS_CHANGED,
+            move |delivery, e: shippingevents::StatusChanged| {
+                projection::on_shipping_status_changed(shipping_svc.clone(), delivery, e)
+            },
+        );
+
         // One subscription per `review.*` topic, each with its own checkpoint as above.
         let review_opened_svc = svc.clone();
         ctx.bus().on_tx(

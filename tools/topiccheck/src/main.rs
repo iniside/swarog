@@ -84,11 +84,7 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// but the module is not composed into any profile until outbound-webhooks step 3 (SWG-425),
 /// so nothing subscribes yet. Step 3 removes them from this list (`stale_allowances` fails
 /// until it does).
-const ALLOW_UNSUBSCRIBED: &[&str] = &[
-    "shipping.status_changed",
-    "webhooks.dispatch_requested",
-    "webhooks.source_declared",
-];
+const ALLOW_UNSUBSCRIBED: &[&str] = &["webhooks.dispatch_requested", "webhooks.source_declared"];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
 /// (plain `on()`). Empty today — the clean tree has zero in-process subscriptions to any

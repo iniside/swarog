@@ -35,6 +35,7 @@ accountsevents = { workspace = true }
 friendsevents = { workspace = true }
 schedulerevents = { workspace = true }
 reviewevents = { workspace = true }
+shippingevents = { workspace = true }
 # review's contract, for its verdict vocabulary only (`reviewapi::VERDICT_*`).
 reviewapi = { workspace = true }
 serde = { workspace = true }
