@@ -79,7 +79,17 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// `unsubscribed` matches the allowance ignoring version, and `stale_allowances` needs a
 /// subscriber in every profile. A version-scoped allowance requires a tuple key
 /// (`&[(&str, u32)]`).
-const ALLOW_UNSUBSCRIBED: &[&str] = &["store.order_paid", "store.order_refunded"];
+///
+/// The two `webhooks.*` topics are defined by the webhooks module (outbound-webhooks step 2a)
+/// but the module is not composed into any profile until outbound-webhooks step 3 (SWG-425),
+/// so nothing subscribes yet. Step 3 removes them from this list (`stale_allowances` fails
+/// until it does).
+const ALLOW_UNSUBSCRIBED: &[&str] = &[
+    "store.order_paid",
+    "store.order_refunded",
+    "webhooks.dispatch_requested",
+    "webhooks.source_declared",
+];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
 /// (plain `on()`). Empty today — the clean tree has zero in-process subscriptions to any
@@ -221,6 +231,8 @@ fn defined_topics() -> Vec<Contract> {
         of(reviewevents::MERGED.contract()),
         of(storeevents::ORDER_PAID.contract()),
         of(storeevents::ORDER_REFUNDED.contract()),
+        of(webhooksevents::SOURCE_DECLARED.contract()),
+        of(webhooksevents::DISPATCH_REQUESTED.contract()),
     ]
 }
 

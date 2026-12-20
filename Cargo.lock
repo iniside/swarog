@@ -6011,6 +6011,8 @@ dependencies = [
  "trackerapi",
  "walletapi",
  "walletevents",
+ "webhooksapi",
+ "webhooksevents",
 ]
 
 [[package]]
