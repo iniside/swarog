@@ -1,5 +1,5 @@
 # Outbound webhooks
-Version: 5
+Version: 6
 
 Priority: next
 Area: lore
@@ -92,7 +92,8 @@ Declaration rules:
 - Before each send the worker checks that the subscription is active and that its creator still holds the event type's
   `read_action` on the resource (`AuthzQuery`, outside any transaction). A definite answer without it parks the delivery
   and disables the subscription (reason `creator_lost_access`); an unavailable or failed authz reschedules the attempt and
-  counts as nothing. Re-enabling by a manager makes that manager the creator.
+  counts as nothing. Re-enabling, or changing the event types, by a manager makes that manager the creator (owner,
+  2026-12-20).
 - `user.deleted` (`webhooks.user-deleted.v1`, AfterRegistration): the delivery transaction disables the user's
   subscriptions (reason `creator_deleted`) and clears their creator id. Stored request bodies may hold user ids for at most
   the 14-day log retention.
