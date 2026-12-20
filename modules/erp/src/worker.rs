@@ -1,0 +1,267 @@
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use opsapi::{Error, Status};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::adapter::{ErpAdapter, ErpError, NewSalesOrder, OrderLine, SalesOrderState};
+use crate::service::{internal, Service};
+
+pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
+/// The bound on each ERP or shipping call the worker makes.
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// The most calls one job makes: search, address, create, confirm.
+pub(crate) const CALLS_PER_JOB: u32 = 4;
+const BACKOFF_MAX_SECS: f64 = 300.0;
+const WORKER_TICK: Duration = Duration::from_secs(5);
+const WORKER_BATCH: usize = 64;
+const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
+
+const _: () = assert!(CALL_TIMEOUT.as_secs() * (CALLS_PER_JOB as u64) < JOB_LEASE.as_secs());
+
+const CLAIM_JOB_SQL: &str = "\
+WITH due AS ( \
+  SELECT order_id FROM erp.order_jobs \
+   WHERE state = 'pending' AND next_attempt_at <= now() AND ($2::text IS NULL OR order_id = $2) \
+   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+) \
+UPDATE erp.order_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
+       next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
+  FROM due WHERE j.order_id = due.order_id \
+RETURNING j.order_id, j.user_id, j.currency, j.lines::text, j.refunded_at IS NOT NULL, j.attempts, j.generation";
+
+const FINISH_JOB_SQL: &str = "\
+UPDATE erp.order_jobs SET \
+       state = CASE WHEN $3 IN ('confirmed', 'parked') AND refunded_at IS NOT NULL AND NOT $7 THEN 'pending' ELSE $3 END, \
+       erp_ref = COALESCE($4, erp_ref), last_error = $5, \
+       next_attempt_at = CASE WHEN $3 IN ('confirmed', 'parked') AND refunded_at IS NOT NULL AND NOT $7 THEN now() \
+                              WHEN $3 = 'pending' THEN now() + make_interval(secs => $6) \
+                              ELSE next_attempt_at END, \
+       updated_at = now() \
+ WHERE order_id = $1 AND generation = $2";
+
+const ATTENTION_JOB_SQL: &str = "\
+WITH f AS ( \
+  UPDATE erp.order_jobs SET state = 'attention', erp_ref = $3, last_error = NULL, updated_at = now() \
+   WHERE order_id = $1 AND generation = $2 RETURNING order_id \
+) \
+INSERT INTO erp.attention (order_id, reason) SELECT order_id, 'refund_after_shipped' FROM f \
+ON CONFLICT (order_id, reason) DO NOTHING";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimedJob {
+    pub(crate) order_id: String,
+    pub(crate) user_id: String,
+    pub(crate) currency: String,
+    pub(crate) lines: Option<String>,
+    pub(crate) refunded: bool,
+    pub(crate) attempts: i32,
+    pub(crate) generation: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Confirmed(String),
+    Cancelled(Option<String>),
+    Attention(String),
+    WaitForAddress,
+    Retry(String),
+    Park(String),
+}
+
+fn backoff_secs(attempts: i32) -> f64 {
+    let exp = attempts.clamp(1, 16) as u32 - 1;
+    f64::from(2u32.pow(exp)).min(BACKOFF_MAX_SECS)
+}
+
+async fn erp_call<T>(fut: impl Future<Output = Result<T, ErpError>>) -> Result<T, Outcome> {
+    match tokio::time::timeout(CALL_TIMEOUT, fut).await {
+        Err(_) => Err(Outcome::Retry("the ERP call timed out".into())),
+        Ok(Err(ErpError::Unavailable(m))) => Err(Outcome::Retry(m)),
+        Ok(Err(ErpError::Rejected(m))) => Err(Outcome::Park(m)),
+        Ok(Ok(v)) => Ok(v),
+    }
+}
+
+async fn shipping_call<T>(fut: impl Future<Output = Result<T, Error>>) -> Result<T, Outcome> {
+    match tokio::time::timeout(CALL_TIMEOUT, fut).await {
+        Err(_) => Err(Outcome::Retry("the shipping call timed out".into())),
+        Ok(Err(e)) if matches!(e.status, Status::Unavailable | Status::Internal) => Err(Outcome::Retry(e.msg)),
+        Ok(Err(e)) => Err(Outcome::Park(e.msg)),
+        Ok(Ok(v)) => Ok(v),
+    }
+}
+
+async fn confirm(adapter: &dyn ErpAdapter, id: String) -> Outcome {
+    match erp_call(adapter.confirm_sales_order(&id)).await {
+        Ok(()) => Outcome::Confirmed(id),
+        Err(o) => o,
+    }
+}
+
+impl Service {
+    pub(crate) async fn drain_order_jobs(&self, max: usize) -> Result<usize, Error> {
+        let mut ran = 0;
+        while ran < max {
+            let Some(job) = self.claim_job(None).await? else {
+                break;
+            };
+            self.run_job(self.adapter.as_ref(), &job).await?;
+            ran += 1;
+        }
+        Ok(ran)
+    }
+
+    pub(crate) async fn run_job(&self, adapter: &dyn ErpAdapter, job: &ClaimedJob) -> Result<(), Error> {
+        let outcome = self.process_job(adapter, job).await;
+        self.record_job(job, outcome).await
+    }
+
+    pub(crate) async fn claim_job(&self, only: Option<&str>) -> Result<Option<ClaimedJob>, Error> {
+        type Row = (String, String, String, Option<String>, bool, i32, i32);
+        let row: Option<Row> = sqlx::query_as(CLAIM_JOB_SQL)
+            .bind(JOB_LEASE.as_secs_f64())
+            .bind(only)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(row.map(
+            |(order_id, user_id, currency, lines, refunded, attempts, generation)| ClaimedJob {
+                order_id,
+                user_id,
+                currency,
+                lines,
+                refunded,
+                attempts,
+                generation,
+            },
+        ))
+    }
+
+    /// Makes no database write: a crash anywhere here leaves the job leased, and the next claim
+    /// finds what the ERP already holds by searching the order id first.
+    pub(crate) async fn process_job(&self, adapter: &dyn ErpAdapter, job: &ClaimedJob) -> Outcome {
+        let found = match erp_call(adapter.find_sales_order(&job.order_id)).await {
+            Ok(found) => found,
+            Err(o) => return o,
+        };
+        if job.refunded {
+            return match found {
+                None => Outcome::Cancelled(None),
+                Some(so) if so.state == SalesOrderState::Cancelled => Outcome::Cancelled(Some(so.id)),
+                Some(so) if so.shipped => Outcome::Attention(so.id),
+                Some(so) => match erp_call(adapter.cancel_sales_order(&so.id)).await {
+                    Ok(()) => Outcome::Cancelled(Some(so.id)),
+                    Err(Outcome::Park(m)) => match erp_call(adapter.find_sales_order(&job.order_id)).await {
+                        Ok(Some(again)) if again.state == SalesOrderState::Cancelled => {
+                            Outcome::Cancelled(Some(again.id))
+                        }
+                        Ok(Some(again)) if again.shipped => Outcome::Attention(again.id),
+                        Ok(_) => Outcome::Park(m),
+                        Err(o) => o,
+                    },
+                    Err(o) => o,
+                },
+            };
+        }
+        match found {
+            Some(so) if so.state == SalesOrderState::Confirmed => Outcome::Confirmed(so.id),
+            Some(so) if so.state == SalesOrderState::Cancelled => {
+                Outcome::Park(format!("sales order {} was cancelled in the ERP", so.id))
+            }
+            Some(so) => confirm(adapter, so.id).await,
+            None => {
+                let lines: Vec<OrderLine> = match job.lines.as_deref().map(serde_json::from_str) {
+                    Some(Ok(lines)) => lines,
+                    Some(Err(e)) => return Outcome::Park(format!("unreadable order lines: {e}")),
+                    None => return Outcome::Park("the job has no paid order lines".into()),
+                };
+                let shipments = match self.shipments() {
+                    Ok(s) => s.clone(),
+                    Err(e) => return Outcome::Retry(e.msg),
+                };
+                let address = match shipping_call(shipments.address_for(job.order_id.clone())).await {
+                    Ok(Some(address)) => address,
+                    Ok(None) => return Outcome::WaitForAddress,
+                    Err(o) => return o,
+                };
+                let order = NewSalesOrder {
+                    reference: job.order_id.clone(),
+                    customer: job.user_id.clone(),
+                    address,
+                    currency: job.currency.clone(),
+                    lines,
+                };
+                match erp_call(adapter.create_sales_order(&order)).await {
+                    Ok(id) => confirm(adapter, id).await,
+                    Err(o) => o,
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn record_job(&self, job: &ClaimedJob, outcome: Outcome) -> Result<(), Error> {
+        let (state, erp_ref, error) = match outcome {
+            Outcome::Attention(erp_ref) => {
+                tracing::warn!(order_id = %job.order_id, "erp: refund after the picking is done; attention raised");
+                sqlx::query(ATTENTION_JOB_SQL)
+                    .bind(&job.order_id)
+                    .bind(job.generation)
+                    .bind(erp_ref)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(internal)?;
+                return Ok(());
+            }
+            Outcome::Confirmed(erp_ref) => ("confirmed", Some(erp_ref), None),
+            Outcome::Cancelled(erp_ref) => ("cancelled", erp_ref, None),
+            Outcome::WaitForAddress => ("pending", None, Some("waiting for the delivery address".to_owned())),
+            Outcome::Retry(e) => ("pending", None, Some(e)),
+            Outcome::Park(e) => {
+                tracing::warn!(order_id = %job.order_id, error = %e, "erp: the order job is parked");
+                ("parked", None, Some(e))
+            }
+        };
+        sqlx::query(FINISH_JOB_SQL)
+            .bind(&job.order_id)
+            .bind(job.generation)
+            .bind(state)
+            .bind(erp_ref)
+            .bind(error)
+            .bind(backoff_secs(job.attempts))
+            .bind(job.refunded)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn spawn_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(WORKER_TICK);
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {}
+                changed = stop.changed() => {
+                    if changed.is_err() || *stop.borrow() {
+                        return;
+                    }
+                }
+            }
+            if let Err(e) = svc.drain_order_jobs(WORKER_BATCH).await {
+                tracing::warn!(error = %e.msg, "erp: an order pass failed");
+            }
+        }
+    })
+}
+
+pub(crate) async fn stop_worker(stop: watch::Sender<bool>, task: JoinHandle<()>) {
+    let _ = stop.send(true);
+    let abort = task.abort_handle();
+    if tokio::time::timeout(WORKER_STOP_GRACE, task).await.is_err() {
+        abort.abort();
+    }
+}

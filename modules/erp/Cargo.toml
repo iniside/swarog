@@ -1,0 +1,35 @@
+[package]
+name = "erp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The erp impl module: owns schema `erp` (the order outbox, attention rows, purge tombstones and
+# the fake ERP's state). An impl crate — no OTHER module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+# The delivery address of a paid order.
+shippingapi = { workspace = true }
+# The paid and refunded facts erp subscribes to.
+storeevents = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+# The order worker's task, ticker, call timeouts and stop signal.
+tokio = { workspace = true }
+
+[dev-dependencies]
+asyncevents = { workspace = true }
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

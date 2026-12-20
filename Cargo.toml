@@ -198,6 +198,7 @@ members = [
     "modules/wallet",
     "modules/store",
     "modules/shipping",
+    "modules/erp",
     "modules/notifications",
     "modules/mail",
     "modules/webhooks",
@@ -535,6 +536,7 @@ leaderboard = { path = "modules/leaderboard" }
 wallet = { path = "modules/wallet" }
 store = { path = "modules/store" }
 shipping = { path = "modules/shipping" }
+erp = { path = "modules/erp" }
 notifications = { path = "modules/notifications" }
 mail = { path = "modules/mail" }
 webhooks = { path = "modules/webhooks" }
