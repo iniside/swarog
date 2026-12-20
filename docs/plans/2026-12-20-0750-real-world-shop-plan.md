@@ -1,5 +1,5 @@
 # Real-world shop: store core, shipping, ERP (Odoo) and Stripe
-Version: 3
+Version: 4
 
 Priority: next
 Area: store
@@ -115,10 +115,10 @@ Anchors were read by the researchers, not LSP-confirmed; each step's implementer
   demand (spike, `docs/research/2026-12-20-0805-odoo-spike-summary.md`); an order counts as reflected once
   `action_confirm` returned.
 - **D4 Order states and attention.** States (Decided 1): `pending → paid → fulfilled`, `refunded`, `chargeback`, and
-  `cancelled` for a pending order whose checkout expired. An order carries an **attention** flag with a reason:
-  `out_of_stock` (a paid fed or own line's product shows available below zero), `paid_after_cancel` (a verified payment
-  for a cancelled order: the order is revived as `paid` with the flag, never dropped), `refund_failed`. The operator
-  refunds or waits (clears the flag) in admin. `STORE_AUTO_REFUND_AFTER` (off by default) requests a refund for an
+  `cancelled` for a pending order whose checkout expired. An order carries an **attention** set of reasons (owner, 2026-12-20: a set, not one slot):
+  `out_of_stock` (a paid line's product level is below its committed paid lines; other customers' pending reservations do not count), `paid_after_cancel` (a verified payment
+  for a cancelled order: the order is revived as `paid` with the flag, never dropped), `refund_failed`, `payment_mismatch` (a verified payment whose amount or currency does not match the order: the order is not paid, the reason is set and the operator refunds; owner, 2026-12-20). The operator
+  refunds or waits (clears a reason) in admin. `STORE_AUTO_REFUND_AFTER` (off by default) requests a refund for an
   `out_of_stock` order flagged longer than that many hours, on the `store-reconcile` schedule. A refund request goes to
   a store refund outbox and its worker; the order becomes `refunded` only on a verified provider event or a `status()`
   answer (D5). `fulfilled` is set through a wire-only `storeapi::Fulfillment::report_fulfilled(order_id, fulfiller,
@@ -228,8 +228,8 @@ flags `out_of_stock`; a payment after cancel revives the order with the flag; a 
 (a) `modules/store`: the provider trait and registry (D5), `CHECKOUT_TTL`, the `fake` provider (session store, hosted
 page handler, signed webhook sender), begin payment, the refund request outbox and worker, `store.order_refunded` on a
 verified refund or chargeback, release of committed lines of a refunded unsettled order, `STORE_AUTO_REFUND_AFTER`,
-`Fulfillment::report_fulfilled`. (b) After 3a; before the webhook route. (c) No transaction is held across a provider
-call: the worker claims a row, calls, then records. Cancel expires the provider session. Tests: begin payment twice returns one session, at another provider while one is open is Conflict, for an order that is not pending is Conflict; a refund request survives a worker crash between call and record (the second attempt sees the
+`Fulfillment::report_fulfilled`. First, the contract change the owner approved on 2026-12-20: the order's attention becomes a set of reasons in `storeapi` (no event change), the new reason `payment_mismatch`, and step 3a's paid transition sets it for a verified payment whose amount or currency does not match (order not paid, the fact kept for the operator's refund) and keeps `out_of_stock` beside `paid_after_cancel`. (b) After 3a; before the webhook route. (c) No transaction is held across a provider
+call: the worker claims a row, calls, then records. Cancel expires the provider session. Tests: a cancelled order paid while short carries both `paid_after_cancel` and `out_of_stock`; a mismatched verified payment sets `payment_mismatch` and leaves the order unpaid; begin payment twice returns one session, at another provider while one is open is Conflict, for an order that is not pending is Conflict; a refund request survives a worker crash between call and record (the second attempt sees the
 provider's answer); a refund of a committed line releases it; auto-refund fires only past the threshold and only when
 the env is set; `report_fulfilled` twice with one key is one transition. Verification: `verifyctl test -- -p store`.
 
@@ -317,7 +317,7 @@ before confirmation cancels; a refund after the picking is done sets attention. 
 `set_stock` with `reflected_orders` and erp's own monotonic `source_rev`, no level for a product with an order between
 sent and confirmed, `retire` of vanished references, done outgoing pickings to `record_status(shipped)`), `cmd/erp-svc`,
 `cmd/server` features (`erp` in `profile-shop` and `profile-full`), gateway-svc stub if it has ops, conformance,
-topiccheck (drop the store allow entries), processctl, opscatalog. (b) After 8a. (c) D3, D7. Tests: a fake level change
+topiccheck (drop the store allow entries), processctl, opscatalog. (b) After 8a. Sync of one source never runs concurrently (one worker per source under the claim lease), because store's level and new-product upserts lock in input order for new rows and two writers of one source could deadlock (step 2 leftovers, owner 2026-12-20); a test pins that a second sync of the same source waits or skips while one runs. (c) D3, D7. Tests: a fake level change
 reaches store; a product with an unconfirmed order gets no level until it is confirmed, and then the level and
 `reflected_orders` arrive together (available does not dip twice); a vanished product is retired; a done picking marks
 the shipment shipped once. Verification: `verifyctl test -- -p erp`, `cargo test -p server`.
