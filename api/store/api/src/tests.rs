@@ -121,6 +121,7 @@ fn enums_on_the_wire() {
         AttentionReason::OutOfStock,
         AttentionReason::PaidAfterCancel,
         AttentionReason::RefundFailed,
+        AttentionReason::PaymentMismatch,
     ]
     .into_iter()
     .map(|r| serde_json::to_value(r).unwrap())
@@ -130,7 +131,8 @@ fn enums_on_the_wire() {
         [
             json!("out_of_stock"),
             json!("paid_after_cancel"),
-            json!("refund_failed")
+            json!("refund_failed"),
+            json!("payment_mismatch")
         ]
     );
     assert!(serde_json::from_value::<ProductKind>(json!("virtual")).is_err());
@@ -191,10 +193,16 @@ fn wire_types_round_trip() {
             quantity: 2,
             unit_price: 4_999,
         }],
-        attention: Some(Attention {
-            reason: AttentionReason::OutOfStock,
-            since: "2026-12-20T00:00:00Z".into(),
-        }),
+        attention: vec![
+            Attention {
+                reason: AttentionReason::OutOfStock,
+                since: "2026-12-20T00:00:00Z".into(),
+            },
+            Attention {
+                reason: AttentionReason::PaidAfterCancel,
+                since: "2026-12-20T00:00:00Z".into(),
+            },
+        ],
         created_at: "2026-12-20T00:00:00Z".into(),
     });
     round_trip(&CheckoutSession {

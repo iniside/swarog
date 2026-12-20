@@ -26,6 +26,8 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+# The fake provider's webhook signature (HMAC-SHA256).
+ring = { workspace = true }
 
 [dev-dependencies]
 # The paid-transition tests install asyncevents' `bus::Transport` to count the `store.order_paid` log rows.

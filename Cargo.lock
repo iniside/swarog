@@ -5485,6 +5485,7 @@ dependencies = [
  "futures",
  "lifecycle",
  "opsapi",
+ "ring",
  "schedulerevents",
  "serde",
  "serde_json",

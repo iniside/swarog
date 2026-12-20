@@ -1,0 +1,284 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use storeapi::CheckoutSession;
+use storeevents::RefundReason;
+
+use crate::orders::VerifiedPayment;
+use crate::service::{internal, Service};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProviderError {
+    Rejected(String),
+    Unavailable(String),
+}
+
+impl fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProviderError::Rejected(m) => write!(f, "rejected by the payment provider: {m}"),
+            ProviderError::Unavailable(m) => write!(f, "payment provider unavailable: {m}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckoutOrder {
+    pub order_id: String,
+    pub currency: String,
+    pub total: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderSession {
+    pub session_id: String,
+    pub redirect_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedReversal {
+    pub order_id: String,
+    pub provider: String,
+    pub payment_ref: String,
+    pub reversal_ref: String,
+    pub reason: RefundReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProviderFact {
+    Paid(VerifiedPayment),
+    Reversed(VerifiedReversal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedEvent {
+    pub event_id: String,
+    pub fact: ProviderFact,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefundRequest {
+    pub order_id: String,
+    pub payment_ref: String,
+    pub amount: i64,
+    pub currency: String,
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusQuery {
+    pub order_id: String,
+    pub payment_ref: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaymentStatus {
+    Open,
+    Expired,
+    Paid(VerifiedPayment),
+    Reversed(VerifiedReversal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedWebhook {
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+#[async_trait]
+pub trait WebhookSink: Send + Sync {
+    async fn deliver(&self, provider: &str, hook: &SignedWebhook) -> Result<(), Error>;
+}
+
+/// One payment provider. `create_checkout` is idempotent per order id, `refund` per
+/// `idempotency_key`: a replay returns the first answer.
+#[async_trait]
+pub trait PaymentProvider: Send + Sync {
+    fn name(&self) -> &str;
+
+    async fn create_checkout(
+        &self,
+        order: &CheckoutOrder,
+        expires_at: SystemTime,
+    ) -> Result<ProviderSession, ProviderError>;
+
+    async fn expire_checkout(&self, session_id: &str) -> Result<(), ProviderError>;
+
+    /// `Ok(None)` for a verified event the store does not act on.
+    fn verify_webhook(
+        &self,
+        headers: &[(String, String)],
+        raw_body: &[u8],
+    ) -> Result<Option<VerifiedEvent>, ProviderError>;
+
+    async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
+
+    async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError>;
+}
+
+#[derive(Default)]
+pub(crate) struct Providers {
+    by_name: BTreeMap<String, Arc<dyn PaymentProvider>>,
+}
+
+impl Providers {
+    fn add(&mut self, provider: Arc<dyn PaymentProvider>) -> Result<(), Error> {
+        let name = provider.name().to_owned();
+        if name.is_empty() || self.by_name.contains_key(&name) {
+            return Err(Error::invalid(format!(
+                "payment provider {name:?} is empty or already registered"
+            )));
+        }
+        self.by_name.insert(name, provider);
+        Ok(())
+    }
+}
+
+pub(crate) fn provider_error(e: ProviderError) -> Error {
+    match e {
+        ProviderError::Rejected(m) => Error::invalid(format!("the payment provider refused: {m}")),
+        ProviderError::Unavailable(m) => Error::unavailable(format!("the payment provider is unavailable: {m}")),
+    }
+}
+
+const BEGIN_ORDER_SQL: &str = "\
+SELECT user_id, state, currency, total, expires_at > now(), extract(epoch FROM expires_at)::float8, \
+       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+  FROM store.orders WHERE id = $1 FOR UPDATE";
+
+const RECORD_SESSION_SQL: &str = "\
+UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirect_url = COALESCE(redirect_url, $4) \
+ WHERE order_id = $1 AND provider = $2 RETURNING session_id, redirect_url";
+
+const TAKE_SESSION_SQL: &str = "\
+UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
+
+type BeginRow = (String, String, String, i64, bool, f64, String);
+
+impl Service {
+    pub fn add_provider(&self, provider: Arc<dyn PaymentProvider>) -> Result<(), Error> {
+        self.providers.write().map_err(internal)?.add(provider)
+    }
+
+    pub fn provider(&self, name: &str) -> Option<Arc<dyn PaymentProvider>> {
+        self.providers.read().ok()?.by_name.get(name).cloned()
+    }
+
+    pub fn provider_names(&self) -> Vec<String> {
+        self.providers
+            .read()
+            .map(|p| p.by_name.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub async fn begin_payment(
+        &self,
+        identity: Identity,
+        order_id: String,
+        provider: String,
+    ) -> Result<CheckoutSession, Error> {
+        let user = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("begin payment needs the caller's identity"))?
+            .to_owned();
+        let Some(chosen) = self.provider(&provider) else {
+            return Err(Error::invalid(format!("unknown payment provider {provider:?}")));
+        };
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let row: Option<BeginRow> = sqlx::query_as(BEGIN_ORDER_SQL)
+            .bind(&order_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let Some((owner, state, currency, total, open, expires_epoch, expires_at)) = row else {
+            return Err(Error::not_found("no such order"));
+        };
+        if owner != user {
+            return Err(Error::not_found("no such order"));
+        }
+        if state != "pending" || !open {
+            return Err(Error::conflict("the order is not pending"));
+        }
+        let held: Option<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT provider, session_id, redirect_url FROM store.payment_sessions WHERE order_id = $1")
+                .bind(&order_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+        match held {
+            Some((other, Some(_), _)) if other != provider => {
+                return Err(Error::conflict(format!("the order has a checkout open at {other}")));
+            }
+            Some((_, None, _)) => {
+                let taken = sqlx::query(TAKE_SESSION_SQL)
+                    .bind(&order_id)
+                    .bind(&provider)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(internal)?
+                    .rows_affected();
+                if taken != 1 {
+                    return Err(Error::conflict("the order's checkout is being opened"));
+                }
+            }
+            Some((_, Some(_), Some(redirect_url))) => {
+                tx.commit().await.map_err(internal)?;
+                return Ok(CheckoutSession {
+                    order_id,
+                    provider,
+                    redirect_url,
+                    expires_at,
+                });
+            }
+            Some(_) => {}
+            None => {
+                sqlx::query("INSERT INTO store.payment_sessions (order_id, provider) VALUES ($1, $2)")
+                    .bind(&order_id)
+                    .bind(&provider)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            }
+        }
+        tx.commit().await.map_err(internal)?;
+        // No transaction is held across the provider call; the session row is claimed first.
+        let expires = UNIX_EPOCH + Duration::from_secs_f64(expires_epoch.max(0.0));
+        let made = chosen
+            .create_checkout(
+                &CheckoutOrder {
+                    order_id: order_id.clone(),
+                    currency,
+                    total,
+                },
+                expires,
+            )
+            .await
+            .map_err(provider_error)?;
+        let recorded: Option<(Option<String>, Option<String>)> = sqlx::query_as(RECORD_SESSION_SQL)
+            .bind(&order_id)
+            .bind(&provider)
+            .bind(&made.session_id)
+            .bind(&made.redirect_url)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        let redirect_url = match recorded {
+            Some((_, Some(url))) => url,
+            _ => {
+                return Err(Error::conflict(format!(
+                    "the order's checkout is no longer at {provider}"
+                )))
+            }
+        };
+        Ok(CheckoutSession {
+            order_id,
+            provider,
+            redirect_url,
+            expires_at,
+        })
+    }
+}

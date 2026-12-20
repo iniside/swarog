@@ -1,18 +1,28 @@
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use bus::Bus;
 use sqlx::PgPool;
 
 use opsapi::Error;
 
+use crate::payments::Providers;
+
 pub struct Service {
     pub(crate) pool: PgPool,
     pub(crate) bus: Arc<Bus>,
+    pub(crate) providers: RwLock<Providers>,
+    pub(crate) auto_refund_after: Option<Duration>,
 }
 
 impl Service {
-    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>) -> Service {
-        Service { pool, bus }
+    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, auto_refund_after: Option<Duration>) -> Service {
+        Service {
+            pool,
+            bus,
+            providers: RwLock::new(Providers::default()),
+            auto_refund_after,
+        }
     }
 }
 

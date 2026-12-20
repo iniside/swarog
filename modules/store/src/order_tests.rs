@@ -10,12 +10,12 @@ use crate::orders::cancel_expired_on;
 use crate::tests::{decl, id_of, unique, DB_LOCK};
 use crate::{PaidOutcome, Service, StoreModule, VerifiedPayment};
 
-struct Wired {
-    svc: Arc<Service>,
+pub(crate) struct Wired {
+    pub(crate) svc: Arc<Service>,
     _transport: asyncevents::testing::TestTransport,
 }
 
-async fn wired(pool: &PgPool) -> Wired {
+pub(crate) async fn wired(pool: &PgPool) -> Wired {
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let m = StoreModule::new();
@@ -27,14 +27,14 @@ async fn wired(pool: &PgPool) -> Wired {
     }
 }
 
-fn line(product_id: &str, quantity: i64) -> CartLine {
+pub(crate) fn line(product_id: &str, quantity: i64) -> CartLine {
     CartLine {
         product_id: product_id.into(),
         quantity,
     }
 }
 
-fn level(external_ref: &str, level: i64, source_rev: i64) -> StockLevel {
+pub(crate) fn level(external_ref: &str, level: i64, source_rev: i64) -> StockLevel {
     StockLevel {
         external_ref: external_ref.into(),
         level,
@@ -42,11 +42,11 @@ fn level(external_ref: &str, level: i64, source_rev: i64) -> StockLevel {
     }
 }
 
-fn user() -> Identity {
+pub(crate) fn user() -> Identity {
     Identity::user(unique("u-"))
 }
 
-fn payment(order: &Order) -> VerifiedPayment {
+pub(crate) fn payment(order: &Order) -> VerifiedPayment {
     VerifiedPayment {
         order_id: order.id.clone(),
         provider: "fake".into(),
@@ -57,7 +57,7 @@ fn payment(order: &Order) -> VerifiedPayment {
 }
 
 /// A feeder product at \`stock\` (\`source_rev\` 1); returns its id.
-async fn fed_product(svc: &Service, pool: &PgPool, source: &str, stock: i64) -> (String, String) {
+pub(crate) async fn fed_product(svc: &Service, pool: &PgPool, source: &str, stock: i64) -> (String, String) {
     let r = unique("sku-");
     svc.upsert_products(source.into(), vec![decl(&r, 100)]).await.unwrap();
     svc.set_stock(source.into(), vec![level(&r, stock, 1)], Vec::new())
@@ -66,11 +66,11 @@ async fn fed_product(svc: &Service, pool: &PgPool, source: &str, stock: i64) -> 
     (id_of(pool, source, &r).await, r)
 }
 
-async fn available(svc: &Service, id: &str) -> i64 {
+pub(crate) async fn available(svc: &Service, id: &str) -> i64 {
     svc.get_product(id.into()).await.unwrap().stock.available
 }
 
-async fn committed(pool: &PgPool, order_id: &str, product_id: &str) -> bool {
+pub(crate) async fn committed(pool: &PgPool, order_id: &str, product_id: &str) -> bool {
     sqlx::query_scalar("SELECT committed FROM store.order_lines WHERE order_id = $1 AND product_id = $2")
         .bind(order_id)
         .bind(product_id)
@@ -79,23 +79,27 @@ async fn committed(pool: &PgPool, order_id: &str, product_id: &str) -> bool {
         .unwrap()
 }
 
-async fn paid_events(pool: &PgPool, order_id: &str) -> i64 {
+pub(crate) async fn paid_events(pool: &PgPool, order_id: &str) -> i64 {
     asyncevents::testing::events_count(pool, "store.order_paid", "order_id", order_id)
         .await
         .unwrap()
 }
 
-async fn cleanup(pool: &PgPool, order_id: &str) {
+pub(crate) async fn cleanup(pool: &PgPool, order_id: &str) {
     asyncevents::testing::cleanup_events(pool, "order_id", order_id)
         .await
         .unwrap();
 }
 
-async fn order(svc: &Service, id: &str) -> Order {
+pub(crate) fn reasons(o: &Order) -> Vec<AttentionReason> {
+    o.attention.iter().map(|a| a.reason).collect()
+}
+
+pub(crate) async fn order(svc: &Service, id: &str) -> Order {
     svc.load_order(id).await.unwrap().unwrap()
 }
 
-async fn paid_order(svc: &Service, lines: Vec<CartLine>) -> Order {
+pub(crate) async fn paid_order(svc: &Service, lines: Vec<CartLine>) -> Order {
     let o = svc.start_checkout(user(), lines, unique("k-")).await.unwrap();
     assert_eq!(svc.mark_paid(payment(&o)).await.unwrap(), PaidOutcome::Paid);
     o
@@ -216,7 +220,7 @@ async fn a_paid_transition_emits_exactly_one_order_paid() {
     assert_eq!(paid_events(&pool, &o.id).await, 1);
     let paid = order(&w.svc, &o.id).await;
     assert_eq!(paid.state, OrderState::Paid);
-    assert_eq!(paid.attention, None);
+    assert!(paid.attention.is_empty());
     assert_eq!(
         available(&w.svc, &p).await,
         3,
@@ -259,7 +263,7 @@ async fn an_own_level_below_the_order_flags_out_of_stock_on_payment() {
     assert_eq!(w.svc.mark_paid(payment(&o)).await.unwrap(), PaidOutcome::Paid);
     let paid = order(&w.svc, &o.id).await;
     assert_eq!(paid.state, OrderState::Paid);
-    assert_eq!(paid.attention.map(|a| a.reason), Some(AttentionReason::OutOfStock));
+    assert_eq!(reasons(&paid), vec![AttentionReason::OutOfStock]);
     assert_eq!(stored_level(&pool, &p).await, 0);
     cleanup(&pool, &o.id).await;
 }
@@ -319,31 +323,13 @@ async fn an_own_level_write_waits_for_the_paid_transition() {
         .unwrap()
         .unwrap();
     let paid = order(&w.svc, &o.id).await;
-    assert_eq!(paid.attention, None, "the level covered the order when it paid");
+    assert!(paid.attention.is_empty(), "the level covered the order when it paid");
     assert_eq!(
         stored_level(&pool, &p).await,
         0,
         "the operator's level lands after the lowering"
     );
     cleanup(&pool, &o.id).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_payment_not_matching_the_order_is_refused() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
-    let w = wired(&pool).await;
-    let (p, _) = fed_product(&w.svc, &pool, &unique("f"), 5).await;
-    let o = w
-        .svc
-        .start_checkout(user(), vec![line(&p, 1)], unique("k-"))
-        .await
-        .unwrap();
-    let mut wrong = payment(&o);
-    wrong.amount += 1;
-    assert_eq!(w.svc.mark_paid(wrong).await.unwrap_err().status, Status::Invalid);
-    assert_eq!(order(&w.svc, &o.id).await.state, OrderState::Pending);
-    assert_eq!(paid_events(&pool, &o.id).await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -424,9 +410,8 @@ async fn a_level_drop_under_committed_flags_out_of_stock() {
         .set_stock(source.clone(), vec![level(&r, 3, 2)], Vec::new())
         .await
         .unwrap();
-    assert_eq!(
-        order(&w.svc, &o.id).await.attention,
-        None,
+    assert!(
+        order(&w.svc, &o.id).await.attention.is_empty(),
         "a level equal to committed is not short"
     );
     w.svc
@@ -434,7 +419,7 @@ async fn a_level_drop_under_committed_flags_out_of_stock() {
         .await
         .unwrap();
     let flagged = order(&w.svc, &o.id).await;
-    assert_eq!(flagged.attention.map(|a| a.reason), Some(AttentionReason::OutOfStock));
+    assert_eq!(reasons(&flagged), vec![AttentionReason::OutOfStock]);
     cleanup(&pool, &o.id).await;
 }
 
@@ -464,10 +449,7 @@ async fn a_payment_after_cancel_revives_the_order_with_the_flag() {
     );
     let revived = order(&w.svc, &o.id).await;
     assert_eq!(revived.state, OrderState::Paid);
-    assert_eq!(
-        revived.attention.map(|a| a.reason),
-        Some(AttentionReason::PaidAfterCancel)
-    );
+    assert_eq!(reasons(&revived), vec![AttentionReason::PaidAfterCancel]);
     assert_eq!(paid_events(&pool, &o.id).await, 1);
     assert!(committed(&pool, &o.id, &p).await);
     cleanup(&pool, &o.id).await;

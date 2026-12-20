@@ -1,0 +1,358 @@
+use std::time::Duration;
+
+use bus::AnyTx;
+use opsapi::Error;
+use sqlx::PgConnection;
+use storeapi::AttentionReason;
+use storeevents::RefundReason;
+
+use crate::orders::{event_lines_on, flag_on, LOCK_ORDER_PRODUCTS_SQL};
+use crate::payments::{PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
+use crate::service::{internal, Service};
+
+/// Hours an `out_of_stock` paid order waits before the store requests its refund; unset or
+/// empty is off.
+pub const AUTO_REFUND_AFTER_ENV: &str = "STORE_AUTO_REFUND_AFTER";
+
+pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
+
+pub(crate) const MAX_JOB_ATTEMPTS: i32 = 8;
+
+const BACKOFF_MAX_SECS: f64 = 300.0;
+
+pub(crate) fn auto_refund_after(value: Option<&str>) -> anyhow::Result<Option<Duration>> {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.parse::<u64>() {
+        Ok(hours) if hours > 0 => Ok(Some(Duration::from_secs(hours * 3600))),
+        _ => Err(anyhow::anyhow!(
+            "{AUTO_REFUND_AFTER_ENV} must be a positive whole number of hours, got {raw:?}"
+        )),
+    }
+}
+
+pub(crate) fn backoff_secs(attempts: i32) -> f64 {
+    let exp = attempts.clamp(1, 16) as u32 - 1;
+    f64::from(2u32.pow(exp)).min(BACKOFF_MAX_SECS)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReversalOutcome {
+    Reversed,
+    Unchanged,
+    NotThisPayment,
+    NotPaid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimedJob {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) order_id: String,
+    pub(crate) provider: String,
+    pub(crate) reference: String,
+    pub(crate) amount: Option<i64>,
+    pub(crate) currency: Option<String>,
+    pub(crate) attempts: i32,
+    pub(crate) generation: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobOutcome {
+    Done,
+    Verified(VerifiedReversal),
+    Retry(String),
+    Park(String),
+}
+
+const CLAIM_JOB_SQL: &str = "\
+WITH due AS ( \
+  SELECT id FROM store.payment_jobs WHERE state = 'pending' AND next_attempt_at <= now() \
+   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+) \
+UPDATE store.payment_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
+       next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
+  FROM due WHERE j.id = due.id \
+RETURNING j.id, j.kind, j.order_id, j.provider, j.ref, j.amount, j.currency, j.attempts, j.generation";
+
+const FINISH_JOB_SQL: &str = "\
+UPDATE store.payment_jobs SET state = $3, last_error = $4, \
+       next_attempt_at = CASE WHEN $3 = 'pending' THEN now() + make_interval(secs => $5) ELSE next_attempt_at END, \
+       updated_at = now() \
+ WHERE id = $1 AND generation = $2";
+
+const REQUEST_REFUND_SQL: &str = "\
+INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
+SELECT 'refund', o.id, o.paid_provider, o.payment_ref, o.total, o.currency FROM store.orders o \
+ WHERE o.id = $1 \
+ON CONFLICT (kind, provider, ref) DO UPDATE SET state = 'pending', attempts = 0, id = gen_random_uuid()::text, \
+       next_attempt_at = now(), updated_at = now() \
+ WHERE payment_jobs.state = 'parked'";
+
+const AUTO_REFUND_SQL: &str = "\
+INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
+SELECT 'refund', o.id, o.paid_provider, o.payment_ref, o.total, o.currency \
+  FROM store.orders o JOIN store.order_attention a ON a.order_id = o.id AND a.reason = 'out_of_stock' \
+ WHERE o.state = 'paid' AND o.paid_provider IS NOT NULL AND o.payment_ref IS NOT NULL \
+   AND a.since <= now() - make_interval(secs => $1) \
+ON CONFLICT (kind, provider, ref) DO NOTHING";
+
+type JobRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    i32,
+    i32,
+);
+
+impl Service {
+    /// Queues a refund of the order's payment; a parked refund is queued again. The order
+    /// moves only when the provider's answer is verified.
+    pub async fn request_refund(&self, order_id: &str) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let state: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT state, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE")
+                .bind(order_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+        match state {
+            None => return Err(Error::not_found("no such order")),
+            Some((s, Some(_))) if s == "paid" || s == "fulfilled" => {}
+            Some(_) => return Err(Error::conflict("only a paid order is refunded")),
+        }
+        sqlx::query(REQUEST_REFUND_SQL)
+            .bind(order_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)
+    }
+
+    pub async fn request_auto_refunds(&self) -> Result<u64, Error> {
+        self.request_auto_refunds_after(self.auto_refund_after).await
+    }
+
+    pub(crate) async fn request_auto_refunds_after(&self, after: Option<Duration>) -> Result<u64, Error> {
+        let Some(after) = after else {
+            return Ok(0);
+        };
+        let done = sqlx::query(AUTO_REFUND_SQL)
+            .bind(after.as_secs_f64())
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(done.rows_affected())
+    }
+
+    /// Runs due payment jobs, one claimed row at a time, until none is due or `max` ran.
+    pub async fn drain_payment_jobs(&self, max: usize) -> Result<usize, Error> {
+        let mut ran = 0;
+        while ran < max {
+            let Some(job) = self.claim_job().await? else {
+                break;
+            };
+            let outcome = self.attempt_job(&job).await;
+            self.record_job(&job, outcome).await?;
+            ran += 1;
+        }
+        Ok(ran)
+    }
+
+    pub(crate) async fn claim_job(&self) -> Result<Option<ClaimedJob>, Error> {
+        let row: Option<JobRow> = sqlx::query_as(CLAIM_JOB_SQL)
+            .bind(JOB_LEASE.as_secs_f64())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(row.map(
+            |(id, kind, order_id, provider, reference, amount, currency, attempts, generation)| ClaimedJob {
+                id,
+                kind,
+                order_id,
+                provider,
+                reference,
+                amount,
+                currency,
+                attempts,
+                generation,
+            },
+        ))
+    }
+
+    pub(crate) async fn attempt_job(&self, job: &ClaimedJob) -> JobOutcome {
+        let Some(provider) = self.provider(&job.provider) else {
+            return JobOutcome::Retry(format!("payment provider {:?} is not registered", job.provider));
+        };
+        let failed = |e: ProviderError| match e {
+            ProviderError::Rejected(m) => JobOutcome::Park(m),
+            ProviderError::Unavailable(m) => JobOutcome::Retry(m),
+        };
+        match job.kind.as_str() {
+            "expire_checkout" => match provider.expire_checkout(&job.reference).await {
+                Ok(()) => JobOutcome::Done,
+                Err(e) => failed(e),
+            },
+            "refund" => {
+                let (Some(amount), Some(currency)) = (job.amount, job.currency.clone()) else {
+                    return JobOutcome::Park("a refund job without its amount".into());
+                };
+                let query = StatusQuery {
+                    order_id: job.order_id.clone(),
+                    payment_ref: Some(job.reference.clone()),
+                };
+                match provider.status(&query).await {
+                    Ok(PaymentStatus::Reversed(r)) if r.payment_ref == job.reference => {
+                        return JobOutcome::Verified(r);
+                    }
+                    Ok(_) => {}
+                    Err(e) => return failed(e),
+                }
+                let request = RefundRequest {
+                    order_id: job.order_id.clone(),
+                    payment_ref: job.reference.clone(),
+                    amount,
+                    currency,
+                    idempotency_key: job.id.clone(),
+                };
+                if let Err(e) = provider.refund(&request).await {
+                    return failed(e);
+                }
+                match provider.status(&query).await {
+                    Ok(PaymentStatus::Reversed(r)) if r.payment_ref == job.reference => JobOutcome::Verified(r),
+                    Ok(_) => JobOutcome::Retry("the provider has not confirmed the refund yet".into()),
+                    Err(e) => failed(e),
+                }
+            }
+            other => JobOutcome::Park(format!("unknown payment job kind {other:?}")),
+        }
+    }
+
+    pub(crate) async fn record_job(&self, job: &ClaimedJob, outcome: JobOutcome) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let outcome = match outcome {
+            JobOutcome::Retry(m) if job.attempts >= MAX_JOB_ATTEMPTS => JobOutcome::Park(m),
+            other => other,
+        };
+        let (state, error) = match &outcome {
+            JobOutcome::Verified(r) => {
+                self.apply_reversal_on(&mut tx, r).await?;
+                ("done", None)
+            }
+            JobOutcome::Done => ("done", None),
+            JobOutcome::Retry(m) => ("pending", Some(m.clone())),
+            JobOutcome::Park(m) => ("parked", Some(m.clone())),
+        };
+        let won = sqlx::query(FINISH_JOB_SQL)
+            .bind(&job.id)
+            .bind(job.generation)
+            .bind(state)
+            .bind(error.as_deref())
+            .bind(backoff_secs(job.attempts))
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?
+            .rows_affected()
+            == 1;
+        if won && state == "parked" && job.kind == "refund" {
+            flag_on(&mut tx, &job.order_id, AttentionReason::RefundFailed).await?;
+        }
+        tx.commit().await.map_err(internal)
+    }
+
+    pub async fn apply_reversal(&self, fact: &VerifiedReversal) -> Result<ReversalOutcome, Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let outcome = self.apply_reversal_on(&mut tx, fact).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(outcome)
+    }
+
+    /// The one refund and chargeback transition: emits `store.order_refunded` at most once per
+    /// `(order, reason)` and releases the order's committed lines.
+    pub async fn apply_reversal_on(
+        &self,
+        conn: &mut PgConnection,
+        fact: &VerifiedReversal,
+    ) -> Result<ReversalOutcome, Error> {
+        sqlx::query(LOCK_ORDER_PRODUCTS_SQL)
+            .bind(&fact.order_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let row: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT source, state, paid_provider, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE",
+        )
+        .bind(&fact.order_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(internal)?;
+        let Some((source, state, provider, payment_ref)) = row else {
+            return Err(Error::not_found("no such order"));
+        };
+        if !matches!(state.as_str(), "paid" | "fulfilled" | "refunded" | "chargeback") {
+            return Ok(ReversalOutcome::NotPaid);
+        }
+        if provider.as_deref() != Some(fact.provider.as_str())
+            || payment_ref.as_deref() != Some(fact.payment_ref.as_str())
+        {
+            return Ok(ReversalOutcome::NotThisPayment);
+        }
+        let reason = match fact.reason {
+            RefundReason::Refund => "refund",
+            RefundReason::Chargeback => "chargeback",
+        };
+        let inserted = sqlx::query(
+            "INSERT INTO store.order_reversals (order_id, reason, provider, reversal_ref) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(&fact.order_id)
+        .bind(reason)
+        .bind(&fact.provider)
+        .bind(&fact.reversal_ref)
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+        if inserted == 0 {
+            return Ok(ReversalOutcome::Unchanged);
+        }
+        let next = match (fact.reason, state.as_str()) {
+            (RefundReason::Refund, "chargeback") => "chargeback",
+            (RefundReason::Refund, _) => "refunded",
+            (RefundReason::Chargeback, _) => "chargeback",
+        };
+        sqlx::query("UPDATE store.orders SET state = $2, updated_at = now() WHERE id = $1")
+            .bind(&fact.order_id)
+            .bind(next)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
+        sqlx::query("UPDATE store.order_lines SET committed = false WHERE order_id = $1 AND committed")
+            .bind(&fact.order_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
+        sqlx::query(
+            "DELETE FROM store.order_attention WHERE order_id = $1 AND reason IN ('out_of_stock', 'refund_failed')",
+        )
+        .bind(&fact.order_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+        let refunded = storeevents::OrderRefunded {
+            order_id: fact.order_id.clone(),
+            reason: fact.reason,
+            lines: event_lines_on(conn, &fact.order_id, &source).await?,
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_REFUNDED, &refunded)
+            .await
+            .map_err(internal)?;
+        Ok(ReversalOutcome::Reversed)
+    }
+}

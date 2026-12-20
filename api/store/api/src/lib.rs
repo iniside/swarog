@@ -88,16 +88,18 @@ pub enum OrderState {
     Cancelled,
 }
 
-/// Why an order needs the operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Why an order needs the operator. `payment_mismatch`: a verified payment whose amount or
+/// currency does not match the order; the order is not paid by it and the operator refunds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionReason {
     OutOfStock,
     PaidAfterCancel,
     RefundFailed,
+    PaymentMismatch,
 }
 
-/// An order's attention flag; `since` is an RFC 3339 timestamp.
+/// One reason an order needs the operator; `since` is an RFC 3339 timestamp.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {
     pub reason: AttentionReason,
@@ -126,7 +128,9 @@ pub struct Order {
     pub currency: String,
     pub total: i64,
     pub lines: Vec<OrderLine>,
-    pub attention: Option<Attention>,
+    /// The set of reasons the order needs the operator for: at most one entry per reason, in
+    /// reason order; empty when none.
+    pub attention: Vec<Attention>,
     pub created_at: String,
 }
 

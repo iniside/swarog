@@ -1,19 +1,31 @@
 //! `store` — the real-world shop: catalog products keyed `(source, external_ref)` with one
 //! offer each, per-product stock levels with a feeder-monotonic `source_rev`, and stock
-//! reservations with an expiry, and orders with their lines and the paid transition.
+//! reservations with an expiry, orders with their lines and the paid transition, payment
+//! providers behind one trait (a registry keyed by name), the `fake` provider, and the payment
+//! job outbox (refunds, checkout expiry) with its worker.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
 //! `store.reserve`, so two checkouts racing for the last unit cannot both win.
 
 mod catalog;
+mod fake;
+mod fulfillment;
 mod orders;
+mod payments;
+mod refunds;
 mod rfc3339;
 mod service;
 mod stock;
 mod sweep;
 
+pub use fake::{FakeAction, FakeProvider, FAKE};
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
+pub use payments::{
+    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
+    SignedWebhook, StatusQuery, VerifiedEvent, VerifiedReversal, WebhookSink,
+};
+pub use refunds::{JobOutcome, ReversalOutcome, AUTO_REFUND_AFTER_ENV};
 pub use service::Service;
 
 use std::sync::{Arc, OnceLock};
@@ -76,16 +88,94 @@ CREATE TABLE IF NOT EXISTS store.orders (
 	currency        text        NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
 	total           bigint      NOT NULL CHECK (total >= 0),
 	expires_at      timestamptz NOT NULL,
-	attention       text        CHECK (attention IN ('out_of_stock', 'paid_after_cancel', 'refund_failed')),
-	attention_since timestamptz,
 	paid_provider   text,
 	payment_ref     text,
 	paid_at         timestamptz,
 	cancelled_at    timestamptz,
 	created_at      timestamptz NOT NULL DEFAULT now(),
 	updated_at      timestamptz NOT NULL DEFAULT now(),
-	CONSTRAINT orders_user_key_key UNIQUE (user_id, idempotency_key),
-	CONSTRAINT orders_attention_since_check CHECK ((attention IS NULL) = (attention_since IS NULL))
+	CONSTRAINT orders_user_key_key UNIQUE (user_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS store.order_attention (
+	order_id text        NOT NULL REFERENCES store.orders (id),
+	reason   text        NOT NULL
+		CHECK (reason IN ('out_of_stock', 'paid_after_cancel', 'refund_failed', 'payment_mismatch')),
+	since    timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT order_attention_pkey PRIMARY KEY (order_id, reason)
+);
+
+CREATE TABLE IF NOT EXISTS store.payment_mismatches (
+	provider    text        NOT NULL,
+	payment_ref text        NOT NULL,
+	order_id    text        NOT NULL REFERENCES store.orders (id),
+	amount      bigint      NOT NULL,
+	currency    text        NOT NULL,
+	created_at  timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT payment_mismatches_pkey PRIMARY KEY (provider, payment_ref)
+);
+
+CREATE TABLE IF NOT EXISTS store.payment_sessions (
+	order_id     text        CONSTRAINT payment_sessions_pkey PRIMARY KEY REFERENCES store.orders (id),
+	provider     text        NOT NULL,
+	session_id   text,
+	redirect_url text,
+	created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS store.payment_jobs (
+	id              text        CONSTRAINT payment_jobs_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	kind            text        NOT NULL CHECK (kind IN ('refund', 'expire_checkout')),
+	order_id        text        NOT NULL REFERENCES store.orders (id),
+	provider        text        NOT NULL,
+	ref             text        NOT NULL,
+	amount          bigint,
+	currency        text,
+	state           text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'parked')),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT payment_jobs_key UNIQUE (kind, provider, ref)
+);
+
+CREATE TABLE IF NOT EXISTS store.order_reversals (
+	order_id     text        NOT NULL REFERENCES store.orders (id),
+	reason       text        NOT NULL CHECK (reason IN ('refund', 'chargeback')),
+	provider     text        NOT NULL,
+	reversal_ref text        NOT NULL,
+	created_at   timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT order_reversals_pkey PRIMARY KEY (order_id, reason)
+);
+
+CREATE TABLE IF NOT EXISTS store.fulfillments (
+	order_id        text        CONSTRAINT fulfillments_pkey PRIMARY KEY REFERENCES store.orders (id),
+	fulfiller       text        NOT NULL,
+	idempotency_key text        NOT NULL,
+	created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS store.fake_sessions (
+	id         text        CONSTRAINT fake_sessions_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	order_id   text        NOT NULL CONSTRAINT fake_sessions_order_key UNIQUE,
+	amount     bigint      NOT NULL,
+	currency   text        NOT NULL,
+	expires_at timestamptz NOT NULL,
+	state      text        NOT NULL DEFAULT 'open'
+		CHECK (state IN ('open', 'paid', 'expired', 'refunded', 'chargeback')),
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS store.fake_refunds (
+	idempotency_key text        CONSTRAINT fake_refunds_pkey PRIMARY KEY,
+	session_id      text        NOT NULL,
+	reversal_ref    text,
+	rejected        text,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	CHECK ((reversal_ref IS NULL) <> (rejected IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS store.order_lines (
@@ -185,8 +275,9 @@ impl Module for StoreModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?
             .clone();
+        let auto_refund_after = refunds::auto_refund_after(std::env::var(AUTO_REFUND_AFTER_ENV).ok().as_deref())?;
         self.svc
-            .set(Arc::new(Service::new(pool, ctx.bus().clone())))
+            .set(Arc::new(Service::new(pool, ctx.bus().clone(), auto_refund_after)))
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
         Ok(())
     }
@@ -212,6 +303,14 @@ impl Module for StoreModule {
                 "store.orders_pending_expiry_idx",
                 "CREATE INDEX orders_pending_expiry_idx ON store.orders (expires_at) WHERE state = 'pending'",
             )
+            .index(
+                "store.payment_jobs_due_idx",
+                "CREATE INDEX payment_jobs_due_idx ON store.payment_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "store.order_attention_reason_idx",
+                "CREATE INDEX order_attention_reason_idx ON store.order_attention (reason, since)",
+            )
             .run()
             .await
     }
@@ -226,6 +325,8 @@ impl Module for StoreModule {
 
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod payment_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

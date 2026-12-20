@@ -27,6 +27,7 @@ pub struct VerifiedPayment {
 pub enum PaidOutcome {
     Paid,
     PaidAfterCancel,
+    Mismatch,
     Unchanged,
 }
 
@@ -41,11 +42,15 @@ macro_rules! ts {
 }
 
 const ORDER_SQL: &str = concat!(
-    "SELECT id, user_id, source, state, currency, total, attention, ",
-    ts!("attention_since"),
-    ", ",
+    "SELECT id, user_id, source, state, currency, total, ",
     ts!("created_at"),
     " FROM store.orders WHERE id = $1"
+);
+
+const ATTENTION_SQL: &str = concat!(
+    "SELECT reason, ",
+    ts!("since"),
+    " FROM store.order_attention WHERE order_id = $1"
 );
 
 const LINES_SQL: &str = "SELECT idx, product_id, kind, external_ref, title, quantity, unit_price \
@@ -69,13 +74,12 @@ SELECT $1, t.idx, t.product_id, t.kind, t.external_ref, t.title, t.quantity, t.u
   FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::bigint[]) \
     AS t(idx, product_id, kind, external_ref, title, quantity, unit_price)";
 
-const LOCK_ORDER_PRODUCTS_SQL: &str = "\
+pub(crate) const LOCK_ORDER_PRODUCTS_SQL: &str = "\
 SELECT 1 FROM store.products WHERE id IN (SELECT product_id FROM store.order_lines WHERE order_id = $1) \
  ORDER BY id FOR NO KEY UPDATE";
 
 const MARK_PAID_SQL: &str = "\
 UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $2, payment_ref = $3, \
-       attention = $4, attention_since = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, \
        updated_at = now() \
  WHERE id = $1";
 
@@ -91,9 +95,12 @@ UPDATE store.stock_levels s SET level = GREATEST(s.level - q.qty, 0), updated_at
          WHERE order_id = $1 GROUP BY product_id) q \
  WHERE s.product_id = q.product_id";
 
-const FLAG_ORDER_SQL: &str = "\
-UPDATE store.orders SET attention = $2, attention_since = now(), updated_at = now() \
- WHERE id = $1 AND attention IS NULL";
+pub(crate) const FLAG_ORDER_SQL: &str = "\
+INSERT INTO store.order_attention (order_id, reason) VALUES ($1, $2) ON CONFLICT DO NOTHING";
+
+const RECORD_MISMATCH_SQL: &str = "\
+INSERT INTO store.payment_mismatches (provider, payment_ref, order_id, amount, currency) \
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING";
 
 const FLAG_SHORT_SQL: &str = "\
 WITH short AS ( \
@@ -102,10 +109,12 @@ WITH short AS ( \
        < COALESCE((SELECT sum(l.quantity) FROM store.order_lines l \
                     WHERE l.product_id = u.pid AND l.committed), 0) \
 ) \
-UPDATE store.orders o SET attention = 'out_of_stock', attention_since = now(), updated_at = now() \
+INSERT INTO store.order_attention (order_id, reason) \
+SELECT o.id, 'out_of_stock' FROM store.orders o \
  WHERE o.id IN (SELECT l.order_id FROM store.order_lines l JOIN short ON short.pid = l.product_id \
                  WHERE l.committed) \
-   AND o.state = 'paid' AND o.attention IS NULL AND ($2::text IS NULL OR o.id = $2)";
+   AND o.state = 'paid' AND ($2::text IS NULL OR o.id = $2) \
+ON CONFLICT DO NOTHING";
 
 const RELEASE_REFLECTED_SQL: &str = "\
 UPDATE store.order_lines l SET committed = false \
@@ -117,21 +126,19 @@ const CANCEL_EXPIRED_SQL: &str = "\
 WITH due AS ( \
   SELECT id FROM store.orders WHERE state = 'pending' AND expires_at <= now() \
    ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED \
+), cancelled AS ( \
+  UPDATE store.orders o SET state = 'cancelled', cancelled_at = now(), updated_at = now() \
+    FROM due WHERE o.id = due.id RETURNING o.id \
+), expiring AS ( \
+  INSERT INTO store.payment_jobs (kind, order_id, provider, ref) \
+  SELECT 'expire_checkout', s.order_id, s.provider, s.session_id \
+    FROM store.payment_sessions s JOIN cancelled c ON c.id = s.order_id \
+   WHERE s.session_id IS NOT NULL \
+  ON CONFLICT DO NOTHING \
 ) \
-UPDATE store.orders o SET state = 'cancelled', cancelled_at = now(), updated_at = now() \
-  FROM due WHERE o.id = due.id";
+SELECT count(*)::bigint FROM cancelled";
 
-type OrderRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    Option<String>,
-    Option<String>,
-    String,
-);
+type OrderRow = (String, String, String, String, String, i64, String);
 
 type LineRow = (i32, String, String, String, String, i64, i64);
 
@@ -154,6 +161,7 @@ fn parse_reason(s: &str) -> Result<AttentionReason, Error> {
         "out_of_stock" => AttentionReason::OutOfStock,
         "paid_after_cancel" => AttentionReason::PaidAfterCancel,
         "refund_failed" => AttentionReason::RefundFailed,
+        "payment_mismatch" => AttentionReason::PaymentMismatch,
         other => return Err(internal(format!("unknown attention reason {other:?}"))),
     })
 }
@@ -184,8 +192,52 @@ fn check_cart(lines: &[CartLine], idempotency_key: &str) -> Result<(), Error> {
 }
 
 pub(crate) async fn cancel_expired_on(conn: &mut PgConnection, batch: i64) -> Result<i64, sqlx::Error> {
-    let done = sqlx::query(CANCEL_EXPIRED_SQL).bind(batch).execute(conn).await?;
-    Ok(done.rows_affected() as i64)
+    sqlx::query_scalar(CANCEL_EXPIRED_SQL).bind(batch).fetch_one(conn).await
+}
+
+pub(crate) fn reason_name(reason: AttentionReason) -> &'static str {
+    match reason {
+        AttentionReason::OutOfStock => "out_of_stock",
+        AttentionReason::PaidAfterCancel => "paid_after_cancel",
+        AttentionReason::RefundFailed => "refund_failed",
+        AttentionReason::PaymentMismatch => "payment_mismatch",
+    }
+}
+
+pub(crate) async fn flag_on(conn: &mut PgConnection, order_id: &str, reason: AttentionReason) -> Result<(), Error> {
+    sqlx::query(FLAG_ORDER_SQL)
+        .bind(order_id)
+        .bind(reason_name(reason))
+        .execute(conn)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+pub(crate) async fn event_lines_on(
+    conn: &mut PgConnection,
+    order_id: &str,
+    source: &str,
+) -> Result<Vec<storeevents::Line>, Error> {
+    let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
+        .bind(order_id)
+        .fetch_all(conn)
+        .await
+        .map_err(internal)?;
+    Ok(lines
+        .into_iter()
+        .map(
+            |(idx, product_id, kind, external_ref, _, quantity, unit_price)| storeevents::Line {
+                index: idx as u32,
+                product_id,
+                kind,
+                source: source.to_owned(),
+                external_ref,
+                quantity,
+                unit_price,
+            },
+        )
+        .collect())
 }
 
 async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Option<&str>) -> Result<(), Error> {
@@ -270,25 +322,33 @@ impl Service {
             return Err(Error::not_found("no such order"));
         };
         if fact.currency != currency || fact.amount != total {
-            return Err(Error::invalid(format!(
-                "payment of {} {} does not match order total {total} {currency}",
-                fact.amount, fact.currency
-            )));
+            sqlx::query(RECORD_MISMATCH_SQL)
+                .bind(&fact.provider)
+                .bind(&fact.payment_ref)
+                .bind(&fact.order_id)
+                .bind(fact.amount)
+                .bind(&fact.currency)
+                .execute(&mut *conn)
+                .await
+                .map_err(internal)?;
+            flag_on(conn, &fact.order_id, AttentionReason::PaymentMismatch).await?;
+            return Ok(PaidOutcome::Mismatch);
         }
-        let (outcome, attention) = match state.as_str() {
-            "pending" => (PaidOutcome::Paid, None),
-            // A verified payment for a cancelled order revives it as paid, flagged for the operator.
-            "cancelled" => (PaidOutcome::PaidAfterCancel, Some("paid_after_cancel")),
+        let outcome = match state.as_str() {
+            "pending" => PaidOutcome::Paid,
+            "cancelled" => PaidOutcome::PaidAfterCancel,
             _ => return Ok(PaidOutcome::Unchanged),
         };
         sqlx::query(MARK_PAID_SQL)
             .bind(&fact.order_id)
             .bind(&fact.provider)
             .bind(&fact.payment_ref)
-            .bind(attention)
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
+        if outcome == PaidOutcome::PaidAfterCancel {
+            flag_on(conn, &fact.order_id, AttentionReason::PaidAfterCancel).await?;
+        }
         sqlx::query("DELETE FROM store.reservations WHERE hold_id = $1")
             .bind(&fact.order_id)
             .execute(&mut *conn)
@@ -306,12 +366,7 @@ impl Service {
                 .await
                 .map_err(internal)?;
             if short {
-                sqlx::query(FLAG_ORDER_SQL)
-                    .bind(&fact.order_id)
-                    .bind("out_of_stock")
-                    .execute(&mut *conn)
-                    .await
-                    .map_err(internal)?;
+                flag_on(conn, &fact.order_id, AttentionReason::OutOfStock).await?;
             }
         } else {
             let products: Vec<String> = sqlx::query_scalar(
@@ -323,30 +378,12 @@ impl Service {
             .map_err(internal)?;
             flag_short_on(conn, &products, Some(&fact.order_id)).await?;
         }
-        let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
-            .bind(&fact.order_id)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(internal)?;
         let paid = storeevents::OrderPaid {
             order_id: fact.order_id.clone(),
             user_id,
             currency,
             total,
-            lines: lines
-                .into_iter()
-                .map(
-                    |(idx, product_id, kind, external_ref, _, quantity, unit_price)| storeevents::Line {
-                        index: idx as u32,
-                        product_id,
-                        kind,
-                        source: source.clone(),
-                        external_ref,
-                        quantity,
-                        unit_price,
-                    },
-                )
-                .collect(),
+            lines: event_lines_on(conn, &fact.order_id, &source).await?,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_PAID, &paid)
@@ -488,7 +525,7 @@ pub(crate) async fn load_order_on(conn: &mut PgConnection, order_id: &str) -> Re
         .fetch_optional(&mut *conn)
         .await
         .map_err(internal)?;
-    let Some((id, user_id, source, state, currency, total, attention, since, created_at)) = row else {
+    let Some((id, user_id, source, state, currency, total, created_at)) = row else {
         return Ok(None);
     };
     let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
@@ -510,13 +547,21 @@ pub(crate) async fn load_order_on(conn: &mut PgConnection, order_id: &str) -> Re
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let attention = match (attention, since) {
-        (Some(reason), Some(since)) => Some(Attention {
-            reason: parse_reason(&reason)?,
-            since,
-        }),
-        _ => None,
-    };
+    let flags: Vec<(String, String)> = sqlx::query_as(ATTENTION_SQL)
+        .bind(order_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(internal)?;
+    let mut attention = flags
+        .into_iter()
+        .map(|(reason, since)| {
+            Ok(Attention {
+                reason: parse_reason(&reason)?,
+                since,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    attention.sort_by_key(|a| a.reason);
     Ok(Some(Order {
         id,
         user_id,
