@@ -2,7 +2,7 @@ use super::*;
 
 /// The sync passes of one source share `erp.sync_state` and the fake ERP's tables, so the sync
 /// tests run one at a time and each asserts only on its own references and orders.
-static SYNC_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SYNC_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn product(external_ref: &str, level: i64) -> ErpProduct {
     ErpProduct {

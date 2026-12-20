@@ -9,6 +9,7 @@
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
 //! `store.reserve`, so two checkouts racing for the last unit cannot both win.
 
+mod admin;
 mod capabilities;
 mod catalog;
 pub mod conformance;
@@ -19,6 +20,7 @@ mod payments;
 mod reconcile;
 mod refunds;
 mod rfc3339;
+mod secrets;
 mod service;
 mod stock;
 mod sweep;
@@ -38,6 +40,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
+use sealing::Kek;
 use storeapi::{CatalogFeed, Fulfillment, Orders, Storefront};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
@@ -120,6 +123,13 @@ CREATE TABLE IF NOT EXISTS store.payment_mismatches (
 	currency    text        NOT NULL,
 	created_at  timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT payment_mismatches_pkey PRIMARY KEY (provider, payment_ref)
+);
+
+CREATE TABLE IF NOT EXISTS store.secrets (
+	name       text        CONSTRAINT secrets_pkey PRIMARY KEY,
+	nonce      bytea       NOT NULL,
+	sealed     bytea       NOT NULL,
+	updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS store.payment_sessions (
@@ -287,11 +297,13 @@ $fn$;
 pub struct StoreModule {
     svc: OnceLock<Arc<Service>>,
     fake: OnceLock<Arc<FakeProvider>>,
+    kek: OnceLock<Option<Kek>>,
     worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
 }
 
-/// The HMAC secret of the `fake` payment provider; unset or empty leaves the fake unregistered.
-pub const FAKE_SECRET_ENV: &str = "STORE_FAKE_SECRET";
+/// The KEK the store's secrets are sealed under; unset refuses secret writes and leaves the fake
+/// provider unregistered.
+pub const SECRETS_KEK_ENV: &str = "STORE_SECRETS_KEK";
 
 impl StoreModule {
     pub fn new() -> StoreModule {
@@ -326,12 +338,11 @@ impl Module for StoreModule {
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
-        if let Some(secret) = std::env::var(FAKE_SECRET_ENV).ok().filter(|s| !s.trim().is_empty()) {
-            let fake = Arc::new(FakeProvider::new(pool, secret.trim().as_bytes(), ""));
-            fake.set_sink(Arc::new(webhooks::InProcessSink(Arc::downgrade(&svc))));
-            svc.add_provider(fake.clone()).map_err(|e| anyhow::anyhow!(e.msg))?;
-            let _ = self.fake.set(fake);
-        }
+        let kek = Kek::from_env_value(SECRETS_KEK_ENV, std::env::var_os(SECRETS_KEK_ENV))?;
+        let _ = self.kek.set(kek);
+        let fake = Arc::new(FakeProvider::unkeyed(pool, ""));
+        fake.set_sink(Arc::new(webhooks::InProcessSink(Arc::downgrade(&svc))));
+        let _ = self.fake.set(fake);
         ctx.registry()
             .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
@@ -407,7 +418,18 @@ impl Module for StoreModule {
         });
         ctx.bus()
             .on_tx_raw(reconcile::RECONCILE_SUB, schedulerevents::FIRED.topic(), reconcile);
-        ctx.mount(webhooks::router(svc.clone(), self.fake.get().cloned()));
+        let fake = self
+            .fake
+            .get()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("store.register must run before init"))?;
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::StoreAdmin::new(
+            svc.clone(),
+            fake.clone(),
+            self.kek.get().cloned().flatten(),
+        ));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
+        ctx.mount(webhooks::router(svc.clone(), Some(fake)));
         for op in storeapi::storefront_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -435,6 +457,9 @@ impl Module for StoreModule {
     }
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        if let (Some(fake), Some(Some(kek))) = (self.fake.get(), self.kek.get()) {
+            arm_fake(&self.svc(), fake, kek).await;
+        }
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let task = reconcile::spawn_worker(self.svc(), stop_rx);
         *self.worker.lock().unwrap() = Some((stop_tx, task));
@@ -450,12 +475,38 @@ impl Module for StoreModule {
     }
 }
 
+/// Keys the fake with its sealed webhook secret and registers it; returns whether it is registered.
+pub(crate) async fn arm_fake(svc: &Service, fake: &Arc<FakeProvider>, kek: &Kek) -> bool {
+    match secrets::load_secret(&svc.pool, kek, secrets::FAKE_WEBHOOK_SECRET).await {
+        Ok(Some(secret)) => {
+            fake.set_secret(secret.as_bytes());
+            if svc.provider(FAKE).is_some() {
+                return true;
+            }
+            match svc.add_provider(fake.clone()) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e.msg, "store: the fake provider was not registered");
+                    false
+                }
+            }
+        }
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!(error = %e, "store: the fake provider stays unregistered");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
 mod payment_tests;
+#[cfg(test)]
+mod secret_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

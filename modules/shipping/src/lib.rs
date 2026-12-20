@@ -6,6 +6,7 @@
 //! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows.
 
 mod address;
+mod admin;
 mod capabilities;
 pub mod conformance;
 mod fulfil;
@@ -197,6 +198,8 @@ impl Module for ShippingModule {
         ctx.bus()
             .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::ShippingAdmin::new(svc.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in shippingapi::delivery_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);

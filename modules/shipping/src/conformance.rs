@@ -2,6 +2,7 @@
 //! against a pool that cannot connect: an at-cap value passes the guard and fails later, an
 //! over-cap value is `Invalid` before any statement.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opsapi::{Identity, Status};
@@ -11,7 +12,11 @@ use async_trait::async_trait;
 use opsapi::Error;
 use storeapi::Orders;
 
+use crate::admin::{ShippingAdmin, ADMIN_KEY_PREFIX, MARK_DELIVERED};
 use crate::service::Service;
+
+/// The byte cap the provider applies to every `cp.invoke` input value.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 const PROBE_USER: &str = "00000000-0000-4000-8000-000000000000";
@@ -138,6 +143,38 @@ pub fn conformance_record_tracking_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_record_idempotency_key_rejected(len: usize) -> bool {
     record_rejected(String::new(), text(len))
+}
+
+fn delivered_rejected(input: BTreeMap<String, String>, request_id: String) -> bool {
+    use controlplane::Provider;
+    rejected(|svc| async move {
+        ShippingAdmin::new(Arc::new(svc))
+            .invoke(controlplane::InvokeCall {
+                module: "shipping".into(),
+                action: MARK_DELIVERED.into(),
+                entity: None,
+                input,
+                expected_revision: None,
+                reason: None,
+                operator: String::new(),
+                item: Some(PROBE_ID.into()),
+                items: Vec::new(),
+                request_id: Some(request_id),
+            })
+            .await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    delivered_rejected([("value".to_string(), text(len))].into(), "k".into())
+}
+
+/// The status record key `admin:<request id>`, `len` bytes in all, executed through
+/// `ShippingAdmin::invoke`.
+#[doc(hidden)]
+pub fn conformance_admin_status_key_rejected(len: usize) -> bool {
+    delivered_rejected(BTreeMap::new(), text(len.saturating_sub(ADMIN_KEY_PREFIX.len())))
 }
 
 #[doc(hidden)]

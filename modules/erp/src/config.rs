@@ -60,7 +60,7 @@ pub(crate) struct OdooSettings {
     pub(crate) kek: Kek,
 }
 
-fn text(env: Env, name: &str) -> anyhow::Result<Option<String>> {
+pub(crate) fn text(env: Env, name: &str) -> anyhow::Result<Option<String>> {
     match env(name) {
         None => Ok(None),
         Some(raw) => {

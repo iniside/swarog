@@ -10,13 +10,6 @@ fn aad(name: &str) -> Vec<u8> {
 }
 
 /// Seals `value` under `kek` as the secret `name`, replacing the one stored before.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no caller outside the tests until the erp admin page of step 10b"
-    )
-)]
 pub(crate) async fn store_secret(pool: &PgPool, kek: &Kek, name: &str, value: &str) -> anyhow::Result<()> {
     let (nonce, sealed) = sealing::seal(kek, &aad(name), value.as_bytes())?;
     sqlx::query(

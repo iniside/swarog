@@ -14,6 +14,8 @@ category = "economy"
 lifecycle = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The ERP page of the control plane.
+controlplane = { workspace = true }
 # The delivery address of a paid order, and the shipped report of a done picking.
 shippingapi = { workspace = true }
 # The catalog feed the sync writes products, levels and retirements through.

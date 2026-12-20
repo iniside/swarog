@@ -9,8 +9,10 @@
 //! One adapter per process, chosen by `ERP_PROVIDER`: `fake` or `odoo` (JSON-2).
 
 mod adapter;
+mod admin;
 mod anonymize;
 mod config;
+pub mod conformance;
 mod fake;
 mod odoo;
 mod projection;
@@ -30,6 +32,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
+use sealing::Kek;
 use shippingapi::Shipments;
 use storeapi::CatalogFeed;
 
@@ -126,13 +129,6 @@ CREATE TABLE IF NOT EXISTS erp.skipped_products (
 	CONSTRAINT skipped_products_pkey PRIMARY KEY (source, external_ref)
 );
 
-CREATE TABLE IF NOT EXISTS erp.secrets (
-	name       text        CONSTRAINT secrets_pkey PRIMARY KEY,
-	nonce      bytea       NOT NULL,
-	sealed     bytea       NOT NULL,
-	updated_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (
 	user_id         text        CONSTRAINT anonymize_attempts_pkey PRIMARY KEY,
 	attempts        integer     NOT NULL DEFAULT 0,
@@ -142,6 +138,26 @@ CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (
 );
 "#;
 
+const SECRETS_DDL: &str = r#"
+CREATE SCHEMA IF NOT EXISTS erp;
+
+CREATE TABLE IF NOT EXISTS erp.secrets (
+	name       text        CONSTRAINT secrets_pkey PRIMARY KEY,
+	nonce      bytea       NOT NULL,
+	sealed     bytea       NOT NULL,
+	updated_at timestamptz NOT NULL DEFAULT now()
+);
+"#;
+
+pub async fn set_odoo_key(pool: &sqlx::PgPool, kek: Option<OsString>, key: &str) -> anyhow::Result<()> {
+    let kek = Kek::required(SECRETS_KEK_ENV, kek)?;
+    if key.trim().is_empty() {
+        anyhow::bail!("erp: the Odoo API key is empty");
+    }
+    Ddl::new(pool).sql(SECRETS_DDL).run().await?;
+    secrets::store_secret(pool, &kek, secrets::ODOO_API_KEY, key).await
+}
+
 type Workers = (tokio::sync::watch::Sender<bool>, Vec<tokio::task::JoinHandle<()>>);
 
 pub struct ErpModule {
@@ -150,6 +166,7 @@ pub struct ErpModule {
     svc: OnceLock<Arc<Service>>,
     odoo: OnceLock<Arc<odoo::OdooErp>>,
     anonymize: OnceLock<bool>,
+    setup: Arc<OnceLock<admin::Setup>>,
     worker: Mutex<Option<Workers>>,
 }
 
@@ -171,6 +188,7 @@ impl ErpModule {
             svc: OnceLock::new(),
             odoo: OnceLock::new(),
             anonymize: OnceLock::new(),
+            setup: Arc::new(OnceLock::new()),
             worker: Mutex::new(None),
         }
     }
@@ -232,8 +250,21 @@ impl Module for ErpModule {
             config::ProviderKind::Fake => None,
             config::ProviderKind::Odoo => Some(config::odoo_settings(self.env)?),
         };
+        let mut setup = admin::Setup {
+            kind,
+            url: odoo_settings.as_ref().map(|s| s.base.to_string()),
+            database: odoo_settings.as_ref().map(|s| s.database.clone()),
+            allowlist: config::text(self.env, OUTBOUND_ALLOWLIST_ENV)?,
+            anonymize,
+            kek: match &odoo_settings {
+                Some(s) => Some(s.kek.clone()),
+                None => Kek::from_env_value(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?,
+            },
+            odoo: None,
+        };
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .sql(SECRETS_DDL)
             .index(
                 "erp.order_jobs_due_idx",
                 "CREATE INDEX order_jobs_due_idx ON erp.order_jobs (next_attempt_at) WHERE state = 'pending'",
@@ -249,16 +280,20 @@ impl Module for ErpModule {
             Some(settings) => {
                 let odoo = Arc::new(odoo::connect(pool, settings).await?);
                 let _ = self.odoo.set(odoo.clone());
+                setup.odoo = Some(odoo.clone());
                 odoo
             }
         };
         let _ = self.svc().adapter.set(adapter);
         let _ = self.anonymize.set(anonymize);
+        let _ = self.setup.set(setup);
         Ok(())
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::ErpAdmin::new(svc.clone(), self.setup.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = svc.shipments.set(
             ctx.registry()
                 .require::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY),

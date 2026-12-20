@@ -24,13 +24,6 @@ impl FakeErp {
         FakeErp { pool }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the fake ERP controls of step 10b"
-        )
-    )]
     pub(crate) async fn complete_picking(&self, reference: &str, tracking: &str) -> Result<bool, ErpError> {
         let done = sqlx::query(
             "UPDATE erp.fake_sales_orders SET picking_done = true, tracking = $2 WHERE reference = $1 AND state = 'sale'",
@@ -44,13 +37,6 @@ impl FakeErp {
         Ok(done > 0)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the fake ERP controls of step 10b"
-        )
-    )]
     pub(crate) async fn put_product(&self, p: &ErpProduct) -> Result<(), ErpError> {
         sqlx::query(
             "INSERT INTO erp.fake_products (external_ref, title, description, price, currency, active, level) \
@@ -71,13 +57,6 @@ impl FakeErp {
         Ok(())
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the fake ERP controls of step 10b"
-        )
-    )]
     pub(crate) async fn remove_product(&self, external_ref: &str) -> Result<(), ErpError> {
         sqlx::query("DELETE FROM erp.fake_products WHERE external_ref = $1")
             .bind(external_ref)
@@ -85,6 +64,17 @@ impl FakeErp {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    pub(crate) async fn set_level(&self, external_ref: &str, level: i64) -> Result<bool, ErpError> {
+        let done = sqlx::query("UPDATE erp.fake_products SET level = $2 WHERE external_ref = $1")
+            .bind(external_ref)
+            .bind(level)
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?
+            .rows_affected();
+        Ok(done > 0)
     }
 
     async fn move_level(conn: &mut sqlx::PgConnection, lines: &str, sign: i64) -> Result<(), ErpError> {

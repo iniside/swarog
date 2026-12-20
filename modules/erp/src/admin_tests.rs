@@ -1,0 +1,435 @@
+use std::collections::BTreeMap;
+
+use opsapi::Status;
+use sealing::Kek;
+use sqlx::PgPool;
+use testdb::test_pool;
+
+use super::*;
+use crate::adapter::ErpAdapter;
+use crate::odoo::double::OdooDouble;
+use crate::secrets::load_secret;
+use crate::tests::odoo::SECRETS_SERIAL;
+use crate::tests::sync::SYNC_SERIAL;
+use crate::tests::{kit, uuid};
+
+const KEK: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
+
+fn setup(kind: ProviderKind, kek: Option<&str>) -> Arc<OnceLock<Setup>> {
+    setup_with(kind, kek, None)
+}
+
+fn setup_with(kind: ProviderKind, kek: Option<&str>, odoo: Option<Arc<OdooErp>>) -> Arc<OnceLock<Setup>> {
+    let cell = Arc::new(OnceLock::new());
+    let _ = cell.set(Setup {
+        kind,
+        url: Some("http://127.0.0.1:8069/".into()),
+        database: Some("shop".into()),
+        allowlist: Some("127.0.0.1".into()),
+        anonymize: true,
+        kek: kek.map(|k| Kek::parse(SECRETS_KEK_ENV, k).unwrap()),
+        odoo,
+    });
+    cell
+}
+
+fn call(action: &str, item: Option<&str>, input: &[(&str, &str)]) -> InvokeCall {
+    InvokeCall {
+        module: MODULE.into(),
+        action: action.into(),
+        entity: None,
+        input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        expected_revision: None,
+        reason: None,
+        operator: "tester".into(),
+        item: item.map(String::from),
+        items: Vec::new(),
+        request_id: Some("r1".into()),
+    }
+}
+
+fn query(contribution: &str) -> PanelQuery {
+    PanelQuery {
+        module: MODULE.into(),
+        contribution: contribution.into(),
+        entity: None,
+        search: None,
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: BTreeMap::new(),
+        refs: Vec::new(),
+    }
+}
+
+async fn rows(a: &ErpAdmin, contribution: &str) -> Vec<Row> {
+    match a.panel(query(contribution)).await.unwrap().primitive {
+        Primitive::DataTable(t) => t.rows,
+        Primitive::Empty { .. } => Vec::new(),
+        other => panic!("expected a data table, got {other:?}"),
+    }
+}
+
+fn find<'a>(rows: &'a [Row], first: &str) -> Option<&'a Row> {
+    rows.iter().find(|r| r.cells[0].value == first)
+}
+
+async fn forget_key(pool: &PgPool) {
+    sqlx::query("DELETE FROM erp.secrets WHERE name = $1")
+        .bind(ODOO_API_KEY)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn fake_product_row(pool: &PgPool, reference: &str) -> Option<(String, i64, bool, i64)> {
+    sqlx::query_as("SELECT title, price, active, level FROM erp.fake_products WHERE external_ref = $1")
+        .bind(reference)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+fn product_input(reference: &str, title: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (FIELD_REFERENCE, reference.to_string()),
+        (FIELD_TITLE, title.to_string()),
+        (FIELD_PRICE, "4999".to_string()),
+        (FIELD_CURRENCY, "PLN".to_string()),
+        (FIELD_ACTIVE, "true".to_string()),
+        (FIELD_LEVEL, "3".to_string()),
+    ]
+}
+
+fn pairs<'a>(v: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    v.iter().map(|(k, s)| (*k, s.as_str())).collect()
+}
+
+#[test]
+fn every_write_needs_more_than_viewer() {
+    let m = manifest();
+    assert!(!m.actions.is_empty());
+    for a in &m.actions {
+        assert!(a.min_role > Role::Viewer, "{} is open to viewers", a.id);
+        let want = if a.id == SET_KEY { Role::Admin } else { Role::Operator };
+        assert_eq!(a.min_role, want, "{}", a.id);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_key_seals_the_key_and_never_reads_it_back() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SECRETS_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    forget_key(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Odoo, Some(KEK)));
+    let secret = format!("odoo-key-{}", uuid());
+
+    let out = a.invoke(call(SET_KEY, None, &[(FIELD_KEY, "  ")])).await.unwrap();
+    assert!(matches!(out, InvokeOutcome::FieldErrors(_)), "{out:?}");
+
+    let out = a.invoke(call(SET_KEY, None, &[(FIELD_KEY, &secret)])).await.unwrap();
+    let InvokeOutcome::Ok { message, reveal, .. } = &out else {
+        panic!("expected ok, got {out:?}");
+    };
+    assert!(reveal.is_none());
+    assert!(
+        message.contains("set") && message.contains("once it starts"),
+        "{message}"
+    );
+    assert!(!format!("{out:?}").contains(&secret));
+
+    let kek = Kek::parse(SECRETS_KEK_ENV, KEK).unwrap();
+    assert_eq!(
+        load_secret(&pool, &kek, ODOO_API_KEY).await.unwrap(),
+        Some(secret.clone())
+    );
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM erp.secrets WHERE name = $1")
+        .bind(ODOO_API_KEY)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!sealed.windows(secret.len()).any(|w| w == secret.as_bytes()));
+
+    for panel in [CONNECTION, API_KEY] {
+        let body = a.panel(query(panel)).await.unwrap();
+        assert!(!format!("{body:?}").contains(&secret), "{panel} shows the key");
+    }
+    assert_eq!(a.panel(query(API_KEY)).await.unwrap().tag.as_deref(), Some("set"));
+
+    let out = a.invoke(call(SET_KEY, None, &[(FIELD_KEY, "second")])).await.unwrap();
+    assert!(format!("{out:?}").contains("replaced"), "{out:?}");
+
+    let no_kek = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Odoo, None));
+    let e = no_kek
+        .invoke(call(SET_KEY, None, &[(FIELD_KEY, "third")]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Unavailable);
+    assert!(e.msg.contains(SECRETS_KEK_ENV), "{}", e.msg);
+    assert_eq!(
+        load_secret(&pool, &kek, ODOO_API_KEY).await.unwrap().as_deref(),
+        Some("second")
+    );
+    forget_key(&pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_key_reloads_the_running_adapter() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SECRETS_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    forget_key(&pool).await;
+    let double = OdooDouble::start().await;
+    let odoo = Arc::new(double.odoo());
+    let a = ErpAdmin::new(
+        k.svc.clone(),
+        setup_with(ProviderKind::Odoo, Some(KEK), Some(odoo.clone())),
+    );
+    let fresh = format!("odoo-key-{}", uuid());
+
+    let out = a.invoke(call(SET_KEY, None, &[(FIELD_KEY, &fresh)])).await.unwrap();
+    assert!(format!("{out:?}").contains("uses it now"), "{out:?}");
+    let _ = odoo.find_sales_order("order-1").await;
+
+    let sent: Vec<Option<String>> = double
+        .seen()
+        .into_iter()
+        .map(|r| r.headers.get("authorization").cloned())
+        .collect();
+    assert!(!sent.is_empty(), "the adapter called the double");
+    for auth in sent {
+        assert_eq!(auth, Some(format!("bearer {fresh}")));
+    }
+    forget_key(&pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_odoo_key_seals_what_load_secret_opens() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SECRETS_SERIAL.lock().await;
+    let _ = kit(&pool).await;
+    forget_key(&pool).await;
+    let secret = format!("odoo-key-{}", uuid());
+
+    let e = crate::set_odoo_key(&pool, None, &secret).await.unwrap_err();
+    assert!(format!("{e:#}").contains(SECRETS_KEK_ENV), "{e:#}");
+    let e = crate::set_odoo_key(&pool, Some(KEK.into()), " \n").await.unwrap_err();
+    assert!(format!("{e:#}").contains("empty"), "{e:#}");
+    assert_eq!(
+        load_secret(&pool, &Kek::parse(SECRETS_KEK_ENV, KEK).unwrap(), ODOO_API_KEY)
+            .await
+            .unwrap(),
+        None
+    );
+
+    crate::set_odoo_key(&pool, Some(KEK.into()), &secret).await.unwrap();
+    let kek = Kek::parse(SECRETS_KEK_ENV, KEK).unwrap();
+    assert_eq!(load_secret(&pool, &kek, ODOO_API_KEY).await.unwrap(), Some(secret));
+    forget_key(&pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fake_controls_change_the_fake_tables() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    sqlx::query("DELETE FROM erp.fake_products WHERE external_ref LIKE 'ADM-%' OR external_ref LIKE 'ODO-%'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    let reference = format!("ADM-{}", uuid());
+
+    let input = product_input(&reference, "Pan");
+    let out = a.invoke(call(ADD_PRODUCT, None, &pairs(&input))).await.unwrap();
+    assert!(matches!(out, InvokeOutcome::Ok { .. }), "{out:?}");
+    assert_eq!(
+        fake_product_row(&pool, &reference).await,
+        Some(("Pan".into(), 4999, true, 3))
+    );
+    let out = a.invoke(call(ADD_PRODUCT, None, &pairs(&input))).await.unwrap();
+    assert!(matches!(out, InvokeOutcome::FieldErrors(_)), "{out:?}");
+
+    a.invoke(call(SET_LEVEL, Some(&reference), &[(FIELD_LEVEL, "7")]))
+        .await
+        .unwrap();
+    assert_eq!(fake_product_row(&pool, &reference).await.unwrap().3, 7);
+    let out = a
+        .invoke(call(SET_LEVEL, Some(&reference), &[(FIELD_LEVEL, "-1")]))
+        .await
+        .unwrap();
+    assert!(matches!(out, InvokeOutcome::FieldErrors(_)), "{out:?}");
+
+    let mut edit = product_input(&reference, "Big pan");
+    edit.retain(|(key, _)| *key != FIELD_REFERENCE);
+    edit.push((FIELD_ACTIVE, "false".into()));
+    edit.retain(|(key, v)| *key != FIELD_ACTIVE || v == "false");
+    a.invoke(call(EDIT_PRODUCT, Some(&reference), &pairs(&edit)))
+        .await
+        .unwrap();
+    assert_eq!(
+        fake_product_row(&pool, &reference).await,
+        Some(("Big pan".into(), 4999, false, 3))
+    );
+
+    let prep = PrepareCall {
+        module: MODULE.into(),
+        action: EDIT_PRODUCT.into(),
+        entity: None,
+        item: Some(reference.clone()),
+        items: Vec::new(),
+        operator: "tester".into(),
+    };
+    let Then::Form(f) = a.prepare(prep).await.unwrap() else {
+        panic!("edit product prepares a form");
+    };
+    let title = f.fields.iter().find(|f| f.key == FIELD_TITLE).unwrap();
+    assert_eq!(title.default.as_deref(), Some("Big pan"));
+
+    let listed = rows(&a, FAKE_PRODUCTS).await;
+    let row = find(&listed, &reference).expect("the fake product is listed");
+    assert_eq!(row.item.as_deref(), Some(reference.as_str()));
+    assert!(row.actions.contains(&SET_LEVEL.to_string()));
+
+    let order = uuid();
+    sqlx::query(
+        "INSERT INTO erp.fake_sales_orders (reference, customer, address, currency, lines, state) \
+         VALUES ($1, 'c', '{}'::jsonb, 'PLN', '[]'::jsonb, 'sale')",
+    )
+    .bind(&order)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let listed = rows(&a, FAKE_ORDERS).await;
+    let row = listed
+        .iter()
+        .find(|r| r.cells[1].value == order)
+        .expect("the sales order is listed");
+    assert_eq!(row.actions, vec![COMPLETE_PICKING.to_string()]);
+    a.invoke(call(COMPLETE_PICKING, Some(&order), &[(FIELD_TRACKING, "DPD-1")]))
+        .await
+        .unwrap();
+    let picking: (bool, String) =
+        sqlx::query_as("SELECT picking_done, tracking FROM erp.fake_sales_orders WHERE reference = $1")
+            .bind(&order)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(picking, (true, "DPD-1".into()));
+    let e = a
+        .invoke(call(COMPLETE_PICKING, Some(&uuid()), &[(FIELD_TRACKING, "DPD-2")]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Conflict);
+
+    a.invoke(call(REMOVE_PRODUCT, Some(&reference), &[])).await.unwrap();
+    assert_eq!(fake_product_row(&pool, &reference).await, None);
+    sqlx::query("DELETE FROM erp.fake_sales_orders WHERE reference = $1")
+        .bind(&order)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fake_controls_are_refused_when_the_provider_is_odoo() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Odoo, None));
+    let reference = format!("ODO-{}", uuid());
+    let input = product_input(&reference, "Pan");
+    let calls = [
+        call(ADD_PRODUCT, None, &pairs(&input)),
+        call(EDIT_PRODUCT, Some(&reference), &pairs(&input)),
+        call(SET_LEVEL, Some(&reference), &[(FIELD_LEVEL, "1")]),
+        call(REMOVE_PRODUCT, Some(&reference), &[]),
+        call(COMPLETE_PICKING, Some(&reference), &[(FIELD_TRACKING, "T")]),
+    ];
+    for c in calls {
+        let action = c.action.clone();
+        let e = a.invoke(c).await.unwrap_err();
+        assert_eq!(e.status, Status::Conflict, "{action}");
+    }
+    assert_eq!(fake_product_row(&pool, &reference).await, None);
+    for panel in [FAKE_PRODUCTS, FAKE_ORDERS] {
+        assert!(matches!(
+            a.panel(query(panel)).await.unwrap().primitive,
+            Primitive::Empty { .. }
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_show_skipped_products_attention_rows_and_jobs() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    let skipped = format!("BAD-{}", uuid());
+    sqlx::query(
+        "INSERT INTO erp.skipped_products (source, external_ref, reason) VALUES ('admin-test', $1, 'negative price')",
+    )
+    .bind(&skipped)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let order = uuid();
+    sqlx::query(
+        "INSERT INTO erp.order_jobs (order_id, state, attempts, last_error) VALUES ($1, 'attention', 2, 'boom')",
+    )
+    .bind(&order)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO erp.attention (order_id, reason) VALUES ($1, 'refund_after_shipped'), ($1, 'address_purged')",
+    )
+    .bind(&order)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let listed = rows(&a, SKIPPED).await;
+    let row = find(&listed, &skipped).expect("the skipped product is listed");
+    assert_eq!(row.cells[1].value, "negative price");
+
+    let listed = rows(&a, ATTENTION).await;
+    let mut reasons: Vec<_> = listed
+        .iter()
+        .filter(|r| r.cells[0].value == order)
+        .map(|r| r.cells[1].value.clone())
+        .collect();
+    reasons.sort();
+    assert_eq!(
+        reasons,
+        vec!["address_purged".to_string(), "refund_after_shipped".to_string()]
+    );
+
+    let listed = rows(&a, JOBS).await;
+    let row = find(&listed, &order).expect("the attention job is listed");
+    assert_eq!(row.cells[1].value, "attention");
+    assert_eq!(row.cells[3].value, "boom");
+
+    assert!(matches!(
+        a.panel(query(SYNC)).await.unwrap().primitive,
+        Primitive::PropertyList(_)
+    ));
+
+    sqlx::query("DELETE FROM erp.attention WHERE order_id = $1")
+        .bind(&order)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM erp.order_jobs WHERE order_id = $1")
+        .bind(&order)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM erp.skipped_products WHERE source = 'admin-test' AND external_ref = $1")
+        .bind(&skipped)
+        .execute(&pool)
+        .await
+        .unwrap();
+}

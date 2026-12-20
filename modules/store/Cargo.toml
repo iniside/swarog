@@ -12,6 +12,8 @@ category = "economy"
 # reservations, orders and their lines). An impl crate — no OTHER module imports it; consumers use `storeapi`.
 [dependencies]
 lifecycle = { workspace = true }
+# The admin pages, contributed to controlplane::PROVIDER_SLOT.
+controlplane = { workspace = true }
 registry = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
@@ -32,6 +34,8 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 # The fake provider's webhook signature (HMAC-SHA256).
 ring = { workspace = true }
+# The fake provider's webhook secret is stored sealed under STORE_SECRETS_KEK.
+sealing = { workspace = true }
 # The webhook ingress and the fake's hosted page, mounted with `ctx.mount`.
 axum = { workspace = true }
 # The reconciliation worker's task, ticker and stop signal.

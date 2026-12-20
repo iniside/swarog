@@ -196,13 +196,6 @@ impl Service {
         self.providers.read().ok()?.by_name.get(name).cloned()
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the operator surface of step 10a"
-        )
-    )]
     pub fn provider_names(&self) -> Vec<String> {
         self.providers
             .read()

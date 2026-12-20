@@ -7,10 +7,15 @@ use std::sync::Arc;
 use opsapi::{Identity, Status};
 use storeapi::{CartLine, Offer, PriceSource, ProductDecl, ProductKind, StockLevel};
 
+use crate::admin::{StoreAdmin, REFUND};
+use crate::fake::FakeProvider;
 use crate::service::Service;
 
 #[doc(hidden)]
 pub use crate::fulfillment::MAX_FULFILLER_BYTES;
+
+/// The byte cap the provider applies to every `cp.invoke` input value.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 const PROBE_USER: &str = "00000000-0000-4000-8000-000000000000";
@@ -142,4 +147,27 @@ pub fn conformance_fulfilled_fulfiller_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_fulfilled_idempotency_key_rejected(len: usize) -> bool {
     fulfilled_rejected("f".into(), text(len))
+}
+
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    use controlplane::Provider;
+    rejected(|svc| async move {
+        let fake = Arc::new(FakeProvider::unkeyed(svc.pool.clone(), ""));
+        let admin = StoreAdmin::new(Arc::new(svc), fake, None);
+        admin
+            .invoke(controlplane::InvokeCall {
+                module: "store".into(),
+                action: REFUND.into(),
+                entity: None,
+                input: [("value".to_string(), text(len))].into(),
+                expected_revision: None,
+                reason: None,
+                operator: String::new(),
+                item: Some(PROBE_ID.into()),
+                items: Vec::new(),
+                request_id: None,
+            })
+            .await
+    })
 }

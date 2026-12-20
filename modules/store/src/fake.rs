@@ -55,7 +55,7 @@ struct Payload {
 /// `<unix seconds>.<body>`, in the `fake-signature` header as `t=<secs>,v1=<hex>`.
 pub struct FakeProvider {
     pool: PgPool,
-    key: hmac::Key,
+    key: RwLock<Option<hmac::Key>>,
     base_url: String,
     sink: RwLock<Option<Arc<dyn WebhookSink>>>,
 }
@@ -124,12 +124,32 @@ fn reversal(row: &SessionRow, reason: RefundReason) -> VerifiedReversal {
 
 impl FakeProvider {
     pub fn new(pool: PgPool, secret: &[u8], base_url: impl Into<String>) -> FakeProvider {
+        let fake = FakeProvider::unkeyed(pool, base_url);
+        fake.set_secret(secret);
+        fake
+    }
+
+    pub fn unkeyed(pool: PgPool, base_url: impl Into<String>) -> FakeProvider {
         FakeProvider {
             pool,
-            key: hmac::Key::new(hmac::HMAC_SHA256, secret),
+            key: RwLock::new(None),
             base_url: base_url.into(),
             sink: RwLock::new(None),
         }
+    }
+
+    pub fn set_secret(&self, secret: &[u8]) {
+        if let Ok(mut slot) = self.key.write() {
+            *slot = Some(hmac::Key::new(hmac::HMAC_SHA256, secret));
+        }
+    }
+
+    pub fn is_keyed(&self) -> bool {
+        self.key().is_some()
+    }
+
+    fn key(&self) -> Option<hmac::Key> {
+        self.key.read().ok().and_then(|k| k.clone())
     }
 
     pub fn set_sink(&self, sink: Arc<dyn WebhookSink>) {
@@ -138,18 +158,19 @@ impl FakeProvider {
         }
     }
 
-    pub fn sign(&self, body: &[u8], at_secs: u64) -> SignedWebhook {
+    pub fn sign(&self, body: &[u8], at_secs: u64) -> Option<SignedWebhook> {
+        let key = self.key()?;
         let mut signed = at_secs.to_string().into_bytes();
         signed.push(b'.');
         signed.extend_from_slice(body);
-        let tag = hmac::sign(&self.key, &signed);
-        SignedWebhook {
+        let tag = hmac::sign(&key, &signed);
+        Some(SignedWebhook {
             headers: vec![(
                 SIGNATURE_HEADER.to_owned(),
                 format!("t={at_secs},v1={}", hex(tag.as_ref())),
             )],
             body: body.to_vec(),
-        }
+        })
     }
 
     /// The hosted page: `Show` renders the session, `Pay` marks it paid and sends the signed
@@ -170,6 +191,9 @@ impl FakeProvider {
                 row.1, row.2, row.3, self.base_url, row.0
             )),
             (FakeAction::Pay, "open", true) => {
+                if !self.is_keyed() {
+                    return Err(Error::unavailable("the fake provider has no webhook secret"));
+                }
                 let paid: Option<SessionRow> = sqlx::query_as(
                     "UPDATE store.fake_sessions SET state = 'paid', updated_at = now() \
                       WHERE id = $1 AND state = 'open' AND expires_at > now() \
@@ -191,6 +215,9 @@ impl FakeProvider {
 
     /// Simulates the card holder's bank reversing a payment; sends the signed `chargeback` webhook.
     pub async fn chargeback(&self, payment_ref: &str) -> Result<SignedWebhook, Error> {
+        if !self.is_keyed() {
+            return Err(Error::unavailable("the fake provider has no webhook secret"));
+        }
         let id = payment_ref.strip_prefix(PAYMENT_PREFIX).unwrap_or_default();
         let row: Option<SessionRow> = sqlx::query_as(
             "UPDATE store.fake_sessions SET state = 'chargeback', updated_at = now() \
@@ -205,10 +232,12 @@ impl FakeProvider {
             return Err(Error::conflict("no paid payment to charge back"));
         };
         let reversal_ref = reversal(&row, RefundReason::Chargeback).reversal_ref;
-        Ok(self.send(&row, EventType::Chargeback, Some(reversal_ref)).await)
+        self.send(&row, EventType::Chargeback, Some(reversal_ref))
+            .await
+            .ok_or_else(|| Error::unavailable("the fake provider has no webhook secret"))
     }
 
-    async fn send(&self, row: &SessionRow, kind: EventType, reversal_ref: Option<String>) -> SignedWebhook {
+    async fn send(&self, row: &SessionRow, kind: EventType, reversal_ref: Option<String>) -> Option<SignedWebhook> {
         let payload = Payload {
             event_id: format!(
                 "evt_{}_{}",
@@ -227,14 +256,17 @@ impl FakeProvider {
             reversal_ref,
         };
         let body = serde_json::to_vec(&payload).unwrap_or_default();
-        let hook = self.sign(&body, now_secs());
+        let Some(hook) = self.sign(&body, now_secs()) else {
+            tracing::warn!("store: the fake provider has no webhook secret; its webhook was not sent");
+            return None;
+        };
         let sink = self.sink.read().ok().and_then(|s| s.clone());
         if let Some(sink) = sink {
             if let Err(e) = sink.deliver(FAKE, &hook).await {
                 tracing::warn!(error = %e, "store: the fake provider's webhook was not accepted; status() reconciles it");
             }
         }
-        hook
+        Some(hook)
     }
 }
 
@@ -302,6 +334,7 @@ impl PaymentProvider for FakeProvider {
         raw_body: &[u8],
     ) -> Result<Option<VerifiedEvent>, ProviderError> {
         let bad = || ProviderError::Rejected("bad webhook signature".into());
+        let key = self.key().ok_or_else(bad)?;
         let value = headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(SIGNATURE_HEADER))
@@ -326,7 +359,7 @@ impl PaymentProvider for FakeProvider {
         signed.push(b'.');
         signed.extend_from_slice(raw_body);
         // The signature is checked over the raw bytes before anything parses the body.
-        hmac::verify(&self.key, &signed, &tag).map_err(|_| bad())?;
+        hmac::verify(&key, &signed, &tag).map_err(|_| bad())?;
         let p: Payload = serde_json::from_slice(raw_body)
             .map_err(|e| ProviderError::Rejected(format!("malformed webhook body: {e}")))?;
         let fact = match p.kind {

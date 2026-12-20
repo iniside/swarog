@@ -1193,7 +1193,7 @@ pub fn game_backend_fleet_with_environment(
     wallet.overrideable_env = &["WALLET_DEV_SEED"];
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
-    store.overrideable_env = &["STORE_FAKE_SECRET"];
+    store.overrideable_env = &["STORE_SECRETS_KEK"];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());

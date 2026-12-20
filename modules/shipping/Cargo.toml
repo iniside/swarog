@@ -17,6 +17,8 @@ registry = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The Shipping page of the control plane.
+controlplane = { workspace = true }
 shippingapi = { workspace = true }
 # The edge register_server faces of the two shipping contracts (its own glue).
 shippingrpc = { workspace = true }

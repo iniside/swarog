@@ -193,8 +193,32 @@ async fn a_mismatched_payment_is_refunded_by_its_payment_ref() {
     assert_eq!(fake_state, "refunded", "the provider refunded the mismatched amount");
     let kept = order(&w.svc, &id).await;
     assert_eq!(kept.state, OrderState::Pending);
-    assert_eq!(reasons(&kept), vec![AttentionReason::PaymentMismatch]);
+    assert!(reasons(&kept).is_empty(), "the refund clears the mismatch");
+    let mismatches = count(
+        &pool,
+        "SELECT count(*) FROM store.payment_mismatches WHERE payment_ref = $1",
+        &wrong.payment_ref,
+    )
+    .await;
+    assert_eq!(mismatches, 0);
     assert_eq!(refunded_events(&pool, &id).await, 0);
+    let late = serde_json::to_vec(&serde_json::json!({
+        "event_id": unique("evt_"), "type": "refunded", "order_id": id, "payment_ref": wrong.payment_ref,
+        "amount": wrong.amount, "currency": wrong.currency, "reversal_ref": format!("fr_{session}"),
+    }))
+    .unwrap();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let hook = f.sign(&late, now).unwrap();
+    w.svc.ingest_webhook("fake", &hook.headers, &hook.body).await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM store.payment_jobs WHERE kind = 'refund' AND ref = $1")
+        .bind(&wrong.payment_ref)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "done");
     let deferred = count(
         &pool,
         "SELECT count(*) FROM store.early_reversals WHERE payment_ref = $1",
@@ -210,6 +234,33 @@ async fn a_mismatched_payment_is_refunded_by_its_payment_ref() {
             .status,
         Status::NotFound
     );
+    cleanup(&pool, &id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unkeyed_fake_refuses_to_pay_sign_or_verify() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let w = wired(&pool).await;
+    fake(&w.svc, &pool);
+    let (id, session) = open_at_fake(&w.svc, &pool).await;
+    let unkeyed = FakeProvider::unkeyed(pool.clone(), "");
+    assert!(!unkeyed.is_keyed());
+    let refused = unkeyed.hosted_page(&session, FakeAction::Pay).await.unwrap_err();
+    assert_eq!(refused.status, Status::Unavailable);
+    let state: String = sqlx::query_scalar("SELECT state FROM store.fake_sessions WHERE id = $1")
+        .bind(&session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "open");
+    assert!(unkeyed.sign(b"{}", 0).is_none());
+    let keyed = FakeProvider::new(pool.clone(), b"test-secret", "")
+        .sign(b"{}", 0)
+        .unwrap();
+    assert!(unkeyed.verify_webhook(&keyed.headers, &keyed.body).is_err());
+    let chargeback = unkeyed.chargeback(&format!("fp_{session}")).await.unwrap_err();
+    assert_eq!(chargeback.status, Status::Unavailable);
     cleanup(&pool, &id).await;
 }
 
@@ -230,14 +281,18 @@ async fn a_bad_signature_is_refused_with_no_inbox_row() {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let forged = FakeProvider::new(pool.clone(), b"another-secret", "").sign(&body, now);
+    let forged = FakeProvider::new(pool.clone(), b"another-secret", "")
+        .sign(&body, now)
+        .unwrap();
     let refused = w
         .svc
         .ingest_webhook("fake", &forged.headers, &forged.body)
         .await
         .unwrap_err();
     assert_eq!(refused.status, Status::Invalid);
-    let genuine = FakeProvider::new(pool.clone(), b"test-secret", "").sign(&body, now);
+    let genuine = FakeProvider::new(pool.clone(), b"test-secret", "")
+        .sign(&body, now)
+        .unwrap();
     let mut tampered = genuine.body.clone();
     tampered.extend_from_slice(b" ");
     let refused = w

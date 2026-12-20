@@ -1,0 +1,18 @@
+[package]
+name = "erpctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The erp operator CLI. `set-odoo-key` calls erp's own `set_odoo_key`, so the KEK parse, the seal
+# format and the secrets table stay in the module; no module depends on this tool.
+[[bin]]
+name = "erpctl"
+path = "src/main.rs"
+
+[dependencies]
+erp = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }

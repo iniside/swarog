@@ -96,6 +96,7 @@ members = [
     # Accounts operator CLI: `rotate-kek` re-seals the OIDC signing keys under a new KEK
     # through accounts' own reseal function.
     "tools/accountsctl",
+    "tools/erpctl",
     # Authz operator CLI: `grant-global` gives an OIDC client a global role on a kind through
     # authz's own checked write (the installer grants lore's bridge client).
     "tools/authzctl",

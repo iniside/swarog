@@ -1,3 +1,5 @@
+use std::sync::RwLock;
+
 use outbound::{read_capped, Allowlist, ClientBuilder, Guard, Refused, SchemePolicy, Target};
 use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, StatusCode, Url};
@@ -45,7 +47,7 @@ pub(crate) struct Json2 {
     base: Url,
     policy: SchemePolicy,
     database: String,
-    key: ApiKey,
+    key: RwLock<ApiKey>,
 }
 
 impl Json2 {
@@ -59,8 +61,13 @@ impl Json2 {
             base,
             policy,
             database,
-            key,
+            key: RwLock::new(key),
         }
+    }
+
+    /// Replaces the key the next call sends.
+    pub(crate) fn set_key(&self, key: ApiKey) {
+        *self.key.write().unwrap_or_else(|e| e.into_inner()) = key;
     }
 
     pub(crate) fn base(&self) -> &Url {
@@ -122,7 +129,8 @@ impl Json2 {
         let client = ClientBuilder::new(target)
             .build()
             .map_err(|_| ErpError::Unavailable(format!("{what}: the HTTP client could not be built")))?;
-        let mut auth = HeaderValue::try_from(format!("bearer {}", self.key.0))
+        let bearer = format!("bearer {}", self.key.read().unwrap_or_else(|e| e.into_inner()).0);
+        let mut auth = HeaderValue::try_from(bearer)
             .map_err(|_| ErpError::Unavailable("odoo: the stored API key is not a valid header value".into()))?;
         auth.set_sensitive(true);
         let request = client

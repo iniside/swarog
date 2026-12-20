@@ -269,16 +269,16 @@ impl ErpAdapter for PickedBeforeCancel {
     }
 }
 
-struct Kit {
-    pool: PgPool,
-    svc: Arc<Service>,
+pub(crate) struct Kit {
+    pub(crate) pool: PgPool,
+    pub(crate) svc: Arc<Service>,
     fake: FakeErp,
     shipments: Arc<FakeShipments>,
     store: Arc<FakeCatalog>,
     _transport: asyncevents::testing::TestTransport,
 }
 
-async fn kit(pool: &PgPool) -> Kit {
+pub(crate) async fn kit(pool: &PgPool) -> Kit {
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let shipments = Arc::new(FakeShipments::default());
@@ -301,7 +301,7 @@ async fn kit(pool: &PgPool) -> Kit {
     }
 }
 
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -741,5 +741,5 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
     assert!(!k.run(&order).await, "a parked job is not claimed again");
 }
 
-mod odoo;
-mod sync;
+pub(crate) mod odoo;
+pub(crate) mod sync;

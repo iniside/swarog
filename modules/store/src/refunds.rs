@@ -102,14 +102,27 @@ WITH payment AS ( \
 SELECT EXISTS (SELECT 1 FROM payment)";
 
 const DEFER_REVERSAL_SQL: &str = "\
-WITH mismatch AS ( \
+WITH known AS ( \
   SELECT 1 FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 \
+  UNION ALL \
+  SELECT 1 FROM store.payment_jobs WHERE kind = 'refund' AND provider = $1 AND ref = $2 \
 ), deferred AS ( \
   INSERT INTO store.early_reversals (provider, payment_ref, reason, order_id, reversal_ref) \
-  SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM mismatch) \
+  SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM known) \
   ON CONFLICT DO NOTHING \
 ) \
-SELECT EXISTS (SELECT 1 FROM mismatch)";
+SELECT EXISTS (SELECT 1 FROM known)";
+
+const CLEAR_MISMATCH_SQL: &str = "\
+WITH cleared AS ( \
+  DELETE FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 RETURNING order_id \
+), unflagged AS ( \
+  DELETE FROM store.order_attention a USING cleared c \
+   WHERE a.order_id = c.order_id AND a.reason = 'payment_mismatch' \
+     AND NOT EXISTS (SELECT 1 FROM store.payment_mismatches m \
+                      WHERE m.order_id = c.order_id AND NOT (m.provider = $1 AND m.payment_ref = $2)) \
+) \
+SELECT EXISTS (SELECT 1 FROM cleared)";
 
 const AUTO_REFUND_SQL: &str = "\
 INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
@@ -170,13 +183,6 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
 impl Service {
     /// Queues a refund of the order's payment; a parked refund is queued again. The order
     /// moves only when the provider's answer is verified.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the operator surface of step 10a"
-        )
-    )]
     pub async fn request_refund(&self, order_id: &str) -> Result<(), Error> {
         let state: Option<(String, Option<String>, Option<String>)> =
             sqlx::query_as("SELECT state, paid_provider, payment_ref FROM store.orders WHERE id = $1")
@@ -195,13 +201,6 @@ impl Service {
 
     /// Queues a refund of one payment: the paid payment of a paid order, or a payment kept as
     /// `payment_mismatch`. A parked refund is queued again.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no caller outside the tests until the operator surface of step 10a"
-        )
-    )]
     pub async fn request_refund_payment(&self, provider: &str, payment_ref: &str) -> Result<(), Error> {
         let found: bool = sqlx::query_scalar(REQUEST_REFUND_SQL)
             .bind(provider)
@@ -220,7 +219,7 @@ impl Service {
         not(test),
         expect(
             dead_code,
-            reason = "no caller outside the tests until the operator surface of step 10a"
+            reason = "only the tests run the auto-refund pass directly; the reconcile sweep calls request_auto_refunds_on"
         )
     )]
     pub(crate) async fn request_auto_refunds_after(&self, after: Option<Duration>) -> Result<u64, Error> {
@@ -353,7 +352,7 @@ impl Service {
         not(test),
         expect(
             dead_code,
-            reason = "no caller outside the tests until the operator surface of step 10a"
+            reason = "the tests' one-transaction wrapper; production calls apply_reversal_on"
         )
     )]
     pub async fn apply_reversal(&self, fact: &VerifiedReversal) -> Result<ReversalOutcome, Error> {
@@ -385,6 +384,17 @@ impl Service {
         let Some((source, state, provider, payment_ref)) = row else {
             return Err(Error::not_found("no such order"));
         };
+        if matches!(fact.reason, RefundReason::Refund) {
+            let cleared: bool = sqlx::query_scalar(CLEAR_MISMATCH_SQL)
+                .bind(&fact.provider)
+                .bind(&fact.payment_ref)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(internal)?;
+            if cleared {
+                return Ok(ReversalOutcome::NotThisPayment);
+            }
+        }
         let reason = match fact.reason {
             RefundReason::Refund => "refund",
             RefundReason::Chargeback => "chargeback",

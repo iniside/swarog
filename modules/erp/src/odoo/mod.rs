@@ -47,7 +47,7 @@ pub(crate) async fn connect(pool: &PgPool, settings: OdooSettings) -> anyhow::Re
     let key = load_secret(pool, &settings.kek, ODOO_API_KEY).await?.ok_or_else(|| {
         anyhow::anyhow!(
             "erp: {PROVIDER_ENV}={ODOO_PROVIDER} needs the Odoo API key stored sealed under {SECRETS_KEK_ENV}; \
-             none is stored (enter it on the erp admin page)"
+             none is stored (pipe it to `erpctl set-odoo-key` before the first start)"
         )
     })?;
     Ok(OdooErp::new(Json2::new(
@@ -175,6 +175,10 @@ impl OdooErp {
             rpc,
             budget: CALL_BUDGET,
         }
+    }
+
+    pub(crate) fn reload(&self, key: String) {
+        self.rpc.set_key(ApiKey::new(key));
     }
 
     #[cfg(test)]
