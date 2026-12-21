@@ -105,10 +105,16 @@ project show [--project <key>]
 project repository [--project <key>] <repo-id | ->
 milestone list [--project <key>]
 milestone show <milestone> [--project <key>]
-milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--project <key>]
+milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--roadmap <name|id>] [--project <key>]
 milestone edit <milestone> (--expected-version <n> | --current) [--title <t>] [--due <d>] [--body <text> | --body-file <path|->]
-               [--clear description|due]... [--project <key>]
+               [--roadmap <name|id>] [--clear description|due|roadmap]... [--project <key>]
 milestone close|reopen|delete <milestone> (--expected-version <n> | --current) [--project <key>]
+roadmap list [--project <key>]
+roadmap show <roadmap> [--project <key>]
+roadmap create <name> [--body <text> | --body-file <path|->] [--project <key>]
+roadmap edit <roadmap> (--expected-version <n> | --current) [--name <n>] [--body <text> | --body-file <path|->]
+             [--clear description]... [--project <key>]
+roadmap archive|reopen|delete <roadmap> (--expected-version <n> | --current) [--project <key>]
 claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
 unclaim [--claim <item>]
 renew [--claim <item>] [--ttl <secs>]
@@ -172,11 +178,17 @@ unlink <item> <kind> <to-kind> <to>
   `type`; `linked:<KEY-n>`; and words. `milestone:` takes a milestone title of the project, case-insensitive and
   double-quoted when it holds a space (`milestone:"Ashfall Alpha"`); a title the project lacks is Invalid and the error names
   the project's titles. `--fields` accepts `milestone` (the milestone's id and title); the default fields leave it out.
-- `milestone list` prints the project's roadmap: each milestone with state, due date, done/total and the not-done counts, then
+- `milestone list` prints each milestone with state, due date, done/total, the not-done counts and its roadmap, then
   the count of open items on no milestone. `<milestone>` is a title, matched ignoring case, or an id, and closed milestones match.
   `create`, `edit`, `close`, `reopen` and `delete` need write on the project; `--body` is the description, `--due` the due
-  date and `--clear description|due` empties one. `show` always tags an item on a milestone with `[<title>]`;
+  date, `--roadmap` puts the milestone on a roadmap and `--clear description|due|roadmap` empties one. `show` always tags an item on a milestone with `[<title>]`;
   `list` does so only with `--fields milestone`.
+- A roadmap groups milestones; a milestone is on at most one. `<roadmap>` is a name, matched ignoring case, or an id, and
+  archived roadmaps match. `roadmap list` prints each roadmap with state, open and closed milestones, done/total and next
+  due (the earliest due date among its open milestones), then the milestones on no roadmap; `show` adds the description
+  and the milestones. `create`, `edit`, `archive`, `reopen` and `delete` need write on the project. An archived roadmap
+  keeps its milestones and takes no new ones (`roadmap: the roadmap is archived`); `delete` leaves its milestones on no
+  roadmap.
 - Duplicate pairs have no CLI command or flag; `link` and `unlink` refuse kind `milestone` (Invalid). A merge of two items
   (`tracker.mergeItems`, project admin, portal only) leaves the merged item in state `duplicate` with a `duplicates` link to the
   survivor. The pair states `pending`, `dismissed`, `later` and `merged` belong to the portal's Duplicates page.
@@ -544,6 +556,8 @@ Runbook for an implementer and a reviewer agent on one repository:
    tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
    Of the milestone ops the implementer holds `tracker.listMilestones`, `tracker.getMilestone` and `tracker.setItemMilestone`, the
    reviewer the two reads; neither holds the milestone writes (create, edit, close, reopen, delete).
+   Of the roadmap ops both hold `tracker.listRoadmaps` and `tracker.getRoadmap` only; neither holds the roadmap writes (create,
+   edit, archive or reopen, delete).
    Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;

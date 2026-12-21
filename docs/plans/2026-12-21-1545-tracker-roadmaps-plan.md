@@ -1,5 +1,5 @@
 # Tracker roadmaps: many roadmaps per project, many milestones per roadmap
-Version: 2
+Version: 3
 
 Priority: next
 Area: tracker
@@ -234,3 +234,10 @@ to D1 with this plan's commit, not here. (b) Last, against the landed code.
 (a) Redeploy the Hetzner host with the host profile; check that boot adds `tracker.milestones.roadmap_id` and keeps every
 SWG milestone on no roadmap; create one roadmap in SWG and put a milestone on it through the portal. (b) Last. (c) A
 failed check stops the work and goes to the owner.
+
+## Errata
+
+- D2, steps 3 and 8: the refusal for an archived roadmap is `ROADMAP_IS_ARCHIVED` in `modules/tracker/src/milestones.rs`; `ROADMAP_ARCHIVED` in trackerapi is the state value.
+- D7: "next due" is the earliest due date among the roadmap's open milestones, so an overdue one comes first.
+- Step 2a: `MILESTONE_MIGRATIONS` is in `modules/tracker/src/schema.rs`, because archcheck rule 22 accepts the constant only in the file that passes it to `.migration(`.
+- Order: the deploy and the owner's live test (step 14) ran before the goldens and the docs (steps 11 and 13). The split topology was not proved (step 12 dropped, owner 2026-12-21).

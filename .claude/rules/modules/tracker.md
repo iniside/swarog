@@ -52,4 +52,12 @@ paths:
   closed and not a plan step's task) makes `from` state `duplicate` with a `duplicates` link to `into` and moves the manual item-to-item
   links (dropping one the survivor already has or one that would point at itself), the comments and an open milestone link the
   survivor lacks; every other link and the history stay. Lock order: the `tracker-f2-milestones` plan, D12.
+  Roadmaps (`roadmap_schema.rs`, `roadmaps.rs`): `tracker.roadmaps` per project (unique name ignoring case, at most
+  `MAX_ROADMAPS_PER_PROJECT`, `open` or `archived`) with `roadmap_history`; a milestone is on at most one through
+  `milestones.roadmap_id` (no foreign key; added by a migration, so not listed in `ADDED_COLUMNS`), set by `createMilestone` and
+  `editMilestone`. The roadmap ops (`listRoadmaps`, `getRoadmap`, `publicRoadmaps`, `publicRoadmap`, `createRoadmap`,
+  `editRoadmap`, `setRoadmapState`, `deleteRoadmap`) are in the `User` trait. An archived roadmap takes no new milestones
+  (`ROADMAP_IS_ARCHIVED`); an edit that keeps it passes. `deleteRoadmap` moves its milestones to none, each with a version bump
+  and a history row. Counts and next due (earliest among open milestones) are computed at read. Lock order: the
+  `tracker-roadmaps` plan, D6.
   Open work: `docs/todo/tracker.md`.
