@@ -5,9 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{
-    Actions, AuthzQuery, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo,
-};
+use authzapi::{Actions, AuthzQuery, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use opsapi::{Error, Identity, Status};
 use outbound::{Allowlist, Guard};
 use sealing::Kek;
@@ -84,7 +82,7 @@ fn user() -> WebhooksUser {
         pool,
         Arc::new(OnceLock::from(kek)),
         Arc::new(UnavailableAuthz),
-        Arc::new(Outbound::new(Guard::new(Allowlist::default()))),
+        Arc::new(Outbound::new(Guard::new(Allowlist::default()), Vec::new())),
     )
 }
 
@@ -109,15 +107,30 @@ fn text(len: usize) -> String {
 
 fn create_rejected(kind: String, resource: String, url: String, description: String) -> bool {
     rejected(|u| async move {
-        u.create(Identity::user(PROBE_USER), kind, resource, url, vec!["t".into()], description)
-            .await
+        u.create(
+            Identity::user(PROBE_USER),
+            kind,
+            resource,
+            url,
+            vec!["t".into()],
+            description,
+        )
+        .await
     })
 }
 
 fn update_rejected(url: Option<String>, description: Option<String>) -> bool {
     rejected(|u| async move {
-        u.update(Identity::user(PROBE_USER), PROBE_ID.into(), 1, url, None, description, None)
-            .await
+        u.update(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            1,
+            url,
+            None,
+            description,
+            None,
+        )
+        .await
     })
 }
 

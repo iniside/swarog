@@ -17,7 +17,7 @@ use crate::outbox::{self, LostAccess, Next};
 use crate::projection;
 use crate::send::{Outbound, MAX_IN_FLIGHT};
 use crate::test_authz::FakeAuthz;
-use crate::tests::{declaration, declare, kek, pool, unique};
+use crate::tests::{declaration, declare, kek, pem_file, pool, unique};
 use crate::user::{WebhooksUser, URL_NOT_PUBLIC};
 use crate::worker::{next_after_failure, Done, Liveness, Worker, RETRY_SCHEDULE};
 
@@ -46,11 +46,16 @@ async fn fixture() -> Option<Fixture> {
     let admin = unique("admin");
     authz.grant(&admin, &repo, &["read", "admin"]);
     let receiver = HttpsReceiver::start().await;
-    let outbound = Arc::new(Outbound::trusting(
-        Guard::new(Allowlist::parse("127.0.0.1").unwrap()),
-        receiver.ca_certificate(),
-    ));
-    let user = WebhooksUser::new(pool.clone(), Arc::new(OnceLock::from(kek())), authz.clone(), outbound.clone());
+    // The receiver's CA reaches the client the way a boot hands it over: a PEM file named by
+    // `WEBHOOKS_OUTBOUND_EXTRA_ROOTS`.
+    let roots = crate::extra_roots(Some(pem_file(receiver.ca_pem()).into())).unwrap();
+    let outbound = Arc::new(Outbound::new(Guard::new(Allowlist::parse("127.0.0.1").unwrap()), roots));
+    let user = WebhooksUser::new(
+        pool.clone(),
+        Arc::new(OnceLock::from(kek())),
+        authz.clone(),
+        outbound.clone(),
+    );
     let created = user
         .create(
             Identity::user(&admin),

@@ -17,7 +17,7 @@ use webhooksevents::{DeclaredEventType, DispatchRequested, SourceDeclared, MAX_D
 
 use crate::projection::{self, DISPATCH_REQUESTED_SUB, SOURCE_DECLARED_SUB, USER_DELETED_SUB};
 use crate::store::{self, NewSubscription};
-use crate::{WebhooksModule, OUTBOUND_ALLOWLIST_ENV, SECRETS_KEK_ENV};
+use crate::{extra_roots, WebhooksModule, OUTBOUND_ALLOWLIST_ENV, OUTBOUND_EXTRA_ROOTS_ENV, SECRETS_KEK_ENV};
 
 const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
@@ -30,6 +30,13 @@ pub(crate) fn test_env(name: &str) -> Option<OsString> {
         OUTBOUND_ALLOWLIST_ENV => Some(OsString::from("127.0.0.1")),
         _ => None,
     }
+}
+
+/// A fresh file in the temp directory holding `contents`.
+pub(crate) fn pem_file(contents: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("{}.pem", unique("webhooks-roots")));
+    std::fs::write(&path, contents).unwrap();
+    path
 }
 
 pub(crate) fn kek() -> Kek {
@@ -463,6 +470,46 @@ async fn a_malformed_kek_fails_init_and_a_missing_one_fails_migrate() {
         err.contains(OUTBOUND_ALLOWLIST_ENV) && err.contains("hooks.lan"),
         "{err}"
     );
+
+    let missing_roots = WebhooksModule::with_env(|name| match name {
+        SECRETS_KEK_ENV => Some(OsString::from(TEST_KEK)),
+        OUTBOUND_EXTRA_ROOTS_ENV => Some(OsString::from("no/such/webhooks-roots.pem")),
+        _ => None,
+    });
+    missing_roots.register(&ctx).unwrap();
+    let err = missing_roots.init(&ctx).unwrap_err().to_string();
+    assert!(err.contains(OUTBOUND_EXTRA_ROOTS_ENV), "{err}");
+}
+
+/// Unset is no extra root; a bundle gives one root per certificate.
+#[tokio::test]
+async fn extra_roots_unset_is_none_and_a_bundle_is_each_certificate() {
+    assert!(extra_roots(None).unwrap().is_empty());
+    let (a, b) = (
+        outbound::testing::HttpsReceiver::start().await,
+        outbound::testing::HttpsReceiver::start().await,
+    );
+    let bundle = pem_file(&format!("{}{}", a.ca_pem(), b.ca_pem()));
+    assert_eq!(extra_roots(Some(bundle.into())).unwrap().len(), 2);
+}
+
+/// A set variable whose file cannot be read, is empty, holds no PEM certificate or holds a
+/// certificate that does not parse fails, naming the variable.
+#[test]
+fn extra_roots_refuses_an_unreadable_empty_or_malformed_file() {
+    let unreadable = std::env::temp_dir().join(format!("{}.pem", unique("absent")));
+    let cases = [
+        unreadable,
+        pem_file(""),
+        pem_file("not a certificate\n"),
+        pem_file("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"),
+        pem_file("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"),
+    ];
+    for path in cases {
+        let shown = path.display().to_string();
+        let err = extra_roots(Some(path.into())).unwrap_err().to_string();
+        assert!(err.contains(OUTBOUND_EXTRA_ROOTS_ENV), "{shown}: {err}");
+    }
 }
 
 struct NoAuthz;

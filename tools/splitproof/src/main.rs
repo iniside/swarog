@@ -21,8 +21,8 @@ use edge::{ClientPlaneClient, DevCA};
 use processctl::{
     game_backend_fleet_with_environment, game_backend_monolith, rollout_lock_path, BorrowedLease, EnvironmentSnapshot,
     FleetFlavor, FleetInputs, FleetSpec, OutputDestination, OwnedChild, OwnedLease, PgSessionCapacity,
-    ProcessGroupPolicy, RolloutLock, ServiceSpec, ShutdownOutcome, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
-    HARNESS_RESERVE, SPLITPROOF_ASSERTION_POOL_MAX,
+    ProcessGroupPolicy, ProofWebhooksTls, RolloutLock, ServiceSpec, ShutdownOutcome, ShutdownPolicy, SpawnSpec,
+    WorkspaceLayout, HARNESS_RESERVE, SPLITPROOF_ASSERTION_POOL_MAX,
 };
 use splitproof::{fleet_liveness, Running};
 use sqlx::postgres::PgPoolOptions;
@@ -69,6 +69,7 @@ mod tracker_checks;
 mod tracker_milestone_checks;
 mod wallet_ledger_checks;
 mod webhooks_checks;
+mod webhooks_tls;
 
 #[cfg(test)]
 mod tests;
@@ -840,6 +841,13 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
         .context("generate CA")?
         .write_pem(ca_cert_str, ca_key_str)
         .context("write CA")?;
+    // Before boot: both topologies' webhooks fail `init` on an unreadable extra-roots file.
+    let webhooks_tls = ProofWebhooksTls::beside(&ctx.ca_cert);
+    println!(
+        "[splitproof] minting the webhook receivers' CA and leaf -> {}",
+        webhooks_tls.ca_cert.display()
+    );
+    webhooks_tls::mint(&webhooks_tls).context("mint the webhook receivers' TLS files")?;
 
     // The fleet boots on an empty database: the rows the cargo tests leave in the shared
     // local Postgres (granted lore repositories the bridge would follow, say) never reach it.

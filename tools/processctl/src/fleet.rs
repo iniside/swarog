@@ -263,6 +263,35 @@ pub const PROOF_ERP_PROVIDER: &str = "fake";
 /// fleet and a real host keep the allowlist empty.
 pub const PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST: &str = "127.0.0.1";
 
+/// The env variable webhooks reads its extra trusted roots from (`webhooks::OUTBOUND_EXTRA_ROOTS_ENV`,
+/// spelled out here because a tool does not depend on a module crate). The proof fleet alone sets it.
+const WEBHOOKS_OUTBOUND_EXTRA_ROOTS_ENV: &str = "WEBHOOKS_OUTBOUND_EXTRA_ROOTS";
+
+/// The TLS files of `tools/splitproof`'s HTTPS webhook receivers, in the launcher's run directory
+/// beside the edge CA: a CA, and a leaf for `127.0.0.1` it signed with its PKCS#8 key, all PEM.
+/// The launcher mints them before boot; the proof fleet hands `ca_cert` to webhooks as its only
+/// extra trusted root, in both topologies, and the receivers serve `leaf_cert` and `leaf_key`.
+/// The root widens no address a send may dial: that stays [`PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofWebhooksTls {
+    pub ca_cert: PathBuf,
+    pub leaf_cert: PathBuf,
+    pub leaf_key: PathBuf,
+}
+
+impl ProofWebhooksTls {
+    /// The files in the directory of `edge_ca_cert`, the path a launcher passes as
+    /// [`FleetInputs::edge_ca_cert`].
+    pub fn beside(edge_ca_cert: &Path) -> ProofWebhooksTls {
+        let dir = edge_ca_cert.parent().unwrap_or_else(|| Path::new(""));
+        ProofWebhooksTls {
+            ca_cert: dir.join("webhooks-receiver-ca.crt"),
+            leaf_cert: dir.join("webhooks-receiver.crt"),
+            leaf_key: dir.join("webhooks-receiver.key"),
+        }
+    }
+}
+
 /// The storefront origins a `begin_payment` return URL may point at: the fleet's public HTTP
 /// port, where the monolith serves `/shop`.
 pub const PROOF_STORE_RETURN_ORIGINS: &str = "http://127.0.0.1:8080,http://localhost:8080";
@@ -1257,6 +1286,13 @@ pub fn game_backend_fleet_with_environment(
             "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
             PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
         );
+        webhooks.env.insert(
+            WEBHOOKS_OUTBOUND_EXTRA_ROOTS_ENV.into(),
+            ProofWebhooksTls::beside(&inputs.edge_ca_cert)
+                .ca_cert
+                .display()
+                .to_string(),
+        );
         gateway
             .env
             .insert("RATE_LIMIT_RPS".into(), PROOF_GATEWAY_RATE_LIMIT_RPS.to_string());
@@ -1415,6 +1451,13 @@ pub fn game_backend_monolith(
         env.insert(
             "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
             PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
+        );
+        env.insert(
+            WEBHOOKS_OUTBOUND_EXTRA_ROOTS_ENV.into(),
+            ProofWebhooksTls::beside(&inputs.edge_ca_cert)
+                .ca_cert
+                .display()
+                .to_string(),
         );
         env.insert("ACCOUNTS_SIGNING_KEK".into(), DEV_ACCOUNTS_SIGNING_KEK.into());
         env.insert("ACCOUNTS_OIDC_ISSUER".into(), PROOF_ACCOUNTS_ISSUER_MONOLITH.into());

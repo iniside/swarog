@@ -80,6 +80,8 @@ webhooksapi = { workspace = true }
 # lore serves, over tonic's h2c channel (the workspace's tonic: no TLS stack, `router` off, so no second axum).
 lore-wire = { workspace = true }
 tonic = { workspace = true }
+# The `[WH*]` receivers' CA and `127.0.0.1` leaf (`webhooks_tls`), minted before the fleet boots.
+rcgen = { workspace = true }
 
 # The fleet-liveness tests drive processctl's production spawn path, which on unix
 # re-execs `current_exe --__processctl-guardian-v1`; only a `harness = false`

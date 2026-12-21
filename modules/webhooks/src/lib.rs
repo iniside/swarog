@@ -44,6 +44,41 @@ pub const SECRETS_KEK_ENV: &str = "WEBHOOKS_SECRETS_KEK";
 /// although they are loopback, private, link-local or shared; unset is none.
 pub const OUTBOUND_ALLOWLIST_ENV: &str = "WEBHOOKS_OUTBOUND_ALLOWLIST";
 
+/// The env variable naming a PEM file of root certificates every send trusts beside the built-in
+/// roots; unset is none. Only the proof fleet sets it (`tools/processctl`), for the loopback HTTPS
+/// receivers of `tools/splitproof`. A root decides only whom a TLS peer may prove to be: which
+/// addresses a send may dial stays with the guard and [`OUTBOUND_ALLOWLIST_ENV`].
+pub const OUTBOUND_EXTRA_ROOTS_ENV: &str = "WEBHOOKS_OUTBOUND_EXTRA_ROOTS";
+
+/// The roots [`OUTBOUND_EXTRA_ROOTS_ENV`] names; a file that cannot be read, holds no
+/// certificate or holds one a client cannot trust fails, so a typo never boots with no extra root.
+fn extra_roots(raw: Option<OsString>) -> anyhow::Result<Vec<reqwest::Certificate>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let path = std::path::PathBuf::from(raw);
+    let pem = std::fs::read(&path)
+        .map_err(|e| anyhow::anyhow!("invalid {OUTBOUND_EXTRA_ROOTS_ENV}: read {}: {e}", path.display()))?;
+    let roots = reqwest::Certificate::from_pem_bundle(&pem)
+        .map_err(|e| anyhow::anyhow!("invalid {OUTBOUND_EXTRA_ROOTS_ENV}: {}: {e}", path.display()))?;
+    if roots.is_empty() {
+        anyhow::bail!(
+            "invalid {OUTBOUND_EXTRA_ROOTS_ENV}: {} holds no PEM certificate",
+            path.display()
+        );
+    }
+    // The parse above reads only the PEM armour; building a client is what checks each
+    // certificate, which every send would otherwise fail on.
+    let mut client = reqwest::Client::builder();
+    for root in &roots {
+        client = client.add_root_certificate(root.clone());
+    }
+    client
+        .build()
+        .map_err(|e| anyhow::anyhow!("invalid {OUTBOUND_EXTRA_ROOTS_ENV}: {}: {e}", path.display()))?;
+    Ok(roots)
+}
+
 fn allowlist(raw: Option<OsString>) -> anyhow::Result<Allowlist> {
     let Some(raw) = raw else {
         return Ok(Allowlist::default());
@@ -202,7 +237,9 @@ impl Module for WebhooksModule {
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("webhooks requires a DB pool"))?;
         if self.kek.get().is_none() {
-            let _ = self.kek.set(Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?);
+            let _ = self
+                .kek
+                .set(Kek::required(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))?);
         }
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
@@ -254,9 +291,10 @@ impl Module for WebhooksModule {
         if let Some(kek) = Kek::from_env_value(SECRETS_KEK_ENV, (self.env)(SECRETS_KEK_ENV))? {
             let _ = self.kek.set(kek);
         }
-        let outbound = Arc::new(send::Outbound::new(Guard::new(allowlist((self.env)(
-            OUTBOUND_ALLOWLIST_ENV,
-        ))?)));
+        let outbound = Arc::new(send::Outbound::new(
+            Guard::new(allowlist((self.env)(OUTBOUND_ALLOWLIST_ENV))?),
+            extra_roots((self.env)(OUTBOUND_EXTRA_ROOTS_ENV))?,
+        ));
         let authz = ctx
             .registry()
             .require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);

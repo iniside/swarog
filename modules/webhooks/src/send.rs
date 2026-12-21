@@ -62,19 +62,12 @@ pub(crate) struct Outbound {
 }
 
 impl Outbound {
-    pub(crate) fn new(guard: Guard) -> Outbound {
+    /// Every send checks its URL with `guard` and trusts `roots` beside the built-in roots.
+    pub(crate) fn new(guard: Guard, roots: Vec<reqwest::Certificate>) -> Outbound {
         Outbound {
             guard,
-            roots: Vec::new(),
+            roots,
             permits: Semaphore::new(MAX_IN_FLIGHT),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn trusting(guard: Guard, root: reqwest::Certificate) -> Outbound {
-        Outbound {
-            roots: vec![root],
-            ..Outbound::new(guard)
         }
     }
 

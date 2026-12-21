@@ -8,9 +8,9 @@ use crate::fleet::{
 };
 use crate::{
     check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
-    EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec, PgSessionCapacity, PoolBudget, ServiceSpec,
-    HARNESS_RESERVE, PG_SESSION_BUDGET, PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT,
-    PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID,
+    EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec, PgSessionCapacity, PoolBudget,
+    ProofWebhooksTls, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET, PROOF_ACCOUNTS_ISSUER_MONOLITH,
+    PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID,
     PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS,
     PROOF_LOREHUB_PUBLIC_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_GRPC_URL, PROOF_LORE_LOGIN_AUDIENCE,
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
@@ -250,6 +250,36 @@ fn webhooks_outbound_allowlist_only_in_the_proof_fleet() {
                 want,
                 "monolith {flavor:?}"
             );
+        }
+    }
+}
+
+/// The proof fleet trusts the webhook receivers' CA, minted beside the edge CA, as webhooks' one
+/// extra root in both topologies; the Development fleet trusts none, and an ambient value never
+/// reaches either (an extra root on a real host would let any holder of its key pose as a receiver).
+#[test]
+fn webhooks_extra_roots_only_in_the_proof_fleet() {
+    const KEY: &str = "WEBHOOKS_OUTBOUND_EXTRA_ROOTS";
+    let tls = ProofWebhooksTls::beside(&inputs().edge_ca_cert);
+    let ca = tls.ca_cert.display().to_string();
+    let run_dir = std::path::Path::new("run");
+    for path in [&tls.ca_cert, &tls.leaf_cert, &tls.leaf_key] {
+        assert_eq!(path.parent(), Some(run_dir), "{}", path.display());
+    }
+    let ambient = EnvironmentSnapshot::from_values([(KEY.into(), "ambient-roots.pem".into())]);
+    for environment in [&EnvironmentSnapshot::from_values([]), &ambient] {
+        for (flavor, want) in [
+            (FleetFlavor::Development, None),
+            (FleetFlavor::Proof, Some(ca.as_str())),
+        ] {
+            let fleet = game_backend_fleet_with_environment(&inputs(), flavor, environment);
+            for service in fleet.services() {
+                let got = service.env.get(KEY).map(String::as_str);
+                let want = if service.name == "webhooks-svc" { want } else { None };
+                assert_eq!(got, want, "{} {flavor:?}", service.name);
+            }
+            let monolith = game_backend_monolith(&inputs(), flavor, environment);
+            assert_eq!(monolith.env.get(KEY).map(String::as_str), want, "monolith {flavor:?}");
         }
     }
 }

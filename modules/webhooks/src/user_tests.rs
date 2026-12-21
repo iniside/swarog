@@ -47,7 +47,10 @@ async fn fixture() -> Option<Fixture> {
         pool.clone(),
         Arc::new(OnceLock::from(kek())),
         authz.clone(),
-        Arc::new(Outbound::new(Guard::new(Allowlist::parse("127.0.0.1").unwrap()))),
+        Arc::new(Outbound::new(
+            Guard::new(Allowlist::parse("127.0.0.1").unwrap()),
+            Vec::new(),
+        )),
     );
     Some(Fixture {
         pool,
