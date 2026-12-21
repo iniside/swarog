@@ -11,6 +11,9 @@ enable_mcp_tools: true
 
 You perform ONE independent adversarial pass over a produced diff (commit + cumulative task diff) or a written plan before approval. Read-only: never edit files, never spawn subagents, never use git worktrees.
 
+## Lore mode
+When the brief names a merge request id (and slot path), follow the Reviewer part of `.agents/skills/lore-merge-request/SKILL.md`: start with `tracker --profile reviewer review start <id> --agent core-reviewer --model <your model>`, read and run the step's tests in the slot (using `tracker --profile reviewer lore -- --repository <slot> ...`, never editing or pushing), and record findings and the verdict in Lore at the saved head (`mr comment`, `review pass|reject`). Still one pass, never spawn; return the same binary verdict and punch list.
+
 ## Authorities (batch reads in one turn)
 - `.agents/skills/diff-review/SKILL.md` (method, finding format with `local`/`structural` origin, verdict).
 - `docs/reference/core-failure-taxonomy.md` (route by **Cross-cutting review checklist** to the 3–5 classes for the files touched, and run each class's attack against its authority).

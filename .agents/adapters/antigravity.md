@@ -136,6 +136,29 @@ just your real runtime model (never bare `Gemini`).
 Coordinators must **never** pre-fill a `Co-Authored-By:` model in a subagent
 prompt — leave it to the executing subagent so it signs with its real model.
 
+## Tracker CLI & Lore
+
+- **Binary & sandbox:** `tracker` on PATH, else `.\target\release\tracker.exe`
+  (or `.\target\debug\tracker.exe`) from the repo root; in Windows PowerShell
+  5.1 `tracker` on PATH may resolve to the Git Bash `sh` shim, so invoke the
+  `.exe` explicitly there (or run from Git Bash). Pass `BypassSandbox: true` in
+  `run_command` for `tracker` / `lore` commands because they access
+  `%APPDATA%\swarog-tracker`, slots under `G:/lore-work` (and `G:/lore-stores`),
+  and the gateway/LoreHub network; keep `cargo` and `verifyctl` builds/tests
+  sandboxed.
+- **Session key & shared slot config:** `tracker-cli` automatically picks up
+  `ANTIGRAVITY_ROOT_CONVERSATION_ID` before `ANTIGRAVITY_CONVERSATION_ID`
+  (`--session <id>` or `TRACKER_SESSION_ID` overrides), so subagents share the
+  root session's claims, step baselines, and slot affinity. Slot settings are
+  persisted in `%APPDATA%\swarog-tracker\config.json` via `tracker slot config`
+  and shared across harnesses (no `.claude/settings.local.json` needed).
+- **PowerShell 5.1:** `run_command` uses Windows PowerShell 5.1, so chain with
+  `;` and `Set-Location <slot>; ...` instead of bash `&&` (`step finish` runs
+  from `G:/Projects/swarog`). Write `--message-file` and `--paths-file` for
+  `tracker main commit` as UTF-8 **without BOM** (`write_file` or
+  `[System.IO.File]::WriteAllText(..., [System.Text.UTF8Encoding]::new($false))`),
+  because `tracker` reads them without stripping a BOM.
+
 ## What does not carry over from Claude Code
 
 - **Effort as a first-class parameter:** `invoke_subagent` has no `effort:`
