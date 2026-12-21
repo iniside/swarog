@@ -15,9 +15,12 @@ that start no command print "no command" and the command list on stderr and exit
 
 Build with `cargo build -p tracker-cli --release`. Nothing installs the binary.
 
-Config root: `TRACKER_CONFIG_DIR`, else `%APPDATA%\swarog-tracker` on Windows, else `$XDG_CONFIG_HOME/swarog-tracker`,
-else `$HOME/.config/swarog-tracker`. It holds `config.json` (the default profile), `profiles/<name>.json`,
-`tokens/<name>.json`, `locks/<name>.refresh.lock` and `claims/<name>/<session>.json`.
+Config root: `--config-dir <dir>` (non-empty), else `TRACKER_CONFIG_DIR`, else `%APPDATA%\swarog-tracker` on Windows, else
+`$XDG_CONFIG_HOME/swarog-tracker`, else `$HOME/.config/swarog-tracker`. It holds `config.json` (default profile and
+`slots` settings), `profiles/<name>.json`, `tokens/<name>.json`, `locks/<name>.refresh.lock`,
+`claims/<name>/<session>.json`, and `slots/`. Every command accepts global flags `--profile <name>`,
+`--session <id>` (one non-empty line), `--config-dir <dir>`, and `--json` (before `--` on `tracker lore`, only
+`--profile` is accepted; see Login and agents).
 
 A profile is a gateway origin, an API key, a client id, an optional default project key, cached project uuids and an
 optional `on_behalf_of`:
@@ -308,7 +311,7 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 ## Step commands
 
 `tracker step` and `tracker review` run one plan step through a Lore merge request, each command idempotent and resumable.
-They run in the repository's Lore working copy (a slot, see Slots, when `TRACKER_SLOT_ROOT` is set) as the profile's agent (the `lore-merge-request` skill,
+They run in the repository's Lore working copy (a slot, see Slots, when slots are configured) as the profile's agent (the `lore-merge-request` skill,
 `.agents/skills/lore-merge-request/SKILL.md`, says who runs what), need a session key (see Session key and claim files).
 
 ```
@@ -372,8 +375,8 @@ task is a usage error. It needs no claim and writes nothing.
   file another session of the profile saved for the same task, moves it and that session's lease to its own session key and
   continues as a re-run, and a file for another task is never adopted; on the task branch with uncommitted work and no
   baseline it is 110), claims the task with `--model` (114 when someone else holds a live
-  claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done. With
-  `TRACKER_SLOT_ROOT` set it runs in a slot instead of the cwd (Slots below); the cwd's staged-change and branch checks do not apply.
+  claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done. When slots
+  are configured (Slots below) it runs in a slot instead of the cwd; the cwd's staged-change and branch checks do not apply.
 - `submit` needs the working copy on `swg-<n>` (else 111) and this session's baseline. The **changed set** is the
   files `status --scan` lists (a move counts as its delete and its add) minus the baseline, plus each `--include`
   (it must be a changed baseline file). A never path in it is 113; staged changes outside it are 110. It stages the set
@@ -435,19 +438,22 @@ verdict without a saved head is a usage error.
 
 ## Slots
 
-`TRACKER_SLOT_ROOT` set means slot mode: each orchestrator session's steps run in a slot, a clone of the Lore
-repository at `<root>/slot-<n>` over a shared store, so `G:/Projects/swarog` stays on `main` and several sessions run
-steps at once, each building in its own `target/`. Unset, the step commands work in the cwd as before; plan step 10 of
-`parallel-session-slots` removes that mode and makes the variables required. Plan step 9 turns slots on by setting them
-in `.claude/settings.local.json`; before that, slots are off.
+Slots are enabled when `slots.root` is saved in `<config root>/config.json` (`tracker slot config`) or
+`TRACKER_SLOT_ROOT` is set: each orchestrator session's steps run in a slot, a clone of the Lore repository at
+`<root>/slot-<n>` over a shared store, so `G:/Projects/swarog` stays on `main` and several sessions run steps at once,
+each building in its own `target/`. When neither is set, the step commands work in the cwd as before; plan step 10 of
+`parallel-session-slots` removes that mode and makes slot configuration required.
 
-| Variable | Meaning | On this machine |
-| --- | --- | --- |
-| `TRACKER_SLOT_ROOT` | folder holding `slot-<n>` | `G:/lore-work` |
-| `TRACKER_SLOT_STORE` | shared Lore store every clone uses; a usage error when the root is set without it | `G:/lore-stores` |
-| `TRACKER_SLOT_REMOTE` | repository URL cloned; a usage error when the root is set without it | `lore://swarog.arcx.dev/swarog` |
-| `TRACKER_SLOT_LIMIT` | most slots, 1 to 16, default 3 | `3` |
-| `TRACKER_SLOT_SWEEP` | program `step finish` runs with `<slot>/target` after freeing the slot; optional | `G:/Projects/swarog/target/debug/targetsweep.exe` |
+Slot settings live under `slots` in `<config root>/config.json` (`Settings.slots`), shared across harnesses, and each
+`TRACKER_SLOT_*` environment variable overrides its matching `config.json` field per field:
+
+| Variable | `config.json` (`slots.*`) | Meaning | On this machine |
+| --- | --- | --- | --- |
+| `TRACKER_SLOT_ROOT` | `slots.root` | folder holding `slot-<n>` | `G:/lore-work` |
+| `TRACKER_SLOT_STORE` | `slots.store` | shared Lore store every clone uses; a usage error when root is set without it | `G:/lore-stores` |
+| `TRACKER_SLOT_REMOTE` | `slots.remote` | repository URL cloned; a usage error when root is set without it | `lore://swarog.arcx.dev/swarog` |
+| `TRACKER_SLOT_LIMIT` | `slots.limit` | most slots, 1 to 16, default 3 | `3` |
+| `TRACKER_SLOT_SWEEP` | `slots.sweep` | program `step finish` runs with `<slot>/target` after freeing the slot; optional | `G:/Projects/swarog/target/debug/targetsweep.exe` |
 
 `SWAROG_ROLLOUT_LOCK` (`G:/Projects/swarog/run/rollout.lock`) belongs to the test tools, see
 [testing](testing.md#machine-rollout-lock-and-ad-hoc-tests).
@@ -455,9 +461,19 @@ in `.claude/settings.local.json`; before that, slots are off.
 ```
 slot list [--format text|json]
 slot release <n> [--force]
+slot config [--root <dir>] [--store <dir>] [--remote <url>] [--limit <n>] [--sweep <program>] [--clear <field>]...
 main run -- <program> <args...>
 main commit --message-file <file> --paths-file <file>
 ```
+
+- `slot config` inspects or updates `<config root>/config.json` (`slots`):
+  - With no flags it prints each field (`root`, `store`, `remote`, `limit`, `sweep`), its effective value, and its source
+    (`env`, `config`, `default` for `limit`, or `-` when unset). With `--json` it prints `enabled` plus `{ "value", "source" }`
+    for each field.
+  - With `--root`, `--store`, `--remote`, `--limit`, `--sweep`, or repeatable `--clear <field>` (`root`, `store`, `remote`,
+    `limit`, `sweep`, or `all`), it updates only the named fields in `config.json` (deleting `slots` when empty) and prints
+    the effective configuration. `--clear all` cannot be combined with setting a field, and `--<field>` cannot be combined
+    with `--clear <field>` for the same field.
 
 - A **lease** is `<config root>/slots/slot-<n>.json`: `slot`, `path`, `session`, `task`, `profile`, `since` and `state`
   (`cloning` until the clone completes, then `ready`). An empty `task` means the slot is free; `session` stays as the
@@ -505,7 +521,8 @@ main commit --message-file <file> --paths-file <file>
   `main@<merge number>`, or to `main@LATEST` when it is already past that number (it only moves forward, so the git copy
   may carry later edits to the same files), and the git copy is made as without slots. Lore exit 44 on that sync (local
   edits to files the merge changes) is 140 `main-folder-dirty`: the merge is pushed, the lease stays, and a rerun after
-  the edits are committed or moved continues. Then the lease is freed and `TRACKER_SLOT_SWEEP`, when set, runs with
+  the edits are committed or moved continues. Then the lease is freed and the configured sweep program
+  (`TRACKER_SLOT_SWEEP`, else `slots.sweep` in `config.json`), when set, runs with
   `<slot>/target`; its failure is a warning on stderr. A step whose git copy exists skips the lock and only frees the
   lease and sweeps. A 132 in a slot names `tracker lore -- --repository <slot> sync|push` and `cd <slot>`.
 
@@ -540,14 +557,23 @@ LoreHub roles limit pushes.
 ## Session key and claim files
 
 A lease's token is shown once, in the `claim` answer, and `renew` and `unclaim` need it, so the CLI keeps it in
-`claims/<profile>/<session-key>.json`. The session key is the first set of `TRACKER_SESSION_ID`, `CODEX_THREAD_ID`,
-`CLAUDE_CODE_SESSION_ID` (an empty value counts as unset). The order serves the nesting we expect, Claude Code
-delegating to Codex, which inherits the Claude variable. A fixed order cannot detect the mirror nesting (Claude Code
-started inside Codex picks the Codex file); a nested harness sets `TRACKER_SESSION_ID`.
+`claims/<profile>/<session-key>.json`. Explicit `--session <id>` (one non-empty line, trimmed) wins when given;
+otherwise the session key is the first set variable of `TRACKER_SESSION_ID`, `CODEX_THREAD_ID`,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `CLAUDE_CODE_SESSION_ID` (an empty value counts as
+unset).
+
+The chain order serves the nesting we expect:
+
+- `TRACKER_SESSION_ID` overrides any inherited harness variable.
+- `CODEX_THREAD_ID` precedes `CLAUDE_CODE_SESSION_ID` because Codex started inside Claude Code inherits
+  `CLAUDE_CODE_SESSION_ID` (mirror nesting — Claude Code inside Codex — picks the Codex file unless `--session` or
+  `TRACKER_SESSION_ID` is set).
+- `ANTIGRAVITY_ROOT_CONVERSATION_ID` precedes `ANTIGRAVITY_CONVERSATION_ID` so Antigravity subagents share the root
+  session's claims, step baselines, and slot affinity instead of creating per-subagent session files.
 
 `unclaim` and `renew` act on `--claim`, else `TRACKER_CLAIM`, else the file's one live claim; with none, several or no
-session key they refuse with exit 2 and ask for `--claim`. `claim` without a session key is refused: set
-`TRACKER_SESSION_ID`.
+session key they refuse with exit 2 and ask for `--claim`. `claim` without a session key is refused (exit 2): pass
+`--session <id>` or set one of the session environment variables.
 
 ## Output and exit codes
 
@@ -617,7 +643,6 @@ sources or a `close_intents` key with `branch`, or a `links` table without `link
 
 ## Limits
 
-- Antigravity sets no session variable, so there the CLI has no session key; claims need `TRACKER_SESSION_ID`.
 - Subagents of one harness session share its claim file; every change to it is made under the file's lock.
 - Nothing in the CLI reads item history.
 - The file wins over the stored document body on every sync of a plan that is not approved; an approved plan changes only with `plan`.

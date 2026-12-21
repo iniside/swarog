@@ -13,19 +13,22 @@ fixes and resubmits or `step finish`es. What each command does, its flags, the
 state table, the scope modes and the exit codes: `docs/reference/tracker-cli.md`
 ("Step commands"), `tracker help step` and `tracker help review`.
 
-**Slots.** With `TRACKER_SLOT_ROOT` set (`G:/lore-work` on this machine; variables and
-commands: `docs/reference/tracker-cli.md` **Slots**) each orchestrator session's
+**Slots.** With slots configured via `tracker slot config` (`<config root>/config.json`) or
+`TRACKER_SLOT_ROOT` (`G:/lore-work` on this machine; `TRACKER_SLOT_*` env vars override `config.json` per field;
+variables and commands: `docs/reference/tracker-cli.md` **Slots**) each orchestrator session's
 steps run in a slot: a Lore clone `<root>/slot-<n>` over a shared store, with its
 own cargo `target/`. `G:/Projects/swarog` then stays on `main` and keeps the git
-copy. A slot is not a git worktree. Without the variable the commands work in
+copy. A slot is not a git worktree. Without slots configured the commands work in
 `G:/Projects/swarog` itself (the cwd mode); plan step 10 of `parallel-session-slots`
 removes that mode, and the text below marks what applies only to it.
 
 **Binary:** `tracker` on PATH; if it is missing, `target/debug/tracker.exe` from
 the repo root, run from the repo root. Every call goes through
 `tracker --profile <role>`; never plain `lore` (the operator's credentials; in a slot it answers "[Error] Not authenticated" yet exits 0, so its output is not data) and
-never another role's profile. The commands need a session key: with none of
-`TRACKER_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID` set, set
+never another role's profile. The commands need a session key: `--session <id>` or
+the first set of `TRACKER_SESSION_ID`, `CODEX_THREAD_ID`,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`,
+`CLAUDE_CODE_SESSION_ID`; with none set, pass `--session <id>` or set
 `TRACKER_SESSION_ID`.
 
 **Every non-zero code: do what `next` says, else stop and report.** A step
@@ -61,13 +64,16 @@ the commit and the hand-off change.
    `--take-over` only when that session is gone, as the message says); 115: no free
    slot, the message lists each slot's session and task: report. Put the slot path
    in your report. All the work below is in the slot: edit its files, and begin
-   every shell command with `cd <slot> &&` (the shell starts in the repo root). Lore commands there are
+   every shell command with `cd <slot> &&` in bash or `Set-Location <slot>;` in
+   Windows PowerShell 5.1 (where `&&` is not supported; the shell starts in the repo root). Lore commands there are
    `tracker --profile <p> lore -- --repository <slot> ...`: the tracker runs Lore with the slot as its working
    directory, so path arguments are relative to the slot.
 2. **Work** inside the step's files (in slot mode, under the slot path). Baseline files are left out of the commit; a
    baseline file the step really edits is named with `--include <path>`. Build in
-   the slot (`cd <slot> && cargo build ...`) and test only with
-   `cd <slot> && cargo run -p verifyctl -- test -- <cargo test args>`: it compiles
+   the slot (`cd <slot> && cargo build ...`, or `Set-Location <slot>; cargo build ...`
+   in PowerShell 5.1) and test only with
+   `cd <slot> && cargo run -p verifyctl -- test -- <cargo test args>` (PowerShell
+   5.1: `Set-Location <slot>; cargo run -p verifyctl -- test -- <cargo test args>`): it compiles
    without the machine rollout lock and waits for it to run (`safe-verification`);
    a bare `cargo test` is denied. A lane subagent whose session holds a slot cannot
    Edit/Write/NotebookEdit a path under `G:/Projects/swarog`: `slot_edit_guard.py`
@@ -126,7 +132,7 @@ the commit and the hand-off change.
      it merges in the slot (`switch main`, `sync main@LATEST`, merge, push), syncs the
      main folder to the merge (`main@<merge number>`, or `main@LATEST` when the folder
      is already past it) and makes the git copy there; then it frees the slot and runs
-     `TRACKER_SLOT_SWEEP` on `<slot>/target` (a failure is a warning). A main folder
+     the configured sweep (`TRACKER_SLOT_SWEEP` else `slots.sweep` in `config.json`) on `<slot>/target` (a failure is a warning). A main folder
      off `main` is 111 `wrong-branch` with no `next`: report. **140**
      `main-folder-dirty`: the main folder has local edits to files the merge changes;
      the merge is pushed and the slot stays leased: report, and rerun `step finish`
@@ -134,7 +140,8 @@ the commit and the hand-off change.
 
 **Taking over an open request** (the main session gave you a request id and the
 verdict instead of a fresh step): the claim and the baseline are keyed by the
-session key, and subagents inherit the main session's `CLAUDE_CODE_SESSION_ID`,
+session key, and subagents inherit the main session's session key (for example
+`CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_ROOT_CONVERSATION_ID`),
 so a fresh agent of the same lane and model in the same main session finds them.
 Start with `step start SWG-<n> --agent <type> --model <model>` (a re-run skips
 the finished stages); it must exit 0 and `step status SWG-<n>` must show the
@@ -177,8 +184,9 @@ task's slot). Below, `lore -- <args>` means
    --source <source>` lists the changed paths; `--file-diff` adds each file's patch.
    Do not edit or push.
 3. **Tests.** In the slot, once the check of 2 passed: build with
-   `cd <slot> && cargo build ...` and test only with
-   `cd <slot> && cargo run -p verifyctl -- test -- <cargo test args>`, which waits
+   `cd <slot> && cargo build ...` (PowerShell 5.1: `Set-Location <slot>; cargo build ...`) and test only with
+   `cd <slot> && cargo run -p verifyctl -- test -- <cargo test args>` (PowerShell
+   5.1: `Set-Location <slot>; cargo run -p verifyctl -- test -- <cargo test args>`), which waits
    for the machine rollout lock (`safe-verification`). Builds in other slots may
    run meanwhile.
 4. **Record in Lore.** One `mr comment <id> [--file <f> [--line <l> [--side old|new]]] "<body>"`
@@ -191,7 +199,7 @@ task's slot). Below, `lore -- <args>` means
 5. **Report** the request id, the head, the tests run (or "not tested" and
    why), and the same binary verdict and punch list as any core review.
 
-Cwd mode (no `TRACKER_SLOT_ROOT`; plan step 10 removes it): `lore -- <args>` uses
+Cwd mode (no slot root configured; plan step 10 removes it): `lore -- <args>` uses
 `--repository G:/References/swarog-review`, a clone switched to `<source>` (first
 time `tracker --profile reviewer lore -- clone lore://swarog.arcx.dev/swarog
 G:/References/swarog-review`), beside a read-only clone of `main` at
