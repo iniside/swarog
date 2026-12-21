@@ -472,6 +472,9 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "authz-svc",
                 "lorehub-svc",
                 "tracker-svc",
+                "store-svc",
+                "shipping-svc",
+                "erp-svc",
             ],
         ),
     ];
