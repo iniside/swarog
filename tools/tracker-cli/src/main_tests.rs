@@ -146,6 +146,7 @@ fn session_and_config_dir_flags_flow_through_run_and_missing_error_names_antigra
         .store()
         .save_settings(&config::Settings {
             default_profile: Some("me".into()),
+            ..config::Settings::default()
         })
         .unwrap();
     let env = config::Env::from_pairs(&[

@@ -106,10 +106,36 @@ pub struct Profile {
     pub api_key_inherited: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<String>,
+}
+
+impl SlotSettings {
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none()
+            && self.store.is_none()
+            && self.remote.is_none()
+            && self.limit.is_none()
+            && self.sweep.is_none()
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<SlotSettings>,
 }
 
 #[derive(Debug, Clone)]

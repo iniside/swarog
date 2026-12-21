@@ -1,7 +1,7 @@
-//! Slots: working copies of the Lore repository under `TRACKER_SLOT_ROOT`, so parallel orchestrator sessions run their
-//! steps in separate folders.
+//! Slots: working copies of the Lore repository under the configured slot root, so parallel orchestrator sessions
+//! run their steps in separate folders.
 //!
-//! A slot is the folder `<TRACKER_SLOT_ROOT>/slot-<n>`. Its lease, `<config root>/slots/slot-<n>.json`, names the
+//! A slot is the folder `<slot root>/slot-<n>`. Its lease, `<config root>/slots/slot-<n>.json`, names the
 //! session it belongs to and the task open in it; an empty task means the slot is free, and the session stays as the
 //! slot's affinity. A step's slot is found only through its lease ([`leased`]).
 //!
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::args::{self, Args};
-use crate::config::{create_dirs, read_json, write_json, Env, Store};
+use crate::config::{create_dirs, read_json, write_json, Env, SlotSettings, Store};
 use crate::lore::{self, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::step::EXIT_WRONG_BRANCH;
@@ -35,7 +35,7 @@ const MAX_LIMIT: u32 = 16;
 const WAIT_NOTICE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(50);
 
-/// The slot settings from the environment.
+/// The resolved slot settings (`TRACKER_SLOT_*` env vars override `config.json`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotConfig {
     pub root: PathBuf,
@@ -45,33 +45,60 @@ pub struct SlotConfig {
 }
 
 impl SlotConfig {
-    /// `TRACKER_SLOT_ROOT`, `_STORE`, `_REMOTE` and `_LIMIT` (default 3, 1..=16); none when the root is unset.
-    pub fn from_env(env: &Env) -> Result<Option<Self>, Fail> {
-        let Some(root) = env.get("TRACKER_SLOT_ROOT") else {
+    /// Resolves slot settings from `TRACKER_SLOT_*` env vars, falling back to `config.json` `slots`.
+    /// Returns `None` when neither sets `root`.
+    pub fn resolve(env: &Env, store: &Store) -> Result<Option<Self>, Fail> {
+        let saved = store.settings()?.slots.unwrap_or_default();
+        let Some(root) = resolve_str(env, "TRACKER_SLOT_ROOT", saved.root.as_deref()) else {
             return Ok(None);
         };
-        let need = |name: &str| {
-            env.get(name)
-                .map(str::to_string)
-                .ok_or_else(|| Fail::usage(format!("TRACKER_SLOT_ROOT is set but {name} is not")))
-        };
-        let store = PathBuf::from(need("TRACKER_SLOT_STORE")?);
-        let remote = need("TRACKER_SLOT_REMOTE")?;
-        let limit = match env.get("TRACKER_SLOT_LIMIT") {
-            None => DEFAULT_LIMIT,
-            Some(text) => text
-                .parse()
-                .ok()
-                .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-                .ok_or_else(|| Fail::usage(format!("TRACKER_SLOT_LIMIT={text}: expected 1..={MAX_LIMIT}")))?,
+        let store_dir = resolve_str(env, "TRACKER_SLOT_STORE", saved.store.as_deref()).ok_or_else(|| {
+            Fail::usage(
+                "slot root is set but slot store is not: set TRACKER_SLOT_STORE or run `tracker slot config --store <dir>`",
+            )
+        })?;
+        let remote = resolve_str(env, "TRACKER_SLOT_REMOTE", saved.remote.as_deref()).ok_or_else(|| {
+            Fail::usage(
+                "slot root is set but slot remote is not: set TRACKER_SLOT_REMOTE or run `tracker slot config --remote <url>`",
+            )
+        })?;
+        let limit = match non_empty(env.get("TRACKER_SLOT_LIMIT")) {
+            Some(text) => parse_limit(text, "TRACKER_SLOT_LIMIT")?,
+            None => match saved.limit {
+                Some(limit) => validate_limit(limit, "config.json slots.limit")?,
+                None => DEFAULT_LIMIT,
+            },
         };
         Ok(Some(SlotConfig {
             root: PathBuf::from(root),
-            store,
-            remote,
+            store: PathBuf::from(store_dir),
+            remote: remote.to_string(),
             limit,
         }))
     }
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn resolve_str<'a>(env: &'a Env, env_name: &str, saved: Option<&'a str>) -> Option<&'a str> {
+    non_empty(env.get(env_name)).or_else(|| non_empty(saved))
+}
+
+fn validate_limit(limit: u32, source: &str) -> Result<u32, Fail> {
+    if (1..=MAX_LIMIT).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(Fail::usage(format!("{source}={limit}: expected 1..={MAX_LIMIT}")))
+    }
+}
+
+fn parse_limit(text: &str, source: &str) -> Result<u32, Fail> {
+    let limit: u32 = text
+        .parse()
+        .map_err(|_| Fail::usage(format!("{source}={text}: expected 1..={MAX_LIMIT}")))?;
+    validate_limit(limit, source)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,13 +331,32 @@ pub(crate) fn require_main_folder(main: &dyn MainFolder, what: &str, rerun: &str
     })
 }
 
-/// Runs the program `TRACKER_SLOT_SWEEP` names, when set, with the freed slot's `target` folder; a failure is a warning.
-pub(crate) fn sweep(env: &Env, runner: &dyn Runner, slot: &Path, err: &mut dyn Write) {
-    let Some(program) = env.get("TRACKER_SLOT_SWEEP") else {
-        return;
+/// Runs the configured sweep program (`TRACKER_SLOT_SWEEP` else `config.json` `slots.sweep`) with the freed
+/// slot's `target` folder; a failure is a warning.
+pub(crate) fn sweep(env: &Env, store: &Store, runner: &dyn Runner, slot: &Path, err: &mut dyn Write) {
+    let from_env = non_empty(env.get("TRACKER_SLOT_SWEEP")).map(str::to_string);
+    let program = match from_env {
+        Some(program) => program,
+        None => {
+            let settings = match store.settings() {
+                Ok(settings) => settings,
+                Err(fail) => {
+                    let _ = writeln!(
+                        err,
+                        "tracker: warning: cannot read slot sweep config: {}",
+                        fail.message()
+                    );
+                    return;
+                }
+            };
+            let Some(program) = non_empty(settings.slots.as_ref().and_then(|s| s.sweep.as_deref())) else {
+                return;
+            };
+            program.to_string()
+        }
     };
     let target = slot.join("target").display().to_string();
-    let problem = match runner.run(program, std::slice::from_ref(&target), &[], &[], None) {
+    let problem = match runner.run(&program, std::slice::from_ref(&target), &[], &[], None) {
         Ok(0) => return,
         Ok(code) => format!("exited {code}"),
         Err(fail) => fail.message().to_string(),
@@ -395,6 +441,136 @@ pub fn release(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runne
     };
     let json = json!({"slot": slot, "released": lease.task, "forced": force});
     emit(ctx, out, &text, &json)
+}
+
+/// `slot config [--root <dir>] [--store <dir>] [--remote <url>] [--limit <n>] [--sweep <program>] [--clear <field>]...`.
+pub fn config_cmd(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["root", "store", "remote", "limit", "sweep", "clear"])?;
+    args::no_words(rest)?;
+    let root_arg = trimmed_flag(args, "root")?;
+    let store_arg = trimmed_flag(args, "store")?;
+    let remote_arg = trimmed_flag(args, "remote")?;
+    let limit_arg = args
+        .value("limit")?
+        .map(|text| parse_limit(text.trim(), "--limit"))
+        .transpose()?;
+    let sweep_arg = trimmed_flag(args, "sweep")?;
+    let clear_args = args.values("clear");
+    for field in &clear_args {
+        if !matches!(*field, "root" | "store" | "remote" | "limit" | "sweep" | "all") {
+            return Err(Fail::usage(format!(
+                "`--clear {field}`: expected root, store, remote, limit, sweep, or all"
+            )));
+        }
+    }
+    let has_set =
+        root_arg.is_some() || store_arg.is_some() || remote_arg.is_some() || limit_arg.is_some() || sweep_arg.is_some();
+    if clear_args.contains(&"all") && has_set {
+        return Err(Fail::usage("cannot use `--clear all` alongside setting a slot field"));
+    }
+    for (name, is_set) in [
+        ("root", root_arg.is_some()),
+        ("store", store_arg.is_some()),
+        ("remote", remote_arg.is_some()),
+        ("limit", limit_arg.is_some()),
+        ("sweep", sweep_arg.is_some()),
+    ] {
+        if is_set && clear_args.contains(&name) {
+            return Err(Fail::usage(format!("cannot both set `--{name}` and `--clear {name}`")));
+        }
+    }
+
+    let store = ctx.store()?;
+    let mut settings = store.settings()?;
+    if has_set || !clear_args.is_empty() {
+        let mut slots = settings.slots.take().unwrap_or_default();
+        for field in &clear_args {
+            match *field {
+                "all" => slots = SlotSettings::default(),
+                "root" => slots.root = None,
+                "store" => slots.store = None,
+                "remote" => slots.remote = None,
+                "limit" => slots.limit = None,
+                "sweep" => slots.sweep = None,
+                _ => unreachable!(),
+            }
+        }
+        if let Some(value) = root_arg {
+            slots.root = Some(value);
+        }
+        if let Some(value) = store_arg {
+            slots.store = Some(value);
+        }
+        if let Some(value) = remote_arg {
+            slots.remote = Some(value);
+        }
+        if let Some(value) = limit_arg {
+            slots.limit = Some(value);
+        }
+        if let Some(value) = sweep_arg {
+            slots.sweep = Some(value);
+        }
+        settings.slots = if slots.is_empty() { None } else { Some(slots) };
+        store.save_settings(&settings)?;
+    }
+
+    let saved = settings.slots.unwrap_or_default();
+    let (root_val, root_src) = effective_str(ctx.env, "TRACKER_SLOT_ROOT", saved.root.as_deref());
+    let (store_val, store_src) = effective_str(ctx.env, "TRACKER_SLOT_STORE", saved.store.as_deref());
+    let (remote_val, remote_src) = effective_str(ctx.env, "TRACKER_SLOT_REMOTE", saved.remote.as_deref());
+    let (limit_val, limit_src) = match non_empty(ctx.env.get("TRACKER_SLOT_LIMIT")) {
+        Some(text) => (parse_limit(text, "TRACKER_SLOT_LIMIT")?, "env"),
+        None => match saved.limit {
+            Some(limit) => (validate_limit(limit, "config.json slots.limit")?, "config"),
+            None => (DEFAULT_LIMIT, "default"),
+        },
+    };
+    let (sweep_val, sweep_src) = effective_str(ctx.env, "TRACKER_SLOT_SWEEP", saved.sweep.as_deref());
+
+    let format_opt = |name: &str, value: Option<&str>, source: &str| match value {
+        Some(value) => format!("{name:<6}  {value}  ({source})"),
+        None => format!("{name:<6}  -"),
+    };
+    let lines = [
+        format_opt("root", root_val.as_deref(), root_src),
+        format_opt("store", store_val.as_deref(), store_src),
+        format_opt("remote", remote_val.as_deref(), remote_src),
+        format!("{:<6}  {}  ({limit_src})", "limit", limit_val),
+        format_opt("sweep", sweep_val.as_deref(), sweep_src),
+    ];
+    let doc = json!({
+        "enabled": root_val.is_some(),
+        "root": { "value": root_val, "source": root_src },
+        "store": { "value": store_val, "source": store_src },
+        "remote": { "value": remote_val, "source": remote_src },
+        "limit": { "value": limit_val, "source": limit_src },
+        "sweep": { "value": sweep_val, "source": sweep_src },
+    });
+    emit(ctx, out, &lines.join("\n"), &doc)
+}
+
+fn trimmed_flag(args: &Args, name: &str) -> Result<Option<String>, Fail> {
+    match args.value(name)? {
+        None => Ok(None),
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Err(Fail::usage(format!("`--{name}` must not be empty")))
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+    }
+}
+
+fn effective_str(env: &Env, env_name: &str, saved: Option<&str>) -> (Option<String>, &'static str) {
+    if let Some(value) = non_empty(env.get(env_name)) {
+        (Some(value.to_string()), "env")
+    } else if let Some(value) = non_empty(saved) {
+        (Some(value.to_string()), "config")
+    } else {
+        (None, "-")
+    }
 }
 
 fn slot_number(word: &str) -> Result<u32, Fail> {

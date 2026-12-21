@@ -72,6 +72,10 @@ const VALUE_FLAGS: &[&str] = &[
     "after",
     "out",
     "format",
+    "root",
+    "store",
+    "remote",
+    "sweep",
 ];
 const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft", "force", "take-over"];
 /// Flags every command accepts.

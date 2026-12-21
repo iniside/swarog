@@ -149,7 +149,7 @@ commands:
   review pass|reject <mr> [--body-file <path|->]   (the verdict at the saved head; 122 when the head moved; reject needs a body)
   step start <item> --agent <type> --model <m> [--take-over]   (the first command of a step: claims the task, creates and
          switches to branch swg-<n>; saves the files already modified or untracked as the session's baseline; refuses staged
-         changes and a wrong branch; with TRACKER_SLOT_ROOT another session's claim or step file on the task is 114 unless
+         changes and a wrong branch; in slot mode another session's claim or step file on the task is 114 unless
          --take-over moves them to this session)
   step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
          [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id>]
@@ -165,6 +165,8 @@ commands:
   slot list [--format json]   (the slot leases: slot, path, state, session, task, since)
   slot release <n> [--force]   (clears the slot's task when its working copy has no change outside the never paths;
          --force clears it regardless and leaves the slot's branch and edits as they are)
+  slot config [--root <dir>] [--store <dir>] [--remote <url>] [--limit <n>] [--sweep <program>] [--clear <field>]...
+         (shows or saves slot settings in config.json; TRACKER_SLOT_* env vars override them)
   main run -- <program> <args...>   (runs one command in the current directory under the main-folder lock; exits with its code)
   main commit --message-file <f> --paths-file <f>   (under the main-folder lock: git add and commit of the listed paths,
          skipped when a recent first-parent commit has the message, then lore sync, stage --targets, commit, push)
@@ -221,7 +223,7 @@ step commands exit 0 or with their state's code: 110 staged changes at start, or
 without the session's baseline, or a newly taken slot with uncommitted changes, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),
 114 task claimed by someone else (for submit and a finish that merges: you hold no live claim on it), 115 no free slot
-(TRACKER_SLOT_LIMIT reached), 120 waiting for review,
+(slot limit reached), 120 waiting for review,
 121 changes requested, 123 merge request draft or closed, 130 merge conflict, 132 push refused because main moved,
 140 git copy blocked by staged changes outside the merge; with --json that is the error document with `state`
 and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
@@ -345,6 +347,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &lore::Process),
         ["slot", "list", rest @ ..] => slots::list(ctx, args, rest, out),
         ["slot", "release", rest @ ..] => slots::release(ctx, args, rest, out, &lore::Process),
+        ["slot", "config", rest @ ..] => slots::config_cmd(ctx, args, rest, out),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

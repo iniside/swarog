@@ -284,3 +284,31 @@ fn config_dir_override_beats_env_in_store_session_and_profile_list() {
     let session = crate::http::Session::open(&ctx).unwrap();
     assert_eq!(session.name(), "from-flag");
 }
+
+#[test]
+fn settings_deserialize_without_slots_and_roundtrip_with_slots() {
+    let dir = TempDir::new();
+    let path = dir.path.join("config.json");
+    fs::write(&path, r#"{"default_profile":"me"}"#).unwrap();
+    let legacy = dir.store().settings().unwrap();
+    assert_eq!(legacy.default_profile.as_deref(), Some("me"));
+    assert_eq!(legacy.slots, None);
+
+    dir.store().save_settings(&legacy).unwrap();
+    let saved_text = fs::read_to_string(&path).unwrap();
+    assert!(!saved_text.contains("slots"), "{saved_text}");
+
+    let with_slots = Settings {
+        default_profile: Some("me".into()),
+        slots: Some(SlotSettings {
+            root: Some("G:/lore-work".into()),
+            store: Some("G:/lore-stores".into()),
+            remote: Some("lore://swarog.arcx.dev/swarog".into()),
+            limit: Some(4),
+            sweep: Some("sweeper".into()),
+        }),
+    };
+    dir.store().save_settings(&with_slots).unwrap();
+    let loaded = dir.store().settings().unwrap();
+    assert_eq!(loaded.slots, with_slots.slots);
+}

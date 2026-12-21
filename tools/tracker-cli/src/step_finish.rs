@@ -506,7 +506,7 @@ pub(crate) fn finish_with(
     drop(lock);
     if let Some(lease) = &lease {
         slots::free(session.store(), &key)?;
-        slots::sweep(ctx.env, runner, &lease.path, err);
+        slots::sweep(ctx.env, session.store(), runner, &lease.path, err);
     }
 
     let state = if text(&step.item, "state") == "done" {

@@ -362,6 +362,25 @@ fn without_the_sweep_variable_nothing_is_swept() {
 }
 
 #[test]
+fn sweep_from_config_json_runs_when_env_is_unset() {
+    let dir = caller();
+    let mut settings = dir.store().settings().unwrap();
+    settings.slots = Some(crate::config::SlotSettings {
+        sweep: Some("sweeper".into()),
+        ..Default::default()
+    });
+    dir.store().save_settings(&settings).unwrap();
+    let slot = lease(&dir, "SWG-74");
+    let folder = main_folder();
+    let runner = Scripted::new(vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), ok()]);
+    let git = FakeGit::new(vec![log_with(&copy_of(&recorded_message()))]);
+    let main = fake(&folder.path, &runner, &git);
+    let ran = run_with(&dir, &["--co-author", CO], merged(), &[], &runner, &git, &main);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.lore[2], swept(&slot));
+}
+
+#[test]
 fn a_cwd_that_is_not_the_main_folder_is_111_before_the_lock_and_the_merge() {
     let dir = caller();
     lease(&dir, "SWG-74");

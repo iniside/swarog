@@ -239,28 +239,213 @@ fn main_run_returns_the_childs_code() {
 }
 
 #[test]
-fn the_environment_switches_slots_on_and_checks_them() {
-    assert_eq!(SlotConfig::from_env(&Env::from_pairs(&[])).unwrap(), None);
+fn resolve_reads_env_and_config_json_and_env_overrides() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    assert_eq!(SlotConfig::resolve(&Env::from_pairs(&[]), &store).unwrap(), None);
+
     let full = [
         ("TRACKER_SLOT_ROOT", "G:/lore-work"),
         ("TRACKER_SLOT_STORE", "G:/lore-stores"),
         ("TRACKER_SLOT_REMOTE", "lore://example/swarog"),
     ];
-    let config = SlotConfig::from_env(&Env::from_pairs(&full)).unwrap().unwrap();
+    let config = SlotConfig::resolve(&Env::from_pairs(&full), &store).unwrap().unwrap();
     assert_eq!((config.limit, config.remote.as_str()), (3, "lore://example/swarog"));
-    for missing in [1, 2] {
+    for (missing, expected_flag) in [(1, "--store"), (2, "--remote")] {
         let mut pairs = full.to_vec();
         pairs.remove(missing);
-        assert!(matches!(
-            SlotConfig::from_env(&Env::from_pairs(&pairs)),
-            Err(Fail::Usage(_))
-        ));
+        let err = SlotConfig::resolve(&Env::from_pairs(&pairs), &store).unwrap_err();
+        assert!(matches!(err, Fail::Usage(_)), "{err:?}");
+        assert!(err.message().contains(expected_flag), "{}", err.message());
     }
     for (limit, ok) in [("0", false), ("17", false), ("x", false), ("16", true)] {
         let mut pairs = full.to_vec();
         pairs.push(("TRACKER_SLOT_LIMIT", limit));
-        assert_eq!(SlotConfig::from_env(&Env::from_pairs(&pairs)).is_ok(), ok, "{limit}");
+        assert_eq!(
+            SlotConfig::resolve(&Env::from_pairs(&pairs), &store).is_ok(),
+            ok,
+            "{limit}"
+        );
     }
+
+    store
+        .save_settings(&crate::config::Settings {
+            slots: Some(SlotSettings {
+                root: Some("C:/cfg-work".into()),
+                store: Some("C:/cfg-stores".into()),
+                remote: Some("lore://cfg/swarog".into()),
+                limit: Some(5),
+                sweep: Some("cfg-sweep".into()),
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    let from_cfg = SlotConfig::resolve(&Env::from_pairs(&[]), &store).unwrap().unwrap();
+    assert_eq!(
+        from_cfg,
+        SlotConfig {
+            root: PathBuf::from("C:/cfg-work"),
+            store: PathBuf::from("C:/cfg-stores"),
+            remote: "lore://cfg/swarog".into(),
+            limit: 5,
+        }
+    );
+
+    let partial_env = Env::from_pairs(&[("TRACKER_SLOT_STORE", "D:/env-stores"), ("TRACKER_SLOT_LIMIT", "7")]);
+    let merged = SlotConfig::resolve(&partial_env, &store).unwrap().unwrap();
+    assert_eq!(
+        merged,
+        SlotConfig {
+            root: PathBuf::from("C:/cfg-work"),
+            store: PathBuf::from("D:/env-stores"),
+            remote: "lore://cfg/swarog".into(),
+            limit: 7,
+        }
+    );
+
+    store
+        .save_settings(&crate::config::Settings {
+            slots: Some(SlotSettings {
+                root: Some("   ".into()),
+                store: Some("C:/cfg-stores".into()),
+                remote: Some("lore://cfg/swarog".into()),
+                limit: Some(3),
+                sweep: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(SlotConfig::resolve(&Env::from_pairs(&[]), &store).unwrap(), None);
+
+    store
+        .save_settings(&crate::config::Settings {
+            slots: Some(SlotSettings {
+                root: Some("C:/cfg-work".into()),
+                store: Some("C:/cfg-stores".into()),
+                remote: Some("lore://cfg/swarog".into()),
+                limit: Some(17),
+                sweep: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        SlotConfig::resolve(&Env::from_pairs(&[]), &store),
+        Err(Fail::Usage(_))
+    ));
+}
+
+#[test]
+fn slot_config_command_reads_writes_clears_and_validates() {
+    let dir = TempDir::new();
+    let env = dir.env();
+
+    let (code, out, err) = cli(&env, &["--json", "slot", "config"]);
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["enabled"], false);
+    assert_eq!(doc["root"], json!({ "value": null, "source": "-" }));
+    assert_eq!(doc["limit"], json!({ "value": 3, "source": "default" }));
+
+    let (code, out, err) = cli(&env, &["slot", "config"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("root    -"), "{out}");
+    assert!(out.contains("limit   3  (default)"), "{out}");
+
+    let (code, out, err) = cli(
+        &env,
+        &[
+            "--json",
+            "slot",
+            "config",
+            "--root",
+            "  G:/lore-work  ",
+            "--store",
+            "G:/lore-stores",
+            "--remote",
+            "lore://example/swarog",
+            "--limit",
+            "6",
+            "--sweep",
+            "sweeper",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["enabled"], true);
+    assert_eq!(doc["root"], json!({ "value": "G:/lore-work", "source": "config" }));
+    assert_eq!(doc["limit"], json!({ "value": 6, "source": "config" }));
+    assert_eq!(doc["sweep"], json!({ "value": "sweeper", "source": "config" }));
+
+    let saved = dir.store().settings().unwrap().slots.unwrap();
+    assert_eq!(saved.root.as_deref(), Some("G:/lore-work"));
+    assert_eq!(saved.limit, Some(6));
+
+    let (code, out, err) = cli(&env, &["--json", "slot", "config", "--limit", "8"]);
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["root"], json!({ "value": "G:/lore-work", "source": "config" }));
+    assert_eq!(doc["limit"], json!({ "value": 8, "source": "config" }));
+
+    let with_env = Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
+        ("TRACKER_SLOT_LIMIT", "12"),
+    ]);
+    let (code, out, err) = cli(&with_env, &["slot", "config"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("root    G:/lore-work  (config)"), "{out}");
+    assert!(out.contains("limit   12  (env)"), "{out}");
+
+    let (code, out, err) = cli(
+        &env,
+        &["--json", "slot", "config", "--clear", "sweep", "--clear", "limit"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["sweep"], json!({ "value": null, "source": "-" }));
+    assert_eq!(doc["limit"], json!({ "value": 3, "source": "default" }));
+    assert_eq!(doc["root"], json!({ "value": "G:/lore-work", "source": "config" }));
+
+    let (code, out, err) = cli(&env, &["--json", "slot", "config", "--clear", "all"]);
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["enabled"], false);
+    assert!(dir.store().settings().unwrap().slots.is_none());
+
+    for bad in [
+        &["slot", "config", "--root", "   "][..],
+        &["slot", "config", "--store", ""],
+        &["slot", "config", "--remote", "  "],
+        &["slot", "config", "--sweep", ""],
+        &["slot", "config", "--limit", "0"],
+        &["slot", "config", "--limit", "17"],
+        &["slot", "config", "--limit", "abc"],
+        &["slot", "config", "--clear", "nope"],
+        &["slot", "config", "--root", "G:/w", "--clear", "root"],
+        &["slot", "config", "--root", "G:/w", "--clear", "all"],
+        &["slot", "config", "extra"],
+    ] {
+        assert_eq!(cli(&env, bad).0, crate::EXIT_USAGE, "{bad:?}");
+    }
+}
+
+#[test]
+fn sweep_warns_without_panicking_when_config_json_is_corrupt() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    fs::write(dir.path.join("config.json"), "{not json").unwrap();
+    let runner = Scripted::new(vec![]);
+    let mut err = Vec::new();
+    sweep(
+        &Env::from_pairs(&[]),
+        &store,
+        &runner,
+        &dir.path.join("slot-1"),
+        &mut err,
+    );
+    let warning = String::from_utf8(err).unwrap();
+    assert!(warning.contains("warning: cannot read slot sweep config"), "{warning}");
+    assert!(runner.commands().is_empty());
 }
 
 #[test]

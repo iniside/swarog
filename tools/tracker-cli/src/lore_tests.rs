@@ -117,6 +117,7 @@ fn root_at(gateway: &str, lore: bool, inherited: bool) -> TempDir {
     store
         .save_settings(&Settings {
             default_profile: Some("me".into()),
+            ..Settings::default()
         })
         .unwrap();
     let main = Tokens {

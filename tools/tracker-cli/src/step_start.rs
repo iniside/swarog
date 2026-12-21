@@ -294,7 +294,7 @@ pub fn start(
         task_branch: &task_branch,
         take_over: args.has("take-over"),
     };
-    let prepared = match SlotConfig::from_env(ctx.env)? {
+    let prepared = match SlotConfig::resolve(ctx.env, session.store())? {
         None => in_cwd(&request, steps)?,
         Some(config) => in_slot(&request, &config, steps)?,
     };
