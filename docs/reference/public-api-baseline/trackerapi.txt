@@ -1693,6 +1693,7 @@ pub trackerapi::user_rpc::CreateMilestoneRequest::due_date: alloc::string::Strin
 pub trackerapi::user_rpc::CreateMilestoneRequest::model: alloc::string::String
 pub trackerapi::user_rpc::CreateMilestoneRequest::on_behalf_of: alloc::string::String
 pub trackerapi::user_rpc::CreateMilestoneRequest::project: alloc::string::String
+pub trackerapi::user_rpc::CreateMilestoneRequest::roadmap: core::option::Option<alloc::string::String>
 pub trackerapi::user_rpc::CreateMilestoneRequest::title: alloc::string::String
 impl core::default::Default for trackerapi::user_rpc::CreateMilestoneRequest
 pub fn trackerapi::user_rpc::CreateMilestoneRequest::default() -> Self
@@ -1760,6 +1761,42 @@ impl core::marker::Unpin for trackerapi::user_rpc::CreateResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::CreateResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::CreateResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::CreateResponse
+pub struct trackerapi::user_rpc::CreateRoadmapRequest
+pub trackerapi::user_rpc::CreateRoadmapRequest::description: alloc::string::String
+pub trackerapi::user_rpc::CreateRoadmapRequest::model: alloc::string::String
+pub trackerapi::user_rpc::CreateRoadmapRequest::name: alloc::string::String
+pub trackerapi::user_rpc::CreateRoadmapRequest::on_behalf_of: alloc::string::String
+pub trackerapi::user_rpc::CreateRoadmapRequest::project: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::CreateRoadmapRequest
+pub fn trackerapi::user_rpc::CreateRoadmapRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::CreateRoadmapRequest
+pub fn trackerapi::user_rpc::CreateRoadmapRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::CreateRoadmapRequest where trackerapi::user_rpc::CreateRoadmapRequest: core::default::Default
+pub fn trackerapi::user_rpc::CreateRoadmapRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::marker::Freeze for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::marker::Send for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::marker::Sync for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::marker::Unpin for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::CreateRoadmapRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::CreateRoadmapRequest
+pub struct trackerapi::user_rpc::CreateRoadmapResponse
+pub trackerapi::user_rpc::CreateRoadmapResponse::err: alloc::string::String
+pub trackerapi::user_rpc::CreateRoadmapResponse::status: opsapi::Status
+pub trackerapi::user_rpc::CreateRoadmapResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::CreateRoadmapResponse
+pub fn trackerapi::user_rpc::CreateRoadmapResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::CreateRoadmapResponse
+pub fn trackerapi::user_rpc::CreateRoadmapResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::marker::Freeze for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::marker::Send for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::marker::Sync for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::marker::Unpin for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::CreateRoadmapResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::CreateRoadmapResponse
 pub struct trackerapi::user_rpc::DeleteMilestoneRequest
 pub trackerapi::user_rpc::DeleteMilestoneRequest::expected_version: i64
 pub trackerapi::user_rpc::DeleteMilestoneRequest::milestone: alloc::string::String
@@ -1827,6 +1864,41 @@ impl core::marker::Unpin for trackerapi::user_rpc::DeleteResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::DeleteResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::DeleteResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::DeleteResponse
+pub struct trackerapi::user_rpc::DeleteRoadmapRequest
+pub trackerapi::user_rpc::DeleteRoadmapRequest::expected_version: i64
+pub trackerapi::user_rpc::DeleteRoadmapRequest::model: alloc::string::String
+pub trackerapi::user_rpc::DeleteRoadmapRequest::on_behalf_of: alloc::string::String
+pub trackerapi::user_rpc::DeleteRoadmapRequest::project: alloc::string::String
+pub trackerapi::user_rpc::DeleteRoadmapRequest::roadmap: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::DeleteRoadmapRequest
+pub fn trackerapi::user_rpc::DeleteRoadmapRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::DeleteRoadmapRequest
+pub fn trackerapi::user_rpc::DeleteRoadmapRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::DeleteRoadmapRequest where trackerapi::user_rpc::DeleteRoadmapRequest: core::default::Default
+pub fn trackerapi::user_rpc::DeleteRoadmapRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::marker::Freeze for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::marker::Send for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::marker::Sync for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::marker::Unpin for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::DeleteRoadmapRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::DeleteRoadmapRequest
+pub struct trackerapi::user_rpc::DeleteRoadmapResponse
+pub trackerapi::user_rpc::DeleteRoadmapResponse::err: alloc::string::String
+pub trackerapi::user_rpc::DeleteRoadmapResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for trackerapi::user_rpc::DeleteRoadmapResponse
+pub fn trackerapi::user_rpc::DeleteRoadmapResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::DeleteRoadmapResponse
+pub fn trackerapi::user_rpc::DeleteRoadmapResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::marker::Freeze for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::marker::Send for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::marker::Sync for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::marker::Unpin for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::DeleteRoadmapResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::DeleteRoadmapResponse
 pub struct trackerapi::user_rpc::EditMilestoneRequest
 pub trackerapi::user_rpc::EditMilestoneRequest::clear: alloc::vec::Vec<alloc::string::String>
 pub trackerapi::user_rpc::EditMilestoneRequest::description: alloc::string::String
@@ -1836,6 +1908,7 @@ pub trackerapi::user_rpc::EditMilestoneRequest::milestone: alloc::string::String
 pub trackerapi::user_rpc::EditMilestoneRequest::model: alloc::string::String
 pub trackerapi::user_rpc::EditMilestoneRequest::on_behalf_of: alloc::string::String
 pub trackerapi::user_rpc::EditMilestoneRequest::project: alloc::string::String
+pub trackerapi::user_rpc::EditMilestoneRequest::roadmap: core::option::Option<alloc::string::String>
 pub trackerapi::user_rpc::EditMilestoneRequest::title: alloc::string::String
 impl core::default::Default for trackerapi::user_rpc::EditMilestoneRequest
 pub fn trackerapi::user_rpc::EditMilestoneRequest::default() -> Self
@@ -1904,6 +1977,45 @@ impl core::marker::Unpin for trackerapi::user_rpc::EditPlanResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::EditPlanResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::EditPlanResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::EditPlanResponse
+pub struct trackerapi::user_rpc::EditRoadmapRequest
+pub trackerapi::user_rpc::EditRoadmapRequest::clear: alloc::vec::Vec<alloc::string::String>
+pub trackerapi::user_rpc::EditRoadmapRequest::description: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapRequest::expected_version: i64
+pub trackerapi::user_rpc::EditRoadmapRequest::model: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapRequest::name: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapRequest::on_behalf_of: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapRequest::project: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapRequest::roadmap: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::EditRoadmapRequest
+pub fn trackerapi::user_rpc::EditRoadmapRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::EditRoadmapRequest
+pub fn trackerapi::user_rpc::EditRoadmapRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::EditRoadmapRequest where trackerapi::user_rpc::EditRoadmapRequest: core::default::Default
+pub fn trackerapi::user_rpc::EditRoadmapRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::EditRoadmapRequest
+impl core::marker::Freeze for trackerapi::user_rpc::EditRoadmapRequest
+impl core::marker::Send for trackerapi::user_rpc::EditRoadmapRequest
+impl core::marker::Sync for trackerapi::user_rpc::EditRoadmapRequest
+impl core::marker::Unpin for trackerapi::user_rpc::EditRoadmapRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::EditRoadmapRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::EditRoadmapRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::EditRoadmapRequest
+pub struct trackerapi::user_rpc::EditRoadmapResponse
+pub trackerapi::user_rpc::EditRoadmapResponse::err: alloc::string::String
+pub trackerapi::user_rpc::EditRoadmapResponse::status: opsapi::Status
+pub trackerapi::user_rpc::EditRoadmapResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::EditRoadmapResponse
+pub fn trackerapi::user_rpc::EditRoadmapResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::EditRoadmapResponse
+pub fn trackerapi::user_rpc::EditRoadmapResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::EditRoadmapResponse
+impl core::marker::Freeze for trackerapi::user_rpc::EditRoadmapResponse
+impl core::marker::Send for trackerapi::user_rpc::EditRoadmapResponse
+impl core::marker::Sync for trackerapi::user_rpc::EditRoadmapResponse
+impl core::marker::Unpin for trackerapi::user_rpc::EditRoadmapResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::EditRoadmapResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::EditRoadmapResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::EditRoadmapResponse
 pub struct trackerapi::user_rpc::GetMilestoneRequest
 pub trackerapi::user_rpc::GetMilestoneRequest::milestone: alloc::string::String
 pub trackerapi::user_rpc::GetMilestoneRequest::project: alloc::string::String
@@ -1969,6 +2081,39 @@ impl core::marker::Unpin for trackerapi::user_rpc::GetResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::GetResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::GetResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::GetResponse
+pub struct trackerapi::user_rpc::GetRoadmapRequest
+pub trackerapi::user_rpc::GetRoadmapRequest::project: alloc::string::String
+pub trackerapi::user_rpc::GetRoadmapRequest::roadmap: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::GetRoadmapRequest
+pub fn trackerapi::user_rpc::GetRoadmapRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::GetRoadmapRequest
+pub fn trackerapi::user_rpc::GetRoadmapRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::GetRoadmapRequest where trackerapi::user_rpc::GetRoadmapRequest: core::default::Default
+pub fn trackerapi::user_rpc::GetRoadmapRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::GetRoadmapRequest
+impl core::marker::Freeze for trackerapi::user_rpc::GetRoadmapRequest
+impl core::marker::Send for trackerapi::user_rpc::GetRoadmapRequest
+impl core::marker::Sync for trackerapi::user_rpc::GetRoadmapRequest
+impl core::marker::Unpin for trackerapi::user_rpc::GetRoadmapRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::GetRoadmapRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::GetRoadmapRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::GetRoadmapRequest
+pub struct trackerapi::user_rpc::GetRoadmapResponse
+pub trackerapi::user_rpc::GetRoadmapResponse::err: alloc::string::String
+pub trackerapi::user_rpc::GetRoadmapResponse::status: opsapi::Status
+pub trackerapi::user_rpc::GetRoadmapResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::GetRoadmapResponse
+pub fn trackerapi::user_rpc::GetRoadmapResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::GetRoadmapResponse
+pub fn trackerapi::user_rpc::GetRoadmapResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::GetRoadmapResponse
+impl core::marker::Freeze for trackerapi::user_rpc::GetRoadmapResponse
+impl core::marker::Send for trackerapi::user_rpc::GetRoadmapResponse
+impl core::marker::Sync for trackerapi::user_rpc::GetRoadmapResponse
+impl core::marker::Unpin for trackerapi::user_rpc::GetRoadmapResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::GetRoadmapResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::GetRoadmapResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::GetRoadmapResponse
 pub struct trackerapi::user_rpc::ListMilestonesRequest
 pub trackerapi::user_rpc::ListMilestonesRequest::project: alloc::string::String
 impl core::default::Default for trackerapi::user_rpc::ListMilestonesRequest
@@ -2034,6 +2179,38 @@ impl core::marker::Unpin for trackerapi::user_rpc::ListResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::ListResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::ListResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::ListResponse
+pub struct trackerapi::user_rpc::ListRoadmapsRequest
+pub trackerapi::user_rpc::ListRoadmapsRequest::project: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::ListRoadmapsRequest
+pub fn trackerapi::user_rpc::ListRoadmapsRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::ListRoadmapsRequest
+pub fn trackerapi::user_rpc::ListRoadmapsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::ListRoadmapsRequest where trackerapi::user_rpc::ListRoadmapsRequest: core::default::Default
+pub fn trackerapi::user_rpc::ListRoadmapsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::marker::Freeze for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::marker::Send for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::marker::Sync for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::marker::Unpin for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::ListRoadmapsRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::ListRoadmapsRequest
+pub struct trackerapi::user_rpc::ListRoadmapsResponse
+pub trackerapi::user_rpc::ListRoadmapsResponse::err: alloc::string::String
+pub trackerapi::user_rpc::ListRoadmapsResponse::status: opsapi::Status
+pub trackerapi::user_rpc::ListRoadmapsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::ListRoadmapsResponse
+pub fn trackerapi::user_rpc::ListRoadmapsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::ListRoadmapsResponse
+pub fn trackerapi::user_rpc::ListRoadmapsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::marker::Freeze for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::marker::Send for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::marker::Sync for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::marker::Unpin for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::ListRoadmapsResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::ListRoadmapsResponse
 pub struct trackerapi::user_rpc::MembersRequest
 pub trackerapi::user_rpc::MembersRequest::project: alloc::string::String
 impl core::default::Default for trackerapi::user_rpc::MembersRequest
@@ -2292,6 +2469,71 @@ impl core::marker::Unpin for trackerapi::user_rpc::PublicProjectsResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::PublicProjectsResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::PublicProjectsResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::PublicProjectsResponse
+pub struct trackerapi::user_rpc::PublicRoadmapRequest
+pub trackerapi::user_rpc::PublicRoadmapRequest::project: alloc::string::String
+pub trackerapi::user_rpc::PublicRoadmapRequest::roadmap: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::PublicRoadmapRequest
+pub fn trackerapi::user_rpc::PublicRoadmapRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::PublicRoadmapRequest
+pub fn trackerapi::user_rpc::PublicRoadmapRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::PublicRoadmapRequest where trackerapi::user_rpc::PublicRoadmapRequest: core::default::Default
+pub fn trackerapi::user_rpc::PublicRoadmapRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::marker::Freeze for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::marker::Send for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::marker::Sync for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::marker::Unpin for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::PublicRoadmapRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::PublicRoadmapRequest
+pub struct trackerapi::user_rpc::PublicRoadmapResponse
+pub trackerapi::user_rpc::PublicRoadmapResponse::err: alloc::string::String
+pub trackerapi::user_rpc::PublicRoadmapResponse::status: opsapi::Status
+pub trackerapi::user_rpc::PublicRoadmapResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::PublicRoadmapResponse
+pub fn trackerapi::user_rpc::PublicRoadmapResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::PublicRoadmapResponse
+pub fn trackerapi::user_rpc::PublicRoadmapResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::marker::Freeze for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::marker::Send for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::marker::Sync for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::marker::Unpin for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::PublicRoadmapResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::PublicRoadmapResponse
+pub struct trackerapi::user_rpc::PublicRoadmapsRequest
+pub trackerapi::user_rpc::PublicRoadmapsRequest::project: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::PublicRoadmapsRequest
+pub fn trackerapi::user_rpc::PublicRoadmapsRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::PublicRoadmapsRequest
+pub fn trackerapi::user_rpc::PublicRoadmapsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::PublicRoadmapsRequest where trackerapi::user_rpc::PublicRoadmapsRequest: core::default::Default
+pub fn trackerapi::user_rpc::PublicRoadmapsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::marker::Freeze for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::marker::Send for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::marker::Sync for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::marker::Unpin for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::PublicRoadmapsRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::PublicRoadmapsRequest
+pub struct trackerapi::user_rpc::PublicRoadmapsResponse
+pub trackerapi::user_rpc::PublicRoadmapsResponse::err: alloc::string::String
+pub trackerapi::user_rpc::PublicRoadmapsResponse::status: opsapi::Status
+pub trackerapi::user_rpc::PublicRoadmapsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::PublicRoadmapsResponse
+pub fn trackerapi::user_rpc::PublicRoadmapsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::PublicRoadmapsResponse
+pub fn trackerapi::user_rpc::PublicRoadmapsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::marker::Freeze for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::marker::Send for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::marker::Sync for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::marker::Unpin for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::PublicRoadmapsResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::PublicRoadmapsResponse
 pub struct trackerapi::user_rpc::PublicVocabularyRequest
 impl core::default::Default for trackerapi::user_rpc::PublicVocabularyRequest
 pub fn trackerapi::user_rpc::PublicVocabularyRequest::default() -> Self
@@ -2533,6 +2775,43 @@ impl core::marker::Unpin for trackerapi::user_rpc::SetRepositoryResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::SetRepositoryResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::SetRepositoryResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::SetRepositoryResponse
+pub struct trackerapi::user_rpc::SetRoadmapStateRequest
+pub trackerapi::user_rpc::SetRoadmapStateRequest::expected_version: i64
+pub trackerapi::user_rpc::SetRoadmapStateRequest::model: alloc::string::String
+pub trackerapi::user_rpc::SetRoadmapStateRequest::on_behalf_of: alloc::string::String
+pub trackerapi::user_rpc::SetRoadmapStateRequest::project: alloc::string::String
+pub trackerapi::user_rpc::SetRoadmapStateRequest::roadmap: alloc::string::String
+pub trackerapi::user_rpc::SetRoadmapStateRequest::state: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::SetRoadmapStateRequest
+pub fn trackerapi::user_rpc::SetRoadmapStateRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::SetRoadmapStateRequest
+pub fn trackerapi::user_rpc::SetRoadmapStateRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::SetRoadmapStateRequest where trackerapi::user_rpc::SetRoadmapStateRequest: core::default::Default
+pub fn trackerapi::user_rpc::SetRoadmapStateRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::marker::Freeze for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::marker::Send for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::marker::Sync for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::marker::Unpin for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::SetRoadmapStateRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::SetRoadmapStateRequest
+pub struct trackerapi::user_rpc::SetRoadmapStateResponse
+pub trackerapi::user_rpc::SetRoadmapStateResponse::err: alloc::string::String
+pub trackerapi::user_rpc::SetRoadmapStateResponse::status: opsapi::Status
+pub trackerapi::user_rpc::SetRoadmapStateResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::SetRoadmapStateResponse
+pub fn trackerapi::user_rpc::SetRoadmapStateResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::SetRoadmapStateResponse
+pub fn trackerapi::user_rpc::SetRoadmapStateResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::marker::Freeze for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::marker::Send for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::marker::Sync for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::marker::Unpin for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::SetRoadmapStateResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::SetRoadmapStateResponse
 pub struct trackerapi::user_rpc::SetScopeModeRequest
 pub trackerapi::user_rpc::SetScopeModeRequest::from_mode: alloc::string::String
 pub trackerapi::user_rpc::SetScopeModeRequest::mode: alloc::string::String
@@ -2704,14 +2983,19 @@ pub const trackerapi::user_rpc::METHOD_AREAS: &str
 pub const trackerapi::user_rpc::METHOD_CHANGE_MEMBER: &str
 pub const trackerapi::user_rpc::METHOD_CREATE: &str
 pub const trackerapi::user_rpc::METHOD_CREATE_MILESTONE: &str
+pub const trackerapi::user_rpc::METHOD_CREATE_ROADMAP: &str
 pub const trackerapi::user_rpc::METHOD_DELETE: &str
 pub const trackerapi::user_rpc::METHOD_DELETE_MILESTONE: &str
+pub const trackerapi::user_rpc::METHOD_DELETE_ROADMAP: &str
 pub const trackerapi::user_rpc::METHOD_EDIT_MILESTONE: &str
 pub const trackerapi::user_rpc::METHOD_EDIT_PLAN: &str
+pub const trackerapi::user_rpc::METHOD_EDIT_ROADMAP: &str
 pub const trackerapi::user_rpc::METHOD_GET: &str
 pub const trackerapi::user_rpc::METHOD_GET_MILESTONE: &str
+pub const trackerapi::user_rpc::METHOD_GET_ROADMAP: &str
 pub const trackerapi::user_rpc::METHOD_LIST: &str
 pub const trackerapi::user_rpc::METHOD_LIST_MILESTONES: &str
+pub const trackerapi::user_rpc::METHOD_LIST_ROADMAPS: &str
 pub const trackerapi::user_rpc::METHOD_MEMBERS: &str
 pub const trackerapi::user_rpc::METHOD_PROJECT_BY_REPOSITORY: &str
 pub const trackerapi::user_rpc::METHOD_PUBLIC_AREAS: &str
@@ -2720,6 +3004,8 @@ pub const trackerapi::user_rpc::METHOD_PUBLIC_MILESTONES: &str
 pub const trackerapi::user_rpc::METHOD_PUBLIC_PROJECT: &str
 pub const trackerapi::user_rpc::METHOD_PUBLIC_PROJECTS: &str
 pub const trackerapi::user_rpc::METHOD_PUBLIC_PROJECT_BY_REPOSITORY: &str
+pub const trackerapi::user_rpc::METHOD_PUBLIC_ROADMAP: &str
+pub const trackerapi::user_rpc::METHOD_PUBLIC_ROADMAPS: &str
 pub const trackerapi::user_rpc::METHOD_PUBLIC_VOCABULARY: &str
 pub const trackerapi::user_rpc::METHOD_RECORD_STEP_EVENT: &str
 pub const trackerapi::user_rpc::METHOD_REMOVE_MEMBER: &str
@@ -2727,6 +3013,7 @@ pub const trackerapi::user_rpc::METHOD_RENAME_AREA: &str
 pub const trackerapi::user_rpc::METHOD_SET_AREA_PATHS: &str
 pub const trackerapi::user_rpc::METHOD_SET_MILESTONE_STATE: &str
 pub const trackerapi::user_rpc::METHOD_SET_REPOSITORY: &str
+pub const trackerapi::user_rpc::METHOD_SET_ROADMAP_STATE: &str
 pub const trackerapi::user_rpc::METHOD_SET_SCOPE_MODE: &str
 pub const trackerapi::user_rpc::METHOD_SET_VISIBILITY: &str
 pub const trackerapi::user_rpc::METHOD_STEP_EVENTS: &str
@@ -3929,6 +4216,7 @@ pub trackerapi::Milestone::description: alloc::string::String
 pub trackerapi::Milestone::due_date: alloc::string::String
 pub trackerapi::Milestone::id: alloc::string::String
 pub trackerapi::Milestone::project: alloc::string::String
+pub trackerapi::Milestone::roadmap: core::option::Option<trackerapi::RoadmapRef>
 pub trackerapi::Milestone::state: alloc::string::String
 pub trackerapi::Milestone::title: alloc::string::String
 pub trackerapi::Milestone::updated_at: alloc::string::String
@@ -4238,6 +4526,161 @@ impl core::marker::Unpin for trackerapi::RevisionPage
 impl core::marker::UnsafeUnpin for trackerapi::RevisionPage
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::RevisionPage
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::RevisionPage
+pub struct trackerapi::Roadmap
+pub trackerapi::Roadmap::created_at: alloc::string::String
+pub trackerapi::Roadmap::created_by: alloc::string::String
+pub trackerapi::Roadmap::description: alloc::string::String
+pub trackerapi::Roadmap::id: alloc::string::String
+pub trackerapi::Roadmap::name: alloc::string::String
+pub trackerapi::Roadmap::project: alloc::string::String
+pub trackerapi::Roadmap::state: alloc::string::String
+pub trackerapi::Roadmap::updated_at: alloc::string::String
+pub trackerapi::Roadmap::version: i64
+impl core::clone::Clone for trackerapi::Roadmap
+pub fn trackerapi::Roadmap::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::Roadmap
+impl core::cmp::PartialEq for trackerapi::Roadmap
+pub fn trackerapi::Roadmap::eq(&self, &Self) -> bool
+impl core::fmt::Debug for trackerapi::Roadmap
+pub fn trackerapi::Roadmap::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::Roadmap
+impl serde_core::ser::Serialize for trackerapi::Roadmap
+pub fn trackerapi::Roadmap::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::Roadmap
+pub fn trackerapi::Roadmap::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::Roadmap
+impl core::marker::Freeze for trackerapi::Roadmap
+impl core::marker::Send for trackerapi::Roadmap
+impl core::marker::Sync for trackerapi::Roadmap
+impl core::marker::Unpin for trackerapi::Roadmap
+impl core::marker::UnsafeUnpin for trackerapi::Roadmap
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::Roadmap
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::Roadmap
+pub struct trackerapi::RoadmapDetail
+pub trackerapi::RoadmapDetail::milestones: alloc::vec::Vec<trackerapi::MilestoneRow>
+pub trackerapi::RoadmapDetail::row: trackerapi::RoadmapRow
+impl core::clone::Clone for trackerapi::RoadmapDetail
+pub fn trackerapi::RoadmapDetail::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::RoadmapDetail
+impl core::cmp::PartialEq for trackerapi::RoadmapDetail
+pub fn trackerapi::RoadmapDetail::eq(&self, &Self) -> bool
+impl core::fmt::Debug for trackerapi::RoadmapDetail
+pub fn trackerapi::RoadmapDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::RoadmapDetail
+impl serde_core::ser::Serialize for trackerapi::RoadmapDetail
+pub fn trackerapi::RoadmapDetail::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::RoadmapDetail
+pub fn trackerapi::RoadmapDetail::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::RoadmapDetail
+impl core::marker::Freeze for trackerapi::RoadmapDetail
+impl core::marker::Send for trackerapi::RoadmapDetail
+impl core::marker::Sync for trackerapi::RoadmapDetail
+impl core::marker::Unpin for trackerapi::RoadmapDetail
+impl core::marker::UnsafeUnpin for trackerapi::RoadmapDetail
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::RoadmapDetail
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::RoadmapDetail
+pub struct trackerapi::RoadmapDue
+pub trackerapi::RoadmapDue::due_date: alloc::string::String
+pub trackerapi::RoadmapDue::id: alloc::string::String
+pub trackerapi::RoadmapDue::title: alloc::string::String
+impl core::clone::Clone for trackerapi::RoadmapDue
+pub fn trackerapi::RoadmapDue::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::RoadmapDue
+impl core::cmp::PartialEq for trackerapi::RoadmapDue
+pub fn trackerapi::RoadmapDue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for trackerapi::RoadmapDue
+pub fn trackerapi::RoadmapDue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::RoadmapDue
+impl serde_core::ser::Serialize for trackerapi::RoadmapDue
+pub fn trackerapi::RoadmapDue::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::RoadmapDue
+pub fn trackerapi::RoadmapDue::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::RoadmapDue
+impl core::marker::Freeze for trackerapi::RoadmapDue
+impl core::marker::Send for trackerapi::RoadmapDue
+impl core::marker::Sync for trackerapi::RoadmapDue
+impl core::marker::Unpin for trackerapi::RoadmapDue
+impl core::marker::UnsafeUnpin for trackerapi::RoadmapDue
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::RoadmapDue
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::RoadmapDue
+pub struct trackerapi::RoadmapRef
+pub trackerapi::RoadmapRef::id: alloc::string::String
+pub trackerapi::RoadmapRef::name: alloc::string::String
+impl core::clone::Clone for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::RoadmapRef
+impl core::cmp::PartialEq for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::default() -> Self
+impl core::fmt::Debug for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::RoadmapRef
+impl serde_core::ser::Serialize for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::RoadmapRef
+pub fn trackerapi::RoadmapRef::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::RoadmapRef
+impl core::marker::Freeze for trackerapi::RoadmapRef
+impl core::marker::Send for trackerapi::RoadmapRef
+impl core::marker::Sync for trackerapi::RoadmapRef
+impl core::marker::Unpin for trackerapi::RoadmapRef
+impl core::marker::UnsafeUnpin for trackerapi::RoadmapRef
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::RoadmapRef
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::RoadmapRef
+pub struct trackerapi::RoadmapRow
+pub trackerapi::RoadmapRow::closed: i64
+pub trackerapi::RoadmapRow::done: i64
+pub trackerapi::RoadmapRow::next_due: core::option::Option<trackerapi::RoadmapDue>
+pub trackerapi::RoadmapRow::open: i64
+pub trackerapi::RoadmapRow::roadmap: trackerapi::Roadmap
+pub trackerapi::RoadmapRow::total: i64
+impl core::clone::Clone for trackerapi::RoadmapRow
+pub fn trackerapi::RoadmapRow::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::RoadmapRow
+impl core::cmp::PartialEq for trackerapi::RoadmapRow
+pub fn trackerapi::RoadmapRow::eq(&self, &Self) -> bool
+impl core::fmt::Debug for trackerapi::RoadmapRow
+pub fn trackerapi::RoadmapRow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::RoadmapRow
+impl serde_core::ser::Serialize for trackerapi::RoadmapRow
+pub fn trackerapi::RoadmapRow::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::RoadmapRow
+pub fn trackerapi::RoadmapRow::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::RoadmapRow
+impl core::marker::Freeze for trackerapi::RoadmapRow
+impl core::marker::Send for trackerapi::RoadmapRow
+impl core::marker::Sync for trackerapi::RoadmapRow
+impl core::marker::Unpin for trackerapi::RoadmapRow
+impl core::marker::UnsafeUnpin for trackerapi::RoadmapRow
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::RoadmapRow
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::RoadmapRow
+pub struct trackerapi::Roadmaps
+pub trackerapi::Roadmaps::no_roadmap: alloc::vec::Vec<trackerapi::MilestoneRow>
+pub trackerapi::Roadmaps::roadmaps: alloc::vec::Vec<trackerapi::RoadmapRow>
+pub trackerapi::Roadmaps::unassigned_open: i64
+impl core::clone::Clone for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::Roadmaps
+impl core::cmp::PartialEq for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::default() -> Self
+impl core::fmt::Debug for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::Roadmaps
+impl serde_core::ser::Serialize for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::Roadmaps
+pub fn trackerapi::Roadmaps::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::Roadmaps
+impl core::marker::Freeze for trackerapi::Roadmaps
+impl core::marker::Send for trackerapi::Roadmaps
+impl core::marker::Sync for trackerapi::Roadmaps
+impl core::marker::Unpin for trackerapi::Roadmaps
+impl core::marker::UnsafeUnpin for trackerapi::Roadmaps
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::Roadmaps
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::Roadmaps
 pub struct trackerapi::ScopeMode
 pub trackerapi::ScopeMode::mode: alloc::string::String
 pub trackerapi::ScopeMode::updated_at: alloc::string::String
@@ -4536,6 +4979,9 @@ pub const trackerapi::MAX_QUERY_TOKENS: usize
 pub const trackerapi::MAX_REASON_BYTES: usize
 pub const trackerapi::MAX_REF_BYTES: usize
 pub const trackerapi::MAX_REVISION_PAGE: i64
+pub const trackerapi::MAX_ROADMAPS_PER_PROJECT: usize
+pub const trackerapi::MAX_ROADMAP_DESCRIPTION_BYTES: usize
+pub const trackerapi::MAX_ROADMAP_NAME_BYTES: usize
 pub const trackerapi::MAX_ROLE_BYTES: usize
 pub const trackerapi::MAX_SHOWN: usize
 pub const trackerapi::MAX_SLUG_BYTES: usize
@@ -4552,7 +4998,7 @@ pub const trackerapi::MAX_TITLE_BYTES: usize
 pub const trackerapi::MAX_TRAILER_VALUE_BYTES: usize
 pub const trackerapi::MAX_USER_ID_BYTES: usize
 pub const trackerapi::MILESTONE_ACTIVITY: usize
-pub const trackerapi::MILESTONE_CLEARABLE: [&str; 2]
+pub const trackerapi::MILESTONE_CLEARABLE: [&str; 3]
 pub const trackerapi::MILESTONE_CLOSED: &str
 pub const trackerapi::MILESTONE_OPEN: &str
 pub const trackerapi::MILESTONE_STATES: [&str; 2]
@@ -4578,6 +5024,10 @@ pub const trackerapi::READ: &str
 pub const trackerapi::RESOLVE_ACTIONS: [&str; 2]
 pub const trackerapi::RESOLVE_DISMISS: &str
 pub const trackerapi::RESOLVE_LATER: &str
+pub const trackerapi::ROADMAP_ARCHIVED: &str
+pub const trackerapi::ROADMAP_CLEARABLE: [&str; 1]
+pub const trackerapi::ROADMAP_OPEN: &str
+pub const trackerapi::ROADMAP_STATES: [&str; 2]
 pub const trackerapi::SCOPE_MODES: &[&str]
 pub const trackerapi::SIMILARITY_THRESHOLD: f32
 pub const trackerapi::SOURCE_COMMIT: &str
@@ -4649,15 +5099,20 @@ pub fn trackerapi::User::archive_area<'life0, 'async_trait>(&'life0 self, opsapi
 pub fn trackerapi::User::areas<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Areas, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::change_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, bool, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn trackerapi::User::create_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestone, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::create_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestone, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::create_roadmap<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Roadmap, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::delete_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn trackerapi::User::edit_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestone, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::delete_roadmap<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::edit_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, alloc::vec::Vec<alloc::string::String>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestone, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::edit_plan<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, trackerapi::PlanEdit, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::PlanEdited, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::edit_roadmap<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Roadmap, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::get<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::get_milestone<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::MilestoneDetail, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::get_roadmap<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::RoadmapDetail, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::ProjectPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::list_milestones<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestones, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::list_roadmaps<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Roadmaps, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Members, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::project_by_repository<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::public_areas<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Areas, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -4666,6 +5121,8 @@ pub fn trackerapi::User::public_milestones<'life0, 'async_trait>(&'life0 self, a
 pub fn trackerapi::User::public_project<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::public_project_by_repository<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::public_projects<'life0, 'async_trait>(&'life0 self, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::ProjectPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::public_roadmap<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::RoadmapDetail, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::public_roadmaps<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Roadmaps, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::public_vocabulary<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Vocabulary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::record_step_event<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i32, alloc::string::String, serde_json::value::Value, alloc::vec::Vec<trackerapi::StepExtension>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::StepEvent, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::remove_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -4673,6 +5130,7 @@ pub fn trackerapi::User::rename_area<'life0, 'async_trait>(&'life0 self, opsapi:
 pub fn trackerapi::User::set_area_paths<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::AreaPaths, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::set_milestone_state<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Milestone, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::set_repository<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::set_roadmap_state<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Roadmap, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::set_scope_mode<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::ScopeMode, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::set_visibility<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, bool, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::step_events<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::StepEventPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

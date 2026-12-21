@@ -323,6 +323,12 @@ async fn not_on_a_roadmap_is_hidden_when_nothing_is_loose_and_lists_what_is() {
         "{page}"
     );
     assert!(page.contains("<b>0</b> open items"), "{page}");
+    assert!(
+        page.contains("Pick a roadmap in a milestone's Edit form to move it."),
+        "{page}"
+    );
+    assert!(!page.contains("Existing milestones start here"), "{page}");
+    assert!(!page.contains("Hidden when"), "{page}");
 }
 
 #[tokio::test]

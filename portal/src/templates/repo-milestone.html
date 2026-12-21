@@ -65,7 +65,7 @@
             {%- else %}
             <div class="panel-body"><span class="dim small">The items could not be read just now. Reload to try again.</span></div>
             {%- endif %}
-            <div class="panel-foot"><span class="dim small">{% for n in items.not_counted %}{% if loop.first %}Not counted in the total: {% else %}; {% endif %}{{ n.items | length }} {{ n.state }} ({% for k in n.items %}{% if not loop.first %}, {% endif %}<a class="key" href="{{ k.href }}">{{ k.key }}</a>{% endfor %}){% if loop.last %}. {% endif %}{% endfor %}{% if items.more %}Only the first {{ items.count }} items are listed. {% endif %}{% if items.state != "unqueryable" %}Same columns as the {{ project.crumb }} list; <a class="mono" href="{{ items.filter_href }}">{{ items.filter_text }}</a> opens it filtered.{% endif %}</span></div>
+            <div class="panel-foot"><span class="dim small">{% for n in items.not_counted %}{% if loop.first %}Not counted in the total: {% else %}; {% endif %}{{ n.items | length }} {{ n.state }} ({% for k in n.items %}{% if not loop.first %}, {% endif %}<a class="key" href="{{ k.href }}">{{ k.key }}</a>{% endfor %}){% if loop.last %}. {% endif %}{% endfor %}{% if items.more %}Only the first {{ items.count }} items are listed. {% endif %}{% if items.state != "unqueryable" %}<a class="mono" href="{{ items.filter_href }}">{{ items.filter_text }}</a> opens it filtered in the {{ project.crumb }} list.{% endif %}</span></div>
           </div>
         </div>
         <div class="stack">

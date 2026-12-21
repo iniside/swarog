@@ -86,7 +86,9 @@
             </tbody>
           </table>
         </div>
-        <div class="panel-foot"><span class="dim small">Existing milestones start here, on no roadmap. Pick a roadmap in the milestone's Edit form to move it. Hidden when every milestone is on a roadmap and every open item is on a milestone.</span></div>
+        {%- if new_href and open %}
+        <div class="panel-foot"><span class="dim small">Pick a roadmap in a milestone's Edit form to move it.</span></div>
+        {%- endif %}
       </div>
       {%- endif %}
       {%- endif %}

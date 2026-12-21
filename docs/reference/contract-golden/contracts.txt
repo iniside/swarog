@@ -484,14 +484,19 @@ rpc module=trackerapi::user_rpc method=tracker.areas verb=POST path=/tracker/pro
 rpc module=trackerapi::user_rpc method=tracker.changeMember verb=POST path=/tracker/projects/{id}/members/change auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.create verb=POST path=/tracker/projects auth=User success=201 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.createMilestone verb=POST path=/tracker/projects/{id}/milestones auth=User success=201 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.createRoadmap verb=POST path=/tracker/projects/{id}/roadmaps auth=User success=201 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.delete verb=POST path=/tracker/projects/{id}/delete auth=User success=204 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.deleteMilestone verb=POST path=/tracker/projects/{id}/milestones/delete auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.deleteRoadmap verb=POST path=/tracker/projects/{id}/roadmaps/delete auth=User success=204 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.editMilestone verb=POST path=/tracker/projects/{id}/milestones/edit auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.editPlan verb=POST path=/tracker/projects/{id}/documents/plan-edit auth=User success=200 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.editRoadmap verb=POST path=/tracker/projects/{id}/roadmaps/edit auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.get verb=POST path=/tracker/projects/{id}/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.getMilestone verb=POST path=/tracker/projects/{id}/milestones/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.getRoadmap verb=POST path=/tracker/projects/{id}/roadmaps/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.list verb=POST path=/tracker/projects/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.listMilestones verb=POST path=/tracker/projects/{id}/milestones/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.listRoadmaps verb=POST path=/tracker/projects/{id}/roadmaps/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.members verb=POST path=/tracker/projects/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.projectByRepository verb=POST path=/tracker/projects/by-repository auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicAreas verb=POST path=/tracker/public/projects/{id}/areas/list auth=None success=200 retry=OnceAfterReconnect
@@ -500,6 +505,8 @@ rpc module=trackerapi::user_rpc method=tracker.publicMilestones verb=POST path=/
 rpc module=trackerapi::user_rpc method=tracker.publicProject verb=POST path=/tracker/public/projects/{id}/get auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicProjectByRepository verb=POST path=/tracker/public/projects/by-repository auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicProjects verb=POST path=/tracker/public/projects/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.publicRoadmap verb=POST path=/tracker/public/projects/{id}/roadmaps/get auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.publicRoadmaps verb=POST path=/tracker/public/projects/{id}/roadmaps/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicVocabulary verb=POST path=/tracker/public/vocabulary auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.recordStepEvent verb=POST path=/tracker/items/{key}/step-events auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.removeMember verb=POST path=/tracker/projects/{id}/members/remove auth=User success=204 retry=Never
@@ -507,6 +514,7 @@ rpc module=trackerapi::user_rpc method=tracker.renameArea verb=POST path=/tracke
 rpc module=trackerapi::user_rpc method=tracker.setAreaPaths verb=POST path=/tracker/projects/{id}/areas/paths auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.setMilestoneState verb=POST path=/tracker/projects/{id}/milestones/state auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.setRepository verb=POST path=/tracker/projects/{id}/repository auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.setRoadmapState verb=POST path=/tracker/projects/{id}/roadmaps/state auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.setScopeMode verb=POST path=/tracker/projects/{id}/scope/mode auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.setVisibility verb=POST path=/tracker/projects/{id}/visibility auth=User success=204 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.stepEvents verb=POST path=/tracker/items/{key}/step-events/list auth=User success=200 retry=OnceAfterReconnect
@@ -988,7 +996,13 @@ rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=due_dat
 rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=model wire_key=model source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=on_behalf_of wire_key=on_behalf_of source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=roadmap wire_key=roadmap source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.createMilestone param=title wire_key=title source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.createRoadmap param=description wire_key=description source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.createRoadmap param=model wire_key=model source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.createRoadmap param=name wire_key=name source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.createRoadmap param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.createRoadmap param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=confirm_key wire_key=confirm_key source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.deleteMilestone param=expected_version wire_key=expected_version source=body
@@ -996,6 +1010,11 @@ rpc-arg module=trackerapi::user_rpc method=tracker.deleteMilestone param=milesto
 rpc-arg module=trackerapi::user_rpc method=tracker.deleteMilestone param=model wire_key=model source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.deleteMilestone param=on_behalf_of wire_key=on_behalf_of source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.deleteMilestone param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.deleteRoadmap param=expected_version wire_key=expected_version source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.deleteRoadmap param=model wire_key=model source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.deleteRoadmap param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.deleteRoadmap param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.deleteRoadmap param=roadmap wire_key=roadmap source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=clear wire_key=clear source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=description wire_key=description source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=due_date wire_key=due_date source=body
@@ -1004,6 +1023,7 @@ rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=milestone
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=model wire_key=model source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=on_behalf_of wire_key=on_behalf_of source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=roadmap wire_key=roadmap source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editMilestone param=title wire_key=title source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=edit wire_key=edit source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=expected_version wire_key=expected_version source=body
@@ -1011,12 +1031,23 @@ rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=model wire_key
 rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=on_behalf_of wire_key=on_behalf_of source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=slug wire_key=slug source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=clear wire_key=clear source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=description wire_key=description source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=expected_version wire_key=expected_version source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=model wire_key=model source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=name wire_key=name source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.editRoadmap param=roadmap wire_key=roadmap source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.get param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.getMilestone param=milestone wire_key=milestone source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.getMilestone param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.getRoadmap param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.getRoadmap param=roadmap wire_key=roadmap source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.listMilestones param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.listRoadmaps param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.members param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.projectByRepository param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.publicAreas param=project wire_key=project source=path:id
@@ -1027,6 +1058,9 @@ rpc-arg module=trackerapi::user_rpc method=tracker.publicProject param=project w
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProjectByRepository param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProjects param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProjects param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.publicRoadmap param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.publicRoadmap param=roadmap wire_key=roadmap source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.publicRoadmaps param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.recordStepEvent param=command wire_key=command source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.recordStepEvent param=detail wire_key=detail source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.recordStepEvent param=exit_code wire_key=exit_code source=body
@@ -1053,6 +1087,12 @@ rpc-arg module=trackerapi::user_rpc method=tracker.setMilestoneState param=state
 rpc-arg module=trackerapi::user_rpc method=tracker.setRepository param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.setRepository param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.setRepository param=shown_repository wire_key=shown_repository source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=expected_version wire_key=expected_version source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=model wire_key=model source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=roadmap wire_key=roadmap source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setRoadmapState param=state wire_key=state source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.setScopeMode param=from_mode wire_key=from_mode source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.setScopeMode param=mode wire_key=mode source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.setScopeMode param=project wire_key=project source=path:id
@@ -1492,12 +1532,21 @@ rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.descrip
 rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.due_date:string
 rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.model:string
 rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.roadmap:null
 rpc-body module=trackerapi::user_rpc method=tracker.createMilestone body.title:string
+rpc-body module=trackerapi::user_rpc method=tracker.createRoadmap body.description:string
+rpc-body module=trackerapi::user_rpc method=tracker.createRoadmap body.model:string
+rpc-body module=trackerapi::user_rpc method=tracker.createRoadmap body.name:string
+rpc-body module=trackerapi::user_rpc method=tracker.createRoadmap body.on_behalf_of:string
 rpc-body module=trackerapi::user_rpc method=tracker.delete body.confirm_key:string
 rpc-body module=trackerapi::user_rpc method=tracker.deleteMilestone body.expected_version:number
 rpc-body module=trackerapi::user_rpc method=tracker.deleteMilestone body.milestone:string
 rpc-body module=trackerapi::user_rpc method=tracker.deleteMilestone body.model:string
 rpc-body module=trackerapi::user_rpc method=tracker.deleteMilestone body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.deleteRoadmap body.expected_version:number
+rpc-body module=trackerapi::user_rpc method=tracker.deleteRoadmap body.model:string
+rpc-body module=trackerapi::user_rpc method=tracker.deleteRoadmap body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.deleteRoadmap body.roadmap:string
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.clear:array[]
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.description:string
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.due_date:string
@@ -1505,6 +1554,7 @@ rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.expected_
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.milestone:string
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.model:string
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.roadmap:null
 rpc-body module=trackerapi::user_rpc method=tracker.editMilestone body.title:string
 rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.after:null
 rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.body:null
@@ -1516,11 +1566,20 @@ rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.expected_versi
 rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.model:string
 rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.on_behalf_of:string
 rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.slug:string
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.clear:array[]
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.description:string
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.expected_version:number
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.model:string
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.name:string
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.editRoadmap body.roadmap:string
 rpc-body module=trackerapi::user_rpc method=tracker.get body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.getMilestone body.milestone:string
+rpc-body module=trackerapi::user_rpc method=tracker.getRoadmap body.roadmap:string
 rpc-body module=trackerapi::user_rpc method=tracker.list body.cursor:string
 rpc-body module=trackerapi::user_rpc method=tracker.list body.limit:number
 rpc-body module=trackerapi::user_rpc method=tracker.listMilestones body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.listRoadmaps body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.members body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.projectByRepository body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.publicAreas body:object{}
@@ -1530,6 +1589,8 @@ rpc-body module=trackerapi::user_rpc method=tracker.publicProject body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.publicProjectByRepository body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.publicProjects body.cursor:string
 rpc-body module=trackerapi::user_rpc method=tracker.publicProjects body.limit:number
+rpc-body module=trackerapi::user_rpc method=tracker.publicRoadmap body.roadmap:string
+rpc-body module=trackerapi::user_rpc method=tracker.publicRoadmaps body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.publicVocabulary body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.recordStepEvent body.command:string
 rpc-body module=trackerapi::user_rpc method=tracker.recordStepEvent body.detail:null
@@ -1551,6 +1612,11 @@ rpc-body module=trackerapi::user_rpc method=tracker.setMilestoneState body.on_be
 rpc-body module=trackerapi::user_rpc method=tracker.setMilestoneState body.state:string
 rpc-body module=trackerapi::user_rpc method=tracker.setRepository body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.setRepository body.shown_repository:string
+rpc-body module=trackerapi::user_rpc method=tracker.setRoadmapState body.expected_version:number
+rpc-body module=trackerapi::user_rpc method=tracker.setRoadmapState body.model:string
+rpc-body module=trackerapi::user_rpc method=tracker.setRoadmapState body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.setRoadmapState body.roadmap:string
+rpc-body module=trackerapi::user_rpc method=tracker.setRoadmapState body.state:string
 rpc-body module=trackerapi::user_rpc method=tracker.setScopeMode body.from_mode:string
 rpc-body module=trackerapi::user_rpc method=tracker.setScopeMode body.mode:string
 rpc-body module=trackerapi::user_rpc method=tracker.setVisibility body.public:bool
@@ -1792,14 +1858,19 @@ wire module=trackerapi::user_rpc method=tracker.areas retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.changeMember retry=Never
 wire module=trackerapi::user_rpc method=tracker.create retry=Never
 wire module=trackerapi::user_rpc method=tracker.createMilestone retry=Never
+wire module=trackerapi::user_rpc method=tracker.createRoadmap retry=Never
 wire module=trackerapi::user_rpc method=tracker.delete retry=Never
 wire module=trackerapi::user_rpc method=tracker.deleteMilestone retry=Never
+wire module=trackerapi::user_rpc method=tracker.deleteRoadmap retry=Never
 wire module=trackerapi::user_rpc method=tracker.editMilestone retry=Never
 wire module=trackerapi::user_rpc method=tracker.editPlan retry=Never
+wire module=trackerapi::user_rpc method=tracker.editRoadmap retry=Never
 wire module=trackerapi::user_rpc method=tracker.get retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.getMilestone retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.getRoadmap retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.list retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.listMilestones retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.listRoadmaps retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.members retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.projectByRepository retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicAreas retry=OnceAfterReconnect
@@ -1808,6 +1879,8 @@ wire module=trackerapi::user_rpc method=tracker.publicMilestones retry=OnceAfter
 wire module=trackerapi::user_rpc method=tracker.publicProject retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicProjectByRepository retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicProjects retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.publicRoadmap retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.publicRoadmaps retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicVocabulary retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.recordStepEvent retry=Never
 wire module=trackerapi::user_rpc method=tracker.removeMember retry=Never
@@ -1815,6 +1888,7 @@ wire module=trackerapi::user_rpc method=tracker.renameArea retry=Never
 wire module=trackerapi::user_rpc method=tracker.setAreaPaths retry=Never
 wire module=trackerapi::user_rpc method=tracker.setMilestoneState retry=Never
 wire module=trackerapi::user_rpc method=tracker.setRepository retry=Never
+wire module=trackerapi::user_rpc method=tracker.setRoadmapState retry=Never
 wire module=trackerapi::user_rpc method=tracker.setScopeMode retry=Never
 wire module=trackerapi::user_rpc method=tracker.setVisibility retry=Never
 wire module=trackerapi::user_rpc method=tracker.stepEvents retry=OnceAfterReconnect
