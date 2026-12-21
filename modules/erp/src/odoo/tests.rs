@@ -122,6 +122,7 @@ async fn a_sales_order_is_searched_by_the_order_id_and_shipped_once_its_outgoing
             id: "7".into(),
             state: SalesOrderState::Confirmed,
             shipped: true,
+            currency: None,
         })
     );
     let seen = odoo.seen();
@@ -170,10 +171,22 @@ async fn creating_a_sales_order_sends_the_order_id_the_lines_at_the_paid_price_a
         200,
         json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
     );
+    odoo.reply(
+        "product.pricelist",
+        "search_read",
+        200,
+        json!([{"id": 7, "currency_id": [1, "PLN"]}]),
+    );
     odoo.reply("res.country", "search_read", 200, json!([{"id": 166}]));
     odoo.reply("res.partner", "search_read", 200, json!([]));
     odoo.reply("res.partner", "create", 200, json!([55]));
     odoo.reply("sale.order", "create", 200, json!([42]));
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 42, "currency_id": [1, "PLN"]}]),
+    );
     let id = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap();
     assert_eq!(id, "42");
     assert_eq!(
@@ -181,10 +194,12 @@ async fn creating_a_sales_order_sends_the_order_id_the_lines_at_the_paid_price_a
         vec![
             "/json/2/product.product/search_read",
             "/json/2/res.currency/search_read",
+            "/json/2/product.pricelist/search_read",
             "/json/2/res.country/search_read",
             "/json/2/res.partner/search_read",
             "/json/2/res.partner/create",
             "/json/2/sale.order/create",
+            "/json/2/sale.order/search_read",
         ]
     );
     let seen = odoo.seen();
@@ -192,17 +207,24 @@ async fn creating_a_sales_order_sends_the_order_id_the_lines_at_the_paid_price_a
         seen[0].body["domain"],
         json!(["|", ["default_code", "in", ["FURN_0001"]], ["id", "in", [31]]])
     );
-    assert_eq!(seen[2].body["domain"], json!([["code", "=", "PL"]]));
-    assert_eq!(seen[3].body["domain"], json!([["ref", "=", "swarog:user-1/order-1"]]));
-    assert_eq!(seen[3].body["context"], json!({"active_test": false}));
-    let partner = &seen[4].body["vals_list"][0];
+    assert_eq!(seen[2].body["domain"], json!([["currency_id.name", "=", "PLN"]]));
+    assert_eq!(
+        (&seen[2].body["order"], &seen[2].body["limit"]),
+        (&json!("sequence, id"), &json!(1))
+    );
+    assert_eq!(seen[3].body["domain"], json!([["code", "=", "PL"]]));
+    assert_eq!(seen[4].body["domain"], json!([["ref", "=", "swarog:user-1/order-1"]]));
+    assert_eq!(seen[4].body["context"], json!({"active_test": false}));
+    let partner = &seen[5].body["vals_list"][0];
     assert_eq!(partner["ref"], "swarog:user-1/order-1");
     assert_eq!(partner["country_id"], 166);
     assert_eq!(partner["street2"], false);
+    assert_eq!(seen[7].body["domain"], json!([["id", "=", 42]]));
     assert_eq!(
-        seen[5].body["vals_list"][0],
+        seen[6].body["vals_list"][0],
         json!({
             "partner_id": 55,
+            "pricelist_id": 7,
             "client_order_ref": "order-1",
             "order_line": [
                 [0, 0, {"product_id": 21, "product_uom_qty": 2, "price_unit": 45.0}],
@@ -228,6 +250,12 @@ fn queue_catalog(odoo: &OdooDouble) {
         200,
         json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
     );
+    odoo.reply(
+        "product.pricelist",
+        "search_read",
+        200,
+        json!([{"id": 7, "currency_id": [1, "PLN"]}]),
+    );
     odoo.reply("res.country", "search_read", 200, json!([{"id": 166}]));
 }
 
@@ -242,6 +270,12 @@ async fn a_retried_create_reuses_the_order_partner_and_writes_the_current_addres
     odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
     odoo.reply("res.partner", "write", 200, json!(true));
     odoo.reply("sale.order", "create", 200, json!([42]));
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 42, "currency_id": [1, "PLN"]}]),
+    );
     let adapter = odoo.odoo();
     let first = adapter.create_sales_order(&order("PLN")).await.unwrap_err();
     assert!(
@@ -258,7 +292,8 @@ async fn a_retried_create_reuses_the_order_partner_and_writes_the_current_addres
     assert_eq!(write.body["ids"], json!([55]));
     assert_eq!(write.body["vals"]["city"], "Krakow");
     assert_eq!(write.body["vals"]["ref"], "swarog:user-1/order-1");
-    assert_eq!(seen.last().unwrap().body["vals_list"][0]["partner_id"], 55);
+    let create = seen.iter().rfind(|r| r.path == "/json/2/sale.order/create").unwrap();
+    assert_eq!(create.body["vals_list"][0]["partner_id"], 55);
 }
 
 #[tokio::test]
@@ -319,6 +354,12 @@ async fn an_order_in_another_currency_or_with_an_unknown_product_creates_nothing
         200,
         json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
     );
+    odoo.reply(
+        "product.pricelist",
+        "search_read",
+        200,
+        json!([{"id": 7, "currency_id": [1, "PLN"]}]),
+    );
     let err = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap_err();
     assert!(
         matches!(&err, ErpError::Rejected(m) if m.contains("odoo-31")),
@@ -328,6 +369,117 @@ async fn an_order_in_another_currency_or_with_an_unknown_product_creates_nothing
         odoo.paths().iter().all(|p| !p.ends_with("/create")),
         "{:?}",
         odoo.paths()
+    );
+}
+
+#[tokio::test]
+async fn without_a_pricelist_in_the_paid_currency_no_order_is_created() {
+    let odoo = OdooDouble::start().await;
+    odoo.reply(
+        "product.product",
+        "search_read",
+        200,
+        json!([
+            {"id": 21, "default_code": "FURN_0001", "currency_id": [1, "PLN"]},
+            {"id": 31, "default_code": false, "currency_id": [1, "PLN"]},
+        ]),
+    );
+    odoo.reply(
+        "res.currency",
+        "search_read",
+        200,
+        json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
+    );
+    odoo.reply("product.pricelist", "search_read", 200, json!([]));
+    let err = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap_err();
+    assert!(
+        matches!(&err, ErpError::Rejected(m) if m.contains("no active pricelist in PLN")),
+        "{err:?}"
+    );
+    assert!(
+        odoo.paths()
+            .iter()
+            .all(|p| !p.ends_with("/create") && !p.ends_with("/write")),
+        "{:?}",
+        odoo.paths()
+    );
+}
+
+#[tokio::test]
+async fn a_lost_currency_read_back_leaves_a_draft_that_names_its_currency_to_the_retry() {
+    let odoo = OdooDouble::start().await;
+    queue_catalog(&odoo);
+    odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
+    odoo.reply("res.partner", "write", 200, json!(true));
+    odoo.reply("sale.order", "create", 200, json!([42]));
+    odoo.reply("sale.order", "search_read", 503, json!({}));
+    let err = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap_err();
+    assert!(
+        matches!(&err, ErpError::Unavailable(m) if m.contains("HTTP 503")),
+        "{err:?}"
+    );
+
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 42, "name": "S00042", "state": "draft", "currency_id": [2, "USD"]}]),
+    );
+    odoo.reply(
+        "res.currency",
+        "search_read",
+        200,
+        json!([{"id": 2, "name": "USD", "decimal_places": 2}]),
+    );
+    let draft = odoo.odoo().find_sales_order("order-1").await.unwrap().unwrap();
+    assert_eq!((draft.id.as_str(), draft.currency.as_deref()), ("42", Some("USD")));
+    let seen = odoo.seen();
+    let last = seen.last().unwrap();
+    assert_eq!(last.path, "/json/2/res.currency/search_read");
+    assert_eq!(last.body["domain"], json!([["id", "in", [2]]]));
+}
+
+#[tokio::test]
+async fn an_order_odoo_created_in_another_currency_is_cancelled_and_rejected() {
+    let odoo = OdooDouble::start().await;
+    queue_catalog(&odoo);
+    odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
+    odoo.reply("res.partner", "write", 200, json!(true));
+    odoo.reply("sale.order", "create", 200, json!([42]));
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 42, "currency_id": [2, "USD"]}]),
+    );
+    odoo.reply("sale.order", "action_cancel", 200, json!(true));
+    let err = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap_err();
+    assert!(
+        matches!(&err, ErpError::Rejected(m) if m.contains("sales order 42 was not created in PLN and was cancelled")),
+        "{err:?}"
+    );
+    let cancel = odoo
+        .seen()
+        .into_iter()
+        .find(|r| r.path == "/json/2/sale.order/action_cancel")
+        .unwrap();
+    assert_eq!(cancel.body["ids"], json!([42]));
+
+    queue_catalog(&odoo);
+    odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
+    odoo.reply("res.partner", "write", 200, json!(true));
+    odoo.reply("sale.order", "create", 200, json!([43]));
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 43, "currency_id": [2, "USD"]}]),
+    );
+    odoo.reply("sale.order", "action_cancel", 503, json!({}));
+    let err = odoo.odoo().create_sales_order(&order("PLN")).await.unwrap_err();
+    assert!(
+        matches!(&err, ErpError::Rejected(m) if m.contains("sales order 43") && m.contains("cancel it in the ERP")),
+        "{err:?}"
     );
 }
 

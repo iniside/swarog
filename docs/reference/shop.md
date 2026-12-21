@@ -74,7 +74,7 @@ Order states (`api/store/api/src/lib.rs:82-89`): `pending`, `paid`, `fulfilled`,
 ### Stock
 
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
-level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:118`). A paid order whose product level is below its committed paid lines stays `paid` and gets
+level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:119-121`). A paid order whose product level is below its committed paid lines stays `paid` and gets
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
 requests the refund after that many hours on the `store-reconcile` schedule.
 
@@ -129,11 +129,11 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
 [the spike summary](../research/2026-12-20-0805-odoo-spike-summary.md).
 
 1. In Odoo, the products to sell are storable (`is_storable`), `sale_ok` set, and carry an internal reference
-   (`default_code`), which is the product's external reference (`modules/erp/src/odoo/mod.rs:435-470`).
+   (`default_code`), which is the product's external reference (`modules/erp/src/odoo/mod.rs:498-532`).
 2. The company currency must equal the shop's order currency: the adapter refuses an order in another currency
-   (`modules/erp/src/odoo/mod.rs:327-333`).
+   (`modules/erp/src/odoo/mod.rs:336-345`).
 3. **Product prices must be tax-included.** The adapter sends the price the customer paid, gross, as `price_unit` of each
-   sales order line (`modules/erp/src/odoo/mod.rs:345`) and sends no tax of its own. Set the products' taxes to
+   sales order line (`modules/erp/src/odoo/mod.rs:382`) and sends no tax of its own. Set the products' taxes to
    price-included (or none) so Odoo does not add tax on top of it. Checked on 2026-12-21 against a local Odoo 19: with a price-included tax the Odoo total equals the paid total; with a price-excluded tax Odoo adds the tax on top.
 4. Create an API key for the Odoo user the shop acts as (Preferences, Account Security).
 5. Set `ERP_PROVIDER=odoo`, `ERP_ODOO_URL`, `ERP_ODOO_DATABASE`, `ERP_SECRETS_KEK` (and `ERP_OUTBOUND_ALLOWLIST` for a
@@ -146,13 +146,19 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
 
 Also in Odoo:
 
-- The company's default pricelist (and the customer's, if set) must be in the shop's currency. The adapter sends no
-  `pricelist_id` (`modules/erp/src/odoo/mod.rs:403-411`) and Odoo prices the order in the pricelist currency; the
-  check at `:327-333` compares only the product's currency.
+- An active pricelist in the shop's currency, in one of the API user's companies or company-less: Odoo lets a user
+  see the pricelists of every company they belong to, so give the API user only the shop's company (see the last point
+  below). The adapter creates each sales order with the first such pricelist in Odoo's own pricelist order
+  (`sequence, id`) as `pricelist_id` (`modules/erp/src/odoo/mod.rs:346-372`, `:444`), so the company's and the
+  customer's default pricelists do not matter. With none, the order job parks with "the ERP
+  has no active pricelist in <currency>" and nothing is created. After the create the adapter reads the order's
+  currency back; an order in another currency is cancelled and the job parks (`:451-474`). When that read-back fails
+  and the job retries, the retry finds the draft by the order id and checks its currency the same way before it
+  confirms it (`modules/erp/src/worker.rs`, `process_job`).
 - A sale tax for price-included prices is configured "Included in price". Creating an `account.tax` over JSON-2
   needs a `tax_group_id`.
 - The API user should see only the shop's company: the sync reads every storable product the user can see, across
-  companies.
+  companies, and the adapter picks the order's pricelist from every pricelist it can see.
 
 ## Stripe test mode
 
@@ -202,6 +208,5 @@ product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales 
 - SWG-543: Stripe minor units for ISK, UGX and three-decimal currencies.
 - SWG-544: the store 503-on-outage conformance stance is not exercised.
 - SWG-545: no test runs the `fake_sessions.return_url` migration against an old table.
-- The Odoo order currency follows the Odoo pricelist, which the adapter does not check.
 - `devctl` cannot run `ERP_PROVIDER=odoo`: it pins `fake` for the dev monolith and split erp-svc
   (`tools/processctl/src/fleet.rs:1442`, `:1269`). Run the server directly for a live Odoo.

@@ -6,7 +6,7 @@ use opsapi::{Error, Status};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::adapter::{ErpAdapter, ErpError, NewSalesOrder, OrderLine, SalesOrderState};
+use crate::adapter::{wrong_currency, ErpAdapter, ErpError, NewSalesOrder, OrderLine, SalesOrderState};
 use crate::service::{internal, Service};
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
@@ -189,6 +189,12 @@ impl Service {
             Some(so) if so.state == SalesOrderState::Confirmed => Outcome::Confirmed(so.id),
             Some(so) if so.state == SalesOrderState::Cancelled => {
                 Outcome::Park(format!("sales order {} was cancelled in the ERP", so.id))
+            }
+            // A draft in another currency (its create's currency check never answered, or the
+            // operator requeued before cancelling it) is cancelled, never confirmed.
+            Some(so) if so.currency.as_deref() != Some(job.currency.as_str()) => {
+                let cancelled = erp_call(adapter.cancel_sales_order(&so.id)).await.is_ok();
+                Outcome::Park(wrong_currency(&so.id, &job.currency, cancelled))
             }
             Some(so) => confirm(adapter, so.id).await,
             None => {

@@ -57,10 +57,29 @@ async fn the_worker_finds_the_odoo_order_by_its_id_and_creates_no_second_one() {
         "sale.order",
         "search_read",
         200,
-        json!([{"id": 7, "name": "S00007", "state": "draft"}]),
+        json!([{"id": 7, "name": "S00007", "state": "draft", "currency_id": [1, "PLN"]}]),
     );
+    reply_currency(&odoo, 1, "PLN");
     odoo.reply("sale.order", "action_confirm", 200, json!(true));
-    let job = ClaimedJob {
+    let job = retried_job();
+    let outcome = k.svc.process_job(&odoo.odoo(), &job).await;
+    assert_eq!(outcome, Outcome::Confirmed("7".into()));
+    assert_eq!(
+        odoo.paths(),
+        vec![
+            "/json/2/sale.order/search_read",
+            "/json/2/res.currency/search_read",
+            "/json/2/sale.order/action_confirm"
+        ]
+    );
+    assert_eq!(
+        odoo.seen()[0].body["domain"],
+        json!([["client_order_ref", "=", job.order_id]])
+    );
+}
+
+fn retried_job() -> ClaimedJob {
+    ClaimedJob {
         order_id: uuid(),
         user_id: uuid(),
         currency: "PLN".into(),
@@ -68,17 +87,57 @@ async fn the_worker_finds_the_odoo_order_by_its_id_and_creates_no_second_one() {
         refunded: false,
         attempts: 2,
         generation: 2,
-    };
-    let outcome = k.svc.process_job(&odoo.odoo(), &job).await;
-    assert_eq!(outcome, Outcome::Confirmed("7".into()));
-    assert_eq!(
-        odoo.paths(),
-        vec!["/json/2/sale.order/search_read", "/json/2/sale.order/action_confirm"]
+    }
+}
+
+fn reply_currency(odoo: &OdooDouble, id: i64, name: &str) {
+    odoo.reply(
+        "res.currency",
+        "search_read",
+        200,
+        json!([{"id": id, "name": name, "decimal_places": 2}]),
     );
-    assert_eq!(
-        odoo.seen()[0].body["domain"],
-        json!([["client_order_ref", "=", job.order_id]])
-    );
+}
+
+/// The draft a create left behind when its currency read-back never answered.
+#[tokio::test]
+async fn the_worker_cancels_a_found_odoo_draft_in_another_currency_and_never_confirms_it() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    for (cancel_status, fate) in [
+        (200, "and was cancelled"),
+        (503, "could not be cancelled; cancel it in the ERP"),
+    ] {
+        let odoo = OdooDouble::start().await;
+        odoo.reply(
+            "sale.order",
+            "search_read",
+            200,
+            json!([{"id": 7, "name": "S00007", "state": "draft", "currency_id": [2, "USD"]}]),
+        );
+        reply_currency(&odoo, 2, "USD");
+        odoo.reply("sale.order", "action_cancel", cancel_status, json!(true));
+        let outcome = k.svc.process_job(&odoo.odoo(), &retried_job()).await;
+        assert!(
+            matches!(&outcome, Outcome::Park(m) if m.contains("sales order 7 was not created in PLN") && m.contains(fate)),
+            "{outcome:?}"
+        );
+        let paths = odoo.paths();
+        assert!(
+            paths.contains(&"/json/2/sale.order/action_cancel".to_owned()),
+            "{paths:?}"
+        );
+        assert!(
+            !paths.contains(&"/json/2/sale.order/action_confirm".to_owned()),
+            "{paths:?}"
+        );
+        let cancel = odoo
+            .seen()
+            .into_iter()
+            .find(|r| r.path == "/json/2/sale.order/action_cancel")
+            .unwrap();
+        assert_eq!(cancel.body["ids"], json!([7]));
+    }
 }
 
 #[tokio::test]

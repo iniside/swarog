@@ -22,6 +22,20 @@ pub(crate) struct SalesOrder {
     pub(crate) id: String,
     pub(crate) state: SalesOrderState,
     pub(crate) shipped: bool,
+    /// The currency the ERP priced the order in. An adapter names it at least for a draft, the
+    /// one state the worker confirms from; a draft without it is not confirmed.
+    pub(crate) currency: Option<String>,
+}
+
+/// The rejection of a sales order the ERP priced in another currency than the paid one. The order
+/// job parks on it, so no later run confirms the order.
+pub(crate) fn wrong_currency(id: &str, currency: &str, cancelled: bool) -> String {
+    let fate = if cancelled {
+        "was cancelled"
+    } else {
+        "could not be cancelled; cancel it in the ERP"
+    };
+    format!("sales order {id} was not created in {currency} and {fate}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

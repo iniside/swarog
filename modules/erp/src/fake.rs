@@ -108,22 +108,27 @@ impl FakeErp {
 #[async_trait]
 impl ErpAdapter for FakeErp {
     async fn find_sales_order(&self, reference: &str) -> Result<Option<SalesOrder>, ErpError> {
-        let row: Option<(String, String, bool)> = sqlx::query_as(
-            "SELECT id, state, picking_done FROM erp.fake_sales_orders WHERE reference = $1 \
+        let row: Option<(String, String, bool, String)> = sqlx::query_as(
+            "SELECT id, state, picking_done, currency FROM erp.fake_sales_orders WHERE reference = $1 \
               ORDER BY created_at, id LIMIT 1",
         )
         .bind(reference)
         .fetch_optional(&self.pool)
         .await
         .map_err(unavailable)?;
-        row.map(|(id, state, shipped)| {
+        row.map(|(id, state, shipped, currency)| {
             let state = match state.as_str() {
                 "draft" => SalesOrderState::Draft,
                 "sale" => SalesOrderState::Confirmed,
                 "cancel" => SalesOrderState::Cancelled,
                 other => return Err(unavailable(format!("unknown state {other:?}"))),
             };
-            Ok(SalesOrder { id, state, shipped })
+            Ok(SalesOrder {
+                id,
+                state,
+                shipped,
+                currency: Some(currency),
+            })
         })
         .transpose()
     }

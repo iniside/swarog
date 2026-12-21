@@ -13,7 +13,8 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::adapter::{
-    DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState, ANONYMIZED_NAME,
+    wrong_currency, DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState,
+    ANONYMIZED_NAME,
 };
 use crate::config::{OdooSettings, ODOO_PROVIDER, ODOO_URL_ENV, PROVIDER_ENV, SECRETS_KEK_ENV};
 use crate::secrets::{load_secret, ODOO_API_KEY};
@@ -260,7 +261,7 @@ impl ErpAdapter for OdooErp {
                 "sale.order",
                 json!({
                     "domain": [["client_order_ref", "=", reference]],
-                    "fields": ["id", "name", "state"],
+                    "fields": ["id", "name", "state", "currency_id"],
                     "order": "id",
                 }),
             )
@@ -282,10 +283,19 @@ impl ErpAdapter for OdooErp {
             (SalesOrderState::Confirmed, Some(name)) => rpc.shipped(&name).await?,
             _ => false,
         };
+        let currency = match (state, many2one(row, "currency_id")) {
+            (SalesOrderState::Draft, Some(currency_id)) => rpc
+                .currencies(&BTreeSet::from([currency_id]))
+                .await?
+                .remove(&currency_id)
+                .map(|(name, _)| name),
+            _ => None,
+        };
         Ok(Some(SalesOrder {
             id: id.to_string(),
             state,
             shipped,
+            currency,
         }))
     }
 
@@ -333,6 +343,33 @@ impl ErpAdapter for OdooErp {
             }
             places = Some(*p);
         }
+        // Odoo prices a sales order in its pricelist's currency and takes the partner's (else the
+        // company's) default pricelist when none is given, so the order names a pricelist in the
+        // paid currency, the first one in Odoo's own pricelist order. The pricelist record rule keeps
+        // the search to the API user's companies and the company-less pricelists.
+        let pricelist = rpc
+            .search_read(
+                "product.pricelist",
+                json!({
+                    "domain": [["currency_id.name", "=", order.currency]],
+                    "fields": ["id", "currency_id"],
+                    "order": "sequence, id",
+                    "limit": 1,
+                }),
+            )
+            .await?;
+        let (pricelist, pricelist_currency) = match pricelist.first() {
+            Some(row) => (
+                int(row, "id").ok_or_else(|| unexpected("product.pricelist.search_read"))?,
+                many2one(row, "currency_id").ok_or_else(|| unexpected("product.pricelist.search_read"))?,
+            ),
+            None => {
+                return Err(ErpError::Rejected(format!(
+                    "odoo: the ERP has no active pricelist in {}",
+                    order.currency
+                )))
+            }
+        };
         let scale = 10f64.powi(places.unwrap_or(2) as i32);
         let mut lines = Vec::with_capacity(order.lines.len());
         for line in &order.lines {
@@ -404,12 +441,38 @@ impl ErpAdapter for OdooErp {
                 "create",
                 json!({"vals_list": [{
                     "partner_id": partner,
+                    "pricelist_id": pricelist,
                     "client_order_ref": order.reference,
                     "order_line": lines,
                 }]}),
             )
             .await?;
-        Ok(created_id(&created, "sale.order.create")?.to_string())
+        let id = created_id(&created, "sale.order.create")?;
+        let currency = rpc
+            .search_read(
+                "sale.order",
+                json!({"domain": [["id", "=", id]], "fields": ["currency_id"]}),
+            )
+            .await?
+            .first()
+            .and_then(|row| many2one(row, "currency_id"));
+        if currency != Some(pricelist_currency) {
+            // A draft in the wrong currency must not be confirmed by a later run: cancelled, the
+            // order job parks on it until the operator acts.
+            let cancelled = rpc
+                .call(
+                    "sale.order",
+                    "action_cancel",
+                    json!({"ids": [id], "context": {"disable_cancel_warning": true}}),
+                )
+                .await
+                .and_then(|answer| done(&answer, "sale.order.action_cancel"));
+            return Err(ErpError::Rejected(format!(
+                "odoo: {}",
+                wrong_currency(&id.to_string(), &order.currency, cancelled.is_ok())
+            )));
+        }
+        Ok(id.to_string())
     }
 
     async fn confirm_sales_order(&self, id: &str) -> Result<(), ErpError> {
