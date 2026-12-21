@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::build_environment;
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, DEV_WEBHOOKS_SECRETS_KEK,
-    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV, PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST,
+    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV, PROOF_STORE_SECRETS_KEK,
+    PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST,
 };
 use crate::{
     check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
@@ -249,6 +250,28 @@ fn webhooks_outbound_allowlist_only_in_the_proof_fleet() {
                 monolith.env.get("WEBHOOKS_OUTBOUND_ALLOWLIST").map(String::as_str),
                 want,
                 "monolith {flavor:?}"
+            );
+        }
+    }
+}
+
+/// The split proof fleet hands store-svc the fixed proof `STORE_SECRETS_KEK`, overriding an ambient
+/// value, so `tools/splitproof` can seal the fake provider's webhook secret under a key it knows;
+/// the Development fleet keeps only the ambient value.
+#[test]
+fn store_secrets_kek_pinned_only_in_the_split_proof_fleet() {
+    let ambient = EnvironmentSnapshot::from_values([("STORE_SECRETS_KEK".into(), "ambient".into())]);
+    for (environment, dev_want) in [(EnvironmentSnapshot::from_values([]), None), (ambient, Some("ambient"))] {
+        for (flavor, want) in [
+            (FleetFlavor::Development, dev_want),
+            (FleetFlavor::Proof, Some(PROOF_STORE_SECRETS_KEK)),
+        ] {
+            let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
+            let store = fleet.service("store-svc").unwrap();
+            assert_eq!(
+                store.env.get("STORE_SECRETS_KEK").map(String::as_str),
+                want,
+                "split {flavor:?}"
             );
         }
     }

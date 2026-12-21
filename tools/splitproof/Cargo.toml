@@ -83,7 +83,8 @@ tonic = { workspace = true }
 # The `[WH*]` receivers' CA and `127.0.0.1` leaf (`webhooks_tls`), minted before the fleet boots.
 rcgen = { workspace = true }
 # The `[WH*]` receivers serve real HTTPS with that leaf (ring only, as the workspace pins them), and
-# `ring`'s HMAC checks each POST's Standard Webhooks signature independently of the module's signer.
+# `ring`'s HMAC checks each POST's Standard Webhooks signature independently of the module's signer
+# (and signs `[SHOP2]`+'s fake provider webhooks).
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 ring = { workspace = true }

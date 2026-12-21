@@ -263,6 +263,13 @@ pub const PROOF_ERP_PROVIDER: &str = "fake";
 /// fleet and a real host keep the allowlist empty.
 pub const PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST: &str = "127.0.0.1";
 
+/// The split proof fleet's `STORE_SECRETS_KEK`: base64 of the 32 bytes `swarog-proof-store-secrets-kek!!`.
+/// store seals the fake provider's webhook secret under it when `tools/splitproof`'s `[SHOP*]` checks
+/// post it through store's `set-secret` form; store arms the fake provider only when a KEK is set and a
+/// sealed secret is stored. Proof only:
+/// the Development fleet keeps the key overrideable and a real host generates its own.
+pub const PROOF_STORE_SECRETS_KEK: &str = "c3dhcm9nLXByb29mLXN0b3JlLXNlY3JldHMta2VrISE=";
+
 /// The env variable webhooks reads its extra trusted roots from (`webhooks::OUTBOUND_EXTRA_ROOTS_ENV`,
 /// spelled out here because a tool does not depend on a module crate). The proof fleet alone sets it.
 const WEBHOOKS_OUTBOUND_EXTRA_ROOTS_ENV: &str = "WEBHOOKS_OUTBOUND_EXTRA_ROOTS";
@@ -1288,6 +1295,9 @@ pub fn game_backend_fleet_with_environment(
         // `gateway::PRESENCE`, spelled out here because only the two front composition
         // roots may depend on the `gateway` crate (archcheck's single-front-door rule).
         gateway.env.insert("PUSH_PRESENCE".into(), "1".into());
+        store
+            .env
+            .insert("STORE_SECRETS_KEK".into(), PROOF_STORE_SECRETS_KEK.into());
         webhooks.env.insert(
             "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
             PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
