@@ -52,6 +52,7 @@ impl Fixture {
                 title.into(),
                 description.into(),
                 due_date.into(),
+                None,
                 String::new(),
                 String::new(),
             )
@@ -68,6 +69,7 @@ impl Fixture {
                 edit.title.into(),
                 edit.description.into(),
                 edit.due_date.into(),
+                None,
                 edit.clear.iter().map(|f| f.to_string()).collect(),
                 String::new(),
                 String::new(),

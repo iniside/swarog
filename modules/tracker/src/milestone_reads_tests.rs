@@ -61,6 +61,7 @@ impl Fixture {
                 title.into(),
                 String::new(),
                 due_date.into(),
+                None,
                 String::new(),
                 String::new(),
             )
@@ -78,6 +79,7 @@ impl Fixture {
                 title.into(),
                 String::new(),
                 String::new(),
+                None,
                 Vec::new(),
                 String::new(),
                 String::new(),

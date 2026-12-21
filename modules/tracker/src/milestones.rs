@@ -181,6 +181,7 @@ fn milestone_shown(row: MilestoneRow, handles: &HashMap<String, String>) -> Mile
         description: row.description,
         due_date: row.due_date,
         state: row.state,
+        roadmap: None,
         version: row.version,
         created_at: row.created_at,
         updated_at: row.updated_at,

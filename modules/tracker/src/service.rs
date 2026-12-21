@@ -455,6 +455,9 @@ async fn grant_and_mark(
     Ok(project(row, actions))
 }
 
+/// The answer of the roadmap ops until the roadmap schema lands (tracker-roadmaps steps 2a to 4).
+const ROADMAPS_PENDING: &str = "tracker: roadmaps are not available yet";
+
 #[async_trait]
 impl trackerapi::User for Projects {
     async fn list_milestones(&self, identity: Identity, project: String) -> Result<trackerapi::Milestones, Error> {
@@ -485,9 +488,13 @@ impl trackerapi::User for Projects {
         title: String,
         description: String,
         due_date: String,
+        roadmap: Option<String>,
         on_behalf_of: String,
         model: String,
     ) -> Result<trackerapi::Milestone, Error> {
+        if roadmap.is_some() {
+            return Err(Error::unavailable(ROADMAPS_PENDING));
+        }
         let new = CreateMilestone {
             project,
             title,
@@ -508,10 +515,14 @@ impl trackerapi::User for Projects {
         title: String,
         description: String,
         due_date: String,
+        roadmap: Option<String>,
         clear: Vec<String>,
         on_behalf_of: String,
         model: String,
     ) -> Result<trackerapi::Milestone, Error> {
+        if roadmap.is_some() || clear.iter().any(|field| field == "roadmap") {
+            return Err(Error::unavailable(ROADMAPS_PENDING));
+        }
         let edit = EditMilestone {
             project,
             milestone,
@@ -565,6 +576,79 @@ impl trackerapi::User for Projects {
             model,
         };
         self.milestone_delete(user(&identity)?, change).await
+    }
+
+    async fn list_roadmaps(&self, _identity: Identity, _project: String) -> Result<trackerapi::Roadmaps, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn public_roadmaps(&self, _project: String) -> Result<trackerapi::Roadmaps, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn get_roadmap(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _roadmap: String,
+    ) -> Result<trackerapi::RoadmapDetail, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn public_roadmap(&self, _project: String, _roadmap: String) -> Result<trackerapi::RoadmapDetail, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn create_roadmap(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _name: String,
+        _description: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Roadmap, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn edit_roadmap(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _roadmap: String,
+        _expected_version: i64,
+        _name: String,
+        _description: String,
+        _clear: Vec<String>,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Roadmap, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn set_roadmap_state(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _roadmap: String,
+        _expected_version: i64,
+        _state: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Roadmap, Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
+    }
+
+    async fn delete_roadmap(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _roadmap: String,
+        _expected_version: i64,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<(), Error> {
+        Err(Error::unavailable(ROADMAPS_PENDING))
     }
 
     async fn create(

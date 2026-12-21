@@ -292,6 +292,7 @@ async fn the_milestone_moves_only_onto_a_survivor_on_none() {
                 title.into(),
                 String::new(),
                 String::new(),
+                None,
                 String::new(),
                 String::new(),
             )
@@ -349,6 +350,7 @@ async fn the_milestone_moves_only_onto_a_survivor_on_none() {
             "Gamma".into(),
             String::new(),
             String::new(),
+            None,
             String::new(),
             String::new(),
         )

@@ -17,6 +17,7 @@ fn create_milestone_rejected(title: String, description: String, on_behalf_of: S
             title,
             description,
             String::new(),
+            None,
             on_behalf_of,
             model,
         )
@@ -60,6 +61,7 @@ fn edit_milestone_rejected(title: String, description: String, on_behalf_of: Str
             title,
             description,
             String::new(),
+            None,
             Vec::new(),
             on_behalf_of,
             model,

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ItemSummary;
+use crate::{ItemSummary, RoadmapRef};
 
 /// A milestone that takes items.
 pub const MILESTONE_OPEN: &str = "open";
@@ -22,7 +22,7 @@ pub const MAX_MILESTONE_DESCRIPTION_BYTES: usize = 4096;
 /// Milestones a project holds, closed ones included.
 pub const MAX_MILESTONES_PER_PROJECT: usize = 200;
 /// The fields [`crate::User::edit_milestone`] clears when named in `clear`.
-pub const MILESTONE_CLEARABLE: [&str; 2] = ["description", "due_date"];
+pub const MILESTONE_CLEARABLE: [&str; 3] = ["description", "due_date", "roadmap"];
 /// Items a milestone row names as its top not-done items.
 pub const MILESTONE_TOP_ITEMS: usize = 3;
 /// Activity rows a milestone detail answers.
@@ -59,6 +59,8 @@ pub struct Milestone {
     pub due_date: String,
     /// One of [`MILESTONE_STATES`].
     pub state: String,
+    /// The roadmap of the project it is on; None for none.
+    pub roadmap: Option<RoadmapRef>,
     /// Counts the milestone's changes, 1 for a new one.
     pub version: i64,
     pub created_by: String,

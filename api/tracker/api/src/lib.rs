@@ -19,6 +19,7 @@ mod item_types;
 mod items;
 mod milestones;
 mod plan_edit;
+mod roadmaps;
 mod scope;
 mod step_events;
 pub use documents::*;
@@ -26,6 +27,7 @@ pub use item_types::*;
 pub use items::*;
 pub use milestones::*;
 pub use plan_edit::*;
+pub use roadmaps::*;
 pub use scope::*;
 pub use step_events::*;
 
@@ -541,8 +543,11 @@ pub trait User: Send + Sync {
     /// needs [`WRITE`] there (else Forbidden), and a project the caller cannot read is NotFound. A `title` empty,
     /// over [`MAX_MILESTONE_TITLE_BYTES`] or held by another milestone of the project (case-insensitively), a
     /// `description` over [`MAX_MILESTONE_DESCRIPTION_BYTES`], a `due_date` neither empty nor a `YYYY-MM-DD`
-    /// date, and a project already holding [`MAX_MILESTONES_PER_PROJECT`] milestones are Invalid. `on_behalf_of`
-    /// and `model` are as at [`crate::Items::create_item`].
+    /// date, and a project already holding [`MAX_MILESTONES_PER_PROJECT`] milestones are Invalid. `roadmap`, when
+    /// given, puts the milestone on that roadmap: a canonical lowercase uuid, else Invalid before any I/O; a roadmap
+    /// the project lacks is NotFound (`unknown roadmap`) and an [`ROADMAP_ARCHIVED`] one Invalid (`roadmap
+    /// archived`). None, or a missing key on the wire, is no roadmap. `on_behalf_of` and `model` are as at
+    /// [`crate::Items::create_item`].
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/milestones",
@@ -558,15 +563,18 @@ pub trait User: Send + Sync {
         title: String,
         description: String,
         due_date: String,
+        roadmap: Option<String>,
         on_behalf_of: String,
         model: String,
     ) -> Result<Milestone, Error>;
 
-    /// Changes the title, description and due date of `milestone` of `project`, under the rules of
-    /// [`User::create_milestone`], bumps its version and writes one history entry. An empty field is unchanged; a
-    /// field named in `clear` (one of [`MILESTONE_CLEARABLE`], no repeats, not also given) is cleared. `milestone`
-    /// is a canonical lowercase uuid, else Invalid before any I/O; a milestone the project lacks is NotFound; an `expected_version` other than its version is Conflict, and a write that
-    /// changes nothing is Invalid.
+    /// Changes the title, description, due date and roadmap of `milestone` of `project`, under the rules of
+    /// [`User::create_milestone`], bumps its version and writes one history entry. An empty field, and a None
+    /// `roadmap`, is unchanged; a field named in `clear` (one of [`MILESTONE_CLEARABLE`], no repeats, not also given)
+    /// is cleared, `roadmap` to no roadmap. Moving to another roadmap checks it as a create does; keeping the
+    /// roadmap it is on checks no state, so the milestones of an archived roadmap stay editable. `milestone` is a
+    /// canonical lowercase uuid, else Invalid before any I/O; a milestone the project lacks is NotFound; an
+    /// `expected_version` other than its version is Conflict, and a write that changes nothing is Invalid.
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/milestones/edit",
@@ -584,6 +592,7 @@ pub trait User: Send + Sync {
         title: String,
         description: String,
         due_date: String,
+        roadmap: Option<String>,
         clear: Vec<String>,
         on_behalf_of: String,
         model: String,
@@ -626,6 +635,148 @@ pub trait User: Send + Sync {
         identity: Identity,
         project: String,
         milestone: String,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<(), Error>;
+
+    /// The roadmaps of `project` as [`Roadmaps`] with the milestones on no roadmap. A roadmap's counts are summed
+    /// over its milestones' rows as [`User::list_milestones`] counts them for the caller, never stored; its next
+    /// due is its open milestone with the nearest due date. A project the caller cannot read is NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn list_roadmaps(&self, identity: Identity, project: String) -> Result<Roadmaps, Error>;
+
+    /// The roadmaps of `project` (its id or its key) as [`User::list_roadmaps`] answers them to a caller holding
+    /// no grant; a private, pending or unknown project is NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/roadmaps/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn public_roadmaps(&self, project: String) -> Result<Roadmaps, Error>;
+
+    /// The roadmap `roadmap` of `project` with its counts, as at [`User::list_roadmaps`], and its milestones; a
+    /// project the caller cannot read, or a roadmap it lacks, is NotFound. `roadmap` is a canonical lowercase
+    /// uuid, else Invalid before any I/O.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps/get",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn get_roadmap(&self, identity: Identity, project: String, roadmap: String) -> Result<RoadmapDetail, Error>;
+
+    /// The roadmap `roadmap` of `project` (its id or its key) as [`User::get_roadmap`] answers it to a caller
+    /// holding no grant; a private, pending or unknown project, or a roadmap it lacks, is NotFound. `roadmap` is
+    /// as at [`User::get_roadmap`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/roadmaps/get",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn public_roadmap(&self, project: String, roadmap: String) -> Result<RoadmapDetail, Error>;
+
+    /// Adds a roadmap to `project`, [`ROADMAP_OPEN`] at version 1; the caller needs [`WRITE`] there (else
+    /// Forbidden), and a project the caller cannot read is NotFound. A `name` empty, over
+    /// [`MAX_ROADMAP_NAME_BYTES`] or held by another roadmap of the project (case-insensitively), a `description`
+    /// over [`MAX_ROADMAP_DESCRIPTION_BYTES`], and a project already holding [`MAX_ROADMAPS_PER_PROJECT`] roadmaps
+    /// are Invalid. `on_behalf_of` and `model` are as at [`crate::Items::create_item`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps",
+        auth = "user",
+        success = 201,
+        path_args(project = "id")
+    )]
+    async fn create_roadmap(
+        &self,
+        identity: Identity,
+        project: String,
+        name: String,
+        description: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Roadmap, Error>;
+
+    /// Changes the name and description of `roadmap` of `project`, under the rules of [`User::create_roadmap`],
+    /// and bumps its version. An empty field is unchanged; a field named in `clear` (one of [`ROADMAP_CLEARABLE`],
+    /// no repeats, not also given) is cleared. `roadmap` is a canonical lowercase uuid, else Invalid before any
+    /// I/O; a roadmap the project lacks is NotFound; an `expected_version` other than its version is Conflict, and
+    /// a write that changes nothing is Invalid.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps/edit",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_roadmap(
+        &self,
+        identity: Identity,
+        project: String,
+        roadmap: String,
+        expected_version: i64,
+        name: String,
+        description: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Roadmap, Error>;
+
+    /// Archives or reopens `roadmap` of `project`: `state` is one of [`ROADMAP_STATES`] (else Invalid) and its
+    /// current state is Invalid. Access, `roadmap`, `expected_version` and the version are as at
+    /// [`User::edit_roadmap`]. An archived roadmap keeps its milestones and takes no new ones.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps/state",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn set_roadmap_state(
+        &self,
+        identity: Identity,
+        project: String,
+        roadmap: String,
+        expected_version: i64,
+        state: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Roadmap, Error>;
+
+    /// Deletes `roadmap` of `project` and, in the same transaction, moves each of its milestones to no roadmap:
+    /// each moved milestone's version is bumped and its history names the roadmap it left, so a holder of its
+    /// version sees the change. The items stay as they are. Access, `roadmap` and `expected_version` are as at
+    /// [`User::edit_roadmap`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/roadmaps/delete",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
+    async fn delete_roadmap(
+        &self,
+        identity: Identity,
+        project: String,
+        roadmap: String,
         expected_version: i64,
         on_behalf_of: String,
         model: String,
@@ -758,5 +909,7 @@ pub trait User: Send + Sync {
 
 #[cfg(test)]
 mod milestones_tests;
+#[cfg(test)]
+mod roadmaps_tests;
 #[cfg(test)]
 mod tests;

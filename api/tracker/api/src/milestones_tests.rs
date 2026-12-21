@@ -12,7 +12,7 @@ fn milestone_and_pair_constants_are_pinned() {
         ),
         (255, 4096, 200)
     );
-    assert_eq!(MILESTONE_CLEARABLE, ["description", "due_date"]);
+    assert_eq!(MILESTONE_CLEARABLE, ["description", "due_date", "roadmap"]);
     assert_eq!((MILESTONE_TOP_ITEMS, MILESTONE_ACTIVITY), (3, 10));
     assert_eq!(PAIR_STATES, ["pending", "dismissed", "later", "merged"]);
     assert_eq!(RESOLVE_ACTIONS, ["dismiss", "later"]);
@@ -30,7 +30,7 @@ fn the_milestone_pair_is_a_link_pair_with_a_declared_kind_and_end() {
     assert!(DOC_LINK_PAIRS.iter().all(|(_, kind, _)| *kind != LINK_MILESTONE));
 }
 
-fn milestone() -> Milestone {
+pub(crate) fn milestone() -> Milestone {
     Milestone {
         id: "00000000-0000-0000-0000-000000000001".into(),
         project: "00000000-0000-0000-0000-000000000002".into(),
@@ -38,6 +38,10 @@ fn milestone() -> Milestone {
         description: "First playable".into(),
         due_date: "2027-03-01".into(),
         state: MILESTONE_OPEN.into(),
+        roadmap: Some(RoadmapRef {
+            id: "00000000-0000-0000-0000-000000000003".into(),
+            name: "Ashfall 1.0".into(),
+        }),
         version: 3,
         created_by: "lukas".into(),
         created_at: "2026-12-18T10:00:00Z".into(),
