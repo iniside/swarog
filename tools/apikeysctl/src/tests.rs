@@ -421,8 +421,8 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
 /// The two agent roles' policies (`SWAROG_AGENT_IMPLEMENTER_API_POLICY`, `SWAROG_AGENT_REVIEWER_API_POLICY` in
 /// `scripts/lib/tracker.sh`) name only existing `auth = "user"` tracker and review ops; the reviewer can
 /// neither write a review nor a tracker item beyond a comment, the implementer cannot review, both read the
-/// roadmap (`listMilestones`, `getMilestone`) and only the implementer puts an item on a milestone, and neither
-/// holds a milestone write, a tracker admin op, `review.setRules` or an accounts op.
+/// roadmap (`listMilestones`, `getMilestone`, `listRoadmaps`, `getRoadmap`) and only the implementer puts an item on a
+/// milestone, and neither holds a milestone or roadmap write, a tracker admin op, `review.setRules` or an accounts op.
 #[test]
 fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
@@ -447,11 +447,11 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo \
         tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
         tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims tracker.commits \
-        tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.setItemMilestone review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
+        tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.setItemMilestone tracker.listRoadmaps tracker.getRoadmap review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
         review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
         review.overrideReview review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.stepScope tracker.stepEvents tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
-        tracker.decisions tracker.comment tracker.commits tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone \
+        tracker.decisions tracker.comment tracker.commits tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.listRoadmaps tracker.getRoadmap \
         review.list review.openCounts review.get review.comment review.resolve \
         review.review review.viewed review.viewedFiles review.rules \
         review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
@@ -478,6 +478,10 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         "tracker.duplicatePairs",
         "tracker.resolvePair",
         "tracker.mergeItems",
+        "tracker.createRoadmap",
+        "tracker.editRoadmap",
+        "tracker.setRoadmapState",
+        "tracker.deleteRoadmap",
         "review.setRules",
         "review.review",
         "review.activity",
@@ -528,6 +532,10 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         "tracker.duplicatePairs",
         "tracker.resolvePair",
         "tracker.mergeItems",
+        "tracker.createRoadmap",
+        "tracker.editRoadmap",
+        "tracker.setRoadmapState",
+        "tracker.deleteRoadmap",
         "review.activity",
     ];
     let sorted = |ops: &[&str]| -> Vec<String> {

@@ -31,8 +31,11 @@ use crate::vocabulary_store::Kind;
 mod conformance_milestones;
 #[path = "conformance_reads.rs"]
 mod conformance_reads;
+#[path = "conformance_roadmaps.rs"]
+mod conformance_roadmaps;
 pub use conformance_milestones::*;
 pub use conformance_reads::*;
+pub use conformance_roadmaps::*;
 
 /// A well-formed user id for the directory to look up.
 const A_USER: &str = "00000000-0000-4000-8000-0000000000ff";

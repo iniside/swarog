@@ -85,6 +85,14 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.duplicatePairs", method: Method::Post, path: "/tracker/projects/{id}/duplicates/list" },
     Route { wire: "tracker.resolvePair", method: Method::Post, path: "/tracker/projects/{id}/duplicates/resolve" },
     Route { wire: "tracker.mergeItems", method: Method::Post, path: "/tracker/items/{key}/merge" },
+    Route { wire: "tracker.listRoadmaps", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/list" },
+    Route { wire: "tracker.publicRoadmaps", method: Method::Post, path: "/tracker/public/projects/{id}/roadmaps/list" },
+    Route { wire: "tracker.getRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/get" },
+    Route { wire: "tracker.publicRoadmap", method: Method::Post, path: "/tracker/public/projects/{id}/roadmaps/get" },
+    Route { wire: "tracker.createRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps" },
+    Route { wire: "tracker.editRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/edit" },
+    Route { wire: "tracker.setRoadmapState", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/state" },
+    Route { wire: "tracker.deleteRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/delete" },
 ];
 
 fn route(wire: &str) -> &'static Route {
