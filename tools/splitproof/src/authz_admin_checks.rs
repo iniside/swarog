@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::apikeys_admin_checks::{fetch, patient};
-use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
+use crate::characters_admin_checks::{attr, attr_values, cut, table, text, toast};
 use crate::wallet_ledger_checks::user_cell_ok;
 use crate::{envelope_status, extract_form_fields, friends_user, pass_nonce, Ctx, FriendUser, Proof};
 
@@ -597,16 +597,6 @@ async fn post(s: &Pass<'_>, action: &str, o: &Opened, tab: &str, fields: &[(&str
     };
     let (_, landed) = s.get(&location).await?;
     Ok((status, toast(&landed)))
-}
-
-/// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else {
-        return String::new();
-    };
-    let rest = &html[at..];
-    let end = rest.find("</div>").unwrap_or(rest.len());
-    text(&rest[..end])
 }
 
 /// The role's (actions, revision), none when absent.

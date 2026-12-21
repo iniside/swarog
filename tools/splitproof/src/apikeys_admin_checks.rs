@@ -7,7 +7,7 @@ use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
 
-use crate::characters_admin_checks::{attr, attr_values, cut, text};
+use crate::characters_admin_checks::{attr, attr_values, cut, text, toast};
 use crate::{extract_form_fields, harness_player, pass_nonce, Ctx, Proof};
 
 /// The apikeys page (`modules/apikeys/src/admin.rs` `MODULE` and `PAGE`).
@@ -593,16 +593,6 @@ async fn menu_action(
     Ok(attr_values(&menu, "hx-get")
         .into_iter()
         .find(|u| u.starts_with(&want) && u.contains(id)))
-}
-
-/// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-pub(super) fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else {
-        return String::new();
-    };
-    let rest = &html[at..];
-    let end = rest.find("</div>").unwrap_or(rest.len());
-    text(&rest[..end])
 }
 
 /// The reveal modal's secret span: the `data-copy-source` its Copy button names.

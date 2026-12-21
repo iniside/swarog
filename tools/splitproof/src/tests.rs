@@ -100,3 +100,19 @@ fn proof_records_passing_names_so_the_sort_refuses_a_shared_id() {
         "{err}"
     );
 }
+
+/// The macro now draws `<div class="toast" data-toast>` with an icon svg before the text; the
+/// reader finds it by the attribute, drops the icon and trims. A page without one reads empty.
+#[test]
+fn toast_reader_finds_the_data_toast_attribute_and_strips_the_icon() {
+    use super::characters_admin_checks::toast;
+
+    let drawn = r#"<main><h1>Roles</h1></main><div class="toast" data-toast><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg> Role saved &amp; applied</div>"#;
+    assert_eq!(toast(drawn), "Role saved & applied");
+
+    let reordered = r#"<div data-toast class="toast err"><svg><circle cx="1"/></svg> Denied</div>"#;
+    assert_eq!(toast(reordered), "Denied");
+
+    let none = r#"<main><p>data-toast is only prose here</p><div class="state">empty</div></main>"#;
+    assert_eq!(toast(none), "");
+}

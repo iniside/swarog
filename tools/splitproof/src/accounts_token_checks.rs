@@ -18,9 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
-use crate::accounts_admin_checks::toast;
 use crate::apikeys_admin_checks::{fetch, patient};
-use crate::characters_admin_checks::{attr_values, cut, text};
+use crate::characters_admin_checks::{attr_values, cut, text, toast};
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
 /// The longest a revocation committed at accounts may take to refuse its tokens at a gateway:

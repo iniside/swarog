@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::{fetch, patient};
-use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
+use crate::characters_admin_checks::{attr, attr_values, cut, table, text, toast};
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
 /// One login of the pass's user: its bearer, its refresh token and the refresh family both
@@ -443,16 +443,6 @@ fn row_buttons(html: &str) -> Vec<Button> {
             attr_values(cell, "hx-post").into_iter().zip(vals).collect::<Vec<_>>()
         })
         .collect()
-}
-
-/// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-pub(super) fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else {
-        return String::new();
-    };
-    let rest = &html[at..];
-    let end = rest.find("</div>").unwrap_or(rest.len());
-    text(&rest[..end])
 }
 
 /// The panel head's meta text (`<span class="panel-meta">`), none when the panel draws no meta.

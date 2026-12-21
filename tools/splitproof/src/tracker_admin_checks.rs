@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
-use crate::apikeys_admin_checks::{audit_mark, audit_since, fetch, open, patient, toast, Opened};
-use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
+use crate::apikeys_admin_checks::{audit_mark, audit_since, fetch, open, patient, Opened};
+use crate::characters_admin_checks::{attr, attr_values, cut, table, text, toast};
 use crate::{pass_nonce, Ctx, Proof};
 
 const PAGE: &str = "/admin/p/tracker/tracker-vocabulary";

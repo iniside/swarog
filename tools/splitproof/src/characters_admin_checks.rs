@@ -63,6 +63,44 @@ pub(super) fn text(html: &str) -> String {
     decode_html_attr(&out).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The flash toast's text: the element carrying the `data-toast` attribute (any tag, any
+/// attribute order or class), its icon markup stripped, empty when the page draws none.
+pub(super) fn toast(html: &str) -> String {
+    let mut from = 0;
+    while let Some(rel) = html[from..].find("data-toast") {
+        let at = from + rel;
+        from = at + "data-toast".len();
+        let before = html[..at].chars().next_back();
+        let after = html[from..].chars().next();
+        if !matches!(before, Some(c) if c.is_whitespace())
+            || !matches!(after, Some(c) if c.is_whitespace() || matches!(c, '>' | '=' | '/'))
+        {
+            continue;
+        }
+        let Some(open) = html[..at].rfind('<') else { continue };
+        if html[open..at].contains('>') {
+            continue; // the attribute sits in text, not inside an opening tag
+        }
+        let Some(gt) = html[from..].find('>') else {
+            return String::new();
+        };
+        let inner = &html[from + gt + 1..];
+        let inner = &inner[..inner.find("</div>").unwrap_or(inner.len())];
+        let mut plain = String::new();
+        let mut rest = inner;
+        while let Some(s) = rest.find("<svg") {
+            plain.push_str(&rest[..s]);
+            rest = match rest[s..].find("</svg>") {
+                Some(e) => &rest[s + e + "</svg>".len()..],
+                None => "",
+            };
+        }
+        plain.push_str(rest);
+        return text(&plain);
+    }
+    String::new()
+}
+
 /// One table's header labels and its body rows' cells (raw inner html), in order.
 pub(super) fn table(html: &str) -> (Vec<String>, Vec<(String, Vec<String>)>) {
     let headers = elements(first_inner(html, "thead"), "th")

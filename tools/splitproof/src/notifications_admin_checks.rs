@@ -4,7 +4,7 @@ use std::pin::Pin;
 use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
-use crate::characters_admin_checks::{attr, attr_values, cut, get, text};
+use crate::characters_admin_checks::{attr, attr_values, cut, get, text, toast};
 use crate::{extract_form_fields, grant_target, pass_nonce, Ctx, Proof};
 
 /// The NA1-NA3 check names after their `[NA<n><tag>]` ids.
@@ -337,16 +337,6 @@ async fn release(pool: &PgPool, form_id: &str) -> Result<u64> {
         .await
         .context("release the form instance")?;
     Ok(r.rows_affected())
-}
-
-/// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else {
-        return String::new();
-    };
-    let rest = &html[at..];
-    let end = rest.find("</div>").unwrap_or(rest.len());
-    text(&rest[..end])
 }
 
 /// The panel head's meta text (`<span class="panel-meta">`), none when the panel draws no meta.

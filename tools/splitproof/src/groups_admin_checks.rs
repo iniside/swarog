@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
-use crate::characters_admin_checks::{attr, attr_values, cut, get, table, text};
+use crate::characters_admin_checks::{attr, attr_values, cut, get, table, text, toast};
 use crate::{create_group, extract_form_fields, friends_call, friends_user, membership_row, pass_nonce, Ctx, Proof};
 
 /// One drawn Groups row: (group cell raw html, role cell raw html, members text, every
@@ -273,16 +273,6 @@ fn modal_body(html: &str) -> String {
     };
     let rest = &html[at + open.len()..];
     let end = rest.find("<div").unwrap_or(rest.len());
-    text(&rest[..end])
-}
-
-/// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else {
-        return String::new();
-    };
-    let rest = &html[at..];
-    let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])
 }
 

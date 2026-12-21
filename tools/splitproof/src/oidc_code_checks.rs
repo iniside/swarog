@@ -71,11 +71,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-use crate::accounts_admin_checks::toast;
 use crate::accounts_browser_checks::{browse, cookie_value, set_cookie, Answer};
 use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::{fetch, patient, secret_of};
-use crate::characters_admin_checks::{attr_values, cut, text};
+use crate::characters_admin_checks::{attr_values, cut, text, toast};
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
 /// The OIDC clients page, where Create client is a head action.
