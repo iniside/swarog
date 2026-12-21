@@ -17,9 +17,10 @@ use crate::service::internal;
 
 const COLUMNS: &str =
     "out_status, out_detail, out_id, out_project, out_title, out_description, out_due_date, out_state, \
-                       out_version, out_created_by, out_created_at, out_updated_at";
+                       out_version, out_created_by, out_created_at, out_updated_at, out_roadmap, out_roadmap_name";
 
-/// A milestone as `tracker.milestone_columns` reads it; `created_by` is `None` for a purged user.
+/// A milestone as `tracker.milestone_columns` reads it; `created_by` is `None` for a purged user, `roadmap` the
+/// id and name of its roadmap, `None` for none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MilestoneRow {
     pub(crate) id: String,
@@ -32,6 +33,7 @@ pub(crate) struct MilestoneRow {
     pub(crate) created_by: Option<String>,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
+    pub(crate) roadmap: Option<(String, String)>,
 }
 
 /// What a milestone write answers.
@@ -44,6 +46,10 @@ pub(crate) enum MilestoneWritten {
     Purged(String),
     /// The project (create) or the milestone in the project is not there.
     Gone,
+    /// The roadmap to put the milestone on is not in the project.
+    GoneRoadmap,
+    /// The roadmap to put the milestone on is archived.
+    ArchivedRoadmap,
     /// The milestone is at this version.
     Stale(i64),
     Unchanged,
@@ -65,6 +71,9 @@ fn milestone_at(row: &Row, at: usize) -> MilestoneRow {
         created_by: row.get(at + 7),
         created_at: row.get(at + 8),
         updated_at: row.get(at + 9),
+        roadmap: row
+            .get::<_, Option<String>>(at + 10)
+            .zip(row.get::<_, Option<String>>(at + 11)),
     }
 }
 
@@ -76,6 +85,8 @@ fn written(row: &Row) -> MilestoneWritten {
         "ok" => MilestoneWritten::Row(Box::new(milestone_at(row, 2))),
         "purged" => MilestoneWritten::Purged(detail.unwrap_or_default()),
         "gone" => MilestoneWritten::Gone,
+        "gone-roadmap" => MilestoneWritten::GoneRoadmap,
+        "archived-roadmap" => MilestoneWritten::ArchivedRoadmap,
         "stale" => MilestoneWritten::Stale(detail.and_then(|d| d.parse().ok()).unwrap_or_default()),
         "unchanged" => MilestoneWritten::Unchanged,
         "cap" => MilestoneWritten::Cap,
@@ -90,28 +101,34 @@ pub(crate) struct Writer {
     pub(crate) model: String,
 }
 
-/// An empty `due_date` is none.
+/// The fields of a new milestone; an empty `due_date` or `roadmap` is none.
+pub(crate) struct New<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) due_date: &'a str,
+    pub(crate) roadmap: &'a str,
+}
+
 pub(crate) async fn create(
     pipe: &Pipe,
     project: &str,
-    title: &str,
-    description: &str,
-    due_date: &str,
+    fields: &New<'_>,
     by: &Writer,
     cap: i32,
 ) -> Result<MilestoneWritten, Error> {
     let sql = format!(
-        "SELECT {COLUMNS} FROM tracker.create_milestone($1::uuid, $2, $3, NULLIF($4, '')::date, $5::uuid, \
-         NULLIF($6, '')::uuid, $7, $8)"
+        "SELECT {COLUMNS} FROM tracker.create_milestone($1::uuid, $2, $3, NULLIF($4, '')::date, \
+         NULLIF($5, '')::uuid, $6::uuid, NULLIF($7, '')::uuid, $8, $9)"
     );
     let row = pipe
         .query_one(
             &sql,
             &[
                 (&project, Type::TEXT),
-                (&title, Type::TEXT),
-                (&description, Type::TEXT),
-                (&due_date, Type::TEXT),
+                (&fields.title, Type::TEXT),
+                (&fields.description, Type::TEXT),
+                (&fields.due_date, Type::TEXT),
+                (&fields.roadmap, Type::TEXT),
                 (&by.actor, Type::TEXT),
                 (&by.on_behalf_of, Type::TEXT),
                 (&by.model, Type::TEXT),
@@ -127,6 +144,7 @@ pub(crate) struct Edit<'a> {
     pub(crate) title: &'a str,
     pub(crate) description: &'a str,
     pub(crate) due_date: &'a str,
+    pub(crate) roadmap: &'a str,
     pub(crate) clear: &'a [String],
 }
 
@@ -140,7 +158,7 @@ pub(crate) async fn edit(
 ) -> Result<MilestoneWritten, Error> {
     let sql = format!(
         "SELECT {COLUMNS} FROM tracker.edit_milestone($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
-         NULLIF($6, '')::date, $7::text[], $8::uuid, NULLIF($9, '')::uuid, $10)"
+         NULLIF($6, '')::date, NULLIF($7, '')::uuid, $8::text[], $9::uuid, NULLIF($10, '')::uuid, $11)"
     );
     let clear = fields.clear.to_vec();
     let row = pipe
@@ -153,6 +171,7 @@ pub(crate) async fn edit(
                 (&fields.title, Type::TEXT),
                 (&fields.description, Type::TEXT),
                 (&fields.due_date, Type::TEXT),
+                (&fields.roadmap, Type::TEXT),
                 (&clear, Type::TEXT_ARRAY),
                 (&by.actor, Type::TEXT),
                 (&by.on_behalf_of, Type::TEXT),
@@ -287,12 +306,12 @@ pub(crate) async fn counted(
         .map_err(internal)?;
     rows.iter()
         .map(|row| {
-            let not_done: String = row.get(14);
-            let top: String = row.get(15);
+            let not_done: String = row.get(16);
+            let top: String = row.get(17);
             Ok(CountedRow {
                 milestone: milestone_at(row, 0),
-                done: row.get(10),
-                total: row.get(11),
+                done: row.get(12),
+                total: row.get(13),
                 not_done: serde_json::from_str(&not_done).map_err(unparsed("state counts"))?,
                 top: serde_json::from_str(&top).map_err(unparsed("top items"))?,
             })

@@ -493,14 +493,12 @@ impl trackerapi::User for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<trackerapi::Milestone, Error> {
-        if roadmap.is_some() {
-            return Err(Error::unavailable(ROADMAPS_PENDING));
-        }
         let new = CreateMilestone {
             project,
             title,
             description,
             due_date,
+            roadmap,
             on_behalf_of,
             model,
         };
@@ -521,9 +519,6 @@ impl trackerapi::User for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<trackerapi::Milestone, Error> {
-        if roadmap.is_some() || clear.iter().any(|field| field == "roadmap") {
-            return Err(Error::unavailable(ROADMAPS_PENDING));
-        }
         let edit = EditMilestone {
             project,
             milestone,
@@ -531,6 +526,7 @@ impl trackerapi::User for Projects {
             title,
             description,
             due_date,
+            roadmap,
             clear,
             on_behalf_of,
             model,

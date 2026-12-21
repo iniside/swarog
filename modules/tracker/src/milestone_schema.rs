@@ -148,20 +148,43 @@ BEGIN
 END;
 $$;"#;
 
-/// The milestone writes, each one transaction in the D12 lock order: the users (`tracker.lock_users`), the project
-/// row, the milestone row `FOR UPDATE`, then the items and links a delete touches by id. Each answers a status, a
-/// detail and, for `ok`, the milestone as `tracker.milestone_columns` reads it after the change.
+/// The milestone writes, each one transaction in the D12 lock order with the roadmaps' D6 (tracker-roadmaps plan): the
+/// users (`tracker.lock_users`), the project row, the roadmap a create or edit puts the milestone on `FOR SHARE`, the
+/// milestone row `FOR UPDATE`, then the items and links a delete touches by id. Each answers a status, a detail and,
+/// for `ok`, the milestone as `tracker.milestone_columns` reads it after the change, its roadmap by id and name.
 pub(crate) const MILESTONE_WRITE_DDL: &str = r#"
-CREATE OR REPLACE FUNCTION tracker.milestone_columns(p_id uuid)
-RETURNS TABLE(out_id text, out_project text, out_title text, out_description text, out_due_date text, out_state text,
-              out_version bigint, out_created_by text, out_created_at text, out_updated_at text)
-LANGUAGE sql STABLE AS $$
-    SELECT m.id::text, m.project_id::text, m.title, m.description, coalesce(to_char(m.due_date, 'YYYY-MM-DD'), ''),
-           m.state, m.version, m.created_by::text, tracker.utc_text(m.created_at), tracker.utc_text(m.updated_at)
-    FROM tracker.milestones m WHERE m.id = p_id
+-- CREATE OR REPLACE refuses a changed result and a new argument makes an overload, so the signatures before the
+-- milestone's roadmap go first; those that kept their arguments go only while their result lacks out_roadmap.
+DROP FUNCTION IF EXISTS tracker.lock_milestone_write(uuid, uuid, uuid[]);
+DROP FUNCTION IF EXISTS tracker.create_milestone(uuid, text, text, date, uuid, uuid, text, integer);
+DROP FUNCTION IF EXISTS tracker.edit_milestone(uuid, uuid, bigint, text, text, date, text[], uuid, uuid, text);
+DO $$
+DECLARE
+    v_fn regprocedure;
+BEGIN
+    FOR v_fn IN
+        SELECT p.oid::regprocedure FROM pg_proc p
+        WHERE p.pronamespace = 'tracker'::regnamespace
+          AND p.proname IN ('milestone_columns', 'set_milestone_state', 'milestone_rows')
+          AND NOT ('out_roadmap' = ANY(coalesce(p.proargnames, '{}')))
+    LOOP
+        EXECUTE format('DROP FUNCTION %s', v_fn);
+    END LOOP;
+END;
 $$;
 
--- {"field": [old, new]} for each field that differs; a NULL p_old is a new milestone.
+CREATE OR REPLACE FUNCTION tracker.milestone_columns(p_id uuid)
+RETURNS TABLE(out_id text, out_project text, out_title text, out_description text, out_due_date text, out_state text,
+              out_version bigint, out_created_by text, out_created_at text, out_updated_at text, out_roadmap text,
+              out_roadmap_name text)
+LANGUAGE sql STABLE AS $$
+    SELECT m.id::text, m.project_id::text, m.title, m.description, coalesce(to_char(m.due_date, 'YYYY-MM-DD'), ''),
+           m.state, m.version, m.created_by::text, tracker.utc_text(m.created_at), tracker.utc_text(m.updated_at),
+           r.id::text, r.name
+    FROM tracker.milestones m LEFT JOIN tracker.roadmaps r ON r.id = m.roadmap_id WHERE m.id = p_id
+$$;
+
+-- {"field": [old, new]} for each field that differs, the roadmap by id; a NULL p_old is a new milestone.
 CREATE OR REPLACE FUNCTION tracker.milestone_changes(p_old tracker.milestones, p_new tracker.milestones)
 RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
@@ -170,14 +193,16 @@ LANGUAGE sql IMMUTABLE AS $$
         ('title', to_jsonb(p_old.title), to_jsonb(p_new.title)),
         ('description', to_jsonb(p_old.description), to_jsonb(p_new.description)),
         ('due_date', to_jsonb(to_char(p_old.due_date, 'YYYY-MM-DD')), to_jsonb(to_char(p_new.due_date, 'YYYY-MM-DD'))),
-        ('state', to_jsonb(p_old.state), to_jsonb(p_new.state))
+        ('state', to_jsonb(p_old.state), to_jsonb(p_new.state)),
+        ('roadmap', to_jsonb(p_old.roadmap_id), to_jsonb(p_new.roadmap_id))
     ) AS c(field, old, new)
     WHERE c.old IS DISTINCT FROM c.new
 $$;
 
--- Locks the users, the project row FOR KEY SHARE and the milestone row FOR UPDATE; answers 'purged' with the user,
--- 'gone' when the project lacks the milestone, or NULL when the write may go on.
-CREATE OR REPLACE FUNCTION tracker.lock_milestone_write(p_project uuid, p_milestone uuid, p_users uuid[])
+-- Locks the users, the project row FOR KEY SHARE, the project's roadmap p_roadmap FOR SHARE (none for NULL) and the
+-- milestone row FOR UPDATE; answers 'purged' with the user, 'gone' when the project lacks the milestone, or NULL when
+-- the write may go on.
+CREATE OR REPLACE FUNCTION tracker.lock_milestone_write(p_project uuid, p_milestone uuid, p_roadmap uuid, p_users uuid[])
 RETURNS TABLE(out_status text, out_detail text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -189,6 +214,7 @@ BEGIN
         RETURN;
     END IF;
     PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    PERFORM 1 FROM tracker.roadmaps WHERE id = p_roadmap AND project_id = p_project FOR SHARE;
     PERFORM 1 FROM tracker.milestones WHERE id = p_milestone AND project_id = p_project FOR UPDATE;
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'gone'::text, NULL::text;
@@ -198,19 +224,20 @@ BEGIN
 END;
 $$;
 
--- 'cap' when the project already holds p_cap milestones. A title the project holds is the unique violation of
--- milestones_project_title_idx.
+-- 'gone-roadmap' when the project lacks p_roadmap, 'archived-roadmap' when it is archived, 'cap' when the project
+-- already holds p_cap milestones. A title the project holds is the unique violation of milestones_project_title_idx.
 CREATE OR REPLACE FUNCTION tracker.create_milestone(
-    p_project uuid, p_title text, p_description text, p_due date, p_actor uuid, p_on_behalf_of uuid, p_model text,
-    p_cap integer)
+    p_project uuid, p_title text, p_description text, p_due date, p_roadmap uuid, p_actor uuid, p_on_behalf_of uuid,
+    p_model text, p_cap integer)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
               out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
-              out_updated_at text)
+              out_updated_at text, out_roadmap text, out_roadmap_name text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_user uuid;
     v_new tracker.milestones;
     v_changes jsonb;
+    v_roadmap_state text;
 BEGIN
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
     IF v_user IS NOT NULL THEN
@@ -222,15 +249,27 @@ BEGIN
     IF NOT FOUND THEN
         out_status := 'gone'; RETURN NEXT; RETURN;
     END IF;
+    IF p_roadmap IS NOT NULL THEN
+        SELECT state INTO v_roadmap_state FROM tracker.roadmaps WHERE id = p_roadmap AND project_id = p_project FOR SHARE;
+        IF NOT FOUND THEN
+            out_status := 'gone-roadmap'; RETURN NEXT; RETURN;
+        END IF;
+        IF v_roadmap_state = 'archived' THEN
+            out_status := 'archived-roadmap'; RETURN NEXT; RETURN;
+        END IF;
+    END IF;
     IF (SELECT count(*) FROM tracker.milestones WHERE project_id = p_project) >= p_cap THEN
         out_status := 'cap'; RETURN NEXT; RETURN;
     END IF;
-    INSERT INTO tracker.milestones (id, project_id, title, description, due_date, created_by)
-    VALUES (gen_random_uuid(), p_project, p_title, p_description, p_due, p_actor)
+    INSERT INTO tracker.milestones (id, project_id, title, description, due_date, roadmap_id, created_by)
+    VALUES (gen_random_uuid(), p_project, p_title, p_description, p_due, p_roadmap, p_actor)
     RETURNING * INTO v_new;
     v_changes := tracker.milestone_changes(NULL, v_new);
     IF v_new.description = '' THEN
         v_changes := v_changes - 'description';
+    END IF;
+    IF v_changes ? 'roadmap' THEN
+        v_changes := jsonb_set(v_changes, '{roadmap}', jsonb_build_array(NULL::jsonb, tracker.roadmap_ref(p_roadmap)));
     END IF;
     INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (v_new.id, v_new.version, p_actor, p_on_behalf_of, p_model, v_new.created_at, 'create', v_changes);
@@ -238,13 +277,14 @@ BEGIN
 END;
 $$;
 
--- NULL is a field not given; p_clear names the fields to clear.
+-- NULL is a field not given; p_clear names the fields to clear. Moving to p_roadmap answers 'gone-roadmap' and
+-- 'archived-roadmap' as a create does; the roadmap the milestone is on is kept with no state check (D2).
 CREATE OR REPLACE FUNCTION tracker.edit_milestone(
-    p_project uuid, p_milestone uuid, p_expected bigint, p_title text, p_description text, p_due date, p_clear text[],
-    p_actor uuid, p_on_behalf_of uuid, p_model text)
+    p_project uuid, p_milestone uuid, p_expected bigint, p_title text, p_description text, p_due date, p_roadmap uuid,
+    p_clear text[], p_actor uuid, p_on_behalf_of uuid, p_model text)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
               out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
-              out_updated_at text)
+              out_updated_at text, out_roadmap text, out_roadmap_name text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_status text;
@@ -252,9 +292,10 @@ DECLARE
     v_old tracker.milestones;
     v_new tracker.milestones;
     v_changes jsonb;
+    v_roadmap_state text;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
-    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    FROM tracker.lock_milestone_write(p_project, p_milestone, p_roadmap, ARRAY[p_actor, p_on_behalf_of]) l;
     IF v_status IS NOT NULL THEN
         out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
     END IF;
@@ -266,12 +307,26 @@ BEGIN
     v_new.title := coalesce(p_title, v_old.title);
     v_new.description := CASE WHEN 'description' = ANY(p_clear) THEN '' ELSE coalesce(p_description, v_old.description) END;
     v_new.due_date := CASE WHEN 'due_date' = ANY(p_clear) THEN NULL ELSE coalesce(p_due, v_old.due_date) END;
+    IF p_roadmap IS NOT NULL AND p_roadmap IS DISTINCT FROM v_old.roadmap_id THEN
+        SELECT state INTO v_roadmap_state FROM tracker.roadmaps WHERE id = p_roadmap AND project_id = p_project;
+        IF NOT FOUND THEN
+            out_status := 'gone-roadmap'; RETURN NEXT; RETURN;
+        END IF;
+        IF v_roadmap_state = 'archived' THEN
+            out_status := 'archived-roadmap'; RETURN NEXT; RETURN;
+        END IF;
+    END IF;
+    v_new.roadmap_id := CASE WHEN 'roadmap' = ANY(p_clear) THEN NULL ELSE coalesce(p_roadmap, v_old.roadmap_id) END;
     v_changes := tracker.milestone_changes(v_old, v_new);
     IF v_changes = '{}' THEN
         out_status := 'unchanged'; RETURN NEXT; RETURN;
     END IF;
+    IF v_changes ? 'roadmap' THEN
+        v_changes := jsonb_set(v_changes, '{roadmap}',
+            jsonb_build_array(tracker.roadmap_ref(v_old.roadmap_id), tracker.roadmap_ref(v_new.roadmap_id)));
+    END IF;
     UPDATE tracker.milestones SET title = v_new.title, description = v_new.description, due_date = v_new.due_date,
-        version = version + 1, updated_at = now()
+        roadmap_id = v_new.roadmap_id, version = version + 1, updated_at = now()
     WHERE id = p_milestone RETURNING * INTO v_new;
     INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (p_milestone, v_new.version, p_actor, p_on_behalf_of, p_model, v_new.updated_at, 'edit', v_changes);
@@ -284,7 +339,7 @@ CREATE OR REPLACE FUNCTION tracker.set_milestone_state(
     p_project uuid, p_milestone uuid, p_expected bigint, p_state text, p_actor uuid, p_on_behalf_of uuid, p_model text)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
               out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
-              out_updated_at text)
+              out_updated_at text, out_roadmap text, out_roadmap_name text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_status text;
@@ -293,7 +348,7 @@ DECLARE
     v_new tracker.milestones;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
-    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    FROM tracker.lock_milestone_write(p_project, p_milestone, NULL, ARRAY[p_actor, p_on_behalf_of]) l;
     IF v_status IS NOT NULL THEN
         out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
     END IF;
@@ -328,7 +383,7 @@ DECLARE
     v_changes jsonb;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
-    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    FROM tracker.lock_milestone_write(p_project, p_milestone, NULL, ARRAY[p_actor, p_on_behalf_of]) l;
     IF v_status IS NOT NULL THEN
         RETURN QUERY SELECT v_status, v_detail;
         RETURN;
@@ -356,8 +411,8 @@ BEGIN
 END;
 $$;"#;
 
-/// The milestone reads: `tracker.milestone_rows` answers the milestones of a project, or one of them, with the
-/// counts over the items on each whose project the caller reads (`tracker.project_readable`).
+/// The milestone reads: `tracker.milestone_rows` answers the milestones of a project, or one of them, each with its
+/// roadmap and the counts over the items on it whose project the caller reads (`tracker.project_readable`).
 pub(crate) const MILESTONE_READ_DDL: &str = r#"
 -- The milestones of p_project, only p_milestone when it is not NULL, each with the items on it whose project the
 -- caller reads: out_done those in 'done', out_total those in any state but 'obsolete' and 'duplicate', out_not_done
@@ -367,8 +422,8 @@ pub(crate) const MILESTONE_READ_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION tracker.milestone_rows(
     p_project uuid, p_milestone uuid, p_all boolean, p_readable uuid[], p_top integer)
 RETURNS TABLE(out_id text, out_project text, out_title text, out_description text, out_due_date text, out_state text,
-              out_version bigint, out_created_by text, out_created_at text, out_updated_at text, out_done bigint,
-              out_total bigint, out_not_done jsonb, out_top jsonb)
+              out_version bigint, out_created_by text, out_created_at text, out_updated_at text, out_roadmap text,
+              out_roadmap_name text, out_done bigint, out_total bigint, out_not_done jsonb, out_top jsonb)
 LANGUAGE sql STABLE AS $$
     WITH chosen AS (
         SELECT m.id, m.state, m.due_date, m.title

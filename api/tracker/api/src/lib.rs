@@ -545,8 +545,8 @@ pub trait User: Send + Sync {
     /// `description` over [`MAX_MILESTONE_DESCRIPTION_BYTES`], a `due_date` neither empty nor a `YYYY-MM-DD`
     /// date, and a project already holding [`MAX_MILESTONES_PER_PROJECT`] milestones are Invalid. `roadmap`, when
     /// given, puts the milestone on that roadmap: a canonical lowercase uuid, else Invalid before any I/O; a roadmap
-    /// the project lacks is NotFound (`unknown roadmap`) and an [`ROADMAP_ARCHIVED`] one Invalid (`roadmap
-    /// archived`). None, or a missing key on the wire, is no roadmap. `on_behalf_of` and `model` are as at
+    /// the project lacks is NotFound and a [`ROADMAP_ARCHIVED`] one Invalid. None, or a missing key on the wire, is
+    /// no roadmap. `on_behalf_of` and `model` are as at
     /// [`crate::Items::create_item`].
     #[http(
         verb = "POST",

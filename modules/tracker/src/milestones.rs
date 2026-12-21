@@ -9,7 +9,7 @@ use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::error::SqlState;
 use trackerapi::{
-    Item, Milestone, MilestoneActivity, MilestoneDetail, MilestonePlan, Milestones, StateCount,
+    Item, Milestone, MilestoneActivity, MilestoneDetail, MilestonePlan, Milestones, RoadmapRef, StateCount,
     MAX_MILESTONES_PER_PROJECT, MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES, MILESTONE_CLEARABLE,
     MILESTONE_STATES, STATES, WRITE,
 };
@@ -17,7 +17,8 @@ use trackerapi::{
 use crate::item_writes::{check_version, landed as item_landed, stale, NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
 use crate::items::{check_handles, check_model, id_of, item_of, purged, shown, MAY_NOT_WRITE};
 use crate::link_store::Scope;
-use crate::milestone_store::{self, CountedRow, Edit, MilestoneRow, MilestoneWritten, Writer};
+use crate::milestone_store::{self, CountedRow, Edit, MilestoneRow, MilestoneWritten, New, Writer};
+use crate::roadmaps::{check_roadmap, UNKNOWN_ROADMAP};
 use crate::service::{holds, internal, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::store::ProjectRow;
 
@@ -25,6 +26,7 @@ pub(crate) const UNKNOWN_MILESTONE: &str = "tracker: unknown milestone";
 pub(crate) const MALFORMED_MILESTONE: &str = "milestone: not a milestone id";
 pub(crate) const MALFORMED_DUE_DATE: &str = "due_date: empty or a YYYY-MM-DD date";
 pub(crate) const MILESTONE_CLOSED: &str = "milestone: the milestone is closed";
+pub(crate) const ROADMAP_IS_ARCHIVED: &str = "roadmap: the roadmap is archived";
 
 pub(crate) fn title_taken(title: &str) -> Error {
     Error::invalid(format!("title: {title} is taken in the project"))
@@ -46,6 +48,7 @@ pub(crate) struct CreateMilestone {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) due_date: String,
+    pub(crate) roadmap: Option<String>,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
 }
@@ -58,6 +61,7 @@ pub(crate) struct EditMilestone {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) due_date: String,
+    pub(crate) roadmap: Option<String>,
     pub(crate) clear: Vec<String>,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
@@ -138,9 +142,14 @@ fn check_target(milestone: &str, expected_version: i64) -> Result<(), Error> {
     Ok(())
 }
 
+fn check_given_roadmap(roadmap: &Option<String>) -> Result<(), Error> {
+    roadmap.as_deref().map_or(Ok(()), check_roadmap)
+}
+
 fn check_edit(edit: &EditMilestone) -> Result<(), Error> {
     check_target(&edit.milestone, edit.expected_version)?;
     check_fields(&edit.title, false, &edit.description, &edit.due_date)?;
+    check_given_roadmap(&edit.roadmap)?;
     for (i, field) in edit.clear.iter().enumerate() {
         if !MILESTONE_CLEARABLE.contains(&field.as_str()) {
             return Err(Error::invalid(format!(
@@ -151,6 +160,7 @@ fn check_edit(edit: &EditMilestone) -> Result<(), Error> {
         let also_given = match field.as_str() {
             "description" => !edit.description.is_empty(),
             "due_date" => !edit.due_date.is_empty(),
+            "roadmap" => edit.roadmap.is_some(),
             _ => false,
         };
         if edit.clear[..i].contains(field) {
@@ -181,7 +191,7 @@ fn milestone_shown(row: MilestoneRow, handles: &HashMap<String, String>) -> Mile
         description: row.description,
         due_date: row.due_date,
         state: row.state,
-        roadmap: None,
+        roadmap: row.roadmap.map(|(id, name)| RoadmapRef { id, name }),
         version: row.version,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -220,6 +230,8 @@ fn landed(
         MilestoneWritten::Deleted => Ok(None),
         MilestoneWritten::Purged(user) => Err(purged(&user, caller, &[("on_behalf_of", on_behalf_of)])),
         MilestoneWritten::Gone => Err(Error::not_found(gone.to_owned())),
+        MilestoneWritten::GoneRoadmap => Err(Error::not_found(UNKNOWN_ROADMAP)),
+        MilestoneWritten::ArchivedRoadmap => Err(Error::invalid(ROADMAP_IS_ARCHIVED)),
         MilestoneWritten::Stale(version) => Err(Error::conflict(format!(
             "expected_version: the milestone is at version {version}"
         ))),
@@ -271,23 +283,22 @@ impl Projects {
 
     pub(crate) async fn milestone_create(&self, caller: Principal, new: CreateMilestone) -> Result<Milestone, Error> {
         check_fields(&new.title, true, &new.description, &new.due_date)?;
+        check_given_roadmap(&new.roadmap)?;
         check_writer(&new.on_behalf_of, &new.model)?;
         let project = self.milestone_project(&caller, &new.project).await?;
         let by = self
             .milestone_writer(&caller, &project.id, new.on_behalf_of, new.model)
             .await?;
         let cap = MAX_MILESTONES_PER_PROJECT as i32;
-        let written = milestone_store::create(
-            &self.pipe,
-            &project.id,
-            &new.title,
-            &new.description,
-            &new.due_date,
-            &by,
-            cap,
-        )
-        .await
-        .map_err(|e| write_error(e, &new.title))?;
+        let fields = New {
+            title: &new.title,
+            description: &new.description,
+            due_date: &new.due_date,
+            roadmap: new.roadmap.as_deref().unwrap_or_default(),
+        };
+        let written = milestone_store::create(&self.pipe, &project.id, &fields, &by, cap)
+            .await
+            .map_err(|e| write_error(e, &new.title))?;
         let row = landed(written, &caller, &by.on_behalf_of, UNKNOWN_PROJECT)?
             .ok_or_else(|| Error::internal("tracker: a milestone create answered no row"))?;
         tracing::info!(project = %project.id, by = %caller.id, milestone = %row.id, "tracker: milestone created");
@@ -304,6 +315,7 @@ impl Projects {
             title: &edit.title,
             description: &edit.description,
             due_date: &edit.due_date,
+            roadmap: edit.roadmap.as_deref().unwrap_or_default(),
             clear: &edit.clear,
         };
         let written = milestone_store::edit(

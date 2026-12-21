@@ -26,7 +26,13 @@ fn json(s: &str) -> serde_json::Value {
 }
 
 impl Fixture {
-    async fn new_roadmap(&self, by: &str, project: &str, name: &str, description: &str) -> Result<Roadmap, Error> {
+    pub(crate) async fn new_roadmap(
+        &self,
+        by: &str,
+        project: &str,
+        name: &str,
+        description: &str,
+    ) -> Result<Roadmap, Error> {
         self.projects
             .create_roadmap(
                 who(by),
@@ -62,11 +68,11 @@ impl Fixture {
             .await
     }
 
-    async fn rename_roadmap(&self, by: &str, r: &Roadmap, name: &str) -> Result<Roadmap, Error> {
+    pub(crate) async fn rename_roadmap(&self, by: &str, r: &Roadmap, name: &str) -> Result<Roadmap, Error> {
         self.edit_roadmap_of(by, r, name, "", &[]).await
     }
 
-    async fn roadmap_state_of(&self, by: &str, r: &Roadmap, state: &str) -> Result<Roadmap, Error> {
+    pub(crate) async fn roadmap_state_of(&self, by: &str, r: &Roadmap, state: &str) -> Result<Roadmap, Error> {
         self.projects
             .set_roadmap_state(
                 who(by),
@@ -80,7 +86,7 @@ impl Fixture {
             .await
     }
 
-    async fn delete_roadmap_of(&self, by: &str, r: &Roadmap) -> Result<(), Error> {
+    pub(crate) async fn delete_roadmap_of(&self, by: &str, r: &Roadmap) -> Result<(), Error> {
         self.projects
             .delete_roadmap(
                 who(by),
@@ -117,7 +123,7 @@ async fn count(pool: &PgPool, sql: &str, id: &str) -> i64 {
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
 }
 
-/// Puts the milestone `milestone` on `roadmap` in the table, as step 3's milestone writes will.
+/// Puts the milestone `milestone` on `roadmap` in the table, with no milestone write.
 async fn put_on(pool: &PgPool, milestone: &str, roadmap: &str) {
     sqlx::query("UPDATE tracker.milestones SET roadmap_id = $2::uuid WHERE id = $1::uuid")
         .bind(milestone)

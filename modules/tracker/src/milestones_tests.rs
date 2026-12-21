@@ -486,7 +486,7 @@ async fn malformed_arguments_are_invalid_before_any_lookup() {
     assert_refused(
         f.edit_of(ALICE, edit(&["title"], "")).await,
         Status::Invalid,
-        "clear: each one of description, due_date",
+        "clear: each one of description, due_date, roadmap",
     );
     assert_refused(
         f.edit_of(ALICE, edit(&["due_date", "due_date"], "")).await,

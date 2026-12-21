@@ -117,9 +117,13 @@ mod merge_tests;
 mod milestone_items_tests;
 #[cfg(test)]
 mod milestone_reads_tests;
+#[cfg(test)]
+mod milestone_roadmap_tests;
 mod milestone_schema;
 #[cfg(test)]
 mod milestone_schema_tests;
+#[cfg(test)]
+mod milestone_signature_tests;
 mod milestone_store;
 mod milestones;
 #[cfg(test)]
