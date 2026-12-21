@@ -153,6 +153,8 @@ mod repository_tests;
 mod review_links;
 #[cfg(test)]
 mod review_links_tests;
+#[cfg(test)]
+mod roadmap_reads_tests;
 mod roadmap_schema;
 #[cfg(test)]
 mod roadmap_schema_tests;

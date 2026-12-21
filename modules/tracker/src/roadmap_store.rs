@@ -1,4 +1,5 @@
-//! The roadmap writes, one statement each on the pgpipe handle (`roadmap_schema.rs`). Every project, roadmap and
+//! The roadmap writes, one statement each on the pgpipe handle (`roadmap_schema.rs`), and the read of a project's
+//! roadmaps. Every project, roadmap and
 //! user id is a canonical uuid; an empty `on_behalf_of` is none.
 
 use pgpipe::tokio_postgres::types::Type;
@@ -43,22 +44,39 @@ pub(crate) enum RoadmapWritten {
     Unexpected(String),
 }
 
+/// The roadmap in the `tracker.roadmap_columns` columns of `row` from `at` on.
+fn roadmap_at(row: &Row, at: usize) -> RoadmapRow {
+    RoadmapRow {
+        id: row.get(at),
+        project: row.get(at + 1),
+        name: row.get(at + 2),
+        description: row.get(at + 3),
+        state: row.get(at + 4),
+        version: row.get(at + 5),
+        created_by: row.get(at + 6),
+        created_at: row.get(at + 7),
+        updated_at: row.get(at + 8),
+    }
+}
+
+/// The roadmaps of `project`, only `roadmap` when it is not empty: open ones first by lowercase name, archived
+/// ones after.
+pub(crate) async fn listed(pipe: &Pipe, project: &str, roadmap: &str) -> Result<Vec<RoadmapRow>, Error> {
+    let sql = "SELECT c.* FROM tracker.roadmaps r CROSS JOIN LATERAL tracker.roadmap_columns(r.id) c \
+               WHERE r.project_id = $1::uuid AND ($2 = '' OR r.id = NULLIF($2, '')::uuid) \
+               ORDER BY r.state = 'archived', lower(r.name), r.id";
+    let rows = pipe
+        .query(sql, &[(&project, Type::TEXT), (&roadmap, Type::TEXT)])
+        .await?;
+    Ok(rows.iter().map(|row| roadmap_at(row, 0)).collect())
+}
+
 fn written(row: &Row) -> RoadmapWritten {
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
     match status.as_str() {
         "ok" if row.len() == 2 => RoadmapWritten::Deleted,
-        "ok" => RoadmapWritten::Row(Box::new(RoadmapRow {
-            id: row.get(2),
-            project: row.get(3),
-            name: row.get(4),
-            description: row.get(5),
-            state: row.get(6),
-            version: row.get(7),
-            created_by: row.get(8),
-            created_at: row.get(9),
-            updated_at: row.get(10),
-        })),
+        "ok" => RoadmapWritten::Row(Box::new(roadmap_at(row, 2))),
         "purged" => RoadmapWritten::Purged(detail.unwrap_or_default()),
         "gone" => RoadmapWritten::Gone,
         "stale" => RoadmapWritten::Stale(detail.and_then(|d| d.parse().ok()).unwrap_or_default()),

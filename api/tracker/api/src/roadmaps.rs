@@ -50,7 +50,8 @@ pub struct RoadmapRef {
     pub name: String,
 }
 
-/// The open milestone of a roadmap with the nearest due date.
+/// The open milestone of a roadmap with the earliest due date, so an overdue one comes first; closed and undated
+/// milestones are ignored, and of two with the same date the first in the order of [`crate::Milestones`] is it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoadmapDue {
     /// The milestone's id.
@@ -72,7 +73,7 @@ pub struct RoadmapRow {
     pub done: i64,
     /// The sum of [`MilestoneRow::total`] over its milestones.
     pub total: i64,
-    /// None when no open milestone of it has a due date.
+    /// As [`RoadmapDue`]; None when no open milestone of it has a due date.
     pub next_due: Option<RoadmapDue>,
 }
 

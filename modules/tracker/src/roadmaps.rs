@@ -1,6 +1,8 @@
-//! The roadmap writes of `trackerapi::User`: create, edit, archive or reopen, and delete. Each needs `write` on the
-//! project, as a milestone write does (`milestones.rs`), every cap checked before the first pool, authz or directory
-//! call, then one statement (`roadmap_schema.rs`).
+//! The roadmap ops of `trackerapi::User`. The writes (create, edit, archive or reopen, and delete) each need `write`
+//! on the project, as a milestone write does (`milestones.rs`), every cap checked before the first pool, authz or
+//! directory call, then one statement (`roadmap_schema.rs`). The reads (the list, one roadmap and their public
+//! twins) need the project readable, as the milestone reads do, and sum a roadmap's counts over its milestones' rows
+//! as `list_milestones` counts them for the caller; no count is stored.
 
 use std::collections::HashMap;
 
@@ -8,12 +10,14 @@ use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::error::SqlState;
 use trackerapi::{
-    Roadmap, MAX_ROADMAPS_PER_PROJECT, MAX_ROADMAP_DESCRIPTION_BYTES, MAX_ROADMAP_NAME_BYTES, ROADMAP_CLEARABLE,
+    MilestoneRow, Roadmap, RoadmapDetail, RoadmapDue, Roadmaps, MAX_ROADMAPS_PER_PROJECT,
+    MAX_ROADMAP_DESCRIPTION_BYTES, MAX_ROADMAP_NAME_BYTES, MILESTONE_CLOSED, MILESTONE_OPEN, ROADMAP_CLEARABLE,
     ROADMAP_STATES,
 };
 
 use crate::item_writes::{NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
 use crate::items::{purged, shown};
+use crate::milestone_store;
 use crate::milestones::check_writer;
 use crate::roadmap_store::{self, Edit, RoadmapRow, RoadmapWritten};
 use crate::service::{internal, is_uuid, Projects, UNKNOWN_PROJECT};
@@ -138,6 +142,46 @@ fn roadmap_shown(row: RoadmapRow, handles: &HashMap<String, String>) -> Roadmap 
     }
 }
 
+/// `roadmap` with its counts summed over `milestones`, the rows of its milestones in list order.
+fn counted(roadmap: Roadmap, milestones: &[MilestoneRow]) -> trackerapi::RoadmapRow {
+    let mut row = trackerapi::RoadmapRow {
+        roadmap,
+        open: 0,
+        closed: 0,
+        done: 0,
+        total: 0,
+        next_due: None,
+    };
+    for m in milestones {
+        row.done += m.done;
+        row.total += m.total;
+        let milestone = &m.milestone;
+        match milestone.state.as_str() {
+            MILESTONE_OPEN => row.open += 1,
+            MILESTONE_CLOSED => {
+                row.closed += 1;
+                continue;
+            }
+            _ => continue,
+        }
+        if milestone.due_date.is_empty() {
+            continue;
+        }
+        if row
+            .next_due
+            .as_ref()
+            .is_none_or(|due| milestone.due_date < due.due_date)
+        {
+            row.next_due = Some(RoadmapDue {
+                id: milestone.id.clone(),
+                title: milestone.title.clone(),
+                due_date: milestone.due_date.clone(),
+            });
+        }
+    }
+    row
+}
+
 /// The answer of a write statement; `gone` is the refusal of [`RoadmapWritten::Gone`].
 fn landed(
     written: RoadmapWritten,
@@ -257,5 +301,79 @@ impl Projects {
         landed(written, &caller, &by.on_behalf_of, UNKNOWN_ROADMAP)?;
         tracing::info!(roadmap = %change.roadmap, by = %caller.id, "tracker: roadmap deleted");
         Ok(())
+    }
+}
+
+/// A roadmap's row and the rows of its milestones, in list order.
+type Counted = (trackerapi::RoadmapRow, Vec<MilestoneRow>);
+
+impl Projects {
+    /// The roadmaps of the granted project `project` readable to `caller` (`None` is the anonymous caller), only
+    /// `roadmap` when it is not empty, each with its milestones; the rows of the project's milestones on no
+    /// roadmap; and the project's id.
+    async fn roadmaps_counted(
+        &self,
+        caller: Option<&Principal>,
+        project: &str,
+        roadmap: &str,
+    ) -> Result<(Vec<Counted>, Vec<MilestoneRow>, String), Error> {
+        let (project, _, scope) = self.milestone_scope(caller, project).await?;
+        let (roadmaps, mut milestones) = tokio::try_join!(
+            async {
+                roadmap_store::listed(&self.pipe, &project.id, roadmap)
+                    .await
+                    .map_err(internal)
+            },
+            milestone_store::counted(&self.pipe, &project.id, "", &scope),
+        )?;
+        if !roadmap.is_empty() {
+            milestones.retain(|m| m.milestone.roadmap.as_ref().is_some_and(|(id, _)| id == roadmap));
+        }
+        let mut creators: Vec<String> = roadmaps.iter().filter_map(|r| r.created_by.clone()).collect();
+        creators.sort();
+        creators.dedup();
+        let (handles, milestones) = tokio::try_join!(self.handles(creators), self.rows_shown(milestones))?;
+        let mut on: HashMap<String, Vec<MilestoneRow>> = HashMap::new();
+        let mut no_roadmap = Vec::new();
+        for m in milestones {
+            match &m.milestone.roadmap {
+                Some(r) => on.entry(r.id.clone()).or_default().push(m),
+                None => no_roadmap.push(m),
+            }
+        }
+        let rows = roadmaps
+            .into_iter()
+            .map(|r| {
+                let milestones = on.remove(&r.id).unwrap_or_default();
+                (counted(roadmap_shown(r, &handles), &milestones), milestones)
+            })
+            .collect();
+        Ok((rows, no_roadmap, project.id))
+    }
+
+    /// [`trackerapi::User::list_roadmaps`] and, for `None`, [`trackerapi::User::public_roadmaps`].
+    pub(crate) async fn roadmap_list(&self, caller: Option<&Principal>, project: String) -> Result<Roadmaps, Error> {
+        let (rows, no_roadmap, project) = self.roadmaps_counted(caller, &project, "").await?;
+        let unassigned_open = milestone_store::unassigned_open(&self.pipe, &project).await?;
+        Ok(Roadmaps {
+            roadmaps: rows.into_iter().map(|(row, _)| row).collect(),
+            no_roadmap,
+            unassigned_open,
+        })
+    }
+
+    /// [`trackerapi::User::get_roadmap`] and, for `None`, [`trackerapi::User::public_roadmap`].
+    pub(crate) async fn roadmap_detail(
+        &self,
+        caller: Option<&Principal>,
+        project: String,
+        roadmap: String,
+    ) -> Result<RoadmapDetail, Error> {
+        check_roadmap(&roadmap)?;
+        let (rows, _, _) = self.roadmaps_counted(caller, &project, &roadmap).await?;
+        let Some((row, milestones)) = rows.into_iter().next() else {
+            return Err(Error::not_found(UNKNOWN_ROADMAP));
+        };
+        Ok(RoadmapDetail { row, milestones })
     }
 }

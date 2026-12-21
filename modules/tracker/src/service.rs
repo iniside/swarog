@@ -456,9 +456,6 @@ async fn grant_and_mark(
     Ok(project(row, actions))
 }
 
-/// The answer of the roadmap reads and of a milestone's roadmap until they land (tracker-roadmaps steps 3 and 4).
-const ROADMAPS_PENDING: &str = "tracker: roadmaps are not available yet";
-
 #[async_trait]
 impl trackerapi::User for Projects {
     async fn list_milestones(&self, identity: Identity, project: String) -> Result<trackerapi::Milestones, Error> {
@@ -575,25 +572,25 @@ impl trackerapi::User for Projects {
         self.milestone_delete(user(&identity)?, change).await
     }
 
-    async fn list_roadmaps(&self, _identity: Identity, _project: String) -> Result<trackerapi::Roadmaps, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+    async fn list_roadmaps(&self, identity: Identity, project: String) -> Result<trackerapi::Roadmaps, Error> {
+        self.roadmap_list(Some(&user(&identity)?), project).await
     }
 
-    async fn public_roadmaps(&self, _project: String) -> Result<trackerapi::Roadmaps, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+    async fn public_roadmaps(&self, project: String) -> Result<trackerapi::Roadmaps, Error> {
+        self.roadmap_list(None, project).await
     }
 
     async fn get_roadmap(
         &self,
-        _identity: Identity,
-        _project: String,
-        _roadmap: String,
+        identity: Identity,
+        project: String,
+        roadmap: String,
     ) -> Result<trackerapi::RoadmapDetail, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+        self.roadmap_detail(Some(&user(&identity)?), project, roadmap).await
     }
 
-    async fn public_roadmap(&self, _project: String, _roadmap: String) -> Result<trackerapi::RoadmapDetail, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+    async fn public_roadmap(&self, project: String, roadmap: String) -> Result<trackerapi::RoadmapDetail, Error> {
+        self.roadmap_detail(None, project, roadmap).await
     }
 
     async fn create_roadmap(

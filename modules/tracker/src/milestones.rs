@@ -422,7 +422,7 @@ impl Projects {
 impl Projects {
     /// The granted project `project` (its id or key) and the scope of what `caller` reads: unreadable is NotFound,
     /// pending Unavailable. `None` is the anonymous caller.
-    async fn milestone_scope(
+    pub(crate) async fn milestone_scope(
         &self,
         caller: Option<&Principal>,
         project: &str,
@@ -436,7 +436,7 @@ impl Projects {
     }
 
     /// `rows`, their creators shown by handle in one directory call.
-    async fn rows_shown(&self, rows: Vec<CountedRow>) -> Result<Vec<trackerapi::MilestoneRow>, Error> {
+    pub(crate) async fn rows_shown(&self, rows: Vec<CountedRow>) -> Result<Vec<trackerapi::MilestoneRow>, Error> {
         let mut ids: Vec<String> = rows.iter().filter_map(|r| r.milestone.created_by.clone()).collect();
         ids.sort();
         ids.dedup();

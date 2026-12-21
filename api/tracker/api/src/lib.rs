@@ -642,7 +642,8 @@ pub trait User: Send + Sync {
 
     /// The roadmaps of `project` as [`Roadmaps`] with the milestones on no roadmap. A roadmap's counts are summed
     /// over its milestones' rows as [`User::list_milestones`] counts them for the caller, never stored; its next
-    /// due is its open milestone with the nearest due date. A project the caller cannot read is NotFound.
+    /// due is the earliest due date among its open milestones, so an overdue one comes first. A project the caller
+    /// cannot read is NotFound.
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/roadmaps/list",
