@@ -83,6 +83,8 @@ struct FormPage {
     form: FormValues,
     title_error: Option<String>,
     banner: Option<Banner>,
+    /// The roadmap the form sent is archived or gone.
+    roadmap_banner: Option<Banner>,
     /// A reader's GET: the banner stands alone, without the form.
     hidden: bool,
     /// The Reload link of the conflict banner: the edit page again.
@@ -99,6 +101,8 @@ struct FormState<'a> {
     refused: Option<(StatusCode, Banner)>,
     /// The module refused the roadmap the form sent: archived, or gone.
     roadmap_gone: bool,
+    /// The values are a POST's, so a roadmap they name that the select no longer offers is one the writer picked.
+    submitted: bool,
 }
 
 async fn render_form(portal: &Portal, session: &Session, opened: InRepository, form: FormState<'_>) -> Response {
@@ -130,14 +134,13 @@ async fn render_form_for(
         Ok(choices) => choices,
         Err(answer) => return *answer,
     };
-    if let Some(banner) = gone {
-        form.refused = Some((StatusCode::BAD_REQUEST, banner));
-    }
+    // The roadmap's banner stands beside another refusal, which keeps its status.
+    let refused_roadmap = gone.is_some();
     let base = format!("{}/roadmap", chrome.base);
     let (status, banner) = match form.refused {
         Some((status, banner)) => (status, Some(banner)),
         None => (
-            if form.title_error.is_some() {
+            if form.title_error.is_some() || refused_roadmap {
                 StatusCode::BAD_REQUEST
             } else {
                 StatusCode::OK
@@ -186,6 +189,7 @@ async fn render_form_for(
         form: form.values,
         title_error: form.title_error,
         banner,
+        roadmap_banner: gone,
         hidden,
         reload_href,
         project: chrome,
@@ -207,7 +211,8 @@ fn values_of(m: &Milestone) -> FormValues {
 }
 
 /// The Roadmap select: the open roadmaps, the milestone's own roadmap when it is archived (so an edit can keep it), and
-/// "Not on a roadmap"; with the crumb's roadmap and, when the roadmap the form sent was refused, the banner saying so.
+/// "Not on a roadmap"; with the crumb's roadmap and, when the roadmap the form sent was refused or is no longer
+/// offered, the banner saying so.
 /// When the roadmaps cannot be read, a new milestone's form is not drawn (its page is the gateway-error page): the
 /// preset roadmap would silently fall back to "Not on a roadmap" and the milestone could be saved off its roadmap. An
 /// edit still draws, with the milestone's own roadmap as the choice that keeps it.
@@ -220,11 +225,14 @@ async fn roadmap_choices(
 ) -> Result<(Vec<RoadmapOption>, Option<RoadmapLink>, Option<Banner>), Box<Response>> {
     // (id, name, open)
     let mut known: Vec<(String, String, bool)> = Vec::new();
+    // Whether the list was read: only then does a missing option mean the roadmap is not offered.
+    let mut read = false;
     if !hidden {
         let bearer = token(session).await;
         let tracker = portal.gateway.tracker(Some(&bearer));
         match tracker.list_roadmaps(&chrome.key).await {
             Ok(listed) => {
+                read = true;
                 known = listed
                     .roadmaps
                     .into_iter()
@@ -263,7 +271,9 @@ async fn roadmap_choices(
             });
         }
     }
-    let banner = (form.roadmap_gone && !wanted.is_empty()).then(|| {
+    let offered = options.iter().any(|o| o.id == wanted);
+    let gone = form.roadmap_gone || (form.submitted && read && !offered);
+    let banner = (gone && !wanted.is_empty()).then(|| {
         let name = known
             .iter()
             .find(|(id, ..)| id == wanted)
@@ -272,11 +282,7 @@ async fn roadmap_choices(
             "The roadmap \"{name}\" is archived or no longer exists. Pick another roadmap or \"Not on a roadmap\"."
         ))
     });
-    let chosen = if options.iter().any(|o| o.id == wanted) {
-        wanted
-    } else {
-        current_id
-    };
+    let chosen = if offered { wanted } else { current_id };
     for o in &mut options {
         o.selected = o.id == chosen;
     }
@@ -339,6 +345,7 @@ async fn new_page(
         title_error: None,
         refused: None,
         roadmap_gone: false,
+        submitted: false,
     };
     render_form_for(&portal, &session, opened, state, true).await
 }
@@ -382,6 +389,7 @@ async fn create(
             title_error,
             refused,
             roadmap_gone: gone,
+            submitted: true,
         }
     };
     if title.is_empty() {
@@ -461,6 +469,7 @@ async fn edit_page(
         title_error: None,
         refused: None,
         roadmap_gone: false,
+        submitted: false,
     };
     render_form_for(&portal, &session, opened, state, true).await
 }
@@ -502,6 +511,7 @@ async fn edit(
             title_error,
             refused,
             roadmap_gone: gone,
+            submitted: true,
         }
     };
     let Some(version) = seen else {

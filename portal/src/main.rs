@@ -56,6 +56,7 @@ mod tracker_duplicates_pages;
 mod tracker_item_detail;
 mod tracker_items_pages;
 mod tracker_milestone_forms;
+mod tracker_milestone_groups;
 mod tracker_milestone_pages;
 mod tracker_pages;
 mod tracker_plan_edit_pages;

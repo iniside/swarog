@@ -269,8 +269,14 @@
                 {%- if milestone_picker and user %}
                 <tr><th style="width: 140px; text-align: left" class="dim">Milestone</th><td><details class="pop-anchor" style="position: relative; display: inline-block"><summary class="btn sm" style="list-style: none; cursor: pointer" aria-haspopup="menu">{{ milestone_picker.label }} ▾</summary>
                   <form method="post" action="{{ milestone_picker.action }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ milestone_picker.expected_version }}">
-                    <div class="menu" role="menu" style="position: absolute; left: 0; top: calc(100% + 6px); min-width: 260px; max-width: 320px; max-height: 320px; overflow-y: auto"><div class="menu-group"><span>Set milestone</span></div>
+                    <div class="menu" role="menu" style="position: absolute; left: 0; top: calc(100% + 6px); min-width: 260px; max-width: 320px; max-height: 320px; overflow-y: auto">
+                      {%- if not milestone_picker.choices %}
+                      <div class="menu-group"><span>Set milestone</span></div>
+                      {%- endif %}
                       {%- for choice in milestone_picker.choices %}
+                      {%- if choice.group %}
+                      <div class="menu-group"><span>{% if loop.first %}Set milestone · {% endif %}{{ choice.group }}</span></div>
+                      {%- endif %}
                       <button class="menu-item" role="menuitemradio" aria-checked="{{ 'true' if choice.current else 'false' }}" type="submit" name="milestone" value="{{ choice.id }}" style="width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit">{% if choice.current %}<b>{{ choice.title }}</b>{% else %}{{ choice.title }}{% endif %} <span class="dim small">{{ choice.due }}</span></button>
                       {%- endfor %}
                       <div class="menu-sep"></div>

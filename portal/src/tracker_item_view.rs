@@ -13,6 +13,7 @@ use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::{clock, date};
 use crate::tracker_item_detail::item_project_key;
 use crate::tracker_item_detail::mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
+use crate::tracker_milestone_groups::grouped;
 use crate::tracker_pages::{encode_key, ProjectChrome};
 use crate::views::User;
 
@@ -73,6 +74,8 @@ pub(crate) struct ItemView {
 /// One open milestone the picker offers.
 #[derive(Serialize)]
 pub(crate) struct MilestoneChoice {
+    /// The roadmap heading drawn above the choice; empty unless it is the first of its group.
+    pub(crate) group: String,
     pub(crate) id: String,
     pub(crate) title: String,
     /// `due 2027-01-31` or `no due date`.
@@ -148,21 +151,25 @@ pub(crate) fn milestone_field(
             title.clone()
         },
         none_current: on.is_none(),
-        choices: milestones
-            .milestones
-            .iter()
-            .filter(|row| row.milestone.state != "closed")
-            .map(|row| MilestoneChoice {
-                id: row.milestone.id.clone(),
-                title: row.milestone.title.clone(),
-                due: if row.milestone.due_date.is_empty() {
-                    "no due date".to_string()
-                } else {
-                    format!("due {}", row.milestone.due_date)
-                },
-                current: on.is_some_and(|m| m.id == row.milestone.id),
-            })
-            .collect(),
+        choices: grouped(
+            milestones
+                .milestones
+                .iter()
+                .filter(|row| row.milestone.state != "closed"),
+        )
+        .into_iter()
+        .map(|(group, row)| MilestoneChoice {
+            group,
+            id: row.milestone.id.clone(),
+            title: row.milestone.title.clone(),
+            due: if row.milestone.due_date.is_empty() {
+                "no due date".to_string()
+            } else {
+                format!("due {}", row.milestone.due_date)
+            },
+            current: on.is_some_and(|m| m.id == row.milestone.id),
+        })
+        .collect(),
     });
     MilestoneField {
         title,

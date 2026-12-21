@@ -313,13 +313,14 @@ async fn the_milestone_page_names_its_roadmap_in_the_facts_and_the_crumbs() {
 
 const GONE: &str = "is archived or no longer exists.";
 
-/// Removes the roadmap the way a delete does, and takes it off every milestone.
+/// Removes the roadmap the way a delete does: every milestone on it moves to no roadmap and its version bumps.
 fn delete_roadmap(f: &Fixture, id: &str) {
     let mut state = f.gateway.state.lock().unwrap();
     state.tracker.roadmaps.retain(|(_, r)| r["id"] != id);
     for (_, m) in state.tracker.milestones.iter_mut() {
         if m["roadmap"]["id"] == id {
             m["roadmap"] = serde_json::Value::Null;
+            m["version"] = json!(m["version"].as_i64().unwrap_or(1) + 1);
         }
     }
 }
@@ -368,7 +369,7 @@ async fn a_milestone_moved_to_a_deleted_roadmap_shows_the_banner_and_stays_put()
 }
 
 #[tokio::test]
-async fn an_edit_sent_after_its_roadmap_was_deleted_shows_the_banner_and_changes_nothing() {
+async fn an_edit_sent_after_its_roadmap_was_deleted_is_a_conflict_with_the_banner_and_changes_nothing() {
     let f = fixture(true, true).await;
     project(&f, true);
     let gone = roadmap(&f, "Prototype");
@@ -382,8 +383,9 @@ async fn an_edit_sent_after_its_roadmap_was_deleted_shows_the_banner_and_changes
         &format!("expected_version=1&title=Renamed&description=&due_date=&roadmap={gone}"),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
     let page = body(response).await;
+    assert!(page.contains("you saw version 1, it is now version 2"), "{page}");
     assert!(page.contains(GONE), "{page}");
     assert!(page.contains(r#"value="Renamed""#), "{page}");
     assert_eq!(
@@ -477,4 +479,125 @@ async fn a_failed_roadmaps_read_does_not_draw_the_new_form_with_a_silent_default
         page.contains(&format!(r#"<option value="{live}" selected>Live ops</option>"#)),
         "{page}"
     );
+}
+
+/// Fails the roadmap list read, leaving every other call alone.
+fn fail_roadmap_list(f: &Fixture) {
+    let mut state = f.gateway.state.lock().unwrap();
+    state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "tracker down".to_string()));
+    state.tracker.status_when = Some(|path, _| path.ends_with("/roadmaps/list"));
+}
+
+#[tokio::test]
+async fn a_rerender_for_another_error_says_the_submitted_roadmap_is_no_longer_offered() {
+    let f = fixture(true, true).await;
+    project(&f, true);
+    let archived = roadmap(&f, "Prototype");
+    let deleted = roadmap(&f, "Scrapped");
+    let launch = milestone(&f, "Launch", "", false);
+    archive(&f, &archived);
+    delete_roadmap(&f, &deleted);
+    for gone in [&archived, &deleted] {
+        for (path, fields) in [
+            (format!("{}/roadmap/new", base()), ""),
+            (format!("{}/roadmap/{launch}/edit", base()), "expected_version=1&"),
+        ] {
+            let form = format!("{fields}title=&description=&due_date=&roadmap={gone}");
+            let response = post(&f, &path, &form).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let page = body(response).await;
+            assert!(page.contains("Enter a title."), "{page}");
+            assert!(page.contains(GONE), "{path} {gone}: {page}");
+        }
+    }
+    assert!(calls_to(&f, "/milestones").is_empty());
+    assert!(calls_to(&f, "/milestones/edit").is_empty());
+}
+
+#[tokio::test]
+async fn a_rerender_that_still_offers_the_submitted_roadmap_has_no_roadmap_banner() {
+    let f = fixture(true, true).await;
+    project(&f, true);
+    let old = roadmap(&f, "Prototype");
+    let launch = milestone(&f, "Launch", "", false);
+    place(&f, &launch, &old);
+    archive(&f, &old);
+    let live = roadmap(&f, "Live ops");
+    for (path, fields, sent) in [
+        (format!("{}/roadmap/new", base()), "", live.as_str()),
+        (format!("{}/roadmap/new", base()), "", ""),
+        // The milestone's own archived roadmap stays offered to its edit.
+        (
+            format!("{}/roadmap/{launch}/edit", base()),
+            "expected_version=1&",
+            old.as_str(),
+        ),
+    ] {
+        let form = format!("{fields}title=&description=&due_date=&roadmap={sent}");
+        let page = body(post(&f, &path, &form).await).await;
+        assert!(page.contains("Enter a title."), "{page}");
+        assert!(!page.contains(GONE), "{path} {sent}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_roadmap_list_that_fails_after_a_not_found_leaves_the_not_found_page() {
+    let f = fixture(true, true).await;
+    project(&f, true);
+    let gone = roadmap(&f, "Prototype");
+    delete_roadmap(&f, &gone);
+    fail_roadmap_list(&f);
+    let response = post(
+        &f,
+        &format!("{}/roadmap/new", base()),
+        &format!("title=Gamma&description=&due_date=&roadmap={gone}"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let page = body(response).await;
+    assert!(!page.contains(GONE), "{page}");
+    assert!(f.gateway.state.lock().unwrap().tracker.milestones.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_create_whose_form_cannot_read_the_roadmaps_is_the_503_page() {
+    let f = fixture(true, true).await;
+    project(&f, true);
+    let live = roadmap(&f, "Live ops");
+    milestone(&f, "Launch", "", false);
+    fail_roadmap_list(&f);
+    let response = post(
+        &f,
+        &format!("{}/roadmap/new", base()),
+        &format!("title=Launch&description=&due_date=&roadmap={live}"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(calls_to(&f, "/milestones").len(), 1, "the create was refused first");
+    let page = body(response).await;
+    assert!(!page.contains(r#"name="title""#), "{page}");
+}
+
+/// The milestone is deleted between the edit's read and its write: the write answers NotFound.
+#[tokio::test]
+async fn a_milestone_deleted_before_the_edit_is_written_is_the_not_found_page() {
+    let f = fixture(true, true).await;
+    project(&f, true);
+    let live = roadmap(&f, "Live ops");
+    let launch = milestone(&f, "Launch", "", false);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = Some((StatusCode::NOT_FOUND, "tracker: unknown milestone".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/milestones/edit"));
+    }
+    let response = post(
+        &f,
+        &format!("{}/roadmap/{launch}/edit", base()),
+        &format!("expected_version=1&title=Launch&description=&due_date=&roadmap={live}"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(calls_to(&f, "/milestones/edit").len(), 1);
+    let page = body(response).await;
+    assert!(!page.contains(GONE), "{page}");
 }

@@ -21,6 +21,12 @@
             <button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">{{ chip.label }}</button>
             <div class="menu" role="menu">
               {%- for opt in chip.options %}
+              {%- if opt.group %}
+              <div class="menu-group"><span>{{ opt.group }}</span></div>
+              {%- endif %}
+              {%- if opt.mono %}
+              <div class="menu-sep"></div>
+              {%- endif %}
               <a class="menu-item{% if opt.mono %} mono{% endif %}" role="menuitem" href="{{ opt.href }}">{{ opt.label }}{% if opt.closed %} <span class="dim small">closed</span>{% endif %}</a>
               {%- else %}
               <div class="menu-item disabled" role="presentation">{{ chip.empty }}</div>

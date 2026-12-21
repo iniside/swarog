@@ -4,6 +4,9 @@
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if reload_href %} <a href="{{ reload_href }}">Reload</a> and make your change again.{% endif %}</div></div>
       {%- endif %}
+      {%- if roadmap_banner %}
+      <div class="banner {{ roadmap_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ roadmap_banner.tail }}</div></div>
+      {%- endif %}
       {%- if not hidden %}
       <div class="grid g-21">
         <div class="stack">

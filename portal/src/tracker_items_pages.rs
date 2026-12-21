@@ -26,6 +26,7 @@ use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
+use crate::tracker_milestone_groups::chip_options;
 use crate::tracker_pages::{
     banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key,
     InRepository, ProjectChrome,
@@ -125,13 +126,15 @@ struct FilterChip {
 }
 
 #[derive(Serialize)]
-struct ChipOption {
-    label: String,
-    href: String,
+pub(crate) struct ChipOption {
+    /// The roadmap heading drawn above the option; empty for none.
+    pub(crate) group: String,
+    pub(crate) label: String,
+    pub(crate) href: String,
     /// A closed milestone: the menu notes it beside the title.
-    closed: bool,
+    pub(crate) closed: bool,
     /// A filter word (`no:milestone`), drawn in the mono face.
-    mono: bool,
+    pub(crate) mono: bool,
 }
 
 #[derive(Serialize)]
@@ -308,18 +311,6 @@ fn without_filter(q: &str, field: &str) -> String {
         .join(" ")
 }
 
-/// A milestone title as a filter value: double-quoted when it holds whitespace. A title holding a double quote cannot
-/// be written in the filter box, so it has none.
-fn milestone_filter_value(title: &str) -> Option<String> {
-    if title.contains('"') {
-        None
-    } else if title.contains(char::is_whitespace) {
-        Some(format!("\"{title}\""))
-    } else {
-        Some(title.to_string())
-    }
-}
-
 fn unquoted(value: &str) -> &str {
     value
         .strip_prefix('"')
@@ -363,6 +354,7 @@ fn build_chip(
     let options = options
         .into_iter()
         .map(|(value, opt_label)| ChipOption {
+            group: String::new(),
             label: opt_label,
             href: items_href(base, &with_filter(q, label, &value), "", &[]),
             closed: false,
@@ -399,8 +391,8 @@ fn distinct_handles<'a>(
     seen.into_iter().map(|h| (h.clone(), h)).collect()
 }
 
-/// The milestone chip: the project's milestones, open first as the module orders them, and `no:milestone`. Selected, it
-/// shows the title and clears the filter.
+/// The milestone chip: the project's milestones by roadmap, open first as the module orders them, and `no:milestone`.
+/// Selected, it shows the title and clears the filter.
 fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
     let label = "milestone";
     if query_tokens(q).contains(&"no:milestone") {
@@ -426,22 +418,12 @@ fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
             empty: "No milestones",
         };
     }
-    let mut options: Vec<ChipOption> = milestones
-        .milestones
-        .iter()
-        .filter_map(|row| {
-            let milestone = &row.milestone;
-            let value = milestone_filter_value(&milestone.title)?;
-            Some(ChipOption {
-                label: milestone.title.clone(),
-                href: items_href(base, &with_filter(q, label, &value), "", &[]),
-                closed: milestone.state == "closed",
-                mono: false,
-            })
-        })
-        .collect();
+    let mut options = chip_options(milestones, |value| {
+        items_href(base, &with_filter(q, label, value), "", &[])
+    });
     if !milestones.milestones.is_empty() {
         options.push(ChipOption {
+            group: String::new(),
             label: "no:milestone".to_string(),
             href: items_href(base, &with_filter(q, "no", label), "", &[]),
             closed: false,
