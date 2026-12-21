@@ -1,14 +1,15 @@
 //! The list query of `trackerapi::Items::list_items` and its cursor, parsed before any I/O. A
 //! query is whitespace-separated tokens: `field:value` for a field of [`QUERY_FIELDS`],
 //! `no:field` and `has:field`, `linked:KEY-n`, and words (`milestone:` takes a title, double-quoted when it holds a space:
-//! `milestone:"Ashfall Alpha"`). A token whose part before its first
-//! `:` is lowercase letters and underscores names a field; any other token is a word.
+//! `milestone:"Ashfall Alpha"`), each field also as `-field:value`, and one `sort:` of [`SORTS`]. A token whose part
+//! before its first `:`, after a leading `-`, is lowercase letters and underscores names a field; any other token is a
+//! word.
 
 use base64::Engine;
 use opsapi::Error;
 use trackerapi::{
     DEFAULT_PAGE_LIMIT, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_HANDLE_BYTES, MAX_PAGE_LIMIT, MAX_QUERY_BYTES,
-    MAX_QUERY_TOKENS, PRESENCE_FIELDS, QUERY_FIELDS, STATES, SUMMARY_FIELDS,
+    MAX_QUERY_TOKENS, NEGATABLE_FIELDS, PRESENCE_FIELDS, QUERY_FIELDS, SORTS, STATES, SUMMARY_FIELDS,
 };
 
 use crate::items::parse_key;
@@ -20,11 +21,13 @@ const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub(crate) const FOREIGN_CURSOR: &str = "cursor: of another project";
+pub(crate) const TWO_SORTS: &str = "sort: at most one";
 pub(crate) const NOT_AN_ITEM_KEY: &str = "linked: not an item key";
 
-/// A parsed query; every list is ANDed and an empty one is no filter. Users are still handles.
+/// The values a query names per field of [`QUERY_FIELDS`]. As parsed, users are handles, milestones titles and plans
+/// slugs as written; the list resolves them (`item_list.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Query {
+pub(crate) struct Filters {
     pub(crate) states: Vec<String>,
     pub(crate) types: Vec<String>,
     pub(crate) priorities: Vec<String>,
@@ -35,13 +38,94 @@ pub(crate) struct Query {
     pub(crate) claimed_for: Vec<String>,
     pub(crate) on_behalf_of: Vec<String>,
     pub(crate) models: Vec<String>,
-    /// Milestone titles as written; the list matches them to the project's.
     pub(crate) milestones: Vec<String>,
+    pub(crate) plans: Vec<String>,
+}
+
+impl Filters {
+    /// Adds `value` to `field`'s, checked as far as no I/O is needed; false for a name that is no field.
+    fn push(&mut self, field: &str, value: String) -> Result<bool, Error> {
+        let values = match field {
+            "state" if !STATES.contains(&value.as_str()) => {
+                return Err(Error::invalid(format!("state: one of {}", STATES.join(", "))));
+            }
+            "owner" | "delegate" | "claimed_for" | "on_behalf_of" if value.len() > MAX_HANDLE_BYTES => {
+                return Err(Error::invalid(format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
+            }
+            "state" => &mut self.states,
+            "type" => &mut self.types,
+            "priority" => &mut self.priorities,
+            "flag" => &mut self.flags,
+            "area" => &mut self.areas,
+            "owner" => &mut self.owners,
+            "delegate" => &mut self.delegates,
+            "claimed_for" => &mut self.claimed_for,
+            "on_behalf_of" => &mut self.on_behalf_of,
+            "model" => &mut self.models,
+            "milestone" => &mut self.milestones,
+            "plan" => &mut self.plans,
+            _ => return Ok(false),
+        };
+        values.push(value);
+        Ok(true)
+    }
+}
+
+/// The order of a list, one per name of [`SORTS`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Sort {
+    #[default]
+    New,
+    Updated,
+    Priority,
+}
+
+impl Sort {
+    fn of(name: &str) -> Option<Sort> {
+        [Sort::New, Sort::Updated, Sort::Priority]
+            .into_iter()
+            .find(|sort| sort.name() == name)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Sort::New => "new",
+            Sort::Updated => "updated",
+            Sort::Priority => "priority",
+        }
+    }
+
+    /// The position before every item.
+    pub(crate) fn start(self) -> Position {
+        Position {
+            key: if self == Sort::New { 0 } else { i64::MIN },
+            n: i64::MAX,
+        }
+    }
+}
+
+/// Where an item stands in a list: `key` ascending, then `n` descending. The key is `tracker.list_items`'
+/// `out_sort_key`: 0 for [`Sort::New`], the negated `updated_at` microseconds for [`Sort::Updated`], the priority's
+/// position for [`Sort::Priority`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Position {
+    pub(crate) key: i64,
+    pub(crate) n: i64,
+}
+
+/// A parsed query; every token is ANDed and an empty list is no filter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Query {
+    pub(crate) keep: Filters,
+    /// The values of the `-field:value` tokens.
+    pub(crate) exclude: Filters,
     pub(crate) has: Vec<String>,
     pub(crate) no: Vec<String>,
     /// Project keys and numbers.
     pub(crate) linked: Vec<(String, i64)>,
     pub(crate) words: Vec<String>,
+    /// `None` without a `sort:` token.
+    pub(crate) sort: Option<Sort>,
 }
 
 fn is_field_name(name: &str) -> bool {
@@ -124,10 +208,20 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
     let tokens = tokens(query)?;
     let mut parsed = Query::default();
     for token in tokens {
-        let Some((field, value)) = token.split_once(':').filter(|(field, _)| is_field_name(field)) else {
+        let (negated, positive) = match token.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, token),
+        };
+        let Some((field, value)) = positive.split_once(':').filter(|(field, _)| is_field_name(field)) else {
             parsed.words.push(token.to_string());
             continue;
         };
+        if negated && !NEGATABLE_FIELDS.contains(&field) {
+            return Err(Error::invalid(format!(
+                "query: -{field}: excludes nothing; - takes one of {}",
+                NEGATABLE_FIELDS.join(", ")
+            )));
+        }
         if unquoted(value).is_empty() {
             return Err(Error::invalid(format!("{field}: a value is needed")));
         }
@@ -141,28 +235,21 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
                 };
                 parsed.linked.push((project.to_string(), n));
             }
-            "state" if !STATES.contains(&value.as_str()) => {
-                return Err(Error::invalid(format!("state: one of {}", STATES.join(", "))));
+            "sort" => {
+                let sort =
+                    Sort::of(&value).ok_or_else(|| Error::invalid(format!("sort: one of {}", SORTS.join(", "))))?;
+                if parsed.sort.replace(sort).is_some() {
+                    return Err(Error::invalid(TWO_SORTS));
+                }
             }
-            "state" => parsed.states.push(value),
-            "type" => parsed.types.push(value),
-            "priority" => parsed.priorities.push(value),
-            "flag" => parsed.flags.push(value),
-            "area" => parsed.areas.push(value),
-            "owner" | "delegate" | "claimed_for" | "on_behalf_of" if value.len() > MAX_HANDLE_BYTES => {
-                return Err(Error::invalid(format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
-            }
-            "owner" => parsed.owners.push(value),
-            "delegate" => parsed.delegates.push(value),
-            "claimed_for" => parsed.claimed_for.push(value),
-            "on_behalf_of" => parsed.on_behalf_of.push(value),
-            "model" => parsed.models.push(value),
-            "milestone" => parsed.milestones.push(value),
             _ => {
-                return Err(Error::invalid(format!(
-                    "query: unknown field {field}; one of {}, no, has, linked",
-                    QUERY_FIELDS.join(", ")
-                )));
+                let filters = if negated { &mut parsed.exclude } else { &mut parsed.keep };
+                if !filters.push(field, value)? {
+                    return Err(Error::invalid(format!(
+                        "query: unknown field {field}; one of {}, no, has, linked, sort",
+                        QUERY_FIELDS.join(", ")
+                    )));
+                }
             }
         }
     }
@@ -263,6 +350,42 @@ pub(crate) fn decode_cursor(cursor: &str, project: &str) -> Result<Option<i64>, 
         return Err(Error::invalid(FOREIGN_CURSOR));
     }
     Ok(Some(n))
+}
+
+/// The cursor after the item at `at` of `project`'s list in the order `sort`: [`encode_cursor`]'s for [`Sort::New`], else
+/// base64url-no-pad over `"{project}|{sort}|{key}|{n}"`.
+pub(crate) fn encode_list_cursor(project: &str, sort: Sort, at: Position) -> String {
+    match sort {
+        Sort::New => encode_cursor(project, at.n),
+        _ => B64.encode(format!("{project}|{}|{}|{}", sort.name(), at.key, at.n)),
+    }
+}
+
+/// The position the page after `cursor` starts after. A cursor [`encode_list_cursor`] did not write for `sort` is
+/// Invalid as malformed, checked before the project, so one of another sort never reads as foreign.
+pub(crate) fn decode_list_cursor(cursor: &str, project: &str, sort: Sort) -> Result<Position, Error> {
+    if cursor.is_empty() {
+        return Ok(sort.start());
+    }
+    check_cursor_cap(cursor)?;
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let raw = B64.decode(cursor).map_err(|_| malformed())?;
+    let text = String::from_utf8(raw).map_err(|_| malformed())?;
+    let parts: Vec<&str> = text.split('|').collect();
+    let (owner, key, n) = match (sort, parts.as_slice()) {
+        (Sort::New, [owner, n]) => (*owner, "0", *n),
+        (Sort::Updated | Sort::Priority, [owner, tag, key, n]) if *tag == sort.name() => (*owner, *key, *n),
+        _ => return Err(malformed()),
+    };
+    let number = |digits: &str| digits.parse::<i64>().ok().filter(|v| v.to_string() == digits);
+    let at = Position {
+        key: number(key).ok_or_else(malformed)?,
+        n: number(n).filter(|n| *n > 0).ok_or_else(malformed)?,
+    };
+    if owner != project {
+        return Err(Error::invalid(FOREIGN_CURSOR));
+    }
+    Ok(at)
 }
 
 /// Decodes a cursor encoded as `encode_cursor(&format!("{owner}|{tag}"), n)`.

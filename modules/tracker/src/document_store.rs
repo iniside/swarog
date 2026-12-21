@@ -2,12 +2,15 @@
 //! as its render, with its structure in `plan_schema.rs`'s tables) and keeps one `task` item per step, joined by a
 //! `document_steps` row and a `part-of` link.
 
+use opsapi::Error as OpsError;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::{Error, Pipe};
 use trackerapi::{DocumentSynced, StepTask, CLOSED_STATES};
 
+use crate::documents::PLAN;
 use crate::item_store::{refusal, Refusal};
 use crate::link_store::Mentions;
+use crate::service::internal;
 
 pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- Creates the task of the new step p_id of the plan p_document in p_project as sync and the plan edit make it: the next
@@ -490,4 +493,14 @@ pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, E
             None => Synced::Unexpected(status),
         },
     })
+}
+
+/// The slugs of the plan documents of `project`, in slug order.
+pub(crate) async fn plan_slugs(pipe: &Pipe, project: &str) -> Result<Vec<String>, OpsError> {
+    let sql = "SELECT slug FROM tracker.documents WHERE project_id = $1::uuid AND doc_type = $2 ORDER BY slug";
+    let rows = pipe
+        .query(sql, &[(&project, Type::TEXT), (&PLAN, Type::TEXT)])
+        .await
+        .map_err(internal)?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
 }

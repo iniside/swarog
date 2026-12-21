@@ -9,16 +9,17 @@ use trackerapi::{
 };
 
 use crate::items::CreateItem;
+use crate::list_plan_tests::sync_plan;
 use crate::members::UNKNOWN_USER_NAME;
 use crate::query::{encode_cursor, parse, Query, FOREIGN_CURSOR, NOT_AN_ITEM_KEY};
 use crate::service::MALFORMED_CURSOR;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB};
 
-fn items(f: &Fixture) -> &dyn Items {
+pub(crate) fn items(f: &Fixture) -> &dyn Items {
     &f.projects
 }
 
-async fn list_as(
+pub(crate) async fn list_as(
     f: &Fixture,
     user: &str,
     project: &str,
@@ -34,12 +35,12 @@ async fn list_as(
 }
 
 /// The keys ALICE's list of `project` answers for `query`.
-async fn keys(f: &Fixture, project: &str, query: &str) -> Vec<String> {
+pub(crate) async fn keys(f: &Fixture, project: &str, query: &str) -> Vec<String> {
     let page = list_as(f, ALICE, project, query, &[], "", 0).await.unwrap();
     page.items.into_iter().map(|item| item.key).collect()
 }
 
-async fn create(f: &Fixture, project: &str, title: &str, set: impl FnOnce(&mut CreateItem)) -> Item {
+pub(crate) async fn create(f: &Fixture, project: &str, title: &str, set: impl FnOnce(&mut CreateItem)) -> Item {
     let mut new = new_item(project, title);
     new.distinct_because = "a test item".into();
     set(&mut new);
@@ -47,7 +48,7 @@ async fn create(f: &Fixture, project: &str, title: &str, set: impl FnOnce(&mut C
 }
 
 /// A public project `KEY` of ALICE where BOB is a contributor.
-async fn project(f: &Fixture, key: &str, public: bool) -> String {
+pub(crate) async fn project(f: &Fixture, key: &str, public: bool) -> String {
     let id = f.create(ALICE, key, public).await.unwrap().id;
     f.authz.grants(BOB, &id, CONTRIBUTOR_ROLE);
     id
@@ -179,6 +180,7 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
             "on_behalf_of" => new.on_behalf_of = "Bob#0002".into(),
             "model" => new.model = "opus".into(),
             "milestone" => {}
+            "plan" => {}
             other => panic!("no item sets the presence field {other}"),
         })
         .await;
@@ -199,6 +201,17 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
                     String::new(),
                     String::new(),
                 )
+                .await
+                .unwrap();
+        }
+        if *field == "plan" {
+            sync_plan(&f, &p, "a-plan", "plan", 0, &[("1", "")]).await;
+            let sql = "UPDATE tracker.links SET from_id = $1 WHERE kind = 'part-of' AND from_id IN \
+                       (SELECT id::text FROM tracker.items WHERE project_id = $2::uuid)";
+            sqlx::query(sql).bind(&item.id).bind(&p).execute(&pool).await.unwrap();
+            sqlx::query("DELETE FROM tracker.items WHERE project_id = $1::uuid AND type = 'task'")
+                .bind(&p)
+                .execute(&pool)
                 .await
                 .unwrap();
         }
@@ -284,8 +297,10 @@ async fn a_session_similarity_threshold_does_not_change_the_words_match() {
         .await
         .unwrap();
     let titles: Vec<String> = sqlx::query_scalar(
-        "SELECT out_title FROM tracker.list_items($1::uuid, 9223372036854775807, 10, false, '{}', '{}', '{}', \
-         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
+        "SELECT out_title FROM tracker.list_items($1::uuid, 'new', 0, 9223372036854775807, 10, false, \
+         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', \
+         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', \
+         '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
     )
     .bind(&p)
     .bind("login crashs on startp")
@@ -385,8 +400,8 @@ async fn the_milestone_filter_matches_a_title_and_the_column_shows_only_when_ask
 #[test]
 fn a_quoted_value_keeps_its_spaces_and_a_plain_word_with_a_quote_does_not() {
     let quoted = parse("milestone:\"Ashfall Alpha\" state:open").unwrap();
-    assert_eq!(quoted.milestones, ["Ashfall Alpha"]);
-    assert_eq!(quoted.states, ["open"]);
+    assert_eq!(quoted.keep.milestones, ["Ashfall Alpha"]);
+    assert_eq!(quoted.keep.states, ["open"]);
     let words = parse("say \"hello world\"").unwrap();
     assert_eq!(words.words, ["say", "\"hello", "world\""]);
     assert_refused(
@@ -583,7 +598,7 @@ async fn the_caps_and_unknown_names_are_invalid() {
     );
     let err = refused("colour:red".into()).await;
     assert_eq!(err.status, Status::Invalid);
-    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, milestone, no, has, linked");
+    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, milestone, plan, no, has, linked, sort");
     let err = refused("owner:Nobody#9999".into()).await;
     assert_eq!(
         (err.status, err.msg.as_str()),

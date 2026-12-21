@@ -154,8 +154,9 @@ pub const DEFAULT_CLAIM_TTL_SECS: i64 = 900;
 /// Bytes of a claim token: a uuid.
 pub const MAX_CLAIM_TOKEN_BYTES: usize = 36;
 /// The fields a list query filters on as `field:value`; `owner`, `delegate`, `claimed_for` and
-/// `on_behalf_of` take a handle, `area` an area id or name, `milestone` a milestone title.
-pub const QUERY_FIELDS: [&str; 11] = [
+/// `on_behalf_of` take a handle, `area` an area id or name, `milestone` a milestone title, `plan` the slug
+/// of a plan document.
+pub const QUERY_FIELDS: [&str; 12] = [
     "state",
     "type",
     "priority",
@@ -167,9 +168,15 @@ pub const QUERY_FIELDS: [&str; 11] = [
     "on_behalf_of",
     "model",
     "milestone",
+    "plan",
 ];
+/// The fields a list query excludes a value of as `-field:value`.
+pub const NEGATABLE_FIELDS: [&str; 12] = QUERY_FIELDS;
+/// The orders a list query names in `sort:`: newest first (the default), last updated first, and by priority
+/// position with the items of no priority last. Ties run newest first.
+pub const SORTS: [&str; 3] = ["new", "updated", "priority"];
 /// The fields a list query names in `no:field` and `has:field`.
-pub const PRESENCE_FIELDS: [&str; 9] = [
+pub const PRESENCE_FIELDS: [&str; 10] = [
     "priority",
     "flag",
     "area",
@@ -179,9 +186,10 @@ pub const PRESENCE_FIELDS: [&str; 9] = [
     "on_behalf_of",
     "model",
     "milestone",
+    "plan",
 ];
 /// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
-pub const SUMMARY_FIELDS: [&str; 22] = [
+pub const SUMMARY_FIELDS: [&str; 23] = [
     "id",
     "title",
     "body",
@@ -204,6 +212,7 @@ pub const SUMMARY_FIELDS: [&str; 22] = [
     "claim_model",
     "claim_expires_at",
     "milestone",
+    "plan",
 ];
 /// The fields a list that selects none answers.
 pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = [
@@ -445,18 +454,25 @@ pub trait Items: Send + Sync {
     #[retry_safe]
     async fn public_items_linked_to(&self, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error>;
 
-    /// The items of `project` matching `query`, newest first; a project the caller cannot read is
+    /// The items of `project` matching `query`, in the order its `sort:` names; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
     /// tokens) holds `field:value` for a field of [`QUERY_FIELDS`] (`state` one of [`STATES`]),
     /// `no:field` and `has:field` for one of [`PRESENCE_FIELDS`] (`milestone:` takes a milestone title of the project, case-insensitively, double-quoted when it holds a space; one the project lacks is Invalid naming its titles), `linked:KEY-n` for an item
     /// linked either way to that item when the caller reads it, and words, matched as at
     /// [`Self::create_item`] (a close title, or every word in the title and body); every token must
     /// hold. An unknown field, a state not in [`STATES`] or a handle no user has is Invalid naming it.
+    /// `plan:` takes the slug of a plan document of the project and keeps the tasks of its steps, a removed
+    /// step's no longer (an item is in at most one plan, so two slugs match nothing); a slug
+    /// that is no plan of the project is Invalid naming plans it has.
+    /// `-field:value` for a field of [`NEGATABLE_FIELDS`] leaves out the items `field:value` keeps, its value checked
+    /// the same way, so an item with no value in the field stays; any other field after `-` is Invalid, and a `-`
+    /// token naming no field is a word. At most one `sort:` names one of [`SORTS`], else Invalid.
     /// `fields` selects the fields of [`ItemSummary`] answered ([`SUMMARY_FIELDS`], else Invalid;
     /// none is [`DEFAULT_SUMMARY_FIELDS`]). A page holds `limit` items (0 for
     /// [`crate::DEFAULT_PAGE_LIMIT`], at most [`crate::MAX_PAGE_LIMIT`], negative Invalid) and
-    /// `cursor` (at most [`MAX_CURSOR_BYTES`]) is the `next` of the page before; one malformed or of
-    /// another project is Invalid.
+    /// `cursor` (at most [`MAX_CURSOR_BYTES`]) is the `next` of the page before; one malformed, of
+    /// another sort or of another project is Invalid. Under `sort:updated` an item updated between two pages is
+    /// skipped by the later one, never repeated.
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/items/list",

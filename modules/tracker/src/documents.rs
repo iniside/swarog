@@ -33,7 +33,7 @@ pub(crate) const PLAN_FORMAT_DIFFERS: &str =
 pub(crate) use planmarkdown::PLAN_APPROVED;
 
 /// The document type whose sync stores the plan's structure.
-const PLAN: &str = "plan";
+pub(crate) const PLAN: &str = "plan";
 
 /// The arguments of [`trackerapi::Items::sync_document`] after the identity, but the `status` it ignores.
 #[derive(Clone)]

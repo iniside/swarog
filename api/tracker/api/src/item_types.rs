@@ -113,6 +113,16 @@ pub struct ItemSummary {
     /// Selected, an item on no milestone answers an [`crate::ItemMilestone`] with an empty id and title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestone: Option<crate::ItemMilestone>,
+    /// Selected, an item that is no plan step's task answers an [`ItemPlan`] with an empty slug and title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ItemPlan>,
+}
+
+/// The document an item is a step's task of ([`crate::LINK_PART_OF`]), as a list shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemPlan {
+    pub slug: String,
+    pub title: String,
 }
 
 /// A commit of a pushed revision as `tracker.commits` keeps it ([`crate::Items::commits`]). `pushed_by` (a

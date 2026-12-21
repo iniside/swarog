@@ -105,7 +105,11 @@ mod linked_items_tests;
 mod links;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod list_plan_tests;
 mod list_schema;
+#[cfg(test)]
+mod list_sort_tests;
 #[cfg(test)]
 mod list_tests;
 mod members;
@@ -147,6 +151,8 @@ mod purge_schema;
 #[cfg(test)]
 mod purge_tests;
 mod query;
+#[cfg(test)]
+mod query_tests;
 mod repository;
 #[cfg(test)]
 mod repository_tests;

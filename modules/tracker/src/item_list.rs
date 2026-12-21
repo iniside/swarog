@@ -1,6 +1,6 @@
 //! The item list (`trackerapi::Items::list_items`): the query, the fields and the cursor's cap are
 //! checked before any I/O, then the project is read (NotFound when unreadable), the cursor is held to
-//! it, the handles the query names resolve, and one statement (`tracker.list_items`) reads the page.
+//! it, the handles, milestone titles and plan slugs the query names resolve, and one statement (`tracker.list_items`) reads the page.
 //! A summary shows its users as [`item_of`] does, deleted users included.
 
 use std::collections::HashMap;
@@ -9,12 +9,17 @@ use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{Item, ItemPage, ItemSummary};
 
-use crate::item_store::{self, ListFilter};
+use crate::document_store;
+
+use crate::item_store::{self, ListFilter, ListPage, Listed};
 use crate::items::item_of;
 use crate::link_store::Scope;
 use crate::milestone_store;
-use crate::query::{self, check_cursor_cap, decode_cursor, encode_cursor, page_limit};
+use crate::query::{self, check_cursor_cap, decode_list_cursor, encode_list_cursor, page_limit, Filters};
 use crate::service::{internal, Projects, REGISTRATION_PENDING};
+
+/// Plan slugs the refusal of an unknown `plan:` names at most.
+const MAX_NAMED_PLANS: usize = 20;
 
 /// The arguments of [`trackerapi::Items::list_items`] after the identity.
 pub(crate) struct ListItems {
@@ -25,6 +30,7 @@ pub(crate) struct ListItems {
     pub(crate) limit: i64,
 }
 
+/// The `fields` of `item` but its plan, which an [`Item`] does not carry.
 pub(crate) fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
     let has = |field: &str| fields.contains(&field);
     ItemSummary {
@@ -50,7 +56,16 @@ pub(crate) fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
         claim_model: has("claim_model").then_some(item.claim_model),
         claim_expires_at: has("claim_expires_at").then_some(item.claim_expires_at),
         milestone: has("milestone").then(|| item.milestone.unwrap_or_default()),
+        plan: None,
         key: item.key,
+    }
+}
+
+fn named(names: &[String]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
     }
 }
 
@@ -67,6 +82,43 @@ impl Projects {
         Ok(ids)
     }
 
+    /// `filters` with its handles as user ids, its milestones as titles of `project` and its plans checked to be slugs of
+    /// its plan documents; a name that resolves to nothing is Invalid naming it.
+    async fn resolved(&self, project: &str, filters: Filters) -> Result<Filters, Error> {
+        let mut milestones = Vec::with_capacity(filters.milestones.len());
+        if !filters.milestones.is_empty() {
+            let known = milestone_store::titles(&self.pipe, project).await?;
+            for wanted in &filters.milestones {
+                match known.iter().find(|title| title.to_lowercase() == wanted.to_lowercase()) {
+                    Some(title) => milestones.push(title.clone()),
+                    None => {
+                        return Err(Error::invalid(format!(
+                            "milestone: no milestone titled {wanted}; the project's milestones: {}",
+                            named(&known)
+                        )))
+                    }
+                }
+            }
+        }
+        if !filters.plans.is_empty() {
+            let known = document_store::plan_slugs(&self.pipe, project).await?;
+            if let Some(wanted) = filters.plans.iter().find(|slug| !known.contains(slug)) {
+                return Err(Error::invalid(format!(
+                    "plan: no plan with the slug {wanted}; the project's plans: {}",
+                    named(&known[..known.len().min(MAX_NAMED_PLANS)])
+                )));
+            }
+        }
+        Ok(Filters {
+            milestones,
+            owners: self.user_ids("owner", filters.owners).await?,
+            delegates: self.user_ids("delegate", filters.delegates).await?,
+            claimed_for: self.user_ids("claimed_for", filters.claimed_for).await?,
+            on_behalf_of: self.user_ids("on_behalf_of", filters.on_behalf_of).await?,
+            ..filters
+        })
+    }
+
     /// One page of `list` as `caller` reads it; `None` is the anonymous caller.
     pub(crate) async fn item_list(&self, caller: Option<&Principal>, list: ListItems) -> Result<ItemPage, Error> {
         let parsed = query::parse(&list.query)?;
@@ -77,67 +129,37 @@ impl Projects {
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
-        let before = decode_cursor(&list.cursor, &row.id)?.unwrap_or(i64::MAX);
+        let sort = parsed.sort.unwrap_or_default();
+        let after = decode_list_cursor(&list.cursor, &row.id, sort)?;
         let (linked_keys, linked_ns): (Vec<String>, Vec<i64>) = parsed.linked.into_iter().unzip();
         let scope = if linked_keys.is_empty() {
             Scope::default()
         } else {
             self.read_scope_to(caller, &held, &row.id).await?
         };
-        let milestones = if parsed.milestones.is_empty() {
-            Vec::new()
-        } else {
-            let known = milestone_store::titles(&self.pipe, &row.id).await?;
-            let mut found = Vec::with_capacity(parsed.milestones.len());
-            for wanted in &parsed.milestones {
-                match known.iter().find(|title| title.to_lowercase() == wanted.to_lowercase()) {
-                    Some(title) => found.push(title.clone()),
-                    None => {
-                        return Err(Error::invalid(format!(
-                            "milestone: no milestone titled {wanted}; the project's milestones: {}",
-                            if known.is_empty() {
-                                "none".to_string()
-                            } else {
-                                known.join(", ")
-                            }
-                        )))
-                    }
-                }
-            }
-            found
-        };
         let filter = ListFilter {
-            milestones,
-            owners: self.user_ids("owner", parsed.owners).await?,
-            delegates: self.user_ids("delegate", parsed.delegates).await?,
-            claimed_for: self.user_ids("claimed_for", parsed.claimed_for).await?,
-            on_behalf_of: self.user_ids("on_behalf_of", parsed.on_behalf_of).await?,
-            states: parsed.states,
-            types: parsed.types,
-            priorities: parsed.priorities,
-            flags: parsed.flags,
-            areas: parsed.areas,
-            models: parsed.models,
+            keep: self.resolved(&row.id, parsed.keep).await?,
+            exclude: self.resolved(&row.id, parsed.exclude).await?,
             has: parsed.has,
             no: parsed.no,
             linked_keys,
             linked_ns,
             words: parsed.words.join(" "),
         };
-        let mut rows = item_store::list(
-            &self.pipe,
-            &row,
-            &filter,
-            &scope,
-            before,
-            limit + 1,
-            fields.contains(&"body"),
-        )
-        .await
-        .map_err(internal)?;
+        let page = ListPage {
+            sort,
+            after,
+            limit: limit + 1,
+            with_body: fields.contains(&"body"),
+        };
+        let mut rows = item_store::list(&self.pipe, &row, &filter, &scope, page)
+            .await
+            .map_err(internal)?;
         let next = if rows.len() as i64 > limit {
             rows.truncate(limit as usize);
-            rows.last().map(|(n, _)| encode_cursor(&row.id, *n)).unwrap_or_default()
+            rows.last()
+                .map(|last| encode_list_cursor(&row.id, sort, last.at))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -152,7 +174,7 @@ impl Projects {
         let handles = if users.iter().any(|field| fields.contains(field)) {
             let mut ids: Vec<String> = rows
                 .iter()
-                .flat_map(|(_, item)| {
+                .flat_map(|Listed { item, .. }| {
                     [
                         &item.owner,
                         &item.delegate,
@@ -173,7 +195,10 @@ impl Projects {
         };
         let items = rows
             .into_iter()
-            .map(|(_, item)| summary_of(item_of(item, &handles), &fields))
+            .map(|listed| ItemSummary {
+                plan: fields.contains(&"plan").then(|| listed.plan.unwrap_or_default()),
+                ..summary_of(item_of(listed.item, &handles), &fields)
+            })
             .collect();
         Ok(ItemPage { items, next })
     }

@@ -133,9 +133,12 @@ fn contract_constants_are_pinned() {
             "claimed_for",
             "on_behalf_of",
             "model",
-            "milestone"
+            "milestone",
+            "plan"
         ]
     );
+    assert_eq!(NEGATABLE_FIELDS, QUERY_FIELDS);
+    assert_eq!(SORTS, ["new", "updated", "priority"]);
     assert_eq!(
         PRESENCE_FIELDS,
         [
@@ -147,7 +150,8 @@ fn contract_constants_are_pinned() {
             "claimed_for",
             "on_behalf_of",
             "model",
-            "milestone"
+            "milestone",
+            "plan"
         ]
     );
     assert_eq!(
@@ -190,6 +194,25 @@ fn list_fields_name_summary_fields() {
     })
     .unwrap();
     assert_eq!(json, serde_json::json!({"key": "AB-1", "title": "t"}));
+}
+
+#[test]
+fn a_summary_carries_its_plan_only_when_selected_and_reads_an_answer_without_one() {
+    assert!(SUMMARY_FIELDS.contains(&"plan"));
+    assert!(!DEFAULT_SUMMARY_FIELDS.contains(&"plan"));
+    let summary = ItemSummary {
+        key: "AB-1".into(),
+        plan: Some(ItemPlan {
+            slug: "a-plan".into(),
+            title: "A plan".into(),
+        }),
+        ..ItemSummary::default()
+    };
+    let json = serde_json::json!({"key": "AB-1", "plan": {"slug": "a-plan", "title": "A plan"}});
+    assert_eq!(serde_json::to_value(&summary).unwrap(), json);
+    assert_eq!(serde_json::from_value::<ItemSummary>(json).unwrap(), summary);
+    let without: ItemSummary = serde_json::from_value(serde_json::json!({"key": "AB-1"})).unwrap();
+    assert_eq!(without.plan, None);
 }
 
 #[test]

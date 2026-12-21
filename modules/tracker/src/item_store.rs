@@ -5,9 +5,10 @@ use pgpipe::tokio_postgres::types::{ToSql, Type};
 use pgpipe::tokio_postgres::{Row, Transaction};
 use pgpipe::{Error, Param, Pipe};
 
-use trackerapi::{Candidate, ItemMilestone, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
+use trackerapi::{Candidate, ItemMilestone, ItemPlan, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
 
 use crate::link_store::{Mentions, Scope};
+use crate::query::{Filters, Position, Sort};
 use crate::store::ProjectRow;
 
 /// What a create stores; an empty `priority`, `area`, `delegate` or `on_behalf_of` is none.
@@ -449,21 +450,12 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     })
 }
 
-/// What a list keeps; every list is ANDed, an empty one no filter, every user an id.
+/// What a list keeps; every list is ANDed, an empty one no filter. In both [`Filters`] every user is an id, every
+/// milestone a title and every plan a slug of the project.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ListFilter {
-    pub(crate) states: Vec<String>,
-    pub(crate) types: Vec<String>,
-    pub(crate) priorities: Vec<String>,
-    pub(crate) flags: Vec<String>,
-    pub(crate) areas: Vec<String>,
-    pub(crate) owners: Vec<String>,
-    pub(crate) delegates: Vec<String>,
-    pub(crate) claimed_for: Vec<String>,
-    pub(crate) on_behalf_of: Vec<String>,
-    pub(crate) models: Vec<String>,
-    /// Milestone titles, each already matched to a title of the project.
-    pub(crate) milestones: Vec<String>,
+    pub(crate) keep: Filters,
+    pub(crate) exclude: Filters,
     pub(crate) has: Vec<String>,
     pub(crate) no: Vec<String>,
     pub(crate) linked_keys: Vec<String>,
@@ -472,58 +464,93 @@ pub(crate) struct ListFilter {
     pub(crate) words: String,
 }
 
-/// The page of items of `project` below `before`, newest first, at most `limit`, with their `n`;
-/// `body` empty unless `with_body`. `scope` is what a `linked:` far end must be read through.
+/// The page [`list`] reads: at most `limit` items after `after` in the order `sort`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListPage {
+    pub(crate) sort: Sort,
+    pub(crate) after: Position,
+    pub(crate) limit: i64,
+    pub(crate) with_body: bool,
+}
+
+/// An item [`list`] answers.
+#[derive(Clone, Debug)]
+pub(crate) struct Listed {
+    pub(crate) at: Position,
+    pub(crate) item: ItemRow,
+    pub(crate) plan: Option<ItemPlan>,
+}
+
+/// The `tracker.list_items` arguments of `filters`, in the function's order.
+fn filter_params(filters: &Filters) -> [Param<'_>; 12] {
+    [
+        (&filters.states, Type::TEXT_ARRAY),
+        (&filters.types, Type::TEXT_ARRAY),
+        (&filters.priorities, Type::TEXT_ARRAY),
+        (&filters.flags, Type::TEXT_ARRAY),
+        (&filters.areas, Type::TEXT_ARRAY),
+        (&filters.owners, Type::TEXT_ARRAY),
+        (&filters.delegates, Type::TEXT_ARRAY),
+        (&filters.claimed_for, Type::TEXT_ARRAY),
+        (&filters.on_behalf_of, Type::TEXT_ARRAY),
+        (&filters.models, Type::TEXT_ARRAY),
+        (&filters.milestones, Type::TEXT_ARRAY),
+        (&filters.plans, Type::TEXT_ARRAY),
+    ]
+}
+
+/// The `page` of items of `project` that `filter` keeps; `body` empty unless the page is `with_body`. `scope` is what a
+/// `linked:` far end must be read through.
 pub(crate) async fn list(
     pipe: &Pipe,
     project: &ProjectRow,
     filter: &ListFilter,
     scope: &Scope,
-    before: i64,
-    limit: i64,
-    with_body: bool,
-) -> Result<Vec<(i64, ItemRow)>, Error> {
-    let sql = "SELECT * FROM tracker.list_items($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[]::uuid[], \
-               $11::text[]::uuid[], $12::text[]::uuid[], $13::text[]::uuid[], $14, $15, $16, $17, $18, $19, $20, $21, $22, \
-               $23::text[]::uuid[])";
-    let rows = pipe
-        .query(
-            sql,
-            &[
-                (&project.id, Type::TEXT),
-                (&before, Type::INT8),
-                (&limit, Type::INT8),
-                (&with_body, Type::BOOL),
-                (&filter.states, Type::TEXT_ARRAY),
-                (&filter.types, Type::TEXT_ARRAY),
-                (&filter.priorities, Type::TEXT_ARRAY),
-                (&filter.flags, Type::TEXT_ARRAY),
-                (&filter.areas, Type::TEXT_ARRAY),
-                (&filter.owners, Type::TEXT_ARRAY),
-                (&filter.delegates, Type::TEXT_ARRAY),
-                (&filter.claimed_for, Type::TEXT_ARRAY),
-                (&filter.on_behalf_of, Type::TEXT_ARRAY),
-                (&filter.models, Type::TEXT_ARRAY),
-                (&filter.milestones, Type::TEXT_ARRAY),
-                (&filter.has, Type::TEXT_ARRAY),
-                (&filter.no, Type::TEXT_ARRAY),
-                (&filter.linked_keys, Type::TEXT_ARRAY),
-                (&filter.linked_ns, Type::INT8_ARRAY),
-                (&filter.words, Type::TEXT),
-                (&SIMILARITY_THRESHOLD, Type::FLOAT4),
-                (&scope.all, Type::BOOL),
-                (&scope.readable, Type::TEXT_ARRAY),
-            ],
-        )
-        .await?;
+    page: ListPage,
+) -> Result<Vec<Listed>, Error> {
+    let sql = "SELECT * FROM tracker.list_items($1::uuid, $2, $3, $4, $5, $6, \
+               $7, $8, $9, $10, $11, $12::text[]::uuid[], $13::text[]::uuid[], $14::text[]::uuid[], \
+               $15::text[]::uuid[], $16, $17, $18, \
+               $19, $20, $21, $22, $23, $24::text[]::uuid[], $25::text[]::uuid[], $26::text[]::uuid[], \
+               $27::text[]::uuid[], $28, $29, $30, \
+               $31, $32, $33, $34, $35, $36, $37, $38::text[]::uuid[])";
+    let sort = page.sort.name();
+    let mut params: Vec<Param<'_>> = vec![
+        (&project.id, Type::TEXT),
+        (&sort, Type::TEXT),
+        (&page.after.key, Type::INT8),
+        (&page.after.n, Type::INT8),
+        (&page.limit, Type::INT8),
+        (&page.with_body, Type::BOOL),
+    ];
+    params.extend(filter_params(&filter.keep));
+    params.extend(filter_params(&filter.exclude));
+    let rest: [Param<'_>; 8] = [
+        (&filter.has, Type::TEXT_ARRAY),
+        (&filter.no, Type::TEXT_ARRAY),
+        (&filter.linked_keys, Type::TEXT_ARRAY),
+        (&filter.linked_ns, Type::INT8_ARRAY),
+        (&filter.words, Type::TEXT),
+        (&SIMILARITY_THRESHOLD, Type::FLOAT4),
+        (&scope.all, Type::BOOL),
+        (&scope.readable, Type::TEXT_ARRAY),
+    ];
+    params.extend(rest);
+    let rows = pipe.query(sql, &params).await?;
     Ok(rows
         .iter()
         .map(|row| {
             let n: i64 = row.get(0);
-            (
-                n,
-                ItemRow::with_milestone(row, 1, format!("{}-{n}", project.key), project.id.clone()),
-            )
+            let slug: Option<String> = row.get("out_plan");
+            let title: Option<String> = row.get("out_plan_title");
+            Listed {
+                at: Position { key: row.get(1), n },
+                item: ItemRow::with_milestone(row, 2, format!("{}-{n}", project.key), project.id.clone()),
+                plan: slug.map(|slug| ItemPlan {
+                    slug,
+                    title: title.unwrap_or_default(),
+                }),
+            }
         })
         .collect())
 }
