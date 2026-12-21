@@ -16,7 +16,7 @@ question, never a revised plan that quietly adopts the rejected shape.
 - **No wipe on the live host.** A schema or contract break is a forward migration
   that keeps the data, with the owner's go; no long-lived data-migration bridges,
   dual-writes, or compatibility columns. `.agents/shared/gamebackend.md` **Database** /
-  `.agents/shared/core-rules.md` **No Dual-Write, No Topology Branch, Wipe**.
+  `.agents/shared/core-rules.md` **No Dual-Write, No Topology Branch, Forward Migration**.
 
 ## Tells
 

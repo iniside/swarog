@@ -87,8 +87,9 @@ const V2_DDL_STATEMENT_COUNT: usize = 15;
 /// by `IF NOT EXISTS` (SHARE) and a trigger create using `OR REPLACE` (SHARE ROW
 /// EXCLUSIVE) lock the table even when the object exists. The probes run after the migrate advisory lock,
 /// so two migrators cannot both see "missing". A changed index or trigger
-/// definition is therefore never applied in place; it follows the wipe policy
-/// (DROP + boot fresh).
+/// definition is therefore never applied in place: changing one is a separate,
+/// owner-approved forward migration that keeps the live data
+/// (`.agents/shared/core-rules.md` **No Dual-Write, No Topology Branch, Forward Migration**).
 const V2_DDL_TEMPLATE: &str = r#"
 BEGIN;
 SET LOCAL lock_timeout = '{lock_timeout}';

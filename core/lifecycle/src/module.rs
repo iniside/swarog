@@ -9,7 +9,7 @@ use crate::Context;
 ///   - `init` (phase 2) — only WIRE UP: subscribe to the bus, mount routes,
 ///     `require` services, contribute admin items. No I/O, no background work.
 ///   - `migrate` — creates this module's OWN schema through
-///     [`crate::Ddl`], create-only.
+///     [`crate::Ddl`]: create-only, plus additive [`crate::Ddl::migration`]s.
 ///   - `start` — background work (tickers, workers), after every module's `init`,
 ///     in registration order.
 ///   - `stop` — release resources, in REVERSE registration order. Don't emit

@@ -49,6 +49,7 @@ use std::path::Path;
 use std::process::Command;
 
 mod isolation;
+mod migrations;
 
 use isolation::{isolation_violations, parse_lock, Lock, PORTAL, TRACKER_CLI};
 
@@ -175,7 +176,11 @@ const fn form(phrase: &'static str, why: &'static str) -> LockingForm {
     }
 }
 
-/// Rule 22: DDL that locks an existing table, or contradicts the wipe policy, in boot code.
+/// Rule 22: DDL that locks an existing table, or alters or drops live data, in boot code.
+/// Boot keeps the host's data (no DROP there) and runs one forward-migration form only:
+/// `migrationform`'s `ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS …` in a
+/// `*_MIGRATIONS` const passed to
+/// `lifecycle::Ddl::migration`, each one with the owner's go.
 const LOCKING_DDL_FORMS: [LockingForm; 15] = [
     form(
         "INDEX IF NOT EXISTS",
@@ -193,60 +198,67 @@ const LOCKING_DDL_FORMS: [LockingForm; 15] = [
     ),
     form(
         "ADD COLUMN",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — declare the \
-         column in CREATE TABLE and wipe (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — a new column on a live table is `ALTER TABLE \
+         <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT \
+         <constant>]` in a `*_MIGRATIONS` const passed to lifecycle::Ddl::migration, with the \
+         owner's go",
     ),
     // `ADD [COLUMN] IF NOT EXISTS` — Postgres makes the COLUMN keyword optional.
     form(
         "ADD IF NOT EXISTS",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — declare the \
-         column in CREATE TABLE and wipe (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — a new column on a live table is `ALTER TABLE \
+         <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT \
+         <constant>]` in a `*_MIGRATIONS` const passed to lifecycle::Ddl::migration, with the \
+         owner's go",
     ),
     form(
         "ALTER TABLE",
-        "locks the table (ACCESS EXCLUSIVE for most subcommands) and contradicts the wipe \
-         policy — declare the shape in CREATE TABLE and wipe (DROP + boot fresh)",
+        "locks the table (ACCESS EXCLUSIVE for most subcommands) — boot's one forward \
+         migration is `ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> \
+         [NULL | DEFAULT <constant>]` in a `*_MIGRATIONS` const passed to \
+         lifecycle::Ddl::migration; any other change to a live table is a separate \
+         owner-approved step",
     ),
     form(
         "ALTER INDEX",
-        "locks the index (up to ACCESS EXCLUSIVE by subcommand) and contradicts the wipe \
-         policy — create the index in its final shape and wipe (DROP + boot fresh)",
+        "locks the index (up to ACCESS EXCLUSIVE by subcommand) — create the index in its \
+         final shape; changing a live one is a separate owner-approved step",
     ),
     form(
         "DROP TRIGGER",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — a changed \
-         trigger is applied by wiping (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — boot drops nothing on the live host; changing \
+         a trigger is a separate owner-approved step",
     ),
     form(
         "DROP INDEX",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — a changed \
-         index is applied by wiping (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — boot drops nothing on the live host; changing \
+         an index is a separate owner-approved step",
     ),
     form(
         "DROP POLICY",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — a changed \
-         policy is applied by wiping (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — boot drops nothing on the live host; changing \
+         a policy is a separate owner-approved step",
     ),
     form(
         "DROP RULE",
-        "takes ACCESS EXCLUSIVE on the table and contradicts the wipe policy — a changed \
-         rule is applied by wiping (DROP + boot fresh)",
+        "takes ACCESS EXCLUSIVE on the table — boot drops nothing on the live host; changing \
+         a rule is a separate owner-approved step",
     ),
     form(
         "OR REPLACE RULE",
         "takes ACCESS EXCLUSIVE on the table even when the rule is unchanged — create it \
-         in a catalog-probing DO block and apply a change by wiping (DROP + boot fresh)",
+         in a catalog-probing DO block; changing it is a separate owner-approved step",
     ),
     form(
         "OR REPLACE VIEW",
         "takes ACCESS EXCLUSIVE on the view even when its definition is unchanged — create \
-         it in a catalog-probing DO block and apply a change by wiping (DROP + boot fresh)",
+         it in a catalog-probing DO block; changing it is a separate owner-approved step",
     ),
     LockingForm {
         phrase: "TRUNCATE",
         qualified_target: true,
         why: "takes ACCESS EXCLUSIVE on the table and discards its rows — boot never \
-              deletes data; a wipe is DROP + boot fresh, outside the process",
+              deletes data",
     },
     LockingForm {
         phrase: "LOCK",
@@ -258,13 +270,18 @@ const LOCKING_DDL_FORMS: [LockingForm; 15] = [
 
 /// Rule 22: the module-DDL owners. Their non-test source may not name `raw_sql` at all,
 /// keeps `CREATE` DDL text only in `*_DDL` consts/statics or `Ddl::index`/`trigger`
-/// arguments, and passes a `*_DDL` only to `Ddl::sql`/`index`/`trigger`; their tests may
-/// not pass a `*_DDL` text to `raw_sql`.
+/// arguments, passes a `*_DDL` only to `Ddl::sql`/`index`/`trigger` and a
+/// `*_MIGRATIONS` only to `Ddl::migration`; their tests may not pass a `*_DDL` text to
+/// `raw_sql`.
 const RAW_DDL_SCOPE: [&str; 3] = ["modules/", "core/admin/", "tools/adminctl/"];
+
+/// The crate holding the sanctioned forward-migration grammar, whose source necessarily
+/// names the `ALTER TABLE` / `ADD COLUMN` phrases it parses.
+const MIGRATION_FORM_OWNER: &str = "core/migrationform";
 
 /// Rule 22 exclusions (root-relative file or dir prefix). Each must exist, so an entry
 /// cannot outlive the file it excuses.
-const LOCKING_DDL_EXCLUDE: [&str; 1] = [BAN_SELF_EXCLUDE];
+const LOCKING_DDL_EXCLUDE: [&str; 2] = [BAN_SELF_EXCLUDE, MIGRATION_FORM_OWNER];
 
 /// The textual marker that means "this domain exposes user-facing HTTP ops" — owned by
 /// [`rpc_contract_model::HTTP_OP_MARKER`] so rules 17 and 21 and every other served-surface
@@ -481,7 +498,7 @@ fn main() {
     );
 
     if report.violations.is_empty() {
-        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on shared/ crates only, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and reaches no tokio, tonic or sqlx crate through Cargo.lock");
+        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>) except the one forward migration, ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT <constant>] in a modules/<name>/ const NAME_MIGRATIONS: &str = <one literal>; whose bare name is the whole .migration( argument (no other .migration( call anywhere), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, no *_MIGRATIONS outside a .migration( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on shared/ crates only, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and reaches no tokio, tonic or sqlx crate through Cargo.lock");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", report.violations.len());
@@ -867,10 +884,13 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     // Non-test source under core/, modules/, cmd/, tools/ and demos/ (not api/) may not
     // hold a `LOCKING_DDL_FORMS` phrase: the create-if-missing forms lock the table even
     // when the object exists (`lifecycle::Ddl` probes first instead), the ALTER/DROP/
-    // TRUNCATE forms lock it and contradict the wipe policy, and LOCK takes a table lock
-    // the Ddl advisory lock makes unnecessary. Module-DDL owners keep CREATE text in
-    // `*_DDL` items or `Ddl::index`/`trigger` arguments, pass `*_DDL` only to
-    // `Ddl::sql`/`index`/`trigger`, and never use `raw_sql` outside tests. A textual
+    // TRUNCATE forms lock it and alter or drop live data, and LOCK takes a table lock the
+    // Ddl advisory lock makes unnecessary. The one exception is the forward migration
+    // `ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS …` in a `*_MIGRATIONS`
+    // const passed to `Ddl::migration` (which probes the column first). Module-DDL owners
+    // keep CREATE text in `*_DDL` items or `Ddl::index`/`trigger` arguments, pass
+    // `*_DDL` only to `Ddl::sql`/`index`/`trigger` and `*_MIGRATIONS` only to
+    // `Ddl::migration`, and never use `raw_sql` outside tests. A textual
     // tripwire, not a SQL parser: it matches literal phrases and calls by method name
     // (receiver unchecked), so text assembled by format!/concat! is not seen.
     violations.extend(missing_scope_violations(root));
@@ -1830,9 +1850,14 @@ fn locking_ddl_excluded(rel: &str) -> bool {
 
 /// Rule 22 for ONE file (root-relative `rel` + its `text`). Under [`LOCKING_DDL_SCOPE`]:
 /// a [`LOCKING_DDL_FORMS`] phrase as whole words anywhere in NON-TEST source (comments
-/// included, case-insensitive). Under [`RAW_DDL_SCOPE`]: in NON-TEST source any
-/// `raw_sql` token (call, import or alias), any `*_DDL` identifier outside comments, its
-/// own definition and a `.sql(` / `.index(` / `.trigger(` argument, and any
+/// included, case-insensitive), except `ALTER TABLE` / `ADD COLUMN` inside a forward
+/// migration [`migrations::sanctioned_migration_spans`] accepts, and any `.migration(` call
+/// whose argument is not such a migration's bare name
+/// ([`migrations::migration_call_violations`]). Under [`RAW_DDL_SCOPE`]:
+/// in NON-TEST source any `raw_sql` token (call, import or alias), any `*_DDL`
+/// identifier outside comments, its own definition and a `.sql(` / `.index(` /
+/// `.trigger(` argument, any `*_MIGRATIONS` identifier outside comments, its own
+/// definition and a `.migration(` argument, and any
 /// [`DDL_CREATE_PHRASES`] text outside comments, a `*_DDL` item and an `.index(` /
 /// `.trigger(` argument; in TEST source only a `raw_sql(` whose argument is a `*_DDL`
 /// const/static, so a test helper cannot bypass the module's `migrate`. Out-of-scope
@@ -1842,18 +1867,29 @@ fn locking_ddl_violations(rel: &str, text: &str) -> Vec<String> {
         return Vec::new();
     }
     let test = is_test_source(rel);
-    let (collapsed, lines) = collapse_ws(text);
+    let (collapsed, lines, src) = collapse_ws_mapped(text);
     let upper = collapsed.to_ascii_uppercase();
     let mut out = Vec::new();
     // Tests keep raw locking forms as positive controls for the runner.
     let forms: &[LockingForm] = if test { &[] } else { &LOCKING_DDL_FORMS };
+    let sanctioned = if test {
+        Vec::new()
+    } else {
+        migrations::sanctioned_migration_spans(rel, text)
+    };
     for f in forms {
         for at in find_all_words(&upper, f.phrase) {
             if f.qualified_target && !qualified_target_follows(&upper[at + f.phrase.len()..]) {
                 continue;
             }
+            if migrations::SANCTIONED_PHRASES.contains(&f.phrase) && sanctioned.iter().any(|s| s.contains(&src[at])) {
+                continue;
+            }
             out.push(format!("{rel}:{}: `{}` {}", lines[at], f.phrase, f.why));
         }
+    }
+    if !test {
+        out.extend(migrations::migration_call_violations(rel, text));
     }
     if !RAW_DDL_SCOPE.iter().any(|p| rel.starts_with(p)) {
         return out;
@@ -1879,11 +1915,19 @@ fn locking_ddl_violations(rel: &str, text: &str) -> Vec<String> {
             lines[at]
         ));
     }
-    for (at, path) in ddl_ident_escapes(text) {
+    for (at, path) in guarded_ident_escapes(text, &DDL_IDENT) {
         out.push(format!(
             "{rel}:{}: `{path}` is used outside a `.sql(` / `.index(` / `.trigger(` \
              argument — module DDL runs only through lifecycle::Ddl; pass the const \
              straight to it (e.g. `.sql(&SCHEMA_DDL)` for a LazyLock)",
+            line_of(text, at)
+        ));
+    }
+    for (at, path) in guarded_ident_escapes(text, &MIGRATIONS_IDENT) {
+        out.push(format!(
+            "{rel}:{}: `{path}` is used outside a `.migration(` argument — a forward \
+             migration runs only through lifecycle::Ddl::migration; pass the const straight \
+             to it",
             line_of(text, at)
         ));
     }
@@ -2040,10 +2084,9 @@ fn end_at_depth_zero(text: &str, from: usize, stop: u8) -> usize {
     b.len()
 }
 
-/// Byte ranges of `text` allowed to carry module DDL: every `const`/`static` item whose
-/// name ends `_DDL` (through its closing `;`), and the argument list of every
-/// `.<method>(` call for `method` in `methods`.
-fn ddl_spans(text: &str, methods: &[&str]) -> Vec<std::ops::Range<usize>> {
+/// Byte ranges of every `const`/`static` item in `text` whose name ends `suffix`
+/// (through its closing `;`), with the item's name.
+fn suffixed_item_spans<'t>(text: &'t str, suffix: &str) -> Vec<(&'t str, std::ops::Range<usize>)> {
     let b = text.as_bytes();
     let mut spans = Vec::new();
     let mut i = 0;
@@ -2060,10 +2103,26 @@ fn ddl_spans(text: &str, methods: &[&str]) -> Vec<std::ops::Range<usize>> {
                 let rest = rest.trim_start();
                 let rest = rest.strip_prefix("mut ").map_or(rest, str::trim_start);
                 let name_len = rest.bytes().take_while(|&c| is_ident_byte(c)).count();
-                if rest[..name_len].ends_with("_DDL") {
-                    spans.push(i..end_at_depth_zero(text, i, b';'));
+                if rest[..name_len].ends_with(suffix) {
+                    spans.push((&rest[..name_len], i..end_at_depth_zero(text, i, b';')));
                 }
             }
+        }
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    spans
+}
+
+/// Byte ranges of the argument list of every `.<method>(` call in `text` for `method`
+/// in `methods`.
+fn call_arg_spans(text: &str, methods: &[&str]) -> Vec<std::ops::Range<usize>> {
+    let b = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if let Some(end) = skip_literal_or_comment(text, i) {
+            i = end;
+            continue;
         }
         if b[i] == b'.' {
             for m in methods {
@@ -2082,8 +2141,19 @@ fn ddl_spans(text: &str, methods: &[&str]) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
+/// Byte ranges of `text` allowed to carry `guarded`'s identifiers: every item whose
+/// name ends with its suffix, and the argument list of every call of its methods.
+fn guarded_spans(text: &str, guarded: &GuardedIdent) -> Vec<std::ops::Range<usize>> {
+    let mut spans: Vec<_> = suffixed_item_spans(text, guarded.suffix)
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect();
+    spans.extend(call_arg_spans(text, guarded.methods));
+    spans
+}
+
 /// Rule 22: DDL keywords whose text module-DDL owner code may hold only inside a
-/// [`ddl_spans`] span, so an inline `sqlx::query("CREATE …")` cannot bypass
+/// [`guarded_spans`] span of [`DDL_IDENT`] (minus the `.sql(` argument), so an inline `sqlx::query("CREATE …")` cannot bypass
 /// `lifecycle::Ddl`.
 const DDL_CREATE_PHRASES: [&str; 15] = [
     "CREATE TABLE",
@@ -2109,7 +2179,11 @@ const DDL_CREATE_PHRASES: [&str; 15] = [
 fn stray_ddl_text(text: &str) -> Vec<(usize, &'static str)> {
     let (collapsed, _, src) = collapse_ws_mapped(text);
     let upper = collapsed.to_ascii_uppercase();
-    let mut spans = ddl_spans(text, &["index", "trigger"]);
+    let mut spans: Vec<_> = suffixed_item_spans(text, DDL_IDENT.suffix)
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect();
+    spans.extend(call_arg_spans(text, &["index", "trigger"]));
     spans.extend(comment_spans(text));
     let mut out = Vec::new();
     for phrase in DDL_CREATE_PHRASES {
@@ -2123,19 +2197,44 @@ fn stray_ddl_text(text: &str) -> Vec<(usize, &'static str)> {
     out
 }
 
-/// Every `*_DDL` identifier in `text` that escapes the runner: `(byte offset, path as
+/// A family of rule-22 identifiers that may reach Postgres only through named
+/// `lifecycle::Ddl` builder methods.
+pub(crate) struct GuardedIdent {
+    /// The identifier suffix (`_DDL`, `_MIGRATIONS`).
+    pub(crate) suffix: &'static str,
+    /// The `Ddl` methods whose argument may name one.
+    pub(crate) methods: &'static [&'static str],
+    /// A direct `raw_sql(` argument is reported by [`raw_sql_ddl_args`] instead.
+    raw_sql_reported_apart: bool,
+}
+
+/// Create-only module DDL: `Ddl::sql` / `index` / `trigger`.
+pub(crate) const DDL_IDENT: GuardedIdent = GuardedIdent {
+    suffix: "_DDL",
+    methods: &["sql", "index", "trigger"],
+    raw_sql_reported_apart: true,
+};
+
+/// The sanctioned forward migrations: `Ddl::migration` only.
+pub(crate) const MIGRATIONS_IDENT: GuardedIdent = GuardedIdent {
+    suffix: "_MIGRATIONS",
+    methods: &["migration"],
+    raw_sql_reported_apart: false,
+};
+
+/// Every `guarded` identifier in `text` that escapes the runner: `(byte offset, path as
 /// written)`. Not escapes: comments and string/char literals (a mention, not a use), a
-/// `use` item (the imported name is checked where it is used), anything inside a `*_DDL`
-/// item or a `.sql(` / `.index(` / `.trigger(` argument list, and a direct `raw_sql(`
-/// argument (reported by [`raw_sql_ddl_args`]).
-fn ddl_ident_escapes(text: &str) -> Vec<(usize, String)> {
+/// `use` item (the imported name is checked where it is used), anything inside a
+/// suffixed item or an argument of one of its methods, and for `*_DDL` a direct
+/// `raw_sql(` argument (reported by [`raw_sql_ddl_args`]).
+fn guarded_ident_escapes(text: &str, guarded: &GuardedIdent) -> Vec<(usize, String)> {
     let bytes = text.as_bytes();
-    let mut spans = ddl_spans(text, &["sql", "index", "trigger"]);
+    let mut spans = guarded_spans(text, guarded);
     spans.extend(lexed_spans(text, true));
     spans.extend(use_item_spans(text));
     let mut out = Vec::new();
-    for at in find_all(text, "_DDL") {
-        let end = at + "_DDL".len();
+    for at in find_all(text, guarded.suffix) {
+        let end = at + guarded.suffix.len();
         if end < bytes.len() && is_ident_byte(bytes[end]) {
             continue;
         }
@@ -2150,7 +2249,7 @@ fn ddl_ident_escapes(text: &str) -> Vec<(usize, String)> {
             let raw_sql_call = callee
                 .strip_suffix("raw_sql")
                 .is_some_and(|head| head.bytes().next_back().is_none_or(|b| !is_ident_byte(b)));
-            if raw_sql_call {
+            if raw_sql_call && guarded.raw_sql_reported_apart {
                 continue;
             }
         }
@@ -2248,6 +2347,7 @@ fn missing_scope_violations(root: &Path) -> Vec<String> {
 
 fn grep_locking_ddl(root: &Path) -> Vec<String> {
     let mut findings = missing_exclusion_violations(root, &LOCKING_DDL_EXCLUDE);
+    findings.extend(migrations::migration_form_dependency_violations(root));
     for path in workspace_rs_files(root, &[]) {
         let rel = workspace_rel(root, &path);
         let Ok(text) = std::fs::read_to_string(&path) else {

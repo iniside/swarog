@@ -246,7 +246,12 @@ or versioned data-migration machinery kept around for compatibility (the
 event-log rollout deliberately deleted exactly that class of code). Module
 `migrate` is create-only DDL through `lifecycle::Ddl`
 (`core/lifecycle/src/ddl.rs`: one bounded transaction, indexes and triggers
-created only when missing), nothing more. Local dev/test databases may still be
+created only when missing) plus additive `ALTER TABLE <own schema>.<table> ADD
+COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT <constant>]` statements in a
+`*_MIGRATIONS` const passed to `Ddl::migration` (run in builder order, after its
+table's `CREATE TABLE` and before what uses the column, only for a missing column; archcheck rule 22 allows the form nowhere else), each one
+with the owner's go. Anything else (a rename, a type change, a data rewrite) is a
+separate owner-approved step; no DROP on the host. Local dev/test databases may still be
 dropped and booted fresh; if losing dev data hurts, the answer is a **seed
 script** minting fake data (like the `APIKEYS_DEV_SEED` dev-keys upsert).
 

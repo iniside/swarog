@@ -149,7 +149,7 @@ and `vendor/` are exempt.
 - A file already over the limit is split by topic when a task works in it,
   scoped to that file; no standalone size-only split passes.
 
-## No Dual-Write, No Topology Branch, Wipe
+## No Dual-Write, No Topology Branch, Forward Migration
 
 The system is live (the Hetzner host runs real data): no wipe and no DROP there.
 When a schema or event-contract change would break existing data, write a forward
@@ -157,9 +157,16 @@ migration that keeps the data, per change and only with the owner's go. Do not
 build dual-writes, long-lived data-migration bridges, versioned data-migration
 machinery, or "kept for compatibility" fields. Local dev/test databases may still
 be dropped and booted fresh. Module `migrate`
-is create-only DDL through `lifecycle::Ddl` (`core/lifecycle/src/ddl.rs`), never
-an alter or replace of an existing object, nothing more; the forward migration is
-a separate, owner-approved step. One exception: a
+is create-only DDL through `lifecycle::Ddl` (`core/lifecycle/src/ddl.rs`), plus
+one additive forward migration: `ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT
+EXISTS <col> <type> [NULL | DEFAULT <constant>]` in a `*_MIGRATIONS` const passed
+to `Ddl::migration` (archcheck rule 22 allows the form nowhere else), each one
+with the owner's go. `Ddl` runs every step in builder order: put the migration
+right after its table's `CREATE TABLE` and before any index, trigger, function or
+view on the new column, which on an existing table would otherwise fail with
+`42703`. `<type>` is on the `migrationform` allowlist (no `serial` types). Any other forward migration (a rename, a type change, a
+constraint, a data rewrite) is a separate, owner-approved step; boot never alters
+or replaces another existing object. One exception: a
 function holds code, not data, so it ships as `CREATE OR REPLACE FUNCTION` and is
 re-applied on every boot. If losing dev
 data hurts, the answer is a seed script.

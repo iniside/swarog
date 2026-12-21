@@ -1,0 +1,10 @@
+[package]
+name = "migrationform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The sanctioned forward-migration statement form: parsed by lifecycle::Ddl::migration
+# (runner) and archcheck rule 22 (gate). Dependency-free so the gate needs no sqlx.
+[dependencies]

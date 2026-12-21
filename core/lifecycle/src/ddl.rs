@@ -18,20 +18,28 @@ pub(crate) const ADVISORY_LOCK_STEP: &str = "advisory DDL lock";
 /// quotes.
 const SQL_EXCERPT_CHARS: usize = 120;
 
-/// A module's boot-time DDL, run create-only in ONE transaction under
-/// `lock_timeout` and the `DDL_LOCK_KEY` transaction advisory lock.
+/// A module's boot-time DDL, run in ONE transaction under `lock_timeout` and the
+/// `DDL_LOCK_KEY` transaction advisory lock: create-only steps and additive
+/// [`Ddl::migration`]s, all in builder order.
 ///
-/// [`Ddl::index`] and [`Ddl::trigger`] probe the catalog and create only what is
-/// missing, so with the object present they take no lock on module tables.
-/// They never alter an existing object: a changed index or trigger
-/// definition follows the wipe policy (`.agents/shared/core-rules.md`
-/// **No Dual-Write, No Topology Branch, Wipe**). Every lock wait in the run —
+/// Ordering rule: put a [`Ddl::migration`] right after the `sql` step that creates
+/// its table and before every index, trigger, SQL function or view that names the
+/// new column. On an existing table the `CREATE TABLE IF NOT EXISTS` is a no-op, so
+/// the column exists only once the migration has run; a step before it that uses the
+/// column fails with `42703` and boot fails.
+///
+/// [`Ddl::index`], [`Ddl::trigger`] and [`Ddl::migration`] probe the catalog and
+/// create only what is missing, so with the object present they take no lock on
+/// module tables. Apart from the new column a [`Ddl::migration`] adds, they never
+/// alter an existing object: a changed index or trigger, a rename, a type change
+/// or a data rewrite is a separate, owner-approved step (`.agents/shared/core-rules.md` **No Dual-Write, No
+/// Topology Branch, Forward Migration**). Every lock wait in the run —
 /// including an `INSERT … ON CONFLICT DO NOTHING` seed waiting on an in-flight
 /// writer of the same row — is bounded by the `lock_timeout` and fails with
 /// SQLSTATE `55P03` naming the step.
 ///
-/// The name/text tripwires in [`Ddl::index`] and [`Ddl::trigger`] panic at the
-/// builder call, before any SQL runs.
+/// The name/text tripwires in [`Ddl::index`], [`Ddl::trigger`] and
+/// [`Ddl::migration`] panic at the builder call, before any SQL runs.
 pub struct Ddl {
     pool: PgPool,
     steps: Vec<Step>,
@@ -48,6 +56,8 @@ pub(crate) enum Step {
         name: &'static str,
         create_sql: &'static str,
     },
+    /// Runs at its place in builder order, like every other step.
+    Migration(Vec<migrationform::AddColumn>),
 }
 
 impl Step {
@@ -64,6 +74,13 @@ impl Step {
             }
             Step::Index { qualified_name, .. } => format!("index {qualified_name}"),
             Step::Trigger { table, name, .. } => format!("trigger {name} on {table}"),
+            Step::Migration(columns) => {
+                let names: Vec<String> = columns
+                    .iter()
+                    .map(|c| format!("{}.{}", c.qualified_table(), c.column))
+                    .collect();
+                format!("migration adds column {}", names.join(", "))
+            }
         }
     }
 }
@@ -79,6 +96,125 @@ pub(crate) fn lock_timeout_message(step: &str, lock_timeout: &str) -> String {
 
 fn collapse_whitespace(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The schemas the statements of `sql` create, lowercased: each statement that
+/// starts `CREATE SCHEMA [IF NOT EXISTS] <unquoted name>`. Text Postgres does not run
+/// as a statement — comments, `'…'` / `E'…'` strings, `"…"` identifiers and
+/// `$tag$…$tag$` bodies — is blanked first, so it claims nothing; a quoted schema
+/// name claims nothing either.
+pub(crate) fn created_schemas(sql: &str) -> Vec<String> {
+    let code = blank_non_code(sql);
+    let mut out = Vec::new();
+    for statement in code.split(';') {
+        let words: Vec<&str> = statement.split_whitespace().collect();
+        let name = match words.as_slice() {
+            [c, s, i, n, e, name, ..]
+                if c.eq_ignore_ascii_case("CREATE")
+                    && s.eq_ignore_ascii_case("SCHEMA")
+                    && i.eq_ignore_ascii_case("IF")
+                    && n.eq_ignore_ascii_case("NOT")
+                    && e.eq_ignore_ascii_case("EXISTS") =>
+            {
+                *name
+            }
+            [c, s, name, ..] if c.eq_ignore_ascii_case("CREATE") && s.eq_ignore_ascii_case("SCHEMA") => *name,
+            _ => continue,
+        };
+        let ident = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if ident && !name.eq_ignore_ascii_case("IF") && !name.eq_ignore_ascii_case("AUTHORIZATION") {
+            let name = name.to_ascii_lowercase();
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// `sql` with every comment (`--`, nested `/* */`), string (`'…'` with `''`, `E'…'`
+/// with backslash escapes), quoted identifier and dollar-quoted body replaced by
+/// spaces; an unterminated one runs to the end.
+fn blank_non_code(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        if b[i..].starts_with(b"--") {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if b[i..].starts_with(b"/*") {
+            let mut depth = 0;
+            while i < b.len() {
+                if b[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if b[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if b[i] == b'\'' || b[i] == b'"' {
+            let quote = b[i];
+            let escapes = quote == b'\''
+                && i > 0
+                && b[i - 1].eq_ignore_ascii_case(&b'e')
+                && (i < 2 || !(b[i - 2].is_ascii_alphanumeric() || b[i - 2] == b'_'));
+            i += 1;
+            while i < b.len() {
+                if escapes && b[i] == b'\\' {
+                    i += 2;
+                } else if b[i] == quote {
+                    i += 1;
+                    if b.get(i) != Some(&quote) {
+                        break;
+                    }
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if let Some(tag_len) = dollar_tag(&b[i..]) {
+            let tag = &b[i..i + tag_len];
+            i += tag_len;
+            while i < b.len() && !b[i..].starts_with(tag) {
+                i += 1;
+            }
+            i = (i + tag_len).min(b.len());
+        } else {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        out.extend(std::iter::repeat_n(b' ', i.min(b.len()) - start));
+        i = i.min(b.len());
+    }
+    // Only ASCII bytes were replaced, by ASCII spaces, over whole runs.
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The length of the `$tag$` opening a dollar quote at the start of `b` (`$$` or
+/// `$<ident>$`; `$1` is a parameter, not a quote).
+fn dollar_tag(b: &[u8]) -> Option<usize> {
+    if b.first() != Some(&b'$') {
+        return None;
+    }
+    let ident = b[1..]
+        .iter()
+        .take_while(|&&c| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80)
+        .count();
+    if ident > 0 && b[1].is_ascii_digit() {
+        return None;
+    }
+    (b.get(1 + ident) == Some(&b'$')).then_some(ident + 2)
 }
 
 fn is_lock_timeout(err: &sqlx::Error) -> bool {
@@ -156,6 +292,52 @@ impl Ddl {
         self
     }
 
+    /// The forward migration boot may run: every `;`-separated statement of
+    /// `statements` is the one additive form the `migrationform` grammar accepts: a
+    /// new `<col> <type>` on `<schema>.<table>`, if not exists, with an optional
+    /// `NULL` or constant `DEFAULT`. Each runs only when the column is missing
+    /// from `pg_attribute`, at its place in builder order (see [`Ddl`]: after its
+    /// table's `CREATE TABLE`, before what uses the column). archcheck rule 22 allows the
+    /// form only in a `*_MIGRATIONS` const passed here, on the module's own
+    /// schema; each one ships with the owner's go. Whatever the gate read, the runner
+    /// checks the value it got: every table must lie in a schema an earlier
+    /// [`Ddl::sql`] step of this same `Ddl` creates (`CREATE SCHEMA`), so a migration
+    /// never touches another module's schema.
+    ///
+    /// # Panics
+    /// When a statement is outside the form: no `NOT NULL`, non-constant default,
+    /// constraint, `DROP`, `ALTER COLUMN`, type change, `RENAME` or second
+    /// subcommand; or when its schema is not one an earlier `sql` step creates (a
+    /// `Ddl` with no `CREATE SCHEMA` step refuses every migration).
+    pub fn migration(mut self, statements: &'static str) -> Self {
+        let columns = migrationform::parse(statements).unwrap_or_else(|why| panic!("Ddl::migration: {why}"));
+        let created: Vec<String> = self
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Sql(sql) => Some(created_schemas(sql)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for column in &columns {
+            assert!(
+                created.contains(&column.schema),
+                "Ddl::migration: {}.{} is not in a schema this Ddl creates before it ({}) — a \
+                 forward migration adds columns to its own module's tables only",
+                column.qualified_table(),
+                column.column,
+                if created.is_empty() {
+                    "no earlier `CREATE SCHEMA` step".to_string()
+                } else {
+                    created.join(", ")
+                }
+            );
+        }
+        self.steps.push(Step::Migration(columns));
+        self
+    }
+
     /// Runs the steps under `MODULE_MIGRATE_LOCK_TIMEOUT`.
     pub async fn run(self) -> anyhow::Result<()> {
         self.run_with_lock_timeout(MODULE_MIGRATE_LOCK_TIMEOUT).await
@@ -186,6 +368,25 @@ impl Ddl {
         for step in &self.steps {
             let create_sql = match step {
                 Step::Sql(sql) => Some(*sql),
+                Step::Migration(columns) => {
+                    for column in columns {
+                        let missing: bool = sqlx::query_scalar(
+                            "SELECT NOT EXISTS (SELECT 1 FROM pg_attribute \
+                             WHERE attrelid = $1::regclass AND attname = $2 AND NOT attisdropped)",
+                        )
+                        .bind(column.qualified_table())
+                        .bind(&column.column)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| step_error(e, &step.label(), t))?;
+                        if missing {
+                            sqlx::Executor::execute(&mut *tx, sqlx::AssertSqlSafe(column.statement.clone()))
+                                .await
+                                .map_err(|e| step_error(e, &step.label(), t))?;
+                        }
+                    }
+                    None
+                }
                 Step::Index {
                     qualified_name,
                     create_sql,

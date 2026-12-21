@@ -128,9 +128,10 @@ const PRUNE_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
 const DEFAULT_RETENTION_DAYS: i32 = 30;
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
-/// Idempotent DDL only (`CREATE … IF NOT EXISTS`) — schema evolution is wipe +
-/// fresh CREATE (`DROP SCHEMA audit CASCADE`, or a full DB wipe), never `ALTER`;
-/// see CLAUDE.md's "wipe is the migration strategy".
+/// Idempotent DDL only (`CREATE … IF NOT EXISTS`). Schema evolution is a forward
+/// migration that keeps the live data: a new column through `lifecycle::Ddl::migration`,
+/// anything else a separate owner-approved step (`.agents/shared/core-rules.md`
+/// **No Dual-Write, No Topology Branch, Forward Migration**).
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS audit;
 CREATE TABLE IF NOT EXISTS audit.log (

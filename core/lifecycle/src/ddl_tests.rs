@@ -489,3 +489,245 @@ fn index_and_trigger_labels_name_the_object() {
     };
     assert_eq!(trigger.label(), "trigger t_touch on s.t");
 }
+
+/// The additive migration step of the module-shaped spec: one new column with a
+/// constant default, and one the table already has.
+fn migration(schema: &Schema) -> &'static str {
+    let s = &schema.name;
+    leak(format!(
+        "ALTER TABLE {s}.t ADD COLUMN IF NOT EXISTS w bigint DEFAULT 7; \
+         ALTER TABLE {s}.t ADD COLUMN IF NOT EXISTS v bigint"
+    ))
+}
+
+/// A missing column is added with existing rows kept (and given the default); a
+/// column the table already has is left alone; and the steady-state rerun probes
+/// `pg_attribute` instead of taking the table lock: it finishes while another
+/// transaction holds ROW EXCLUSIVE, where the raw `ADD COLUMN IF NOT EXISTS` it
+/// guards fails the same setup with `55P03`.
+#[tokio::test]
+async fn migration_adds_a_missing_column_and_reruns_take_no_table_lock() {
+    let _gate = DDL_KEY_GATE.read().await;
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let schema = Schema::fresh(&pool, "migr").await;
+    bounded(schema.spec(&pool).run()).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {} (id, v) VALUES (10, 5)",
+        schema.table()
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    bounded(schema.spec(&pool).migration(migration(&schema)).run())
+        .await
+        .expect("the migration adds the missing column");
+    let (v, w): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT v, w FROM {} WHERE id = 10",
+        schema.table()
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((v, w), (5, 7), "the existing row keeps its data and gets the default");
+
+    let writer = schema.open_writer(&pool).await;
+    // Positive control: the raw statement waits on the open writer even with the
+    // column present.
+    let mut raw = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '500ms'")
+        .execute(&mut *raw)
+        .await
+        .unwrap();
+    let raw_err = bounded(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {} ADD COLUMN IF NOT EXISTS w bigint DEFAULT 7",
+            schema.table()
+        )))
+        .execute(&mut *raw),
+    )
+    .await
+    .expect_err("raw ADD COLUMN IF NOT EXISTS must wait on the open writer");
+    assert!(
+        matches!(&raw_err, sqlx::Error::Database(db) if db.code().as_deref() == Some("55P03")),
+        "expected 55P03, got: {raw_err}"
+    );
+    drop(raw);
+
+    bounded(
+        schema
+            .spec(&pool)
+            .migration(migration(&schema))
+            .run_with_lock_timeout("2s"),
+    )
+    .await
+    .expect("a steady-state migration must not wait on the open writer");
+
+    drop(writer);
+    schema.cleanup(&pool).await;
+}
+
+/// Steps run in builder order: on a table that already exists in its old shape, a
+/// migration placed after its `CREATE TABLE` and before an index on the new column
+/// adds the column first, so the index builds and boot succeeds (run after every
+/// create step instead, the index would fail with `42703`).
+#[tokio::test]
+async fn steps_run_in_builder_order_so_an_index_on_a_migrated_column_boots() {
+    let _gate = DDL_KEY_GATE.read().await;
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let schema = Schema::fresh(&pool, "migr_order").await;
+    let s = &schema.name;
+    let create = leak(format!(
+        "CREATE SCHEMA IF NOT EXISTS {s}; \
+         CREATE TABLE IF NOT EXISTS {s}.t (id bigint PRIMARY KEY, v bigint)"
+    ));
+    // The live host's old shape: the table without `w`, with a row.
+    bounded(Ddl::new(&pool).sql(create).run()).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {} (id, v) VALUES (1, 2)",
+        schema.table()
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    bounded(
+        Ddl::new(&pool)
+            .sql(create)
+            .migration(leak(format!(
+                "ALTER TABLE {s}.t ADD COLUMN IF NOT EXISTS w bigint DEFAULT 7"
+            )))
+            .index(
+                leak(format!("{s}.t_w_idx")),
+                leak(format!("CREATE INDEX t_w_idx ON {s}.t (w)")),
+            )
+            .run(),
+    )
+    .await
+    .expect("the migration runs before the index on its column");
+    let index_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(format!("{s}.t_w_idx"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(index_exists, "the index on the migrated column exists");
+    let w: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT w FROM {} WHERE id = 1",
+        schema.table()
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(w, 7, "the existing row keeps its data and gets the default");
+    schema.cleanup(&pool).await;
+}
+
+#[tokio::test]
+async fn migration_form_is_accepted_and_labelled() {
+    let pool = lazy_pool().await;
+    let ddl = Ddl::new(&pool).sql("CREATE SCHEMA IF NOT EXISTS s;").migration(
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c text; \
+         alter table S.t add column if not exists d boolean default false",
+    );
+    assert_eq!(ddl.steps.len(), 2);
+    assert_eq!(ddl.steps[1].label(), "migration adds column s.t.c, s.t.d");
+}
+
+fn migration_panic(ddl: impl FnOnce() -> Ddl) -> String {
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ddl();
+    }))
+    .expect_err("the migration must panic at the builder");
+    panic.downcast_ref::<String>().cloned().unwrap_or_default()
+}
+
+/// The runner enforces the own schema on the value it got, whatever the source gate
+/// read: a table outside every schema an earlier `sql` step creates panics.
+#[tokio::test]
+async fn migration_on_a_foreign_schema_panics() {
+    let pool = lazy_pool().await;
+    let msg = migration_panic(|| {
+        Ddl::new(&pool)
+            .sql("CREATE SCHEMA IF NOT EXISTS store; CREATE TABLE IF NOT EXISTS store.orders (id int);")
+            .migration(
+                "ALTER TABLE store.orders ADD COLUMN IF NOT EXISTS b1 text; \
+                 ALTER TABLE erp.t ADD COLUMN IF NOT EXISTS b2 text",
+            )
+    });
+    assert!(
+        msg.starts_with("Ddl::migration: erp.t.b2 is not in a schema this Ddl creates before it (store)"),
+        "{msg}"
+    );
+}
+
+/// With no `CREATE SCHEMA` step before it — none at all, one only after it, or one
+/// only inside a comment, a string or a function body — every migration panics.
+#[tokio::test]
+async fn migration_without_an_earlier_create_schema_panics() {
+    let pool = lazy_pool().await;
+    let m = "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c text";
+    let msg = migration_panic(|| Ddl::new(&pool).migration(m));
+    assert!(msg.contains("(no earlier `CREATE SCHEMA` step)"), "{msg}");
+    let msg = migration_panic(|| Ddl::new(&pool).migration(m).sql("CREATE SCHEMA IF NOT EXISTS s;"));
+    assert!(msg.starts_with("Ddl::migration: s.t.c is not in a schema"), "{msg}");
+    for sql in [
+        "-- CREATE SCHEMA IF NOT EXISTS s;\nSELECT 1",
+        "/* a /* nested */ CREATE SCHEMA IF NOT EXISTS s; */ SELECT 1",
+        "SELECT 'x; CREATE SCHEMA IF NOT EXISTS s; '",
+        "SELECT E'\\'; CREATE SCHEMA IF NOT EXISTS s; --'",
+        "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $b$ ; CREATE SCHEMA s; $b$;",
+        "CREATE SCHEMA IF NOT EXISTS \"s\";",
+        "CREATE SCHEMA AUTHORIZATION s;",
+    ] {
+        let msg = migration_panic(|| Ddl::new(&pool).sql(sql).migration(m));
+        assert!(
+            msg.starts_with("Ddl::migration: s.t.c is not in a schema"),
+            "{sql}: {msg}"
+        );
+    }
+}
+
+#[test]
+fn created_schemas_reads_statement_leading_create_schema_only() {
+    use super::created_schemas;
+    assert_eq!(
+        created_schemas(
+            "CREATE SCHEMA IF NOT EXISTS Store; create schema erp_x;\n\
+             CREATE TABLE IF NOT EXISTS store.t (id int DEFAULT 1, n text DEFAULT ';CREATE SCHEMA q');\n\
+             SELECT $1, $$ ; CREATE SCHEMA r $$; CREATE SCHEMA IF NOT EXISTS store;"
+        ),
+        vec!["store".to_string(), "erp_x".to_string()]
+    );
+}
+
+/// Every statement outside the one form panics at the builder, before any SQL runs.
+#[tokio::test]
+async fn migration_outside_the_form_panics() {
+    let pool = lazy_pool().await;
+    for bad in [
+        "ALTER TABLE s.t ADD COLUMN c int",
+        "ALTER TABLE t ADD COLUMN IF NOT EXISTS c int",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c int NOT NULL",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c timestamptz DEFAULT now()",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c int REFERENCES s.u (id)",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c int, DROP COLUMN d",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c int; DROP TABLE s.t",
+        "ALTER TABLE s.t DROP COLUMN c",
+        "ALTER TABLE s.t ALTER COLUMN c TYPE bigint",
+        "ALTER TABLE s.t RENAME COLUMN c TO d",
+        "ALTER TABLE s.t ADD CONSTRAINT k UNIQUE (c)",
+        "ALTER INDEX s.i RENAME TO j",
+        "",
+    ] {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Ddl::new(&pool).sql("CREATE SCHEMA IF NOT EXISTS s;").migration(bad);
+        }))
+        .expect_err(bad);
+        let msg = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(msg.starts_with("Ddl::migration: "), "{bad}: {msg}");
+    }
+}

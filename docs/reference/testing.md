@@ -81,7 +81,7 @@ stage: see `docs/reference/loadtest.md`.
   - `PLANE_META_MIGRATE_GUARD` (`store_tests.rs`): tests that migrate take `.read()`;
     tests that hold a conflicting lock on the plane metadata take `.write()`.
 - A test builds its schema through the module's own `migrate` (`Context::with_db`),
-  once per test; module DDL is create-only and takes its own advisory lock
+  once per test; module DDL is create-only plus additive `Ddl::migration`s and takes its own advisory lock
   (`lifecycle::Ddl`), so there is no "migrate once" cache. Where a crate has a migrate
   guard, its test migrate helper takes `.read()` around the migrate (asyncevents
   `PLANE_META_MIGRATE_GUARD`; accounts `GHOST_USER`).

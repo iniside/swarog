@@ -15,7 +15,8 @@ _None._
   of the partial tracker row (docs/roadmap/feature-tracker.md:223 @ fd797b3a, 2026-07-22).
 - [ ] **Character tombstone table without GC**
   INVENTORY-03. One permanent row per deleted character, no retention or
-  watermark; acceptable only while wipe is the migration. Writer and growth
+  watermark; the rows survive every boot now that a schema change is a forward
+  migration that keeps the live data, so the table grows without bound. Writer and growth
   note in `modules/inventory/src/projection.rs:85-90,159-162`
   (docs/reference/module-reference.md:151, 2026-07-14; read at HEAD).
 - [ ] **Silent truncation of the holdings list at HOLDINGS_HARD_LIMIT**

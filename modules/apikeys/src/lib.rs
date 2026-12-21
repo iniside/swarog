@@ -40,11 +40,11 @@ pub use crate::store::WriteError;
 use crate::store::{KeyRow, Revoke, RoleRow, Store};
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
-/// Idempotent DDL (`CREATE … IF NOT EXISTS`), fresh-boot only per the wipe policy: since
-/// `IF NOT EXISTS` never alters a table that already exists, a dev DB whose `apikeys`
-/// schema predates any column here (the `*_len_check` CHECKs, the normalized `roles`
-/// table) needs `DROP SCHEMA apikeys CASCADE` + a fresh boot to carry it (no data
-/// migration — the wipe strategy).
+/// Idempotent DDL (`CREATE … IF NOT EXISTS`): since `IF NOT EXISTS` never alters a
+/// table that already exists, a change to an existing table here is a forward migration
+/// that keeps the live data — a new column through `lifecycle::Ddl::migration`, a new
+/// CHECK or any other change a separate owner-approved step (`.agents/shared/core-rules.md`
+/// **No Dual-Write, No Topology Branch, Forward Migration**).
 ///
 /// `roles` is created BEFORE `keys` so the `keys.role → roles.name` FK resolves. The FK
 /// (NO ACTION default) is the authority protecting a key's role from deletion; the

@@ -6,6 +6,7 @@ members = [
     "core/contrib",
     "core/bus",
     "core/lifecycle",
+    "core/migrationform",
     "core/opsapi",
     "core/edge",
     "core/app",
@@ -431,6 +432,7 @@ registry = { path = "core/registry" }
 contrib = { path = "core/contrib" }
 bus = { path = "core/bus" }
 lifecycle = { path = "core/lifecycle" }
+migrationform = { path = "core/migrationform" }
 opsapi = { path = "core/opsapi" }
 edge = { path = "core/edge" }
 app = { path = "core/app" }

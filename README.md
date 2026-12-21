@@ -494,9 +494,11 @@ Swarog is pre-production and has no deployed users. Consequences of that phase:
 
 - There is no hosted CI and no push hook. By convention,
   `cargo run -p verifyctl -- --fast` is run locally before every push.
-- Schema and event-contract breaks are handled by dropping the affected schemas
-  and booting fresh. There is no data-migration machinery; development data comes
-  from seed scripts.
+- The test host runs live data, so nothing is dropped there. A schema or
+  event-contract break is a forward migration that keeps the data, written per
+  change with the owner's go: a new column is an `ADD COLUMN IF NOT EXISTS`
+  through `lifecycle::Ddl::migration`. There are no dual-writes or long-lived
+  migration bridges; local development data comes from seed scripts.
 - The external C# client stage cannot run on macOS, and fuzzing cannot run on
   Windows; both are declared platform exceptions in `verifyctl`.
 

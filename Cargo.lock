@@ -357,6 +357,7 @@ dependencies = [
 name = "archcheck"
 version = "0.1.0"
 dependencies = [
+ "migrationform",
  "rpc-contract-model",
  "serde_json",
 ]
@@ -2987,6 +2988,7 @@ dependencies = [
  "bus",
  "contrib",
  "invalidation",
+ "migrationform",
  "pgpipe",
  "push",
  "registry",
@@ -3375,6 +3377,10 @@ dependencies = [
  "tokio",
  "tower",
 ]
+
+[[package]]
+name = "migrationform"
+version = "0.1.0"
 
 [[package]]
 name = "mime"

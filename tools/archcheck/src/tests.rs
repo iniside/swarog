@@ -1690,6 +1690,8 @@ fn locking_ddl_ignores_excluded_paths() {
     assert!(locking_ddl_excluded(rel));
     assert!(locking_ddl_violations(rel, text).is_empty());
     assert!(!locking_ddl_excluded("tools/archcheck2/src/main.rs"));
+    assert!(locking_ddl_excluded("core/migrationform/src/lib.rs"));
+    assert!(!locking_ddl_excluded("core/migrationform2/src/lib.rs"));
     // The plane template, the runner and the plane's lib.rs are scanned like any source.
     for rel in [
         "core/asyncevents/src/store.rs",
@@ -1725,12 +1727,14 @@ fn grep_locking_ddl_walks_scope_and_reports_the_expected_files() {
         std::fs::write(p, body).unwrap();
     };
     std::fs::create_dir_all(root.join("tools/archcheck")).unwrap();
+    std::fs::create_dir_all(root.join("core/migrationform")).unwrap();
     let banned = "const S_DDL: &str = \"CREATE INDEX IF NOT EXISTS y ON s.t (a)\";\n";
     put("modules/x/src/lib.rs", banned);
     put("demos/x/src/lib.rs", banned);
     put("modules/x/src/tests.rs", "sqlx::raw_sql(SCHEMA_DDL);\n");
     put("api/x/src/lib.rs", banned);
     put("tools/archcheck/src/main.rs", banned);
+    put("core/migrationform/src/lib.rs", banned);
 
     let found = grep_locking_ddl(&root);
     assert_eq!(found.len(), 3, "{found:?}");
@@ -1844,7 +1848,20 @@ fn locking_ddl_remedy_text_matches_the_form_class() {
     // Create-if-missing forms have a Ddl equivalent to point at.
     assert!(say_ddl("CREATE INDEX IF NOT EXISTS i ON s.t (a)"));
     assert!(say_ddl("CREATE OR REPLACE TRIGGER t BEFORE INSERT ON s.t"));
-    // ALTER/DROP contradict the wipe policy: the remedy is the wipe, not the runner.
+    // A new column: the remedy is the sanctioned forward migration.
+    for text in [
+        "ALTER TABLE s.t ADD c int",
+        "ALTER TABLE s.t ADD COLUMN IF NOT EXISTS c int",
+    ] {
+        for v in locking_ddl_violations(NON_TEST, text) {
+            assert!(
+                v.contains("`*_MIGRATIONS` const passed to lifecycle::Ddl::migration"),
+                "{v}"
+            );
+        }
+    }
+    // Any other ALTER/DROP keeps the live data: the remedy is an owner-approved step,
+    // never a wipe.
     for text in [
         "ALTER TABLE s.t ADD c int",
         "ALTER INDEX s.i RENAME TO j",
@@ -1854,11 +1871,8 @@ fn locking_ddl_remedy_text_matches_the_form_class() {
         "DROP RULE r ON s.t",
     ] {
         assert!(!say_ddl(text), "{text}");
-        assert!(
-            locking_ddl_violations(NON_TEST, text)[0].contains("wiping")
-                || locking_ddl_violations(NON_TEST, text)[0].contains("wipe"),
-            "{text}"
-        );
+        let v = &locking_ddl_violations(NON_TEST, text)[0];
+        assert!(v.contains("owner-approved step") && !v.contains("wip"), "{text}: {v}");
     }
 }
 
@@ -2438,6 +2452,7 @@ fn workspace_violations_runs_every_rule() {
     write_file(&root, "cmd/gamma-svc/src/lib.rs", "pub fn modules() {}\n");
     write_file(&root, "tools/adminctl/src/lib.rs", "");
     write_file(&root, "tools/archcheck/src/lib.rs", "");
+    write_file(&root, "core/migrationform/src/lib.rs", "");
     write_file(
         &root,
         "modules/alpha/src/lib.rs",

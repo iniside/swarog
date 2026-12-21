@@ -12,10 +12,11 @@ env key, topic/subscription id, docs that still teach the old rail)? Are there
 now two runtime ways to do the same thing? Did delete stop at the entry point
 and leave the rest compiling? On a plan: does step (a) name what DIES, and is
 razing in the same step as the replacement (or earlier)? “We’ll remove it
-later” / “migrate” / “for backward compatibility” is this class — wipe is the
-strategy, not a data-migration bridge.
+later” / “for backward compatibility” is this class: a needed schema change is one
+forward migration that keeps the data (`lifecycle::Ddl::migration`, with the
+owner's go), never a dual-write or a long-lived data-migration bridge.
 
 **Authority.** `.agents/shared/core-rules.md` (no dual-write / no topology
-branch / wipe) and Fix the Authority rule 2 (no hack-on-hack). The
+branch / forward migration) and Fix the Authority rule 2 (no hack-on-hack). The
 `core-reviewer` always-on class runs this **before** the other classes on
 every plan and every diff.
