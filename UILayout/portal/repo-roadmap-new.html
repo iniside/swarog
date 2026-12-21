@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: New roadmap</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .small { font-size: 12px; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .ms-title { font-weight: 600; color: var(--text); text-decoration: none; }
+    .prog { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .prog .lag-bar { width: 120px; }
+    .prog.lg .lag-bar { width: 100%; height: 8px; flex-grow: 1; }
+    .bd { font-size: 12px; color: var(--text-2); }
+    .bd b { font-weight: 500; color: var(--text); }
+    .tops { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .rm-list { table-layout: fixed; width: 100%; }
+    .rm-list td.wrap { min-width: 0; }
+    .rm-list td { white-space: normal; }
+    .tops > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tbl .sk { display: inline-block; vertical-align: middle; }
+    .grp td { background: var(--bg-sunken); color: var(--text-2); font-size: 12px; font-weight: 600; padding-top: 6px; padding-bottom: 6px; }
+    .sec { border-top: 1px solid var(--border); }
+    .sec:first-child { border-top: 0; }
+    .sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); background: var(--bg-sunken); }
+    .sec > summary::-webkit-details-marker { display: none; }
+    .sec > summary::before { content: "\25B8"; font-size: 10px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+    .sec[open] > summary::before { transform: rotate(90deg); }
+    .sec > summary .count { font-weight: 400; color: var(--text-3); }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin-bottom: 6px; }
+    .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
+    .rm-strip { position: relative; margin: 0 12px; }
+    .rm-q, .rm-m { display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; font-size: 11.5px; color: var(--text-3); }
+    .rm-q { grid-template-columns: 61fr 90fr; font-weight: 600; color: var(--text-2); }
+    .rm-q > div, .rm-m > div { padding: 6px 8px; border-left: 1px solid var(--border); }
+    .rm-q > div:first-child, .rm-m > div:first-child { border-left: 0; }
+    .rm-m { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .rm-lanes { position: relative; height: 150px; display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; }
+    .rm-lanes > div { border-left: 1px dashed var(--border); }
+    .rm-lanes > div:first-child { border-left: 0; }
+    .rm-mk { position: absolute; transform: translateX(-6px); display: flex; align-items: flex-start; gap: 6px; }
+    .rm-mk .pin { width: 10px; height: 10px; margin-top: 4px; transform: rotate(45deg); border-radius: 2px; background: var(--chart-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--chart-1) 22%, transparent); flex: none; }
+    .rm-mk.closed .pin { background: var(--text-3); box-shadow: none; }
+    .rm-mk .card { background: linear-gradient(180deg, var(--panel-top), var(--panel)); border: 1px solid var(--border); border-radius: var(--radius-item); box-shadow: inset 0 1px 0 var(--edge-highlight), var(--shadow-raise); padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+    .rm-mk.left { transform: translateX(calc(-100% + 6px)); flex-direction: row-reverse; }
+    .rm-today { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); }
+    .rm-today span { position: absolute; top: -1px; left: 4px; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; background: var(--accent-soft); padding: 1px 6px; border-radius: var(--radius-pill); }
+    .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; }
+    .pair .side { border: 1px solid var(--border); border-radius: var(--radius-item); padding: 10px 12px; background: var(--bg-sunken); box-shadow: var(--shadow-inset); }
+    .pair .score { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--text-3); }
+    .pair .score b { font-family: var(--font-mono); font-size: 16px; color: var(--text); }
+    .subtabs { display: flex; gap: 4px; margin-bottom: 12px; }
+    .menu button.menu-item { border: 0; background: none; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+    .ev { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-2); padding: 3px 0 3px 6px; }
+    .sec .tbl { table-layout: fixed; width: 100%; }
+    .sec .tbl td.wrap { min-width: 0; }
+    .od .mono { white-space: nowrap; }
+    .od { display: flex; flex-direction: column; gap: 2px; }
+    .plan { padding: 9px 12px; border-top: 1px solid var(--border); }
+    .plan:first-child { border-top: 0; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-roadmap.html">Roadmap</a><span class="sep">/</span><span class="cur">New roadmap</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge accent">write</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab" href="repo-issues.html">Issues <span class="count">28</span></a>
+        <a class="tab on" href="repo-roadmap.html">Roadmap <span class="count">2</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+      </div>
+
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">New roadmap in ASH</div></div><div class="panel-body"><form class="form">
+            <label class="fl" for="rn">Name</label><div><input id="rn" class="input" style="width: 100%" placeholder="for example Ashfall 1.0"><div class="help">Unique in this project. At most 120 characters.</div></div>
+            <label class="fl" for="rd">Description</label><div><textarea id="rd" class="textarea" style="width: 100%; min-height: 110px" placeholder="Optional. Markdown."></textarea><div class="help">Optional. Markdown, shown on the roadmap page; its first line is shown in the roadmap list.</div></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Create roadmap</button><a class="btn" href="repo-roadmap.html">Cancel</a></div>
+          </form></div></div>
+
+          <div class="panel" id="edit"><div class="panel-head"><div class="panel-title">Edit roadmap</div><div class="panel-meta">expected version 3</div></div><div class="panel-body"><form class="form">
+            <input type="hidden" name="expected_version" value="3">
+            <label class="fl" for="en">Name</label><div><input id="en" class="input" style="width: 100%" value="Ashfall 1.0"></div>
+            <label class="fl" for="ed">Description</label><div><textarea id="ed" class="textarea" style="width: 100%; min-height: 110px">Everything that ships in the 1.0 release: the vertical slice, the external alpha and the map polish after it.</textarea></div>
+            <label class="fl">State</label><div><span class="badge info">open</span> <span class="dim small">Archive and Reopen are on the roadmap page.</span></div>
+            <label class="fl">Milestones</label><div class="small">3 <span class="dim">· a milestone moves between roadmaps from its own Edit form</span></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Save changes</button><a class="btn" href="repo-roadmap-view.html">Cancel</a></div>
+          </form></div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">Delete roadmap</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="small">Deleting <b>Ashfall 1.0</b> keeps its 3 milestones and their items; they move to "Not on a roadmap". To hide a finished roadmap, archive it instead.</div>
+            <form method="post" action="#"><input type="hidden" name="expected_version" value="3"><button class="btn danger-ghost" type="submit">Delete roadmap</button></form>
+          </div></div>
+        </div>
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 14px">
+            <div><div class="dim small" style="margin-bottom: 6px">empty name</div><form class="form" style="margin: 0"><label class="fl" for="x1">Name</label><div><input id="x1" class="input invalid" style="width: 100%" value="" aria-invalid="true" aria-describedby="x1e"><div class="err-msg" id="x1e">Enter a name.</div></div></form></div>
+            <div><div class="dim small" style="margin-bottom: 6px">name taken in this project</div><form class="form" style="margin: 0"><label class="fl" for="x2">Name</label><div><input id="x2" class="input invalid" style="width: 100%" value="Ashfall 1.0" aria-invalid="true" aria-describedby="x2e"><div class="err-msg" id="x2e">ASH already has a roadmap named "Ashfall 1.0". Pick another name.</div></div></form></div>
+            <div><div class="dim small" style="margin-bottom: 6px">conflict on save or delete</div><div class="banner err"><div class="grow">Conflict: someone changed this roadmap since you loaded it (you saw version 3, it is now version 4). <a href="repo-roadmap-new.html#edit">Reload</a> and make your change again.</div></div></div>
+            <div><div class="dim small" style="margin-bottom: 6px">no write access</div><div class="banner err"><div class="grow">Forbidden: you need write access to ASH to change its roadmaps.</div></div></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

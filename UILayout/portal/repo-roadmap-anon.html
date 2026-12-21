@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LoreHub: ashfall-game roadmap</title>
+  <title>LoreHub: ashfall-game roadmaps (signed out)</title>
   <link rel="stylesheet" href="../design-system/fonts.css">
   <link rel="stylesheet" href="../design-system/tokens.css">
   <link rel="stylesheet" href="../design-system/components/bundle.css">
@@ -105,40 +105,62 @@
         <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
         <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
         <a class="tab" href="repo-issues-anon.html">Issues <span class="count">28</span></a>
-        <a class="tab on" href="repo-roadmap-anon.html">Roadmap <span class="count">3</span></a>
+        <a class="tab on" href="repo-roadmap-anon.html">Roadmap <span class="count">2</span></a>
         <a class="tab" href="repo-docs.html">Docs</a>
         <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
       </div>
 
-      <div class="banner info" style="margin-bottom: 12px"><div class="grow small">Signed out: a public project only. No New milestone, Edit, Close, Reopen or Delete, and no milestone picker on items. A private project answers not found. <a href="sign-in.html">Sign in</a></div></div>
+      <div class="banner info" style="margin-bottom: 12px"><div class="grow small">Signed out: a public project only. No New roadmap, New milestone, Edit, Archive, Close, Reopen or Delete, and no milestone picker on items. A private project answers not found. <a href="sign-in.html">Sign in</a></div></div>
+
       <div class="panel">
         <div class="tbl-toolbar">
-          <div class="seg" role="group" aria-label="View"><button type="button" class="on" aria-pressed="true">List</button><button type="button" aria-pressed="false">Timeline</button></div>
-          <span class="grow"></span><span class="dim small">Open first, by due date; no due date last</span>
-          
+          <span class="dim small">Roadmaps of ASH: each one groups milestones toward a release or a stream of work. Open first, by name; archived last.</span>
         </div>
+        <div class="panel-body flush">
+          <table class="tbl rm-list">
+            <colgroup><col style="width: 30%"><col style="width: 84px"><col style="width: 150px"><col style="width: 190px"><col></colgroup>
+            <thead><tr><th>Roadmap</th><th>State</th><th>Milestones</th><th>Progress</th><th>Next due</th></tr></thead>
+            <tbody>
+              <tr class="grp"><td colspan="5">Open <span class="dim" style="font-weight: 400">2</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="#roadmap-anon">Ashfall 1.0</a><div class="dim small">Everything that ships in the 1.0 release</div></td><td><span class="badge info">open</span></td><td class="small"><b>3</b> <span class="dim">· 2 open, 1 closed</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="36" aria-valuenow="24" aria-label="24 of 36 done"><i style="width: 67%"></i></span><span class="small"><b>24</b> of 36 done</span></div></td><td class="wrap"><a href="repo-milestone.html">Ashfall Alpha</a> <span class="mono small">2027-01-31</span> <span class="dim small">· in 44 days</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="#roadmap-anon">Live ops</a><div class="dim small">Patches and events after launch</div></td><td><span class="badge info">open</span></td><td class="small"><b>0</b></td><td><span class="dim small">no milestones yet</span></td><td><span class="dim small">—</span></td></tr>
+              <tr class="grp"><td colspan="5">Archived <span class="dim" style="font-weight: 400">1</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="#roadmap-anon">Prototype 2026</a><div class="dim small">Greybox and pitch builds</div></td><td><span class="badge plain">archived</span></td><td class="small"><b>0</b></td><td><span class="dim small">no milestones</span></td><td><span class="dim small">—</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-foot"><span class="dim small">Progress counts the items in state <span class="mono">done</span> over all milestones of a roadmap; obsolete and duplicate items are left out. Next due is the open milestone with the nearest due date. A milestone is on at most one roadmap. The tab count is the number of open roadmaps.</span></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Not on a roadmap</div><div class="panel-meta">milestones and items that no roadmap groups</div></div>
         <div class="panel-body flush">
           <table class="tbl rm-list">
             <colgroup><col style="width: 24%"><col style="width: 84px"><col style="width: 190px"><col style="width: 21%"><col></colgroup>
             <thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th><th>Top priorities</th></tr></thead>
             <tbody>
-              <tr class="grp"><td colspan="5">Open <span class="dim" style="font-weight: 400">3</span></td></tr>
-              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-roadmap-anon.html#milestone">Ashfall Alpha</a><div><span class="mono small">2027-01-31</span> <span class="dim small">· in 44 days</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="12" aria-valuenow="7" aria-label="7 of 12 done"><i style="width: 58%"></i></span><span class="small"><b>7</b> of 12 done</span></div></td><td><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-52</a> <span class="badge plain">now</span> <span class="dim">Save-slot picker on the title screen</span></span><span><a class="key" href="repo-issue.html">ASH-37</a> <span class="badge plain">now</span> <span class="dim">Wwise bank build fails on the CI agent</span></span><span><a class="key" href="repo-issue.html">ASH-55</a> <span class="badge plain">next</span> <span class="dim">Hitch when streaming the Frostreach valley</span></span></div></td></tr><tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-roadmap-anon.html#milestone">Frostreach map polish</a><div><span class="mono small">2027-02-28</span> <span class="dim small">· in 72 days</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="9" aria-valuenow="2" aria-label="2 of 9 done"><i style="width: 22%"></i></span><span class="small"><b>2</b> of 9 done</span></div></td><td><span class="bd">blocked <b>1</b> · needs-decision <b>2</b> · needs-check <b>2</b> · open <b>2</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-44</a> <span class="badge plain">now</span> <span class="dim">Decide volumetric fog fallback for low preset</span></span><span><a class="key" href="repo-issue.html">ASH-43</a> <span class="badge plain">now</span> <span class="dim">Validate console frame budget on Frostreach night</span></span><span><a class="key" href="repo-issue.html">ASH-39</a> <span class="badge plain">now</span> <span class="dim">Pick the shadow cascade count for consoles</span></span></div></td></tr><tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-roadmap-anon.html#milestone">Tools pipeline v2</a><div><span class="dim small">no due date</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" aria-label="0 of 4 done"><i style="width: 0"></i></span><span class="small"><b>0</b> of 4 done</span></div></td><td><span class="bd">open <b>4</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-60</a> <span class="badge plain">next</span> <span class="dim">Asset validator runs on every push</span></span><span><a class="key" href="repo-issue.html">ASH-53</a> <span class="badge plain">next</span> <span class="dim">Import script v2 keeps material slot names</span></span><span><a class="key" href="repo-issue.html">ASH-33</a> <span class="badge plain">next</span> <span class="dim">Import script drops material slots</span></span></div></td></tr>
-              <tr class="grp"><td colspan="5">Closed <span class="dim" style="font-weight: 400">1</span></td></tr>
-              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="#">Vertical slice</a><div><span class="mono small">2026-11-30</span> <span class="dim small">· closed 2026-11-29</span></div></td><td><span class="badge plain">closed</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="15" aria-label="15 of 15 done"><i style="width: 100%"></i></span><span class="small"><b>15</b> of 15 done</span></div></td><td><span class="dim small">nothing open</span></td><td><span class="dim small">—</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-milestone.html">Tools pipeline v2</a><div><span class="dim small">no due date</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" aria-label="0 of 4 done"><i style="width: 0%"></i></span><span class="small"><b>0</b> of 4 done</span></div></td><td><span class="bd">open <b>4</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-60</a> <span class="badge plain">next</span> <span class="dim">Asset validator runs on every push</span></span><span><a class="key" href="repo-issue.html">ASH-53</a> <span class="badge plain">next</span> <span class="dim">Import script v2 keeps material slot names</span></span><span><a class="key" href="repo-issue.html">ASH-33</a> <span class="badge plain">next</span> <span class="dim">Import script drops material slots</span></span></div></td></tr>
               <tr class="grp"><td colspan="5">Not on a milestone</td></tr>
               <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-issues-anon.html?q=no:milestone+state:open">No milestone</a><div class="dim small">Open items that are on no milestone</div></td><td></td><td class="small"><b>3</b> open items</td><td colspan="2"><a class="mono small" href="repo-issues-anon.html?q=no:milestone">no:milestone</a> <span class="dim small">opens the Items list with this filter</span></td></tr>
             </tbody>
           </table>
         </div>
-        <div class="panel-foot"><span class="dim small">Done counts items in state <span class="mono">done</span>. Obsolete and duplicate items are left out of the total. Counts cover only the items you can read.</span></div>
+        <div class="panel-foot"><span class="dim small">Hidden when every milestone is on a roadmap and every open item is on a milestone.</span></div>
+      </div>
+      <div class="panel" id="roadmap-anon">
+        <div class="panel-head"><div class="panel-title">Roadmap page, signed out</div><div class="panel-meta mono">/r/{id}/roadmap/{roadmap}</div></div>
+        <div class="panel-body stack" style="gap: 10px">
+          <h2 class="row" style="gap: 10px; margin: 0">Ashfall 1.0 <span class="badge info">open</span></h2>
+          <div class="facts"><span>3 milestones <span class="dim">· 2 open, 1 closed</span></span><span><b>24</b> of 36 done</span><span>Next due <a href="#">Ashfall Alpha</a> <span class="mono">2027-01-31</span></span></div>
+          <div class="dim small">The same milestone list and timeline as the signed-in roadmap page, with no Edit, Archive or New milestone.</div>
+        </div>
       </div>
       <div id="milestone" style="margin-top: 28px"><div class="label">Milestone page, signed out <span class="mono" style="text-transform: none">/r/{id}/roadmap/ashfall-alpha</span></div></div>
 
       <div class="page-head">
         <div class="grow">
           <h2 class="row" style="gap: 10px">Ashfall Alpha <span class="badge info">open</span></h2>
-          <div class="facts" style="margin-top: 6px"><span>Due <span class="mono">2027-01-31</span> <span class="dim">· in 44 days</span></span><span><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></span><span class="dim">project <span class="mono">ASH</span> · version 6 · updated 2 d ago</span></div>
+          <div class="facts" style="margin-top: 6px"><span>Roadmap <a href="#roadmap-anon">Ashfall 1.0</a></span><span>Due <span class="mono">2027-01-31</span> <span class="dim">· in 44 days</span></span><span><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></span><span class="dim">project <span class="mono">ASH</span> · version 6 · updated 2 d ago</span></div>
         </div>
       </div>
       <div class="grid g-21">

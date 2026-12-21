@@ -104,7 +104,7 @@
     </div>
   </aside>
   <header class="topbar">
-    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-roadmap.html">Roadmap</a><span class="sep">/</span><span class="cur">New milestone</span></nav>
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-roadmap.html">Roadmap</a><span class="sep">/</span><a href="repo-roadmap-view.html">Ashfall 1.0</a><span class="sep">/</span><span class="cur">New milestone</span></nav>
     <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
     <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
     <div class="acct">
@@ -133,7 +133,7 @@
         <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
         <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
         <a class="tab" href="repo-issues.html">Issues <span class="count">28</span></a>
-        <a class="tab on" href="repo-roadmap.html">Roadmap <span class="count">3</span></a>
+        <a class="tab on" href="repo-roadmap.html">Roadmap <span class="count">2</span></a>
         <a class="tab" href="repo-docs.html">Docs</a>
         <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
       </div>
@@ -143,8 +143,9 @@
           <div class="panel"><div class="panel-head"><div class="panel-title">New milestone in ASH</div></div><div class="panel-body"><form class="form">
             <label class="fl" for="mt">Title</label><div><input id="mt" class="input" style="width: 100%" placeholder="for example Ashfall Beta"><div class="help">Unique in this project. At most 120 characters.</div></div>
             <label class="fl" for="md">Description</label><div><textarea id="md" class="textarea" style="width: 100%; min-height: 110px" placeholder="Optional. Markdown."></textarea><div class="help">Optional. Markdown, shown on the milestone page.</div></div>
+            <label class="fl" for="mr">Roadmap</label><div><select id="mr" class="select" style="width: 260px"><option selected>Ashfall 1.0</option><option>Live ops</option><option>Not on a roadmap</option></select><div class="help">Preset to the roadmap you came from. Archived roadmaps are not offered.</div></div>
             <label class="fl" for="mdue">Due date</label><div><input id="mdue" class="input mono" type="date" style="width: 180px"><div class="help">Optional. Without one the milestone sorts after the dated ones and is not placed on the timeline.</div></div>
-            <div class="form-actions"><button class="btn primary" type="submit">Create milestone</button><a class="btn" href="repo-roadmap.html">Cancel</a></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Create milestone</button><a class="btn" href="repo-roadmap-view.html">Cancel</a></div>
           </form></div></div>
 
           <div class="panel" id="edit"><div class="panel-head"><div class="panel-title">Edit milestone</div><div class="panel-meta">expected version 6</div></div><div class="panel-body"><form class="form">
@@ -155,6 +156,7 @@
 - Every `now` item is done or has a decision.
 - No `blocked` item on the CI agents.
 - Ships to the closed test group on 31 Jan.</textarea></div>
+            <label class="fl" for="er">Roadmap</label><div><select id="er" class="select" style="width: 260px"><option selected>Ashfall 1.0</option><option>Live ops</option><option>Not on a roadmap</option></select><div class="help">Moves the milestone and keeps its items. Archived roadmaps are not offered.</div></div>
             <label class="fl" for="edue">Due date</label><div><input id="edue" class="input mono" type="date" value="2027-01-31" style="width: 180px"><div class="help">Clear it to leave the milestone with no due date.</div></div>
             <label class="fl">State</label><div><span class="badge info">open</span> <span class="dim small">Close and Reopen are on the milestone page.</span></div>
             <div class="form-actions"><button class="btn primary" type="submit">Save changes</button><a class="btn" href="repo-milestone.html">Cancel</a></div>
@@ -165,6 +167,7 @@
             <div><div class="dim small" style="margin-bottom: 6px">empty title</div><form class="form" style="margin: 0"><label class="fl" for="x1">Title</label><div><input id="x1" class="input invalid" style="width: 100%" value="" aria-invalid="true" aria-describedby="x1e"><div class="err-msg" id="x1e">Enter a title.</div></div></form></div>
             <div><div class="dim small" style="margin-bottom: 6px">title taken in this project</div><form class="form" style="margin: 0"><label class="fl" for="x2">Title</label><div><input id="x2" class="input invalid" style="width: 100%" value="Ashfall Alpha" aria-invalid="true" aria-describedby="x2e"><div class="err-msg" id="x2e">ASH already has a milestone named "Ashfall Alpha". Pick another title.</div></div></form></div>
             <div><div class="dim small" style="margin-bottom: 6px">conflict on save</div><div class="banner err"><div class="grow">Conflict: someone changed this milestone since you loaded it (you saw version 6, it is now version 7). <a href="repo-milestone-new.html#edit">Reload</a> and make your change again.</div></div></div>
+            <div><div class="dim small" style="margin-bottom: 6px">roadmap archived or deleted meanwhile</div><div class="banner err"><div class="grow">The roadmap "Live ops" is archived or no longer exists. Pick another roadmap or "Not on a roadmap".</div></div></div>
             <div><div class="dim small" style="margin-bottom: 6px">no write access</div><div class="banner err"><div class="grow">Forbidden: you need write access to ASH to change its milestones.</div></div></div>
           </div></div>
         </div>
