@@ -1,5 +1,5 @@
 # Outbound webhooks
-Version: 7
+Version: 9
 
 Priority: next
 Area: lore
@@ -288,6 +288,14 @@ subscription (a reader gets 403); a push through the fake loreserver and a merge
 creator's read disables the subscription and the next push is not sent; a receiver answering 410 disables it. (b) After 8.
 (c) The at-risk path is lorehub-svc and review-svc emitting while webhooks-svc delivers. Verification: splitproof per the
 safe-verification skill, once.
+
+### Step 9a (SWG-547): Trusted test root for webhooks outbound [core-implementer, opus, medium]
+
+(a) `modules/webhooks`: a new env `WEBHOOKS_OUTBOUND_EXTRA_ROOTS` (constant beside `OUTBOUND_ALLOWLIST_ENV` in `modules/webhooks/src/lib.rs:45`) names a PEM file of one or more root certificates; `init` (`lib.rs:257`) reads it and `send::Outbound` passes each to `ClientBuilder::add_root_certificate` (`core/outbound/src/client.rs:44`) beside the built-in roots, replacing the test-only `Outbound::trusting` (`send.rs:74`) path or building on it. Unset = no extra roots; set but unreadable, empty or not PEM = init fails with a message naming the variable (same rule as a malformed KEK). The guard and allowlist are unchanged: an extra root never widens which addresses may be dialled. (b) `tools/processctl`: in the Proof flavor only (as `PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST`, `fleet.rs:264`), the launcher mints a CA and a 127.0.0.1 leaf into the fleet run directory before boot (rcgen, as `core/outbound/src/testing.rs` does), sets `WEBHOOKS_OUTBOUND_EXTRA_ROOTS` to the CA file on webhooks-svc and the monolith, and exposes the leaf cert and key paths for `tools/splitproof`. (c) Tests: webhooks unit tests for unset, valid and malformed files; a fleet test that the variable is set only in Proof (ambient value never reaches Development). (d) Owner ruling 2026-12-21: fill the split-proof gap found in step 9 (signed POST and 410 not provable without a trusted test root).
+
+### Step 9b (SWG-548): Split proof of signed delivery and 410 [test-author, opus, medium]
+
+(a) `tools/splitproof` `webhooks_checks.rs`: the receivers serve real HTTPS with the leaf from step 9a. New checks in both topologies: a push reaches receiver R1 as a POST whose Standard Webhooks signature verifies with the subscription's secret (webhook-id, webhook-timestamp, webhook-signature over the exact body) and whose body is the stored envelope; a receiver answering 410 disables its subscription and gets no further delivery. WH4's connection clause gets its own receiver R3 subscribed only to `merge_request.opened` (review note on !208). (b) After 9a. (c) The at-risk path is webhooks-svc's worker dialling out in the split. Verification: splitproof per the safe-verification skill, once.
 
 ### Step 10 (SWG-432): Docs [docs-writer, sonnet, medium]
 
