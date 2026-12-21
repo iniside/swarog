@@ -1,5 +1,5 @@
 //! The project registry (`trackerapi::User`); its member ops are `members.rs`, its area ops
-//! `areas.rs`, its milestone writes `milestones.rs`. The row is inserted before its creator grant and marked granted after it; the row
+//! `areas.rs`, its milestone writes `milestones.rs`, its roadmap writes `roadmaps.rs`. The row is inserted before its creator grant and marked granted after it; the row
 //! alone records visibility, authz holds only permissions.
 
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use trackerapi::{
 use crate::milestones::{CreateMilestone, EditMilestone, MilestoneChange};
 use crate::plan_edit::EditPlan;
 use crate::query::page_limit;
+use crate::roadmaps::{CreateRoadmap, EditRoadmap, RoadmapChange};
 use crate::step_events::RecordStepEvent;
 use crate::store::{self, Inserted, NewProject, PendingLinked, ProjectRow, Relinked};
 
@@ -455,7 +456,7 @@ async fn grant_and_mark(
     Ok(project(row, actions))
 }
 
-/// The answer of the roadmap ops until the roadmap schema lands (tracker-roadmaps steps 2a to 4).
+/// The answer of the roadmap reads and of a milestone's roadmap until they land (tracker-roadmaps steps 3 and 4).
 const ROADMAPS_PENDING: &str = "tracker: roadmaps are not available yet";
 
 #[async_trait]
@@ -601,54 +602,87 @@ impl trackerapi::User for Projects {
 
     async fn create_roadmap(
         &self,
-        _identity: Identity,
-        _project: String,
-        _name: String,
-        _description: String,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        name: String,
+        description: String,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Roadmap, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+        let new = CreateRoadmap {
+            project,
+            name,
+            description,
+            on_behalf_of,
+            model,
+        };
+        self.roadmap_create(user(&identity)?, new).await
     }
 
     async fn edit_roadmap(
         &self,
-        _identity: Identity,
-        _project: String,
-        _roadmap: String,
-        _expected_version: i64,
-        _name: String,
-        _description: String,
-        _clear: Vec<String>,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        roadmap: String,
+        expected_version: i64,
+        name: String,
+        description: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Roadmap, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+        let edit = EditRoadmap {
+            project,
+            roadmap,
+            expected_version,
+            name,
+            description,
+            clear,
+            on_behalf_of,
+            model,
+        };
+        self.roadmap_edit(user(&identity)?, edit).await
     }
 
     async fn set_roadmap_state(
         &self,
-        _identity: Identity,
-        _project: String,
-        _roadmap: String,
-        _expected_version: i64,
-        _state: String,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        roadmap: String,
+        expected_version: i64,
+        state: String,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Roadmap, Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+        let change = RoadmapChange {
+            project,
+            roadmap,
+            expected_version,
+            state,
+            on_behalf_of,
+            model,
+        };
+        self.roadmap_set_state(user(&identity)?, change).await
     }
 
     async fn delete_roadmap(
         &self,
-        _identity: Identity,
-        _project: String,
-        _roadmap: String,
-        _expected_version: i64,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        roadmap: String,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<(), Error> {
-        Err(Error::unavailable(ROADMAPS_PENDING))
+        let change = RoadmapChange {
+            project,
+            roadmap,
+            expected_version,
+            state: String::new(),
+            on_behalf_of,
+            model,
+        };
+        self.roadmap_delete(user(&identity)?, change).await
     }
 
     async fn create(

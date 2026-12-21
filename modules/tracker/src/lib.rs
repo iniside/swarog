@@ -152,6 +152,10 @@ mod review_links_tests;
 mod roadmap_schema;
 #[cfg(test)]
 mod roadmap_schema_tests;
+mod roadmap_store;
+mod roadmaps;
+#[cfg(test)]
+mod roadmaps_tests;
 mod schema;
 #[cfg(test)]
 mod schema_tests;

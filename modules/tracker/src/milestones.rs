@@ -123,7 +123,7 @@ fn check_fields(title: &str, title_needed: bool, description: &str, due_date: &s
     Ok(())
 }
 
-fn check_writer(on_behalf_of: &str, model: &str) -> Result<(), Error> {
+pub(crate) fn check_writer(on_behalf_of: &str, model: &str) -> Result<(), Error> {
     check_model(model)?;
     check_handles(&[("on_behalf_of", on_behalf_of)])
 }
@@ -235,7 +235,7 @@ fn landed(
 impl Projects {
     /// The granted project `project` on which `caller` holds [`WRITE`]: unreadable is NotFound, pending
     /// Unavailable, without the action Forbidden.
-    async fn milestone_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
+    pub(crate) async fn milestone_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
         let (row, held) = self.visible(caller, project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
@@ -247,7 +247,7 @@ impl Projects {
     }
 
     /// The caller as the writer, its `on_behalf_of` resolved as an item write resolves it.
-    async fn milestone_writer(
+    pub(crate) async fn milestone_writer(
         &self,
         caller: &Principal,
         project: &str,

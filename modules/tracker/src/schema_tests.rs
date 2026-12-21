@@ -502,9 +502,10 @@ async fn boot_over_milestones_without_roadmap_id_adds_it_and_keeps_every_row_on_
     let pool = pool().await;
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
-    // The live host's last release: tracker.milestones as MILESTONE_DDL creates it, no roadmap tables.
+    // The live host's last release: tracker.milestones as MILESTONE_DDL creates it, no roadmap tables and no
+    // roadmap functions (CASCADE takes tracker.roadmap_changes, which takes the tracker.roadmaps row type).
     for sql in [
-        "DROP TABLE tracker.roadmap_history, tracker.roadmaps",
+        "DROP TABLE tracker.roadmap_history, tracker.roadmaps CASCADE",
         "ALTER TABLE tracker.milestones DROP COLUMN roadmap_id",
         "INSERT INTO tracker.projects (id, key, name, registered_by, granted) \
          VALUES ('00000000-0000-4000-8000-000000000001', 'RMMIG', 'n', gen_random_uuid(), true)",

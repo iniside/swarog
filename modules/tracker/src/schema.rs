@@ -16,7 +16,7 @@ use crate::milestone_schema::{MILESTONE_DDL, MILESTONE_ITEM_DDL, MILESTONE_READ_
 use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
-use crate::roadmap_schema::ROADMAP_DDL;
+use crate::roadmap_schema::{ROADMAP_DDL, ROADMAP_WRITE_DDL};
 use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
 use crate::step_event_schema::STEP_EVENT_DDL;
 use crate::vocabulary_schema::VOCABULARY_DDL;
@@ -360,6 +360,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(ROADMAP_DDL)
         .sql(MILESTONE_ITEM_DDL)
         .sql(MILESTONE_WRITE_DDL)
+        .sql(ROADMAP_WRITE_DDL)
         .sql(MILESTONE_READ_DDL)
         .sql(DEDUPE_DDL)
         .index(
