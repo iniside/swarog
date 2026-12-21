@@ -237,6 +237,43 @@ async fn a_delivery_is_signed_with_the_stored_secret_and_sends_the_stored_envelo
     assert_eq!(f.attempts(&d).await, vec![(Some(200), None)]);
 }
 
+/// The receiver's CA is trusted only through the extra roots: a client built without them refuses
+/// the handshake, so the receiver reads no request, and the same delivery sent again through the
+/// fixture's trusting client is delivered (the refusal was the root, not the receiver).
+#[tokio::test]
+async fn a_send_to_a_receiver_whose_root_is_not_trusted_is_refused_before_any_request() {
+    let Some(f) = fixture().await else { return };
+    let untrusting = Arc::new(Outbound::new(
+        Guard::new(Allowlist::parse("127.0.0.1").unwrap()),
+        Vec::new(),
+    ));
+    let worker = Worker {
+        pool: f.pool.clone(),
+        kek: kek(),
+        authz: f.authz.clone(),
+        outbound: untrusting.clone(),
+        only: Some(f.sub.clone()),
+    };
+    let d = f.dispatch().await;
+    {
+        let permit = untrusting.permit().await;
+        let claimed = worker.claim().await.unwrap().expect("the dispatched delivery is due");
+        assert_eq!(
+            worker.deliver(&permit, &claimed).await.unwrap(),
+            Done::Sent(Next::Retry(RETRY_SCHEDULE[0]))
+        );
+    }
+    let attempts = f.attempts(&d).await;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].0, None, "no HTTP status without a handshake");
+    assert!(attempts[0].1.is_some(), "the failed attempt names its error");
+    assert!(f.receiver.received().is_empty());
+
+    f.make_due().await;
+    assert_eq!(f.run().await, vec![Done::Sent(Next::Delivered)]);
+    assert_eq!(f.receiver.received().len(), 1);
+}
+
 #[tokio::test]
 async fn a_500_then_a_200_retries_once_with_the_same_id_and_bytes() {
     let Some(f) = fixture().await else { return };
