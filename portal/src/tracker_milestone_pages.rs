@@ -56,6 +56,15 @@ pub(crate) struct MilestoneForm {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) due_date: String,
+    /// A roadmap id, or empty for no roadmap.
+    pub(crate) roadmap: String,
+}
+
+/// A roadmap as a link: its page and its name.
+#[derive(Clone, Serialize)]
+pub(crate) struct RoadmapLink {
+    pub(crate) name: String,
+    pub(crate) href: String,
 }
 
 // ---- the page ----
@@ -160,6 +169,8 @@ struct MilestonePage {
     project: ProjectChrome,
     roadmap_href: String,
     milestone: MilestoneView,
+    /// The roadmap the milestone is on; none for no roadmap.
+    roadmap: Option<RoadmapLink>,
     version: i64,
     updated: String,
     description_html: String,
@@ -517,6 +528,10 @@ pub(crate) async fn render_page(
         nav: "tracker",
         tab: "roadmap",
         roadmap_href: format!("{}/roadmap", chrome.base),
+        roadmap: milestone.roadmap.as_ref().map(|r| RoadmapLink {
+            name: r.name.clone(),
+            href: format!("{}/roadmaps/{}", chrome.base, encode_key(&r.id)),
+        }),
         version: milestone.version,
         updated: format_ago(&milestone.updated_at, now),
         description_html: if milestone.description.trim().is_empty() {

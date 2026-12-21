@@ -28,6 +28,7 @@ pub(crate) const REPO_ID: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) struct Fixture {
     pub(crate) app: Router,
     pub(crate) cookie: String,
+    pub(crate) csrf: String,
     pub(crate) gateway: FakeGateway,
     pub(crate) _issuer: FakeIssuer,
 }
@@ -90,6 +91,7 @@ pub(crate) async fn fixture(with_public_client: bool, empty_repo: bool) -> Fixtu
     Fixture {
         app,
         cookie,
+        csrf: session.csrf.clone(),
         gateway,
         _issuer: issuer,
     }

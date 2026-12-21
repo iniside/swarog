@@ -63,8 +63,6 @@ pub(crate) struct RoadmapDetail {
     pub(crate) milestones: Vec<MilestoneRow>,
 }
 
-// Called by the roadmap forms of plan step 8, which drops this allow.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NewRoadmap<'a> {
     pub(crate) name: &'a str,
@@ -73,8 +71,6 @@ pub(crate) struct NewRoadmap<'a> {
     pub(crate) model: &'a str,
 }
 
-// Called by the roadmap forms of plan step 8, which drops this allow.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RoadmapEdit<'a> {
     pub(crate) expected_version: i64,

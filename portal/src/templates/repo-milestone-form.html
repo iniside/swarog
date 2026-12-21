@@ -1,5 +1,5 @@
 {% extends project.layout %}
-{% block project_crumb %}<a href="{{ roadmap_href }}">Roadmap</a><span class="sep">/</span><span class="cur">{{ "Edit milestone" if mode == "edit" else "New milestone" }}</span>{% endblock %}
+{% block project_crumb %}<a href="{{ roadmap_href }}">Roadmap</a><span class="sep">/</span>{% if crumb_roadmap %}<a href="{{ crumb_roadmap.href }}">{{ crumb_roadmap.name }}</a><span class="sep">/</span>{% endif %}<span class="cur">{{ "Edit milestone" if mode == "edit" else "New milestone" }}</span>{% endblock %}
 {% block project_body %}
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if reload_href %} <a href="{{ reload_href }}">Reload</a> and make your change again.{% endif %}</div></div>
@@ -14,6 +14,7 @@
             {%- endif %}
             <label class="fl" for="mt">Title</label><div><input id="mt" name="title" class="input{% if title_error %} invalid{% endif %}" style="width: 100%"{% if mode == "new" %} placeholder="for example Ashfall Beta"{% endif %} value="{{ form.title }}"{% if title_error %} aria-invalid="true" aria-describedby="mt-e"{% endif %}>{% if title_error %}<div class="err-msg" id="mt-e">{{ title_error }}</div>{% elif mode == "new" %}<div class="help">Unique in this project. At most 255 bytes.</div>{% endif %}</div>
             <label class="fl" for="md">Description</label><div><textarea id="md" name="description" class="textarea" style="width: 100%; min-height: 110px"{% if mode == "new" %} placeholder="Optional. Markdown."{% endif %}>{{ form.description }}</textarea>{% if mode == "new" %}<div class="help">Optional. Markdown, shown on the milestone page.</div>{% endif %}</div>
+            <label class="fl" for="mr">Roadmap</label><div><select id="mr" name="roadmap" class="select" style="width: 260px">{% for o in roadmaps %}<option value="{{ o.id }}"{% if o.selected %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select><div class="help">{% if mode == "new" %}Preset to the roadmap you came from. Archived roadmaps are not offered.{% else %}Moves the milestone and keeps its items. Archived roadmaps are not offered, except the one this milestone is on.{% endif %}</div></div>
             <label class="fl" for="mdue">Due date</label><div><input id="mdue" name="due_date" class="input mono" type="date" value="{{ form.due_date }}" style="width: 180px"><div class="help">{% if mode == "new" %}Optional. Without one the milestone sorts after the dated ones and is not placed on the timeline.{% else %}Clear it to leave the milestone with no due date.{% endif %}</div></div>
             {%- if mode == "edit" %}
             <label class="fl">State</label><div><span class="badge {{ state_tone }}">{{ state }}</span> <span class="dim small">Close and Reopen are on the milestone page.</span></div>

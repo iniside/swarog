@@ -1,0 +1,32 @@
+{% extends project.layout %}
+{% block project_crumb %}<a href="{{ roadmap_href }}">Roadmap</a><span class="sep">/</span>{% if current %}<a href="{{ current.href }}">{{ current.name }}</a><span class="sep">/</span>{% endif %}<span class="cur">{{ "Edit roadmap" if mode == "edit" else "New roadmap" }}</span>{% endblock %}
+{% block project_body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if reload_href %} <a href="{{ reload_href }}">Reload</a> and make your change again.{% endif %}</div></div>
+      {%- endif %}
+      {%- if not hidden %}
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">{% if mode == "edit" %}Edit roadmap{% else %}New roadmap in {{ project.key }}{% endif %}</div>{% if mode == "edit" %}<div class="panel-meta">expected version {{ version }}</div>{% endif %}</div><div class="panel-body"><form class="form" method="post" action="{{ action }}">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            {%- if mode == "edit" %}
+            <input type="hidden" name="expected_version" value="{{ version }}">
+            {%- endif %}
+            <label class="fl" for="rn">Name</label><div><input id="rn" name="name" class="input{% if name_error %} invalid{% endif %}" style="width: 100%"{% if mode == "new" %} placeholder="for example Ashfall 1.0"{% endif %} value="{{ form.name }}"{% if name_error %} aria-invalid="true" aria-describedby="rn-e"{% endif %}>{% if name_error %}<div class="err-msg" id="rn-e">{{ name_error }}</div>{% elif mode == "new" %}<div class="help">Unique in this project. At most 255 bytes.</div>{% endif %}</div>
+            <label class="fl" for="rd">Description</label><div><textarea id="rd" name="description" class="textarea" style="width: 100%; min-height: 110px"{% if mode == "new" %} placeholder="Optional. Markdown."{% endif %}>{{ form.description }}</textarea>{% if mode == "new" %}<div class="help">Optional. Markdown, shown on the roadmap page; its first line is shown in the roadmap list.</div>{% endif %}</div>
+            {%- if mode == "edit" %}
+            <label class="fl">State</label><div><span class="badge {{ current.state_tone }}">{{ current.state }}</span> <span class="dim small">Archive and Reopen are on the roadmap page.</span></div>
+            <label class="fl">Milestones</label><div class="small">{{ current.milestones }} <span class="dim">· a milestone moves between roadmaps from its own Edit form</span></div>
+            {%- endif %}
+            <div class="form-actions"><button class="btn primary" type="submit">{{ "Save changes" if mode == "edit" else "Create roadmap" }}</button><a class="btn" href="{{ cancel_href }}">Cancel</a></div>
+          </form></div></div>
+          {%- if mode == "edit" %}
+          <div class="panel"><div class="panel-head"><div class="panel-title">Delete roadmap</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="small">Deleting <b>{{ current.name }}</b> keeps its {{ current.milestones }} {{ "milestone" if current.milestones == 1 else "milestones" }} and their items; {{ "it moves" if current.milestones == 1 else "they move" }} to "Not on a roadmap". To hide a finished roadmap, archive it instead.</div>
+            <form method="post" action="{{ current.delete_action }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ version }}"><button class="btn danger-ghost" type="submit">Delete roadmap</button></form>
+          </div></div>
+          {%- endif %}
+        </div>
+      </div>
+      {%- endif %}
+{%- endblock %}

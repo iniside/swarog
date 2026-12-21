@@ -1,14 +1,16 @@
 //! The milestone form and writes: `GET /r/{id}/roadmap/new` and `.../{milestone}/edit`, and the signed-in POSTs that
-//! create, edit, close, reopen and delete a milestone, each sent at the version the page showed.
+//! create, edit, close, reopen and delete a milestone, each sent at the version the page showed. The form's Roadmap select
+//! offers the open roadmaps, the milestone's own roadmap when archived, and "Not on a roadmap".
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, page, signed_in};
 use crate::gateway::tracker::Tracker;
@@ -18,7 +20,7 @@ use crate::lore::browse::BrowseError;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::session::Session;
-use crate::tracker_milestone_pages::{refusal, render_page, MilestoneForm};
+use crate::tracker_milestone_pages::{refusal, render_page, MilestoneForm, RoadmapLink};
 use crate::tracker_pages::{encode_key, project_not_found, InRepository, ProjectChrome};
 use crate::views::User;
 use crate::Portal;
@@ -40,6 +42,23 @@ struct FormValues {
     title: String,
     description: String,
     due_date: String,
+    /// A roadmap id; empty for no roadmap.
+    roadmap: String,
+}
+
+/// One option of the Roadmap select.
+#[derive(Serialize)]
+struct RoadmapOption {
+    id: String,
+    name: String,
+    selected: bool,
+}
+
+/// `?roadmap=` of the new form: the roadmap the writer came from.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Preset {
+    roadmap: String,
 }
 
 #[derive(Serialize)]
@@ -50,6 +69,9 @@ struct FormPage {
     tab: &'static str,
     project: ProjectChrome,
     roadmap_href: String,
+    /// The roadmap the writer came from (the milestone's own on an edit), for the crumbs.
+    crumb_roadmap: Option<RoadmapLink>,
+    roadmaps: Vec<RoadmapOption>,
     /// `new` or `edit`.
     mode: &'static str,
     action: String,
@@ -75,6 +97,8 @@ struct FormState<'a> {
     values: FormValues,
     title_error: Option<String>,
     refused: Option<(StatusCode, Banner)>,
+    /// The module refused the roadmap the form sent: archived, or gone.
+    roadmap_gone: bool,
 }
 
 async fn render_form(portal: &Portal, session: &Session, opened: InRepository, form: FormState<'_>) -> Response {
@@ -101,6 +125,13 @@ async fn render_form_for(
                 chrome.key
             )),
         ));
+    }
+    let (roadmaps, crumb_roadmap, gone) = match roadmap_choices(portal, session, &chrome, &form, hidden).await {
+        Ok(choices) => choices,
+        Err(answer) => return *answer,
+    };
+    if let Some(banner) = gone {
+        form.refused = Some((StatusCode::BAD_REQUEST, banner));
     }
     let base = format!("{}/roadmap", chrome.base);
     let (status, banner) = match form.refused {
@@ -132,7 +163,7 @@ async fn render_form_for(
         None => (
             "new",
             format!("{base}/new"),
-            base.clone(),
+            crumb_roadmap.as_ref().map_or_else(|| base.clone(), |r| r.href.clone()),
             String::new(),
             None,
             format!("New milestone - {} roadmap", chrome.key),
@@ -144,6 +175,8 @@ async fn render_form_for(
         nav: "tracker",
         tab: "roadmap",
         roadmap_href: base,
+        crumb_roadmap,
+        roadmaps,
         mode,
         action,
         cancel_href,
@@ -169,6 +202,117 @@ fn values_of(m: &Milestone) -> FormValues {
         title: m.title.clone(),
         description: m.description.clone(),
         due_date: m.due_date.clone(),
+        roadmap: m.roadmap.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
+    }
+}
+
+/// The Roadmap select: the open roadmaps, the milestone's own roadmap when it is archived (so an edit can keep it), and
+/// "Not on a roadmap"; with the crumb's roadmap and, when the roadmap the form sent was refused, the banner saying so.
+/// When the roadmaps cannot be read, a new milestone's form is not drawn (its page is the gateway-error page): the
+/// preset roadmap would silently fall back to "Not on a roadmap" and the milestone could be saved off its roadmap. An
+/// edit still draws, with the milestone's own roadmap as the choice that keeps it.
+async fn roadmap_choices(
+    portal: &Portal,
+    session: &Session,
+    chrome: &ProjectChrome,
+    form: &FormState<'_>,
+    hidden: bool,
+) -> Result<(Vec<RoadmapOption>, Option<RoadmapLink>, Option<Banner>), Box<Response>> {
+    // (id, name, open)
+    let mut known: Vec<(String, String, bool)> = Vec::new();
+    if !hidden {
+        let bearer = token(session).await;
+        let tracker = portal.gateway.tracker(Some(&bearer));
+        match tracker.list_roadmaps(&chrome.key).await {
+            Ok(listed) => {
+                known = listed
+                    .roadmaps
+                    .into_iter()
+                    .map(|r| (r.roadmap.id, r.roadmap.name, r.roadmap.state == "open"))
+                    .collect()
+            }
+            Err(error) if form.milestone.is_none() => {
+                tracing::warn!("the roadmaps could not be read for the new milestone form: {error}");
+                return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await));
+            }
+            Err(error) => tracing::warn!("the roadmaps could not be read for the milestone form: {error}"),
+        }
+    }
+    let current = form.milestone.and_then(|m| m.roadmap.as_ref());
+    let current_id = current.map(|r| r.id.as_str()).unwrap_or_default();
+    let wanted = form.values.roadmap.as_str();
+    let mut options: Vec<RoadmapOption> = known
+        .iter()
+        .filter(|(id, _, open)| *open || id == current_id)
+        .map(|(id, name, open)| RoadmapOption {
+            id: id.clone(),
+            name: if *open {
+                name.clone()
+            } else {
+                format!("{name} (archived)")
+            },
+            selected: false,
+        })
+        .collect();
+    if let Some(r) = current {
+        if !options.iter().any(|o| o.id == r.id) {
+            options.push(RoadmapOption {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                selected: false,
+            });
+        }
+    }
+    let banner = (form.roadmap_gone && !wanted.is_empty()).then(|| {
+        let name = known
+            .iter()
+            .find(|(id, ..)| id == wanted)
+            .map_or(wanted, |(_, name, _)| name.as_str());
+        Banner::err(format!(
+            "The roadmap \"{name}\" is archived or no longer exists. Pick another roadmap or \"Not on a roadmap\"."
+        ))
+    });
+    let chosen = if options.iter().any(|o| o.id == wanted) {
+        wanted
+    } else {
+        current_id
+    };
+    for o in &mut options {
+        o.selected = o.id == chosen;
+    }
+    options.push(RoadmapOption {
+        id: String::new(),
+        name: "Not on a roadmap".to_string(),
+        selected: chosen.is_empty(),
+    });
+    let crumb_id = if form.milestone.is_some() { current_id } else { chosen };
+    let crumb = (!crumb_id.is_empty()).then(|| RoadmapLink {
+        name: known
+            .iter()
+            .find(|(id, ..)| id == crumb_id)
+            .map(|(_, name, _)| name.clone())
+            .or_else(|| current.filter(|r| r.id == crumb_id).map(|r| r.name.clone()))
+            .unwrap_or_else(|| crumb_id.to_string()),
+        href: format!("{}/roadmaps/{}", chrome.base, encode_key(crumb_id)),
+    });
+    Ok((options, crumb, banner))
+}
+
+/// Whether the module refused the roadmap a write named: archived (Invalid, by its reason) or unknown. The gateway
+/// client keeps no reason for a 404 (`UNKNOWN_ROADMAP` shares it with a gone project or milestone), so a NotFound is
+/// the roadmap's only when the project's roadmap list, read again, no longer has it; a list that cannot be read, or
+/// still has the roadmap, leaves the NotFound to the form's own not-found handling.
+async fn roadmap_refused(tracker: &Tracker<'_>, project: &str, error: &OpError, sent: &str) -> bool {
+    if sent.is_empty() {
+        return false;
+    }
+    match error {
+        OpError::NotFound => tracker
+            .list_roadmaps(project)
+            .await
+            .is_ok_and(|listed| !listed.roadmaps.iter().any(|r| r.roadmap.id == sent)),
+        OpError::Invalid(reason) => reason.starts_with("roadmap") && reason.contains("archived"),
+        _ => false,
     }
 }
 
@@ -176,11 +320,13 @@ async fn new_page(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
+    params: Result<Query<Preset>, QueryRejection>,
 ) -> Response {
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
         Err(answer) => return answer,
     };
+    let Preset { roadmap } = params.ok().map(|Query(p)| p).unwrap_or_default();
     let state = FormState {
         milestone: None,
         version: None,
@@ -188,9 +334,11 @@ async fn new_page(
             title: String::new(),
             description: String::new(),
             due_date: String::new(),
+            roadmap,
         },
         title_error: None,
         refused: None,
+        roadmap_gone: false,
     };
     render_form_for(&portal, &session, opened, state, true).await
 }
@@ -224,15 +372,20 @@ async fn create(
         title: title.clone(),
         description: form.description.replace("\r\n", "\n"),
         due_date: form.due_date.trim().to_string(),
+        roadmap: form.roadmap.trim().to_string(),
     };
-    if title.is_empty() {
-        let state = FormState {
+    let rerun = |values: FormValues, title_error: Option<String>, refused: Option<(StatusCode, Banner)>, gone: bool| {
+        FormState {
             milestone: None,
             version: None,
             values,
-            title_error: Some("Enter a title.".to_string()),
-            refused: None,
-        };
+            title_error,
+            refused,
+            roadmap_gone: gone,
+        }
+    };
+    if title.is_empty() {
+        let state = rerun(values, Some("Enter a title.".to_string()), None, false);
         return render_form(&portal, &session, opened, state).await;
     }
     let bearer = token(&session).await;
@@ -242,7 +395,7 @@ async fn create(
         title: &values.title,
         description: &values.description,
         due_date: &values.due_date,
-        roadmap: None,
+        roadmap: (!values.roadmap.is_empty()).then_some(values.roadmap.as_str()),
         on_behalf_of: "",
         model: "",
     };
@@ -253,26 +406,18 @@ async fn create(
         Err(error) => error,
     };
     if let Some(message) = taken(&error, &key, &title) {
-        let state = FormState {
-            milestone: None,
-            version: None,
-            values,
-            title_error: Some(message),
-            refused: None,
-        };
+        let state = rerun(values, Some(message), None, false);
+        return render_form(&portal, &session, opened, state).await;
+    }
+    if roadmap_refused(&tracker, &key, &error, &values.roadmap).await {
+        let state = rerun(values, None, None, true);
         return render_form(&portal, &session, opened, state).await;
     }
     let refused = match refusal(&portal, &session, &tracker, &key, "", None, error).await {
         Ok(refused) => refused,
         Err(answer) => return *answer,
     };
-    let state = FormState {
-        milestone: None,
-        version: None,
-        values,
-        title_error: None,
-        refused: Some(refused),
-    };
+    let state = rerun(values, None, Some(refused), false);
     render_form(&portal, &session, opened, state).await
 }
 
@@ -315,6 +460,7 @@ async fn edit_page(
         milestone: Some(&current),
         title_error: None,
         refused: None,
+        roadmap_gone: false,
     };
     render_form_for(&portal, &session, opened, state, true).await
 }
@@ -346,24 +492,28 @@ async fn edit(
         title: title.clone(),
         description: form.description.replace("\r\n", "\n"),
         due_date: form.due_date.trim().to_string(),
+        roadmap: form.roadmap.trim().to_string(),
     };
-    let rerun = |values: FormValues, title_error: Option<String>, refused: Option<(StatusCode, Banner)>| FormState {
-        milestone: Some(&current),
-        version: seen,
-        values,
-        title_error,
-        refused,
+    let rerun = |values: FormValues, title_error: Option<String>, refused: Option<(StatusCode, Banner)>, gone: bool| {
+        FormState {
+            milestone: Some(&current),
+            version: seen,
+            values,
+            title_error,
+            refused,
+            roadmap_gone: gone,
+        }
     };
     let Some(version) = seen else {
         let refused = (
             StatusCode::BAD_REQUEST,
             Banner::err("The form did not carry the milestone version. Reload and try again."),
         );
-        let state = rerun(values, None, Some(refused));
+        let state = rerun(values, None, Some(refused), false);
         return render_form(&portal, &session, opened, state).await;
     };
     if title.is_empty() {
-        let state = rerun(values, Some("Enter a title.".to_string()), None);
+        let state = rerun(values, Some("Enter a title.".to_string()), None, false);
         return render_form(&portal, &session, opened, state).await;
     }
     // Only what changed is sent; a description or a due date submitted empty after being set is cleared.
@@ -385,8 +535,23 @@ async fn edit(
     } else {
         ""
     };
+    // The same roadmap is no change (an archived one stays); another one moves the milestone, none clears it.
+    let on_roadmap = current.roadmap.as_ref().map(|r| r.id.as_str()).unwrap_or_default();
+    let changed_roadmap = if values.roadmap != on_roadmap && !values.roadmap.is_empty() {
+        Some(values.roadmap.as_str())
+    } else {
+        None
+    };
+    if values.roadmap.is_empty() && !on_roadmap.is_empty() {
+        clear.push("roadmap".to_string());
+    }
     let target = format!("{}/roadmap/{}", opened.view.href, encode_key(&current.id));
-    if changed_title.is_empty() && changed_description.is_empty() && changed_due.is_empty() && clear.is_empty() {
+    if changed_title.is_empty()
+        && changed_description.is_empty()
+        && changed_due.is_empty()
+        && changed_roadmap.is_none()
+        && clear.is_empty()
+    {
         return Redirect::to(&target).into_response();
     }
     let changes = MilestoneEdit {
@@ -394,7 +559,7 @@ async fn edit(
         title: changed_title,
         description: changed_description,
         due_date: changed_due,
-        roadmap: None,
+        roadmap: changed_roadmap,
         clear: &clear,
         on_behalf_of: "",
         model: "",
@@ -404,14 +569,18 @@ async fn edit(
         Err(error) => error,
     };
     if let Some(message) = taken(&error, &key, &title) {
-        let state = rerun(values, Some(message), None);
+        let state = rerun(values, Some(message), None, false);
+        return render_form(&portal, &session, opened, state).await;
+    }
+    if roadmap_refused(&tracker, &key, &error, changed_roadmap.unwrap_or_default()).await {
+        let state = rerun(values, None, None, true);
         return render_form(&portal, &session, opened, state).await;
     }
     let refused = match refusal(&portal, &session, &tracker, &key, &milestone, seen, error).await {
         Ok(refused) => refused,
         Err(answer) => return *answer,
     };
-    let state = rerun(values, None, Some(refused));
+    let state = rerun(values, None, Some(refused), false);
     render_form(&portal, &session, opened, state).await
 }
 
