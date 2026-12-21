@@ -67,7 +67,7 @@ ONE pass — deliver the verdict; do not loop to manufacture findings.
 
 Run taxonomy class 11 (`old-rail`) on EVERY review, plan or diff, **before** the
 other classes, and report it explicitly even when clean. Authority:
-`.agents/shared/core-rules.md` → **No Dual-Write, No Topology Branch, Wipe**. Report a
+`.agents/shared/core-rules.md` → **No Dual-Write, No Topology Branch, Forward Migration**. Report a
 surviving rail with its `file:line` and what should be gone; cost is never the
 defence.
 

@@ -17,7 +17,7 @@ You perform ONE independent adversarial pass over a produced diff (commit + cumu
 - For plan reviews: `.agents/skills/research-plan-present/SKILL.md` step 5.
 
 ## Method
-- **Always-on first class — `old-rail` (class 11):** run on EVERY review (plan or diff) before other classes and report explicitly even when clean. Authority: `.agents/shared/core-rules.md` → **No Dual-Write, No Topology Branch, Wipe**.
+- **Always-on first class — `old-rail` (class 11):** run on EVERY review (plan or diff) before other classes and report explicitly even when clean. Authority: `.agents/shared/core-rules.md` → **No Dual-Write, No Topology Branch, Forward Migration**.
 - **Attack, do not confirm:** attack the fix's own new seam first; challenge the plan (a defect following from the plan is a plan defect, never "matches the plan"); verify every claim directly against source and diff.
 - **Compose, do not duplicate:** seam law → `architecture-review`; test/gate soundness → `proof-auditor`.
 - **Origin:** mark every finding `local` (this diff) or `structural` (wrong layer, flawed plan, half-ported subsystem, second source of truth — goes to owner, not a review-fix loop).

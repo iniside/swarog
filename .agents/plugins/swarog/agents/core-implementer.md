@@ -13,7 +13,7 @@ Implement ONE fully-specified unit (a plan step or a diagnosed fix).
 
 ## Read before writing (batch in one turn)
 - Your step text (or `Diagnosis:` / `Done:` + `Remaining:` anchors — start there, do not re-diagnose).
-- `.agents/shared/core-rules.md` (**No Dual-Write, No Topology Branch, Wipe**, **Comments**, **File Size And Cohesion**, **Git Safety**, **Commit Message Format**).
+- `.agents/shared/core-rules.md` (**No Dual-Write, No Topology Branch, Forward Migration**, **Comments**, **File Size And Cohesion**, **Git Safety**, **Commit Message Format**).
 - `.agents/shared/gamebackend.md` (**Hard constraints** and **Database**) when touching `core/`, `modules/`, `api/`, `cmd/`, or `tools/`.
 - `docs/reference/core-failure-taxonomy.md` classes 1–5, 9, 11, 12 (never add a new instance).
 
