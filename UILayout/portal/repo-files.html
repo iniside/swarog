@@ -40,6 +40,7 @@
         <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
         <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
         <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+        <a class="nav-item" href="explore.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path></svg>Explore</a>
       </div>
       <div class="nav-section">
         <div class="nav-title">Merge requests</div>
@@ -61,7 +62,7 @@
   </aside>
   <header class="topbar">
     <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><span class="cur mono">main</span></nav>
-    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <form class="input-icon" role="search" method="get" action="explore.html" style="margin-left: auto; flex: 0 1 320px; min-width: 0"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input class="input" type="search" name="q" placeholder="Search repositories" aria-label="Search repositories" style="width: 100%"></form>
     <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
     <div class="acct">
       <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
@@ -121,6 +122,7 @@
               <div class="ft-row"><svg class="ft-ico dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg><a class="nm" href="repo-folder.html">Source</a><span class="msg">Warden: alert state timeout <span class="mono">rev:d17b4c0</span> · priya.n</span><span class="sz">1 041 files</span><span class="when">3 h ago</span></div>
               <div class="ft-row"><svg class="ft-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg><a class="nm" href="file-text.html">.loreignore</a><span class="msg">Ignore DerivedDataCache and Saved <span class="mono">rev:2c8e113</span> · jonas.l</span><span class="sz">0.4 KB</span><span class="when">2 mo ago</span></div>
               <div class="ft-row"><svg class="ft-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg><a class="nm" href="file-text.html">Ashfall.uproject</a><span class="msg">Enable the Nanite foliage plugin <span class="mono">rev:a07f6b2</span> · diego.r</span><span class="sz">1.9 KB</span><span class="when">8 d ago</span></div>
+              <div class="ft-row"><svg class="ft-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg><a class="nm" href="file-text.html">LICENSE.txt</a><span class="msg">Add the studio license <span class="mono">rev:1b0c7de</span> · jonas.l</span><span class="sz">1.1 KB</span><span class="when">3 mo ago</span></div>
               <div class="ft-row"><svg class="ft-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg><a class="nm" href="file-text.html">README.md</a><span class="msg">Describe repository layout and lock rules <span class="mono">rev:6e3d920</span> · jonas.l</span><span class="sz">2.6 KB</span><span class="when">1 mo ago</span></div>
             </div>
           </div>
@@ -154,11 +156,18 @@
           </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title">About</div></div>
-            <div class="panel-body">
+            <div class="panel-body stack" style="gap: 12px">
+              <div style="font-size: 13px">Ashfall game project: maps, blueprints, code, config</div>
+              <div class="row" style="gap: 6px; flex-wrap: wrap"><a class="tag" href="explore.html?topic=unreal" style="text-decoration: none">unreal</a><a class="tag" href="explore.html?topic=game" style="text-decoration: none">game</a><a class="tag" href="explore.html?topic=ashfall" style="text-decoration: none">ashfall</a><a class="tag" href="explore.html?topic=multiplayer" style="text-decoration: none">multiplayer</a></div>
               <dl class="props">
+                <dt>README</dt><dd><a href="file-text.html">README.md</a></dd>
+                <dt>License</dt><dd><a href="file-text.html">LICENSE.txt</a></dd>
+                <dt>Latest revision</dt><dd><a href="history.html">rev 4825</a></dd>
+                <dt>Branches</dt><dd><a href="branches.html">23</a></dd>
+                <dt>Added</dt><dd>12 Mar 2026</dd>
+                <dt>Recent contributors</dt><dd><div class="row" style="gap: 6px 14px; flex-wrap: wrap"><span class="row" style="gap: 6px"><span class="avatar" style="background: #c2630f; width: 20px; height: 20px; font-size: 9px">DR</span>diego.r</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #2f7d5b; width: 20px; height: 20px; font-size: 9px">JL</span>jonas.l</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #6b5bd2; width: 20px; height: 20px; font-size: 9px">PN</span>priya.n</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #2b6cb0; width: 20px; height: 20px; font-size: 9px">TW</span>tomasz.w</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko.tanaka</span></div></dd>
                 <dt>Default branch</dt><dd class="mono">main</dd>
                 <dt>Size on main</dt><dd>184 GB · 61 204 files</dd>
-                <dt>Revisions</dt><dd>18 422</dd>
                 <dt>Your access</dt><dd><span class="badge accent">write</span></dd>
                 <dt>Lead</dt><dd>jonas.l</dd>
                 <dt>Protected branches</dt><dd class="mono">main, release/*</dd>
@@ -176,6 +185,42 @@
                   <tr><td class="wrap">Nanite foliage spike <span class="mr-id">!39</span></td><td><span class="badge plain">Draft</span></td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      <h2 style="margin: 28px 0 8px; font-size: 15px">About panel states</h2>
+      <div class="grid g-2">
+        <div class="stack" style="gap: 6px"><div class="dim small">No description, topics or license: those rows are left out (the same happens to contributors when their read fails)</div><div class="panel">
+            <div class="panel-head"><div class="panel-title">About</div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              <dl class="props">
+                <dt>README</dt><dd><a href="file-text.html">README.md</a></dd>
+                <dt>Latest revision</dt><dd><a href="history.html">rev 4825</a></dd>
+                <dt>Branches</dt><dd><a href="branches.html">23</a></dd>
+                <dt>Added</dt><dd>12 Mar 2026</dd>
+                <dt>Recent contributors</dt><dd><div class="row" style="gap: 6px 14px; flex-wrap: wrap"><span class="row" style="gap: 6px"><span class="avatar" style="background: #c2630f; width: 20px; height: 20px; font-size: 9px">DR</span>diego.r</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #2f7d5b; width: 20px; height: 20px; font-size: 9px">JL</span>jonas.l</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #6b5bd2; width: 20px; height: 20px; font-size: 9px">PN</span>priya.n</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #2b6cb0; width: 20px; height: 20px; font-size: 9px">TW</span>tomasz.w</span><span class="row" style="gap: 6px"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko.tanaka</span></div></dd>
+                <dt>Default branch</dt><dd class="mono">main</dd>
+                <dt>Size on main</dt><dd>184 GB · 61 204 files</dd>
+                <dt>Your access</dt><dd><span class="badge accent">write</span></dd>
+                <dt>Lead</dt><dd>jonas.l</dd>
+                <dt>Protected branches</dt><dd class="mono">main, release/*</dd>
+              </dl>
+            </div>
+          </div></div>
+      </div>
+      <div class="stack" style="gap: 6px; margin-top: 14px">
+        <div class="dim small">Empty repository (nothing pushed yet): the About panel holds the description, topics and the date added only</div>
+        <div class="grid g-21">
+          <div class="panel"><div class="panel-body flush"><div class="state empty"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></div><div class="state-title">This repository is empty</div><div class="state-detail">Nothing has been pushed to its default branch yet.</div><div style="margin-top: 10px"><a class="btn sm" href="repositories.html">Repositories</a></div></div></div></div>
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-head"><div class="panel-title">About</div></div>
+              <div class="panel-body stack" style="gap: 12px">
+                <div style="font-size: 13px">Level-design prototypes for the Frostreach sequel</div>
+                <div class="row" style="gap: 6px; flex-wrap: wrap"><a class="tag" href="explore.html?topic=unreal" style="text-decoration: none">unreal</a><a class="tag" href="explore.html?topic=prototype" style="text-decoration: none">prototype</a></div>
+                <dl class="props"><dt>Added</dt><dd>19 Dec 2026</dd></dl>
+              </div>
             </div>
           </div>
         </div>
