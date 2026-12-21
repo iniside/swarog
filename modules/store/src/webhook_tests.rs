@@ -103,7 +103,7 @@ async fn open_at_fake(svc: &Service, pool: &PgPool) -> (String, String) {
         .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
         .await
         .unwrap();
-    let s = svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let s = svc.begin_payment(who, o.id.clone(), "fake".into(), None).await.unwrap();
     (o.id, session_id(&s.redirect_url))
 }
 
@@ -126,7 +126,11 @@ async fn begin_payment_moves_the_order_and_reservation_expiry_to_the_session_exp
     ] {
         sqlx::query(sql).bind(&o.id).execute(&pool).await.unwrap();
     }
-    let s = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let s = w
+        .svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap();
     let (left, reservation_gap, session_gap, shown): (f64, f64, f64, String) = sqlx::query_as(
         "SELECT extract(epoch FROM o.expires_at - now())::float8, \
                 abs(extract(epoch FROM o.expires_at - r.expires_at))::float8, \
@@ -501,12 +505,16 @@ async fn reconcile_expires_a_session_never_recorded_after_a_take_over() {
                 order_id: o.id.clone(),
                 currency: o.currency.clone(),
                 total: o.total,
+                return_url: None,
             },
             SystemTime::now() + Duration::from_secs(600),
         )
         .await
         .unwrap();
-    w.svc.begin_payment(who, o.id.clone(), "slow".into()).await.unwrap();
+    w.svc
+        .begin_payment(who, o.id.clone(), "slow".into(), None)
+        .await
+        .unwrap();
     make_due(&pool, "session_takeovers", &o.id).await;
     w.svc.drain_takeovers(1_000).await.unwrap();
     let left = count(
@@ -545,12 +553,13 @@ async fn taken_over_by_slow(svc: &Service, pool: &PgPool, f: &FakeProvider) -> (
                 order_id: o.id.clone(),
                 currency: o.currency.clone(),
                 total: o.total,
+                return_url: None,
             },
             SystemTime::now() + Duration::from_secs(600),
         )
         .await
         .unwrap();
-    svc.begin_payment(who, o.id.clone(), "slow".into()).await.unwrap();
+    svc.begin_payment(who, o.id.clone(), "slow".into(), None).await.unwrap();
     (o.id, orphan.session_id)
 }
 

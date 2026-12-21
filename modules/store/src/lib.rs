@@ -1,7 +1,7 @@
 //! `store` — the real-world shop: catalog products keyed `(source, external_ref)` with one
 //! offer each, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
-//! providers behind one trait (a registry keyed by name), the `fake` provider, the payment
+//! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), the webhook ingress with its inbox, and the
 //! reconciliation worker.
 //!
@@ -17,8 +17,10 @@ mod fake;
 mod fulfillment;
 mod orders;
 mod payments;
+mod providers;
 mod reconcile;
 mod refunds;
+mod return_url;
 mod rfc3339;
 mod secrets;
 mod service;
@@ -26,13 +28,15 @@ mod stock;
 mod sweep;
 mod webhooks;
 
-pub use fake::{FakeAction, FakeProvider, FAKE};
+pub use fake::{FakeAction, FakeProvider, HostedPage, FAKE};
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
 pub use payments::{
     CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
     SignedWebhook, StatusQuery, VerifiedEvent, VerifiedReversal, WebhookSink,
 };
+pub use providers::stripe::{StripeProvider, STRIPE};
 pub use refunds::{JobOutcome, ReversalOutcome, AUTO_REFUND_AFTER_ENV};
+pub use return_url::{ReturnOrigins, RETURN_ORIGINS_ENV};
 pub(crate) use service::Service;
 pub use webhooks::WebhookOutcome;
 
@@ -182,9 +186,19 @@ CREATE TABLE IF NOT EXISTS store.fake_sessions (
 	expires_at timestamptz NOT NULL,
 	state      text        NOT NULL DEFAULT 'open'
 		CHECK (state IN ('open', 'paid', 'expired', 'refunded', 'chargeback')),
+	return_url text,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+DO $$
+BEGIN
+	IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+	                WHERE table_schema = 'store' AND table_name = 'fake_sessions' AND column_name = 'return_url') THEN
+		ALTER TABLE store.fake_sessions ADD COLUMN return_url text;
+	END IF;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS store.fake_refunds (
 	idempotency_key text        CONSTRAINT fake_refunds_pkey PRIMARY KEY,
@@ -297,6 +311,7 @@ $fn$;
 pub struct StoreModule {
     svc: OnceLock<Arc<Service>>,
     fake: OnceLock<Arc<FakeProvider>>,
+    stripe: OnceLock<Arc<StripeProvider>>,
     kek: OnceLock<Option<Kek>>,
     worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
 }
@@ -334,7 +349,9 @@ impl Module for StoreModule {
             .ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?
             .clone();
         let auto_refund_after = refunds::auto_refund_after(std::env::var(AUTO_REFUND_AFTER_ENV).ok().as_deref())?;
+        let return_origins = ReturnOrigins::parse(std::env::var(RETURN_ORIGINS_ENV).ok().as_deref())?;
         let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), auto_refund_after));
+        svc.set_return_origins(return_origins);
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
@@ -343,6 +360,7 @@ impl Module for StoreModule {
         let fake = Arc::new(FakeProvider::unkeyed(pool, ""));
         fake.set_sink(Arc::new(webhooks::InProcessSink(Arc::downgrade(&svc))));
         let _ = self.fake.set(fake);
+        let _ = self.stripe.set(Arc::new(StripeProvider::new()));
         ctx.registry()
             .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
@@ -426,6 +444,10 @@ impl Module for StoreModule {
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::StoreAdmin::new(
             svc.clone(),
             fake.clone(),
+            self.stripe
+                .get()
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("store.register must run before init"))?,
             self.kek.get().cloned().flatten(),
         ));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
@@ -459,6 +481,9 @@ impl Module for StoreModule {
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
         if let (Some(fake), Some(Some(kek))) = (self.fake.get(), self.kek.get()) {
             arm_fake(&self.svc(), fake, kek).await;
+        }
+        if let (Some(stripe), Some(Some(kek))) = (self.stripe.get(), self.kek.get()) {
+            arm_stripe(&self.svc(), stripe, kek).await;
         }
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let task = reconcile::spawn_worker(self.svc(), stop_rx);
@@ -499,12 +524,42 @@ pub(crate) async fn arm_fake(svc: &Service, fake: &Arc<FakeProvider>, kek: &Kek)
     }
 }
 
+/// Keys the Stripe provider with its sealed secret key and webhook secret and registers it once
+/// both open; returns whether it is registered.
+pub(crate) async fn arm_stripe(svc: &Service, stripe: &Arc<StripeProvider>, kek: &Kek) -> bool {
+    let key = secrets::load_secret(&svc.pool, kek, secrets::STRIPE_SECRET_KEY).await;
+    let hook = secrets::load_secret(&svc.pool, kek, secrets::STRIPE_WEBHOOK_SECRET).await;
+    match (key, hook) {
+        (Ok(Some(key)), Ok(Some(hook))) => {
+            stripe.set_api_key(&key);
+            stripe.set_webhook_secret(hook.as_bytes());
+            if svc.provider(STRIPE).is_some() {
+                return true;
+            }
+            match svc.add_provider(stripe.clone()) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e.msg, "store: the stripe provider was not registered");
+                    false
+                }
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::warn!(error = %e, "store: the stripe provider stays unregistered");
+            false
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
 mod payment_tests;
+#[cfg(test)]
+mod return_url_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

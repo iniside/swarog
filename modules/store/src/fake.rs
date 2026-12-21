@@ -29,6 +29,14 @@ pub enum FakeAction {
     Pay,
 }
 
+/// What the hosted page answers: a page to render, or the session's return URL to send the
+/// customer to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostedPage {
+    Page(String),
+    Return(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EventType {
@@ -62,6 +70,8 @@ pub struct FakeProvider {
 
 type SessionRow = (String, String, i64, String, String, bool);
 
+type HostedRow = (String, String, i64, String, String, bool, Option<String>);
+
 const SESSIONS_BY_ORDER_SQL: &str = "\
 SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE order_id = $1 \
  ORDER BY created_at, id";
@@ -71,7 +81,20 @@ SELECT id FROM store.fake_sessions WHERE order_id = $1 AND state = 'open' AND ex
  ORDER BY created_at, id LIMIT 1";
 
 const SESSION_BY_ID_SQL: &str = "\
-SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE id = $1";
+SELECT id, order_id, amount, currency, state, expires_at > now(), return_url FROM store.fake_sessions WHERE id = $1";
+
+const PAID_PAGE: &str = "<!doctype html><title>Fake checkout</title><p>Paid.</p>";
+
+fn attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+}
+
+fn paid_page(return_url: Option<String>) -> HostedPage {
+    match return_url {
+        Some(url) => HostedPage::Return(url),
+        None => HostedPage::Page(PAID_PAGE.to_owned()),
+    }
+}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -173,10 +196,11 @@ impl FakeProvider {
         })
     }
 
-    /// The hosted page: `Show` renders the session, `Pay` marks it paid and sends the signed
-    /// `paid` webhook. Paying a paid session again changes nothing.
-    pub async fn hosted_page(&self, session_id: &str, action: FakeAction) -> Result<String, Error> {
-        let row: Option<SessionRow> = sqlx::query_as(SESSION_BY_ID_SQL)
+    /// The hosted page: `Show` renders the session, with a Cancel link back to its return URL
+    /// when it has one; `Pay` marks it paid, sends the signed `paid` webhook and returns the
+    /// customer to the return URL. Paying a paid session again changes nothing.
+    pub async fn hosted_page(&self, session_id: &str, action: FakeAction) -> Result<HostedPage, Error> {
+        let row: Option<HostedRow> = sqlx::query_as(SESSION_BY_ID_SQL)
             .bind(session_id)
             .fetch_optional(&self.pool)
             .await
@@ -184,12 +208,20 @@ impl FakeProvider {
         let Some(row) = row else {
             return Err(Error::not_found("no such checkout session"));
         };
+        let return_url = row.6;
         match (action, row.4.as_str(), row.5) {
-            (FakeAction::Show, "open", true) => Ok(format!(
+            (FakeAction::Show, "open", true) => Ok(HostedPage::Page(format!(
                 "<!doctype html><title>Fake checkout</title><p>Order {} - {} minor units {}</p>\
-                 <form method=\"post\" action=\"{}/store/pay/fake/{}\"><button>Pay</button></form>",
-                row.1, row.2, row.3, self.base_url, row.0
-            )),
+                 <form method=\"post\" action=\"{}/store/pay/fake/{}\"><button>Pay</button></form>{}",
+                row.1,
+                row.2,
+                row.3,
+                self.base_url,
+                row.0,
+                return_url
+                    .map(|url| format!("<p><a href=\"{}\">Cancel</a></p>", attr(&url)))
+                    .unwrap_or_default()
+            ))),
             (FakeAction::Pay, "open", true) => {
                 if !self.is_keyed() {
                     return Err(Error::unavailable("the fake provider has no webhook secret"));
@@ -206,9 +238,9 @@ impl FakeProvider {
                 if let Some(paid) = paid {
                     self.send(&paid, EventType::Paid, None).await;
                 }
-                Ok("<!doctype html><title>Fake checkout</title><p>Paid.</p>".to_owned())
+                Ok(paid_page(return_url))
             }
-            (_, "paid", _) => Ok("<!doctype html><title>Fake checkout</title><p>Paid.</p>".to_owned()),
+            (_, "paid", _) => Ok(paid_page(return_url)),
             _ => Err(Error::conflict("the checkout session is closed")),
         }
     }
@@ -299,13 +331,14 @@ impl PaymentProvider for FakeProvider {
         let id = match open {
             Some(id) => id,
             None => sqlx::query_scalar(
-                "INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at) \
-                 VALUES ($1, $2, $3, to_timestamp($4)) RETURNING id",
+                "INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at, return_url) \
+                 VALUES ($1, $2, $3, to_timestamp($4), $5) RETURNING id",
             )
             .bind(&order.order_id)
             .bind(order.total)
             .bind(&order.currency)
             .bind(expires)
+            .bind(&order.return_url)
             .fetch_one(&mut *tx)
             .await
             .map_err(unavailable)?,

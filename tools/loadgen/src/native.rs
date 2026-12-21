@@ -687,7 +687,7 @@ const LIMIT_OFF: &str = "1000000";
 const PER_IP_OFF: &str = "100000";
 
 /// The dev profile values of `compose.yaml` + `compose.dev.yaml` the native server gets unchanged.
-pub const DEV_PROFILE: [(&str, &str); 13] = [
+pub const DEV_PROFILE: [(&str, &str); 14] = [
     ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE="),
     ("WEBHOOKS_SECRETS_KEK", "c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE="),
     ("LORE_LOGIN_AUDIENCE", "lore-cli"),
@@ -701,6 +701,7 @@ pub const DEV_PROFILE: [(&str, &str); 13] = [
     ("MAIL_PROVIDER", "log"),
     ("MAIL_FROM", "dev@localhost"),
     ("ERP_PROVIDER", "fake"),
+    ("STORE_RETURN_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080"),
 ];
 
 /// The load profile: per-IP caps and rate limits raised so the generators' one loopback address is never throttled.

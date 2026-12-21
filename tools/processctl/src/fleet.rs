@@ -258,6 +258,10 @@ pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 
 pub const PROOF_ERP_PROVIDER: &str = "fake";
 
+/// The storefront origins a `begin_payment` return URL may point at: the fleet's public HTTP
+/// port, where the monolith serves `/shop`.
+pub const PROOF_STORE_RETURN_ORIGINS: &str = "http://127.0.0.1:8080,http://localhost:8080";
+
 /// The Lore resource server every fleet flavor declares, in both topologies: lorehub's
 /// `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, and the values `tools/splitproof` asserts an
 /// exchanged token against. A web audience, which no OIDC client may carry, and a template
@@ -1213,6 +1217,9 @@ pub fn game_backend_fleet_with_environment(
     mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
     mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
     erp.env.insert("ERP_PROVIDER".into(), PROOF_ERP_PROVIDER.into());
+    store
+        .env
+        .insert("STORE_RETURN_ORIGINS".into(), PROOF_STORE_RETURN_ORIGINS.into());
 
     for service in [
         &mut accounts,
@@ -1369,6 +1376,7 @@ pub fn game_backend_monolith(
         ("MAIL_PROVIDER", PROOF_MAIL_PROVIDER.into()),
         ("MAIL_FROM", PROOF_MAIL_FROM.into()),
         ("ERP_PROVIDER", PROOF_ERP_PROVIDER.into()),
+        ("STORE_RETURN_ORIGINS", PROOF_STORE_RETURN_ORIGINS.into()),
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),

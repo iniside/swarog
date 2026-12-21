@@ -31,8 +31,9 @@ impl Storefront for Service {
         identity: Identity,
         order_id: String,
         provider: String,
+        return_url: Option<String>,
     ) -> Result<CheckoutSession, Error> {
-        Service::begin_payment(self, identity, order_id, provider).await
+        Service::begin_payment(self, identity, order_id, provider, return_url).await
     }
 
     async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {

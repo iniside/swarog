@@ -85,6 +85,20 @@ swarog_env_ensure_webhooks_kek() {
   echo "${SWAROG_INSTALLER:-install}: $file: WEBHOOKS_SECRETS_KEK generated"
 }
 
+swarog_env_ensure_store_return_origins() {
+  local file="$1" origin="$2" have=""
+  swarog_env_get have "$file" STORE_RETURN_ORIGINS || have=""
+  [ -z "$have" ] || return 0
+  (
+    umask 077
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+      echo >>"$file" || exit 1
+    fi
+    printf 'STORE_RETURN_ORIGINS=%s\n' "$origin" >>"$file" || exit 1
+  ) || { _swarog_err "writing STORE_RETURN_ORIGINS to $file failed"; return 1; }
+  echo "${SWAROG_INSTALLER:-install}: $file: STORE_RETURN_ORIGINS=$origin added"
+}
+
 swarog_env_ensure_erp_provider() {
   local file="$1" have=""
   swarog_env_get have "$file" ERP_PROVIDER || have=""
@@ -123,14 +137,16 @@ swarog_env_write() {
   esac
   [ -n "$file" ] && [ -n "$host" ] && [ "$have_features" = 1 ] || { _swarog_err "swarog_env_write: --file, --host and --features are required"; return 1; }
   swarog_module_set set "$features" || return 1
-  local has_lorehub=0 has_mail=0 has_webhooks=0 has_erp=0
+  local has_lorehub=0 has_mail=0 has_webhooks=0 has_erp=0 has_store=0
   case " $set " in *" lorehub "*) has_lorehub=1 ;; esac
   case " $set " in *" webhooks "*) has_webhooks=1 ;; esac
   case " $set " in *" mail "*) has_mail=1 ;; esac
   case " $set " in *" erp "*) has_erp=1 ;; esac
+  case " $set " in *" store "*) has_store=1 ;; esac
   if [ -e "$file" ]; then
     [ "$has_webhooks" = 0 ] || swarog_env_ensure_webhooks_kek "$file" || return 1
     [ "$has_erp" = 0 ] || swarog_env_ensure_erp_provider "$file" || return 1
+    [ "$has_store" = 0 ] || swarog_env_ensure_store_return_origins "$file" "https://$(swarog_url_host "$host")" || return 1
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
     return 0
   fi
@@ -179,6 +195,9 @@ swarog_env_write() {
       fi
       if [ "$has_erp" = 1 ]; then
         echo "ERP_PROVIDER=fake"
+      fi
+      if [ "$has_store" = 1 ]; then
+        echo "STORE_RETURN_ORIGINS=https://$url_host"
       fi
       echo "SWAROG_FEATURES=$features"
     } >"$file" || exit 1

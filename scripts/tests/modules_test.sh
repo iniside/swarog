@@ -110,7 +110,7 @@ keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
 perm_checked=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
 
-today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM ERP_PROVIDER SWAROG_FEATURES "
+today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK WEBHOOKS_SECRETS_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM ERP_PROVIDER STORE_RETURN_ORIGINS SWAROG_FEATURES "
 f="$tmp/full.env"
 log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full 2>&1)" || fail "compose profile-full write failed: $log"
 if [ "$(keys_of "$f")" = "$today_keys" ]; then
@@ -127,6 +127,8 @@ else
   fail "secret leak or missing secret: log=$log"
 fi
 [ "$issuer" = "https://[2001:db8::1]/accounts/oidc" ] && pass "an IPv6 host is bracketed in URLs" || fail "issuer=$issuer"
+swarog_env_get origins "$f" STORE_RETURN_ORIGINS
+[ "$origins" = "https://[2001:db8::1]" ] && pass "the store's return origin is the host's https origin" || fail "origins=$origins"
 if [ "$perm_checked" = 1 ]; then
   [ "$(stat -c %a "$f")" = 600 ] && pass "env file mode 600" || fail "mode $(stat -c %a "$f")"
 else
@@ -153,6 +155,17 @@ oldsum="$(cksum <"$f")"
 swarog_env_write --target compose --file "$f" --host e.example --features profile-full >/dev/null 2>&1
 [ "$(cksum <"$f")" = "$oldsum" ] && pass "an existing ERP_PROVIDER is kept on the next run" \
   || fail "ERP_PROVIDER changed on a second run"
+
+f="$tmp/oldstore.env"
+swarog_env_write --target compose --file "$f" --host s.example --features profile-shop >/dev/null 2>&1
+grep -v '^STORE_RETURN_ORIGINS=' "$f" >"$f.old" && mv "$f.old" "$f"
+log="$(swarog_env_write --target compose --file "$f" --host s.example --features profile-shop 2>&1)"
+if [ "$(grep -c '^STORE_RETURN_ORIGINS=' "$f")" = 1 ] && grep -qx 'STORE_RETURN_ORIGINS=https://s.example' "$f" \
+  && [[ "$log" == *"STORE_RETURN_ORIGINS=https://s.example added"* ]]; then
+  pass "an existing profile-shop env file without STORE_RETURN_ORIGINS gets the host's origin"
+else
+  fail "STORE_RETURN_ORIGINS not appended: log=$log keys=$(keys_of "$f")"
+fi
 
 f="$tmp/lore.env"
 swarog_env_write --target compose --file "$f" --host lore.example --features profile-lorehub >/dev/null 2>&1

@@ -32,7 +32,10 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-# The fake provider's webhook signature (HMAC-SHA256).
+# The Stripe provider's calls to api.stripe.com, through the SSRF guard and the pinned client.
+outbound = { workspace = true }
+reqwest = { workspace = true }
+# The fake and Stripe providers' webhook signatures (HMAC-SHA256).
 ring = { workspace = true }
 # The fake provider's webhook secret is stored sealed under STORE_SECRETS_KEK.
 sealing = { workspace = true }
@@ -45,5 +48,8 @@ tokio = { workspace = true }
 # The paid-transition tests install asyncevents' `bus::Transport` to count the `store.order_paid` log rows.
 asyncevents = { workspace = true }
 testdb = { workspace = true }
+# A local HTTPS double of api.stripe.com.
+outbound = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde_json = { workspace = true }
+tower = { version = "0.5", features = ["util"] }

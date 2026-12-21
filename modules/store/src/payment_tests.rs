@@ -142,7 +142,7 @@ async fn paid_through_fake(svc: &Service, f: &FakeProvider, who: Identity, produ
         .start_checkout(who.clone(), vec![line(product, 1)], unique("k-"))
         .await
         .unwrap();
-    let s = svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let s = svc.begin_payment(who, o.id.clone(), "fake".into(), None).await.unwrap();
     f.hosted_page(&session_id(&s.redirect_url), FakeAction::Pay)
         .await
         .unwrap();
@@ -250,12 +250,12 @@ async fn begin_payment_holds_one_session_per_order() {
         .unwrap();
     let first = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "fake".into())
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
         .await
         .unwrap();
     let again = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "fake".into())
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
         .await
         .unwrap();
     assert_eq!(first, again);
@@ -267,24 +267,28 @@ async fn begin_payment_holds_one_session_per_order() {
     assert_eq!(sessions, 1);
     let other = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "other".into())
+        .begin_payment(who.clone(), o.id.clone(), "other".into(), None)
         .await
         .unwrap_err();
     assert_eq!(other.status, Status::Conflict);
     let stranger = w
         .svc
-        .begin_payment(user(), o.id.clone(), "fake".into())
+        .begin_payment(user(), o.id.clone(), "fake".into(), None)
         .await
         .unwrap_err();
     assert_eq!(stranger.status, Status::NotFound);
     let unknown = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "nope".into())
+        .begin_payment(who.clone(), o.id.clone(), "nope".into(), None)
         .await
         .unwrap_err();
     assert_eq!(unknown.status, Status::Invalid);
     assert_eq!(w.svc.mark_paid(payment(&o)).await.unwrap(), PaidOutcome::Paid);
-    let paid = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap_err();
+    let paid = w
+        .svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap_err();
     assert_eq!(paid.status, Status::Conflict, "a paid order is not pending");
     cleanup(&pool, &o.id).await;
 }
@@ -302,7 +306,10 @@ async fn cancel_expires_the_provider_session() {
         .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
         .await
         .unwrap();
-    w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    w.svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap();
     expire_now(&pool, &o.id).await;
     assert_eq!(
         job_state(&pool, "expire_checkout", &o.id).await.as_deref(),
@@ -532,11 +539,15 @@ async fn a_failed_checkout_does_not_block_another_provider() {
         .unwrap();
     let down = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "down".into())
+        .begin_payment(who.clone(), o.id.clone(), "down".into(), None)
         .await
         .unwrap_err();
     assert_eq!(down.status, Status::Unavailable);
-    let session = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let session = w
+        .svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap();
     assert_eq!(session.provider, "fake");
     let held: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT provider, session_id FROM store.payment_sessions WHERE order_id = $1")
@@ -646,7 +657,11 @@ async fn the_fake_status_is_the_combined_answer_over_the_orders_sessions() {
         order_id: o.id.clone(),
         payment_ref: None,
     };
-    let first = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let first = w
+        .svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap();
     let first_id = session_id(&first.redirect_url);
     assert_eq!(f.status(&query).await.unwrap(), PaymentStatus::Open);
     f.expire_checkout(&first_id).await.unwrap();
@@ -656,6 +671,7 @@ async fn the_fake_status_is_the_combined_answer_over_the_orders_sessions() {
         order_id: o.id.clone(),
         currency: o.currency.clone(),
         total: o.total,
+        return_url: None,
     };
     let expires = SystemTime::now() + Duration::from_secs(600);
     let second = f.create_checkout(&checkout, expires).await.unwrap();
@@ -695,13 +711,18 @@ async fn each_of_two_paid_sessions_is_refunded_by_its_own_status() {
         .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
         .await
         .unwrap();
-    let first = w.svc.begin_payment(who, o.id.clone(), "fake".into()).await.unwrap();
+    let first = w
+        .svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .await
+        .unwrap();
     let first_id = session_id(&first.redirect_url);
     f.hosted_page(&first_id, FakeAction::Pay).await.unwrap();
     let checkout = CheckoutOrder {
         order_id: o.id.clone(),
         currency: o.currency.clone(),
         total: o.total,
+        return_url: None,
     };
     let second = f
         .create_checkout(&checkout, SystemTime::now() + Duration::from_secs(600))

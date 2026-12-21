@@ -52,7 +52,12 @@ fn query(contribution: &str, search: Option<&str>, queue_state: Option<&str>) ->
 }
 
 fn admin(svc: &Arc<Service>, pool: &PgPool, kek: Option<Kek>) -> StoreAdmin {
-    StoreAdmin::new(svc.clone(), Arc::new(FakeProvider::unkeyed(pool.clone(), "")), kek)
+    StoreAdmin::new(
+        svc.clone(),
+        Arc::new(FakeProvider::unkeyed(pool.clone(), "")),
+        Arc::new(StripeProvider::new()),
+        kek,
+    )
 }
 
 fn table(body: PanelBody) -> DataTable {
@@ -314,7 +319,12 @@ async fn the_secret_is_sealed_arms_the_fake_and_is_never_shown() {
     assert!(w.svc.provider(FAKE).is_none());
 
     let fake = Arc::new(FakeProvider::unkeyed(pool.clone(), ""));
-    let a = StoreAdmin::new(w.svc.clone(), fake.clone(), Some(kek(KEK_A)));
+    let a = StoreAdmin::new(
+        w.svc.clone(),
+        fake.clone(),
+        Arc::new(StripeProvider::new()),
+        Some(kek(KEK_A)),
+    );
     let second = unique("whsec-second-");
     for (value, message) in [(&first, "Secret set"), (&second, "Secret replaced")] {
         let out = a
@@ -375,4 +385,65 @@ async fn products_search_by_ref_and_tiles() {
         Primitive::KpiTiles(tiles) => assert_eq!(tiles.len(), 4),
         other => panic!("expected tiles, got {other:?}"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stripe_registers_once_both_sealed_keys_are_set() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let w = wired(&pool).await;
+    sqlx::query("DELETE FROM store.secrets WHERE name IN ($1, $2)")
+        .bind(STRIPE_SECRET_KEY)
+        .bind(STRIPE_WEBHOOK_SECRET)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stripe = Arc::new(StripeProvider::new());
+    let a = StoreAdmin::new(
+        w.svc.clone(),
+        Arc::new(FakeProvider::unkeyed(pool.clone(), "")),
+        stripe.clone(),
+        Some(kek(KEK_A)),
+    );
+    let out = a.invoke(call(SET_STRIPE_SECRETS, None, &[])).await.unwrap();
+    assert!(matches!(out, InvokeOutcome::FieldErrors(_)), "{out:?}");
+
+    let key = unique("sk_test_");
+    let out = a
+        .invoke(call(SET_STRIPE_SECRETS, None, &[(FIELD_STRIPE_KEY, &key)]))
+        .await
+        .unwrap();
+    assert_eq!(out, done("Stripe key saved; the provider registers once both are set"));
+    assert!(w.svc.provider(STRIPE).is_none());
+    assert_eq!(
+        a.stripe_provider().await.unwrap().tag.as_deref(),
+        Some("not registered")
+    );
+
+    let hook = unique("whsec_");
+    let out = a
+        .invoke(call(SET_STRIPE_SECRETS, None, &[(FIELD_STRIPE_WEBHOOK, &hook)]))
+        .await
+        .unwrap();
+    assert_eq!(out, done("Stripe keys saved; the provider is registered"));
+    assert!(w.svc.provider(STRIPE).is_some());
+    assert!(stripe.is_keyed());
+    assert_eq!(a.stripe_provider().await.unwrap().tag.as_deref(), Some("registered"));
+    let opened = secrets::load_secret(&pool, &kek(KEK_A), STRIPE_SECRET_KEY)
+        .await
+        .unwrap();
+    assert_eq!(opened.as_deref(), Some(key.as_str()));
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM store.secrets WHERE name = $1")
+        .bind(STRIPE_SECRET_KEY)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains(&key), "stored sealed");
+
+    let unsealed = admin(&w.svc, &pool, None);
+    let err = unsealed
+        .invoke(call(SET_STRIPE_SECRETS, None, &[(FIELD_STRIPE_KEY, &key)]))
+        .await
+        .unwrap_err();
+    assert_eq!(err.status, Status::Unavailable);
 }

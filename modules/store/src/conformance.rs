@@ -8,7 +8,9 @@ use opsapi::{Identity, Status};
 use storeapi::{CartLine, Offer, PriceSource, ProductDecl, ProductKind, StockLevel};
 
 use crate::admin::{StoreAdmin, REFUND};
-use crate::fake::FakeProvider;
+use crate::fake::{FakeProvider, FAKE};
+use crate::providers::stripe::StripeProvider;
+use crate::return_url::ReturnOrigins;
 use crate::service::Service;
 
 #[doc(hidden)]
@@ -21,6 +23,7 @@ const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebacke
 const PROBE_USER: &str = "00000000-0000-4000-8000-000000000000";
 const PROBE_ID: &str = "00000000-0000-4000-8000-000000000001";
 const FEED: &str = "feed";
+const RETURN_ORIGIN: &str = "http://shop.test";
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -140,6 +143,20 @@ pub fn conformance_checkout_idempotency_key_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_begin_payment_return_url_rejected(len: usize) -> bool {
+    let base = format!("{RETURN_ORIGIN}/");
+    let url = format!("{base}{}", text(len.saturating_sub(base.len())));
+    rejected(|svc| async move {
+        svc.add_provider(Arc::new(FakeProvider::unkeyed(svc.pool.clone(), "")))?;
+        svc.set_return_origins(
+            ReturnOrigins::parse(Some(RETURN_ORIGIN)).map_err(|e| opsapi::Error::internal(e.to_string()))?,
+        );
+        svc.begin_payment(Identity::user(PROBE_USER), PROBE_ID.into(), FAKE.into(), Some(url))
+            .await
+    })
+}
+
+#[doc(hidden)]
 pub fn conformance_fulfilled_fulfiller_rejected(len: usize) -> bool {
     fulfilled_rejected(text(len), "k".into())
 }
@@ -154,7 +171,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     use controlplane::Provider;
     rejected(|svc| async move {
         let fake = Arc::new(FakeProvider::unkeyed(svc.pool.clone(), ""));
-        let admin = StoreAdmin::new(Arc::new(svc), fake, None);
+        let admin = StoreAdmin::new(Arc::new(svc), fake, Arc::new(StripeProvider::new()), None);
         admin
             .invoke(controlplane::InvokeCall {
                 module: "store".into(),

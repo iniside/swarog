@@ -36,6 +36,7 @@ services:
       - MAIL_PROVIDER=log
       - MAIL_FROM=dev@localhost
       - ERP_PROVIDER=fake
+      - STORE_RETURN_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
     depends_on:
       admin-seed:
         condition: service_completed_successfully

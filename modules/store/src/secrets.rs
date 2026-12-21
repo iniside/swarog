@@ -5,6 +5,10 @@ use crate::SECRETS_KEK_ENV;
 
 pub(crate) const FAKE_WEBHOOK_SECRET: &str = "fake_webhook_secret";
 
+pub(crate) const STRIPE_SECRET_KEY: &str = "stripe_secret_key";
+
+pub(crate) const STRIPE_WEBHOOK_SECRET: &str = "stripe_webhook_secret";
+
 fn aad(name: &str) -> Vec<u8> {
     format!("store.secrets/{name}").into_bytes()
 }

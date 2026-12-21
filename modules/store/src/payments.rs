@@ -31,6 +31,7 @@ pub struct CheckoutOrder {
     pub order_id: String,
     pub currency: String,
     pub total: i64,
+    pub return_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,8 +209,12 @@ impl Service {
         identity: Identity,
         order_id: String,
         provider: String,
+        return_url: Option<String>,
     ) -> Result<CheckoutSession, Error> {
         let user = caller(&identity, "begin payment")?;
+        if let Some(url) = &return_url {
+            self.return_origins.read().map_err(internal)?.check(url)?;
+        }
         let Some(chosen) = self.provider(&provider) else {
             return Err(Error::invalid(format!("unknown payment provider {provider:?}")));
         };
@@ -293,6 +298,7 @@ impl Service {
                     order_id: order_id.clone(),
                     currency,
                     total,
+                    return_url,
                 },
                 expires,
             )

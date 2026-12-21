@@ -68,6 +68,7 @@ services:
       - MAIL_PROVIDER
       - MAIL_FROM
       - ERP_PROVIDER
+      - STORE_RETURN_ORIGINS
       - MAIL_SMTP_HOST
       - MAIL_SMTP_PORT
       - MAIL_SMTP_USERNAME

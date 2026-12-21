@@ -7,12 +7,14 @@ use sqlx::PgPool;
 use opsapi::{Error, Identity};
 
 use crate::payments::Providers;
+use crate::return_url::ReturnOrigins;
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) bus: Arc<Bus>,
     pub(crate) providers: RwLock<Providers>,
     pub(crate) auto_refund_after: Option<Duration>,
+    pub(crate) return_origins: RwLock<ReturnOrigins>,
 }
 
 impl Service {
@@ -22,6 +24,13 @@ impl Service {
             bus,
             providers: RwLock::new(Providers::default()),
             auto_refund_after,
+            return_origins: RwLock::new(ReturnOrigins::default()),
+        }
+    }
+
+    pub fn set_return_origins(&self, origins: ReturnOrigins) {
+        if let Ok(mut slot) = self.return_origins.write() {
+            *slot = origins;
         }
     }
 }

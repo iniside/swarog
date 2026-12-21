@@ -176,6 +176,8 @@ pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 pub const CURRENCY_CODE_BYTES: usize = 3;
 /// Byte cap on a payment provider or fulfiller name.
 pub const MAX_PROVIDER_NAME_BYTES: usize = 32;
+/// Byte cap on a `begin_payment` return URL.
+pub const MAX_RETURN_URL_BYTES: usize = 2048;
 /// Most lines in one checkout.
 pub const MAX_CART_LINES: usize = 50;
 /// Largest quantity of one line.
@@ -252,6 +254,11 @@ pub trait Storefront: Send + Sync {
     /// Retry-safe because the order holds at most one open session: while one is open at
     /// `provider`, a repeat returns it; while one is open at another provider, or for an order
     /// that is not `pending`, it is `Status::Conflict`.
+    ///
+    /// `return_url`, when given, is where the provider sends the customer back after paying or
+    /// cancelling: it must be at one of the store's configured storefront origins (scheme, host
+    /// and port exactly) and at most `MAX_RETURN_URL_BYTES`, else `Status::Invalid`. Omitted, the
+    /// customer is not sent back. A repeat that returns the open session keeps its first one.
     #[http(
         verb = "POST",
         path = "/store/orders/{id}/pay",
@@ -265,6 +272,7 @@ pub trait Storefront: Send + Sync {
         identity: Identity,
         order_id: String,
         provider: String,
+        return_url: Option<String>,
     ) -> Result<CheckoutSession, Error>;
 
     /// The caller's orders, one page, newest first.

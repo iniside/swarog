@@ -267,7 +267,7 @@ async function placeOrder() {
       localStorage.setItem(PENDING, JSON.stringify(p));
     }
     await call("PUT", "/shipping/orders/" + encodeURIComponent(p.order) + "/address", { address });
-    const s = await call("POST", "/store/orders/" + encodeURIComponent(p.order) + "/pay", { provider: PROVIDER });
+    const s = await call("POST", "/store/orders/" + encodeURIComponent(p.order) + "/pay", { provider: PROVIDER, return_url: location.origin + "/shop#/orders" });
     localStorage.removeItem(PENDING);
     saveCart([]);
     $("main").innerHTML = '<h1>Checkout</h1><div class="panel empty"><b>Order ' + esc(p.order) + " created.</b><div>Redirecting to the payment provider. Your reservation holds until " + esc(when(s.expires_at)) +
@@ -306,7 +306,7 @@ async function orders() {
         (s ? '<span class="badge ' + (SHIP_TONE[s.status] || "") + '">' + esc(s.status) + "</span>" : '<span class="muted">' + esc(note[o.state] || "no shipment") + "</span>") +
         '</td><td class="mono">' + (s && s.tracking ? esc(s.tracking) : "—") + '</td><td class="mono">' + money(o.total, o.currency) + "</td></tr>";
     }).join("") + "</tbody></table></div>" +
-    '<div class="muted" style="margin-top:8px">Only paid orders have a shipment. After paying on the provider page, come back here and reload.</div>';
+    '<div class="muted" style="margin-top:8px">Only paid orders have a shipment.</div>';
 }
 
 async function render() {

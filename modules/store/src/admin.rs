@@ -18,10 +18,11 @@ use sealing::Kek;
 use storeapi::SOURCE_OWN;
 
 use crate::fake::{FakeProvider, FAKE};
-use crate::secrets::{self, FAKE_WEBHOOK_SECRET};
+use crate::providers::stripe::{StripeProvider, STRIPE};
+use crate::secrets::{self, FAKE_WEBHOOK_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET};
 use crate::service::{internal, Service};
 use crate::webhooks::WEBHOOK_ROUTE;
-use crate::{arm_fake, SECRETS_KEK_ENV};
+use crate::{arm_fake, arm_stripe, SECRETS_KEK_ENV};
 
 const MODULE: &str = "store";
 const SECTION: &str = "shop";
@@ -38,11 +39,13 @@ const MISMATCHES: &str = "orders.mismatches";
 const REFUNDS: &str = "orders.refunds";
 const FAKE_PROVIDER: &str = "providers.fake";
 const FAKE_SECRET: &str = "providers.fake.secret";
+const STRIPE_PROVIDER: &str = "providers.stripe";
 
 pub(crate) const REFUND: &str = "refund";
 pub(crate) const REFUND_PAYMENT: &str = "refund-payment";
 pub(crate) const REFUND_BY_REF: &str = "refund-by-ref";
 pub(crate) const SET_SECRET: &str = "set-secret";
+pub(crate) const SET_STRIPE_SECRETS: &str = "set-stripe-secrets";
 const NEW_PRODUCT: &str = "new-product";
 const EDIT_OFFER: &str = "edit-offer";
 const SET_STOCK: &str = "set-stock";
@@ -52,6 +55,8 @@ pub(crate) const FIELD_PROVIDER: &str = "provider";
 pub(crate) const FIELD_PAYMENT_REF: &str = "payment_ref";
 const FIELD_AMOUNT: &str = "amount";
 pub(crate) const FIELD_SECRET: &str = "secret";
+pub(crate) const FIELD_STRIPE_KEY: &str = "secret_key";
+pub(crate) const FIELD_STRIPE_WEBHOOK: &str = "webhook_secret";
 
 const FILTER_SOURCE: &str = "source";
 const FILTER_OFFER: &str = "offer";
@@ -67,6 +72,9 @@ const ERP_NOTE: &str = "ERP products come from the sync and cannot be edited her
 const SECRET_NOTE: &str =
     "HMAC key that signs the fake provider's webhooks. It is stored sealed and never shown back; \
                            enter a new value to replace it.";
+const STRIPE_NOTE: &str =
+    "Stripe test-mode keys, stored sealed and never shown back. The provider is registered once both \
+                           are set; leave a field empty to keep its stored value.";
 
 /// The tabs in mockup order, with their `QueueState::key` and label.
 const TABS: [(&str, &str); 5] = [
@@ -80,12 +88,18 @@ const TABS: [(&str, &str); 5] = [
 pub(crate) struct StoreAdmin {
     svc: Arc<Service>,
     fake: Arc<FakeProvider>,
+    stripe: Arc<StripeProvider>,
     kek: Option<Kek>,
 }
 
 impl StoreAdmin {
-    pub(crate) fn new(svc: Arc<Service>, fake: Arc<FakeProvider>, kek: Option<Kek>) -> StoreAdmin {
-        StoreAdmin { svc, fake, kek }
+    pub(crate) fn new(
+        svc: Arc<Service>,
+        fake: Arc<FakeProvider>,
+        stripe: Arc<StripeProvider>,
+        kek: Option<Kek>,
+    ) -> StoreAdmin {
+        StoreAdmin { svc, fake, stripe, kek }
     }
 }
 
@@ -404,7 +418,7 @@ pub(crate) fn manifest() -> Manifest {
                 "Payment providers",
                 "Registered payment providers and their write-only secrets.",
                 Vec::new(),
-                &[FAKE_PROVIDER, FAKE_SECRET],
+                &[FAKE_PROVIDER, FAKE_SECRET, STRIPE_PROVIDER],
                 &[],
             ),
         ],
@@ -438,6 +452,15 @@ pub(crate) fn manifest() -> Manifest {
                     Point::Page(PROVIDERS_PAGE.to_string()),
                     20,
                     "Webhook secret",
+                )
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(
+                    STRIPE_PROVIDER,
+                    Point::Page(PROVIDERS_PAGE.to_string()),
+                    30,
+                    "Stripe (test mode)",
                 )
             },
         ],
@@ -502,6 +525,17 @@ pub(crate) fn manifest() -> Manifest {
                     SET_SECRET,
                     ActionPoint::PanelForm(FAKE_SECRET.to_string()),
                     "Set secret",
+                    "",
+                    10,
+                    Then::Invoke,
+                )
+            },
+            ActionDecl {
+                min_role: Role::Admin,
+                ..action(
+                    SET_STRIPE_SECRETS,
+                    ActionPoint::PanelForm(STRIPE_PROVIDER.to_string()),
+                    "Save keys",
                     "",
                     10,
                     Then::Invoke,
@@ -1003,8 +1037,12 @@ impl StoreAdmin {
     }
 
     async fn secret_set(&self) -> Result<bool, Error> {
+        self.is_stored(FAKE_WEBHOOK_SECRET).await
+    }
+
+    async fn is_stored(&self, name: &str) -> Result<bool, Error> {
         sqlx::query_scalar(SECRET_SET_SQL)
-            .bind(FAKE_WEBHOOK_SECRET)
+            .bind(name)
             .fetch_one(&self.svc.pool)
             .await
             .map_err(internal)
@@ -1161,6 +1199,76 @@ impl StoreAdmin {
         }
         Ok(done(if replaced { "Secret replaced" } else { "Secret set" }))
     }
+
+    async fn stripe_provider(&self) -> Result<PanelBody, Error> {
+        let key_set = self.is_stored(STRIPE_SECRET_KEY).await?;
+        let hook_set = self.is_stored(STRIPE_WEBHOOK_SECRET).await?;
+        let field = |name: &str, label: &str, set: bool| Field {
+            help: Some(if set { "set" } else { "not set" }.to_string()),
+            placeholder: Some(if set { "Replace…" } else { "Enter…" }.to_string()),
+            ..string_field(name, label)
+        };
+        let fields = vec![
+            field(FIELD_STRIPE_KEY, "Secret key (sk_test_…)", key_set),
+            field(FIELD_STRIPE_WEBHOOK, "Webhook signing secret (whsec_…)", hook_set),
+        ];
+        let mut body = PanelBody::new(Primitive::Form(form(fields, "Save")));
+        body.meta = Some(format!(
+            "{STRIPE_NOTE} Webhook endpoint: {}",
+            WEBHOOK_ROUTE.replace("{provider}", STRIPE)
+        ));
+        let registered = self.svc.provider_names().iter().any(|n| n == STRIPE);
+        body.tag = Some(if registered { "registered" } else { "not registered" }.to_string());
+        if self.kek.is_none() {
+            body.banner = Some(Banner {
+                tone: Tone::Warn,
+                text: format!(
+                    "{SECRETS_KEK_ENV} is not set: no secret can be stored, so the provider stays unregistered."
+                ),
+            });
+        }
+        Ok(body)
+    }
+
+    async fn set_stripe_secrets(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let Some(kek) = &self.kek else {
+            return Err(Error::unavailable(format!(
+                "store: {SECRETS_KEK_ENV} is not set, so no secret can be stored"
+            )));
+        };
+        let value = |field: &str| {
+            req.input
+                .get(field)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        let entered = [
+            (STRIPE_SECRET_KEY, value(FIELD_STRIPE_KEY)),
+            (STRIPE_WEBHOOK_SECRET, value(FIELD_STRIPE_WEBHOOK)),
+        ];
+        if entered.iter().all(|(_, v)| v.is_none()) {
+            return Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
+                FIELD_STRIPE_KEY.to_string(),
+                "Enter a key or a webhook secret".to_string(),
+            )])));
+        }
+        for (name, v) in &entered {
+            if let Some(v) = v {
+                secrets::store_secret(&self.svc.pool, kek, name, v)
+                    .await
+                    .map_err(internal)?;
+            }
+        }
+        if arm_stripe(&self.svc, &self.stripe, kek).await {
+            return Ok(done("Stripe keys saved; the provider is registered"));
+        }
+        if self.is_stored(STRIPE_SECRET_KEY).await? && self.is_stored(STRIPE_WEBHOOK_SECRET).await? {
+            return Err(internal(
+                "store: the Stripe keys are stored but the provider was not registered; see the log",
+            ));
+        }
+        Ok(done("Stripe key saved; the provider registers once both are set"))
+    }
 }
 
 fn product_row(r: ProductRow) -> Row {
@@ -1282,6 +1390,7 @@ impl Provider for StoreAdmin {
             REFUNDS => self.refunds().await,
             FAKE_PROVIDER => self.fake_provider().await,
             FAKE_SECRET => self.fake_secret().await,
+            STRIPE_PROVIDER => self.stripe_provider().await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -1306,6 +1415,7 @@ impl Provider for StoreAdmin {
             }
             REFUND_BY_REF => self.refund_by_ref(&req).await,
             SET_SECRET => self.set_secret(&req).await,
+            SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }

@@ -5689,7 +5689,9 @@ dependencies = [
  "futures",
  "lifecycle",
  "opsapi",
+ "outbound",
  "registry",
+ "reqwest",
  "ring",
  "schedulerevents",
  "sealing",
@@ -5701,6 +5703,7 @@ dependencies = [
  "storerpc",
  "testdb",
  "tokio",
+ "tower",
  "tracing",
 ]
 

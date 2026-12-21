@@ -55,6 +55,8 @@ fn page_uses_the_buyer_op_routes() {
         "postal_code",
         "stock.available",
         "redirect_url",
+        "return_url",
+        "/shop#/orders",
     ] {
         assert!(INDEX_HTML.contains(needle), "the page no longer mentions {needle}");
     }

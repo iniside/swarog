@@ -4,18 +4,29 @@ use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use opsapi::{Error, Status};
 
-use crate::fake::{FakeAction, FakeProvider};
+use crate::fake::{FakeAction, FakeProvider, HostedPage};
 use crate::payments::{provider_error, ProviderFact, SignedWebhook, WebhookSink};
 use crate::service::{internal, Service};
 
 pub(crate) const WEBHOOK_ROUTE: &str = "/store/webhooks/{provider}";
 
 pub(crate) const FAKE_PAY_ROUTE: &str = "/store/pay/fake/{session}";
+
+/// The order a payment belongs to: the order it paid, else the order it arrived for as a mismatch,
+/// else the order of the refund queued for it (a refunded mismatch leaves only that job).
+const ORDER_BY_PAYMENT_SQL: &str = "\
+SELECT order_id FROM ( \
+  SELECT id AS order_id, 0 AS pick FROM store.orders WHERE paid_provider = $1 AND payment_ref = $2 \
+  UNION ALL \
+  SELECT order_id, 1 FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 \
+  UNION ALL \
+  SELECT order_id, 2 FROM store.payment_jobs WHERE kind = 'refund' AND provider = $1 AND ref = $2 \
+) p ORDER BY pick LIMIT 1";
 
 const INBOX_SQL: &str = "\
 INSERT INTO store.webhook_inbox (provider, event_id, order_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
@@ -39,9 +50,28 @@ impl Service {
         let Some(verifier) = self.provider(provider) else {
             return Err(Error::not_found(format!("no payment provider {provider:?}")));
         };
-        let Some(event) = verifier.verify_webhook(headers, body).map_err(provider_error)? else {
+        let Some(mut event) = verifier.verify_webhook(headers, body).map_err(provider_error)? else {
             return Ok(WebhookOutcome::Ignored);
         };
+        if let ProviderFact::Reversed(r) = &mut event.fact {
+            if r.order_id.is_empty() {
+                let found: Option<String> = sqlx::query_scalar(ORDER_BY_PAYMENT_SQL)
+                    .bind(provider)
+                    .bind(&r.payment_ref)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(internal)?;
+                // No payment the store holds yet: the paid event may still be on its way, so the
+                // provider is asked to redeliver rather than told the reversal was taken.
+                let Some(order_id) = found else {
+                    return Err(Error::unavailable(format!(
+                        "{provider}: no order holds payment {:?} yet",
+                        r.payment_ref
+                    )));
+                };
+                r.order_id = order_id;
+            }
+        }
         let order_id = match &event.fact {
             ProviderFact::Paid(p) => &p.order_id,
             ProviderFact::Reversed(r) => &r.order_id,
@@ -109,7 +139,8 @@ async fn webhook(svc: Arc<Service>, provider: String, headers: HeaderMap, body: 
 
 async fn hosted(fake: Arc<FakeProvider>, session: String, action: FakeAction) -> Response {
     match fake.hosted_page(&session, action).await {
-        Ok(page) => Html(page).into_response(),
+        Ok(HostedPage::Page(page)) => Html(page).into_response(),
+        Ok(HostedPage::Return(url)) => Redirect::to(&url).into_response(),
         Err(e) => refused(e),
     }
 }

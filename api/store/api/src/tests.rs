@@ -92,6 +92,16 @@ fn begin_payment_takes_the_order_from_the_path() {
 }
 
 #[test]
+fn begin_payment_without_a_return_url_still_decodes() {
+    let old: storefront_rpc::BeginPaymentRequest = serde_json::from_slice(br#"{"provider":"fake"}"#).unwrap();
+    assert_eq!(old.provider, "fake");
+    assert_eq!(old.return_url, None);
+    let new: storefront_rpc::BeginPaymentRequest =
+        serde_json::from_value(json!({"provider": "fake", "return_url": "http://shop.test/shop#/orders"})).unwrap();
+    assert_eq!(new.return_url.as_deref(), Some("http://shop.test/shop#/orders"));
+}
+
+#[test]
 fn enums_on_the_wire() {
     assert_eq!(serde_json::to_value(ProductKind::Physical).unwrap(), json!("physical"));
     assert_eq!(serde_json::to_value(PriceSource::Fiat).unwrap(), json!("fiat"));

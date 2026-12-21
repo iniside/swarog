@@ -461,6 +461,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("storage.put", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call, with its own \"storage put key\" CapCase on User::put and the same status discrimination — both halves sit in the table's btree primary key, where an uncapped value is a 54000 no error mapping can turn into the 400 the contract promises" }),
         (key("storage.put", "value", External), Validated { cap: storageapi::MAX_VALUE_BYTES, basis: "storage::service::validate_value checks the byte length BEFORE it parses the document, inside User::put and ahead of the store. This cap is deliberately NOT paired with storage_value_len_check: the CHECK measures NORMALIZED jsonb text — whitespace dropped, keys reordered, escapes and numbers rewritten — which is a different byte string at a deliberately different number, so it is a backstop rather than a twin and the COLUMN_CAPS pairing must exclude it. The \"storage put value\" CapCase drives User::put ITSELF with a document that is well-formed at every length, so only its length can decide the verdict" }),
         (key("store.beginPayment", "order_id", External), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
+        (key("store.beginPayment", "return_url", External), Validated { cap: storeapi::MAX_RETURN_URL_BYTES, basis: "store::return_url::ReturnOrigins::check refuses a value over MAX_RETURN_URL_BYTES bytes, one with whitespace, a control byte or a quote, and one whose scheme://host:port is not exactly in STORE_RETURN_ORIGINS, right after the caller identity in Service::begin_payment and before the provider lookup. The \"store begin payment return url\" CapCase drives begin_payment ITSELF against a pool that cannot connect, with a registered fake and an allowed origin, so at the cap it answers Internal and over it Invalid" }),
         (key("store.beginPayment", "provider", External), Opaque { rationale: "a closed vocabulary, not free text: store::Service::begin_payment resolves the name in the provider registry first and answers Invalid(\"unknown payment provider\") for any name no provider registered, before the transaction opens, so only a registered name is ever stored" }),
         (key("store.getMyOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.getProduct", "product_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
@@ -4507,6 +4508,16 @@ fn store() -> Entry {
                         bad_value: "soon",
                         expect: "STORE_AUTO_REFUND_AFTER",
                     },
+                    EnvCase {
+                        var: "STORE_RETURN_ORIGINS",
+                        bad_value: "shop.example",
+                        expect: "STORE_RETURN_ORIGINS",
+                    },
+                    EnvCase {
+                        var: "STORE_RETURN_ORIGINS",
+                        bad_value: "http://shop.example/orders",
+                        expect: "STORE_RETURN_ORIGINS",
+                    },
                 ])),
             ),
             (
@@ -4594,6 +4605,15 @@ fn store() -> Entry {
                         probe: Arc::new(store::conformance::conformance_checkout_idempotency_key_rejected),
                     },
                     CapCase {
+                        name: "store begin payment return url",
+                        cap: storeapi::MAX_RETURN_URL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.beginPayment", "return_url")],
+                        probe: Arc::new(store::conformance::conformance_begin_payment_return_url_rejected),
+                    },
+                    CapCase {
                         name: "store report fulfilled fulfiller",
                         cap: store::conformance::MAX_FULFILLER_BYTES,
                         exact: false,
@@ -4624,7 +4644,7 @@ fn store() -> Entry {
             ),
             (
                 Convention::InfraOutage503,
-                na("store declares no requires() and holds no capability handle; its only payment provider is the in-process fake, so no remote dependency's outage needs classifying, and a failed Postgres read or write is a 500"),
+                na("store has no credential verifier; its one remote dependency is Stripe, whose outage the provider classifies as ProviderError::Unavailable and the store answers as 503 (store's stripe tests), and a failed Postgres read or write is a 500"),
             ),
             (Convention::ArgonParity, na("store performs no password hashing")),
         ],
