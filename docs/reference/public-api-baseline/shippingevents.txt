@@ -1,0 +1,54 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod shippingevents
+pub enum shippingevents::Status
+pub shippingevents::Status::Awaiting
+pub shippingevents::Status::Cancelled
+pub shippingevents::Status::Delivered
+pub shippingevents::Status::Shipped
+impl core::clone::Clone for shippingevents::Status
+pub fn shippingevents::Status::clone(&self) -> Self
+impl core::cmp::Eq for shippingevents::Status
+impl core::cmp::PartialEq for shippingevents::Status
+pub fn shippingevents::Status::eq(&self, &Self) -> bool
+impl core::fmt::Debug for shippingevents::Status
+pub fn shippingevents::Status::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for shippingevents::Status
+impl core::marker::StructuralPartialEq for shippingevents::Status
+impl serde_core::ser::Serialize for shippingevents::Status
+pub fn shippingevents::Status::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingevents::Status
+pub fn shippingevents::Status::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingevents::Status
+impl core::marker::Freeze for shippingevents::Status
+impl core::marker::Send for shippingevents::Status
+impl core::marker::Sync for shippingevents::Status
+impl core::marker::Unpin for shippingevents::Status
+impl core::marker::UnsafeUnpin for shippingevents::Status
+impl core::panic::unwind_safe::RefUnwindSafe for shippingevents::Status
+impl core::panic::unwind_safe::UnwindSafe for shippingevents::Status
+pub struct shippingevents::StatusChanged
+pub shippingevents::StatusChanged::order_id: alloc::string::String
+pub shippingevents::StatusChanged::status: shippingevents::Status
+pub shippingevents::StatusChanged::tracking: alloc::string::String
+pub shippingevents::StatusChanged::user_id: alloc::string::String
+impl core::clone::Clone for shippingevents::StatusChanged
+pub fn shippingevents::StatusChanged::clone(&self) -> Self
+impl core::cmp::Eq for shippingevents::StatusChanged
+impl core::cmp::PartialEq for shippingevents::StatusChanged
+pub fn shippingevents::StatusChanged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for shippingevents::StatusChanged
+pub fn shippingevents::StatusChanged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for shippingevents::StatusChanged
+impl serde_core::ser::Serialize for shippingevents::StatusChanged
+pub fn shippingevents::StatusChanged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingevents::StatusChanged
+pub fn shippingevents::StatusChanged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingevents::StatusChanged
+impl core::marker::Freeze for shippingevents::StatusChanged
+impl core::marker::Send for shippingevents::StatusChanged
+impl core::marker::Sync for shippingevents::StatusChanged
+impl core::marker::Unpin for shippingevents::StatusChanged
+impl core::marker::UnsafeUnpin for shippingevents::StatusChanged
+impl core::panic::unwind_safe::RefUnwindSafe for shippingevents::StatusChanged
+impl core::panic::unwind_safe::UnwindSafe for shippingevents::StatusChanged
+pub static shippingevents::STATUS_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<shippingevents::StatusChanged>>

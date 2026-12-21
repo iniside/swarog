@@ -338,6 +338,7 @@ storage.put	key	external
 storage.put	value	external
 store.beginPayment	order_id	external
 store.beginPayment	provider	external
+store.beginPayment	return_url	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external
 store.listProducts	cursor	external

@@ -1,0 +1,106 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod storeevents
+pub enum storeevents::RefundReason
+pub storeevents::RefundReason::Chargeback
+pub storeevents::RefundReason::Refund
+impl core::clone::Clone for storeevents::RefundReason
+pub fn storeevents::RefundReason::clone(&self) -> Self
+impl core::cmp::Eq for storeevents::RefundReason
+impl core::cmp::PartialEq for storeevents::RefundReason
+pub fn storeevents::RefundReason::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeevents::RefundReason
+pub fn storeevents::RefundReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeevents::RefundReason
+impl core::marker::StructuralPartialEq for storeevents::RefundReason
+impl serde_core::ser::Serialize for storeevents::RefundReason
+pub fn storeevents::RefundReason::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeevents::RefundReason
+pub fn storeevents::RefundReason::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeevents::RefundReason
+impl core::marker::Freeze for storeevents::RefundReason
+impl core::marker::Send for storeevents::RefundReason
+impl core::marker::Sync for storeevents::RefundReason
+impl core::marker::Unpin for storeevents::RefundReason
+impl core::marker::UnsafeUnpin for storeevents::RefundReason
+impl core::panic::unwind_safe::RefUnwindSafe for storeevents::RefundReason
+impl core::panic::unwind_safe::UnwindSafe for storeevents::RefundReason
+pub struct storeevents::Line
+pub storeevents::Line::external_ref: alloc::string::String
+pub storeevents::Line::index: u32
+pub storeevents::Line::kind: alloc::string::String
+pub storeevents::Line::product_id: alloc::string::String
+pub storeevents::Line::quantity: i64
+pub storeevents::Line::source: alloc::string::String
+pub storeevents::Line::unit_price: i64
+impl core::clone::Clone for storeevents::Line
+pub fn storeevents::Line::clone(&self) -> Self
+impl core::cmp::Eq for storeevents::Line
+impl core::cmp::PartialEq for storeevents::Line
+pub fn storeevents::Line::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeevents::Line
+pub fn storeevents::Line::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeevents::Line
+impl serde_core::ser::Serialize for storeevents::Line
+pub fn storeevents::Line::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeevents::Line
+pub fn storeevents::Line::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeevents::Line
+impl core::marker::Freeze for storeevents::Line
+impl core::marker::Send for storeevents::Line
+impl core::marker::Sync for storeevents::Line
+impl core::marker::Unpin for storeevents::Line
+impl core::marker::UnsafeUnpin for storeevents::Line
+impl core::panic::unwind_safe::RefUnwindSafe for storeevents::Line
+impl core::panic::unwind_safe::UnwindSafe for storeevents::Line
+pub struct storeevents::OrderPaid
+pub storeevents::OrderPaid::currency: alloc::string::String
+pub storeevents::OrderPaid::lines: alloc::vec::Vec<storeevents::Line>
+pub storeevents::OrderPaid::order_id: alloc::string::String
+pub storeevents::OrderPaid::total: i64
+pub storeevents::OrderPaid::user_id: alloc::string::String
+impl core::clone::Clone for storeevents::OrderPaid
+pub fn storeevents::OrderPaid::clone(&self) -> Self
+impl core::cmp::Eq for storeevents::OrderPaid
+impl core::cmp::PartialEq for storeevents::OrderPaid
+pub fn storeevents::OrderPaid::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeevents::OrderPaid
+pub fn storeevents::OrderPaid::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeevents::OrderPaid
+impl serde_core::ser::Serialize for storeevents::OrderPaid
+pub fn storeevents::OrderPaid::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeevents::OrderPaid
+pub fn storeevents::OrderPaid::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeevents::OrderPaid
+impl core::marker::Freeze for storeevents::OrderPaid
+impl core::marker::Send for storeevents::OrderPaid
+impl core::marker::Sync for storeevents::OrderPaid
+impl core::marker::Unpin for storeevents::OrderPaid
+impl core::marker::UnsafeUnpin for storeevents::OrderPaid
+impl core::panic::unwind_safe::RefUnwindSafe for storeevents::OrderPaid
+impl core::panic::unwind_safe::UnwindSafe for storeevents::OrderPaid
+pub struct storeevents::OrderRefunded
+pub storeevents::OrderRefunded::lines: alloc::vec::Vec<storeevents::Line>
+pub storeevents::OrderRefunded::order_id: alloc::string::String
+pub storeevents::OrderRefunded::reason: storeevents::RefundReason
+impl core::clone::Clone for storeevents::OrderRefunded
+pub fn storeevents::OrderRefunded::clone(&self) -> Self
+impl core::cmp::Eq for storeevents::OrderRefunded
+impl core::cmp::PartialEq for storeevents::OrderRefunded
+pub fn storeevents::OrderRefunded::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeevents::OrderRefunded
+pub fn storeevents::OrderRefunded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeevents::OrderRefunded
+impl serde_core::ser::Serialize for storeevents::OrderRefunded
+pub fn storeevents::OrderRefunded::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeevents::OrderRefunded
+pub fn storeevents::OrderRefunded::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeevents::OrderRefunded
+impl core::marker::Freeze for storeevents::OrderRefunded
+impl core::marker::Send for storeevents::OrderRefunded
+impl core::marker::Sync for storeevents::OrderRefunded
+impl core::marker::Unpin for storeevents::OrderRefunded
+impl core::marker::UnsafeUnpin for storeevents::OrderRefunded
+impl core::panic::unwind_safe::RefUnwindSafe for storeevents::OrderRefunded
+impl core::panic::unwind_safe::UnwindSafe for storeevents::OrderRefunded
+pub static storeevents::ORDER_PAID: std::sync::lazy_lock::LazyLock<bus::EventType<storeevents::OrderPaid>>
+pub static storeevents::ORDER_REFUNDED: std::sync::lazy_lock::LazyLock<bus::EventType<storeevents::OrderRefunded>>

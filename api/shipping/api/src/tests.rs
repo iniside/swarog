@@ -137,7 +137,7 @@ fn caps_are_positive_and_pinned() {
     assert_eq!(COUNTRY_CODE_BYTES, 2);
     assert_eq!(MAX_PAGE_LIMIT, 100);
     assert_eq!(DEFAULT_PAGE_LIMIT, 50);
-    assert!(DEFAULT_PAGE_LIMIT > 0 && DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT);
+    const { assert!(DEFAULT_PAGE_LIMIT > 0 && DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT) };
 }
 
 #[test]

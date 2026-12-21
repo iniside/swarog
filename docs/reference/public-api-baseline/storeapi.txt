@@ -1,0 +1,847 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod storeapi
+pub mod storeapi::catalog_feed_rpc
+pub struct storeapi::catalog_feed_rpc::RetireRequest
+pub storeapi::catalog_feed_rpc::RetireRequest::external_ref: alloc::string::String
+pub storeapi::catalog_feed_rpc::RetireRequest::source: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::RetireRequest
+pub fn storeapi::catalog_feed_rpc::RetireRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::RetireRequest
+pub fn storeapi::catalog_feed_rpc::RetireRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::RetireRequest
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::RetireRequest
+impl core::marker::Send for storeapi::catalog_feed_rpc::RetireRequest
+impl core::marker::Sync for storeapi::catalog_feed_rpc::RetireRequest
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::RetireRequest
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::RetireRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::RetireRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::RetireRequest
+pub struct storeapi::catalog_feed_rpc::RetireResponse
+pub storeapi::catalog_feed_rpc::RetireResponse::err: alloc::string::String
+pub storeapi::catalog_feed_rpc::RetireResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::RetireResponse
+pub fn storeapi::catalog_feed_rpc::RetireResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::RetireResponse
+pub fn storeapi::catalog_feed_rpc::RetireResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::RetireResponse
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::RetireResponse
+impl core::marker::Send for storeapi::catalog_feed_rpc::RetireResponse
+impl core::marker::Sync for storeapi::catalog_feed_rpc::RetireResponse
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::RetireResponse
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::RetireResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::RetireResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::RetireResponse
+pub struct storeapi::catalog_feed_rpc::SetStockRequest
+pub storeapi::catalog_feed_rpc::SetStockRequest::levels: alloc::vec::Vec<storeapi::StockLevel>
+pub storeapi::catalog_feed_rpc::SetStockRequest::reflected_orders: alloc::vec::Vec<alloc::string::String>
+pub storeapi::catalog_feed_rpc::SetStockRequest::source: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::SetStockRequest
+pub fn storeapi::catalog_feed_rpc::SetStockRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::SetStockRequest
+pub fn storeapi::catalog_feed_rpc::SetStockRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::marker::Send for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::marker::Sync for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::SetStockRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::SetStockRequest
+pub struct storeapi::catalog_feed_rpc::SetStockResponse
+pub storeapi::catalog_feed_rpc::SetStockResponse::err: alloc::string::String
+pub storeapi::catalog_feed_rpc::SetStockResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::SetStockResponse
+pub fn storeapi::catalog_feed_rpc::SetStockResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::SetStockResponse
+pub fn storeapi::catalog_feed_rpc::SetStockResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::marker::Send for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::marker::Sync for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::SetStockResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::SetStockResponse
+pub struct storeapi::catalog_feed_rpc::UpsertProductsRequest
+pub storeapi::catalog_feed_rpc::UpsertProductsRequest::decls: alloc::vec::Vec<storeapi::ProductDecl>
+pub storeapi::catalog_feed_rpc::UpsertProductsRequest::source: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::UpsertProductsRequest
+pub fn storeapi::catalog_feed_rpc::UpsertProductsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::UpsertProductsRequest
+pub fn storeapi::catalog_feed_rpc::UpsertProductsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::marker::Send for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::marker::Sync for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsRequest
+pub struct storeapi::catalog_feed_rpc::UpsertProductsResponse
+pub storeapi::catalog_feed_rpc::UpsertProductsResponse::err: alloc::string::String
+pub storeapi::catalog_feed_rpc::UpsertProductsResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::UpsertProductsResponse
+pub fn storeapi::catalog_feed_rpc::UpsertProductsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::UpsertProductsResponse
+pub fn storeapi::catalog_feed_rpc::UpsertProductsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::marker::Send for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::marker::Sync for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsResponse
+pub const storeapi::catalog_feed_rpc::METHOD_RETIRE: &str
+pub const storeapi::catalog_feed_rpc::METHOD_SET_STOCK: &str
+pub const storeapi::catalog_feed_rpc::METHOD_UPSERT_PRODUCTS: &str
+pub const storeapi::catalog_feed_rpc::REGISTRY_KEY: &str
+pub fn storeapi::catalog_feed_rpc::describe() -> opsapi::DescribeManifest
+pub fn storeapi::catalog_feed_rpc::operations(alloc::rcs::arc::Arc<(dyn storeapi::CatalogFeed + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn storeapi::catalog_feed_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn storeapi::catalog_feed_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod storeapi::fulfillment_rpc
+pub struct storeapi::fulfillment_rpc::ReportFulfilledRequest
+pub storeapi::fulfillment_rpc::ReportFulfilledRequest::fulfiller: alloc::string::String
+pub storeapi::fulfillment_rpc::ReportFulfilledRequest::idempotency_key: alloc::string::String
+pub storeapi::fulfillment_rpc::ReportFulfilledRequest::order_id: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::fulfillment_rpc::ReportFulfilledRequest
+pub fn storeapi::fulfillment_rpc::ReportFulfilledRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::fulfillment_rpc::ReportFulfilledRequest
+pub fn storeapi::fulfillment_rpc::ReportFulfilledRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::marker::Freeze for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::marker::Send for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::marker::Sync for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::marker::Unpin for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::marker::UnsafeUnpin for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::fulfillment_rpc::ReportFulfilledRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::fulfillment_rpc::ReportFulfilledRequest
+pub struct storeapi::fulfillment_rpc::ReportFulfilledResponse
+pub storeapi::fulfillment_rpc::ReportFulfilledResponse::err: alloc::string::String
+pub storeapi::fulfillment_rpc::ReportFulfilledResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for storeapi::fulfillment_rpc::ReportFulfilledResponse
+pub fn storeapi::fulfillment_rpc::ReportFulfilledResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::fulfillment_rpc::ReportFulfilledResponse
+pub fn storeapi::fulfillment_rpc::ReportFulfilledResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::marker::Freeze for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::marker::Send for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::marker::Sync for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::marker::Unpin for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::marker::UnsafeUnpin for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::fulfillment_rpc::ReportFulfilledResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::fulfillment_rpc::ReportFulfilledResponse
+pub const storeapi::fulfillment_rpc::METHOD_REPORT_FULFILLED: &str
+pub const storeapi::fulfillment_rpc::REGISTRY_KEY: &str
+pub fn storeapi::fulfillment_rpc::describe() -> opsapi::DescribeManifest
+pub fn storeapi::fulfillment_rpc::operations(alloc::rcs::arc::Arc<(dyn storeapi::Fulfillment + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn storeapi::fulfillment_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn storeapi::fulfillment_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod storeapi::orders_rpc
+pub struct storeapi::orders_rpc::OrderOwnerRequest
+pub storeapi::orders_rpc::OrderOwnerRequest::order_id: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::orders_rpc::OrderOwnerRequest
+pub fn storeapi::orders_rpc::OrderOwnerRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::orders_rpc::OrderOwnerRequest
+pub fn storeapi::orders_rpc::OrderOwnerRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::orders_rpc::OrderOwnerRequest
+impl core::marker::Freeze for storeapi::orders_rpc::OrderOwnerRequest
+impl core::marker::Send for storeapi::orders_rpc::OrderOwnerRequest
+impl core::marker::Sync for storeapi::orders_rpc::OrderOwnerRequest
+impl core::marker::Unpin for storeapi::orders_rpc::OrderOwnerRequest
+impl core::marker::UnsafeUnpin for storeapi::orders_rpc::OrderOwnerRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::orders_rpc::OrderOwnerRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::orders_rpc::OrderOwnerRequest
+pub struct storeapi::orders_rpc::OrderOwnerResponse
+pub storeapi::orders_rpc::OrderOwnerResponse::err: alloc::string::String
+pub storeapi::orders_rpc::OrderOwnerResponse::status: opsapi::Status
+pub storeapi::orders_rpc::OrderOwnerResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::orders_rpc::OrderOwnerResponse
+pub fn storeapi::orders_rpc::OrderOwnerResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::orders_rpc::OrderOwnerResponse
+pub fn storeapi::orders_rpc::OrderOwnerResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::orders_rpc::OrderOwnerResponse
+impl core::marker::Freeze for storeapi::orders_rpc::OrderOwnerResponse
+impl core::marker::Send for storeapi::orders_rpc::OrderOwnerResponse
+impl core::marker::Sync for storeapi::orders_rpc::OrderOwnerResponse
+impl core::marker::Unpin for storeapi::orders_rpc::OrderOwnerResponse
+impl core::marker::UnsafeUnpin for storeapi::orders_rpc::OrderOwnerResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::orders_rpc::OrderOwnerResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::orders_rpc::OrderOwnerResponse
+pub const storeapi::orders_rpc::METHOD_ORDER_OWNER: &str
+pub const storeapi::orders_rpc::REGISTRY_KEY: &str
+pub fn storeapi::orders_rpc::describe() -> opsapi::DescribeManifest
+pub fn storeapi::orders_rpc::operations(alloc::rcs::arc::Arc<(dyn storeapi::Orders + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn storeapi::orders_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn storeapi::orders_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod storeapi::storefront_rpc
+pub struct storeapi::storefront_rpc::BeginPaymentRequest
+pub storeapi::storefront_rpc::BeginPaymentRequest::order_id: alloc::string::String
+pub storeapi::storefront_rpc::BeginPaymentRequest::provider: alloc::string::String
+pub storeapi::storefront_rpc::BeginPaymentRequest::return_url: core::option::Option<alloc::string::String>
+impl core::default::Default for storeapi::storefront_rpc::BeginPaymentRequest
+pub fn storeapi::storefront_rpc::BeginPaymentRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::BeginPaymentRequest
+pub fn storeapi::storefront_rpc::BeginPaymentRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::BeginPaymentRequest where storeapi::storefront_rpc::BeginPaymentRequest: core::default::Default
+pub fn storeapi::storefront_rpc::BeginPaymentRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::marker::Send for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::marker::Sync for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::BeginPaymentRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::BeginPaymentRequest
+pub struct storeapi::storefront_rpc::BeginPaymentResponse
+pub storeapi::storefront_rpc::BeginPaymentResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::BeginPaymentResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::BeginPaymentResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::BeginPaymentResponse
+pub fn storeapi::storefront_rpc::BeginPaymentResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::BeginPaymentResponse
+pub fn storeapi::storefront_rpc::BeginPaymentResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::marker::Send for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::marker::Sync for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::BeginPaymentResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::BeginPaymentResponse
+pub struct storeapi::storefront_rpc::GetMyOrderRequest
+pub storeapi::storefront_rpc::GetMyOrderRequest::order_id: alloc::string::String
+impl core::default::Default for storeapi::storefront_rpc::GetMyOrderRequest
+pub fn storeapi::storefront_rpc::GetMyOrderRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetMyOrderRequest
+pub fn storeapi::storefront_rpc::GetMyOrderRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetMyOrderRequest where storeapi::storefront_rpc::GetMyOrderRequest: core::default::Default
+pub fn storeapi::storefront_rpc::GetMyOrderRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::marker::Send for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::marker::Sync for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetMyOrderRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetMyOrderRequest
+pub struct storeapi::storefront_rpc::GetMyOrderResponse
+pub storeapi::storefront_rpc::GetMyOrderResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::GetMyOrderResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::GetMyOrderResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetMyOrderResponse
+pub fn storeapi::storefront_rpc::GetMyOrderResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetMyOrderResponse
+pub fn storeapi::storefront_rpc::GetMyOrderResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::marker::Send for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::marker::Sync for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetMyOrderResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetMyOrderResponse
+pub struct storeapi::storefront_rpc::GetProductRequest
+pub storeapi::storefront_rpc::GetProductRequest::product_id: alloc::string::String
+impl core::default::Default for storeapi::storefront_rpc::GetProductRequest
+pub fn storeapi::storefront_rpc::GetProductRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetProductRequest
+pub fn storeapi::storefront_rpc::GetProductRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetProductRequest where storeapi::storefront_rpc::GetProductRequest: core::default::Default
+pub fn storeapi::storefront_rpc::GetProductRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetProductRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::GetProductRequest
+impl core::marker::Send for storeapi::storefront_rpc::GetProductRequest
+impl core::marker::Sync for storeapi::storefront_rpc::GetProductRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::GetProductRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetProductRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetProductRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetProductRequest
+pub struct storeapi::storefront_rpc::GetProductResponse
+pub storeapi::storefront_rpc::GetProductResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::GetProductResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::GetProductResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetProductResponse
+pub fn storeapi::storefront_rpc::GetProductResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetProductResponse
+pub fn storeapi::storefront_rpc::GetProductResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetProductResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::GetProductResponse
+impl core::marker::Send for storeapi::storefront_rpc::GetProductResponse
+impl core::marker::Sync for storeapi::storefront_rpc::GetProductResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::GetProductResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetProductResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetProductResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetProductResponse
+pub struct storeapi::storefront_rpc::ListProductsRequest
+pub storeapi::storefront_rpc::ListProductsRequest::cursor: alloc::string::String
+pub storeapi::storefront_rpc::ListProductsRequest::limit: i64
+impl core::default::Default for storeapi::storefront_rpc::ListProductsRequest
+pub fn storeapi::storefront_rpc::ListProductsRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::ListProductsRequest
+pub fn storeapi::storefront_rpc::ListProductsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::ListProductsRequest where storeapi::storefront_rpc::ListProductsRequest: core::default::Default
+pub fn storeapi::storefront_rpc::ListProductsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::ListProductsRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::ListProductsRequest
+impl core::marker::Send for storeapi::storefront_rpc::ListProductsRequest
+impl core::marker::Sync for storeapi::storefront_rpc::ListProductsRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::ListProductsRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::ListProductsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::ListProductsRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::ListProductsRequest
+pub struct storeapi::storefront_rpc::ListProductsResponse
+pub storeapi::storefront_rpc::ListProductsResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::ListProductsResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::ListProductsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::ListProductsResponse
+pub fn storeapi::storefront_rpc::ListProductsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::ListProductsResponse
+pub fn storeapi::storefront_rpc::ListProductsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::ListProductsResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::ListProductsResponse
+impl core::marker::Send for storeapi::storefront_rpc::ListProductsResponse
+impl core::marker::Sync for storeapi::storefront_rpc::ListProductsResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::ListProductsResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::ListProductsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::ListProductsResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::ListProductsResponse
+pub struct storeapi::storefront_rpc::MyOrdersRequest
+pub storeapi::storefront_rpc::MyOrdersRequest::cursor: alloc::string::String
+pub storeapi::storefront_rpc::MyOrdersRequest::limit: i64
+impl core::default::Default for storeapi::storefront_rpc::MyOrdersRequest
+pub fn storeapi::storefront_rpc::MyOrdersRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::MyOrdersRequest
+pub fn storeapi::storefront_rpc::MyOrdersRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::MyOrdersRequest where storeapi::storefront_rpc::MyOrdersRequest: core::default::Default
+pub fn storeapi::storefront_rpc::MyOrdersRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::MyOrdersRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::MyOrdersRequest
+impl core::marker::Send for storeapi::storefront_rpc::MyOrdersRequest
+impl core::marker::Sync for storeapi::storefront_rpc::MyOrdersRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::MyOrdersRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::MyOrdersRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::MyOrdersRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::MyOrdersRequest
+pub struct storeapi::storefront_rpc::MyOrdersResponse
+pub storeapi::storefront_rpc::MyOrdersResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::MyOrdersResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::MyOrdersResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::MyOrdersResponse
+pub fn storeapi::storefront_rpc::MyOrdersResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::MyOrdersResponse
+pub fn storeapi::storefront_rpc::MyOrdersResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::MyOrdersResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::MyOrdersResponse
+impl core::marker::Send for storeapi::storefront_rpc::MyOrdersResponse
+impl core::marker::Sync for storeapi::storefront_rpc::MyOrdersResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::MyOrdersResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::MyOrdersResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::MyOrdersResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::MyOrdersResponse
+pub struct storeapi::storefront_rpc::StartCheckoutRequest
+pub storeapi::storefront_rpc::StartCheckoutRequest::idempotency_key: alloc::string::String
+pub storeapi::storefront_rpc::StartCheckoutRequest::lines: alloc::vec::Vec<storeapi::CartLine>
+impl core::default::Default for storeapi::storefront_rpc::StartCheckoutRequest
+pub fn storeapi::storefront_rpc::StartCheckoutRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::StartCheckoutRequest
+pub fn storeapi::storefront_rpc::StartCheckoutRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::StartCheckoutRequest where storeapi::storefront_rpc::StartCheckoutRequest: core::default::Default
+pub fn storeapi::storefront_rpc::StartCheckoutRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::marker::Send for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::marker::Sync for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::StartCheckoutRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::StartCheckoutRequest
+pub struct storeapi::storefront_rpc::StartCheckoutResponse
+pub storeapi::storefront_rpc::StartCheckoutResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::StartCheckoutResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::StartCheckoutResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::StartCheckoutResponse
+pub fn storeapi::storefront_rpc::StartCheckoutResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::StartCheckoutResponse
+pub fn storeapi::storefront_rpc::StartCheckoutResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::marker::Send for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::marker::Sync for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::StartCheckoutResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::StartCheckoutResponse
+pub const storeapi::storefront_rpc::METHOD_BEGIN_PAYMENT: &str
+pub const storeapi::storefront_rpc::METHOD_GET_MY_ORDER: &str
+pub const storeapi::storefront_rpc::METHOD_GET_PRODUCT: &str
+pub const storeapi::storefront_rpc::METHOD_LIST_PRODUCTS: &str
+pub const storeapi::storefront_rpc::METHOD_MY_ORDERS: &str
+pub const storeapi::storefront_rpc::METHOD_START_CHECKOUT: &str
+pub const storeapi::storefront_rpc::REGISTRY_KEY: &str
+pub fn storeapi::storefront_rpc::describe() -> opsapi::DescribeManifest
+pub fn storeapi::storefront_rpc::operations(alloc::rcs::arc::Arc<(dyn storeapi::Storefront + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn storeapi::storefront_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn storeapi::storefront_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub enum storeapi::AttentionReason
+pub storeapi::AttentionReason::OutOfStock
+pub storeapi::AttentionReason::PaidAfterCancel
+pub storeapi::AttentionReason::PaymentMismatch
+pub storeapi::AttentionReason::RefundFailed
+impl core::clone::Clone for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::AttentionReason
+impl core::cmp::Ord for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::AttentionReason
+impl core::marker::StructuralPartialEq for storeapi::AttentionReason
+impl serde_core::ser::Serialize for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::AttentionReason
+pub fn storeapi::AttentionReason::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::AttentionReason
+impl core::marker::Freeze for storeapi::AttentionReason
+impl core::marker::Send for storeapi::AttentionReason
+impl core::marker::Sync for storeapi::AttentionReason
+impl core::marker::Unpin for storeapi::AttentionReason
+impl core::marker::UnsafeUnpin for storeapi::AttentionReason
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AttentionReason
+impl core::panic::unwind_safe::UnwindSafe for storeapi::AttentionReason
+pub enum storeapi::OrderState
+pub storeapi::OrderState::Cancelled
+pub storeapi::OrderState::Chargeback
+pub storeapi::OrderState::Fulfilled
+pub storeapi::OrderState::Paid
+pub storeapi::OrderState::Pending
+pub storeapi::OrderState::Refunded
+impl core::clone::Clone for storeapi::OrderState
+pub fn storeapi::OrderState::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::OrderState
+impl core::cmp::PartialEq for storeapi::OrderState
+pub fn storeapi::OrderState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::OrderState
+pub fn storeapi::OrderState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::OrderState
+impl core::marker::StructuralPartialEq for storeapi::OrderState
+impl serde_core::ser::Serialize for storeapi::OrderState
+pub fn storeapi::OrderState::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::OrderState
+pub fn storeapi::OrderState::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::OrderState
+impl core::marker::Freeze for storeapi::OrderState
+impl core::marker::Send for storeapi::OrderState
+impl core::marker::Sync for storeapi::OrderState
+impl core::marker::Unpin for storeapi::OrderState
+impl core::marker::UnsafeUnpin for storeapi::OrderState
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::OrderState
+impl core::panic::unwind_safe::UnwindSafe for storeapi::OrderState
+pub enum storeapi::PriceSource
+pub storeapi::PriceSource::Fiat
+impl core::clone::Clone for storeapi::PriceSource
+pub fn storeapi::PriceSource::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::PriceSource
+impl core::cmp::PartialEq for storeapi::PriceSource
+pub fn storeapi::PriceSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::PriceSource
+pub fn storeapi::PriceSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::PriceSource
+impl core::marker::StructuralPartialEq for storeapi::PriceSource
+impl serde_core::ser::Serialize for storeapi::PriceSource
+pub fn storeapi::PriceSource::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::PriceSource
+pub fn storeapi::PriceSource::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::PriceSource
+impl core::marker::Freeze for storeapi::PriceSource
+impl core::marker::Send for storeapi::PriceSource
+impl core::marker::Sync for storeapi::PriceSource
+impl core::marker::Unpin for storeapi::PriceSource
+impl core::marker::UnsafeUnpin for storeapi::PriceSource
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::PriceSource
+impl core::panic::unwind_safe::UnwindSafe for storeapi::PriceSource
+pub enum storeapi::ProductKind
+pub storeapi::ProductKind::Physical
+impl core::clone::Clone for storeapi::ProductKind
+pub fn storeapi::ProductKind::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductKind
+impl core::cmp::PartialEq for storeapi::ProductKind
+pub fn storeapi::ProductKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductKind
+pub fn storeapi::ProductKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::ProductKind
+impl core::marker::StructuralPartialEq for storeapi::ProductKind
+impl serde_core::ser::Serialize for storeapi::ProductKind
+pub fn storeapi::ProductKind::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductKind
+pub fn storeapi::ProductKind::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductKind
+impl core::marker::Freeze for storeapi::ProductKind
+impl core::marker::Send for storeapi::ProductKind
+impl core::marker::Sync for storeapi::ProductKind
+impl core::marker::Unpin for storeapi::ProductKind
+impl core::marker::UnsafeUnpin for storeapi::ProductKind
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductKind
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductKind
+pub struct storeapi::Attention
+pub storeapi::Attention::reason: storeapi::AttentionReason
+pub storeapi::Attention::since: alloc::string::String
+impl core::clone::Clone for storeapi::Attention
+pub fn storeapi::Attention::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Attention
+impl core::cmp::PartialEq for storeapi::Attention
+pub fn storeapi::Attention::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Attention
+pub fn storeapi::Attention::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Attention
+impl serde_core::ser::Serialize for storeapi::Attention
+pub fn storeapi::Attention::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Attention
+pub fn storeapi::Attention::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Attention
+impl core::marker::Freeze for storeapi::Attention
+impl core::marker::Send for storeapi::Attention
+impl core::marker::Sync for storeapi::Attention
+impl core::marker::Unpin for storeapi::Attention
+impl core::marker::UnsafeUnpin for storeapi::Attention
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Attention
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Attention
+pub struct storeapi::CartLine
+pub storeapi::CartLine::product_id: alloc::string::String
+pub storeapi::CartLine::quantity: i64
+impl core::clone::Clone for storeapi::CartLine
+pub fn storeapi::CartLine::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CartLine
+impl core::cmp::PartialEq for storeapi::CartLine
+pub fn storeapi::CartLine::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CartLine
+pub fn storeapi::CartLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CartLine
+impl serde_core::ser::Serialize for storeapi::CartLine
+pub fn storeapi::CartLine::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CartLine
+pub fn storeapi::CartLine::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CartLine
+impl core::marker::Freeze for storeapi::CartLine
+impl core::marker::Send for storeapi::CartLine
+impl core::marker::Sync for storeapi::CartLine
+impl core::marker::Unpin for storeapi::CartLine
+impl core::marker::UnsafeUnpin for storeapi::CartLine
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CartLine
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CartLine
+pub struct storeapi::CheckoutSession
+pub storeapi::CheckoutSession::expires_at: alloc::string::String
+pub storeapi::CheckoutSession::order_id: alloc::string::String
+pub storeapi::CheckoutSession::provider: alloc::string::String
+pub storeapi::CheckoutSession::redirect_url: alloc::string::String
+impl core::clone::Clone for storeapi::CheckoutSession
+pub fn storeapi::CheckoutSession::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CheckoutSession
+impl core::cmp::PartialEq for storeapi::CheckoutSession
+pub fn storeapi::CheckoutSession::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CheckoutSession
+pub fn storeapi::CheckoutSession::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CheckoutSession
+impl serde_core::ser::Serialize for storeapi::CheckoutSession
+pub fn storeapi::CheckoutSession::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CheckoutSession
+pub fn storeapi::CheckoutSession::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CheckoutSession
+impl core::marker::Freeze for storeapi::CheckoutSession
+impl core::marker::Send for storeapi::CheckoutSession
+impl core::marker::Sync for storeapi::CheckoutSession
+impl core::marker::Unpin for storeapi::CheckoutSession
+impl core::marker::UnsafeUnpin for storeapi::CheckoutSession
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CheckoutSession
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CheckoutSession
+pub struct storeapi::Offer
+pub storeapi::Offer::active: bool
+pub storeapi::Offer::available_from: core::option::Option<alloc::string::String>
+pub storeapi::Offer::available_until: core::option::Option<alloc::string::String>
+pub storeapi::Offer::currency: alloc::string::String
+pub storeapi::Offer::price: i64
+pub storeapi::Offer::price_source: storeapi::PriceSource
+impl core::clone::Clone for storeapi::Offer
+pub fn storeapi::Offer::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Offer
+impl core::cmp::PartialEq for storeapi::Offer
+pub fn storeapi::Offer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Offer
+pub fn storeapi::Offer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Offer
+impl serde_core::ser::Serialize for storeapi::Offer
+pub fn storeapi::Offer::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Offer
+pub fn storeapi::Offer::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Offer
+impl core::marker::Freeze for storeapi::Offer
+impl core::marker::Send for storeapi::Offer
+impl core::marker::Sync for storeapi::Offer
+impl core::marker::Unpin for storeapi::Offer
+impl core::marker::UnsafeUnpin for storeapi::Offer
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Offer
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Offer
+pub struct storeapi::Order
+pub storeapi::Order::attention: alloc::vec::Vec<storeapi::Attention>
+pub storeapi::Order::created_at: alloc::string::String
+pub storeapi::Order::currency: alloc::string::String
+pub storeapi::Order::id: alloc::string::String
+pub storeapi::Order::lines: alloc::vec::Vec<storeapi::OrderLine>
+pub storeapi::Order::source: alloc::string::String
+pub storeapi::Order::state: storeapi::OrderState
+pub storeapi::Order::total: i64
+pub storeapi::Order::user_id: alloc::string::String
+impl core::clone::Clone for storeapi::Order
+pub fn storeapi::Order::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Order
+impl core::cmp::PartialEq for storeapi::Order
+pub fn storeapi::Order::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Order
+pub fn storeapi::Order::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Order
+impl serde_core::ser::Serialize for storeapi::Order
+pub fn storeapi::Order::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Order
+pub fn storeapi::Order::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Order
+impl core::marker::Freeze for storeapi::Order
+impl core::marker::Send for storeapi::Order
+impl core::marker::Sync for storeapi::Order
+impl core::marker::Unpin for storeapi::Order
+impl core::marker::UnsafeUnpin for storeapi::Order
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Order
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Order
+pub struct storeapi::OrderLine
+pub storeapi::OrderLine::external_ref: alloc::string::String
+pub storeapi::OrderLine::index: u32
+pub storeapi::OrderLine::kind: storeapi::ProductKind
+pub storeapi::OrderLine::product_id: alloc::string::String
+pub storeapi::OrderLine::quantity: i64
+pub storeapi::OrderLine::title: alloc::string::String
+pub storeapi::OrderLine::unit_price: i64
+impl core::clone::Clone for storeapi::OrderLine
+pub fn storeapi::OrderLine::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::OrderLine
+impl core::cmp::PartialEq for storeapi::OrderLine
+pub fn storeapi::OrderLine::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::OrderLine
+pub fn storeapi::OrderLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::OrderLine
+impl serde_core::ser::Serialize for storeapi::OrderLine
+pub fn storeapi::OrderLine::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::OrderLine
+pub fn storeapi::OrderLine::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::OrderLine
+impl core::marker::Freeze for storeapi::OrderLine
+impl core::marker::Send for storeapi::OrderLine
+impl core::marker::Sync for storeapi::OrderLine
+impl core::marker::Unpin for storeapi::OrderLine
+impl core::marker::UnsafeUnpin for storeapi::OrderLine
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::OrderLine
+impl core::panic::unwind_safe::UnwindSafe for storeapi::OrderLine
+pub struct storeapi::OrderPage
+pub storeapi::OrderPage::items: alloc::vec::Vec<storeapi::Order>
+pub storeapi::OrderPage::next_cursor: alloc::string::String
+impl core::clone::Clone for storeapi::OrderPage
+pub fn storeapi::OrderPage::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::OrderPage
+impl core::cmp::PartialEq for storeapi::OrderPage
+pub fn storeapi::OrderPage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::OrderPage
+pub fn storeapi::OrderPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::OrderPage
+impl serde_core::ser::Serialize for storeapi::OrderPage
+pub fn storeapi::OrderPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::OrderPage
+pub fn storeapi::OrderPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::OrderPage
+impl core::marker::Freeze for storeapi::OrderPage
+impl core::marker::Send for storeapi::OrderPage
+impl core::marker::Sync for storeapi::OrderPage
+impl core::marker::Unpin for storeapi::OrderPage
+impl core::marker::UnsafeUnpin for storeapi::OrderPage
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::OrderPage
+impl core::panic::unwind_safe::UnwindSafe for storeapi::OrderPage
+pub struct storeapi::Product
+pub storeapi::Product::description: alloc::string::String
+pub storeapi::Product::external_ref: alloc::string::String
+pub storeapi::Product::id: alloc::string::String
+pub storeapi::Product::kind: storeapi::ProductKind
+pub storeapi::Product::source: alloc::string::String
+pub storeapi::Product::title: alloc::string::String
+impl core::clone::Clone for storeapi::Product
+pub fn storeapi::Product::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Product
+impl core::cmp::PartialEq for storeapi::Product
+pub fn storeapi::Product::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Product
+pub fn storeapi::Product::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Product
+impl serde_core::ser::Serialize for storeapi::Product
+pub fn storeapi::Product::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Product
+pub fn storeapi::Product::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Product
+impl core::marker::Freeze for storeapi::Product
+impl core::marker::Send for storeapi::Product
+impl core::marker::Sync for storeapi::Product
+impl core::marker::Unpin for storeapi::Product
+impl core::marker::UnsafeUnpin for storeapi::Product
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Product
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Product
+pub struct storeapi::ProductDecl
+pub storeapi::ProductDecl::description: alloc::string::String
+pub storeapi::ProductDecl::external_ref: alloc::string::String
+pub storeapi::ProductDecl::kind: storeapi::ProductKind
+pub storeapi::ProductDecl::offer: storeapi::Offer
+pub storeapi::ProductDecl::title: alloc::string::String
+impl core::clone::Clone for storeapi::ProductDecl
+pub fn storeapi::ProductDecl::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductDecl
+impl core::cmp::PartialEq for storeapi::ProductDecl
+pub fn storeapi::ProductDecl::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductDecl
+pub fn storeapi::ProductDecl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductDecl
+impl serde_core::ser::Serialize for storeapi::ProductDecl
+pub fn storeapi::ProductDecl::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductDecl
+pub fn storeapi::ProductDecl::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductDecl
+impl core::marker::Freeze for storeapi::ProductDecl
+impl core::marker::Send for storeapi::ProductDecl
+impl core::marker::Sync for storeapi::ProductDecl
+impl core::marker::Unpin for storeapi::ProductDecl
+impl core::marker::UnsafeUnpin for storeapi::ProductDecl
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductDecl
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductDecl
+pub struct storeapi::ProductPage
+pub storeapi::ProductPage::items: alloc::vec::Vec<storeapi::ProductView>
+pub storeapi::ProductPage::next_cursor: alloc::string::String
+impl core::clone::Clone for storeapi::ProductPage
+pub fn storeapi::ProductPage::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductPage
+impl core::cmp::PartialEq for storeapi::ProductPage
+pub fn storeapi::ProductPage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductPage
+pub fn storeapi::ProductPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductPage
+impl serde_core::ser::Serialize for storeapi::ProductPage
+pub fn storeapi::ProductPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductPage
+pub fn storeapi::ProductPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductPage
+impl core::marker::Freeze for storeapi::ProductPage
+impl core::marker::Send for storeapi::ProductPage
+impl core::marker::Sync for storeapi::ProductPage
+impl core::marker::Unpin for storeapi::ProductPage
+impl core::marker::UnsafeUnpin for storeapi::ProductPage
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductPage
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductPage
+pub struct storeapi::ProductView
+pub storeapi::ProductView::offer: storeapi::Offer
+pub storeapi::ProductView::product: storeapi::Product
+pub storeapi::ProductView::stock: storeapi::StockView
+impl core::clone::Clone for storeapi::ProductView
+pub fn storeapi::ProductView::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductView
+impl core::cmp::PartialEq for storeapi::ProductView
+pub fn storeapi::ProductView::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductView
+pub fn storeapi::ProductView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductView
+impl serde_core::ser::Serialize for storeapi::ProductView
+pub fn storeapi::ProductView::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductView
+pub fn storeapi::ProductView::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductView
+impl core::marker::Freeze for storeapi::ProductView
+impl core::marker::Send for storeapi::ProductView
+impl core::marker::Sync for storeapi::ProductView
+impl core::marker::Unpin for storeapi::ProductView
+impl core::marker::UnsafeUnpin for storeapi::ProductView
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductView
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductView
+pub struct storeapi::StockLevel
+pub storeapi::StockLevel::external_ref: alloc::string::String
+pub storeapi::StockLevel::level: i64
+pub storeapi::StockLevel::source_rev: i64
+impl core::clone::Clone for storeapi::StockLevel
+pub fn storeapi::StockLevel::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::StockLevel
+impl core::cmp::PartialEq for storeapi::StockLevel
+pub fn storeapi::StockLevel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::StockLevel
+pub fn storeapi::StockLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::StockLevel
+impl serde_core::ser::Serialize for storeapi::StockLevel
+pub fn storeapi::StockLevel::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::StockLevel
+pub fn storeapi::StockLevel::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::StockLevel
+impl core::marker::Freeze for storeapi::StockLevel
+impl core::marker::Send for storeapi::StockLevel
+impl core::marker::Sync for storeapi::StockLevel
+impl core::marker::Unpin for storeapi::StockLevel
+impl core::marker::UnsafeUnpin for storeapi::StockLevel
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::StockLevel
+impl core::panic::unwind_safe::UnwindSafe for storeapi::StockLevel
+pub struct storeapi::StockView
+pub storeapi::StockView::available: i64
+impl core::clone::Clone for storeapi::StockView
+pub fn storeapi::StockView::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::StockView
+impl core::cmp::PartialEq for storeapi::StockView
+pub fn storeapi::StockView::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::StockView
+pub fn storeapi::StockView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::StockView
+impl serde_core::ser::Serialize for storeapi::StockView
+pub fn storeapi::StockView::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::StockView
+pub fn storeapi::StockView::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::StockView
+impl core::marker::Freeze for storeapi::StockView
+impl core::marker::Send for storeapi::StockView
+impl core::marker::Sync for storeapi::StockView
+impl core::marker::Unpin for storeapi::StockView
+impl core::marker::UnsafeUnpin for storeapi::StockView
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::StockView
+impl core::panic::unwind_safe::UnwindSafe for storeapi::StockView
+pub const storeapi::CURRENCY_CODE_BYTES: usize
+pub const storeapi::DEFAULT_PAGE_LIMIT: i64
+pub const storeapi::MAX_CART_LINES: usize
+pub const storeapi::MAX_CURSOR_BYTES: usize
+pub const storeapi::MAX_DESCRIPTION_BYTES: usize
+pub const storeapi::MAX_EXTERNAL_REF_BYTES: usize
+pub const storeapi::MAX_FEED_BATCH: usize
+pub const storeapi::MAX_IDEMPOTENCY_KEY_BYTES: usize
+pub const storeapi::MAX_LINE_QUANTITY: i64
+pub const storeapi::MAX_PAGE_LIMIT: i64
+pub const storeapi::MAX_PRICE: i64
+pub const storeapi::MAX_PROVIDER_NAME_BYTES: usize
+pub const storeapi::MAX_RETURN_URL_BYTES: usize
+pub const storeapi::MAX_SOURCE_BYTES: usize
+pub const storeapi::MAX_TITLE_BYTES: usize
+pub const storeapi::SOURCE_OWN: &str
+pub const storeapi::SOURCE_VIRTUAL: &str
+pub trait storeapi::CatalogFeed: core::marker::Send + core::marker::Sync
+pub fn storeapi::CatalogFeed::retire<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::CatalogFeed::set_stock<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<storeapi::StockLevel>, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::CatalogFeed::upsert_products<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<storeapi::ProductDecl>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait storeapi::Fulfillment: core::marker::Send + core::marker::Sync
+pub fn storeapi::Fulfillment::report_fulfilled<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait storeapi::Orders: core::marker::Send + core::marker::Sync
+pub fn storeapi::Orders::order_owner<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<alloc::string::String>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait storeapi::Storefront: core::marker::Send + core::marker::Sync
+pub fn storeapi::Storefront::begin_payment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::CheckoutSession, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::get_my_order<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::Order, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::get_product<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::list_products<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::my_orders<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::OrderPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::start_checkout<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::vec::Vec<storeapi::CartLine>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::Order, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

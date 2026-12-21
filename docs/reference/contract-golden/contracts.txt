@@ -67,6 +67,9 @@ event topic=review.reopened version=1 history=min-retention:30d
 event topic=review.reviewed version=1 history=min-retention:30d
 event topic=review.updated version=1 history=min-retention:30d
 event topic=scheduler.fired version=1 history=min-retention:7d
+event topic=shipping.status_changed version=1 history=min-retention:30d
+event topic=store.order_paid version=1 history=min-retention:30d
+event topic=store.order_refunded version=1 history=min-retention:30d
 event topic=user.deleted version=1 history=min-retention:90d
 event topic=user.promoted version=1 history=min-retention:7d
 event topic=user.registered version=1 history=min-retention:7d
@@ -262,6 +265,30 @@ payload topic=review.updated version=1 payload.repository:string
 payload topic=review.updated version=1 payload.reviewer_ids[]:string
 payload topic=review.updated version=1 payload.title:string
 payload topic=scheduler.fired version=1 payload.name:string
+payload topic=shipping.status_changed version=1 payload.order_id:string
+payload topic=shipping.status_changed version=1 payload.status:string
+payload topic=shipping.status_changed version=1 payload.tracking:string
+payload topic=shipping.status_changed version=1 payload.user_id:string
+payload topic=store.order_paid version=1 payload.currency:string
+payload topic=store.order_paid version=1 payload.lines[].external_ref:string
+payload topic=store.order_paid version=1 payload.lines[].index:number
+payload topic=store.order_paid version=1 payload.lines[].kind:string
+payload topic=store.order_paid version=1 payload.lines[].product_id:string
+payload topic=store.order_paid version=1 payload.lines[].quantity:number
+payload topic=store.order_paid version=1 payload.lines[].source:string
+payload topic=store.order_paid version=1 payload.lines[].unit_price:number
+payload topic=store.order_paid version=1 payload.order_id:string
+payload topic=store.order_paid version=1 payload.total:number
+payload topic=store.order_paid version=1 payload.user_id:string
+payload topic=store.order_refunded version=1 payload.lines[].external_ref:string
+payload topic=store.order_refunded version=1 payload.lines[].index:number
+payload topic=store.order_refunded version=1 payload.lines[].kind:string
+payload topic=store.order_refunded version=1 payload.lines[].product_id:string
+payload topic=store.order_refunded version=1 payload.lines[].quantity:number
+payload topic=store.order_refunded version=1 payload.lines[].source:string
+payload topic=store.order_refunded version=1 payload.lines[].unit_price:number
+payload topic=store.order_refunded version=1 payload.order_id:string
+payload topic=store.order_refunded version=1 payload.reason:string
 payload topic=user.deleted version=1 payload.handle:string
 payload topic=user.deleted version=1 payload.user_id:string
 payload topic=user.promoted version=1 payload.from_provider:string
@@ -379,10 +406,18 @@ rpc module=reviewapi::user_rpc method=review.setRules verb=POST path=/review/rep
 rpc module=reviewapi::user_rpc method=review.timeline verb=POST path=/review/merge-requests/{merge_request_id}/timeline auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.viewed verb=POST path=/review/merge-requests/{id}/viewed auth=User success=204 retry=Never
 rpc module=reviewapi::user_rpc method=review.viewedFiles verb=POST path=/review/merge-requests/{id}/viewed/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=shippingapi::delivery_rpc method=shipping.myShipments verb=POST path=/shipping/shipments/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=shippingapi::delivery_rpc method=shipping.setAddress verb=PUT path=/shipping/orders/{id}/address auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.delete verb=DELETE path=/storage/{collection}/{key} auth=User success=204 retry=Never
 rpc module=storageapi::user_rpc method=storage.get verb=POST path=/storage/{collection}/{key}/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.list verb=POST path=/storage/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.put verb=POST path=/storage/{collection}/{key} auth=User success=200 retry=Never
+rpc module=storeapi::storefront_rpc method=store.beginPayment verb=POST path=/store/orders/{id}/pay auth=User success=200 retry=OnceAfterReconnect
+rpc module=storeapi::storefront_rpc method=store.getMyOrder verb=GET path=/store/orders/{id} auth=User success=200 retry=OnceAfterReconnect
+rpc module=storeapi::storefront_rpc method=store.getProduct verb=GET path=/store/products/{id} auth=User success=200 retry=OnceAfterReconnect
+rpc module=storeapi::storefront_rpc method=store.listProducts verb=POST path=/store/products/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=storeapi::storefront_rpc method=store.myOrders verb=POST path=/store/orders/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=storeapi::storefront_rpc method=store.startCheckout verb=POST path=/store/checkout auth=User success=201 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.claim verb=POST path=/tracker/items/{key}/claim auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.comment verb=POST path=/tracker/items/{key}/comment auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.commits verb=POST path=/tracker/commits auth=User success=200 retry=OnceAfterReconnect
@@ -672,6 +707,10 @@ rpc-arg module=reviewapi::user_rpc method=review.viewed param=viewed wire_key=vi
 rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=cursor wire_key=cursor source=body
 rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=limit wire_key=limit source=body
 rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=shippingapi::delivery_rpc method=shipping.myShipments param=cursor wire_key=cursor source=body
+rpc-arg module=shippingapi::delivery_rpc method=shipping.myShipments param=limit wire_key=limit source=body
+rpc-arg module=shippingapi::delivery_rpc method=shipping.setAddress param=address wire_key=address source=body
+rpc-arg module=shippingapi::delivery_rpc method=shipping.setAddress param=order_id wire_key=order_id source=path:id
 rpc-arg module=storageapi::user_rpc method=storage.delete param=collection wire_key=collection source=path:collection
 rpc-arg module=storageapi::user_rpc method=storage.delete param=key wire_key=key source=path:key
 rpc-arg module=storageapi::user_rpc method=storage.get param=collection wire_key=collection source=path:collection
@@ -685,6 +724,17 @@ rpc-arg module=storageapi::user_rpc method=storage.put param=collection wire_key
 rpc-arg module=storageapi::user_rpc method=storage.put param=expected_version wire_key=expected_version source=body
 rpc-arg module=storageapi::user_rpc method=storage.put param=key wire_key=key source=path:key
 rpc-arg module=storageapi::user_rpc method=storage.put param=value wire_key=value source=body
+rpc-arg module=storeapi::storefront_rpc method=store.beginPayment param=order_id wire_key=order_id source=path:id
+rpc-arg module=storeapi::storefront_rpc method=store.beginPayment param=provider wire_key=provider source=body
+rpc-arg module=storeapi::storefront_rpc method=store.beginPayment param=return_url wire_key=return_url source=body
+rpc-arg module=storeapi::storefront_rpc method=store.getMyOrder param=order_id wire_key=order_id source=path:id
+rpc-arg module=storeapi::storefront_rpc method=store.getProduct param=product_id wire_key=product_id source=path:id
+rpc-arg module=storeapi::storefront_rpc method=store.listProducts param=cursor wire_key=cursor source=body
+rpc-arg module=storeapi::storefront_rpc method=store.listProducts param=limit wire_key=limit source=body
+rpc-arg module=storeapi::storefront_rpc method=store.myOrders param=cursor wire_key=cursor source=body
+rpc-arg module=storeapi::storefront_rpc method=store.myOrders param=limit wire_key=limit source=body
+rpc-arg module=storeapi::storefront_rpc method=store.startCheckout param=idempotency_key wire_key=idempotency_key source=body
+rpc-arg module=storeapi::storefront_rpc method=store.startCheckout param=lines wire_key=lines source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.claim param=claimed_for wire_key=claimed_for source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.claim param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::items_rpc method=tracker.claim param=model wire_key=model source=body
@@ -1181,6 +1231,15 @@ rpc-body module=reviewapi::user_rpc method=review.viewed body.revision:string
 rpc-body module=reviewapi::user_rpc method=review.viewed body.viewed:number
 rpc-body module=reviewapi::user_rpc method=review.viewedFiles body.cursor:string
 rpc-body module=reviewapi::user_rpc method=review.viewedFiles body.limit:number
+rpc-body module=shippingapi::delivery_rpc method=shipping.myShipments body.cursor:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.myShipments body.limit:number
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.city:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.country:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.line1:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.line2:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.phone:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.postal_code:string
+rpc-body module=shippingapi::delivery_rpc method=shipping.setAddress body.address.recipient:string
 rpc-body module=storageapi::user_rpc method=storage.delete body:object{}
 rpc-body module=storageapi::user_rpc method=storage.get body.owner_id:string
 rpc-body module=storageapi::user_rpc method=storage.list body.collection:string
@@ -1189,6 +1248,16 @@ rpc-body module=storageapi::user_rpc method=storage.list body.limit:number
 rpc-body module=storageapi::user_rpc method=storage.put body.acl:string
 rpc-body module=storageapi::user_rpc method=storage.put body.expected_version:number
 rpc-body module=storageapi::user_rpc method=storage.put body.value:string
+rpc-body module=storeapi::storefront_rpc method=store.beginPayment body.provider:string
+rpc-body module=storeapi::storefront_rpc method=store.beginPayment body.return_url:null
+rpc-body module=storeapi::storefront_rpc method=store.getMyOrder body:object{}
+rpc-body module=storeapi::storefront_rpc method=store.getProduct body:object{}
+rpc-body module=storeapi::storefront_rpc method=store.listProducts body.cursor:string
+rpc-body module=storeapi::storefront_rpc method=store.listProducts body.limit:number
+rpc-body module=storeapi::storefront_rpc method=store.myOrders body.cursor:string
+rpc-body module=storeapi::storefront_rpc method=store.myOrders body.limit:number
+rpc-body module=storeapi::storefront_rpc method=store.startCheckout body.idempotency_key:string
+rpc-body module=storeapi::storefront_rpc method=store.startCheckout body.lines:array[]
 rpc-body module=trackerapi::items_rpc method=tracker.claim body.claimed_for:string
 rpc-body module=trackerapi::items_rpc method=tracker.claim body.model:string
 rpc-body module=trackerapi::items_rpc method=tracker.claim body.ttl_secs:number
@@ -1586,10 +1655,25 @@ wire module=reviewapi::user_rpc method=review.setRules retry=Never
 wire module=reviewapi::user_rpc method=review.timeline retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.viewed retry=Never
 wire module=reviewapi::user_rpc method=review.viewedFiles retry=OnceAfterReconnect
+wire module=shippingapi::delivery_rpc method=shipping.myShipments retry=OnceAfterReconnect
+wire module=shippingapi::delivery_rpc method=shipping.setAddress retry=OnceAfterReconnect
+wire module=shippingapi::shipments_rpc method=shipping.addressFor retry=OnceAfterReconnect
+wire module=shippingapi::shipments_rpc method=shipping.recordStatus retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.delete retry=Never
 wire module=storageapi::user_rpc method=storage.get retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.list retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.put retry=Never
+wire module=storeapi::catalog_feed_rpc method=store.retire retry=OnceAfterReconnect
+wire module=storeapi::catalog_feed_rpc method=store.setStock retry=OnceAfterReconnect
+wire module=storeapi::catalog_feed_rpc method=store.upsertProducts retry=OnceAfterReconnect
+wire module=storeapi::fulfillment_rpc method=store.reportFulfilled retry=OnceAfterReconnect
+wire module=storeapi::orders_rpc method=store.orderOwner retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.beginPayment retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.getMyOrder retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.getProduct retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.listProducts retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.myOrders retry=OnceAfterReconnect
+wire module=storeapi::storefront_rpc method=store.startCheckout retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.claim retry=Never
 wire module=trackerapi::items_rpc method=tracker.comment retry=Never
 wire module=trackerapi::items_rpc method=tracker.commits retry=OnceAfterReconnect

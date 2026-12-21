@@ -191,15 +191,6 @@ CREATE TABLE IF NOT EXISTS store.fake_sessions (
 	updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-DO $$
-BEGIN
-	IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-	                WHERE table_schema = 'store' AND table_name = 'fake_sessions' AND column_name = 'return_url') THEN
-		ALTER TABLE store.fake_sessions ADD COLUMN return_url text;
-	END IF;
-END
-$$;
-
 CREATE TABLE IF NOT EXISTS store.fake_refunds (
 	idempotency_key text        CONSTRAINT fake_refunds_pkey PRIMARY KEY,
 	session_id      text        NOT NULL,

@@ -1,0 +1,271 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod shippingapi
+pub mod shippingapi::delivery_rpc
+pub struct shippingapi::delivery_rpc::MyShipmentsRequest
+pub shippingapi::delivery_rpc::MyShipmentsRequest::cursor: alloc::string::String
+pub shippingapi::delivery_rpc::MyShipmentsRequest::limit: i64
+impl core::default::Default for shippingapi::delivery_rpc::MyShipmentsRequest
+pub fn shippingapi::delivery_rpc::MyShipmentsRequest::default() -> Self
+impl serde_core::ser::Serialize for shippingapi::delivery_rpc::MyShipmentsRequest
+pub fn shippingapi::delivery_rpc::MyShipmentsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::delivery_rpc::MyShipmentsRequest where shippingapi::delivery_rpc::MyShipmentsRequest: core::default::Default
+pub fn shippingapi::delivery_rpc::MyShipmentsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::marker::Freeze for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::marker::Send for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::marker::Sync for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::marker::Unpin for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::marker::UnsafeUnpin for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::delivery_rpc::MyShipmentsRequest
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::delivery_rpc::MyShipmentsRequest
+pub struct shippingapi::delivery_rpc::MyShipmentsResponse
+pub shippingapi::delivery_rpc::MyShipmentsResponse::err: alloc::string::String
+pub shippingapi::delivery_rpc::MyShipmentsResponse::status: opsapi::Status
+pub shippingapi::delivery_rpc::MyShipmentsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for shippingapi::delivery_rpc::MyShipmentsResponse
+pub fn shippingapi::delivery_rpc::MyShipmentsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::delivery_rpc::MyShipmentsResponse
+pub fn shippingapi::delivery_rpc::MyShipmentsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::marker::Freeze for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::marker::Send for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::marker::Sync for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::marker::Unpin for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::marker::UnsafeUnpin for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::delivery_rpc::MyShipmentsResponse
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::delivery_rpc::MyShipmentsResponse
+pub struct shippingapi::delivery_rpc::SetAddressRequest
+pub shippingapi::delivery_rpc::SetAddressRequest::address: shippingapi::Address
+pub shippingapi::delivery_rpc::SetAddressRequest::order_id: alloc::string::String
+impl core::default::Default for shippingapi::delivery_rpc::SetAddressRequest
+pub fn shippingapi::delivery_rpc::SetAddressRequest::default() -> Self
+impl serde_core::ser::Serialize for shippingapi::delivery_rpc::SetAddressRequest
+pub fn shippingapi::delivery_rpc::SetAddressRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::delivery_rpc::SetAddressRequest where shippingapi::delivery_rpc::SetAddressRequest: core::default::Default
+pub fn shippingapi::delivery_rpc::SetAddressRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::delivery_rpc::SetAddressRequest
+impl core::marker::Freeze for shippingapi::delivery_rpc::SetAddressRequest
+impl core::marker::Send for shippingapi::delivery_rpc::SetAddressRequest
+impl core::marker::Sync for shippingapi::delivery_rpc::SetAddressRequest
+impl core::marker::Unpin for shippingapi::delivery_rpc::SetAddressRequest
+impl core::marker::UnsafeUnpin for shippingapi::delivery_rpc::SetAddressRequest
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::delivery_rpc::SetAddressRequest
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::delivery_rpc::SetAddressRequest
+pub struct shippingapi::delivery_rpc::SetAddressResponse
+pub shippingapi::delivery_rpc::SetAddressResponse::err: alloc::string::String
+pub shippingapi::delivery_rpc::SetAddressResponse::status: opsapi::Status
+pub shippingapi::delivery_rpc::SetAddressResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for shippingapi::delivery_rpc::SetAddressResponse
+pub fn shippingapi::delivery_rpc::SetAddressResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::delivery_rpc::SetAddressResponse
+pub fn shippingapi::delivery_rpc::SetAddressResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::delivery_rpc::SetAddressResponse
+impl core::marker::Freeze for shippingapi::delivery_rpc::SetAddressResponse
+impl core::marker::Send for shippingapi::delivery_rpc::SetAddressResponse
+impl core::marker::Sync for shippingapi::delivery_rpc::SetAddressResponse
+impl core::marker::Unpin for shippingapi::delivery_rpc::SetAddressResponse
+impl core::marker::UnsafeUnpin for shippingapi::delivery_rpc::SetAddressResponse
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::delivery_rpc::SetAddressResponse
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::delivery_rpc::SetAddressResponse
+pub const shippingapi::delivery_rpc::METHOD_MY_SHIPMENTS: &str
+pub const shippingapi::delivery_rpc::METHOD_SET_ADDRESS: &str
+pub const shippingapi::delivery_rpc::REGISTRY_KEY: &str
+pub fn shippingapi::delivery_rpc::describe() -> opsapi::DescribeManifest
+pub fn shippingapi::delivery_rpc::operations(alloc::rcs::arc::Arc<(dyn shippingapi::Delivery + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn shippingapi::delivery_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn shippingapi::delivery_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod shippingapi::shipments_rpc
+pub struct shippingapi::shipments_rpc::AddressForRequest
+pub shippingapi::shipments_rpc::AddressForRequest::order_id: alloc::string::String
+impl serde_core::ser::Serialize for shippingapi::shipments_rpc::AddressForRequest
+pub fn shippingapi::shipments_rpc::AddressForRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::shipments_rpc::AddressForRequest
+pub fn shippingapi::shipments_rpc::AddressForRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::shipments_rpc::AddressForRequest
+impl core::marker::Freeze for shippingapi::shipments_rpc::AddressForRequest
+impl core::marker::Send for shippingapi::shipments_rpc::AddressForRequest
+impl core::marker::Sync for shippingapi::shipments_rpc::AddressForRequest
+impl core::marker::Unpin for shippingapi::shipments_rpc::AddressForRequest
+impl core::marker::UnsafeUnpin for shippingapi::shipments_rpc::AddressForRequest
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::shipments_rpc::AddressForRequest
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::shipments_rpc::AddressForRequest
+pub struct shippingapi::shipments_rpc::AddressForResponse
+pub shippingapi::shipments_rpc::AddressForResponse::err: alloc::string::String
+pub shippingapi::shipments_rpc::AddressForResponse::status: opsapi::Status
+pub shippingapi::shipments_rpc::AddressForResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for shippingapi::shipments_rpc::AddressForResponse
+pub fn shippingapi::shipments_rpc::AddressForResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::shipments_rpc::AddressForResponse
+pub fn shippingapi::shipments_rpc::AddressForResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::shipments_rpc::AddressForResponse
+impl core::marker::Freeze for shippingapi::shipments_rpc::AddressForResponse
+impl core::marker::Send for shippingapi::shipments_rpc::AddressForResponse
+impl core::marker::Sync for shippingapi::shipments_rpc::AddressForResponse
+impl core::marker::Unpin for shippingapi::shipments_rpc::AddressForResponse
+impl core::marker::UnsafeUnpin for shippingapi::shipments_rpc::AddressForResponse
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::shipments_rpc::AddressForResponse
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::shipments_rpc::AddressForResponse
+pub struct shippingapi::shipments_rpc::RecordStatusRequest
+pub shippingapi::shipments_rpc::RecordStatusRequest::idempotency_key: alloc::string::String
+pub shippingapi::shipments_rpc::RecordStatusRequest::order_id: alloc::string::String
+pub shippingapi::shipments_rpc::RecordStatusRequest::source: alloc::string::String
+pub shippingapi::shipments_rpc::RecordStatusRequest::status: shippingapi::ShipmentStatus
+pub shippingapi::shipments_rpc::RecordStatusRequest::tracking: alloc::string::String
+impl serde_core::ser::Serialize for shippingapi::shipments_rpc::RecordStatusRequest
+pub fn shippingapi::shipments_rpc::RecordStatusRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::shipments_rpc::RecordStatusRequest
+pub fn shippingapi::shipments_rpc::RecordStatusRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::marker::Freeze for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::marker::Send for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::marker::Sync for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::marker::Unpin for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::marker::UnsafeUnpin for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::shipments_rpc::RecordStatusRequest
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::shipments_rpc::RecordStatusRequest
+pub struct shippingapi::shipments_rpc::RecordStatusResponse
+pub shippingapi::shipments_rpc::RecordStatusResponse::err: alloc::string::String
+pub shippingapi::shipments_rpc::RecordStatusResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for shippingapi::shipments_rpc::RecordStatusResponse
+pub fn shippingapi::shipments_rpc::RecordStatusResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::shipments_rpc::RecordStatusResponse
+pub fn shippingapi::shipments_rpc::RecordStatusResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::marker::Freeze for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::marker::Send for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::marker::Sync for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::marker::Unpin for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::marker::UnsafeUnpin for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::shipments_rpc::RecordStatusResponse
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::shipments_rpc::RecordStatusResponse
+pub const shippingapi::shipments_rpc::METHOD_ADDRESS_FOR: &str
+pub const shippingapi::shipments_rpc::METHOD_RECORD_STATUS: &str
+pub const shippingapi::shipments_rpc::REGISTRY_KEY: &str
+pub fn shippingapi::shipments_rpc::describe() -> opsapi::DescribeManifest
+pub fn shippingapi::shipments_rpc::operations(alloc::rcs::arc::Arc<(dyn shippingapi::Shipments + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn shippingapi::shipments_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn shippingapi::shipments_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub enum shippingapi::ShipmentStatus
+pub shippingapi::ShipmentStatus::Awaiting
+pub shippingapi::ShipmentStatus::Cancelled
+pub shippingapi::ShipmentStatus::Delivered
+pub shippingapi::ShipmentStatus::Shipped
+impl core::clone::Clone for shippingapi::ShipmentStatus
+pub fn shippingapi::ShipmentStatus::clone(&self) -> Self
+impl core::cmp::Eq for shippingapi::ShipmentStatus
+impl core::cmp::PartialEq for shippingapi::ShipmentStatus
+pub fn shippingapi::ShipmentStatus::eq(&self, &Self) -> bool
+impl core::fmt::Debug for shippingapi::ShipmentStatus
+pub fn shippingapi::ShipmentStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for shippingapi::ShipmentStatus
+impl core::marker::StructuralPartialEq for shippingapi::ShipmentStatus
+impl serde_core::ser::Serialize for shippingapi::ShipmentStatus
+pub fn shippingapi::ShipmentStatus::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::ShipmentStatus
+pub fn shippingapi::ShipmentStatus::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::ShipmentStatus
+impl core::marker::Freeze for shippingapi::ShipmentStatus
+impl core::marker::Send for shippingapi::ShipmentStatus
+impl core::marker::Sync for shippingapi::ShipmentStatus
+impl core::marker::Unpin for shippingapi::ShipmentStatus
+impl core::marker::UnsafeUnpin for shippingapi::ShipmentStatus
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::ShipmentStatus
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::ShipmentStatus
+pub struct shippingapi::Address
+pub shippingapi::Address::city: alloc::string::String
+pub shippingapi::Address::country: alloc::string::String
+pub shippingapi::Address::line1: alloc::string::String
+pub shippingapi::Address::line2: alloc::string::String
+pub shippingapi::Address::phone: alloc::string::String
+pub shippingapi::Address::postal_code: alloc::string::String
+pub shippingapi::Address::recipient: alloc::string::String
+impl core::clone::Clone for shippingapi::Address
+pub fn shippingapi::Address::clone(&self) -> Self
+impl core::cmp::Eq for shippingapi::Address
+impl core::cmp::PartialEq for shippingapi::Address
+pub fn shippingapi::Address::eq(&self, &Self) -> bool
+impl core::default::Default for shippingapi::Address
+pub fn shippingapi::Address::default() -> Self
+impl core::fmt::Debug for shippingapi::Address
+pub fn shippingapi::Address::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for shippingapi::Address
+impl serde_core::ser::Serialize for shippingapi::Address
+pub fn shippingapi::Address::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::Address
+pub fn shippingapi::Address::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::Address
+impl core::marker::Freeze for shippingapi::Address
+impl core::marker::Send for shippingapi::Address
+impl core::marker::Sync for shippingapi::Address
+impl core::marker::Unpin for shippingapi::Address
+impl core::marker::UnsafeUnpin for shippingapi::Address
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::Address
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::Address
+pub struct shippingapi::Shipment
+pub shippingapi::Shipment::order_id: alloc::string::String
+pub shippingapi::Shipment::status: shippingapi::ShipmentStatus
+pub shippingapi::Shipment::tracking: alloc::string::String
+impl core::clone::Clone for shippingapi::Shipment
+pub fn shippingapi::Shipment::clone(&self) -> Self
+impl core::cmp::Eq for shippingapi::Shipment
+impl core::cmp::PartialEq for shippingapi::Shipment
+pub fn shippingapi::Shipment::eq(&self, &Self) -> bool
+impl core::fmt::Debug for shippingapi::Shipment
+pub fn shippingapi::Shipment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for shippingapi::Shipment
+impl serde_core::ser::Serialize for shippingapi::Shipment
+pub fn shippingapi::Shipment::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::Shipment
+pub fn shippingapi::Shipment::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::Shipment
+impl core::marker::Freeze for shippingapi::Shipment
+impl core::marker::Send for shippingapi::Shipment
+impl core::marker::Sync for shippingapi::Shipment
+impl core::marker::Unpin for shippingapi::Shipment
+impl core::marker::UnsafeUnpin for shippingapi::Shipment
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::Shipment
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::Shipment
+pub struct shippingapi::ShipmentPage
+pub shippingapi::ShipmentPage::items: alloc::vec::Vec<shippingapi::Shipment>
+pub shippingapi::ShipmentPage::next_cursor: alloc::string::String
+impl core::clone::Clone for shippingapi::ShipmentPage
+pub fn shippingapi::ShipmentPage::clone(&self) -> Self
+impl core::cmp::Eq for shippingapi::ShipmentPage
+impl core::cmp::PartialEq for shippingapi::ShipmentPage
+pub fn shippingapi::ShipmentPage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for shippingapi::ShipmentPage
+pub fn shippingapi::ShipmentPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for shippingapi::ShipmentPage
+impl serde_core::ser::Serialize for shippingapi::ShipmentPage
+pub fn shippingapi::ShipmentPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for shippingapi::ShipmentPage
+pub fn shippingapi::ShipmentPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for shippingapi::ShipmentPage
+impl core::marker::Freeze for shippingapi::ShipmentPage
+impl core::marker::Send for shippingapi::ShipmentPage
+impl core::marker::Sync for shippingapi::ShipmentPage
+impl core::marker::Unpin for shippingapi::ShipmentPage
+impl core::marker::UnsafeUnpin for shippingapi::ShipmentPage
+impl core::panic::unwind_safe::RefUnwindSafe for shippingapi::ShipmentPage
+impl core::panic::unwind_safe::UnwindSafe for shippingapi::ShipmentPage
+pub const shippingapi::COUNTRY_CODE_BYTES: usize
+pub const shippingapi::DEFAULT_PAGE_LIMIT: i64
+pub const shippingapi::MAX_ADDRESS_LINE_BYTES: usize
+pub const shippingapi::MAX_CITY_BYTES: usize
+pub const shippingapi::MAX_CURSOR_BYTES: usize
+pub const shippingapi::MAX_IDEMPOTENCY_KEY_BYTES: usize
+pub const shippingapi::MAX_PAGE_LIMIT: i64
+pub const shippingapi::MAX_PHONE_BYTES: usize
+pub const shippingapi::MAX_POSTAL_CODE_BYTES: usize
+pub const shippingapi::MAX_RECIPIENT_BYTES: usize
+pub const shippingapi::MAX_SOURCE_BYTES: usize
+pub const shippingapi::MAX_TRACKING_BYTES: usize
+pub const shippingapi::SHIPMENT_SOURCES: [&str; 2]
+pub const shippingapi::SOURCE_ADMIN: &str
+pub const shippingapi::SOURCE_ERP: &str
+pub trait shippingapi::Delivery: core::marker::Send + core::marker::Sync
+pub fn shippingapi::Delivery::my_shipments<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<shippingapi::ShipmentPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn shippingapi::Delivery::set_address<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, shippingapi::Address) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<shippingapi::Shipment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait shippingapi::Shipments: core::marker::Send + core::marker::Sync
+pub fn shippingapi::Shipments::address_for<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<shippingapi::Address>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn shippingapi::Shipments::record_status<'life0, 'async_trait>(&'life0 self, alloc::string::String, shippingapi::ShipmentStatus, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
