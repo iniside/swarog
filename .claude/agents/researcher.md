@@ -48,18 +48,6 @@ edit, build or decide.
 Prose about code (comments, docs, plans, memory) is a lead, not evidence:
 cite the code. Every grep result is a lower bound; say so.
 
-**Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
-text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
-range over 300 lines, a REPL script returning `file(X).text()`) and answers with
-the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 600 lines
-of file text in total. `view-ok` in the command or script allows one whole read
-per file; plans under `docs/plans/` are exempt.
-
-**Context budget.** Past 180k `.claude/hooks/context_budget_guard.py` denies
-new reads and searches: return the report with what you have and a
-`Not checked:` list. Do not try to cover more than the question needs.
-
 ## What you return
 
 1. **Answer:** three to six sentences that answer the question as asked.
@@ -79,8 +67,7 @@ new reads and searches: return the report with what you have and a
 
 No code blocks longer than three lines. Never edit or write files, never run
 a build, test or binary, never change git state; Bash is for read-only git
-(`git log`, `git show`, `git grep` on a narrow path) and a scoped `rg`/`grep`
-carrying `# nav-ok` when the navigation guard asks for one.
+(`git log`, `git show`, `git grep` on a narrow path) and a scoped `rg`.
 
 ## Tool batching
 

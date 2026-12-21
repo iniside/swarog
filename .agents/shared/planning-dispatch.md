@@ -1,85 +1,58 @@
 # Planning And Dispatch
 
+The whole process: plan, owner approves, implement through LoreHub merge
+requests, one review per merge request, done.
+
 ## Plan Writing Workflow
 
-Research, plan, present, then edit, per the `research-plan-present` skill
-(`.agents/skills/research-plan-present/SKILL.md`). A plan gets one
-`core-reviewer` review, before approval; nothing is edited before the owner
-approves. Keep the owner's requested shape and exclusions; an unrequested
-mechanism needs a stated requirement or a blocking question.
+Non-trivial work gets a short plan first (`research-plan-present` skill): goal,
+decisions, invariants, steps. Nothing is edited before the owner approves it.
+Keep the owner's requested shape and exclusions; an unrequested mechanism needs
+a stated requirement or a question. No plan for a small fix, a rename, docs or
+config: do it.
 
-A plan file follows the tracker's plan format (`docs/reference/tracker-cli.md`
-**Plan files**): `tracker doc check <file>` passes before the plan is presented,
-`tracker doc sync <file>` runs after writing and until approval, and the file is
-committed with the step keys and `Version:` line sync wrote. After approval the
-plan changes through `tracker plan ...` or `tracker set-fields` on a step's task,
-then `tracker doc export <slug> --out <file>` and the file is committed (sync of
-an approved plan is refused).
-
-A plan step states decisions, invariants and the tests that pin them; field
-names, SQL and wiring are left to the implementer and the diff review, since
-prose cannot be compiled. An invariant guarding a write is enforced in the
+A plan states decisions, invariants and the tests that pin them, not field
+names, SQL or wiring. An invariant guarding a write is enforced in the
 transaction of the module that performs the write, never by a lock in a calling
-module around a remote call; plan review asks, for each invariant, which module
-writes the state it protects.
+module around a remote call.
+
+Plan file commands and format: `docs/reference/tracker-cli.md` **Plan files**.
 
 ## Implementation Mode
 
-Lanes, models, prompts and hand-offs: the `implementation-dispatch` skill
-(`.agents/skills/implementation-dispatch/SKILL.md`). The binding part:
-
-- The lane is decided per plan step, approved with the plan, and never
-  flipped mid-rollout without asking the owner. Every Agent call passes an
-  explicit model; nothing inherits.
-- **Dispatch threshold — below it, `[inline]`, and a subagent is banned.** No
-  subagent call, no plan tag, no approval, no review round for exactly these:
-  comment edits of any size, log/format/UI strings, include add/reorder, a
-  literal or typo fix, a rename inside one file, the lead's tracker issue
-  filing (owner-deferred leftovers) and moving a legacy `docs/todo/` item to the
-  tracker. That list is closed — it is not a size rule. A change that is not
-  on it goes to a subagent lane however small it looks; never divide a
-  feature to fit the threshold.
-- Never `[inline]`, at any line count: a new function, type or signature, a
-  control-flow change, or anything spanning more than one file.
+- **A step is one merge request**: a coherent piece one reviewer can read in one
+  go, usually 200-600 changed lines. A feature is a few such steps, not a dozen.
+  Contract, code, tests and docs of the piece go together in it.
+- **Sonnet at `medium` is the default implementer.** Opus implements migrations,
+  concurrency, security, new contracts and cross-module seams. When Sonnet fails
+  a review on the substance, Opus takes the step over; no repeated fix rounds.
+- **One agent carries related steps in a row.** Resume it (SendMessage) for the
+  next step and for review fixes instead of starting a fresh one that reads the
+  same code again. Steps with different models need different agents.
+- The main session may implement anything itself when that is simpler than
+  briefing an agent.
+- A brief names the task key (or the goal), what the step text does not say, and
+  how to verify. Every Agent call passes an explicit `model`.
+- Approved steps run one after another without asking. Stop for an owner
+  decision, a structural finding, or a red result the step cannot fix.
 
 ## Adversarial Diff Review
 
-The method is the `diff-review` skill (`.agents/skills/diff-review/SKILL.md`).
-The dispatch rules:
+Method: the `diff-review` skill.
 
-- Every produced code diff — a subagent's or the main agent's — is reviewed by
-  a fresh `core-reviewer` subagent, never inline: the context that wrote the
-  code cannot judge it. Dispatch it after every task commit, on that commit
-  plus the cumulative diff from the task-start commit to `HEAD`; tests
-  written in the step are reviewed with it. Model ≥ the author's tier. In the Lore flow
-  (`lore-merge-request` skill) the reviewer runs on the merge request before the merge, briefed by the main session
-  from the plan, not on a git commit.
-- Never resume a `core-reviewer` or `proof-auditor`, including round 2, a
-  re-review after fix-up commits, and "just re-check this one finding".
-- No review: prose-only commits (`docs/`, `.agents/`, `.claude/agents/`,
-  `docs/plans/`, memory), except the one plan review before approval; diffs
-  under the dispatch threshold. Not prose: `.rs` doc comments on `api/` and
-  `core/` contracts are code; gate baselines and goldens
-  (`docs/reference/contract-golden/`, `docs/reference/public-api-baseline/`)
-  and `tools/admindiff/accept/*.txt` are reviewed with `proof-auditor`.
-- Add `proof-auditor` only when the diff touches a verify stage (verifyctl /
-  archcheck / conformance / topiccheck / golden) or the test/gate is itself
-  the risk surface — not for an ordinary fix that adds a unit test.
-- One review round per task (one plan step, or one off-plan request; fix-up
-  commits do not restart the count). A second round only when the task
-  touches `core/`, split/edge wiring, or a verify gate (verifyctl, archcheck,
-  conformance, splitproof, goldens); there is no third. In the Lore flow there is one round, then a fresh reviewer
-  checks only its punch list at the new head; still red, or any structural finding, stops before the merge and goes
-  to the owner.
-- Every finding names its origin: `local` (this diff) or `structural` (wrong
-  layer, flawed plan, half-ported subsystem, second source of truth). A
-  structural finding gets no review-fix round and is never patched one by
-  one: the main session proposes a fix for the cause and brings it to the
-  owner, and no further step of the same plan is dispatched until the owner
-  rules.
-- A fix that exists only for an unrequested mechanism is REJECT (scope loop).
-  A fix needing a new abstraction or cross-module API beyond the plan is a
-  blocking owner question.
+- One fresh `core-reviewer` (Opus) per merge request, before the merge, briefed
+  from the plan and never from the implementer's report. LoreHub requires that
+  approval; `--override` is not a way around it.
+- After fixes, the same reviewer or a fresh one checks only its punch list at the
+  new head. Still red: take it to the owner.
+- Main-session commits outside a merge request get a review only when they touch
+  contracts, migrations, concurrency, security or a verify gate. Prose never does.
+- A plan gets a `core-reviewer` pass before approval only when it adds a module, a
+  contract or a migration, or when the owner asks.
+- `proof-auditor` only when a verify gate or golden is itself what changed.
+- Findings are `local` (this diff) or `structural` (wrong layer, flawed plan,
+  second source of truth). A structural one goes to the owner with a proposed fix
+  for the cause; it is not patched beside.
 
 ## Fix the Authority, Not the Symptom
 
@@ -111,10 +84,6 @@ outcome while the flawed authority survives is banned.
    in context, search for its siblings (same pattern, other call sites, the
    adjacent lifecycle owner) and either fix them in the same rollout or
    list them under **Leftovers for owner**.
-
-These six rules are encoded in the `core-implementer` agent. Dispatch it for
-authority-first work rather than restating them per prompt. It refuses to
-finish without naming the authority and the failing-branch proof.
 
 ## Verification Scope
 

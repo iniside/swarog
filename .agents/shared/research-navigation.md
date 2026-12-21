@@ -9,7 +9,7 @@ is the `research-plan-present` skill.
 
 ## Navigation
 
-Research method, the LSP-first fallback chain and the search budget: the
+Research method: the
 `code-navigation` skill (`.agents/skills/code-navigation/SKILL.md`). Every
 grep sweep is a labelled lower bound, never the API.
 

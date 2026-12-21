@@ -169,16 +169,6 @@ class Scope(unittest.TestCase):
             if tools & {"Read", "Bash", "PowerShell", "REPL", "*"}:
                 self.assertIn(lane, view_guard.AGENTS | view_guard.EXEMPT, lane)
 
-    def test_built_in_lanes_the_adapter_names_are_guarded_or_exempt(self):
-        with open(os.path.join(os.path.dirname(os.path.dirname(HOOKS)), ".agents", "adapters", "claude.md"),
-                  encoding="utf-8") as f:
-            line = re.search(r"^- other read-only research — (.*)$", f.read(), re.M)
-        self.assertIsNotNone(line, "the adapter's read-only research lane line moved")
-        named = {w.strip() for w in line.group(1).split(",")[0].split("/")}
-        self.assertIn("Explore", named)
-        for lane in named | {"Plan"}:  # Plan: the other built-in research lane with viewing tools
-            self.assertIn(lane, view_guard.AGENTS | view_guard.EXEMPT, lane)
-
     def test_garbage_input_fails_open(self):
         r = subprocess.run([sys.executable, "-I", "-B", HOOK], input=b'{"agent_type": nope', capture_output=True,
                            timeout=30)

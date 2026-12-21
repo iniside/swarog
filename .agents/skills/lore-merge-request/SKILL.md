@@ -155,11 +155,11 @@ adopted) and continues as a re-run. Submit and finish still need your own live
 claim (114); a lapsed claim is re-taken by `step start`. Adoption happens only with the working copy on the task branch; on `main` an old file is an abandoned attempt and `step start` takes a fresh baseline. In slot mode nothing is adopted silently: another session's claim or step file for the task is 114, and `step start SWG-<n> --take-over` moves the claim, the step file and the slot lease to this session. Another harness (a
 Codex thread has its own key) uses the same profile only when the owner says so.
 
-**Part hand-off** (a context or tool-call limit with the step unfinished): there
+**Part hand-off** (only when the step truly cannot be finished in this session): there
 is no commit apart from `step submit`, and it opens the request. Submit with
 `-m "<subject>, part <k> (<plan-slug> step <id>)"` and a `--desc` that begins
 "Part <k> of <N>, not ready for review", then end the turn with `Done:` and
-`Remaining:` (the agent files describe them). The main session dispatches no
+`Remaining:` (commit state; what is left, with `path:line` anchors). The main session dispatches no
 reviewer until the last part; the next part takes over as above (its `step start` continues at work, then
 submit). The last part passes a full `--desc` and its submit `-m` carries the
 step's real subject, which replaces the title.
@@ -218,15 +218,15 @@ A punch-list check after a fix round checks only that list at the new head.
 - **Brief the reviewer** from the plan and the step text, never from the
   implementer's report: request id, task key, plan step, the slot path (from `tracker slot list`), the step's tests, and the reviewer's model
   slug for `review start --agent core-reviewer --model <slug>`.
-  One fresh `core-reviewer`, model >= the implementer's tier.
-- **Resume** the same implementer with the verdict (SendMessage) while its
-  context is under 100k; above that, a fresh agent of the same lane and model
+  One fresh `core-reviewer` on Opus.
+- **Resume** the same implementer with the verdict (SendMessage), and then with the
+  next related step of the same model. When it is gone, a fresh agent of the same lane and model
   takes over the open request in this main session (see Implementer), so the
   merge is still signed by the implementing model. After a restart of this
   session `step start` adopts the open step (Implementer, taking over), only
   while the working copy is on the task branch (in slot mode: `--take-over`). A part hand-off gets no reviewer until its last part.
-- **Rounds** per `.agents/shared/planning-dispatch.md`: one review round; after
-  its fixes a fresh reviewer checks only that punch list at the new head. Still
+- **Rounds** per `.agents/shared/planning-dispatch.md`: one review; after
+  its fixes that reviewer or a fresh one checks only that punch list at the new head. Still
   red, or any structural finding: stop before the merge and take it to the
   owner.
 - Slot mode: `G:/Projects/swarog` stays on `main`, so the main session commits

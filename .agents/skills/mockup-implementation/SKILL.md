@@ -61,7 +61,7 @@ fake rows in `assets/data.js`. The portal that renders it is `core/admin`.
   - Each purging module's "Purges pending" is a conditional `Point::DashboardAttention`
     item, shown only while its sweep is behind (`docs/reference/event-plane-ops.md`), never
     a KPI tile.
-- Lanes: `.agents/skills/implementation-dispatch/SKILL.md`. The view part
+- Models: `.agents/shared/planning-dispatch.md` **Implementation Mode**. The view part
   runs at the cheap tier on `mockup-implementer`; checklist, contract decisions and
   review stay at the top tier. No fallback to a stronger model: a port that goes
   badly is fixed in this skill, `admindiff` or the golden tests.

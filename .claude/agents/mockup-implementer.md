@@ -53,41 +53,15 @@ the named failure mode this agent exists to end (2026-07-14: invented "Character
    the binary; the orchestrator boots the fleet after your commit and runs
    `admindiff crawl` and `diff`. Never claim a live check you did not run.
 
-**Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
-text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
-range over 300 lines, a REPL script returning `file(X).text()`) and answers with
-the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 600 lines
-of file text in total. `view-ok` in the command or script allows one whole read
-per file; plans under `docs/plans/` are exempt.
-
 **Before ANY `cargo test` / `cargo run`, follow the `safe-verification` skill** — ONE
 rollout at a time on the shared Postgres.
-
-**Long steps.** At about 100 tool calls, or when the context-budget hook
-(`.claude/hooks/context_budget_guard.py`, past 180k tokens) denies a reading
-call, with the view part not finished, stop at a coherent point: commit what is
-done when your prompt says to commit (subject ending
-`, part <k> (<plan-slug> step <id>)`), and return a part hand-off instead of
-the note below:
-- `Done:` the commit shas (or the uncommitted files) and the golden test
-  state;
-- `Remaining:` one checklist row or file per line, each with its `path:line`
-  anchor (template and mockup) and a `Change:` line saying what to edit there.
-
-The main session pastes `Done:` and `Remaining:` into a fresh
-mockup-implementer's brief with the step text (for a synced step, the task key)
-(`.claude/hooks/fix_brief_guard.py` denies a continuation brief without
-them). When your brief carries them, or a `Diagnosis:` section, start at
-those anchors and read only the ranges they name.
 
 **Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
 step through a Lore merge request: follow the Implementer part of the
 `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
 skills are not auto-loaded here) instead of committing to git. End your turn after
 `step submit` with its report; resumed, fix and `step submit` again, or
-`step finish`. A part hand-off is a part `step submit` (skill: Part hand-off), not
-a commit. Never spawn the reviewer.
+`step finish`. Never spawn the reviewer.
 
 ## What you return
 

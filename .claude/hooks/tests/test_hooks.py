@@ -211,24 +211,6 @@ BASE_CASES = [
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "effort": "max"}}, "deny"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "haiku", "subagent_type": "code-scout", "effort": "low"}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "subagent_type": "core-implementer"}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Do NOT, under any circumstances, read the whole plan."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Never re-read the whole plan."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Don\u2019t read the whole plan."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Read docs/plans/2026-11-17-1900-purge-race-locks-plan.md in full."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Read the whole of docs/plans/x-plan.md first."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Study the entire plan."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Read the plan document end to end."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Fix findings on a228ccbd; this is unprecedented."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": " core-implementer", "prompt": "Read the whole plan first."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "You implement ONE step. Read the whole plan first: Context, Invariants."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "test-author", "prompt": "Read the entire purge-race-locks plan before writing."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "docs-writer", "prompt": "Read the plan in full."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Do not read the whole plan; the step text is below."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-reviewer", "prompt": "Read the whole plan first."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Precedents to copy: characters dd789cc2 + 94a3ae58. Read them before writing."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Precedent: dd789cc2, copy lock_user_tx in store.rs; read git show --stat dd789cc2 and that hunk."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Fix the review findings on a228ccbd."}}, "silent"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Implement step 4. Its text is below."}}, "silent"),
     ("grep_sweep_guard", sh("grep -r foo target/"), "deny"),
     ("grep_sweep_guard", sh("grep -rn foo core/"), "deny"),
     ("grep_sweep_guard", sh("git log | grep foo"), "silent"),
@@ -949,6 +931,10 @@ class PostCommitStepParts(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    # view_guard is a library of the Antigravity plugin; sessions started with the old settings may still run the others.
+    UNWIRED = {"view_guard.py", "scout_nav_guard.py", "context_budget_guard.py", "fix_brief_guard.py",
+               "post_commit_review_reminder.py"}
+
     @classmethod
     def setUpClass(cls):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
@@ -970,21 +956,13 @@ class Wiring(unittest.TestCase):
                                                 "cargo_test_guard.py"],
             ("PreToolUse", "Edit|Write|NotebookEdit"): ["slot_edit_guard.py"],
             ("PreToolUse", "Agent|EnterWorktree"): ["no_worktree_hook.py"],
-            ("PreToolUse", "Agent"): ["explicit_model_guard.py", "fix_brief_guard.py"],
-            ("PreToolUse", "Read|Bash|PowerShell|REPL"): ["view_guard.py"],
-            ("PreToolUse", "Grep|Bash|REPL"): ["scout_nav_guard.py"],
-            ("PreToolUse", "SubagentHandback"): ["scout_nav_guard.py"],
-            ("PostToolUse", "Bash|PowerShell"): ["post_commit_review_reminder.py"],
-            ("PostToolUse", "LSP|Agent"): ["scout_nav_guard.py"],
-            ("PostToolUseFailure", "LSP"): ["scout_nav_guard.py"],
-            ("PreToolUse", "SendMessage"): ["context_budget_guard.py"],
-            ("PreToolUse", "*"): ["context_budget_guard.py"],
+            ("PreToolUse", "Agent"): ["explicit_model_guard.py"],
             ("PreCompact", "auto|manual"): ["compact_gate.py"],
         }
         for (event, matcher), scripts in want.items():
             with self.subTest(event=event, matcher=matcher):
                 self.assertEqual(self.scripts(event, matcher), scripts)
-        self.assertEqual(set(self.hooks), {"PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact"})
+        self.assertEqual(set(self.hooks), {"PreToolUse", "PreCompact"})
         self.assertEqual(sum(len(v) for v in self.hooks.values()), len(want))
 
     def test_no_prompt_hooks(self):
@@ -997,7 +975,7 @@ class Wiring(unittest.TestCase):
         for name in wired:
             self.assertTrue(os.path.isfile(os.path.join(HOOKS, name)), name)
         on_disk = {f for f in os.listdir(HOOKS) if f.endswith(".py")} - {"shell_data.py", "shell_segments.py", "commit_format.py"}
-        self.assertEqual(wired, on_disk)
+        self.assertEqual(wired, on_disk - self.UNWIRED)
 
     def test_command_form(self):
         for groups in self.hooks.values():

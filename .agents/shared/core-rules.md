@@ -37,11 +37,6 @@ Work lands directly on `master`; do not create a branch unless the user
 explicitly requests one. Do not use git worktrees. A Lore slot (see **Lore commits**)
 is not a worktree.
 
-## Agent Effort
-
-Effort values and how they are set: `.agents/skills/implementation-dispatch/SKILL.md`
-→ **Model and effort**.
-
 ## Git Safety
 
 Never `git stash`, `git checkout -- <file>`, `git restore`, or anything that
@@ -128,11 +123,7 @@ sqlx, Postgres, quinn) requires reading that code this session and a
 
 Verbose comments hijack review. Findings that are only about comments mean
 there are too many comments, not that the diff is clean. A comment flagged in
-review is deleted, not reworded. Comment-only findings end the review round and
-the orchestrator fixes them inline; no prose-fixing agent is dispatched.
-
-Every implementation dispatch says `comments: default NONE` and names the one
-or two things that earn a line in that file.
+review is deleted, not reworded. Comment-only findings end the review round.
 
 ## File Size And Cohesion
 

@@ -163,7 +163,4 @@ prompt — leave it to the executing subagent so it signs with its real model.
 
 - **Effort as a first-class parameter:** `invoke_subagent` has no `effort:`
   parameter; tier selection is via `Model` only.
-- **Claude-only soft guards:** `view_guard.py`, `scout_nav_guard.py`,
-  `context_budget_guard.py`, and `explicit_model_guard.py` are intentionally
-  not ported — search isolation is handled by `code-scout` (`flash_lite`) and
-  `run_workflow` instead of per-read friction.
+- **Claude-only soft guard:** `explicit_model_guard.py` is not ported.

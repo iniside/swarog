@@ -58,22 +58,6 @@ are this lane's stricter form of it.
   implementation, `core/*` the foundations, `cmd/<name>-svc` the split binaries
   and `cmd/server` the monolith.
 - Stop when the anchors answer the question. Do not widen it.
-- A hook (`.claude/hooks/scout_nav_guard.py`) checks this: a grep that can
-  match `.rs` files over the repo root or a bare `core`, `modules`, `api`,
-  `cmd`, `tools` or `demos` before any position-based LSP call is denied, and a
-  report is sent back when a `confirmed` anchor has no LSP call covering it
-  (within 2 lines) or a `.rs` anchor carries no label. Any position-based call
-  opens the grep gate, but only the calls listed in item 2 below count as
-  covering an anchor. After 2 denials the
-  report passes with a `**Hook:** unverified anchors` note appended.
-
-**Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
-text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
-range over 300 lines, a REPL script returning `file(X).text()`) and answers with
-the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 600 lines
-of file text in total. `view-ok` in the command or script allows one whole read
-per file; plans under `docs/plans/` are exempt.
 
 ## What you return
 

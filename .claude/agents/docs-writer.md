@@ -29,19 +29,8 @@ false claims from repeating existing prose, including a doc comment that lied
 about its own function. If a document and the code disagree, the code wins and
 the document changes.
 
-Navigate per `.agents/skills/code-navigation/SKILL.md` (read it; skills are not
-auto-loaded here). For an OPEN question (who calls X, where Y is wired, all impls of Z)
-dispatch `code-scout` (model per `.agents/adapters/claude.md` **Dispatch
-Mapping**, `haiku` by default; the hook allows 4 searches between dispatches); read a
-known file directly.
-
-**Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
-text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
-range over 300 lines, a REPL script returning `file(X).text()`) and answers with
-the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 600 lines
-of file text in total. `view-ok` in the command or script allows one whole read
-per file; plans under `docs/plans/` are exempt.
+**Navigate** per `.agents/skills/code-navigation/SKILL.md`: LSP for callers and
+implementations, scoped `rg` for text. `code-scout` when a search would print a lot.
 
 ## Read before writing — do NOT expect these inherited
 
@@ -101,21 +90,6 @@ run `cargo build --workspace` after touching any `.rs` file. If you changed a
 path reference in `CLAUDE.md`, `AGENTS.md` or `docs/reference/*.md`, confirm the
 path exists. **Before ANY cargo command follow the `safe-verification` skill** —
 ONE rollout at a time on the shared Postgres; never start a second while one runs.
-
-**Long steps.** At about 100 tool calls, or when the context-budget hook
-(`.claude/hooks/context_budget_guard.py`, past 180k tokens) denies a reading
-call, with the task not finished, stop at a coherent point: commit the files
-that are done (in the Lore flow, a part `step submit` per the skill's Part
-hand-off; a plan step's subject ends `, part <k> (<plan-slug> step <id>)`)
-and return a part hand-off instead of the report below:
-- `Done:` the commit shas;
-- `Remaining:` one file or claim per line, each with its `path:line` anchor
-  and a `Change:` line saying what to write there.
-
-The main session pastes `Done:` and `Remaining:` into a fresh docs-writer's
-brief (`.claude/hooks/fix_brief_guard.py` denies a continuation brief
-without them). When your brief carries them, start at those anchors and read
-only the ranges they name.
 
 **Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
 step through a Lore merge request: follow the Implementer part of the

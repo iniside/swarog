@@ -62,95 +62,6 @@
             "type": "command",
             "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/explicit_model_guard.py\"",
             "statusMessage": "Enforcing explicit subagent model"
-          },
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/fix_brief_guard.py\"",
-            "statusMessage": "Checking the implementer brief"
-          }
-        ]
-      },
-      {
-        "matcher": "Read|Bash|PowerShell|REPL",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/view_guard.py\"",
-            "statusMessage": "View guard: no whole views of long files, 600-line REPL budget"
-          }
-        ]
-      },
-      {
-        "matcher": "Grep|Bash|REPL",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/scout_nav_guard.py\" gate",
-            "statusMessage": "Navigation: LSP before a wide Rust search, no repeated file slices"
-          }
-        ]
-      },
-      {
-        "matcher": "SubagentHandback",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/scout_nav_guard.py\" report",
-            "statusMessage": "code-scout: checking anchor labels against LSP calls"
-          }
-        ]
-      },
-      {
-        "matcher": "SendMessage",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/context_budget_guard.py\" send",
-            "statusMessage": "Context budget: fresh agent instead of resuming a large one"
-          }
-        ]
-      },
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/context_budget_guard.py\" work",
-            "statusMessage": "Context budget: part hand-off past the subagent limit"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/post_commit_review_reminder.py\"",
-            "statusMessage": "Reminding to dispatch core-reviewer after commit"
-          }
-        ]
-      },
-      {
-        "matcher": "LSP|Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/scout_nav_guard.py\" record",
-            "statusMessage": "Recording navigation (LSP calls, code-scout dispatches)"
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "LSP",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/scout_nav_guard.py\" record",
-            "statusMessage": "code-scout: recording a failed navigation call"
           }
         ]
       }
@@ -162,7 +73,7 @@
           {
             "type": "command",
             "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact_gate.py\"",
-            "statusMessage": "Compaction waits for running subagents"
+            "statusMessage": "Compaction: keeping decisions and open work"
           }
         ]
       }

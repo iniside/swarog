@@ -51,7 +51,7 @@ narrow allow after it.
 
 ## What does not carry over
 
-- **Hooks.** `.claude/hooks/view_guard.py` and the git-safety hooks run only in
+- **Hooks.** The git-safety hooks run only in
   Claude Code. The port restates the long-file rule in each body, so it is
   instruction-only here.
 - **Built-ins.** `general` and `explore` remain available and are what the
