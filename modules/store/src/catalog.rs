@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use opsapi::{Error, Identity};
+use opsapi::Error;
 use storeapi::{
     Offer, PriceSource, Product, ProductDecl, ProductKind, ProductPage, ProductView, StockView, CURRENCY_CODE_BYTES,
     DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH,
@@ -8,7 +8,7 @@ use storeapi::{
 };
 
 use crate::rfc3339::is_rfc3339;
-use crate::service::{caller, db_code, internal, Service};
+use crate::service::{db_code, internal, Service};
 
 macro_rules! product_select {
     () => {
@@ -258,13 +258,7 @@ impl Service {
     }
 
     /// `Storefront::list_products`.
-    pub(crate) async fn list_products(
-        &self,
-        identity: Identity,
-        cursor: String,
-        limit: i64,
-    ) -> Result<ProductPage, Error> {
-        caller(&identity, "list products")?;
+    pub(crate) async fn list_products(&self, cursor: String, limit: i64) -> Result<ProductPage, Error> {
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let rows: Vec<ProductRow> = sqlx::query_as(LIST_SQL)
@@ -288,8 +282,7 @@ impl Service {
 
     /// `Storefront::get_product`: any product by id, retired ones included, so an order's
     /// lines stay readable; the offer reads inactive once the product is retired.
-    pub(crate) async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error> {
-        caller(&identity, "get product")?;
+    pub(crate) async fn get_product(&self, product_id: String) -> Result<ProductView, Error> {
         if !is_uuid_text(&product_id) {
             return Err(Error::not_found("no such product"));
         }

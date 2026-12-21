@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use lifecycle::{Context, Module};
-use opsapi::{Identity, Status};
+use opsapi::Status;
 use sqlx::PgPool;
 use storeapi::{Offer, PriceSource, ProductDecl, ProductKind, MAX_CURSOR_BYTES, MAX_FEED_BATCH, MAX_PRICE};
 use testdb::test_pool;
@@ -65,7 +65,7 @@ pub(crate) async fn id_of(pool: &PgPool, source: &str, external_ref: &str) -> St
 async fn listed_anywhere(svc: &Service, id: &str) -> bool {
     let mut cursor = String::new();
     loop {
-        let page = svc.list_products(Identity::user("tester"), cursor, 100).await.unwrap();
+        let page = svc.list_products(cursor, 100).await.unwrap();
         if page.items.iter().any(|v| v.product.id == id) {
             return true;
         }
@@ -261,7 +261,7 @@ async fn upsert_replaces_the_product_and_its_offer() {
     let source = unique("f");
     svc.upsert_products(source.clone(), vec![decl("a", 100)]).await.unwrap();
     let id = id_of(&pool, &source, "a").await;
-    let v = svc.get_product(Identity::user("tester"), id.clone()).await.unwrap();
+    let v = svc.get_product(id.clone()).await.unwrap();
     assert_eq!(
         (v.product.source.as_str(), v.offer.price, v.stock.available),
         (source.as_str(), 100, 0)
@@ -272,7 +272,7 @@ async fn upsert_replaces_the_product_and_its_offer() {
     changed.title = "Renamed".into();
     changed.offer.available_from = Some("2026-01-01T10:00:00+02:00".into());
     svc.upsert_products(source.clone(), vec![changed]).await.unwrap();
-    let v = svc.get_product(Identity::user("tester"), id.clone()).await.unwrap();
+    let v = svc.get_product(id.clone()).await.unwrap();
     assert_eq!(id_of(&pool, &source, "a").await, id, "the key keeps its product id");
     assert_eq!((v.product.title.as_str(), v.offer.price), ("Renamed", 250));
     assert_eq!(v.offer.available_from.as_deref(), Some("2026-01-01T08:00:00.000000Z"));
@@ -283,13 +283,10 @@ async fn upsert_replaces_the_product_and_its_offer() {
     let e = svc.upsert_products(source.clone(), vec![inverted]).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
 
-    let e = svc
-        .get_product(Identity::user("tester"), "not-an-id".into())
-        .await
-        .unwrap_err();
+    let e = svc.get_product("not-an-id".into()).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);
     let e = svc
-        .get_product(Identity::user("tester"), "00000000-0000-4000-8000-000000000000".into())
+        .get_product("00000000-0000-4000-8000-000000000000".into())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::NotFound);
@@ -310,7 +307,7 @@ async fn retire_hides_the_product_but_keeps_it_readable_by_id() {
     svc.retire(source.clone(), "gone".into()).await.unwrap();
     svc.retire(source.clone(), "never-existed".into()).await.unwrap();
 
-    let v = svc.get_product(Identity::user("tester"), id.clone()).await.unwrap();
+    let v = svc.get_product(id.clone()).await.unwrap();
     assert_eq!(v.product.external_ref, "gone");
     assert!(!v.offer.active, "a retired product reads as off sale");
     assert!(!listed_anywhere(&svc, &id).await, "a retired product is not listed");
@@ -320,11 +317,7 @@ async fn retire_hides_the_product_but_keeps_it_readable_by_id() {
         .unwrap();
     assert_eq!(id_of(&pool, &source, "gone").await, id);
     assert!(
-        svc.get_product(Identity::user("tester"), id)
-            .await
-            .unwrap()
-            .offer
-            .active,
+        svc.get_product(id).await.unwrap().offer.active,
         "a re-declared product is back on sale"
     );
 }
@@ -361,45 +354,26 @@ async fn list_pages_in_id_order_with_exact_page_and_past_end_cursor() {
     want.sort();
     let ids = |p: &storeapi::ProductPage| p.items.iter().map(|v| v.product.id.clone()).collect::<Vec<_>>();
 
-    let exact = svc
-        .list_products(Identity::user("tester"), String::new(), 3)
-        .await
-        .unwrap();
+    let exact = svc.list_products(String::new(), 3).await.unwrap();
     assert_eq!(ids(&exact), want);
     assert_eq!(exact.next_cursor, "", "exactly a page is the last page");
 
-    let first = svc
-        .list_products(Identity::user("tester"), String::new(), 2)
-        .await
-        .unwrap();
+    let first = svc.list_products(String::new(), 2).await.unwrap();
     assert_eq!(ids(&first), want[..2]);
     assert_eq!(first.next_cursor, want[1]);
-    let second = svc
-        .list_products(Identity::user("tester"), first.next_cursor, 2)
-        .await
-        .unwrap();
+    let second = svc.list_products(first.next_cursor, 2).await.unwrap();
     assert_eq!(ids(&second), want[2..]);
     assert_eq!(second.next_cursor, "");
 
     let past_end = svc
-        .list_products(
-            Identity::user("tester"),
-            "ffffffff-ffff-ffff-ffff-ffffffffffff".into(),
-            2,
-        )
+        .list_products("ffffffff-ffff-ffff-ffff-ffffffffffff".into(), 2)
         .await
         .unwrap();
     assert!(past_end.items.is_empty());
     assert_eq!(past_end.next_cursor, "");
 
-    let e = svc
-        .list_products(Identity::user("tester"), "garbage".into(), 2)
-        .await
-        .unwrap_err();
+    let e = svc.list_products("garbage".into(), 2).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
-    let e = svc
-        .list_products(Identity::user("tester"), String::new(), -1)
-        .await
-        .unwrap_err();
+    let e = svc.list_products(String::new(), -1).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
 }

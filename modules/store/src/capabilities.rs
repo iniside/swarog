@@ -9,12 +9,12 @@ use crate::service::Service;
 
 #[async_trait]
 impl Storefront for Service {
-    async fn list_products(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProductPage, Error> {
-        Service::list_products(self, identity, cursor, limit).await
+    async fn list_products(&self, cursor: String, limit: i64) -> Result<ProductPage, Error> {
+        Service::list_products(self, cursor, limit).await
     }
 
-    async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error> {
-        Service::get_product(self, identity, product_id).await
+    async fn get_product(&self, product_id: String) -> Result<ProductView, Error> {
+        Service::get_product(self, product_id).await
     }
 
     async fn start_checkout(

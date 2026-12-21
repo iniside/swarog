@@ -76,19 +76,11 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
     let id = id_of(&pool, &source, &r).await;
     let who = user();
 
-    assert_eq!(
-        c.front
-            .get_product(who.clone(), id.clone())
-            .await
-            .unwrap()
-            .stock
-            .available,
-        5
-    );
+    assert_eq!(c.front.get_product(id.clone()).await.unwrap().stock.available, 5);
     let mut cursor = String::new();
     let mut listed = false;
     loop {
-        let page = c.front.list_products(who.clone(), cursor, 100).await.unwrap();
+        let page = c.front.list_products(cursor, 100).await.unwrap();
         listed |= page.items.iter().any(|v| v.product.id == id);
         if page.next_cursor.is_empty() {
             break;
@@ -131,7 +123,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
     assert_eq!(mine.next_cursor, "");
 
     c.feed.retire(source, r).await.unwrap();
-    assert!(!c.front.get_product(who, id).await.unwrap().offer.active);
+    assert!(!c.front.get_product(id).await.unwrap().offer.active);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -211,7 +203,7 @@ async fn my_orders_pages_across_orders_created_at_the_same_instant() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_storefront_call_without_an_identity_is_refused() {
+async fn an_order_call_without_an_identity_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;
     let c = caps(&pool).await;
@@ -223,8 +215,6 @@ async fn a_storefront_call_without_an_identity_is_refused() {
         .unwrap();
     let none = Identity::none;
     let refused = [
-        c.front.list_products(none(), String::new(), 0).await.map(|_| ()),
-        c.front.get_product(none(), id.clone()).await.map(|_| ()),
         c.front
             .start_checkout(none(), vec![line(&id, 1)], unique("k-"))
             .await

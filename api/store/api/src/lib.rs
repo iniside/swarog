@@ -208,7 +208,8 @@ pub struct OrderPage {
     pub next_cursor: String,
 }
 
-/// The customer's store. Each method takes the caller's identity as the leading `Identity`.
+/// The customer's store. The two catalogue reads are public and answer every caller the same;
+/// the other methods take the caller's identity as the leading `Identity`.
 ///
 /// A paged read starts at an empty `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a
 /// `limit` above `MAX_PAGE_LIMIT` is clamped to it. A negative `limit`, or a cursor that is
@@ -217,20 +218,21 @@ pub struct OrderPage {
 #[async_trait]
 pub trait Storefront: Send + Sync {
     /// Active products with an open offer window, one page in product id order.
-    #[http(verb = "POST", path = "/store/products/list", auth = "user", success = 200)]
+    #[http(verb = "POST", path = "/store/products/list", auth = "none", success = 200)]
     #[retry_safe]
-    async fn list_products(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProductPage, Error>;
+    async fn list_products(&self, cursor: String, limit: i64) -> Result<ProductPage, Error>;
 
-    /// One product; an unknown id is `Status::NotFound`.
+    /// One product by id, on sale or not: a retired one reads with an inactive offer. An unknown
+    /// id is `Status::NotFound`.
     #[http(
         verb = "GET",
         path = "/store/products/{id}",
-        auth = "user",
+        auth = "none",
         success = 200,
         path_args(product_id = "id")
     )]
     #[retry_safe]
-    async fn get_product(&self, identity: Identity, product_id: String) -> Result<ProductView, Error>;
+    async fn get_product(&self, product_id: String) -> Result<ProductView, Error>;
 
     /// Reserves the lines and creates the caller's pending order. All lines must be products
     /// of one source (one shipment, one fulfiller per order) whose offers share one currency

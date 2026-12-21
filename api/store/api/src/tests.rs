@@ -56,25 +56,22 @@ fn wire_only_traits_have_no_routes() {
 }
 
 #[test]
-fn storefront_routes_are_user_authenticated() {
-    let ops: BTreeMap<String, (String, String)> = storefront_rpc::describe()
+fn only_the_catalogue_reads_are_public() {
+    let ops: BTreeMap<String, (String, String, AuthReq)> = storefront_rpc::describe()
         .ops
         .into_iter()
-        .map(|op| {
-            assert_eq!(op.auth, AuthReq::User, "{}", op.method);
-            (op.method, (op.verb, op.path))
-        })
+        .map(|op| (op.method, (op.verb, op.path, op.auth)))
         .collect();
-    let expected: BTreeMap<String, (String, String)> = [
-        ("store.listProducts", "POST", "/store/products/list"),
-        ("store.getProduct", "GET", "/store/products/{id}"),
-        ("store.startCheckout", "POST", "/store/checkout"),
-        ("store.beginPayment", "POST", "/store/orders/{id}/pay"),
-        ("store.myOrders", "POST", "/store/orders/list"),
-        ("store.getMyOrder", "GET", "/store/orders/{id}"),
+    let expected: BTreeMap<String, (String, String, AuthReq)> = [
+        ("store.listProducts", "POST", "/store/products/list", AuthReq::None),
+        ("store.getProduct", "GET", "/store/products/{id}", AuthReq::None),
+        ("store.startCheckout", "POST", "/store/checkout", AuthReq::User),
+        ("store.beginPayment", "POST", "/store/orders/{id}/pay", AuthReq::User),
+        ("store.myOrders", "POST", "/store/orders/list", AuthReq::User),
+        ("store.getMyOrder", "GET", "/store/orders/{id}", AuthReq::User),
     ]
     .into_iter()
-    .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
+    .map(|(m, v, p, a)| (m.to_string(), (v.to_string(), p.to_string(), a)))
     .collect();
     assert_eq!(ops, expected);
 }

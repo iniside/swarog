@@ -177,7 +177,7 @@ Two independent `verifyctl` stages are deliberately split by runtime dependency:
   (the preceding blocking workspace build produces the `server` binary; the stage
   does not run a nested Cargo build, sets `PORT=:8099` and
   `CLIENT_EDGE_ADDR=:9100`, uses an ephemeral CA with
-  `--insecure`, `APIKEYS_DEV_SEED=1` so the two well-known dev keys exist and
+  `--insecure`, `APIKEYS_DEV_SEED=1` so the well-known dev keys exist and
   `ACCOUNTS_DEV_SEED=1` so the `dev-game` client exists), and runs
   six named scenarios through `gbclient`, all carrying `--api-key dev-key-client`
   except where noted: a raw `leaderboard.topScores` probe (auth=none, C1),

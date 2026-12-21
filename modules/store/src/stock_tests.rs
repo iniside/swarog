@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use bus::{AnyTx, Delivery, TxHandler};
-use opsapi::{Error, Identity, Status};
+use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool};
 use storeapi::{CartLine, StockLevel};
 use testdb::test_pool;
@@ -35,11 +35,7 @@ async fn own_product(svc: &crate::Service, pool: &PgPool, stock: i64) -> String 
 }
 
 async fn available(svc: &crate::Service, id: &str) -> i64 {
-    svc.get_product(Identity::user("tester"), id.into())
-        .await
-        .unwrap()
-        .stock
-        .available
+    svc.get_product(id.into()).await.unwrap().stock.available
 }
 
 async fn reservations(pool: &PgPool, product_id: &str) -> i64 {
@@ -394,11 +390,7 @@ async fn reservation_refusals() {
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict, "a retired product is off sale");
     assert_eq!(
-        svc.get_product(Identity::user("tester"), id)
-            .await
-            .unwrap()
-            .stock
-            .available,
+        svc.get_product(id).await.unwrap().stock.available,
         2,
         "readable after retire"
     );

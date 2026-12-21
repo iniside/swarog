@@ -53,8 +53,30 @@ fn dev_seed_role_and_key_contract() {
         &[
             ("dev-client", "dev-key-client", "dev-client"),
             ("dev-server", "dev-key-server", "dev-server"),
+            ("dev-storefront", "dev-key-storefront", "dev-storefront"),
         ]
     );
+}
+
+/// The storefront key is public, so its role holds the two public catalogue reads and nothing else.
+#[test]
+fn the_storefront_role_holds_exactly_the_two_catalogue_reads() {
+    let policy = DEV_SEED_ROLES
+        .iter()
+        .find(|(name, _)| *name == "dev-storefront")
+        .expect("dev-storefront role seeded")
+        .1;
+    assert_eq!(
+        policy.split(',').collect::<Vec<_>>(),
+        ["store.listProducts", "store.getProduct"]
+    );
+    for method in policy.split(',') {
+        let op = opscatalog::OPERATIONS
+            .iter()
+            .find(|op| op.method == method)
+            .unwrap_or_else(|| panic!("{method} is not a served operation"));
+        assert_eq!(op.auth, "none", "{method} must answer a visitor who is not signed in");
+    }
 }
 
 /// Every entry in the client policy is a `<prefix>.<method>` wire name (a single dot,

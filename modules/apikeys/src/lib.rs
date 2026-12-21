@@ -21,7 +21,7 @@
 //!
 //! Dev seed (`APIKEYS_DEV_SEED`, explicitly truthy only — a well-known `full` key is a
 //! trust artifact, so it follows the gateway's explicit-only convention, NOT the
-//! module-convenience default-ON one): `migrate` upserts two well-known roles and two
+//! module-convenience default-ON one): `migrate` upserts the well-known roles and
 //! keys (KNOWN plaintext secrets, so `X-Api-Key: dev-key-server` still resolves) so the
 //! local harness has a working client + trusted-server key. The upserts are self-healing
 //! (`ON CONFLICT (name) DO UPDATE`), so a stray edit on a shared dev DB can't poison it.
@@ -154,15 +154,23 @@ store.listProducts,store.getProduct,store.startCheckout,store.beginPayment,store
 webhooks.create,webhooks.update,webhooks.delete,webhooks.list,webhooks.sources,webhooks.ping,\
 webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 
+// The key a storefront page ships to every browser: anyone can read it, so its role is the limit.
+const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct";
+
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
-const DEV_SEED_ROLES: &[(&str, &str)] = &[("dev-client", DEV_CLIENT_POLICY), ("dev-server", "full")];
+const DEV_SEED_ROLES: &[(&str, &str)] = &[
+    ("dev-client", DEV_CLIENT_POLICY),
+    ("dev-server", "full"),
+    ("dev-storefront", DEV_STOREFRONT_POLICY),
+];
 
 /// The well-known dev KEYS: `(name, secret, role)`. The `secret` is a KNOWN plaintext so
-/// `X-Api-Key: dev-key-client`/`dev-key-server` resolves to `sha256(secret)`. Seeded only
-/// when `APIKEYS_DEV_SEED` is explicitly truthy, AFTER the roles (FK).
+/// `X-Api-Key: dev-key-client` resolves to `sha256(secret)`. Seeded only when `APIKEYS_DEV_SEED`
+/// is explicitly truthy, AFTER the roles (FK).
 const DEV_SEED_KEYS: &[(&str, &str, &str)] = &[
     ("dev-client", "dev-key-client", "dev-client"),
     ("dev-server", "dev-key-server", "dev-server"),
+    ("dev-storefront", "dev-key-storefront", "dev-storefront"),
 ];
 
 // ============================================================================
@@ -348,8 +356,8 @@ impl Module for ApiKeys {
         if dev_seed_explicitly_on() {
             tracing::warn!(
                 "APIKEYS_DEV_SEED is ON — upserting well-known dev roles + keys \
-                 `dev-key-client` (user-facing policy) and `dev-key-server` (full). These \
-                 are dev trust artifacts — NEVER enable in production."
+                 `dev-key-client` (user-facing policy), `dev-key-storefront` (catalogue reads) and \
+                 `dev-key-server` (full). These are dev trust artifacts — NEVER enable in production."
             );
             let store = &self.svc().store;
             // FK order: roles BEFORE the keys that reference them.

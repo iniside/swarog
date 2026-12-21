@@ -119,6 +119,10 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 - **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
+- **Public catalogue reads.** `POST /store/products/list` and `GET /store/products/{id}` are `auth = "none"`: they need an
+  `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  the key `dev-key-storefront`, whose role `dev-storefront` allows only these two ops, for a key that sits in a browser; a
+  real host makes its own role and key on the API keys admin page.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 
 ## Odoo setup

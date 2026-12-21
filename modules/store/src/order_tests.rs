@@ -67,11 +67,7 @@ pub(crate) async fn fed_product(svc: &Service, pool: &PgPool, source: &str, stoc
 }
 
 pub(crate) async fn available(svc: &Service, id: &str) -> i64 {
-    svc.get_product(Identity::user("tester"), id.into())
-        .await
-        .unwrap()
-        .stock
-        .available
+    svc.get_product(id.into()).await.unwrap().stock.available
 }
 
 pub(crate) async fn committed(pool: &PgPool, order_id: &str, product_id: &str) -> bool {
