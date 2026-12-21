@@ -1,0 +1,207 @@
+# Real-world shop: store, shipping, ERP
+
+The real-world shop sells physical goods. Three modules carry it: `store` (catalog, stock, orders, payments),
+`shipping` (delivery address and shipment status) and `erp` (a sync with the seller's ERP). A fourth, `shop`
+(`demos/shop`), is a demo storefront page. The plan is
+[2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
+are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
+currency packs, inventory items) is not built. The Stripe provider has its own page:
+[store-stripe.md](store-stripe.md).
+
+## Composition
+
+| Module | Does | `requires` | Contracts |
+|---|---|---|---|
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
+| `shipping` (`modules/shipping`) | Delivery address, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
+| `shop` (`demos/shop`) | One embedded page at `GET /shop` | none | none |
+
+Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
+`api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:225`.
+
+The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `store`, `store` calls nothing. Products and
+stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
+
+`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
+`erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
+(`demos/shop/src/lib.rs:1-7`).
+
+### The split
+
+Each of the three is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/erp-svc`.
+
+| Process | Dials | Notes |
+|---|---|---|
+| `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
+| `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
+| `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`) | the three admin pages; `cmd/admin-svc/src/main.rs:47-49` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`; `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks` and `/store/pay`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
+
+The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
+HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.
+
+Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` every 60 s (expires reservations),
+`store-reconcile` every 300 s (asks the provider about pending orders and refunds), `erp-sync` every 60 s.
+
+## The order loop
+
+1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
+   product source and one currency. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
+   order belongs to the caller. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
+   returns where to send the customer. `CHECKOUT_TTL` (35 min, `modules/store/src/orders.rs:18`) is both the
+   reservation expiry and the provider session expiry.
+2. **Payment.** The provider calls `POST /store/webhooks/{provider}`. The order moves only on a verified provider event
+   (or a `status()` answer during reconciliation), never on the customer's return. The inbox is unique on
+   `(provider, event_id)`, so a redelivery changes nothing. A paid event moves the order to `paid` and emits
+   `store.order_paid` in the same transaction. A verified payment whose amount or currency differs from the order does
+   not pay it: the order gets the `payment_mismatch` reason and the operator refunds.
+3. **ERP sales order.** `erp` writes an outbox row for the order in the delivery transaction. Its worker waits for the
+   delivery address, searches the ERP for the order id, then creates and confirms the sales order, so a retry makes no
+   duplicate (`modules/erp/src/lib.rs:1-9`).
+4. **Picking, shipped.** On the `erp-sync` schedule `erp` reports a done outgoing picking to
+   `Shipments::record_status` as `shipped`. Without an ERP the operator marks the shipment shipped, with a tracking
+   number, on the Shop → Shipping admin page. `notifications` sends a `shipping.shipped` notice
+   (`modules/notifications/src/projection.rs:13`).
+5. **Delivered, fulfilled.** There is no courier integration: the operator marks the shipment delivered by hand. A
+   `shipping` worker then calls `Fulfillment::report_fulfilled` and the order becomes `fulfilled`; a
+   `shipping.delivered` notice goes out.
+
+Order states (`api/store/api/src/lib.rs:82-89`): `pending`, `paid`, `fulfilled`, `refunded`, `chargeback`,
+`cancelled`. An order also carries a set of attention reasons (`:95-100`): `out_of_stock`, `paid_after_cancel`,
+`refund_failed`, `payment_mismatch`.
+
+### Stock
+
+An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
+level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:118`). A paid order whose product level is below its committed paid lines stays `paid` and gets
+`out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
+requests the refund after that many hours on the `store-reconcile` schedule.
+
+### Refunds and chargebacks
+
+A refund request goes to a store refund queue and a worker; the order becomes `refunded` only on a verified provider
+event or `status()` answer, and `store.order_refunded` follows (at most one per order and reason, so a refund and a
+later chargeback are two events). `shipping` cancels a shipment that has not shipped. `erp` cancels the sales order,
+or raises an attention row when the picking is already done. A refund that fails repeatedly parks and sets
+`refund_failed`.
+
+A reversal can arrive before its paid event. If the provider's event names the order, the store keeps it in
+`store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:403-415`,
+`modules/store/src/orders.rs:461-478`). If it names only the payment and no order holds that payment yet, the webhook
+answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:56-71`).
+
+## Environment
+
+| Variable | Process | Default | Meaning |
+|---|---|---|---|
+| `ERP_PROVIDER` | erp | none; **required** when erp is composed | `fake` or `odoo`. Another value fails `register` (`modules/erp/src/lib.rs:234-236`); unset or empty fails `migrate` (`modules/erp/src/lib.rs:245`). |
+| `ERP_ODOO_URL` | erp | none; required with `odoo` | Odoo base URL: `http` or `https` with a host, no user, password, query or fragment. Plain `http` is accepted only for an address `ERP_OUTBOUND_ALLOWLIST` names. |
+| `ERP_ODOO_DATABASE` | erp | none; required with `odoo` | The Odoo database name, sent as `X-Odoo-Database`. Visible ASCII only. |
+| `ERP_OUTBOUND_ALLOWLIST` | erp | empty | Comma- or whitespace-separated addresses and CIDR networks the Odoo host may resolve to although they are loopback, private, link-local or shared. Needed for a LAN or local Odoo. |
+| `ERP_SECRETS_KEK` | erp | none; required with `odoo` | Base64 key (`openssl rand -base64 32`) the Odoo API key is sealed under in `erp.secrets`. With `fake` it is optional and only enables storing a key. A changed value strands the stored key. |
+| `ERP_ANONYMIZE_ON_DELETE` | erp | off | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails `migrate`. On: erp anonymizes the ERP customers it created for a deleted user. |
+| `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
+| `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
+| `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:22-31`). |
+| `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
+
+The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
+
+`scripts/lib/env.sh` writes `ERP_PROVIDER=fake` and `STORE_RETURN_ORIGINS` for a host that selects erp and store; it writes
+no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_KEK` for `odoo`) itself.
+
+## Local run: the fake provider and the fake ERP
+
+- **Fake ERP.** `ERP_PROVIDER=fake` keeps the ERP's state in schema `erp`. The Shop → ERP admin page has "Fake ERP:
+  products" (add, edit, remove, set stock level) and "Fake ERP: sales orders" (complete picking); "Sync now" runs a
+  pass at once.
+- **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
+  the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
+  it, a POST pays and posts a signed webhook to the store.
+- The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
+
+## Odoo setup
+
+Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, headers `Authorization: bearer <key>` and
+`X-Odoo-Database` (`modules/erp/src/odoo/client.rs:123-140`). A local instance with demo data:
+`scripts/odoo-demo/compose.yml`; what the spike found is in
+[the spike summary](../research/2026-12-20-0805-odoo-spike-summary.md).
+
+1. In Odoo, the products to sell are storable (`is_storable`), `sale_ok` set, and carry an internal reference
+   (`default_code`), which is the product's external reference (`modules/erp/src/odoo/mod.rs:435-470`).
+2. The company currency must equal the shop's order currency: the adapter refuses an order in another currency
+   (`modules/erp/src/odoo/mod.rs:327-333`).
+3. **Product prices must be tax-included.** The adapter sends the price the customer paid, gross, as `price_unit` of each
+   sales order line (`modules/erp/src/odoo/mod.rs:345`) and sends no tax of its own. Set the products' taxes to
+   price-included (or none) so Odoo does not add tax on top of it. Checked on 2026-12-21 against a local Odoo 19: with a price-included tax the Odoo total equals the paid total; with a price-excluded tax Odoo adds the tax on top.
+4. Create an API key for the Odoo user the shop acts as (Preferences, Account Security).
+5. Set `ERP_PROVIDER=odoo`, `ERP_ODOO_URL`, `ERP_ODOO_DATABASE`, `ERP_SECRETS_KEK` (and `ERP_OUTBOUND_ALLOWLIST` for a
+   local or LAN Odoo).
+6. Store the key, with the env erp runs with (`ERP_SECRETS_KEK`, `DATABASE_URL`):
+   `printf '%s' "$ODOO_KEY" | erpctl set-odoo-key` (`tools/erpctl`). It reads stdin, drops one trailing newline and never
+   prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:46-55`).
+7. To replace the key later use Shop → ERP → Odoo API key (admin role): it takes effect at once in the erp process
+   that handled the form (`modules/erp/src/admin.rs:1013-1030`); other erp replicas keep the old key until restart. `erpctl` does not reach a running process; it applies at the next start.
+
+Also in Odoo:
+
+- The company's default pricelist (and the customer's, if set) must be in the shop's currency. The adapter sends no
+  `pricelist_id` (`modules/erp/src/odoo/mod.rs:403-411`) and Odoo prices the order in the pricelist currency; the
+  check at `:327-333` compares only the product's currency.
+- A sale tax for price-included prices is configured "Included in price". Creating an `account.tax` over JSON-2
+  needs a `tax_group_id`.
+- The API user should see only the shop's company: the sync reads every storable product the user can see, across
+  companies.
+
+## Stripe test mode
+
+Details are in [store-stripe.md](store-stripe.md). In short: set `STORE_SECRETS_KEK`; enter the `sk_test_` key and the
+webhook signing secret on Shop → Payment providers → Stripe (test mode); point a Stripe webhook endpoint (or
+`stripe listen`) at `https://<host>/store/webhooks/stripe`; and list the storefront's origin in
+`STORE_RETURN_ORIGINS`, because `begin_payment` with `stripe` needs a `return_url` at an allowed origin. In the split the
+passthrough `STORE_HTTP_ADDR` must be set on gateway-svc. The admin forms for secrets are plain text fields, not
+masked (SWG-525).
+
+## Personal data
+
+- `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
+  user's addresses; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
+- `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
+  subscription.
+- `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
+  worker anonymize the customer records it created in the ERP. The ERP keeps its sales documents.
+
+## Proof
+
+`tools/splitproof/src/shop_checks.rs` runs `[SHOP0]`-`[SHOP8]` and `[SHOPA]` on the split fleet: an ERP product in the
+storefront, a signed paid webhook through gateway-svc, the ERP sales order exactly once after erp-svc restarts, an
+`out_of_stock` order, a done picking shipping the order, delivered by the admin, a refund, and the address purge on
+`user.deleted`. They have no monolith twins.
+
+The `/shop` storefront walk passed on 2026-12-21 on a local `devctl` monolith with a dev `STORE_SECRETS_KEK`, the fake ERP
+and the fake provider: sync of a product, stock on `/shop`, buyer registration, cart, checkout with an address, the fake
+provider page, my orders paid, the fake sales order and the stock drop, complete picking with a tracking number, and
+admin Mark delivered showing fulfilled with the tracking number.
+
+The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
+product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`
+100.00 and `price_tax` 23.00, order total 123.00 = 100.00 + 23.00.
+
+## Known limits
+
+- SWG-525: admin secret fields are not masked.
+- SWG-526: `store` and `erp` each carry a copy of the per-product checks.
+- SWG-527: the own-product admin actions (new, edit offer, set stock, retire) are disabled.
+- SWG-528: a secret written in the store admin arms the provider only in the process that took the write; other
+  replicas pick it up at their next start.
+- Odoo API key replicas: a key stored through Shop → ERP reloads only the erp process that handled the form; other
+  replicas keep the old key until restart (the same shape as SWG-528).
+- SWG-530: two erp sync tests flake under load.
+- SWG-542: Stripe `status()` lists every account session of the last 25 h.
+- SWG-543: Stripe minor units for ISK, UGX and three-decimal currencies.
+- SWG-544: the store 503-on-outage conformance stance is not exercised.
+- SWG-545: no test runs the `fake_sessions.return_url` migration against an old table.
+- The Odoo order currency follows the Odoo pricelist, which the adapter does not check.
+- `devctl` cannot run `ERP_PROVIDER=odoo`: it pins `fake` for the dev monolith and split erp-svc
+  (`tools/processctl/src/fleet.rs:1442`, `:1269`). Run the server directly for a live Odoo.

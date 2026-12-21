@@ -2,8 +2,9 @@
 
 Date: 2026-12-12
 
-Status: decisions from a discussion with the owner. Nothing is planned or built yet. The store is roadmap seq #7
-(`docs/roadmap/feature-tracker.md`, rows "Store / storefront" and "IAP receipt validation").
+Status: the real-world shop has landed per [the plan](../plans/2026-12-20-0750-real-world-shop-plan.md) (steps 0-14);
+Decided 1-9 stand. The in-game store is not planned or built. The roadmap rows are "Store / storefront" and
+"IAP receipt validation" in `docs/roadmap/feature-tracker.md`.
 
 ## Decided
 
@@ -51,7 +52,9 @@ Status: decisions from a discussion with the owner. Nothing is planned or built 
 
 ## Proposed, not yet approved
 
-### Seams
+"Seams", "Order of work" and the provider list under "Payment-provider trait" are superseded by the plan above.
+
+### Seams (superseded)
 
 - **`store`** owns the catalog, offers, stock, orders and the payment-provider registry. After payment it emits a
   durable order-paid event with the line items and grants nothing itself.
@@ -76,7 +79,7 @@ One trait per provider, roughly:
 IAP (Steam, Apple, Google) fits the same shape: `validate_receipt` instead of a checkout, with refund
 notifications arriving as webhooks. Providers in the first cut: `fake` (a simulated checkout page that sends a
 signed webhook, for tests and split-proof, like `mail`'s `log` sink), `wallet` (virtual currency), and one
-intermediary in sandbox mode.
+intermediary in sandbox mode. The first cut shipped `fake` and `stripe`; there is no wallet provider.
 
 ### New infrastructure
 
@@ -88,7 +91,7 @@ intermediary in sandbox mode.
 4. Operator secrets (API keys, webhook signing secrets) sealed like `ACCOUNTS_SIGNING_KEK`.
 5. The order state is driven by provider events, never by the user's return redirect.
 
-### Order of work
+### Order of work (superseded)
 
 1. `store` core: catalog, offers, stock, orders, provider trait with `fake` and `wallet`.
 2. One intermediary in test mode, with webhooks through the gateway.

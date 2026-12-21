@@ -57,6 +57,12 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
   - WEBHOOKS_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting webhooks: the key that
       seals webhook subscription secrets. Keep it; a changed KEK strands the stored secrets.
       WEBHOOKS_OUTBOUND_ALLOWLIST (optional, unset = empty) names the private addresses a URL may reach.
+  - STORE_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting store: the key that
+      seals the payment-provider secrets. Keep it; a changed KEK strands the stored secrets.
+      Unset, no payment provider is registered. STORE_RETURN_ORIGINS lists the storefront origins a return_url may use.
+  - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with
+      ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST.
+      Keep the KEK; a changed one strands the stored Odoo key.
   - ACCOUNTS_OIDC_ISSUER=https://<your-domain>/accounts/oidc   (the public issuer URL).
   - LORE_LOGIN_AUDIENCE=lore-cli   on the process hosting lore: the audience of the Lore CLI
       login client's tokens. Required; unset refuses boot.

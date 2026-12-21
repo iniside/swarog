@@ -1,6 +1,6 @@
 # Feature tracker — closing the gaps from the BaaS analysis
 
-**Last update: 2026-12-15-1300**
+**Last update: 2026-12-21**
 
 **Living document, updated in place** (no date prefix in the filename — it is the
 current state, not a dated snapshot; the date above moves instead). Source of the
@@ -200,8 +200,11 @@ Cross-cutting dev-verifier ids (`DevSessionVerifier` mints non-uuid user ids): [
 | Feature | Status | Module(s) | Landed | Notes |
 |---|:--:|---|---|---|
 | Virtual currency wallet + ledger | ✅ | wallet, walletapi, walletevents, walletrpc, wallet-svc | `9ccd243`..`5804939`, 2026-07-30 | **Seq #1**, [plan](../plans/2026-07-28-2125-wallet-module-plan.md) (11 steps). 12th fortress: operator-owned currency catalog, per-user balances and an append-only ledger in schema `wallet`, one movement authority serving both a pool-owned and a handed delivery transaction. `walletapi::Wallet` (wire-only credit/debit, required idempotency key) + `walletapi::User` (`GET /wallet/me`, `/wallet/currencies`). Durable `wallet.changed` → audit's 7th sink. Optional config-driven starter grant on `user.registered`, off by compiled default. Admin page under Economy & Store, remotely editable. Proven in both topologies: `[WL1]`-`[WL7]` + `[WL6m]` in split-proof. |
+| Real-world shop: catalog, orders, payments (fake, Stripe) | ⚠️ | store, store-svc | 2026-12 | Physical goods, plan [real-world-shop](../plans/2026-12-20-0750-real-world-shop-plan.md). Split proven by `[SHOP0]`-`[SHOP8]` and `[SHOPA]` in `tools/splitproof/src/shop_checks.rs`; no monolith twin. The storefront walk passed on 2026-12-21 (monolith, fakes) and so did the live Odoo check; ⚠️ stays because the monolith has no twin of the split proof. Setup and limits: [docs/reference/shop.md](../reference/shop.md). Open: SWG-525, 526, 527, 528, 530, 542, 543, 544, 545. |
+| Real-world shop: delivery address + shipment status | ⚠️ | shipping, shipping-svc | 2026-12 | Address purged on `user.deleted`. Same proof and open items as the store row. |
+| Real-world shop: ERP sync (fake, Odoo) | ⚠️ | erp, erp-svc | 2026-12 | Polling sync, no ERP webhook. Same proof and open items as the store row. |
 | Item catalog + user inventory | ⚠️ | inventory | pre-existing | Per-character holdings, static catalog. Stacks and instances: [docs/todo/inventory.md](../todo/inventory.md). |
-| Store / storefront (listings, pricing, discounts) | ❌ | — | — | Seq #7, depends on wallet. |
+| Store / storefront (listings, pricing, discounts) | ❌ | — | — | Seq #7, depends on wallet. This is the in-game store; the real-world physical-goods shop is the `store`, `shipping` and `erp` rows above. |
 | IAP receipt validation (Apple/Google/Steam) | ❌ | — | — | Seq #7. Only the simulated `INVENTORY_DEV_GRANT` route today. Needs outbound HTTP + `purchase.validated` durable event. |
 | User-to-user trading | ❌ | — | — | Low priority (only PlayFab ships it). |
 | Crafting / rewards / entitlements | ❌ | — | — | Depends on wallet + inventory instances. |

@@ -28,6 +28,8 @@ services:
       - ACCOUNTS_COOKIE_SECURE=0
       - ACCOUNTS_SIGNING_KEK=c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=
       - WEBHOOKS_SECRETS_KEK=c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE=
+      - STORE_SECRETS_KEK=c3dhcm9nLWRldi1zdG9yZS1zZWNyZXRzLWtlayEhISE=
+      - ERP_SECRETS_KEK=c3dhcm9nLWRldi1lcnAtc2VjcmV0cy1rZWshISEhISE=
       - ACCOUNTS_OIDC_ISSUER=http://localhost:${SWAROG_HTTP_PORT:-8080}/accounts/oidc
       - LORE_LOGIN_AUDIENCE=lore-cli
       - INVENTORY_DEV_GRANT=1

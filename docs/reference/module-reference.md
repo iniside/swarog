@@ -173,6 +173,14 @@ dispatch in the transaction of the fact, and takes no `requires("webhooks")`. Co
 `modules/lorehub/src/webhook_source.rs` or `modules/review/src/webhook_source.rs`; the recipe and the receiver
 contract are in [webhooks](webhooks.md).
 
+## Shop modules: store, shipping, erp, shop
+
+The real-world shop is a four-module set; setup, order loop and limits are in [shop](shop.md). Entry points:
+`StoreModule` `modules/store/src/lib.rs:328` (`requires` :333, `register` :337), `ShippingModule`
+`modules/shipping/src/lib.rs:107`, `ErpModule` `modules/erp/src/lib.rs:220`, the demo page `demos/shop/src/lib.rs:33`.
+Copy `PaymentProvider` (`modules/store/src/payments.rs:101`) to add a payment provider and `ErpAdapter`
+(`modules/erp/src/adapter.rs:67`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs:82`).
+
 ## Reading order
 
 Post-split, numbered, maps to files:
