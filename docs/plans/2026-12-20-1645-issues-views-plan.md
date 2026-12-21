@@ -1,5 +1,5 @@
 # Issues list: plan filters, sort, columns and saved views
-Version: 2
+Version: 4
 
 Priority: next
 Area: tracker
@@ -43,7 +43,9 @@ Line numbers are from 2026-12-20; the `tracker-roadmaps` merges moved those of `
   (`query.rs:283-312`) already page by timestamp + uuid elsewhere. `list_items` and `public_items` share `item_list`
   (`items_service.rs:193-232`).
 - Plan tasks: a step task has a `tracker.links` row (from item, kind `part-of`, to kind `document`, to the document
-  uuid as text), written only by sync and plan edits (`document_store.rs:36`); a removed step loses the link.
+  uuid as text), written only by sync and plan edits (`document_store.rs:36`); a removed step
+  keeps the link (erratum 2026-12-21, step 2: this fact said it loses it; `tracker.item_plan` therefore also requires the step
+  to be in the plan still, except in a plan stored without structure).
   `tracker.document_steps.item_id` is UNIQUE (`document_schema.rs:64-65`), so a task belongs to at most one plan; slugs
   are unique per project (`documents_project_slug_key`). `milestone_store.rs:358` already joins part-of links to
   documents.
