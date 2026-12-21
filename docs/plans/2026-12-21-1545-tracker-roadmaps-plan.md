@@ -1,5 +1,5 @@
 # Tracker roadmaps: many roadmaps per project, many milestones per roadmap
-Version: 1
+Version: 2
 
 Priority: next
 Area: tracker
@@ -217,17 +217,11 @@ the roadmap; the help line that calls `milestone list` "the roadmap" says "the p
 ### Step 11 (SWG-569): Goldens, baselines and verify [core-implementer, sonnet, medium]
 
 (a) One bless of `docs/reference/contract-golden/contracts.txt`, `docs/reference/public-api-baseline/trackerapi.txt`,
-`tools/conformance/input-fields.golden.tsv` (core-rules **Git Safety** bless rules), `cargo fmt -p` per touched package,
-then one `verifyctl` rollout. (b) Once the code is final (memory: no per-step golden bless). (c) Every added golden line
-is traced to this plan's ops; a removed or changed line is a stop-and-report. Review with `proof-auditor`.
-
-### Step 12 (SWG-570): Split proof of roadmaps through gateway-svc [test-author, opus, medium]
-
-(a) New `tools/splitproof/src/tracker_roadmap_checks.rs` with tag `[TR11]`, one delegation line in `tracker_checks.rs`
-(1168 lines, add nothing else there). (b) After step 11. (c) On the split fleet through gateway-svc: create a roadmap, put
-a milestone on it, `listRoadmaps` counts, archived roadmap refused on a milestone edit (the previously-missing branch),
-delete moving the milestone to no roadmap with its version bumped, anonymous `publicRoadmaps` of a public project and not
-found for a private one.
+`tools/conformance/input-fields.golden.tsv` (core-rules **Git Safety** bless rules), `cargo fmt -p` per touched package.
+Then only the checks of these files: the `conformancecheck` binary (it runs the 12 roadmap cap probes for the first time),
+the `conformancecheck` tests and `archcheck`. No full `verifyctl` rollout (owner, 2026-12-21). (b) Once the code is final
+(memory: no per-step golden bless). (c) Every added golden line is traced to this plan's ops; a removed or changed line is
+a stop-and-report. Review with `proof-auditor`.
 
 ### Step 13 (SWG-571): Docs [docs-writer, sonnet, medium]
 
