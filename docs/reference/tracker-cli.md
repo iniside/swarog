@@ -29,7 +29,11 @@ optional `on_behalf_of`:
 tracker profile add <name> --gateway <origin> --api-key-file <path> [--client-id <id>] [--project <key>]
 tracker profile list
 tracker profile use <name>
+tracker profile set-project <key | ->
 ```
+
+`set-project` writes the default project of the selected profile, which must be logged in: a key it cannot read is refused
+and the old default stays. `-` clears the default. `profile list` prints it after the login state.
 
 The profile is `--profile`, else `TRACKER_PROFILE`, else the configured default; with none the CLI refuses and never
 uses another account. `--client-id` defaults to `tracker-cli`, the dev seed's client; on a deployed host pass the

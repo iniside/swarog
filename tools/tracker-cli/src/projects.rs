@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 use crate::args::{self, Args};
+use crate::config;
 use crate::http::Session;
 use crate::routes::{route, Route};
 use crate::{emit, Ctx, Fail};
@@ -32,7 +33,7 @@ pub fn key(args: &Args, session: &Session) -> Result<String, Fail> {
         Some(key) => Ok(key.to_string()),
         None => session.profile().project.clone().ok_or_else(|| {
             Fail::usage(format!(
-                "no project: pass --project <key> (profile `{}` names no default project)",
+                "no project: pass --project <key>, or give profile `{0}` a default: tracker --profile {0} profile set-project <key>",
                 session.name()
             ))
         }),
@@ -94,6 +95,26 @@ fn resolve(session: &Session, key: &str) -> Result<String, Fail> {
         }
     }
     found.ok_or_else(|| Fail::failed(format!("no project `{key}` among the projects you can read")))
+}
+
+/// `tracker profile set-project <key | ->`: the selected profile's default project (`-` clears it). A key
+/// the profile cannot read is refused and leaves the default as it was.
+pub fn profile_set_project(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[])?;
+    let word = args::one_word(rest, "a project key, or - for no default project")?;
+    let project = (word != "-").then(|| word.to_string());
+    if let Some(key) = &project {
+        resolve(&Session::open(ctx)?, key)?;
+    }
+    let store = ctx.store()?;
+    let (name, mut profile) = config::select(ctx, &store)?;
+    profile.project = project.clone();
+    store.save_profile(&name, &profile)?;
+    let text = match &project {
+        Some(key) => format!("profile `{name}` default project: {key}"),
+        None => format!("profile `{name}` has no default project"),
+    };
+    emit(ctx, out, &text, &json!({ "profile": name, "project": project }))
 }
 
 /// `tracker project show`: the project as `tracker.get` answers it.

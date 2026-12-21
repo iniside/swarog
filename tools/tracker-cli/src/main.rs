@@ -116,6 +116,7 @@ commands:
   profile list
   profile use <name>
   profile set-key   (reads the api key, one line, from stdin)
+  profile set-project <key | ->   (the selected profile's default project, one it can read; - clears it)
   login
   logout
   agent create <role>
@@ -314,6 +315,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["profile", "list", rest @ ..] => config::profile_list(ctx, args, rest, out),
         ["profile", "use", rest @ ..] => config::profile_use(ctx, args, rest, out),
         ["profile", "set-key", rest @ ..] => config::profile_set_key(ctx, args, rest, out),
+        ["profile", "set-project", rest @ ..] => projects::profile_set_project(ctx, args, rest, out),
         ["login", rest @ ..] => login::login(ctx, args, rest, out, err),
         ["logout", rest @ ..] => login::logout(ctx, args, rest, out),
         ["agent", "create", rest @ ..] => agent::create(ctx, args, rest, out),

@@ -448,10 +448,15 @@ pub fn profile_list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) 
         let logged_in = store.tokens_path(&name).exists();
         let is_default = default.as_deref() == Some(name.as_str());
         lines.push(format!(
-            "{} {name}  {}  {}",
+            "{} {name}  {}  {}{}",
             if is_default { "*" } else { " " },
             profile.gateway,
-            if logged_in { "logged in" } else { "not logged in" }
+            if logged_in { "logged in" } else { "not logged in" },
+            profile
+                .project
+                .as_ref()
+                .map(|key| format!("  {key}"))
+                .unwrap_or_default()
         ));
         rows.push(json!({
             "name": name,

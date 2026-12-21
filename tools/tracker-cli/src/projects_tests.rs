@@ -87,3 +87,49 @@ fn repository_needs_one_word() {
     let dir = caller(&base);
     assert_eq!(run(&dir.env(), &["project", "repository"]).0, 2);
 }
+
+const LISTED: &str = r#"{"projects":[{"id":"0b0b0b0b-0000-4000-8000-000000000001","key":"TRK"}],"next":""}"#;
+
+#[test]
+fn set_project_gives_an_existing_profile_a_default() {
+    let (base, seen) = stub(vec![(200, LISTED), (200, LINKED)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    store.save_profile("me", &profile(&base)).unwrap();
+    let (code, _, err) = run(&dir.env(), &["project", "show"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("tracker --profile me profile set-project <key>"), "{err}");
+
+    let (code, out, err) = run(&dir.env(), &["profile", "set-project", "TRK"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("TRK"), "{out}");
+    let saved = store.profile("me").unwrap().unwrap();
+    assert_eq!(saved.project.as_deref(), Some("TRK"));
+    assert_eq!(saved.projects["TRK"], PROJECT_ID);
+    assert_eq!(saved.api_key, profile(&base).api_key);
+
+    let (code, out, _) = run(&dir.env(), &["profile", "list"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("logged in  TRK"), "{out}");
+    let (code, _, err) = run(&dir.env(), &["project", "show"]);
+    assert_eq!(code, 0, "{err}");
+    seen.recv().unwrap();
+    let shown = seen.recv().unwrap();
+    assert_eq!(shown.line, format!("POST /tracker/projects/{PROJECT_ID}/get HTTP/1.1"));
+}
+
+#[test]
+fn set_project_refuses_an_unreadable_key_and_dash_clears() {
+    let (base, _seen) = stub(vec![(200, LISTED)]);
+    let dir = caller(&base);
+    let default = || dir.store().profile("me").unwrap().unwrap().project;
+    let (code, _, err) = run(&dir.env(), &["profile", "set-project", "TYPO"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("TYPO"), "{err}");
+    assert_eq!(default().as_deref(), Some("TRK"));
+    assert_eq!(run(&dir.env(), &["profile", "set-project"]).0, 2);
+
+    let (code, _, err) = run(&dir.env(), &["profile", "set-project", "-"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(default(), None);
+}
