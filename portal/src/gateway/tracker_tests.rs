@@ -4,8 +4,8 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use super::{
-    CommitFilter, LinkChange, MilestoneEdit, NewItem, NewMilestone, PlanEdit, PlanEditOp, RecordDecision, SetFields,
-    SetState, ROUTES,
+    CommitFilter, LinkChange, MilestoneEdit, NewItem, NewMilestone, NewRoadmap, PlanEdit, PlanEditOp, RecordDecision,
+    RoadmapEdit, SetFields, SetState, ROUTES,
 };
 use crate::gateway::tests::{client, Case, API_KEY, BEARER};
 use crate::gateway::OpError;
@@ -365,6 +365,15 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         let mut s = fake.state.lock().unwrap();
         s.tracker.milestones.retain(|(_, m)| m["title"] != "Public alpha");
     }
+    let public_roadmap = fake.state.lock().unwrap().tracker.add_roadmap("PUB", "Public H1")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(anon.list_roadmaps("PUB").await.unwrap().roadmaps.len(), 1);
+    assert_eq!(
+        anon.get_roadmap("PUB", &public_roadmap).await.unwrap().row.roadmap.name,
+        "Public H1"
+    );
     let pairs = user.duplicate_pairs("NEW", "", 10).await.unwrap();
     assert_eq!(pairs.pairs.len(), 1);
     let dismissed = user.resolve_pair("NEW", &pairs.pairs[0].id, "dismiss").await.unwrap();
@@ -385,6 +394,43 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     user.set_item_milestone("NEW-1", placed.version, "").await.unwrap();
     user.delete_milestone("NEW", &alpha.id, 4).await.unwrap();
     assert!(user.list_milestones("NEW").await.unwrap().milestones.is_empty());
+
+    // Roadmaps (8 ops: 6 on User and the 2 public twins, which run below).
+    let roadmap = user
+        .create_roadmap(
+            "NEW",
+            &NewRoadmap {
+                name: "H1",
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let edited = user
+        .edit_roadmap(
+            "NEW",
+            &roadmap.id,
+            &RoadmapEdit {
+                expected_version: 1,
+                description: "First half",
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((edited.version, edited.description.as_str()), (2, "First half"));
+    assert_eq!(
+        user.set_roadmap_state("NEW", &roadmap.id, 2, "archived")
+            .await
+            .unwrap()
+            .state,
+        "archived"
+    );
+    let detail = user.get_roadmap("NEW", &roadmap.id).await.unwrap();
+    assert_eq!((detail.row.roadmap.version, detail.milestones.len()), (3, 0));
+    assert_eq!(user.list_roadmaps("NEW").await.unwrap().roadmaps.len(), 1);
+    user.delete_roadmap("NEW", &roadmap.id, 3).await.unwrap();
+    assert!(user.list_roadmaps("NEW").await.unwrap().roadmaps.is_empty());
     user.delete_project("NEW", "NEW").await.unwrap();
 
     // Public anonymous reads (the two public milestone reads ran with the milestone block above).
@@ -459,7 +505,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 71);
+    assert_eq!(ROUTES.len(), 79);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();

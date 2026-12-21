@@ -7,11 +7,12 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::accounts::Route;
+pub(crate) use super::tracker_roadmap_types::*;
 pub(crate) use super::tracker_types::*;
 use super::{encode_segment, Gateway, Method, OpError};
 
-/// Every tracker op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
-/// so each entry stays one `Route { .. }` literal on its own line.
+/// Every tracker op the portal calls, the roadmap ops (`tracker_roadmap.rs`) included; `tools/apikeysctl` reads this
+/// table as text against the contract's bindings, so each entry stays one `Route { .. }` literal on its own line.
 #[rustfmt::skip]
 pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.create", method: Method::Post, path: "/tracker/projects" },
@@ -669,6 +670,7 @@ impl Tracker<'_> {
             "title": new.title,
             "description": new.description,
             "due_date": new.due_date,
+            "roadmap": new.roadmap,
             "on_behalf_of": new.on_behalf_of,
             "model": new.model,
         });
@@ -689,6 +691,7 @@ impl Tracker<'_> {
             "title": edit.title,
             "description": edit.description,
             "due_date": edit.due_date,
+            "roadmap": edit.roadmap,
             "clear": edit.clear,
             "on_behalf_of": edit.on_behalf_of,
             "model": edit.model,
@@ -792,3 +795,6 @@ mod tests;
 #[cfg(test)]
 #[path = "tracker_milestone_tests.rs"]
 mod milestone_tests;
+
+#[path = "tracker_roadmap.rs"]
+mod roadmap;

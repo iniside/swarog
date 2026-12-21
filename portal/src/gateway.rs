@@ -22,6 +22,7 @@ pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
 pub(crate) mod tracker;
+pub(crate) mod tracker_roadmap_types;
 pub(crate) mod tracker_types;
 pub(crate) mod webhooks;
 

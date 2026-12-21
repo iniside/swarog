@@ -36,6 +36,7 @@ fn row(title: &str, due: &str, state: &str, updated_at: &str) -> MilestoneRow {
             description: String::new(),
             due_date: due.to_string(),
             state: state.to_string(),
+            roadmap: None,
             version: 1,
             created_by: "u".to_string(),
             created_at: updated_at.to_string(),

@@ -19,11 +19,11 @@ use serde_json::{json, Value};
 use super::{record, FakeGateway, Head};
 use crate::views::UNKNOWN_USER;
 
-#[path = "review_revisions.rs"]
-mod revisions;
 #[cfg(test)]
 #[path = "review_gate_tests.rs"]
 mod gate_tests;
+#[path = "review_revisions.rs"]
+mod revisions;
 
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";

@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::ops::{check_limit, page_vec, project_item_summary};
+use super::roadmap_ops::check_given_roadmap;
 use super::{next_uuid, run_read, run_write, texts, Tracker, CONFLICT, FORBIDDEN, INVALID, NOT_FOUND};
 use crate::fake_gateway::review::{text, Answer, NOW};
 use crate::fake_gateway::{FakeGateway, Head};
@@ -76,20 +77,20 @@ handler!(duplicate_pairs, run_read, duplicate_pairs);
 handler!(resolve_pair, run_write, resolve_pair);
 handler!(merge_items, run_write, merge_items);
 
-type Refusal = (StatusCode, &'static str);
+pub(super) type Refusal = (StatusCode, &'static str);
 
 const MAX_TITLE_BYTES: usize = 255;
 const MAX_DESCRIPTION_BYTES: usize = 4096;
 const MAX_MILESTONES: usize = 200;
 const MILESTONE_TOP_ITEMS: usize = 3;
 const MILESTONE_ACTIVITY: usize = 10;
-const CLEARABLE: [&str; 2] = ["description", "due_date"];
+const CLEARABLE: [&str; 3] = ["description", "due_date", "roadmap"];
 const UNKNOWN_MILESTONE: &str = "tracker: unknown milestone";
 const MALFORMED_MILESTONE: &str = "milestone: not a milestone id";
 const MALFORMED_DUE_DATE: &str = "due_date: empty or a YYYY-MM-DD date";
 const MILESTONE_CLOSED: &str = "milestone: the milestone is closed";
-const NO_VERSION: &str = "expected_version: at least 1";
-const NOTHING_TO_CHANGE: &str = "tracker: the write changes nothing";
+pub(super) const NO_VERSION: &str = "expected_version: at least 1";
+pub(super) const NOTHING_TO_CHANGE: &str = "tracker: the write changes nothing";
 const MAY_NOT_WRITE: &str = "tracker: this needs write on the project";
 const TITLE_TAKEN: &str = "title: taken by another milestone of the project";
 const ITEM_STALE: &str = "item version changed; reload and try again";
@@ -98,7 +99,7 @@ const NO_DECISION: &str = "what: leaving needs-decision needs the decision";
 const MAY_NOT_DECIDE: &str = "tracker: leaving needs-decision needs decide on the project";
 const UNKNOWN_PAIR: &str = "tracker: unknown pair";
 
-fn is_uuid(s: &str) -> bool {
+pub(super) fn is_uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -175,6 +176,7 @@ impl Tracker {
             "description": "",
             "due_date": "",
             "state": "open",
+            "roadmap": null,
             "version": 1,
             "created_by": self.caller_handle,
             "created_at": NOW,
@@ -225,7 +227,7 @@ impl Tracker {
         view
     }
 
-    fn writable_project(&self, id_or_key: &str) -> Result<Value, Refusal> {
+    pub(super) fn writable_project(&self, id_or_key: &str) -> Result<Value, Refusal> {
         let proj = self.readable_project(id_or_key, false)?;
         if !proj["actions"].as_array().into_iter().flatten().any(|a| a == "write") {
             return Err((FORBIDDEN, MAY_NOT_WRITE));
@@ -290,7 +292,7 @@ impl Tracker {
 
     /// Appends a row to the milestone's own history (create, edit, state): the module's `milestone_history`. The
     /// rows of the items on it are never copied here; [`Tracker::milestone_rows`] reads their history.
-    fn log_activity(&mut self, milestone: &str, changes: Value) {
+    pub(super) fn log_activity(&mut self, milestone: &str, changes: Value) {
         let entry = json!({
             "item": "", "actor": self.caller_handle, "on_behalf_of": "", "model": "", "at": NOW, "changes": changes,
         });
@@ -342,7 +344,7 @@ impl Tracker {
             .unwrap_or(i64::MAX)
     }
 
-    fn milestone_row(&self, milestone: &Value, public: bool) -> Value {
+    pub(super) fn milestone_row(&self, milestone: &Value, public: bool) -> Value {
         let id = text(milestone, "id");
         let items: Vec<Value> = self
             .links
@@ -373,29 +375,45 @@ impl Tracker {
         json!({ "milestone": milestone, "done": done, "total": total, "not_done": not_done, "top": top })
     }
 
-    pub(super) fn list_milestones(&self, id_or_key: &str, public: bool) -> Answer {
-        let proj = self.readable_project(id_or_key, public)?;
-        let pid = text(&proj, "id");
+    /// The milestones of project `pid`: open ones first by due date (none last), closed ones after.
+    pub(super) fn sorted_milestones(&self, pid: &str) -> Vec<Value> {
         let mut mine: Vec<&Value> = self
             .milestones
             .iter()
-            .filter(|(p, _)| *p == pid)
+            .filter(|(p, _)| p == pid)
             .map(|(_, m)| m)
             .collect();
+        // The module's order: due date (none last), then lower(title), then id.
         mine.sort_by_key(|m| {
             (
                 m["state"] == "closed",
                 text(m, "due_date").is_empty(),
                 text(m, "due_date"),
+                text(m, "title").to_lowercase(),
+                text(m, "id"),
             )
         });
-        let milestones: Vec<Value> = mine.into_iter().map(|m| self.milestone_row(m, public)).collect();
-        let unassigned_open = self
-            .items
+        mine.into_iter().cloned().collect()
+    }
+
+    /// The open items of project `pid` on no milestone.
+    pub(super) fn unassigned_open(&self, pid: &str) -> usize {
+        self.items
             .iter()
-            .filter(|i| i["project"] == pid.as_str() && !closed_item_state(&text(i, "state")))
+            .filter(|i| i["project"] == pid && !closed_item_state(&text(i, "state")))
             .filter(|i| self.milestone_of(&text(i, "key")).is_none())
-            .count();
+            .count()
+    }
+
+    pub(super) fn list_milestones(&self, id_or_key: &str, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let milestones: Vec<Value> = self
+            .sorted_milestones(&pid)
+            .iter()
+            .map(|m| self.milestone_row(m, public))
+            .collect();
+        let unassigned_open = self.unassigned_open(&pid);
         Ok(Json(json!({ "milestones": milestones, "unassigned_open": unassigned_open })).into_response())
     }
 
@@ -456,7 +474,10 @@ impl Tracker {
     pub(super) fn create_milestone(&mut self, id_or_key: &str, body: &Value) -> Answer {
         let (title, description, due_date) = (text(body, "title"), text(body, "description"), text(body, "due_date"));
         check_fields(&title, true, &description, &due_date)?;
+        let roadmap = body["roadmap"].as_str();
+        check_given_roadmap(roadmap)?;
         let pid = text(&self.writable_project(id_or_key)?, "id");
+        let target = roadmap.map(|id| self.roadmap_target(&pid, id)).transpose()?;
         if self.milestones.iter().filter(|(p, _)| *p == pid).count() >= MAX_MILESTONES {
             return Err((INVALID, "tracker: the project holds 200 milestones, the most it may"));
         }
@@ -465,6 +486,7 @@ impl Tracker {
         }
         self.add_milestone(&pid, &title);
         let at = self.milestones.len() - 1;
+        self.milestones[at].1["roadmap"] = target.clone().unwrap_or(Value::Null);
         self.milestones[at].1["description"] = json!(description);
         self.milestones[at].1["due_date"] = json!(due_date);
         let milestone = self.milestones[at].1.clone();
@@ -475,6 +497,9 @@ impl Tracker {
         }
         if !due_date.is_empty() {
             changes["due_date"] = json!([null, due_date]);
+        }
+        if let Some(t) = target {
+            changes["roadmap"] = json!([null, t]);
         }
         self.log_activity(&text(&milestone, "id"), changes);
         Ok((StatusCode::CREATED, Json(milestone)).into_response())
@@ -490,15 +515,18 @@ impl Tracker {
             ("due_date", text(body, "due_date")),
         ];
         check_fields(&given[0].1, false, &given[1].1, &given[2].1)?;
+        let roadmap = body["roadmap"].as_str();
+        check_given_roadmap(roadmap)?;
         let clear = texts(body, "clear");
         for (i, field) in clear.iter().enumerate() {
             if !CLEARABLE.contains(&field.as_str()) {
-                return Err((INVALID, "clear: each one of description, due_date"));
+                return Err((INVALID, "clear: each one of description, due_date, roadmap"));
             }
             if clear[..i].contains(field) {
                 return Err((INVALID, "clear: a field is repeated"));
             }
-            if given.iter().any(|(name, v)| name == field && !v.is_empty()) {
+            if (field == "roadmap" && roadmap.is_some()) || given.iter().any(|(name, v)| name == field && !v.is_empty())
+            {
                 return Err((INVALID, "clear: a field is both given and cleared"));
             }
         }
@@ -509,6 +537,15 @@ impl Tracker {
         if self.milestones[at].1["version"].as_i64() != Some(version) {
             return Err((CONFLICT, MILESTONE_STALE));
         }
+        // The module checks the roadmap target before the title insert, so an unknown or archived roadmap wins.
+        // Moving to another roadmap checks it as a create does; keeping the one it is on checks no state.
+        let on = self.milestones[at].1["roadmap"].clone();
+        let to = match roadmap {
+            _ if clear.iter().any(|c| c == "roadmap") => Value::Null,
+            Some(id) if on["id"] == id => on.clone(),
+            Some(id) => self.roadmap_target(&pid, id)?,
+            None => on.clone(),
+        };
         if !given[0].1.is_empty() && self.title_taken(&pid, &given[0].1, Some(at)) {
             return Err((INVALID, TITLE_TAKEN));
         }
@@ -524,6 +561,9 @@ impl Tracker {
             if wanted && new != old {
                 changes.insert((*field).to_string(), json!([old, new]));
             }
+        }
+        if to != on {
+            changes.insert("roadmap".to_string(), json!([on, to]));
         }
         if changes.is_empty() {
             return Err((INVALID, NOTHING_TO_CHANGE));

@@ -242,6 +242,7 @@ async fn create(
         title: &values.title,
         description: &values.description,
         due_date: &values.due_date,
+        roadmap: None,
         on_behalf_of: "",
         model: "",
     };
@@ -393,6 +394,7 @@ async fn edit(
         title: changed_title,
         description: changed_description,
         due_date: changed_due,
+        roadmap: None,
         clear: &clear,
         on_behalf_of: "",
         model: "",

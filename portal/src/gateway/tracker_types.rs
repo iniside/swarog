@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::tracker_roadmap_types::RoadmapRef;
+
 pub(crate) const MAX_PAGE_LIMIT: i64 = 100;
 pub(crate) const DEFAULT_PAGE_LIMIT: i64 = 50;
 pub(crate) const MAX_REVISION_PAGE: i64 = 4;
@@ -527,6 +529,9 @@ pub(crate) struct Milestone {
     pub(crate) due_date: String,
     /// `open` or `closed`.
     pub(crate) state: String,
+    /// The roadmap it is on; none for no roadmap.
+    #[serde(default)]
+    pub(crate) roadmap: Option<RoadmapRef>,
     pub(crate) version: i64,
     pub(crate) created_by: String,
     pub(crate) created_at: String,
@@ -634,6 +639,8 @@ pub(crate) struct NewMilestone<'a> {
     pub(crate) title: &'a str,
     pub(crate) description: &'a str,
     pub(crate) due_date: &'a str,
+    /// A roadmap id; none for no roadmap.
+    pub(crate) roadmap: Option<&'a str>,
     pub(crate) on_behalf_of: &'a str,
     pub(crate) model: &'a str,
 }
@@ -644,6 +651,8 @@ pub(crate) struct MilestoneEdit<'a> {
     pub(crate) title: &'a str,
     pub(crate) description: &'a str,
     pub(crate) due_date: &'a str,
+    /// A roadmap id to move to; none leaves it (name `roadmap` in `clear` for no roadmap).
+    pub(crate) roadmap: Option<&'a str>,
     pub(crate) clear: &'a [String],
     pub(crate) on_behalf_of: &'a str,
     pub(crate) model: &'a str,
