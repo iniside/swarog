@@ -127,7 +127,8 @@ go in a new `service_roadmaps.rs`). (b) After 2a, before step 3 (`delete_roadmap
 order). (c) Status strings and error mapping copy the milestone writes (`stale` Conflict, `unchanged` Invalid
 `NOTHING_TO_CHANGE`, `cap`, name taken from the unique violation). Tests: create, rename, CAS conflict, the cap under
 two concurrent creates at 49, name taken case-insensitively, archive/reopen (`already`), delete moving milestones to none
-with a version bump and a `{"roadmap":[{id,name},null]}` history row each.
+with a version bump and a `{"roadmap":[{id,name},null]}` history row each; a malformed (non-uuid) roadmap id is Invalid before
+any I/O. Roadmap writes record `tracker.roadmap_history` rows as milestone writes record theirs (review of !218).
 
 ### Step 3 (SWG-561): A milestone's roadmap [core-implementer, opus, medium]
 
@@ -139,9 +140,11 @@ return type follows it change shape: `milestone_columns`, `create_milestone`, `e
 `milestone_changes` stays `IMMUTABLE` over the row ids; the `{id,name}` history entries (D4) are built in
 `create_milestone`/`edit_milestone` after the roadmap lock, which reads the name. The D6 order: lock the target roadmap,
 then the milestone, then compare with the stored value; `milestones.rs` and
-`milestone_store.rs` map `UNKNOWN_ROADMAP` and `ROADMAP_ARCHIVED` and fill `Milestone.roadmap` and `MilestoneRow.roadmap`.
+`milestone_store.rs` map `UNKNOWN_ROADMAP` and `ROADMAP_ARCHIVED` and fill `Milestone.roadmap` (a `MilestoneRow` reaches it as `row.milestone.roadmap`); the refusal texts follow the style of
+`milestones.rs:24-27`, and the `createMilestone`/`editMilestone` doc comments at `api/tracker/api/src/lib.rs:548` name only
+the error kinds (review of !218).
 (b) After step 2 (needs the roadmap rows), before step 4 (roadmap reads aggregate these rows). (c) Tests: a boot over the previous function set leaves exactly one signature of each; set, change and
-clear a milestone's roadmap with history rows; an edit racing an archive of its target roadmap (no deadlock); unknown, other-project and archived roadmap refused; an edit that keeps an
+clear a milestone's roadmap with history rows; an edit racing an archive of its target roadmap (no deadlock); unknown, other-project, malformed (non-uuid) and archived roadmap refused; an edit that keeps an
 archived roadmap passes; `listMilestones` and `getMilestone` carry the roadmap.
 
 ### Step 4 (SWG-562): Roadmap reads and public twins [core-implementer, opus, medium]
@@ -151,7 +154,9 @@ archived roadmap passes; `listMilestones` and `getMilestone` carry the roadmap.
 the milestone rows on no roadmap and `unassigned_open` from `milestone_store::unassigned_open`), the public twins with the
 public-project rule of `public_milestones` (a private project answers not found); `service.rs` impls. (b) After step 3.
 (c) Tests: counts over a private project's items only for a reader of them, an archived roadmap listed last, a roadmap
-with no milestones, the public twins refusing a private project, next due ignoring closed and undated milestones.
+with no milestones, the public twins refusing a private project, next due ignoring closed and undated milestones and meaning the earliest due date among the open milestones (an overdue
+one first), as the doc comment at `api/tracker/api/src/roadmaps.rs:53` then says; a malformed roadmap id on `getRoadmap`
+and `publicRoadmap` is Invalid before any I/O.
 
 ### Step 5 (SWG-563): Policies, catalog and conformance entries [core-implementer, sonnet, medium]
 
@@ -196,7 +201,7 @@ refusals and the redirect targets.
 ### Step 9 (SWG-567): Milestone pickers grouped by roadmap [mockup-implementer, sonnet, medium]
 
 (a) The milestone chip menu of the Items list and the issue page's milestone picker group open milestones by roadmap,
-"Not on a roadmap" last (spec `repo-milestone-snippets.html`), from the `roadmap` field on `MilestoneRow`; the grouping
+"Not on a roadmap" last (spec `repo-milestone-snippets.html`), from `row.milestone.roadmap`; the grouping
 logic in a new `portal/src/tracker_milestone_groups.rs` used by `tracker_items_pages.rs` (995 lines) and
 `tracker_item_view.rs` (848 lines), which only call it. (b) After step 6; independent of steps 7 and 8. (c) Tests: group
 order, a milestone on an archived roadmap still offered to items under its roadmap's name, the no-roadmap group last.
