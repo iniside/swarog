@@ -91,12 +91,8 @@ path reference in `CLAUDE.md`, `AGENTS.md` or `docs/reference/*.md`, confirm the
 path exists. **Before ANY cargo command follow the `safe-verification` skill** —
 ONE rollout at a time on the shared Postgres; never start a second while one runs.
 
-**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
-step through a Lore merge request: follow the Implementer part of the
-`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
-skills are not auto-loaded here) instead of committing to git. End your turn after
-`step submit` with its report; resumed, fix and `step submit` again, or
-`step finish`. Never spawn the reviewer.
+**Lore flow.** With a task key `SWG-<n>` follow `.agents/skills/lore-merge-request/SKILL.md`
+(Implementer): `step submit` instead of a git commit, end your turn, never spawn the reviewer.
 
 ## What you return
 
@@ -105,13 +101,10 @@ The diff, plus: **(a)** every file changed with a one-line statement of what was
 outside your scope, under **Leftovers for owner** (format per `.agents/shared/core-rules.md`
 **Plans And Status Docs**) — report it, do not silently fix it, unless it is
 the same falsehood in an adjacent line, which you should fix and name; **(c)** any claim
-you deliberately did not make because you could not verify it. Commit per
-Conventional Commits (`docs(<scope>): …`) with the `Co-Authored-By` trailer filled
-with your own executing runtime model identity (never a hardcoded name from an
-example or the prompt; `Kind: review-fix` in the same trailer paragraph when fixing review
-findings; format in `docs/reference/commit-format.md`).
+you deliberately did not make because you could not verify it. Commit per `.agents/shared/core-rules.md`
+**Commit Message Format**, signed with your own model identity.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

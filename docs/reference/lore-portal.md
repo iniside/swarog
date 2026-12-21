@@ -117,7 +117,7 @@ milestone page (`/r/{id}/roadmap/{milestone}`, the milestone's id in the path, `
 page. It lists up to 20 `pending` pairs (`tracker.duplicatePairs`, most alike first) with the project's last and next scan; a pair offers
 "Merge into" the older item (a `<dialog>` opened by `?confirm=<pair>`, also server-rendered without JavaScript, with a link for the other
 direction, `confirm_dialog.rs`), "Not duplicates" (`dismissed`) and "Later" (hidden until the next scan). The merge needs both items at the
-versions the list showed and is described under tracker in `.claude/rules/domain-modules.md`.
+versions the list showed and is described in `.claude/rules/modules/tracker.md`.
 
 A project linked to a repository is also shown under it: `/r/{id}/issues` (list, `/new`, `/{n}` item page and its forms),
 `/r/{id}/docs` (list, `/{slug}`, decision) and `/r/{id}/settings/tracker` (the project settings) draw the repository's head

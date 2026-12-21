@@ -20,11 +20,10 @@ pointer stubs.
 | A plan step or fix | `core-implementer` | `sonnet`; `opus` for migrations, concurrency, security, new contracts, cross-module seams |
 | Portal and admin views from a mockup | `mockup-implementer` | `sonnet` |
 | Verify gates, splitproof, new test harness | `test-author` | `opus` |
-| A docs-only step | `docs-writer` | `sonnet` |
 | Review of a merge request | `core-reviewer` | `opus` |
 | A changed gate or golden | `proof-auditor` | `opus` |
 | Mapping a wide area before a plan | `researcher` | `sonnet` |
-| One noisy search | `code-scout` or `Explore` | `haiku`, `sonnet` for multi-hop |
+| One noisy search | `Explore` (`code-scout` for callers and wiring) | `haiku`, `sonnet` for multi-hop |
 
 Effort is `medium` (`low` for search), pinned in `.claude/agents/*.md`; pass
 `effort:` for a built-in agent type. `explicit_model_guard.py` denies more than

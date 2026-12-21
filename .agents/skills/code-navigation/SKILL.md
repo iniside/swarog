@@ -14,6 +14,8 @@ description: How to find things in this Rust workspace - when LSP beats grep, wh
   in a fresh session) are not absence. Do not retry a call that timed out; use `rg`.
 - **Text, templates, SQL, config:** `rg` scoped to a folder, never a recursive
   `grep -r` (it sweeps `target/`).
+- **Print little.** Keep a file, diff, log or page in a variable or on disk and print only
+  the lines you need; everything printed stays in the context until the end.
 - Read what the change needs. For a long file prefer the relevant range; do not
   read again what is already in context.
 - Use a search agent (`code-scout`, `Explore`) when the search would print a lot and

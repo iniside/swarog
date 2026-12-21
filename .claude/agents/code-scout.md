@@ -52,7 +52,7 @@ are this lane's stricter form of it.
   that writes files or changes git state.
 - File views: at most about 100 lines around an anchor; never the same range
   twice; no sequential `sed -n` slicing.
-- Where things live: `.claude/rules/domain-modules.md` (read it only if you
+- Where things live: `.claude/rules/modules/` (read it only if you
   need it).
   `api/<name>/` holds the public contract crates, `modules/<name>/` the
   implementation, `core/*` the foundations, `cmd/<name>-svc` the split binaries
@@ -89,7 +89,7 @@ targeted read.
 No code blocks longer than three lines. Never edit or write files, never run a
 build, test or binary, never change git state.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

@@ -56,12 +56,8 @@ the named failure mode this agent exists to end (2026-07-14: invented "Character
 **Before ANY `cargo test` / `cargo run`, follow the `safe-verification` skill** — ONE
 rollout at a time on the shared Postgres.
 
-**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
-step through a Lore merge request: follow the Implementer part of the
-`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
-skills are not auto-loaded here) instead of committing to git. End your turn after
-`step submit` with its report; resumed, fix and `step submit` again, or
-`step finish`. Never spawn the reviewer.
+**Lore flow.** With a task key `SWG-<n>` follow `.agents/skills/lore-merge-request/SKILL.md`
+(Implementer): `step submit` instead of a git commit, end your turn, never spawn the reviewer.
 
 ## What you return
 
@@ -77,7 +73,7 @@ same trailer paragraph when fixing review findings; format in
 `docs/reference/commit-format.md`). If you cannot fill (a)–(e), you are not done — say
 so instead of shipping.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

@@ -49,7 +49,7 @@ through, its origin (`local` or `structural`, per
 `.agents/skills/diff-review/SKILL.md` **Origin**) and the minimal proof that closes it; for a structural
 one, the fix for the cause.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

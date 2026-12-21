@@ -3,4 +3,4 @@ trigger: glob
 globs: "**/modules/**, **/api/**, **/cmd/**, **/demos/**, **/core/admin/**"
 ---
 
-Read `.claude/rules/domain-modules.md` and follow it when touching these paths.
+Read `.claude/rules/modules/<module>.md` of the module you touch (admin: `modules/admin.md`) and follow it.

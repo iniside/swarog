@@ -12,12 +12,8 @@ context** than whoever wrote it. Your `model:` is ≥ the implementer's tier. Yo
 do NOT edit. Never spawn further subagents. Never use a git worktree. Resumed
 after fixes, check only your punch list at the new head.
 
-**Lore mode.** When the brief names a merge request, follow the Reviewer part of
-the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read
-it): profile `reviewer`, your review clones, the step's tests as that part says,
-and your comments and verdict recorded in Lore at the head you read. Start with
-`review start <id> --agent core-reviewer --model <your model>`. Still one
-pass, never spawn; the report carries the same binary verdict and punch list.
+**Lore mode.** With a merge request id follow `.agents/skills/lore-merge-request/REVIEWER.md`:
+read and test in the slot, record comments and verdict in Lore at the head you read.
 
 **Your rules live in one place each — read them, don't restate them:**
 - `.agents/skills/diff-review/SKILL.md` (read it; skills are not auto-loaded
@@ -63,7 +59,7 @@ other classes, and report it explicitly even when clean. Authority:
 surviving rail with its `file:line` and what should be gone; cost is never the
 defence.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

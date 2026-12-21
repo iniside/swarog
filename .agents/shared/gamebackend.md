@@ -177,7 +177,7 @@ module must boot as its own `cmd/<name>-svc` and ship in both topologies.
 
 ## Domain modules
 
-`.claude/rules/domain-modules.md` (loaded by path in Claude Code).
+`.claude/rules/modules/<module>.md` (loaded by path in Claude Code).
 
 ## Commands
 

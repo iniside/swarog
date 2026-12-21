@@ -31,12 +31,8 @@ the test must fail.
 **Before ANY `cargo test` / `devctl up` / `verifyctl`, follow the `safe-verification`
 skill** — ONE rollout at a time on the shared Postgres.
 
-**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
-step through a Lore merge request: follow the Implementer part of the
-`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
-skills are not auto-loaded here) instead of committing to git. End your turn after
-`step submit` with its report; resumed, fix and `step submit` again, or
-`step finish`. Never spawn the reviewer.
+**Lore flow.** With a task key `SWG-<n>` follow `.agents/skills/lore-merge-request/SKILL.md`
+(Implementer): `step submit` instead of a git commit, end your turn, never spawn the reviewer.
 
 ## What you return
 
@@ -49,14 +45,12 @@ siblings swept or listed as leftovers.
 committing; list the rest under **Leftovers for owner** and close finished TODO items, both
 per `.agents/shared/core-rules.md` **Plans And Status Docs**.
 
-Commit per Conventional Commits with the trailer
-format in your active runtime adapter under `.agents/adapters/` → **Commit Trailers**,
-filled with your own executing runtime model identity, never a hardcoded model name
-from an example or the prompt. A commit fixing review findings adds
-`Kind: review-fix` to that trailer paragraph. If you cannot name (a)–(d), you are not
+Commit per `.agents/shared/core-rules.md`
+**Commit Message Format**, signed with your own model identity.
+If you cannot name (a)–(d), you are not
 done — say so instead of shipping.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

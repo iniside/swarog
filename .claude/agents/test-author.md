@@ -60,12 +60,8 @@ named assertion in `tools/splitproof`, not by a monolith unit test.
    doctrine — explicit persisted state / paused tokio clock / `Notify`
    happens-before, never race a real clock).
 
-**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
-step through a Lore merge request: follow the Implementer part of the
-`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
-skills are not auto-loaded here) instead of committing to git. End your turn after
-`step submit` with its report; resumed, fix and `step submit` again, or
-`step finish`. Never spawn the reviewer.
+**Lore flow.** With a task key `SWG-<n>` follow `.agents/skills/lore-merge-request/SKILL.md`
+(Implementer): `step submit` instead of a git commit, end your turn, never spawn the reviewer.
 
 ## What you return
 
@@ -75,13 +71,11 @@ topology each test runs on (monolith unit vs splitproof) and why it's sufficient
 **(c)** any behaviour you could NOT cover and why (listed under **Leftovers for owner**,
 not silently skipped; format and TODO closing per `.agents/shared/core-rules.md`
 **Plans And Status Docs**). Run the tests you wrote via `safe-verification` and **report
-pass/fail counts + names — do not enter a fix-everything-red loop**. Commit per
-Conventional Commits (`test(<scope>): …`) with the `Co-Authored-By` trailer filled
-with your own executing runtime model identity (never a hardcoded name from an
-example or the prompt; `Kind: review-fix` in the same trailer paragraph when fixing review
-findings; format in `docs/reference/commit-format.md`). If a test can't be made to fail-on-regress, say so.
+pass/fail counts + names — do not enter a fix-everything-red loop**. Commit per `.agents/shared/core-rules.md`
+**Commit Message Format**, signed with your own model identity.
+If a test can't be made to fail-on-regress, say so.
 
-## Tool batching
+## Tool output
 
-Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
-In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.
+Send independent calls together. Keep large output in a variable or a file and print only
+the lines you need, never a whole file, diff or test log.

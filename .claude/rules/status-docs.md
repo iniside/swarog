@@ -33,66 +33,13 @@ tracker link <new key> discovered-from item <the step's task key>
 
 ## TODO lists (legacy)
 
-The files below predate the tracker: they are only closed, or moved to the
-tracker. The rest of this section is their format.
-
-- A TODO list is a set of `- [ ]` task items; a plan's migration inventory
-  table is a record, not a TODO list. Feature-level status lives in
-  `docs/roadmap/feature-tracker.md`; a feature first found during work becomes
-  a tracker row with `(added YYYY-MM-DD)`.
-- Every topic is a pair: `<kebab-topic>.md` (open work) and
-  `<kebab-topic>-done.md` (closed work, empty until the first item closes), no
-  date in the name. Topics are module/crate kebab names (`accounts`, `wallet`,
-  `core-edge`, `splitproof`); cross-cutting topics use a name
-  (`account-deletion`, `event-plane`, `agent-tooling`). Both files have a
-  `Last updated: YYYY-MM-DD` line under the title, changed on every edit.
-
-### Open file
-
-These sections, in this order, and nothing else:
-
-- `## In progress` — someone started it and it is not finished; parked or
-  merely partial/unverified items are not in progress.
-- `## Owner checks` (optional) — things only the owner can verify by hand (live
-  fleet, browser, client), each naming what to check and where; no `###`.
-- `## Open` — not started; may hold `###` area subsections, with postponed work
-  in a last `### Deferred`.
-- `## Notes` (optional) — background, design context, links, decisions,
-  measured facts, rejected alternatives and non-goals under `### Not doing`;
-  never a task.
-
-Every task is a `- [ ] **Short title**` line (a short noun phrase) with detail
-indented under it. Empty `In progress`/`Open` keep a `_None._` line.
-
-Existing deferred leftovers sit under `### Known limits (<plan-slug> step N)`
-or `### Known limits (<area>)` in `## Open`; new ones are tracker issues.
-
-### Done file
-
-`- [x] **Short title** (YYYY-MM-DD, <ref>)` items, newest first, detail
-indented. `<ref>` is exactly one of `<plan-slug> step N`, a commit sha (7-12
-hex), or `no ref`; an unknown date is `date unknown`. Nothing closed: a single
-`_None._` line.
-
-### What is an item
-
-A real gap in a feature or a real bug, in the product or tool, that someone
-must fix later. Session and process notes are never items (a fleet not
-restarted, a build/test/review/measurement not run in this session, a commit
-that took someone else's file): say those in the report.
-
-### Lifecycle
-
-- The implementer lists leftovers under **Leftovers for owner**; the owner
-  decides per item; the lead fixes the "fix now" items in the same task and
-  files only the deferred ones as tracker issues (**Tracker issues** above).
-- Finishing an item moves it to the done file with the date and the plan step
-  or commit (the step's implementer, in the step commit). Open items are not moved
-  to `In progress`; an item a plan takes up is moved to the tracker.
-- Before committing a plan step or named fix, re-check the open items of the
-  TODO topic for the area you changed (Known limits included) and move every
-  item the change fixed or made obsolete to the done file in the same commit;
-  leave items you cannot prove closed untouched.
+`docs/todo/` takes no new items; existing ones are only closed or moved to the tracker.
+A topic is a pair, `<topic>.md` (open) and `<topic>-done.md` (closed). Closing an item moves
+it to the done file, newest first, as `- [x] **Short title** (YYYY-MM-DD, <ref>)` with `<ref>` a
+`<plan-slug> step N`, a commit sha or `no ref`; an empty section keeps `_None._`, and both files
+get a new `Last updated:` line. When a change fixes an open item of the topic you worked in, close
+it in the same commit; leave items you cannot prove closed. Feature status lives in
+`docs/roadmap/feature-tracker.md`.
 
 ## Plans
 
