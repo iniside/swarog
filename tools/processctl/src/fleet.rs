@@ -258,6 +258,11 @@ pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 
 pub const PROOF_ERP_PROVIDER: &str = "fake";
 
+/// The proof fleet's `WEBHOOKS_OUTBOUND_ALLOWLIST`: `tools/splitproof`'s `[WH*]` receivers listen on
+/// loopback, which webhooks' outbound guard refuses unless allowlisted. Proof only: the Development
+/// fleet and a real host keep the allowlist empty.
+pub const PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST: &str = "127.0.0.1";
+
 /// The storefront origins a `begin_payment` return URL may point at: the fleet's public HTTP
 /// port, where the monolith serves `/shop`.
 pub const PROOF_STORE_RETURN_ORIGINS: &str = "http://127.0.0.1:8080,http://localhost:8080";
@@ -1248,6 +1253,10 @@ pub fn game_backend_fleet_with_environment(
         // `gateway::PRESENCE`, spelled out here because only the two front composition
         // roots may depend on the `gateway` crate (archcheck's single-front-door rule).
         gateway.env.insert("PUSH_PRESENCE".into(), "1".into());
+        webhooks.env.insert(
+            "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
+            PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
+        );
         gateway
             .env
             .insert("RATE_LIMIT_RPS".into(), PROOF_GATEWAY_RATE_LIMIT_RPS.to_string());
@@ -1403,6 +1412,10 @@ pub fn game_backend_monolith(
             env.remove(*key);
         }
         env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
+        env.insert(
+            "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
+            PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
+        );
         env.insert("ACCOUNTS_SIGNING_KEK".into(), DEV_ACCOUNTS_SIGNING_KEK.into());
         env.insert("ACCOUNTS_OIDC_ISSUER".into(), PROOF_ACCOUNTS_ISSUER_MONOLITH.into());
         env.insert("EPIC_CLIENT_ID".into(), PROOF_OIDC_CLIENT_ID.into());

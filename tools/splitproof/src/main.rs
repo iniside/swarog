@@ -68,6 +68,7 @@ mod tracker_bridge_checks;
 mod tracker_checks;
 mod tracker_milestone_checks;
 mod wallet_ledger_checks;
+mod webhooks_checks;
 
 #[cfg(test)]
 mod tests;
@@ -621,6 +622,8 @@ async fn monolith_parity(
     .await;
     // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
+    // [WH1m]-[WH6m] webhooks: both sources' declarations, the user ops, fan-out and the worker in-process.
+    Box::pin(webhooks_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [LP1m]-[LP9m] lorehub's user ops on the monolith's own router, every call in-process.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [AP1m]-[AP3m] profile display settings, own-sessions, and PAT exchange/revocation.
@@ -6501,6 +6504,11 @@ async fn assertions(
     // from authz-svc, handles from accounts-svc and heads from lorehub-svc over their edges; a target
     // push the lorehub-svc bridge emits drives review-svc's merge check through lorehub-svc's walk.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &g, "")).await;
+
+    // --- [WH1]-[WH6] webhooks: user ops through gateway-svc into webhooks-svc, which asks authz-svc for
+    // the caller's actions; lorehub-svc's bridge and review-svc emit dispatches on the durable plane,
+    // webhooks-svc fans them out and its worker checks the creator over authz-svc before it dials.
+    Box::pin(webhooks_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
     // --- [LP1]-[LP9] lorehub's user ops through gateway-svc's describe routes into lorehub-svc, which
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList

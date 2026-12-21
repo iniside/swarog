@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::build_environment;
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, DEV_WEBHOOKS_SECRETS_KEK,
-    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV,
+    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV, PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST,
 };
 use crate::{
     check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
@@ -220,6 +220,34 @@ fn webhooks_secrets_kek_in_both_topologies() {
             assert_eq!(
                 monolith.env.get("WEBHOOKS_SECRETS_KEK").map(String::as_str),
                 Some(DEV_WEBHOOKS_SECRETS_KEK),
+                "monolith {flavor:?}"
+            );
+        }
+    }
+}
+
+/// The proof fleet allowlists loopback for webhooks' outbound guard in both topologies, so
+/// `tools/splitproof`'s `[WH*]` receivers are dialed; the Development fleet does not, and an ambient
+/// value never reaches either (a real host's allowlist is the operator's, never the shell's).
+#[test]
+fn webhooks_outbound_allowlist_only_in_the_proof_fleet() {
+    let ambient = EnvironmentSnapshot::from_values([("WEBHOOKS_OUTBOUND_ALLOWLIST".into(), "0.0.0.0/0".into())]);
+    for environment in [&EnvironmentSnapshot::from_values([]), &ambient] {
+        for (flavor, want) in [
+            (FleetFlavor::Development, None),
+            (FleetFlavor::Proof, Some(PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST)),
+        ] {
+            let fleet = game_backend_fleet_with_environment(&inputs(), flavor, environment);
+            let webhooks = fleet.service("webhooks-svc").unwrap();
+            assert_eq!(
+                webhooks.env.get("WEBHOOKS_OUTBOUND_ALLOWLIST").map(String::as_str),
+                want,
+                "split {flavor:?}"
+            );
+            let monolith = game_backend_monolith(&inputs(), flavor, environment);
+            assert_eq!(
+                monolith.env.get("WEBHOOKS_OUTBOUND_ALLOWLIST").map(String::as_str),
+                want,
                 "monolith {flavor:?}"
             );
         }
