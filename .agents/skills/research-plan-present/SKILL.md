@@ -18,7 +18,8 @@ description: Research, plan, present, then edit - for a feature, a new module, e
 4. **Steps.** One step is one merge request (`.agents/shared/planning-dispatch.md`
    **Implementation Mode**): a coherent piece of usually 200-600 changed lines with
    its tests, and one line saying when it is done. Few steps; order them by
-   dependency. Goldens, splitproof and the full verify run once, in the last step.
+   dependency. A user-visible feature is deployed for the
+   owner's live test first; goldens, splitproof and the full verify run once, after it.
 
    Format: title `# <title>`, `Priority:` and `Area:` lines, no `Status:` line, one
    `## Steps` section, headings `### Step <id>: <title> [<agent>, <model>, <effort>]`

@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 06be09ba-8f1e-4914-b67f-956ac1ccf67e
-  modified: 2026-12-16T22:35:22.041Z
+  modified: 2026-12-21T21:09:58.924Z
 ---
 
 Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore; set up 2026-12-08 by the lore-deploy-installer plan.
@@ -17,7 +17,7 @@ Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore;
 - **Redeploy builds the host's profile:** read SWAROG_FEATURES in /etc/swarog/swarog.env; here `--no-default-features --features profile-lorehub`, never the default full monolith.
 - Postgres = native PostgreSQL 16 (`postgresql.service`, PGDATA /var/lib/pgsql/data), 127.0.0.1:5432, db swarog. The old Docker container swarog-postgres-1 is stopped (exited ~2026-12-14), not in use. loreserver gRPC plaintext http://127.0.0.1:41337 (41339 = HTTP health; v0.15 logs 14 harmless opentelemetry errors at start).
 - Debug the portal with `journalctl -u swarog-portal`.
-- **A redeploy that adds portal gateway ops must also widen the `lore-portal` API key role** (the installer does it, a plain binary swap does not): `apikeysctl set-policy --name lore-portal --from <stored> --policy <SWAROG_PORTAL_API_POLICY from scripts/lib/portal.sh>` with swarog.env sourced; `create-role` prints stored_policy. Symptom: portal logs `forbidden (403): api key policy forbids this operation`, pages 500. Run SQL with `sudo -u postgres psql -d swarog`. Since 2026-12-15 the host is never wiped (no DROP): a schema break is a forward migration, see [[live-system-no-wipe]].
+- **A redeploy that adds portal gateway ops must also widen the `lore-portal` API key role** (the installer does it, a plain binary swap does not): `apikeysctl set-policy --name lore-portal --from <stored> --policy <SWAROG_PORTAL_API_POLICY from scripts/lib/portal.sh>` with swarog.env sourced; `create-role` prints stored_policy. Symptom: portal logs `forbidden (403): api key policy forbids this operation`, pages 500. Run SQL with `sudo -u postgres psql -d swarog`. Since 2026-12-15 the host is never wiped (no DROP): a schema break is a forward migration (core-rules, Forward Migration).
 - CLI dials `lore://swarog.arcx.dev` (works, 2026-12-10); `lore://159.69.137.186` did not work for the owner. Since 2026-12-11 LOREHUB_CLONE_HOST and PORTAL_CLONE_HOST are swarog.arcx.dev and LORE_ROOT_DOMAINS=swarog.arcx.dev,lore.arcx.dev.
 - **lore-install.sh re-run refuses** these hand-set values (it derives clone host and root domains from LORE_GRPC_URL = 127.0.0.1): temporarily set them to the derived values in swarog.env, run, then restore swarog.env and PORTAL_CLONE_HOST in portal.env.
 - Test users are created with ACCOUNTS_OPEN_REGISTRATION=1 (systemd drop-in, removed after), a temp apikeys role `test-register` (accounts.register) and a public password-grant client `test-register`, then POST /accounts/register.

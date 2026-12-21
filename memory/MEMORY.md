@@ -1,11 +1,8 @@
 # Memory Index
 
 ## Process / discipline / behavior
-- [Tests cover every touched crate](check-tests-cover-every-touched-crate.md) — match test runs to git show --stat (api/* too) before review; retry choices checked in the brief
-- [No per-step golden bless](no-per-step-golden-bless.md) — feature plans: per-step cargo test only; goldens + verifyctl once at the end
-- [Plan steps fit one agent](plan-steps-fit-one-agent.md) — steps overflowed in F1.2; cap a step at ~one op/mechanism, split big ones before dispatch
-- [Red between plan steps is OK](red-between-plan-steps-ok.md) — gates may be red mid-plan; green only at the plan's end
-- [Splitproof only after code is final](splitproof-only-after-code-is-final.md) — finish and review code steps before any splitproof run
+- [Tests cover every touched crate](check-tests-cover-every-touched-crate.md) — before review, tested crates = crates in the diff, api/* too
+- [Heavy gates once, at the end](splitproof-only-after-code-is-final.md) — live test by the owner first, then goldens, verifyctl, splitproof; red mid-plan is fine
 - [Verify repo state before resuming](verify-repo-state-before-resuming.md) — git log before acting after a gap
 - [LinkedIn posts: edit facts, not style](linkedin-posts-edit-facts-not-style.md) — fact-check the owner's draft, minimal swaps
 - [Reference checkouts location](reference-checkouts-location.md) — external sources (Lore etc.) in G:\References\<project>, not G:\tmp/scratchpads
@@ -16,5 +13,4 @@
 
 ## Project / architecture / decisions
 - [Hetzner test host](hetzner-test-host.md) — ssh hetzner, profile-lorehub + portal, redeploy with host profile, what not to touch
-- [Live system, no wipe](live-system-no-wipe.md) — 2026-12-15: no DROP on the host; sweep Step 23a asyncevents DROP must become a forward migration
 - [Local Postgres](reference_local_postgres.md) — PG 19 service, psql path, bench settings; superuser pw: ask

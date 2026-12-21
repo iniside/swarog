@@ -8,11 +8,9 @@ question, never a revised plan that quietly adopts the rejected shape.
 ## Decision records (do not reopen)
 
 - **One shared Postgres is the ops model**, not a stepping stone to
-  DB-per-service. Record:
-  `memory/shared-postgres-is-the-model.md`.
+  DB-per-service.
 - **North-star extraction is process isolation over network-shaped seams**,
-  not an in-process plugin framework. Record:
-  `memory/gamebackend-north-star-and-jvm-exploration.md`.
+  not an in-process plugin framework.
 - **No wipe on the live host.** A schema or contract break is a forward migration
   that keeps the data, with the owner's go; no long-lived data-migration bridges,
   dual-writes, or compatibility columns. `.agents/shared/gamebackend.md` **Database** /
