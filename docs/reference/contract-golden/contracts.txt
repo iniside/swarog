@@ -74,6 +74,8 @@ event topic=user.deleted version=1 history=min-retention:90d
 event topic=user.promoted version=1 history=min-retention:7d
 event topic=user.registered version=1 history=min-retention:7d
 event topic=wallet.changed version=1 history=min-retention:30d
+event topic=webhooks.dispatch_requested version=1 history=min-retention:30d
+event topic=webhooks.source_declared version=1 history=min-retention:30d
 payload topic=admin.action version=1 payload.action:string
 payload topic=admin.action version=1 payload.actor:string
 payload topic=admin.action version=1 payload.detail:string
@@ -303,6 +305,22 @@ payload topic=wallet.changed version=1 payload.delta:number
 payload topic=wallet.changed version=1 payload.ledger_id:string
 payload topic=wallet.changed version=1 payload.reason:string
 payload topic=wallet.changed version=1 payload.user_id:string
+payload topic=webhooks.dispatch_requested version=1 payload.data.branch:string
+payload topic=webhooks.dispatch_requested version=1 payload.data.head:string
+payload topic=webhooks.dispatch_requested version=1 payload.event_type:string
+payload topic=webhooks.dispatch_requested version=1 payload.event_version:number
+payload topic=webhooks.dispatch_requested version=1 payload.kind:string
+payload topic=webhooks.dispatch_requested version=1 payload.occurred_at:string
+payload topic=webhooks.dispatch_requested version=1 payload.resource:string
+payload topic=webhooks.dispatch_requested version=1 payload.source:string
+payload topic=webhooks.source_declared version=1 payload.declared_version:number
+payload topic=webhooks.source_declared version=1 payload.event_types[].description:string
+payload topic=webhooks.source_declared version=1 payload.event_types[].name:string
+payload topic=webhooks.source_declared version=1 payload.event_types[].read_action:string
+payload topic=webhooks.source_declared version=1 payload.event_types[].version:number
+payload topic=webhooks.source_declared version=1 payload.kind:string
+payload topic=webhooks.source_declared version=1 payload.manage_actions[]:string
+payload topic=webhooks.source_declared version=1 payload.source:string
 rpc module=accountsapi::agent_accounts_rpc method=accounts.createAgent verb=POST path=/accounts/agents auth=User success=201 retry=Never
 rpc module=accountsapi::agent_accounts_rpc method=accounts.deleteAgent verb=POST path=/accounts/agents/delete auth=User success=204 retry=Never
 rpc module=accountsapi::agent_accounts_rpc method=accounts.disableAgent verb=POST path=/accounts/agents/disable auth=User success=200 retry=OnceAfterReconnect
@@ -496,6 +514,16 @@ rpc module=trackerapi::user_rpc method=tracker.stepScope verb=POST path=/tracker
 rpc module=trackerapi::user_rpc method=tracker.vocabulary verb=POST path=/tracker/vocabulary auth=User success=200 retry=OnceAfterReconnect
 rpc module=walletapi::user_rpc method=wallet.listCurrencies verb=GET path=/wallet/currencies auth=User success=200 retry=OnceAfterReconnect
 rpc module=walletapi::user_rpc method=wallet.myBalances verb=GET path=/wallet/me auth=User success=200 retry=OnceAfterReconnect
+rpc module=webhooksapi::user_rpc method=webhooks.create verb=POST path=/webhooks/subscriptions auth=User success=201 retry=Never
+rpc module=webhooksapi::user_rpc method=webhooks.delete verb=POST path=/webhooks/subscriptions/{id}/delete auth=User success=204 retry=Never
+rpc module=webhooksapi::user_rpc method=webhooks.deliveries verb=POST path=/webhooks/subscriptions/{id}/deliveries/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=webhooksapi::user_rpc method=webhooks.delivery verb=POST path=/webhooks/deliveries/{id}/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=webhooksapi::user_rpc method=webhooks.list verb=POST path=/webhooks/subscriptions/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=webhooksapi::user_rpc method=webhooks.ping verb=POST path=/webhooks/subscriptions/{id}/ping auth=User success=200 retry=Never
+rpc module=webhooksapi::user_rpc method=webhooks.redeliver verb=POST path=/webhooks/deliveries/{id}/redeliver auth=User success=204 retry=Never
+rpc module=webhooksapi::user_rpc method=webhooks.rotateSecret verb=POST path=/webhooks/subscriptions/{id}/rotate-secret auth=User success=200 retry=Never
+rpc module=webhooksapi::user_rpc method=webhooks.sources verb=POST path=/webhooks/sources/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=webhooksapi::user_rpc method=webhooks.update verb=POST path=/webhooks/subscriptions/{id}/update auth=User success=200 retry=Never
 rpc-arg module=accountsapi::agent_accounts_rpc method=accounts.createAgent param=display_name wire_key=displayName source=body
 rpc-arg module=accountsapi::agent_accounts_rpc method=accounts.deleteAgent param=agent_id wire_key=agentId source=body
 rpc-arg module=accountsapi::agent_accounts_rpc method=accounts.disableAgent param=agent_id wire_key=agentId source=body
@@ -1035,6 +1063,28 @@ rpc-arg module=trackerapi::user_rpc method=tracker.stepEvents param=cursor wire_
 rpc-arg module=trackerapi::user_rpc method=tracker.stepEvents param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::user_rpc method=tracker.stepEvents param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.stepScope param=project wire_key=project source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.create param=description wire_key=description source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.create param=event_types wire_key=event_types source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.create param=kind wire_key=kind source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.create param=resource wire_key=resource source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.create param=url wire_key=url source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.delete param=subscription_id wire_key=subscription_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.deliveries param=cursor wire_key=cursor source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.deliveries param=limit wire_key=limit source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.deliveries param=subscription_id wire_key=subscription_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.delivery param=delivery_id wire_key=delivery_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.list param=kind wire_key=kind source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.list param=resource wire_key=resource source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.ping param=subscription_id wire_key=subscription_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.redeliver param=delivery_id wire_key=delivery_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.rotateSecret param=subscription_id wire_key=subscription_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.sources param=kind wire_key=kind source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=active wire_key=active source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=description wire_key=description source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=event_types wire_key=event_types source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=revision wire_key=revision source=body
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=subscription_id wire_key=subscription_id source=path:id
+rpc-arg module=webhooksapi::user_rpc method=webhooks.update param=url wire_key=url source=body
 rpc-body module=accountsapi::agent_accounts_rpc method=accounts.createAgent body.displayName:string
 rpc-body module=accountsapi::agent_accounts_rpc method=accounts.deleteAgent body.agentId:string
 rpc-body module=accountsapi::agent_accounts_rpc method=accounts.disableAgent body.agentId:string
@@ -1511,6 +1561,26 @@ rpc-body module=trackerapi::user_rpc method=tracker.stepScope body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.vocabulary body:object{}
 rpc-body module=walletapi::user_rpc method=wallet.listCurrencies body:object{}
 rpc-body module=walletapi::user_rpc method=wallet.myBalances body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.create body.description:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.create body.event_types:array[]
+rpc-body module=webhooksapi::user_rpc method=webhooks.create body.kind:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.create body.resource:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.create body.url:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.delete body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.deliveries body.cursor:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.deliveries body.limit:number
+rpc-body module=webhooksapi::user_rpc method=webhooks.delivery body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.list body.kind:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.list body.resource:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.ping body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.redeliver body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.rotateSecret body:object{}
+rpc-body module=webhooksapi::user_rpc method=webhooks.sources body.kind:string
+rpc-body module=webhooksapi::user_rpc method=webhooks.update body.active:null
+rpc-body module=webhooksapi::user_rpc method=webhooks.update body.description:null
+rpc-body module=webhooksapi::user_rpc method=webhooks.update body.event_types:null
+rpc-body module=webhooksapi::user_rpc method=webhooks.update body.revision:number
+rpc-body module=webhooksapi::user_rpc method=webhooks.update body.url:null
 wire module=accountsapi::agent_accounts_rpc method=accounts.createAgent retry=Never
 wire module=accountsapi::agent_accounts_rpc method=accounts.deleteAgent retry=Never
 wire module=accountsapi::agent_accounts_rpc method=accounts.disableAgent retry=OnceAfterReconnect
@@ -1756,3 +1826,13 @@ wire module=walletapi::wallet_rpc method=wallet.balances retry=OnceAfterReconnec
 wire module=walletapi::wallet_rpc method=wallet.credit retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.currencies retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.debit retry=OnceAfterReconnect
+wire module=webhooksapi::user_rpc method=webhooks.create retry=Never
+wire module=webhooksapi::user_rpc method=webhooks.delete retry=Never
+wire module=webhooksapi::user_rpc method=webhooks.deliveries retry=OnceAfterReconnect
+wire module=webhooksapi::user_rpc method=webhooks.delivery retry=OnceAfterReconnect
+wire module=webhooksapi::user_rpc method=webhooks.list retry=OnceAfterReconnect
+wire module=webhooksapi::user_rpc method=webhooks.ping retry=Never
+wire module=webhooksapi::user_rpc method=webhooks.redeliver retry=Never
+wire module=webhooksapi::user_rpc method=webhooks.rotateSecret retry=Never
+wire module=webhooksapi::user_rpc method=webhooks.sources retry=OnceAfterReconnect
+wire module=webhooksapi::user_rpc method=webhooks.update retry=Never

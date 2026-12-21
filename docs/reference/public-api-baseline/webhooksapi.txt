@@ -1,0 +1,662 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod webhooksapi
+pub mod webhooksapi::user_rpc
+pub struct webhooksapi::user_rpc::CreateRequest
+pub webhooksapi::user_rpc::CreateRequest::description: alloc::string::String
+pub webhooksapi::user_rpc::CreateRequest::event_types: alloc::vec::Vec<alloc::string::String>
+pub webhooksapi::user_rpc::CreateRequest::kind: alloc::string::String
+pub webhooksapi::user_rpc::CreateRequest::resource: alloc::string::String
+pub webhooksapi::user_rpc::CreateRequest::url: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::CreateRequest
+pub fn webhooksapi::user_rpc::CreateRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::CreateRequest
+pub fn webhooksapi::user_rpc::CreateRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::CreateRequest where webhooksapi::user_rpc::CreateRequest: core::default::Default
+pub fn webhooksapi::user_rpc::CreateRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::CreateRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::CreateRequest
+impl core::marker::Send for webhooksapi::user_rpc::CreateRequest
+impl core::marker::Sync for webhooksapi::user_rpc::CreateRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::CreateRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::CreateRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::CreateRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::CreateRequest
+pub struct webhooksapi::user_rpc::CreateResponse
+pub webhooksapi::user_rpc::CreateResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::CreateResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::CreateResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::CreateResponse
+pub fn webhooksapi::user_rpc::CreateResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::CreateResponse
+pub fn webhooksapi::user_rpc::CreateResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::CreateResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::CreateResponse
+impl core::marker::Send for webhooksapi::user_rpc::CreateResponse
+impl core::marker::Sync for webhooksapi::user_rpc::CreateResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::CreateResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::CreateResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::CreateResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::CreateResponse
+pub struct webhooksapi::user_rpc::DeleteRequest
+pub webhooksapi::user_rpc::DeleteRequest::subscription_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::DeleteRequest
+pub fn webhooksapi::user_rpc::DeleteRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeleteRequest
+pub fn webhooksapi::user_rpc::DeleteRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeleteRequest where webhooksapi::user_rpc::DeleteRequest: core::default::Default
+pub fn webhooksapi::user_rpc::DeleteRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeleteRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::DeleteRequest
+impl core::marker::Send for webhooksapi::user_rpc::DeleteRequest
+impl core::marker::Sync for webhooksapi::user_rpc::DeleteRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::DeleteRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeleteRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeleteRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeleteRequest
+pub struct webhooksapi::user_rpc::DeleteResponse
+pub webhooksapi::user_rpc::DeleteResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::DeleteResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeleteResponse
+pub fn webhooksapi::user_rpc::DeleteResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeleteResponse
+pub fn webhooksapi::user_rpc::DeleteResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeleteResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::DeleteResponse
+impl core::marker::Send for webhooksapi::user_rpc::DeleteResponse
+impl core::marker::Sync for webhooksapi::user_rpc::DeleteResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::DeleteResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeleteResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeleteResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeleteResponse
+pub struct webhooksapi::user_rpc::DeliveriesRequest
+pub webhooksapi::user_rpc::DeliveriesRequest::cursor: alloc::string::String
+pub webhooksapi::user_rpc::DeliveriesRequest::limit: u32
+pub webhooksapi::user_rpc::DeliveriesRequest::subscription_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::DeliveriesRequest
+pub fn webhooksapi::user_rpc::DeliveriesRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeliveriesRequest
+pub fn webhooksapi::user_rpc::DeliveriesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeliveriesRequest where webhooksapi::user_rpc::DeliveriesRequest: core::default::Default
+pub fn webhooksapi::user_rpc::DeliveriesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeliveriesRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::DeliveriesRequest
+impl core::marker::Send for webhooksapi::user_rpc::DeliveriesRequest
+impl core::marker::Sync for webhooksapi::user_rpc::DeliveriesRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::DeliveriesRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeliveriesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeliveriesRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeliveriesRequest
+pub struct webhooksapi::user_rpc::DeliveriesResponse
+pub webhooksapi::user_rpc::DeliveriesResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::DeliveriesResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::DeliveriesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeliveriesResponse
+pub fn webhooksapi::user_rpc::DeliveriesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeliveriesResponse
+pub fn webhooksapi::user_rpc::DeliveriesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeliveriesResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::DeliveriesResponse
+impl core::marker::Send for webhooksapi::user_rpc::DeliveriesResponse
+impl core::marker::Sync for webhooksapi::user_rpc::DeliveriesResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::DeliveriesResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeliveriesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeliveriesResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeliveriesResponse
+pub struct webhooksapi::user_rpc::DeliveryRequest
+pub webhooksapi::user_rpc::DeliveryRequest::delivery_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::DeliveryRequest
+pub fn webhooksapi::user_rpc::DeliveryRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeliveryRequest
+pub fn webhooksapi::user_rpc::DeliveryRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeliveryRequest where webhooksapi::user_rpc::DeliveryRequest: core::default::Default
+pub fn webhooksapi::user_rpc::DeliveryRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeliveryRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::DeliveryRequest
+impl core::marker::Send for webhooksapi::user_rpc::DeliveryRequest
+impl core::marker::Sync for webhooksapi::user_rpc::DeliveryRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::DeliveryRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeliveryRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeliveryRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeliveryRequest
+pub struct webhooksapi::user_rpc::DeliveryResponse
+pub webhooksapi::user_rpc::DeliveryResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::DeliveryResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::DeliveryResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::DeliveryResponse
+pub fn webhooksapi::user_rpc::DeliveryResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::DeliveryResponse
+pub fn webhooksapi::user_rpc::DeliveryResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::DeliveryResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::DeliveryResponse
+impl core::marker::Send for webhooksapi::user_rpc::DeliveryResponse
+impl core::marker::Sync for webhooksapi::user_rpc::DeliveryResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::DeliveryResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::DeliveryResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::DeliveryResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::DeliveryResponse
+pub struct webhooksapi::user_rpc::ListRequest
+pub webhooksapi::user_rpc::ListRequest::kind: alloc::string::String
+pub webhooksapi::user_rpc::ListRequest::resource: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::ListRequest
+pub fn webhooksapi::user_rpc::ListRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::ListRequest
+pub fn webhooksapi::user_rpc::ListRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::ListRequest where webhooksapi::user_rpc::ListRequest: core::default::Default
+pub fn webhooksapi::user_rpc::ListRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::ListRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::ListRequest
+impl core::marker::Send for webhooksapi::user_rpc::ListRequest
+impl core::marker::Sync for webhooksapi::user_rpc::ListRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::ListRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::ListRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::ListRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::ListRequest
+pub struct webhooksapi::user_rpc::ListResponse
+pub webhooksapi::user_rpc::ListResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::ListResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::ListResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::ListResponse
+pub fn webhooksapi::user_rpc::ListResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::ListResponse
+pub fn webhooksapi::user_rpc::ListResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::ListResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::ListResponse
+impl core::marker::Send for webhooksapi::user_rpc::ListResponse
+impl core::marker::Sync for webhooksapi::user_rpc::ListResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::ListResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::ListResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::ListResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::ListResponse
+pub struct webhooksapi::user_rpc::PingRequest
+pub webhooksapi::user_rpc::PingRequest::subscription_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::PingRequest
+pub fn webhooksapi::user_rpc::PingRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::PingRequest
+pub fn webhooksapi::user_rpc::PingRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::PingRequest where webhooksapi::user_rpc::PingRequest: core::default::Default
+pub fn webhooksapi::user_rpc::PingRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::PingRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::PingRequest
+impl core::marker::Send for webhooksapi::user_rpc::PingRequest
+impl core::marker::Sync for webhooksapi::user_rpc::PingRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::PingRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::PingRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::PingRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::PingRequest
+pub struct webhooksapi::user_rpc::PingResponse
+pub webhooksapi::user_rpc::PingResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::PingResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::PingResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::PingResponse
+pub fn webhooksapi::user_rpc::PingResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::PingResponse
+pub fn webhooksapi::user_rpc::PingResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::PingResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::PingResponse
+impl core::marker::Send for webhooksapi::user_rpc::PingResponse
+impl core::marker::Sync for webhooksapi::user_rpc::PingResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::PingResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::PingResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::PingResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::PingResponse
+pub struct webhooksapi::user_rpc::RedeliverRequest
+pub webhooksapi::user_rpc::RedeliverRequest::delivery_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::RedeliverRequest
+pub fn webhooksapi::user_rpc::RedeliverRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::RedeliverRequest
+pub fn webhooksapi::user_rpc::RedeliverRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::RedeliverRequest where webhooksapi::user_rpc::RedeliverRequest: core::default::Default
+pub fn webhooksapi::user_rpc::RedeliverRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::RedeliverRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::RedeliverRequest
+impl core::marker::Send for webhooksapi::user_rpc::RedeliverRequest
+impl core::marker::Sync for webhooksapi::user_rpc::RedeliverRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::RedeliverRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::RedeliverRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::RedeliverRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::RedeliverRequest
+pub struct webhooksapi::user_rpc::RedeliverResponse
+pub webhooksapi::user_rpc::RedeliverResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::RedeliverResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::RedeliverResponse
+pub fn webhooksapi::user_rpc::RedeliverResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::RedeliverResponse
+pub fn webhooksapi::user_rpc::RedeliverResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::RedeliverResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::RedeliverResponse
+impl core::marker::Send for webhooksapi::user_rpc::RedeliverResponse
+impl core::marker::Sync for webhooksapi::user_rpc::RedeliverResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::RedeliverResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::RedeliverResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::RedeliverResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::RedeliverResponse
+pub struct webhooksapi::user_rpc::RotateSecretRequest
+pub webhooksapi::user_rpc::RotateSecretRequest::subscription_id: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::RotateSecretRequest
+pub fn webhooksapi::user_rpc::RotateSecretRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::RotateSecretRequest
+pub fn webhooksapi::user_rpc::RotateSecretRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::RotateSecretRequest where webhooksapi::user_rpc::RotateSecretRequest: core::default::Default
+pub fn webhooksapi::user_rpc::RotateSecretRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::RotateSecretRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::RotateSecretRequest
+impl core::marker::Send for webhooksapi::user_rpc::RotateSecretRequest
+impl core::marker::Sync for webhooksapi::user_rpc::RotateSecretRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::RotateSecretRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::RotateSecretRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::RotateSecretRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::RotateSecretRequest
+pub struct webhooksapi::user_rpc::RotateSecretResponse
+pub webhooksapi::user_rpc::RotateSecretResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::RotateSecretResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::RotateSecretResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::RotateSecretResponse
+pub fn webhooksapi::user_rpc::RotateSecretResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::RotateSecretResponse
+pub fn webhooksapi::user_rpc::RotateSecretResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::RotateSecretResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::RotateSecretResponse
+impl core::marker::Send for webhooksapi::user_rpc::RotateSecretResponse
+impl core::marker::Sync for webhooksapi::user_rpc::RotateSecretResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::RotateSecretResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::RotateSecretResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::RotateSecretResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::RotateSecretResponse
+pub struct webhooksapi::user_rpc::SourcesRequest
+pub webhooksapi::user_rpc::SourcesRequest::kind: alloc::string::String
+impl core::default::Default for webhooksapi::user_rpc::SourcesRequest
+pub fn webhooksapi::user_rpc::SourcesRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::SourcesRequest
+pub fn webhooksapi::user_rpc::SourcesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::SourcesRequest where webhooksapi::user_rpc::SourcesRequest: core::default::Default
+pub fn webhooksapi::user_rpc::SourcesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::SourcesRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::SourcesRequest
+impl core::marker::Send for webhooksapi::user_rpc::SourcesRequest
+impl core::marker::Sync for webhooksapi::user_rpc::SourcesRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::SourcesRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::SourcesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::SourcesRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::SourcesRequest
+pub struct webhooksapi::user_rpc::SourcesResponse
+pub webhooksapi::user_rpc::SourcesResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::SourcesResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::SourcesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::SourcesResponse
+pub fn webhooksapi::user_rpc::SourcesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::SourcesResponse
+pub fn webhooksapi::user_rpc::SourcesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::SourcesResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::SourcesResponse
+impl core::marker::Send for webhooksapi::user_rpc::SourcesResponse
+impl core::marker::Sync for webhooksapi::user_rpc::SourcesResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::SourcesResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::SourcesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::SourcesResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::SourcesResponse
+pub struct webhooksapi::user_rpc::UpdateRequest
+pub webhooksapi::user_rpc::UpdateRequest::active: core::option::Option<bool>
+pub webhooksapi::user_rpc::UpdateRequest::description: core::option::Option<alloc::string::String>
+pub webhooksapi::user_rpc::UpdateRequest::event_types: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub webhooksapi::user_rpc::UpdateRequest::revision: i64
+pub webhooksapi::user_rpc::UpdateRequest::subscription_id: alloc::string::String
+pub webhooksapi::user_rpc::UpdateRequest::url: core::option::Option<alloc::string::String>
+impl core::default::Default for webhooksapi::user_rpc::UpdateRequest
+pub fn webhooksapi::user_rpc::UpdateRequest::default() -> Self
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::UpdateRequest
+pub fn webhooksapi::user_rpc::UpdateRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::UpdateRequest where webhooksapi::user_rpc::UpdateRequest: core::default::Default
+pub fn webhooksapi::user_rpc::UpdateRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::UpdateRequest
+impl core::marker::Freeze for webhooksapi::user_rpc::UpdateRequest
+impl core::marker::Send for webhooksapi::user_rpc::UpdateRequest
+impl core::marker::Sync for webhooksapi::user_rpc::UpdateRequest
+impl core::marker::Unpin for webhooksapi::user_rpc::UpdateRequest
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::UpdateRequest
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::UpdateRequest
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::UpdateRequest
+pub struct webhooksapi::user_rpc::UpdateResponse
+pub webhooksapi::user_rpc::UpdateResponse::err: alloc::string::String
+pub webhooksapi::user_rpc::UpdateResponse::status: opsapi::Status
+pub webhooksapi::user_rpc::UpdateResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for webhooksapi::user_rpc::UpdateResponse
+pub fn webhooksapi::user_rpc::UpdateResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::user_rpc::UpdateResponse
+pub fn webhooksapi::user_rpc::UpdateResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::user_rpc::UpdateResponse
+impl core::marker::Freeze for webhooksapi::user_rpc::UpdateResponse
+impl core::marker::Send for webhooksapi::user_rpc::UpdateResponse
+impl core::marker::Sync for webhooksapi::user_rpc::UpdateResponse
+impl core::marker::Unpin for webhooksapi::user_rpc::UpdateResponse
+impl core::marker::UnsafeUnpin for webhooksapi::user_rpc::UpdateResponse
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::user_rpc::UpdateResponse
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::user_rpc::UpdateResponse
+pub const webhooksapi::user_rpc::METHOD_CREATE: &str
+pub const webhooksapi::user_rpc::METHOD_DELETE: &str
+pub const webhooksapi::user_rpc::METHOD_DELIVERIES: &str
+pub const webhooksapi::user_rpc::METHOD_DELIVERY: &str
+pub const webhooksapi::user_rpc::METHOD_LIST: &str
+pub const webhooksapi::user_rpc::METHOD_PING: &str
+pub const webhooksapi::user_rpc::METHOD_REDELIVER: &str
+pub const webhooksapi::user_rpc::METHOD_ROTATE_SECRET: &str
+pub const webhooksapi::user_rpc::METHOD_SOURCES: &str
+pub const webhooksapi::user_rpc::METHOD_UPDATE: &str
+pub const webhooksapi::user_rpc::REGISTRY_KEY: &str
+pub fn webhooksapi::user_rpc::describe() -> opsapi::DescribeManifest
+pub fn webhooksapi::user_rpc::operations(alloc::rcs::arc::Arc<(dyn webhooksapi::User + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn webhooksapi::user_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn webhooksapi::user_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub struct webhooksapi::Attempt
+pub webhooksapi::Attempt::attempted_at: alloc::string::String
+pub webhooksapi::Attempt::duration_ms: u64
+pub webhooksapi::Attempt::error: core::option::Option<alloc::string::String>
+pub webhooksapi::Attempt::number: u32
+pub webhooksapi::Attempt::response_body: alloc::string::String
+pub webhooksapi::Attempt::response_truncated: bool
+pub webhooksapi::Attempt::status: core::option::Option<u32>
+impl core::clone::Clone for webhooksapi::Attempt
+pub fn webhooksapi::Attempt::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::Attempt
+impl core::cmp::PartialEq for webhooksapi::Attempt
+pub fn webhooksapi::Attempt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::Attempt
+pub fn webhooksapi::Attempt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::Attempt
+impl serde_core::ser::Serialize for webhooksapi::Attempt
+pub fn webhooksapi::Attempt::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::Attempt
+pub fn webhooksapi::Attempt::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::Attempt
+impl core::marker::Freeze for webhooksapi::Attempt
+impl core::marker::Send for webhooksapi::Attempt
+impl core::marker::Sync for webhooksapi::Attempt
+impl core::marker::Unpin for webhooksapi::Attempt
+impl core::marker::UnsafeUnpin for webhooksapi::Attempt
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::Attempt
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::Attempt
+pub struct webhooksapi::Created
+pub webhooksapi::Created::secret: alloc::string::String
+pub webhooksapi::Created::subscription: webhooksapi::Subscription
+impl core::clone::Clone for webhooksapi::Created
+pub fn webhooksapi::Created::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::Created
+impl core::cmp::PartialEq for webhooksapi::Created
+pub fn webhooksapi::Created::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::Created
+pub fn webhooksapi::Created::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::Created
+impl serde_core::ser::Serialize for webhooksapi::Created
+pub fn webhooksapi::Created::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::Created
+pub fn webhooksapi::Created::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::Created
+impl core::marker::Freeze for webhooksapi::Created
+impl core::marker::Send for webhooksapi::Created
+impl core::marker::Sync for webhooksapi::Created
+impl core::marker::Unpin for webhooksapi::Created
+impl core::marker::UnsafeUnpin for webhooksapi::Created
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::Created
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::Created
+pub struct webhooksapi::Delivery
+pub webhooksapi::Delivery::attempts: alloc::vec::Vec<webhooksapi::Attempt>
+pub webhooksapi::Delivery::request_body: alloc::string::String
+pub webhooksapi::Delivery::request_truncated: bool
+pub webhooksapi::Delivery::subscription_id: alloc::string::String
+pub webhooksapi::Delivery::summary: webhooksapi::DeliverySummary
+impl core::clone::Clone for webhooksapi::Delivery
+pub fn webhooksapi::Delivery::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::Delivery
+impl core::cmp::PartialEq for webhooksapi::Delivery
+pub fn webhooksapi::Delivery::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::Delivery
+pub fn webhooksapi::Delivery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::Delivery
+impl serde_core::ser::Serialize for webhooksapi::Delivery
+pub fn webhooksapi::Delivery::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::Delivery
+pub fn webhooksapi::Delivery::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::Delivery
+impl core::marker::Freeze for webhooksapi::Delivery
+impl core::marker::Send for webhooksapi::Delivery
+impl core::marker::Sync for webhooksapi::Delivery
+impl core::marker::Unpin for webhooksapi::Delivery
+impl core::marker::UnsafeUnpin for webhooksapi::Delivery
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::Delivery
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::Delivery
+pub struct webhooksapi::DeliveryPage
+pub webhooksapi::DeliveryPage::deliveries: alloc::vec::Vec<webhooksapi::DeliverySummary>
+pub webhooksapi::DeliveryPage::next_cursor: alloc::string::String
+impl core::clone::Clone for webhooksapi::DeliveryPage
+pub fn webhooksapi::DeliveryPage::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::DeliveryPage
+impl core::cmp::PartialEq for webhooksapi::DeliveryPage
+pub fn webhooksapi::DeliveryPage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::DeliveryPage
+pub fn webhooksapi::DeliveryPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::DeliveryPage
+impl serde_core::ser::Serialize for webhooksapi::DeliveryPage
+pub fn webhooksapi::DeliveryPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::DeliveryPage
+pub fn webhooksapi::DeliveryPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::DeliveryPage
+impl core::marker::Freeze for webhooksapi::DeliveryPage
+impl core::marker::Send for webhooksapi::DeliveryPage
+impl core::marker::Sync for webhooksapi::DeliveryPage
+impl core::marker::Unpin for webhooksapi::DeliveryPage
+impl core::marker::UnsafeUnpin for webhooksapi::DeliveryPage
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::DeliveryPage
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::DeliveryPage
+pub struct webhooksapi::DeliverySummary
+pub webhooksapi::DeliverySummary::attempts: u32
+pub webhooksapi::DeliverySummary::created_at: alloc::string::String
+pub webhooksapi::DeliverySummary::event_type: alloc::string::String
+pub webhooksapi::DeliverySummary::event_version: u32
+pub webhooksapi::DeliverySummary::id: alloc::string::String
+pub webhooksapi::DeliverySummary::last_status: core::option::Option<u32>
+pub webhooksapi::DeliverySummary::next_attempt_at: core::option::Option<alloc::string::String>
+pub webhooksapi::DeliverySummary::state: alloc::string::String
+impl core::clone::Clone for webhooksapi::DeliverySummary
+pub fn webhooksapi::DeliverySummary::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::DeliverySummary
+impl core::cmp::PartialEq for webhooksapi::DeliverySummary
+pub fn webhooksapi::DeliverySummary::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::DeliverySummary
+pub fn webhooksapi::DeliverySummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::DeliverySummary
+impl serde_core::ser::Serialize for webhooksapi::DeliverySummary
+pub fn webhooksapi::DeliverySummary::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::DeliverySummary
+pub fn webhooksapi::DeliverySummary::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::DeliverySummary
+impl core::marker::Freeze for webhooksapi::DeliverySummary
+impl core::marker::Send for webhooksapi::DeliverySummary
+impl core::marker::Sync for webhooksapi::DeliverySummary
+impl core::marker::Unpin for webhooksapi::DeliverySummary
+impl core::marker::UnsafeUnpin for webhooksapi::DeliverySummary
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::DeliverySummary
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::DeliverySummary
+pub struct webhooksapi::Envelope
+pub webhooksapi::Envelope::data: serde_json::value::Value
+pub webhooksapi::Envelope::event_type: alloc::string::String
+pub webhooksapi::Envelope::resource: webhooksapi::EnvelopeResource
+pub webhooksapi::Envelope::timestamp: alloc::string::String
+pub webhooksapi::Envelope::version: u32
+impl core::clone::Clone for webhooksapi::Envelope
+pub fn webhooksapi::Envelope::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::Envelope
+impl core::cmp::PartialEq for webhooksapi::Envelope
+pub fn webhooksapi::Envelope::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::Envelope
+pub fn webhooksapi::Envelope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::Envelope
+impl serde_core::ser::Serialize for webhooksapi::Envelope
+pub fn webhooksapi::Envelope::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::Envelope
+pub fn webhooksapi::Envelope::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::Envelope
+impl core::marker::Freeze for webhooksapi::Envelope
+impl core::marker::Send for webhooksapi::Envelope
+impl core::marker::Sync for webhooksapi::Envelope
+impl core::marker::Unpin for webhooksapi::Envelope
+impl core::marker::UnsafeUnpin for webhooksapi::Envelope
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::Envelope
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::Envelope
+pub struct webhooksapi::EnvelopeResource
+pub webhooksapi::EnvelopeResource::id: alloc::string::String
+pub webhooksapi::EnvelopeResource::kind: alloc::string::String
+impl core::clone::Clone for webhooksapi::EnvelopeResource
+pub fn webhooksapi::EnvelopeResource::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::EnvelopeResource
+impl core::cmp::PartialEq for webhooksapi::EnvelopeResource
+pub fn webhooksapi::EnvelopeResource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::EnvelopeResource
+pub fn webhooksapi::EnvelopeResource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::EnvelopeResource
+impl serde_core::ser::Serialize for webhooksapi::EnvelopeResource
+pub fn webhooksapi::EnvelopeResource::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::EnvelopeResource
+pub fn webhooksapi::EnvelopeResource::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::EnvelopeResource
+impl core::marker::Freeze for webhooksapi::EnvelopeResource
+impl core::marker::Send for webhooksapi::EnvelopeResource
+impl core::marker::Sync for webhooksapi::EnvelopeResource
+impl core::marker::Unpin for webhooksapi::EnvelopeResource
+impl core::marker::UnsafeUnpin for webhooksapi::EnvelopeResource
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::EnvelopeResource
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::EnvelopeResource
+pub struct webhooksapi::LastDelivery
+pub webhooksapi::LastDelivery::attempted_at: core::option::Option<alloc::string::String>
+pub webhooksapi::LastDelivery::delivery_id: alloc::string::String
+pub webhooksapi::LastDelivery::state: alloc::string::String
+pub webhooksapi::LastDelivery::status: core::option::Option<u32>
+impl core::clone::Clone for webhooksapi::LastDelivery
+pub fn webhooksapi::LastDelivery::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::LastDelivery
+impl core::cmp::PartialEq for webhooksapi::LastDelivery
+pub fn webhooksapi::LastDelivery::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::LastDelivery
+pub fn webhooksapi::LastDelivery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::LastDelivery
+impl serde_core::ser::Serialize for webhooksapi::LastDelivery
+pub fn webhooksapi::LastDelivery::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::LastDelivery
+pub fn webhooksapi::LastDelivery::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::LastDelivery
+impl core::marker::Freeze for webhooksapi::LastDelivery
+impl core::marker::Send for webhooksapi::LastDelivery
+impl core::marker::Sync for webhooksapi::LastDelivery
+impl core::marker::Unpin for webhooksapi::LastDelivery
+impl core::marker::UnsafeUnpin for webhooksapi::LastDelivery
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::LastDelivery
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::LastDelivery
+pub struct webhooksapi::OfferedEventType
+pub webhooksapi::OfferedEventType::description: alloc::string::String
+pub webhooksapi::OfferedEventType::name: alloc::string::String
+pub webhooksapi::OfferedEventType::read_action: alloc::string::String
+pub webhooksapi::OfferedEventType::source: alloc::string::String
+pub webhooksapi::OfferedEventType::version: u32
+impl core::clone::Clone for webhooksapi::OfferedEventType
+pub fn webhooksapi::OfferedEventType::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::OfferedEventType
+impl core::cmp::PartialEq for webhooksapi::OfferedEventType
+pub fn webhooksapi::OfferedEventType::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::OfferedEventType
+pub fn webhooksapi::OfferedEventType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::OfferedEventType
+impl serde_core::ser::Serialize for webhooksapi::OfferedEventType
+pub fn webhooksapi::OfferedEventType::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::OfferedEventType
+pub fn webhooksapi::OfferedEventType::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::OfferedEventType
+impl core::marker::Freeze for webhooksapi::OfferedEventType
+impl core::marker::Send for webhooksapi::OfferedEventType
+impl core::marker::Sync for webhooksapi::OfferedEventType
+impl core::marker::Unpin for webhooksapi::OfferedEventType
+impl core::marker::UnsafeUnpin for webhooksapi::OfferedEventType
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::OfferedEventType
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::OfferedEventType
+pub struct webhooksapi::RotatedSecret
+pub webhooksapi::RotatedSecret::revision: i64
+pub webhooksapi::RotatedSecret::secret: alloc::string::String
+impl core::clone::Clone for webhooksapi::RotatedSecret
+pub fn webhooksapi::RotatedSecret::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::RotatedSecret
+impl core::cmp::PartialEq for webhooksapi::RotatedSecret
+pub fn webhooksapi::RotatedSecret::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::RotatedSecret
+pub fn webhooksapi::RotatedSecret::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::RotatedSecret
+impl serde_core::ser::Serialize for webhooksapi::RotatedSecret
+pub fn webhooksapi::RotatedSecret::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::RotatedSecret
+pub fn webhooksapi::RotatedSecret::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::RotatedSecret
+impl core::marker::Freeze for webhooksapi::RotatedSecret
+impl core::marker::Send for webhooksapi::RotatedSecret
+impl core::marker::Sync for webhooksapi::RotatedSecret
+impl core::marker::Unpin for webhooksapi::RotatedSecret
+impl core::marker::UnsafeUnpin for webhooksapi::RotatedSecret
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::RotatedSecret
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::RotatedSecret
+pub struct webhooksapi::Subscription
+pub webhooksapi::Subscription::consecutive_failures: u32
+pub webhooksapi::Subscription::created_at: alloc::string::String
+pub webhooksapi::Subscription::creator_id: core::option::Option<alloc::string::String>
+pub webhooksapi::Subscription::description: alloc::string::String
+pub webhooksapi::Subscription::disabled_reason: core::option::Option<alloc::string::String>
+pub webhooksapi::Subscription::event_types: alloc::vec::Vec<alloc::string::String>
+pub webhooksapi::Subscription::id: alloc::string::String
+pub webhooksapi::Subscription::kind: alloc::string::String
+pub webhooksapi::Subscription::last_delivery: core::option::Option<webhooksapi::LastDelivery>
+pub webhooksapi::Subscription::resource: alloc::string::String
+pub webhooksapi::Subscription::revision: i64
+pub webhooksapi::Subscription::state: alloc::string::String
+pub webhooksapi::Subscription::url: alloc::string::String
+impl core::clone::Clone for webhooksapi::Subscription
+pub fn webhooksapi::Subscription::clone(&self) -> Self
+impl core::cmp::Eq for webhooksapi::Subscription
+impl core::cmp::PartialEq for webhooksapi::Subscription
+pub fn webhooksapi::Subscription::eq(&self, &Self) -> bool
+impl core::fmt::Debug for webhooksapi::Subscription
+pub fn webhooksapi::Subscription::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for webhooksapi::Subscription
+impl serde_core::ser::Serialize for webhooksapi::Subscription
+pub fn webhooksapi::Subscription::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for webhooksapi::Subscription
+pub fn webhooksapi::Subscription::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for webhooksapi::Subscription
+impl core::marker::Freeze for webhooksapi::Subscription
+impl core::marker::Send for webhooksapi::Subscription
+impl core::marker::Sync for webhooksapi::Subscription
+impl core::marker::Unpin for webhooksapi::Subscription
+impl core::marker::UnsafeUnpin for webhooksapi::Subscription
+impl core::panic::unwind_safe::RefUnwindSafe for webhooksapi::Subscription
+impl core::panic::unwind_safe::UnwindSafe for webhooksapi::Subscription
+pub const webhooksapi::DELIVERY_DELIVERED: &str
+pub const webhooksapi::DELIVERY_PARKED: &str
+pub const webhooksapi::DELIVERY_PENDING: &str
+pub const webhooksapi::DISABLED_BY_MANAGER: &str
+pub const webhooksapi::DISABLED_CREATOR_DELETED: &str
+pub const webhooksapi::DISABLED_CREATOR_LOST_ACCESS: &str
+pub const webhooksapi::DISABLED_FAILING: &str
+pub const webhooksapi::DISABLED_GONE: &str
+pub const webhooksapi::MAX_CURSOR_BYTES: usize
+pub const webhooksapi::MAX_DESCRIPTION_BYTES: usize
+pub const webhooksapi::MAX_PAGE_LIMIT: u32
+pub const webhooksapi::MAX_RESPONSE_BODY_BYTES: usize
+pub const webhooksapi::MAX_URL_BYTES: usize
+pub const webhooksapi::PING_EVENT_TYPE: &str
+pub const webhooksapi::SECRET_PREFIX: &str
+pub const webhooksapi::STATE_ACTIVE: &str
+pub const webhooksapi::STATE_DISABLED: &str
+pub trait webhooksapi::User: core::marker::Send + core::marker::Sync
+pub fn webhooksapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::Created, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::deliveries<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::DeliveryPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::delivery<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::Delivery, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<webhooksapi::Subscription>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::ping<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::Attempt, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::redeliver<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::rotate_secret<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::RotatedSecret, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::sources<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<webhooksapi::OfferedEventType>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn webhooksapi::User::update<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, core::option::Option<alloc::string::String>, core::option::Option<alloc::vec::Vec<alloc::string::String>>, core::option::Option<alloc::string::String>, core::option::Option<bool>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<webhooksapi::Subscription, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
