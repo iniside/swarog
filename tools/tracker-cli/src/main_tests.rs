@@ -65,6 +65,18 @@ fn help_on_milestone_lists_the_milestone_commands() {
 }
 
 #[test]
+fn help_on_roadmap_lists_the_roadmap_commands() {
+    let (code, out, err) = run_cli(&["help", "roadmap"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    for command in ["list", "show", "create", "edit", "archive|reopen|delete"] {
+        assert!(
+            out.contains(&format!("  roadmap {command} ")),
+            "misses {command}: {out}"
+        );
+    }
+}
+
+#[test]
 fn help_on_one_command_prints_it_with_its_continuation_lines() {
     let (code, out, _) = run_cli(&["mr", "create", "--source", "x", "--help"]);
     assert_eq!(code, 0);

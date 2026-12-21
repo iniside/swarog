@@ -24,6 +24,8 @@ const VALUE_FLAGS: &[&str] = &[
     "flag",
     "area",
     "milestone",
+    "roadmap",
+    "name",
     "owner",
     "delegate",
     "distinct-because",

@@ -1,4 +1,4 @@
-//! `tracker milestone`: the roadmap (`list`), one milestone (`show`) and the resolver every milestone command uses to
+//! `tracker milestone`: the project's milestones (`list`), one milestone (`show`) and the resolver every milestone command uses to
 //! turn a title or an id into a milestone of the project.
 
 use std::io::Write;
@@ -9,7 +9,7 @@ use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::{self, is_uuid, text_of};
 use crate::routes::route;
-use crate::{emit, projects, Ctx, Fail};
+use crate::{emit, projects, roadmaps, Ctx, Fail};
 
 /// A milestone as `tracker.listMilestones` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +117,7 @@ fn rows(answer: &Value) -> &[Value] {
     answer["milestones"].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-/// `tracker milestone list`: the roadmap, one line per milestone as the server orders them, then the open items on none.
+/// `tracker milestone list`: one line per milestone as the server orders them, then the open items on none.
 pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["project"])?;
     args::no_words(rest)?;
@@ -135,17 +135,27 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     emit(ctx, out, &lines.join("\n"), &answer)
 }
 
-/// `tracker milestone create <title>`: adds an open milestone; no due date or description when not given.
+/// `tracker milestone create <title>`: adds an open milestone; no due date, description or roadmap when not given.
 pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["project", "due", "body", "body-file", "on-behalf-of", "model"])?;
+    args.only(&[
+        "project",
+        "due",
+        "body",
+        "body-file",
+        "roadmap",
+        "on-behalf-of",
+        "model",
+    ])?;
     let title = args::one_word(rest, "the milestone's title")?;
     let description = items::body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
+    let roadmap = roadmap_id(&session, &project, args.value("roadmap")?)?;
     let request = json!({
         "title": title,
         "description": description,
         "due_date": args.value("due")?.unwrap_or_default(),
+        "roadmap": roadmap,
         "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
         "model": items::model(ctx, args)?,
     });
@@ -158,7 +168,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     )
 }
 
-/// `tracker milestone edit <m>`: sends only the fields given; `--clear description|due` empties one.
+/// `tracker milestone edit <m>`: sends only the fields given; `--clear description|due|roadmap` empties one.
 pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[
         "project",
@@ -168,6 +178,7 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "due",
         "body",
         "body-file",
+        "roadmap",
         "clear",
         "on-behalf-of",
         "model",
@@ -177,14 +188,16 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let title = args.value("title")?.unwrap_or_default();
     let due = args.value("due")?.unwrap_or_default();
     let description = items::body(args)?.unwrap_or_default();
-    let clear = clearing(args, !description.is_empty(), !due.is_empty())?;
-    if title.is_empty() && due.is_empty() && description.is_empty() && clear.is_empty() {
+    let roadmap = args.value("roadmap")?;
+    let clear = clearing(args, !description.is_empty(), !due.is_empty(), roadmap.is_some())?;
+    if title.is_empty() && due.is_empty() && description.is_empty() && roadmap.is_none() && clear.is_empty() {
         return Err(Fail::usage(
-            "nothing to change: give --title, --due, --body, --body-file or --clear",
+            "nothing to change: give --title, --due, --body, --body-file, --roadmap or --clear",
         ));
     }
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
+    let roadmap = roadmap_id(&session, &project, roadmap)?;
     let target = target(&session, &project, given, expected)?;
     let request = json!({
         "milestone": target.id,
@@ -192,6 +205,7 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "title": title,
         "description": description,
         "due_date": due,
+        "roadmap": roadmap,
         "clear": clear,
         "on_behalf_of": items::on_behalf_of(ctx, args, &session)?,
         "model": items::model(ctx, args)?,
@@ -205,14 +219,26 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     )
 }
 
-/// `--clear` as the op's field names; `description` and `due` only, each once and not also given a value.
-fn clearing(args: &Args, has_description: bool, has_due: bool) -> Result<Vec<&'static str>, Fail> {
+/// The id of the roadmap `--roadmap` names, resolved before the write; None when not given.
+fn roadmap_id(session: &Session, project: &str, given: Option<&str>) -> Result<Option<String>, Fail> {
+    given
+        .map(|given| roadmaps::resolve(session, project, given).map(|found| found.id))
+        .transpose()
+}
+
+/// `--clear` as the op's field names; `description`, `due` and `roadmap` only, each once and not also given a value.
+fn clearing(args: &Args, has_description: bool, has_due: bool, has_roadmap: bool) -> Result<Vec<&'static str>, Fail> {
     let mut fields: Vec<&'static str> = Vec::new();
     for name in args.values("clear") {
         let (field, given) = match name {
             "description" => ("description", has_description),
             "due" => ("due_date", has_due),
-            other => return Err(Fail::usage(format!("--clear {other}: expected description or due"))),
+            "roadmap" => ("roadmap", has_roadmap),
+            other => {
+                return Err(Fail::usage(format!(
+                    "--clear {other}: expected description, due or roadmap"
+                )))
+            }
         };
         if given {
             return Err(Fail::usage(format!("--clear {name} with a new value for it")));
@@ -297,8 +323,18 @@ fn or_dash(text: String) -> String {
     }
 }
 
-/// `<title>  <state>  due <date|->  <done>/<total> done  (<n> <state>, ...)`.
+/// [`summary_line`], then `  roadmap <name>` for a milestone on one.
 fn row_line(row: &Value) -> String {
+    let mut line = summary_line(row);
+    let roadmap = text_of(&row["milestone"]["roadmap"], "name");
+    if !roadmap.is_empty() {
+        line.push_str(&format!("  roadmap {roadmap}"));
+    }
+    line
+}
+
+/// `<title>  <state>  due <date|->  <done>/<total> done  (<n> <state>, ...)`.
+pub(crate) fn summary_line(row: &Value) -> String {
     let milestone = &row["milestone"];
     let not_done: Vec<String> = row["not_done"]
         .as_array()
@@ -408,6 +444,8 @@ fn plain(value: &Value) -> String {
         Value::String(text) if text.is_empty() => "-".to_string(),
         Value::String(text) => text.clone(),
         Value::Null => "-".to_string(),
+        // A history row names a roadmap as `{id, name}`.
+        Value::Object(named) if named.contains_key("name") => text_of(value, "name"),
         other => other.to_string(),
     }
 }

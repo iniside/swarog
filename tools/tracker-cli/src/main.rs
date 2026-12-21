@@ -23,6 +23,7 @@ mod plan;
 mod plan_cmd;
 mod projects;
 mod review_cmd;
+mod roadmaps;
 mod routes;
 mod session;
 mod slots;
@@ -123,12 +124,22 @@ commands:
   agent disable|enable|delete <agent>
   project show [--project <key>]
   project repository [--project <key>] <repo-id | ->
-  milestone list [--project <key>]   (the roadmap: each milestone with state, due date, done/total and the not-done counts, then the count of open items on none)
+  milestone list [--project <key>]   (the project's milestones: each with state, due date, done/total, the not-done counts and its
+         roadmap, then the count of open items on none)
   milestone show <milestone> [--project <key>]   (a title, matched ignoring case, or an id)
-  milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  milestone create <title> [--due <YYYY-MM-DD>] [--body <text> | --body-file <path|->] [--roadmap <name|id>] [--project <key>]
+            [--on-behalf-of <user>] [--model <m>]
   milestone edit <milestone> (--expected-version <n> | --current) [--title <t>] [--due <d>] [--body <text> | --body-file <path|->]
-            [--clear description|due]... [--project <key>] [--on-behalf-of <user>] [--model <m>]
+            [--roadmap <name|id>] [--clear description|due|roadmap]... [--project <key>] [--on-behalf-of <user>] [--model <m>]
   milestone close|reopen|delete <milestone> (--expected-version <n> | --current) [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  roadmap list [--project <key>]   (each roadmap with state, open and closed milestones, done/total and the next due date, then the
+         milestones on no roadmap)
+  roadmap show <roadmap> [--project <key>]   (a name, matched ignoring case, or an id)
+  roadmap create <name> [--body <text> | --body-file <path|->] [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  roadmap edit <roadmap> (--expected-version <n> | --current) [--name <n>] [--body <text> | --body-file <path|->]
+            [--clear description] [--project <key>] [--on-behalf-of <user>] [--model <m>]
+  roadmap archive|reopen|delete <roadmap> (--expected-version <n> | --current) [--project <key>] [--on-behalf-of <user>] [--model <m>]
+         (delete leaves the roadmap's milestones on no roadmap)
   mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
   mr show <id>
   mr rules [--repo <id> | --project <key>]
@@ -317,6 +328,12 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["milestone", "edit", rest @ ..] => milestones::edit(ctx, args, rest, out),
         ["milestone", verb @ ("close" | "reopen"), rest @ ..] => milestones::change_state(ctx, args, verb, rest, out),
         ["milestone", "delete", rest @ ..] => milestones::delete(ctx, args, rest, out),
+        ["roadmap", "list", rest @ ..] => roadmaps::list(ctx, args, rest, out),
+        ["roadmap", "show", rest @ ..] => roadmaps::show(ctx, args, rest, out),
+        ["roadmap", "create", rest @ ..] => roadmaps::create(ctx, args, rest, out),
+        ["roadmap", "edit", rest @ ..] => roadmaps::edit(ctx, args, rest, out),
+        ["roadmap", verb @ ("archive" | "reopen"), rest @ ..] => roadmaps::change_state(ctx, args, verb, rest, out),
+        ["roadmap", "delete", rest @ ..] => roadmaps::delete(ctx, args, rest, out),
         ["mr", "list", rest @ ..] => mr::list(ctx, args, rest, out),
         ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),

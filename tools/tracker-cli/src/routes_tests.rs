@@ -85,3 +85,18 @@ fn the_step_event_ops_are_posts_to_the_step_events_paths() {
         (Method::Post, "/tracker/items/{key}/step-events/list")
     );
 }
+
+#[test]
+fn the_roadmap_ops_are_posts_to_the_roadmaps_paths() {
+    for (wire, path) in [
+        ("tracker.listRoadmaps", "/tracker/projects/{id}/roadmaps/list"),
+        ("tracker.getRoadmap", "/tracker/projects/{id}/roadmaps/get"),
+        ("tracker.createRoadmap", "/tracker/projects/{id}/roadmaps"),
+        ("tracker.editRoadmap", "/tracker/projects/{id}/roadmaps/edit"),
+        ("tracker.setRoadmapState", "/tracker/projects/{id}/roadmaps/state"),
+        ("tracker.deleteRoadmap", "/tracker/projects/{id}/roadmaps/delete"),
+    ] {
+        let found = route(wire);
+        assert_eq!((found.method, found.path), (Method::Post, path), "{wire}");
+    }
+}

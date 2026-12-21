@@ -315,7 +315,7 @@ fn edit_sends_only_the_given_fields_and_maps_clear_due_to_due_date() {
         body,
         json!({
             "milestone": FIRST, "expected_version": 3, "title": "Beta 2", "description": "", "due_date": "",
-            "clear": ["due_date"], "on_behalf_of": "", "model": ""
+            "roadmap": null, "clear": ["due_date"], "on_behalf_of": "", "model": ""
         })
     );
     let (code, _, err) = run(
@@ -355,7 +355,7 @@ fn edit_sends_only_the_given_fields_and_maps_clear_due_to_due_date() {
         body,
         json!({
             "milestone": FIRST, "expected_version": 3, "title": "", "description": "Ship it",
-            "due_date": "2027-02-01", "clear": [], "on_behalf_of": "", "model": ""
+            "due_date": "2027-02-01", "roadmap": null, "clear": [], "on_behalf_of": "", "model": ""
         })
     );
 }
@@ -372,7 +372,7 @@ fn edit_with_nothing_to_change_or_a_bad_clear_is_refused_without_a_call() {
         &["milestone", "edit", FIRST, "--current", "--clear", "title"],
     );
     assert_eq!(code, crate::EXIT_USAGE);
-    assert!(err.contains("expected description or due"), "{err}");
+    assert!(err.contains("expected description, due or roadmap"), "{err}");
     assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
 }
 
@@ -390,7 +390,10 @@ fn create_sends_empty_due_and_description_when_not_given() {
     assert_eq!(line, path(""));
     assert_eq!(
         body,
-        json!({ "title": "Beta Launch", "description": "", "due_date": "", "on_behalf_of": "Boss#0001", "model": "" })
+        json!({
+            "title": "Beta Launch", "description": "", "due_date": "", "roadmap": null, "on_behalf_of": "Boss#0001",
+            "model": ""
+        })
     );
     let (code, _, err) = run(
         &dir.env(),
@@ -426,4 +429,118 @@ fn delete_prints_the_title_after_the_204() {
         body,
         json!({ "milestone": SECOND, "expected_version": 7, "on_behalf_of": "", "model": "" })
     );
+}
+
+const ROADMAP: &str = "8c8c8c8c-0000-4000-8000-000000000001";
+const ROADMAPS: &str = r#"{"roadmaps":[{"roadmap":{"id":"8c8c8c8c-0000-4000-8000-000000000001","name":"Platform","state":"open","version":2},"open":1,"closed":0,"done":0,"total":0,"next_due":null}],"no_roadmap":[],"unassigned_open":0}"#;
+const ON_ROADMAP: &str = r#"{"milestones":[{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","due_date":"","roadmap":{"id":"8c8c8c8c-0000-4000-8000-000000000001","name":"Platform"},"version":3},"done":1,"total":2,"not_done":[{"state":"open","count":1}],"top":[]}],"unassigned_open":0}"#;
+
+fn roadmaps_path(suffix: &str) -> String {
+    format!("POST /tracker/projects/{PROJECT_ID}/roadmaps{suffix} HTTP/1.1")
+}
+
+#[test]
+fn list_and_show_print_the_roadmap_and_its_history_by_name() {
+    let detail = r#"{"row":{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","description":"","due_date":"","roadmap":{"id":"8c8c8c8c-0000-4000-8000-000000000001","name":"Platform"},"version":3},"done":1,"total":2,"not_done":[],"top":[]},"plans":[],"activity":[{"item":"","actor":"Boss#0001","on_behalf_of":"","model":"","at":"2026-12-21T08:00:00Z","changes":{"roadmap":[{"id":"8c8c8c8c-0000-4000-8000-000000000002","name":"Old"},{"id":"8c8c8c8c-0000-4000-8000-000000000001","name":"Platform"}]}}]}"#;
+    let (base, _seen) = stub(vec![(200, ON_ROADMAP), (200, detail)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["milestone", "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out.lines().next().unwrap(),
+        "Beta Launch  open  due -  1/2 done  (1 open)  roadmap Platform"
+    );
+    let (code, out, err) = run(&dir.env(), &["milestone", "show", FIRST]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.starts_with("Beta Launch  open  due -  1/2 done  roadmap Platform\n"),
+        "{out}"
+    );
+    assert!(out.contains("roadmap: Old -> Platform"), "{out}");
+}
+
+#[test]
+fn create_and_edit_send_the_roadmap_named_by_name_or_id() {
+    let (base, seen) = stub(vec![(200, ROADMAPS), (201, WRITTEN), (200, ROADMAPS), (200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["milestone", "create", "Beta", "--roadmap", "pLATFORM"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sent(&seen).0, roadmaps_path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!((line, &body["roadmap"]), (path(""), &json!(ROADMAP)));
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--roadmap",
+            "Platform",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sent(&seen).0, roadmaps_path("/list"));
+    let (line, body) = sent(&seen);
+    assert_eq!(line, path("/edit"));
+    assert_eq!(
+        (&body["roadmap"], &body["clear"], &body["expected_version"]),
+        (&json!(ROADMAP), &json!([]), &json!(3))
+    );
+}
+
+#[test]
+fn clear_roadmap_is_sent_as_the_roadmap_field_and_never_with_a_new_one() {
+    let (base, seen) = stub(vec![(200, WRITTEN)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--roadmap",
+            ROADMAP,
+            "--clear",
+            "roadmap",
+        ],
+    );
+    assert_eq!(code, crate::EXIT_USAGE, "{err}");
+    let (code, _, err) = run(
+        &dir.env(),
+        &[
+            "milestone",
+            "edit",
+            FIRST,
+            "--expected-version",
+            "3",
+            "--clear",
+            "roadmap",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, body) = sent(&seen);
+    assert_eq!((&body["roadmap"], &body["clear"]), (&Value::Null, &json!(["roadmap"])));
+}
+
+#[test]
+fn an_unknown_roadmap_name_is_refused_before_any_write() {
+    let (base, seen) = stub(vec![(200, ROADMAPS), (200, ROADMAPS)]);
+    let dir = caller(&base);
+    for argv in [
+        &["milestone", "create", "Beta", "--roadmap", "Mobile"][..],
+        &["milestone", "edit", FIRST, "--current", "--roadmap", "Mobile"][..],
+    ] {
+        let (code, _, err) = run(&dir.env(), argv);
+        assert_eq!(code, crate::EXIT_USAGE, "{argv:?}: {err}");
+        assert!(
+            err.contains("no roadmap `Mobile` in TRK; the roadmaps are: Platform"),
+            "{err}"
+        );
+        assert_eq!(sent(&seen).0, roadmaps_path("/list"), "{argv:?}");
+    }
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
 }
