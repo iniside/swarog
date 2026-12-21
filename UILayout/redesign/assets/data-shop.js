@@ -36,6 +36,9 @@ DATA.shop = (() => {
   const mismatchRefund = { provider: "fake", ref: "pay_fk_c409", order: "o-79a0", amount: 38900, currency: CUR, state: "done", at: "2026-12-20 18:52", err: "" };
   const providers = [
 { name: "fake", label: "Fake payment provider", registered: true, secretSet: true, secretNote: "HMAC key that signs the fake provider's webhooks", webhook: "/store/webhooks/fake", inbox: 1204, lastEvent: "2026-12-20 17:41", sessions: 38 },
+{ name: "stripe", label: "Stripe (test mode)", registered: true, secretSet: true, webhook: "/store/webhooks/stripe", inbox: 86, lastEvent: "2026-12-20 16:58", sessions: 12,
+  secretNote: "Stripe test-mode keys, stored sealed and never shown back. The provider is registered once both are set; leave a field empty to keep its stored value",
+  fields: ["Secret key (sk_test_…)", "Webhook signing secret (whsec_…)"] },
   ];
   const shipments = [
 { order: "o-7c08", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "Mira Voss", city: "Wroclaw", country: "PL", paid: true, at: "2026-12-20 17:41" },

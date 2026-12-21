@@ -120,7 +120,8 @@ render: () => {
     const set = p.secretSet && !unset;
     return panel({ c: pg("store", "Form"), title: `${esc(p.label)} <span class="tag">${p.name}</span>`, meta: set ? badge("registered", "ok") : badge("not registered", "warn"),
       body: `<div style="padding:12px 14px">${props([["Provider", mono(p.name)], ["Webhook endpoint", mono(p.webhook)], ["Webhook inbox", `${p.inbox} events · last ${p.lastEvent}`], ["Checkout sessions", String(p.sessions)]])}
-        ${secretField({ label: "Webhook secret", set, help: p.secretNote + ". It is stored sealed and never shown back; enter a new value to replace it." + (set ? "" : " Without it the provider stays unregistered and checkout cannot take payment.") })}</div>` });
+        ${p.fields ? p.fields.map(f => secretField({ label: f, set, help: "" })).join("") + `<div class="muted" style="font-size:12px;margin-top:6px">${esc(p.secretNote)}. Webhook endpoint: ${mono(p.webhook)}${set ? "" : ". Until both are set the provider stays unregistered and checkout cannot take payment."}</div>`
+          : secretField({ label: "Webhook secret", set, help: p.secretNote + ". It is stored sealed and never shown back; enter a new value to replace it." + (set ? "" : " Without it the provider stays unregistered and checkout cannot take payment.") })}</div>` });
   }).join("");
   const sw = `<div class="banner info">${icon("info")} Secret state: <b>${unset ? "not set" : "set"}</b>. <a href="store-providers.html${unset ? "" : "?secret=unset"}" style="margin-left:8px">Show ${unset ? "set" : "not set"}</a></div>`;
   return P.head("Payment providers", "Registered payment providers and their write-only secrets.", "") + sw + `<div class="stack" style="margin-top:12px">${cards}</div>`;
