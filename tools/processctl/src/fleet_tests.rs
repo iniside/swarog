@@ -277,6 +277,18 @@ fn store_secrets_kek_pinned_only_in_the_split_proof_fleet() {
     }
 }
 
+/// The Development monolith hosts store, so it carries the operator's `STORE_SECRETS_KEK` from the shell
+/// (the fake payment provider registers only when it is set) and never invents one when it is absent.
+#[test]
+fn store_secrets_kek_reaches_the_development_monolith() {
+    let ambient = EnvironmentSnapshot::from_values([("STORE_SECRETS_KEK".into(), "ambient".into())]);
+    let absent = EnvironmentSnapshot::from_values([]);
+    let with = game_backend_monolith(&inputs(), FleetFlavor::Development, &ambient);
+    assert_eq!(with.env.get("STORE_SECRETS_KEK").map(String::as_str), Some("ambient"));
+    let without = game_backend_monolith(&inputs(), FleetFlavor::Development, &absent);
+    assert_eq!(without.env.get("STORE_SECRETS_KEK"), None);
+}
+
 /// The proof fleet trusts the webhook receivers' CA, minted beside the edge CA, as webhooks' one
 /// extra root in both topologies; the Development fleet trusts none, and an ambient value never
 /// reaches either (an extra root on a real host would let any holder of its key pose as a receiver).
