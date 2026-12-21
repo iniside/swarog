@@ -16,6 +16,7 @@ use crate::milestone_schema::{MILESTONE_DDL, MILESTONE_ITEM_DDL, MILESTONE_READ_
 use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
+use crate::roadmap_schema::ROADMAP_DDL;
 use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
 use crate::step_event_schema::STEP_EVENT_DDL;
 use crate::vocabulary_schema::VOCABULARY_DDL;
@@ -42,9 +43,9 @@ use crate::vocabulary_schema::VOCABULARY_DDL;
 /// A project's delete is `tracker.delete_project`, so whatever refers to its items and documents goes in that one
 /// transaction: their comments, closing intents, revisions and steps by cascade, and every link from or to one of
 /// them, which has no foreign key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or
-/// `FOR NO KEY UPDATE`; it then locks the project's documents in id order, then its items in id order, then the
-/// links in id order: project, documents, items, links. Documents before items, each in id order, is the system
-/// order that `tracker.sync_document` and the purge sweep follow too.
+/// `FOR NO KEY UPDATE`; it then locks the project's roadmaps, milestones, documents, items and links, each in id
+/// order. Roadmaps before milestones before documents before items is the system order that `tracker.sync_document`
+/// and the purge sweep follow too.
 pub(crate) const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
@@ -148,10 +149,11 @@ DECLARE
     v_documents text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
-    -- The system order: milestones (id order) before documents (id order) before items (id order), as the purge
+    -- The system order: roadmaps before milestones before documents before items, each in id order, as the purge
     -- sweep locks them up front, a document sync locks its document, then its step items, and a vocabulary remap
     -- items in id order, so any of them and this delete wait for each other instead of deadlocking. The
-    -- milestones, their history, the duplicate pairs and the dedupe run go by ON DELETE CASCADE.
+    -- roadmaps, the milestones, their history, the duplicate pairs and the dedupe run go by ON DELETE CASCADE.
+    PERFORM 1 FROM tracker.roadmaps WHERE project_id = p_id ORDER BY id FOR UPDATE;
     PERFORM 1 FROM tracker.milestones WHERE project_id = p_id ORDER BY id FOR UPDATE;
     PERFORM 1 FROM tracker.documents WHERE project_id = p_id ORDER BY id FOR UPDATE;
     SELECT coalesce(array_agg(id::text), '{}') INTO v_documents FROM tracker.documents WHERE project_id = p_id;
@@ -199,7 +201,8 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
     ('later', 'With a decision record, replaces Deferred.', 3)
 ON CONFLICT (name) DO NOTHING;"#;
 
-/// Columns added to a table after its first release; `migrate` refuses a table without one.
+/// Columns added to a table after its first release; `migrate` refuses a table without one. A column a
+/// `Ddl::migration` adds never goes here: the refusal runs before the migration could add it.
 pub(crate) const ADDED_COLUMNS: [(&str, &str); 17] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
@@ -219,6 +222,9 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 17] = [
     ("projects", "repository"),
     ("decisions", "document_id"),
 ];
+
+// Not in ADDED_COLUMNS: refuse_stale_tables runs before this and would refuse the live table without the column.
+const MILESTONE_MIGRATIONS: &str = "ALTER TABLE tracker.milestones ADD COLUMN IF NOT EXISTS roadmap_id uuid";
 
 /// Values a CHECK admits since after its table's first release, as (table, constraint, value);
 /// `migrate` refuses a table whose constraint does not name one.
@@ -346,6 +352,12 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(PURGE_DDL)
         .sql(VOCABULARY_DDL)
         .sql(MILESTONE_DDL)
+        .migration(MILESTONE_MIGRATIONS)
+        .index(
+            "tracker.milestones_roadmap_id_idx",
+            "CREATE INDEX milestones_roadmap_id_idx ON tracker.milestones (roadmap_id)",
+        )
+        .sql(ROADMAP_DDL)
         .sql(MILESTONE_ITEM_DDL)
         .sql(MILESTONE_WRITE_DDL)
         .sql(MILESTONE_READ_DDL)
@@ -362,6 +374,19 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.milestone_history_on_behalf_of_idx",
             "CREATE INDEX milestone_history_on_behalf_of_idx ON tracker.milestone_history (on_behalf_of)",
+        )
+        .index(
+            "tracker.roadmaps_project_name_idx",
+            "CREATE UNIQUE INDEX roadmaps_project_name_idx ON tracker.roadmaps (project_id, lower(name))",
+        )
+        .index("tracker.roadmaps_created_by_idx", "CREATE INDEX roadmaps_created_by_idx ON tracker.roadmaps (created_by)")
+        .index(
+            "tracker.roadmap_history_actor_idx",
+            "CREATE INDEX roadmap_history_actor_idx ON tracker.roadmap_history (actor)",
+        )
+        .index(
+            "tracker.roadmap_history_on_behalf_of_idx",
+            "CREATE INDEX roadmap_history_on_behalf_of_idx ON tracker.roadmap_history (on_behalf_of)",
         )
         .index(
             "tracker.duplicate_pairs_project_state_idx",

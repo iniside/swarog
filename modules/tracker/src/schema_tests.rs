@@ -486,6 +486,60 @@ async fn migrate_refuses_a_table_without_an_added_column() {
     assert_booted(&pool).await;
 }
 
+/// Every milestone row without its `roadmap_id`, so a row reads the same before and after the column exists.
+async fn milestone_rows(pool: &PgPool) -> String {
+    sqlx::query_scalar(
+        "SELECT string_agg((to_jsonb(m) - 'roadmap_id')::text, ',' ORDER BY id) FROM tracker.milestones m",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn boot_over_milestones_without_roadmap_id_adds_it_and_keeps_every_row_on_no_roadmap() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    // The live host's last release: tracker.milestones as MILESTONE_DDL creates it, no roadmap tables.
+    for sql in [
+        "DROP TABLE tracker.roadmap_history, tracker.roadmaps",
+        "ALTER TABLE tracker.milestones DROP COLUMN roadmap_id",
+        "INSERT INTO tracker.projects (id, key, name, registered_by, granted) \
+         VALUES ('00000000-0000-4000-8000-000000000001', 'RMMIG', 'n', gen_random_uuid(), true)",
+        "INSERT INTO tracker.milestones (id, project_id, title, due_date, state, version) VALUES \
+         (gen_random_uuid(), '00000000-0000-4000-8000-000000000001', 'v1', '2027-01-01', 'closed', 3), \
+         (gen_random_uuid(), '00000000-0000-4000-8000-000000000001', 'v2', NULL, 'open', 1)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let before = milestone_rows(&pool).await;
+
+    migrate(&pool).await.unwrap();
+    let on_no_roadmap: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.milestones WHERE roadmap_id IS NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(on_no_roadmap, 2, "every milestone is kept, on no roadmap");
+    assert_eq!(milestone_rows(&pool).await, before, "no milestone row changed");
+    let created: (bool, bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('tracker.milestones_roadmap_id_idx') IS NOT NULL, \
+                to_regclass('tracker.roadmaps') IS NOT NULL, to_regclass('tracker.roadmap_history') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(created, (true, true, true), "the index and the roadmap tables");
+
+    let settled = snapshot(&pool).await;
+    migrate(&pool).await.unwrap();
+    assert_eq!(snapshot(&pool).await, settled, "a second boot changes nothing");
+    assert_eq!(milestone_rows(&pool).await, before);
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+}
+
 #[tokio::test]
 async fn migrate_refuses_a_check_that_does_not_admit_an_added_value() {
     let _lock = DB_LOCK.lock().await;

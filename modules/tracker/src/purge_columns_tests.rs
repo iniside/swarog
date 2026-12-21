@@ -10,7 +10,7 @@ use crate::test_support::{fixture, ALICE, BOB, CAROL};
 
 /// A uuid column that holds no user: row ids, the rows a row belongs to, a claim's token, a commit's task and a
 /// duplicate pair's items.
-const NOT_A_USER: [&str; 10] = [
+const NOT_A_USER: [&str; 11] = [
     "id",
     "project_id",
     "item_id",
@@ -19,6 +19,7 @@ const NOT_A_USER: [&str; 10] = [
     "task_item",
     "document_id",
     "milestone_id",
+    "roadmap_id",
     "lower_item",
     "higher_item",
 ];
@@ -308,6 +309,23 @@ async fn plant(pool: &PgPool, rows: i64) {
                 "INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, reason, changes) \
              SELECT m.id, 1, '{who}', '{who}', 'create', '{{}}' FROM tracker.milestones m \
              JOIN tracker.items i ON i.id = m.id WHERE i.title LIKE '{title}'"
+            ),
+        )
+        .await;
+        run(
+            pool,
+            format!(
+                "INSERT INTO tracker.roadmaps (id, project_id, name, created_by) \
+             SELECT id, project_id, 'roadmap ' || n, '{who}' FROM tracker.items WHERE title LIKE '{title}'"
+            ),
+        )
+        .await;
+        run(
+            pool,
+            format!(
+                "INSERT INTO tracker.roadmap_history (roadmap_id, version, actor, on_behalf_of, reason, changes) \
+             SELECT r.id, 1, '{who}', '{who}', 'create', '{{}}' FROM tracker.roadmaps r \
+             JOIN tracker.items i ON i.id = r.id WHERE i.title LIKE '{title}'"
             ),
         )
         .await;

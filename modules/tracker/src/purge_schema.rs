@@ -5,9 +5,9 @@
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
 //! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's, decision's, commit's, document's,
-//! revision's, status change's, project scope's, step event's, milestone's, milestone history row's or pair's column (and the mark) with no item version or history,
+//! revision's, status change's, project scope's, step event's, milestone's, milestone history row's, roadmap's, roadmap history row's or pair's column (and the mark) with no item version or history,
 //! picking rows by `ctid` since `tracker.commits` has no `id`: a NULL author, link creator, decision recorder, decider,
-//! pusher, status changer, scope mode setter, step event actor, milestone creator or pair resolver already reads as deleted. A row a concurrent write moved between the pick and the
+//! pusher, status changer, scope mode setter, step event actor, milestone creator, roadmap creator or pair resolver already reads as deleted. A row a concurrent write moved between the pick and the
 //! update is left to a later fire.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
 //! it clears every claim column and reopens the item, its history row naming the state, the claim
@@ -16,10 +16,10 @@
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows, then, before the
-//! first entry and in the system order (milestones, then documents, then items, each in id order), every
-//! milestone and every document holding one of the fire's users in a purged column, and the items the fire's item
-//! entries may change: under each item entry's predicate its `p_per_fire` lowest ids. An item
-//! entry changes only items so locked; a milestone or document entry's `ctid` pick lies in the rows so locked.
+//! first entry and in the system order (roadmaps, then milestones, then documents, then items, each in id order),
+//! every roadmap, milestone and document holding one of the fire's users in a purged column, and the items the fire's
+//! item entries may change: under each item entry's predicate its `p_per_fire` lowest ids. An item entry changes only
+//! items so locked; a roadmap, milestone or document entry's `ctid` pick lies in the rows so locked.
 
 pub(crate) const PURGE_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION tracker.purge_entries()
@@ -60,7 +60,10 @@ LANGUAGE sql IMMUTABLE AS $$
            (33, 'milestone_history', 'actor', 'clear-row'),
            (34, 'milestone_history', 'on_behalf_of', 'clear-row-deleted'),
            (35, 'duplicate_pairs', 'resolved_by', 'clear-row'),
-           (36, 'duplicate_pairs', 'on_behalf_of', 'clear-row-deleted')
+           (36, 'duplicate_pairs', 'on_behalf_of', 'clear-row-deleted'),
+           (37, 'roadmaps', 'created_by', 'clear-row'),
+           (38, 'roadmap_history', 'actor', 'clear-row'),
+           (39, 'roadmap_history', 'on_behalf_of', 'clear-row-deleted')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
@@ -180,17 +183,26 @@ DECLARE
     v_items uuid[] := '{}';
     v_documents_where text;
     v_milestones_where text;
+    v_roadmaps_where text;
 BEGIN
     SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
     FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
     FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
         PERFORM pg_advisory_xact_lock(1953655669, v_key);
     END LOOP;
-    -- The system order puts milestones (id order) before documents, as a milestone op and tracker.delete_project
-    -- lock them. The milestone entry's clear-row picks by ctid, so every milestone holding one of these users in
-    -- a purged column is locked here, ORDER BY id FOR UPDATE, before any document or item, as the documents below.
-    -- Milestone history and duplicate pair rows come last in the system order: the entries clear them after these
-    -- milestones, documents and items, so an op that locks one locks it after those rows.
+    -- The system order puts roadmaps (id order) before milestones (id order) before documents, as a milestone op
+    -- and tracker.delete_project lock them. The roadmap and milestone entries' clear-row picks by ctid, so every
+    -- roadmap, then every milestone, holding one of these users in a purged column is locked here, ORDER BY id FOR
+    -- UPDATE, before any document or item, as the documents below. Roadmap history, milestone history and
+    -- duplicate pair rows come last in the system order: the entries clear them after these roadmaps, milestones,
+    -- documents and items, so an op that locks one locks it after those rows.
+    SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
+        INTO v_roadmaps_where
+    FROM tracker.purge_entries() e WHERE e.tbl = 'roadmaps';
+    IF cardinality(v_users) > 0 THEN
+        EXECUTE format('SELECT 1 FROM tracker.roadmaps WHERE %s ORDER BY id FOR UPDATE', v_roadmaps_where)
+            USING v_users, v_users::text[];
+    END IF;
     SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
         INTO v_milestones_where
     FROM tracker.purge_entries() e WHERE e.tbl = 'milestones';
