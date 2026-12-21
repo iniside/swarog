@@ -1,9 +1,6 @@
 //! The roadmap ops of `trackerapi::User` on [`Tracker`]; a child module of `tracker.rs` for its call helpers. The
 //! `Route` rows stay in `ROUTES` there: `tools/apikeysctl` reads that one table as text, so it is not composed.
 
-// The roadmap pages (plan steps 7 to 9) are the callers of these ops; that step drops this allow.
-#![allow(dead_code)]
-
 use serde_json::json;
 
 use super::{NewRoadmap, OpError, Roadmap, RoadmapDetail, RoadmapEdit, Roadmaps, Tracker};
@@ -33,6 +30,8 @@ impl Tracker<'_> {
         .await
     }
 
+    // Called by the roadmap forms of plan step 8, which drops this allow.
+    #[allow(dead_code)]
     pub(crate) async fn create_roadmap(&self, project: &str, new: &NewRoadmap<'_>) -> Result<Roadmap, OpError> {
         let body = json!({
             "name": new.name,
@@ -44,6 +43,8 @@ impl Tracker<'_> {
     }
 
     /// Changes `roadmap` read at `edit.expected_version`; a roadmap at another version is a Conflict.
+    // Called by the roadmap forms of plan step 8, which drops this allow.
+    #[allow(dead_code)]
     pub(crate) async fn edit_roadmap(
         &self,
         project: &str,
@@ -63,6 +64,8 @@ impl Tracker<'_> {
     }
 
     /// Archives or reopens `roadmap` (`state` is `open` or `archived`) read at `expected_version`.
+    // Called by the roadmap forms of plan step 8, which drops this allow.
+    #[allow(dead_code)]
     pub(crate) async fn set_roadmap_state(
         &self,
         project: &str,
@@ -82,6 +85,8 @@ impl Tracker<'_> {
     }
 
     /// Deletes `roadmap` read at `expected_version`; its milestones stay, on no roadmap.
+    // Called by the roadmap forms of plan step 8, which drops this allow.
+    #[allow(dead_code)]
     pub(crate) async fn delete_roadmap(
         &self,
         project: &str,

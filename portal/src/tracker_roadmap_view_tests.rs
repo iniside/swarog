@@ -1,5 +1,5 @@
 use super::*;
-use crate::gateway::tracker_types::{Milestone, MilestoneItem, StateCount};
+use crate::gateway::tracker_types::{Milestone, MilestoneItem, Milestones, StateCount};
 
 fn today() -> i64 {
     parse_day("2026-12-18").unwrap()
@@ -98,7 +98,7 @@ fn the_timeline_matches_the_mockup_numbers() {
         row("Beta", "2027-01-31", "open", NOW),
         row("Gamma", "2027-02-28", "open", NOW),
     ]);
-    let timeline = roadmap(&chrome(), &milestones, today()).timeline;
+    let timeline = roadmap(&chrome(), &milestones.milestones, today()).timeline;
     assert_eq!(timeline.range, "Nov 2026 to Mar 2027");
     let quarters: Vec<(&str, i64)> = timeline.quarters.iter().map(|q| (q.label.as_str(), q.days)).collect();
     assert_eq!(quarters, [("Q4 2026", 61), ("Q1 2027", 90)]);
@@ -126,7 +126,7 @@ fn a_card_flips_to_the_left_of_its_pin_just_above_half() {
         row("After", &iso(start + 76), "open", NOW),
         row("End", "2027-02-28", "open", NOW),
     ]);
-    let markers = roadmap(&chrome(), &milestones, today()).timeline.markers;
+    let markers = roadmap(&chrome(), &milestones.milestones, today()).timeline.markers;
     let sides: Vec<(&str, bool)> = markers.iter().map(|m| (m.left.as_str(), m.left_side)).collect();
     assert_eq!(sides, [("0.0", false), ("49.7", false), ("50.3", true), ("78.8", true)]);
 }
@@ -140,7 +140,7 @@ fn notes_say_when_a_milestone_is_due_or_was_closed() {
         row("Never", "", "open", NOW),
         row("Gone", "2026-11-30", "closed", "2026-11-29T10:00:00Z"),
     ]);
-    let page = roadmap(&chrome(), &milestones, today());
+    let page = roadmap(&chrome(), &milestones.milestones, today());
     let notes: Vec<(&str, &str)> = page
         .open
         .iter()
@@ -159,7 +159,6 @@ fn notes_say_when_a_milestone_is_due_or_was_closed() {
     );
     assert_eq!(page.open.len(), 4);
     assert_eq!(page.closed.len(), 1);
-    assert_eq!(page.unassigned_open, 5);
     let first = &page.open[0];
     assert_eq!((first.done, first.total, first.percent), (1, 4, 25));
     assert_eq!(first.href, "/r/abc/roadmap/id-Later");
@@ -173,7 +172,7 @@ fn undated_milestones_are_not_placed() {
         row("Dated", "2026-12-20", "open", NOW),
         row("Open end", "", "open", NOW),
     ]);
-    let timeline = roadmap(&chrome(), &milestones, today()).timeline;
+    let timeline = roadmap(&chrome(), &milestones.milestones, today()).timeline;
     assert_eq!(timeline.markers.len(), 1);
     assert_eq!(timeline.unplaced.len(), 1);
     assert_eq!(timeline.unplaced[0].title, "Open end");
@@ -183,7 +182,7 @@ fn undated_milestones_are_not_placed() {
 #[test]
 fn with_no_dated_milestone_the_strip_is_this_month_and_the_next() {
     let milestones = answer(vec![row("Open end", "", "open", NOW)]);
-    let timeline = roadmap(&chrome(), &milestones, today()).timeline;
+    let timeline = roadmap(&chrome(), &milestones.milestones, today()).timeline;
     assert_eq!(timeline.range, "Dec 2026 to Jan 2027");
     let months: Vec<&str> = timeline.months.iter().map(|m| m.label.as_str()).collect();
     assert_eq!(months, ["Dec", "Jan"]);

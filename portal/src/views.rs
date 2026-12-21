@@ -227,6 +227,7 @@ impl Views {
             .chain(&crate::webhooks_pages::TEMPLATES)
             .chain(&crate::tracker_docs_pages::TEMPLATES)
             .chain(&crate::tracker_roadmap_pages::TEMPLATES)
+            .chain(&crate::tracker_roadmap_detail::TEMPLATES)
             .chain(&crate::tracker_milestone_pages::TEMPLATES)
         {
             env.add_template(name, source)?;

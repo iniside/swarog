@@ -2,7 +2,8 @@
 
 use serde::Serialize;
 
-use crate::gateway::tracker_types::{MilestoneRow, Milestones};
+use crate::gateway::tracker_roadmap_types::RoadmapRow;
+use crate::gateway::tracker_types::MilestoneRow;
 use crate::pages_history::{civil, days_from_civil, MONTHS};
 use crate::tracker_pages::{encode_key, ProjectChrome};
 
@@ -37,6 +38,24 @@ fn short(day: i64) -> String {
 
 fn days(count: i64) -> String {
     format!("{count} {}", if count == 1 { "day" } else { "days" })
+}
+
+/// "in 44 days", "3 days overdue" or "due today" for an open milestone due on day `due`; empty for none.
+fn due_note(due: Option<i64>, today: i64) -> String {
+    match due.map(|due| due - today) {
+        Some(0) => "due today".to_string(),
+        Some(left) if left > 0 => format!("in {}", days(left)),
+        Some(late) => format!("{} overdue", days(-late)),
+        None => String::new(),
+    }
+}
+
+fn percent(done: i64, total: i64) -> i64 {
+    if total > 0 {
+        (done * 100 / total).clamp(0, 100)
+    } else {
+        0
+    }
 }
 
 /// One milestone as the list row and the timeline card draw it.
@@ -79,12 +98,7 @@ pub(crate) fn milestone_view(chrome: &ProjectChrome, row: &MilestoneRow, today: 
     let note = if closed {
         "closed".to_string()
     } else {
-        match due.map(|due| due - today) {
-            Some(0) => "due today".to_string(),
-            Some(left) if left > 0 => format!("in {}", days(left)),
-            Some(late) => format!("{} overdue", days(-late)),
-            None => String::new(),
-        }
+        due_note(due, today)
     };
     MilestoneView {
         href: format!("{}/roadmap/{}", chrome.base, encode_key(&milestone.id)),
@@ -95,11 +109,7 @@ pub(crate) fn milestone_view(chrome: &ProjectChrome, row: &MilestoneRow, today: 
         state_tone: if closed { "plain" } else { "info" },
         done: row.done,
         total: row.total,
-        percent: if row.total > 0 {
-            (row.done * 100 / row.total).clamp(0, 100)
-        } else {
-            0
-        },
+        percent: percent(row.done, row.total),
         not_done: row
             .not_done
             .iter()
@@ -265,32 +275,92 @@ fn timeline(rows: &[&MilestoneRow], views: &[&MilestoneView], today: i64) -> Tim
     }
 }
 
-/// The page's rows: open milestones, closed ones, the open items on none, and the timeline over all of them.
+/// `rows` as list rows, in the answer's order.
+pub(crate) fn views(chrome: &ProjectChrome, rows: &[MilestoneRow], today: i64) -> Vec<MilestoneView> {
+    rows.iter().map(|row| milestone_view(chrome, row, today)).collect()
+}
+
+/// The roadmap page's rows: open milestones, closed ones, and the timeline over all of them.
 #[derive(Serialize)]
 pub(crate) struct Roadmap {
     pub(crate) open: Vec<MilestoneView>,
     pub(crate) closed: Vec<MilestoneView>,
-    pub(crate) unassigned_open: i64,
     pub(crate) timeline: Timeline,
 }
 
 /// `milestones` as the page draws it on day `today` (days since 1970-01-01, UTC). The answer's order is kept: open
 /// by due date with none last, then closed.
-pub(crate) fn roadmap(chrome: &ProjectChrome, milestones: &Milestones, today: i64) -> Roadmap {
-    let views: Vec<MilestoneView> = milestones
-        .milestones
-        .iter()
-        .map(|row| milestone_view(chrome, row, today))
-        .collect();
-    let rows: Vec<&MilestoneRow> = milestones.milestones.iter().collect();
+pub(crate) fn roadmap(chrome: &ProjectChrome, milestones: &[MilestoneRow], today: i64) -> Roadmap {
+    let views = views(chrome, milestones, today);
+    let rows: Vec<&MilestoneRow> = milestones.iter().collect();
     let all: Vec<&MilestoneView> = views.iter().collect();
     let timeline = timeline(&rows, &all, today);
     let (closed, open): (Vec<MilestoneView>, Vec<MilestoneView>) = views.into_iter().partition(|v| v.closed);
-    Roadmap {
-        open,
-        closed,
-        unassigned_open: milestones.unassigned_open,
-        timeline,
+    Roadmap { open, closed, timeline }
+}
+
+/// The open milestone of a roadmap with the nearest due date.
+#[derive(Serialize)]
+pub(crate) struct NextDue {
+    pub(crate) href: String,
+    pub(crate) title: String,
+    pub(crate) due: String,
+    pub(crate) note: String,
+}
+
+/// One roadmap as the Roadmap tab's row draws it, and as the roadmap page's facts line reads it.
+#[derive(Serialize)]
+pub(crate) struct RoadmapItem {
+    pub(crate) href: String,
+    pub(crate) name: String,
+    /// The first line of the description, cut to a row's width.
+    pub(crate) summary: String,
+    pub(crate) archived: bool,
+    pub(crate) state_tone: &'static str,
+    pub(crate) milestones: i64,
+    pub(crate) open: i64,
+    pub(crate) closed: i64,
+    pub(crate) done: i64,
+    pub(crate) total: i64,
+    pub(crate) percent: i64,
+    pub(crate) next_due: Option<NextDue>,
+}
+
+const SUMMARY_CHARS: usize = 120;
+
+pub(crate) fn roadmap_item(chrome: &ProjectChrome, row: &RoadmapRow, today: i64) -> RoadmapItem {
+    let roadmap = &row.roadmap;
+    let archived = roadmap.state == "archived";
+    let line = roadmap
+        .description
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    let summary = if line.chars().count() > SUMMARY_CHARS {
+        let cut: String = line.chars().take(SUMMARY_CHARS).collect();
+        format!("{}...", cut.trim_end())
+    } else {
+        line.to_string()
+    };
+    RoadmapItem {
+        href: format!("{}/roadmaps/{}", chrome.base, encode_key(&roadmap.id)),
+        name: roadmap.name.clone(),
+        summary,
+        archived,
+        state_tone: if archived { "plain" } else { "info" },
+        milestones: row.open + row.closed,
+        open: row.open,
+        closed: row.closed,
+        done: row.done,
+        total: row.total,
+        percent: percent(row.done, row.total),
+        next_due: row.next_due.as_ref().map(|due| NextDue {
+            href: format!("{}/roadmap/{}", chrome.base, encode_key(&due.id)),
+            title: due.title.clone(),
+            due: due.due_date.clone(),
+            note: due_note(parse_day(&due.due_date), today),
+        }),
     }
 }
 

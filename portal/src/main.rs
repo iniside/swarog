@@ -59,6 +59,7 @@ mod tracker_milestone_forms;
 mod tracker_milestone_pages;
 mod tracker_pages;
 mod tracker_plan_edit_pages;
+mod tracker_roadmap_detail;
 mod tracker_roadmap_pages;
 mod tracker_settings_pages;
 mod views;
@@ -280,6 +281,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(tracker_roadmap_pages::public_routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::optional_session,
+            )),
+        )
+        .merge(
+            counted(tracker_roadmap_detail::public_routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
                 auth::routes::optional_session,
             )),

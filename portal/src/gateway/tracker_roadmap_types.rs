@@ -1,9 +1,6 @@
 //! The wire types of the roadmap ops (`api/tracker/api/src/roadmaps.rs`) and their inputs: a roadmap groups the
 //! milestones of one project; a milestone is on at most one.
 
-// The roadmap pages (plan steps 7 to 9) are the readers of these types; that step drops this allow.
-#![allow(dead_code)]
-
 use serde::Deserialize;
 
 use super::tracker_types::MilestoneRow;
@@ -66,6 +63,8 @@ pub(crate) struct RoadmapDetail {
     pub(crate) milestones: Vec<MilestoneRow>,
 }
 
+// Called by the roadmap forms of plan step 8, which drops this allow.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NewRoadmap<'a> {
     pub(crate) name: &'a str,
@@ -74,6 +73,8 @@ pub(crate) struct NewRoadmap<'a> {
     pub(crate) model: &'a str,
 }
 
+// Called by the roadmap forms of plan step 8, which drops this allow.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RoadmapEdit<'a> {
     pub(crate) expected_version: i64,

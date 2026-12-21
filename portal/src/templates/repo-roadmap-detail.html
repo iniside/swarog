@@ -1,0 +1,81 @@
+{% extends "repo-roadmap.html" %}
+{% block project_crumb %}{% if head %}<a href="{{ roadmap_href }}">Roadmap</a><span class="sep">/</span><span class="cur">{{ head.name }}</span>{% else %}<a href="{{ roadmap_href }}">Roadmap</a>{% endif %}{% endblock %}
+{% block project_body %}
+      {%- from "repo-roadmap-macros.html" import row, seg %}
+      {%- if state == "error" %}
+      <div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">{{ project.key }}</div></div><div class="panel-body flush"><div class="state compact err" style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Could not load this roadmap</div><div class="state-detail">The request failed with <span class="mono">{{ failure.status }}</span>.{% if failure.request_id %} Request id <span class="mono">{{ failure.request_id }}</span>.{% endif %} The repository tabs still work.</div>{% if retry %}<div style="margin-top: 10px">{% include "retry-form.html" %}</div>{% endif %}</div></div></div>
+      {%- elif state == "not_found" %}
+      <div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">{{ project.key }}</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">Not found</div><div class="state-detail">{{ project.key }} has no roadmap with this id, or it was deleted. Deleting a roadmap keeps its milestones; they move to "Not on a roadmap".</div><div style="margin-top: 10px"><a class="btn sm" href="{{ roadmap_href }}">All roadmaps</a></div></div></div></div>
+      {%- else %}
+      {%- if head.archived %}
+      <div class="banner info" style="margin-bottom: 14px"><div class="grow small">This roadmap is archived. Its milestones stay readable and keep their items; it is not offered in the milestone form.{% if writer %} <form method="post" action="{{ reopen_href }}" style="display: inline"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ head.version }}"><button class="btn sm" type="submit">Reopen</button></form>{% endif %}</div></div>
+      {%- endif %}
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px">{{ head.name }} <span class="badge {{ head.state_tone }}">{{ "archived" if head.archived else "open" }}</span></h2>
+          <div class="facts" style="margin-top: 6px"><span>{{ head.milestones }} {{ "milestone" if head.milestones == 1 else "milestones" }}{% if head.milestones %} <span class="dim">· {{ head.open }} open, {{ head.closed }} closed</span>{% endif %}</span><span><b>{{ head.done }}</b> of {{ head.total }} done</span>{% if head.next_due %}<span>Next due <a href="{{ head.next_due.href }}">{{ head.next_due.title }}</a> <span class="mono">{{ head.next_due.due }}</span></span>{% endif %}<span class="dim">project <span class="mono">{{ project.key }}</span> · version {{ head.version }} · updated {{ head.updated }}</span></div>
+          {%- if head.description_html %}
+          <div class="md" style="margin-top: 8px">{{ head.description_html | safe }}</div>
+          {%- endif %}
+        </div>
+        {%- if writer %}
+        <a class="btn" href="{{ edit_href }}">Edit</a>
+        {%- if not head.archived %}
+        <form method="post" action="{{ archive_href }}" style="display: contents"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ head.version }}"><button class="btn" type="submit">Archive</button></form>
+        {%- endif %}
+        {%- endif %}
+      </div>
+      {%- if state == "empty" %}
+      <div class="panel"><div class="panel-head"><div class="panel-title">{{ head.name }}</div><div class="panel-meta mono">{{ project.key }}</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"></path><path d="M5 4h11l-2 4 2 4H5"></path></svg></div><div class="state-title">No milestones on this roadmap</div>{% if writer and not head.archived %}<div class="state-detail">Create a milestone here, or move one onto this roadmap from its Edit form.</div><div style="margin-top: 10px"><a class="btn sm primary" href="{{ new_milestone_href }}">New milestone on this roadmap</a></div>{% else %}<div class="state-detail">This roadmap has no milestones yet. The other roadmaps are on the Roadmap tab.</div><div style="margin-top: 10px"><a class="btn sm" href="{{ roadmap_href }}">All roadmaps</a></div>{% endif %}</div></div></div>
+      {%- elif view == "timeline" %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          {{- seg(detail_href, view) }}
+          <span class="grow"></span><span class="dim small">{{ list.timeline.range }} · placed by due date</span>
+        </div>
+        <div class="panel-body" style="padding: 10px 0 14px">
+          <div class="rm-strip">
+            <div class="rm-q" style="{{ list.timeline.quarter_columns }}">{% for q in list.timeline.quarters %}<div>{{ q.label }}</div>{% endfor %}</div>
+            <div class="rm-m" style="{{ list.timeline.month_columns }}">{% for m in list.timeline.months %}<div>{{ m.label }}</div>{% endfor %}</div>
+            <div class="rm-lanes" style="{{ list.timeline.month_columns }}">{% for m in list.timeline.months %}<div></div>{% endfor %}
+              <div class="rm-today" style="left: {{ list.timeline.today_left }}%"><span>Today · {{ list.timeline.today_label }}</span></div>
+              {%- for k in list.timeline.markers %}
+              <a class="rm-mk{% if k.closed %} closed{% endif %}{% if k.left_side %} left{% endif %}" style="left: {{ k.left }}%; top: {{ k.top }}px; text-decoration: none; color: inherit" href="{{ k.href }}"><span class="pin"></span><span class="card"><b>{{ k.title }}</b>{% if k.closed %} <span class="badge plain">closed</span>{% endif %}<div class="dim small">{{ k.date }} · {{ k.done }} of {{ k.total }} done</div></span></a>
+              {%- endfor %}
+            </div>
+          </div>
+        </div>
+        {%- if list.timeline.unplaced %}
+        <div class="panel-foot"><span class="dim small">Not placed (no due date): {% for u in list.timeline.unplaced %}{% if not loop.first %}; {% endif %}<a href="{{ u.href }}">{{ u.title }}</a>, {{ u.done }} of {{ u.total }} done{% endfor %}.</span></div>
+        {%- endif %}
+      </div>
+      {%- else %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          {{- seg(detail_href, view) }}
+          <span class="grow"></span><span class="dim small">Open first, by due date; no due date last</span>
+          {%- if writer and not head.archived %}
+          <a class="btn primary sm" href="{{ new_milestone_href }}">New milestone on this roadmap</a>
+          {%- endif %}
+        </div>
+        <div class="panel-body flush">
+          <table class="tbl rm-list">
+            <colgroup><col style="width: 24%"><col style="width: 84px"><col style="width: 190px"><col style="width: 21%"><col></colgroup>
+            <thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th><th>Top priorities</th></tr></thead>
+            <tbody>
+              {%- if list.open %}
+              <tr class="grp"><td colspan="5">Open <span class="dim" style="font-weight: 400">{{ list.open | length }}</span></td></tr>
+              {%- for m in list.open %}{{ row(m) }}{% endfor %}
+              {%- endif %}
+              {%- if list.closed %}
+              <tr class="grp"><td colspan="5">Closed <span class="dim" style="font-weight: 400">{{ list.closed | length }}</span></td></tr>
+              {%- for m in list.closed %}{{ row(m) }}{% endfor %}
+              {%- endif %}
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-foot"><span class="dim small">Only the milestones on this roadmap. Done counts items in state <span class="mono">done</span>. Obsolete and duplicate items are left out of the total. Counts cover only the items you can read. Milestones on no roadmap are listed on the <a href="{{ roadmap_href }}">Roadmap</a> tab.</span></div>
+      </div>
+      {%- endif %}
+      {%- endif %}
+{%- endblock %}
