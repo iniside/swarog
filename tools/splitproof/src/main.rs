@@ -623,7 +623,7 @@ async fn monolith_parity(
     .await;
     // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
-    // [WH1m]-[WH6m] webhooks: both sources' declarations, the user ops, fan-out and the worker in-process.
+    // [WH1m]-[WH8m] webhooks: both sources' declarations, the user ops, fan-out and the worker in-process.
     Box::pin(webhooks_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [LP1m]-[LP9m] lorehub's user ops on the monolith's own router, every call in-process.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;

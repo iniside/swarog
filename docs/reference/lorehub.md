@@ -340,6 +340,19 @@ transaction lock, and a pin on a repository the caller can no longer read is dro
 `user.deleted` (`lorehub.user-deleted.v1`) the delivery transaction deletes the user's pins and writes a permanent
 `lorehub.purged_users` row, after which `pin` for that id is NotFound.
 
+## Webhooks
+
+lorehub and [review](../../modules/review/src/webhook_source.rs) are webhook sources for kind `lorehub`
+([webhooks](webhooks.md)): lorehub declares five event types, each v1 and read with `read`: `branch.pushed`,
+`branch.created`, `branch.deleted`, `lock.changed` and `repository.changed`. The manage actions are the repository's
+admin and owner actions. `event_log::record` requests each dispatch in the transaction that writes and emits the
+fact, so a rolled-back fact sends nothing; lorehub's payloads carry ids and the unverified client-stamped `committed_by`/`created_by`, review's carry the actor's handle
+(`actor_handle`, `merged_by_handle` on merged). A seeded `branch.created` (lorehub's
+first sighting of a branch that may be old) sends none. Neither module requires `webhooks`: it need not run in their
+process. `/readyz` check `lorehub-webhooks-source` is red until the first declaration commits and while a
+re-declaration fails (retried with a backoff, then every 24 h). A repository's managers subscribe in the portal under
+`/r/{id}/settings/webhooks`. Source: `modules/lorehub/src/webhook_source.rs`.
+
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`

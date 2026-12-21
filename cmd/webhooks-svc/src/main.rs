@@ -6,8 +6,9 @@
 //! durable-events plane (app-owned, DB => plane); its two command topics are consumed there.
 //! `app::run` drives the module's `start` and `stop`, so the delivery worker runs here and
 //! `/readyz` carries the `webhooks-delivery` check. It dials authz-svc for the creator's rights.
-//! It needs `WEBHOOKS_SECRETS_KEK` (required) and reads `WEBHOOKS_OUTBOUND_ALLOWLIST`
-//! (optional; unset means empty).
+//! It needs `WEBHOOKS_SECRETS_KEK` (required) and reads `WEBHOOKS_OUTBOUND_ALLOWLIST` (optional;
+//! unset means empty) and `WEBHOOKS_OUTBOUND_EXTRA_ROOTS` (optional PEM file of extra trusted
+//! roots; only the proof fleet sets it).
 //!
 //! It hosts NO gateway (FrontDoor). Its HTTP port serves only the infra surface
 //! (`/healthz`, `/readyz`, `/metrics`).

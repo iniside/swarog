@@ -166,6 +166,13 @@ item: [docs/todo/characters.md](../todo/characters.md).
 
 ---
 
+## Sending your module's events as webhooks
+
+A module becomes an outbound webhook source with `webhooksevents` alone: it declares its event types and requests a
+dispatch in the transaction of the fact, and takes no `requires("webhooks")`. Copy
+`modules/lorehub/src/webhook_source.rs` or `modules/review/src/webhook_source.rs`; the recipe and the receiver
+contract are in [webhooks](webhooks.md).
+
 ## Reading order
 
 Post-split, numbered, maps to files:
