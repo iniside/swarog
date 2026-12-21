@@ -146,6 +146,9 @@ tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,tra
 tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions,\
 tracker.createMilestone,tracker.editMilestone,tracker.setMilestoneState,tracker.deleteMilestone,tracker.getMilestone,tracker.listMilestones,\
 tracker.publicMilestone,tracker.publicMilestones,tracker.setItemMilestone,tracker.duplicatePairs,tracker.resolvePair,tracker.mergeItems,\
+tracker.listRoadmaps,tracker.getRoadmap,tracker.createRoadmap,tracker.editRoadmap,tracker.setRoadmapState,tracker.deleteRoadmap,\
+tracker.publicRoadmaps,tracker.publicRoadmap,\
+tracker.listViews,tracker.createView,tracker.editView,tracker.deleteView,tracker.shareView,tracker.publicViews,\
 shipping.myShipments,shipping.setAddress,\
 store.listProducts,store.getProduct,store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,\
 webhooks.create,webhooks.update,webhooks.delete,webhooks.list,webhooks.sources,webhooks.ping,\

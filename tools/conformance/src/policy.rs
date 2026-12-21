@@ -5,6 +5,8 @@ use std::sync::Arc;
 use crate::input_inventory::{Exposure, InputKey};
 #[path = "policy_roadmaps.rs"]
 mod policy_roadmaps;
+#[path = "policy_saved_views.rs"]
+mod policy_saved_views;
 
 use crate::model::{
     ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance,
@@ -826,6 +828,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.search", "req.q", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
     ];
     rows.extend(policy_roadmaps::input_policies());
+    rows.extend(policy_saved_views::input_policies());
     rows
 }
 
@@ -6075,6 +6078,7 @@ fn tracker() -> Entry {
                         },
                     ];
                     cases.extend(policy_roadmaps::cap_cases());
+                    cases.extend(policy_saved_views::cap_cases());
                     cases
                 })),
             ),

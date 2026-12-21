@@ -17,6 +17,7 @@ use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
 use crate::roadmap_schema::{ROADMAP_DDL, ROADMAP_WRITE_DDL};
+use crate::saved_view_schema::{SAVED_VIEW_DDL, SAVED_VIEW_WRITE_DDL};
 use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
 use crate::step_event_schema::STEP_EVENT_DDL;
 use crate::vocabulary_schema::VOCABULARY_DDL;
@@ -152,7 +153,8 @@ BEGIN
     -- The system order: roadmaps before milestones before documents before items, each in id order, as the purge
     -- sweep locks them up front, a document sync locks its document, then its step items, and a vocabulary remap
     -- items in id order, so any of them and this delete wait for each other instead of deadlocking. The
-    -- roadmaps, the milestones, their history, the duplicate pairs and the dedupe run go by ON DELETE CASCADE.
+    -- roadmaps, the milestones, their history, the duplicate pairs, the dedupe run and the saved views go by ON DELETE
+    -- CASCADE, after every lock above.
     PERFORM 1 FROM tracker.roadmaps WHERE project_id = p_id ORDER BY id FOR UPDATE;
     PERFORM 1 FROM tracker.milestones WHERE project_id = p_id ORDER BY id FOR UPDATE;
     PERFORM 1 FROM tracker.documents WHERE project_id = p_id ORDER BY id FOR UPDATE;
@@ -363,6 +365,26 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(ROADMAP_WRITE_DDL)
         .sql(MILESTONE_READ_DDL)
         .sql(DEDUPE_DDL)
+        .sql(SAVED_VIEW_DDL)
+        .sql(SAVED_VIEW_WRITE_DDL)
+        .index(
+            "tracker.saved_views_shared_name_idx",
+            "CREATE UNIQUE INDEX saved_views_shared_name_idx ON tracker.saved_views (project_id, lower(name)) \
+             WHERE owner_user_id IS NULL",
+        )
+        .index(
+            "tracker.saved_views_private_name_idx",
+            "CREATE UNIQUE INDEX saved_views_private_name_idx ON tracker.saved_views \
+             (project_id, owner_user_id, lower(name)) WHERE owner_user_id IS NOT NULL",
+        )
+        .index(
+            "tracker.saved_views_owner_user_id_idx",
+            "CREATE INDEX saved_views_owner_user_id_idx ON tracker.saved_views (owner_user_id)",
+        )
+        .index(
+            "tracker.saved_views_created_by_idx",
+            "CREATE INDEX saved_views_created_by_idx ON tracker.saved_views (created_by)",
+        )
         .index(
             "tracker.milestones_project_title_idx",
             "CREATE UNIQUE INDEX milestones_project_title_idx ON tracker.milestones (project_id, lower(title))",

@@ -12,14 +12,15 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
-use serde::{Deserialize, Serialize};
 
 mod documents;
 mod item_types;
 mod items;
 mod milestones;
 mod plan_edit;
+mod project_types;
 mod roadmaps;
+mod saved_views;
 mod scope;
 mod step_events;
 pub use documents::*;
@@ -27,7 +28,9 @@ pub use item_types::*;
 pub use items::*;
 pub use milestones::*;
 pub use plan_edit::*;
+pub use project_types::*;
 pub use roadmaps::*;
+pub use saved_views::*;
 pub use scope::*;
 pub use step_events::*;
 
@@ -96,94 +99,6 @@ pub fn check_key(key: &str) -> Result<(), Error> {
         )));
     }
     Ok(())
-}
-
-/// A project the caller can read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Project {
-    /// A uuid, the project's authz resource.
-    pub id: String,
-    /// See [`check_key`]; unique among projects.
-    pub key: String,
-    pub name: String,
-    pub description: String,
-    /// Anyone may read a public project; only its members may read a private one.
-    pub public: bool,
-    /// The caller's tracker actions on the project, global and on it, in catalog order.
-    pub actions: Vec<String>,
-    /// The Lore repository the project is linked to (its 32 lowercase hex id), EMPTY when
-    /// unlinked; at most one project links a repository ([`User::set_repository`]). The public
-    /// reads ([`User::public_project`], [`User::public_projects`],
-    /// [`User::public_project_by_repository`]) always answer it EMPTY.
-    pub repository: String,
-}
-
-/// One page of [`User::list`]. `next` is the last project key of the page, EMPTY when the page is the last one.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectPage {
-    pub projects: Vec<Project>,
-    pub next: String,
-}
-
-/// A user holding a role on a project.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Member {
-    /// The user's id, which names the member in a later member write.
-    pub user: String,
-    /// The user's `Name#1234` handle.
-    pub handle: String,
-    pub role: String,
-}
-
-/// The answer of [`User::members`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Members {
-    /// Ordered by handle.
-    pub members: Vec<Member>,
-    /// The roles the caller may give a member (those whose every project action the caller
-    /// holds there), the [`DEFAULT_ROLES`] first in their order, then the others by name.
-    pub grantable: Vec<String>,
-}
-
-/// An area of a project, a label its items take.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Area {
-    /// A uuid.
-    pub id: String,
-    /// Unique among the project's areas, archived ones included.
-    pub name: String,
-    /// An archived area stays listed and takes no new use.
-    pub archived: bool,
-}
-
-/// The answer of [`User::areas`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Areas {
-    /// Ordered by name.
-    pub areas: Vec<Area>,
-}
-
-/// A value of one vocabulary: a type, a flag or a priority.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VocabularyValue {
-    /// Unique in its vocabulary, archived values included.
-    pub name: String,
-    pub description: String,
-    /// Orders the values; for priorities it is also the order of the `ready` queue.
-    pub position: i16,
-    /// An archived value is refused on a write and stays on the items that hold it.
-    pub archived: bool,
-}
-
-/// The answer of [`User::vocabulary`]: every type, flag, priority and document type, archived ones
-/// included, each list ordered by position, then name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Vocabulary {
-    pub types: Vec<VocabularyValue>,
-    pub flags: Vec<VocabularyValue>,
-    pub priorities: Vec<VocabularyValue>,
-    #[serde(default)]
-    pub doc_types: Vec<VocabularyValue>,
 }
 
 /// The client-facing project capability. Every op is `POST` with its arguments in the body
@@ -783,6 +698,113 @@ pub trait User: Send + Sync {
         model: String,
     ) -> Result<(), Error>;
 
+    /// The saved views of `project` the caller sees: the shared ones, then the caller's private ones, each by name
+    /// ignoring case. An agent's private views are its own, not its parent's. A project the caller cannot read is
+    /// NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/views/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn list_views(&self, identity: Identity, project: String) -> Result<SavedViews, Error>;
+
+    /// The shared views of `project` (its id or its key) for an anonymous caller, by name ignoring case; a private,
+    /// pending or unknown project is NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/views/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn public_views(&self, project: String) -> Result<SavedViews, Error>;
+
+    /// Saves a view of `project` at version 1: with `shared` for the project, which needs [`WRITE`] there (else
+    /// Forbidden), else for the caller alone, who needs only to read the project; one the caller cannot read is
+    /// NotFound. Invalid before any I/O: a `name` empty, over [`MAX_VIEW_NAME_BYTES`] or holding a control character, a
+    /// `query` [`Items::list_items`] refuses without reading the project (a milestone, plan or user it names is not
+    /// looked up), and over [`MAX_VIEW_COLUMNS`] `columns` or one outside [`SUMMARY_FIELDS`] (`key` and repeats are
+    /// dropped). A name another shared view of the project has, or for a private view another one of the caller's there,
+    /// ignoring case, is Invalid, and so is a view over [`MAX_SHARED_VIEWS`] or [`MAX_PRIVATE_VIEWS`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/views",
+        auth = "user",
+        success = 201,
+        path_args(project = "id")
+    )]
+    async fn create_view(
+        &self,
+        identity: Identity,
+        project: String,
+        name: String,
+        query: String,
+        columns: Vec<String>,
+        shared: bool,
+    ) -> Result<SavedView, Error>;
+
+    /// Replaces the name, query and columns of `view` of `project`, under the rules of [`User::create_view`], and bumps
+    /// its version. A shared view needs [`WRITE`] (else Forbidden); a private one is only its owner's, and to anyone else
+    /// NotFound, as is a view the project lacks. `view` is a canonical lowercase uuid, else Invalid before any I/O; an
+    /// `expected_version` other than its version is Conflict, and a write that changes nothing is Invalid.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/views/edit",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_view(
+        &self,
+        identity: Identity,
+        project: String,
+        view: String,
+        expected_version: i64,
+        name: String,
+        query: String,
+        columns: Vec<String>,
+    ) -> Result<SavedView, Error>;
+
+    /// Deletes `view` of `project`. Access, `view` and `expected_version` are as at [`User::edit_view`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/views/delete",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
+    async fn delete_view(
+        &self,
+        identity: Identity,
+        project: String,
+        view: String,
+        expected_version: i64,
+    ) -> Result<(), Error>;
+
+    /// Turns the caller's private `view` of `project` into a shared one, its creator kept, and bumps its version; there
+    /// is no way back. The caller needs [`WRITE`] (else Forbidden). A shared view, a name another shared view of the
+    /// project has and a project at [`MAX_SHARED_VIEWS`] are Invalid. `view` and `expected_version` are as at
+    /// [`User::edit_view`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/views/share",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    async fn share_view(
+        &self,
+        identity: Identity,
+        project: String,
+        view: String,
+        expected_version: i64,
+    ) -> Result<SavedView, Error>;
+
     /// Sets the scope mode of `project` to `mode` while it is `from_mode` (a project that never set one is
     /// [`DEFAULT_SCOPE_MODE`]); a stale `from_mode` is a Conflict naming the current mode and writes nothing. The
     /// caller needs [`ADMIN`] there (else Forbidden), and a project the caller cannot read is NotFound. A `mode` or
@@ -912,5 +934,7 @@ pub trait User: Send + Sync {
 mod milestones_tests;
 #[cfg(test)]
 mod roadmaps_tests;
+#[cfg(test)]
+mod saved_views_tests;
 #[cfg(test)]
 mod tests;

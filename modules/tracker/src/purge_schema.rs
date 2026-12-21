@@ -5,10 +5,11 @@
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
 //! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's, decision's, commit's, document's,
-//! revision's, status change's, project scope's, step event's, milestone's, milestone history row's, roadmap's, roadmap history row's or pair's column (and the mark) with no item version or history,
+//! revision's, status change's, project scope's, step event's, milestone's, milestone history row's, roadmap's, roadmap history row's, pair's or shared view's column (and the mark) with no item version or history,
 //! picking rows by `ctid` since `tracker.commits` has no `id`: a NULL author, link creator, decision recorder, decider,
-//! pusher, status changer, scope mode setter, step event actor, milestone creator, roadmap creator or pair resolver already reads as deleted. A row a concurrent write moved between the pick and the
+//! pusher, status changer, scope mode setter, step event actor, milestone creator, roadmap creator, view creator or pair resolver already reads as deleted. A row a concurrent write moved between the pick and the
 //! update is left to a later fire.
+//! `delete-row` deletes the rows whole: a private saved view, whose cleared owner would make it a shared one.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
 //! it clears every claim column and reopens the item, its history row naming the state, the claim
 //! users and the claim model it cleared with their previous values as `unclaim`'s `item_changes` does,
@@ -63,7 +64,9 @@ LANGUAGE sql IMMUTABLE AS $$
            (36, 'duplicate_pairs', 'on_behalf_of', 'clear-row-deleted'),
            (37, 'roadmaps', 'created_by', 'clear-row'),
            (38, 'roadmap_history', 'actor', 'clear-row'),
-           (39, 'roadmap_history', 'on_behalf_of', 'clear-row-deleted')
+           (39, 'roadmap_history', 'on_behalf_of', 'clear-row-deleted'),
+           (40, 'saved_views', 'owner_user_id', 'delete-row'),
+           (41, 'saved_views', 'created_by', 'clear-row')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
@@ -139,6 +142,11 @@ BEGIN
             CASE WHEN p_action = 'clear-row-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             p_tbl, v_where)
             USING p_users, p_users::text[], p_limit;
+    ELSIF p_action = 'delete-row' THEN
+        EXECUTE format(
+            'DELETE FROM tracker.%I WHERE ctid = ANY (ARRAY(SELECT ctid FROM tracker.%I WHERE %s ORDER BY ctid LIMIT $3))',
+            p_tbl, p_tbl, v_where)
+            USING p_users, p_users::text[], p_limit;
     ELSIF p_action = 'null-history-key' THEN
         EXECUTE format(
             'UPDATE tracker.item_history SET changes = jsonb_set(changes, ARRAY[%L], '
@@ -194,7 +202,7 @@ BEGIN
     -- and tracker.delete_project lock them. The roadmap and milestone entries' clear-row picks by ctid, so every
     -- roadmap, then every milestone, holding one of these users in a purged column is locked here, ORDER BY id FOR
     -- UPDATE, before any document or item, as the documents below. Roadmap history, milestone history and
-    -- duplicate pair rows come last in the system order: the entries clear them after these roadmaps, milestones,
+    -- duplicate pair and saved view rows come last in the system order: the entries clear or delete them after these roadmaps, milestones,
     -- documents and items, so an op that locks one locks it after those rows.
     SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
         INTO v_roadmaps_where

@@ -12,13 +12,15 @@ DROP FUNCTION IF EXISTS tracker.list_items(uuid, bigint, bigint, boolean, text[]
     uuid[], uuid[], uuid[], uuid[], text[], text[], text[], text[], text[], bigint[], text, real, boolean, uuid[]);
 
 -- The document p_item is a step's task of; no row for none. A removed step's task keeps its part-of link and its
--- document_steps row but has no plan_steps row; a document with no plan_prose row has none for any step.
+-- document_steps row but has no plan_steps row; a document with no plan_prose row has none for any step. A document of
+-- another project is no plan of the item: a slug names a plan only within its project.
 CREATE OR REPLACE FUNCTION tracker.item_plan(p_item uuid)
 RETURNS TABLE(out_plan text, out_plan_title text)
 LANGUAGE sql STABLE AS $$
     SELECT d.slug, d.title
     FROM tracker.links l
     JOIN tracker.documents d ON d.id = CASE WHEN l.to_kind = 'document' THEN l.to_id::uuid END
+    JOIN tracker.items i ON i.id = p_item AND i.project_id = d.project_id
     WHERE l.from_kind = 'item' AND l.from_id = p_item::text AND l.kind = 'part-of' AND l.to_kind = 'document'
       AND NOT EXISTS (
           SELECT 1 FROM tracker.document_steps ds

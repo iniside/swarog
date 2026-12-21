@@ -113,6 +113,57 @@ async fn a_removed_steps_task_is_in_no_plan() {
     assert_eq!(page.items[0].plan, Some(ItemPlan::default()));
 }
 
+/// A slug names a plan only within the item's project, so a link to another project's document puts the item on none.
+#[tokio::test]
+async fn a_link_to_another_projects_plan_is_no_plan() {
+    let f = fixture().await;
+    let p = project(&f, "PLH", true).await;
+    let other = project(&f, "PLX", true).await;
+    let own = task_keys(&sync_plan(&f, &p, "a-plan", "plan", 0, &[("1", "")]).await);
+    sync_plan(&f, &other, "a-plan", "plan", 0, &[]).await;
+    let stray = create(&f, &p, "stray wombat", |_| {}).await;
+    let pool = testdb::test_pool().await.unwrap();
+    sqlx::query(
+        "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source) \
+         SELECT gen_random_uuid(), 'item', $1, 'part-of', 'document', id::text, 'sync' FROM tracker.documents \
+         WHERE project_id = $2::uuid",
+    )
+    .bind(&stray.id)
+    .bind(&other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for query in ["plan:a-plan", "has:plan"] {
+        assert_eq!(keys(&f, &p, query).await, own, "{query}");
+    }
+    let public = items(&f)
+        .public_items(p.clone(), "no:plan".into(), vec!["plan".into()], String::new(), 0)
+        .await
+        .unwrap();
+    let shown: Vec<_> = public.items.into_iter().map(|item| (item.key, item.plan)).collect();
+    assert_eq!(shown, [(stray.key, Some(ItemPlan::default()))]);
+}
+
+/// A plan stored without its structure has no `plan_steps` rows, which does not read as every step removed.
+#[tokio::test]
+async fn a_plan_stored_without_structure_keeps_its_tasks() {
+    let f = fixture().await;
+    let p = project(&f, "PLL", true).await;
+    let tasks = task_keys(&sync_plan(&f, &p, "a-plan", "plan", 0, &[("1", "")]).await);
+    let pool = testdb::test_pool().await.unwrap();
+    for table in ["plan_steps", "plan_revisions", "plan_prose"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM tracker.{table}")))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for query in ["plan:a-plan", "has:plan"] {
+        assert_eq!(keys(&f, &p, query).await, tasks, "{query}");
+    }
+    let page = list_as(&f, ALICE, &p, "", &["plan"], "", 0).await.unwrap();
+    assert_eq!(page.items[0].plan.as_ref().unwrap().slug, "a-plan");
+}
+
 #[tokio::test]
 async fn an_unknown_plan_names_twenty_plans_at_most() {
     let f = fixture().await;

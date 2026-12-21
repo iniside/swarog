@@ -329,6 +329,17 @@ async fn plant(pool: &PgPool, rows: i64) {
             ),
         )
         .await;
+        // The private views of BOB name another creator, so a delete of them takes no row of the created_by entry.
+        run(
+            pool,
+            format!(
+                "INSERT INTO tracker.saved_views (id, project_id, owner_user_id, name, query, columns, created_by) \
+             SELECT gen_random_uuid(), i.project_id, v.owner, v.kind || i.n, '', '{{}}', v.creator FROM tracker.items i \
+             CROSS JOIN (VALUES ('private ', '{who}'::uuid, '{CAROL}'::uuid), ('shared ', NULL, '{who}'::uuid)) \
+                 AS v(kind, owner, creator) WHERE i.title LIKE '{title}'"
+            ),
+        )
+        .await;
         run(pool, format!(
             "INSERT INTO tracker.duplicate_pairs (id, project_id, lower_item, higher_item, similarity, state, resolved_by, \
              on_behalf_of) \
@@ -486,6 +497,16 @@ async fn one_user_planted_in_every_entry_in_more_rows_than_per_fire_is_swept_as_
                 )
                 .await;
                 assert_eq!(both, *held, "{what}");
+            }
+            "delete-row" => {
+                let shared = format!("SELECT count(*) FROM tracker.{tbl} WHERE {col} IS NULL");
+                assert_eq!(
+                    count(&pool, shared).await,
+                    *nulls,
+                    "{what}: no row lost its owner instead"
+                );
+                let others = format!("SELECT count(*) FROM tracker.{tbl} WHERE {col} = '{CAROL}'");
+                assert_eq!(count(&pool, others).await, 1, "{what}: another user's row stays");
             }
             "null-history-key" => {
                 let kept = count(&pool, format!("SELECT count(*) FROM tracker.item_history WHERE reason <> 'purge' AND (changes -> '{col}')::text LIKE '%{CAROL}%'")).await;
