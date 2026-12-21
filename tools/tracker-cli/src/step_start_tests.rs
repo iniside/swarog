@@ -116,6 +116,8 @@ fn run_env(
         env: &env,
         json,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
     let runner = Scripted::new(lore);

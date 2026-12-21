@@ -5,6 +5,8 @@ use crate::Fail;
 
 const VALUE_FLAGS: &[&str] = &[
     "profile",
+    "session",
+    "config-dir",
     "gateway",
     "api-key-file",
     "client-id",
@@ -73,13 +75,15 @@ const VALUE_FLAGS: &[&str] = &[
 ];
 const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft", "force", "take-over"];
 /// Flags every command accepts.
-const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
+const GLOBAL_FLAGS: &[&str] = &["profile", "session", "config-dir", "json"];
 
 #[derive(Debug, Default)]
 pub struct Args {
     pub words: Vec<String>,
     pub json: bool,
     pub profile: Option<String>,
+    pub session: Option<String>,
+    pub config_dir: Option<String>,
     /// `--help` or `-h` came before any `--`.
     pub help: bool,
     /// How many command words came before the first `--`; `None` when there was no `--`.
@@ -142,6 +146,20 @@ pub fn parse(argv: &[String]) -> Result<Args, Fail> {
     }
     args.json = args.flags.iter().any(|(name, _)| name == "json");
     args.profile = args.value("profile")?.map(str::to_string);
+    args.session = match args.value("session")? {
+        None => None,
+        Some(value) if value.trim().is_empty() || value.contains(['\n', '\r']) => {
+            return Err(Fail::usage("`--session` must be one non-empty line"));
+        }
+        Some(value) => Some(value.trim().to_string()),
+    };
+    args.config_dir = match args.value("config-dir")? {
+        None => None,
+        Some(value) if value.trim().is_empty() => {
+            return Err(Fail::usage("`--config-dir` must not be empty"));
+        }
+        Some(value) => Some(value.trim().to_string()),
+    };
     Ok(args)
 }
 

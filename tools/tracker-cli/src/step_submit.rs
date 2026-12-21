@@ -386,11 +386,9 @@ pub fn commit_and_push(
     let desc = args.value("desc")?.map(str::to_string);
     let extensions = extensions(args)?;
     let include = args.values("include");
-    let session_key = session::key(ctx.env).ok_or_else(|| {
-        Fail::usage(
-            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
-        )
-    })?;
+    let session_key = ctx
+        .session_key()
+        .ok_or_else(|| session::missing_error("pass --session <id> or set TRACKER_SESSION_ID"))?;
     let session = Session::open(ctx)?;
     let slot = slots::leased(session.store(), key)?.map(|lease| lease.path);
     let steps = LoreSteps {

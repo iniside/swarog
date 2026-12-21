@@ -51,6 +51,32 @@ fn only_refuses_flags_outside_the_command() {
 }
 
 #[test]
+fn session_and_config_dir_are_global_flags_and_validate_values() {
+    let args = parse(&argv(&[
+        "--session",
+        " s-1 ",
+        "--config-dir=/tmp/tracker",
+        "profile",
+        "list",
+    ]))
+    .unwrap();
+    assert_eq!(args.session.as_deref(), Some("s-1"));
+    assert_eq!(args.config_dir.as_deref(), Some("/tmp/tracker"));
+    assert!(args.only(&[]).is_ok());
+
+    for bad in [
+        &["--session", ""][..],
+        &["--session", "   "],
+        &["--session=a\nb"],
+        &["--session=a\rb"],
+        &["--config-dir", ""],
+        &["--config-dir=   "],
+    ] {
+        assert!(matches!(parse(&argv(bad)), Err(Fail::Usage(_))), "{bad:?}");
+    }
+}
+
+#[test]
 fn word_counts_are_checked() {
     assert_eq!(one_word(&["a"], "x").unwrap(), "a");
     assert!(one_word(&[], "x").is_err());

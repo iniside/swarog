@@ -551,6 +551,8 @@ fn create_in(dir: &TempDir, place: &[&str], source: &str, target: &str, runner: 
         env: &env,
         json: args.json,
         profile: args.profile.clone(),
+        session: args.session.clone(),
+        config_dir: args.config_dir.clone(),
     };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     create(&ctx, &args, &words[2..], &mut Vec::new(), runner)
@@ -702,6 +704,8 @@ fn find_is_none_for_a_branch_lore_does_not_know() {
         env: &env,
         json: false,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let runner = Scripted::new(vec![
         (79, String::new()),

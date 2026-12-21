@@ -47,7 +47,7 @@ pub fn main_commit(
     let paths_file = args.value("paths-file")?.ok_or_else(|| Fail::usage(USAGE))?;
     let dir = Cwd.dir()?;
     let request = read_request(&dir, Path::new(message_file), Path::new(paths_file))?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let program = lore::program(ctx);
     let lore = LoreRun {
         runner: &lore::Process,

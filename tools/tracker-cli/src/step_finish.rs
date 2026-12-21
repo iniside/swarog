@@ -22,7 +22,7 @@ use crate::routes::route;
 use crate::slots::{self, MainFolder};
 use crate::step::{self, StepState, EXIT_CONFLICT, EXIT_COPY_BLOCKED, EXIT_PUSH_REFUSED, EXIT_WRONG_BRANCH};
 use crate::step_submit::{one_line, own_claim_model, saved_baseline, signing_agent, StepBranches};
-use crate::{emit, session, Ctx, Fail};
+use crate::{emit, Ctx, Fail};
 
 /// Lore's exit codes for a push the remote refused because the branch moved on it (`BranchAdvanced` 41, `Divergent` 42,
 /// lore-base/src/error.rs:263-268).
@@ -426,7 +426,8 @@ pub(crate) fn finish_with(
         let agent = match one_line(args, "agent")? {
             Some(agent) => agent,
             None => {
-                let stem = session::key(ctx.env)
+                let stem = ctx
+                    .session_key()
                     .ok_or_else(|| Fail::usage("no session key to read the baseline's agent: pass `--agent <type>`"))?
                     .stem();
                 signing_agent(args, &saved_baseline(&session, &stem, &key)?, &key)?

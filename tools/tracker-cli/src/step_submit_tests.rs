@@ -245,6 +245,8 @@ fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner)
@@ -301,6 +303,8 @@ fn a_second_task_started_in_the_session_leaves_the_first_tasks_baseline_for_its_
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner)
@@ -527,6 +531,8 @@ fn the_commit_half_returns_what_the_merge_request_half_needs() {
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let done = commit_and_push(
         &ctx,

@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::args::{self, Args};
 use crate::auth::{self, Slot, Tokens};
-use crate::config::{self, Profile, Store};
+use crate::config::{self, Profile};
 use crate::http::{parse, Session};
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -149,6 +149,8 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         env: ctx.env,
         json: ctx.json,
         profile: args.value("from")?.map(str::to_string),
+        session: ctx.session.clone(),
+        config_dir: ctx.config_dir.clone(),
     };
     let session = Session::open(&caller_ctx)?;
     if session.name() == target {
@@ -156,7 +158,7 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             "`--profile {target}` is the calling profile: the agent's session goes into another profile (pick the caller with `--from`)"
         )));
     }
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let existing = store.profile(&target)?;
     let mut profile = match &existing {
         Some(profile) => {

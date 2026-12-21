@@ -201,6 +201,8 @@ fn status_on(
         env: &ctx_env,
         json,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let args = crate::args::parse(&argv).unwrap();
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
@@ -649,6 +651,8 @@ fn status_leased(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, runner: &d
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let args = crate::args::parse(&argv).unwrap();
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
@@ -721,6 +725,8 @@ fn comments(dir: &TempDir, runner: &dyn Runner) -> (i32, String, String) {
         env: &env,
         json: false,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -743,6 +749,8 @@ fn show_on(answers: Vec<(u16, &'static str)>, key: &str, json: bool) -> (i32, St
         env: &ctx_env,
         json,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let args = crate::args::parse(&argv).unwrap();
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();

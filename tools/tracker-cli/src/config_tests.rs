@@ -135,6 +135,8 @@ fn selected(env: &Env, flag: Option<&str>, store: &Store) -> Result<String, Fail
         env,
         json: false,
         profile: flag.map(str::to_string),
+        session: None,
+        config_dir: None,
     };
     select(&ctx, store).map(|(name, _)| name)
 }
@@ -178,6 +180,8 @@ fn set_key(dir: &TempDir, profile: Option<&str>, input: &str, rest: &[&str]) -> 
         env: &env,
         json: false,
         profile: profile.map(str::to_string),
+        session: None,
+        config_dir: None,
     };
     let args = args::parse(&[]).unwrap();
     set_key_from(&ctx, &args, rest, &mut input.as_bytes(), &mut Vec::new())
@@ -248,4 +252,35 @@ fn a_profile_name_ending_in_lore_is_refused() {
         "its tokens would be profile `bot`'s Lore slot"
     );
     assert!(valid_name("bot.lorex").is_ok());
+}
+
+#[test]
+fn config_dir_override_beats_env_in_store_session_and_profile_list() {
+    let env_dir = TempDir::new();
+    let flag_dir = TempDir::new();
+    assert_eq!(add(&env_dir, "from-env", &[]).0, 0);
+    assert_eq!(add(&flag_dir, "from-flag", &[]).0, 0);
+
+    let env = env_dir.env();
+    let flag_path = flag_dir.path.to_str().unwrap();
+    assert_eq!(root_with(&env, Some(flag_path)).unwrap(), flag_dir.path);
+    assert!(matches!(root_with(&env, Some("   ")), Err(Fail::Usage(_))));
+    let opened = Store::open_with(&env, Some(flag_path)).unwrap();
+    assert_eq!(opened.profile_names().unwrap(), ["from-flag"]);
+
+    let (code, out, err) = run(&env, &["--config-dir", flag_path, "--json", "profile", "list"]);
+    assert_eq!(code, 0, "{err}");
+    let listed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(listed["default"], "from-flag");
+    assert_eq!(listed["profiles"][0]["name"], "from-flag");
+
+    let ctx = Ctx {
+        env: &env,
+        json: false,
+        profile: None,
+        session: None,
+        config_dir: Some(flag_path.to_string()),
+    };
+    let session = crate::http::Session::open(&ctx).unwrap();
+    assert_eq!(session.name(), "from-flag");
 }

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::args::{self, Args};
 use crate::auth::{self, Tokens};
-use crate::config::{self, Profile, Store};
+use crate::config::{self, Profile};
 use crate::{emit, http, Ctx, Fail};
 
 pub const DEVICE_AUTHORIZATION: &str = "/accounts/oidc/device_authorization";
@@ -43,7 +43,7 @@ fn default_interval() -> u64 {
 pub fn login(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[])?;
     args::no_words(rest)?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let (name, profile) = config::select(ctx, &store)?;
     let http = http::client()?;
     let code = authorize(&http, &profile)?;
@@ -69,7 +69,7 @@ pub fn login(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
 pub fn logout(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[])?;
     args::no_words(rest)?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let (name, _) = config::select(ctx, &store)?;
     let had = auth::load(&store, &name, auth::Slot::Main)?.is_some()
         || auth::load(&store, &name, auth::Slot::Lore)?.is_some();

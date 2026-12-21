@@ -144,6 +144,8 @@ fn lore_with(env: &Env, argv: &[&str], runner: &Recording) -> Result<i32, Fail> 
         env,
         json: args.json,
         profile: args.profile.clone(),
+        session: args.session.clone(),
+        config_dir: args.config_dir.clone(),
     };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     assert_eq!(words.first(), Some(&"lore"));

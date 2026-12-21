@@ -18,7 +18,7 @@ use crate::claims::{self, summary};
 use crate::http::Session;
 use crate::milestones;
 use crate::routes::route;
-use crate::{emit, projects, session, Ctx, Fail};
+use crate::{emit, projects, Ctx, Fail};
 
 const IN_PROGRESS: &str = "in-progress";
 
@@ -84,7 +84,7 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
             None => Ok(String::new()),
         };
     }
-    let Some(key) = session::key(ctx.env) else {
+    let Some(key) = ctx.session_key() else {
         return Ok(String::new());
     };
     let path = session.store().claim_path(session.name(), &key.stem());

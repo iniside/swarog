@@ -45,6 +45,8 @@ fn resolved(dir: &TempDir, given: &str) -> Result<Resolved, Fail> {
         env: &env,
         json: false,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let session = Session::open(&ctx)?;
     resolve(&session, "TRK", given)

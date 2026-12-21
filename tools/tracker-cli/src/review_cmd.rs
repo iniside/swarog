@@ -29,7 +29,7 @@ struct Reviews {
 /// The agent type and model the session's `review start` saved; both empty when there is no session key or
 /// no saved file.
 pub(crate) fn saved_identity(ctx: &Ctx) -> Result<(String, String), Fail> {
-    let Some(stem) = session::key(ctx.env).map(|key| key.stem()) else {
+    let Some(stem) = ctx.session_key().map(|key| key.stem()) else {
         return Ok(Default::default());
     };
     let session = mr::own_session(ctx)?;
@@ -50,11 +50,9 @@ pub(crate) fn model_line(ctx: &Ctx, args: &Args) -> Result<Option<String>, Fail>
 }
 
 fn session_stem(ctx: &Ctx) -> Result<String, Fail> {
-    session::key(ctx.env).map(|key| key.stem()).ok_or_else(|| {
-        Fail::usage(
-            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
-        )
-    })
+    ctx.session_key()
+        .map(|key| key.stem())
+        .ok_or_else(|| session::missing_error("pass --session <id> or set TRACKER_SESSION_ID"))
 }
 
 /// The merge request's own id from the server's answer, so every alias of it names one saved entry.

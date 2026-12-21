@@ -249,6 +249,8 @@ fn run_with(
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let parsed = args::parse(&argv).unwrap();

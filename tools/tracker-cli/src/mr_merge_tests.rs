@@ -24,6 +24,8 @@ fn merge_raw(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fai
         env: &env,
         json: args.json,
         profile: args.profile.clone(),
+        session: args.session.clone(),
+        config_dir: args.config_dir.clone(),
     };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let mut out = Vec::new();

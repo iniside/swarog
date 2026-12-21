@@ -52,9 +52,16 @@ impl Env {
     }
 }
 
-/// `TRACKER_CONFIG_DIR`, else `swarog-tracker` under `%APPDATA%` (Windows), `$XDG_CONFIG_HOME`
-/// or `$HOME/.config`.
-pub fn root(env: &Env) -> Result<PathBuf, Fail> {
+/// `--config-dir`, else `TRACKER_CONFIG_DIR`, else `swarog-tracker` under `%APPDATA%`
+/// (Windows), `$XDG_CONFIG_HOME` or `$HOME/.config`.
+pub fn root_with(env: &Env, override_dir: Option<&str>) -> Result<PathBuf, Fail> {
+    if let Some(dir) = override_dir {
+        let trimmed = dir.trim();
+        if trimmed.is_empty() {
+            return Err(Fail::usage("`--config-dir` must not be empty"));
+        }
+        return Ok(PathBuf::from(trimmed));
+    }
     if let Some(dir) = env.get("TRACKER_CONFIG_DIR") {
         return Ok(PathBuf::from(dir));
     }
@@ -67,7 +74,12 @@ pub fn root(env: &Env) -> Result<PathBuf, Fail> {
         .or_else(|| env.get("XDG_CONFIG_HOME").map(PathBuf::from))
         .or_else(|| env.get("HOME").map(|home| Path::new(home).join(".config")))
         .map(|base| base.join("swarog-tracker"))
-        .ok_or_else(|| Fail::failed("no config directory: set TRACKER_CONFIG_DIR"))
+        .ok_or_else(|| Fail::failed("no config directory: pass --config-dir or set TRACKER_CONFIG_DIR"))
+}
+
+#[cfg(test)]
+pub fn root(env: &Env) -> Result<PathBuf, Fail> {
+    root_with(env, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,8 +118,15 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn open_with(env: &Env, override_dir: Option<&str>) -> Result<Self, Fail> {
+        Ok(Store {
+            root: root_with(env, override_dir)?,
+        })
+    }
+
+    #[cfg(test)]
     pub fn open(env: &Env) -> Result<Self, Fail> {
-        Ok(Store { root: root(env)? })
+        Self::open_with(env, None)
     }
 
     pub fn profile_path(&self, name: &str) -> PathBuf {
@@ -362,7 +381,7 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     if api_key.is_empty() {
         return Err(Fail::failed(format!("{key_file}: empty api key file")));
     }
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     if store.profile(name)?.is_some() {
         return Err(Fail::failed(format!("profile `{name}` exists")));
     }
@@ -394,7 +413,7 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
 pub fn profile_list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[])?;
     args::no_words(rest)?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let default = store.settings()?.default_profile;
     let mut rows = Vec::new();
     let mut lines = Vec::new();
@@ -429,7 +448,7 @@ pub fn profile_use(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     args.only(&[])?;
     let name = args::one_word(rest, "a profile name")?;
     valid_name(name)?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     if store.profile(name)?.is_none() {
         return Err(Fail::failed(format!("no profile `{name}`")));
     }
@@ -467,7 +486,7 @@ pub fn set_key_from(
 ) -> Result<(), Fail> {
     args.only(&[])?;
     args::no_words(rest)?;
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let (name, mut profile) = select(ctx, &store)?;
     let mut line = String::new();
     input

@@ -1,16 +1,24 @@
 //! The harness session key that names this session's claim file
 //! (`claims/<profile>/<key>.json`, see [`crate::claims`]).
 //!
-//! The first set variable of [`CHAIN`] wins. A Codex run started inside Claude Code inherits
-//! `CLAUDE_CODE_SESSION_ID`, so Codex's own `CODEX_THREAD_ID` comes first (the innermost harness
-//! of the nesting we expect). The mirror nesting (Claude Code inside Codex) picks the Codex
-//! session's file; a fixed order cannot detect nesting, so a nested harness sets
-//! `TRACKER_SESSION_ID`. Antigravity sets no variable: there the CLI has no key.
+//! Explicit `--session <id>` wins when given; otherwise the first set variable of [`CHAIN`] wins.
+//! A Codex run started inside Claude Code inherits `CLAUDE_CODE_SESSION_ID`, so Codex's own
+//! `CODEX_THREAD_ID` comes first (the innermost harness of the nesting we expect). Antigravity
+//! subagents inherit `ANTIGRAVITY_CONVERSATION_ID` and share `ANTIGRAVITY_ROOT_CONVERSATION_ID`
+//! with the root conversation, so root comes before conversation. The mirror nesting (Claude Code
+//! inside Codex) picks the Codex session's file; a nested harness sets `TRACKER_SESSION_ID`.
 
 use crate::config::Env;
+use crate::Fail;
 
 /// Checked in order; an empty value counts as unset.
-pub const CHAIN: [&str; 3] = ["TRACKER_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"];
+pub const CHAIN: [&str; 5] = [
+    "TRACKER_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionKey {
@@ -35,13 +43,28 @@ impl SessionKey {
     }
 }
 
-pub fn key(env: &Env) -> Option<SessionKey> {
+pub fn resolve(explicit: Option<&str>, env: &Env) -> Option<SessionKey> {
+    if let Some(value) = explicit.map(str::trim).filter(|value| !value.is_empty()) {
+        return Some(SessionKey {
+            var: "--session",
+            value: value.to_string(),
+        });
+    }
     CHAIN.iter().find_map(|var| {
         env.get(var).map(|value| SessionKey {
             var,
             value: value.to_string(),
         })
     })
+}
+
+pub fn missing_error(hint: &str) -> Fail {
+    Fail::usage(format!("no session key (--session <id>, {}): {hint}", CHAIN.join(", ")))
+}
+
+#[cfg(test)]
+pub fn key(env: &Env) -> Option<SessionKey> {
+    resolve(None, env)
 }
 
 #[cfg(test)]

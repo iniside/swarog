@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::args::Args;
 use crate::auth::{self, Slot};
-use crate::config::{require_own_key, select, Store};
+use crate::config::{require_own_key, select};
 use crate::{http, Ctx, Fail, EXIT_FAILED};
 
 /// The variable the Lore CLI reads its identity token from.
@@ -142,7 +142,7 @@ pub fn program(ctx: &Ctx) -> String {
 
 /// A fresh access token from the selected profile's Lore slot, refused for an inherited key.
 pub fn token(ctx: &Ctx) -> Result<String, Fail> {
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let (name, profile) = select(ctx, &store)?;
     require_own_key(&profile)?;
     auth::bearer(&store, &name, Slot::Lore, &profile, &http::client()?)

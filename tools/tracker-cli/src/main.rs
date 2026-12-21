@@ -90,10 +90,24 @@ pub struct Ctx<'a> {
     pub json: bool,
     /// `--profile`, when given.
     pub profile: Option<String>,
+    /// `--session`, when given.
+    pub session: Option<String>,
+    /// `--config-dir`, when given.
+    pub config_dir: Option<String>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn session_key(&self) -> Option<session::SessionKey> {
+        session::resolve(self.session.as_deref(), self.env)
+    }
+
+    pub fn store(&self) -> Result<config::Store, Fail> {
+        config::Store::open_with(self.env, self.config_dir.as_deref())
+    }
 }
 
 const USAGE: &str = "\
-usage: tracker [--profile <name>] [--json] <command>
+usage: tracker [--profile <name>] [--session <id>] [--config-dir <dir>] [--json] <command>
        tracker help [<words>...] | tracker <words>... --help|-h   (the commands starting with those words)
 
 commands:
@@ -228,9 +242,10 @@ The merge revision's message is `Merge <source>: <title>`, the description, then
 --task, --agent and --model (checked and trimmed as lore's); without --model, the model of your own claim on --task.
 mr writes refuse a profile whose key was inherited. adopting leaves the draft's reviewers unless --reviewer is given.
 <agent> is an agent's id or its Name#1234 handle.
-A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
-CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
-TRACKER_CLAIM, else the file's one live claim.
+A claim's token is kept in the session's claim file, named by --session, else TRACKER_SESSION_ID,
+else CODEX_THREAD_ID, else ANTIGRAVITY_ROOT_CONVERSATION_ID, else ANTIGRAVITY_CONVERSATION_ID,
+else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else TRACKER_CLAIM, else the
+file's one live claim.
 ";
 
 fn main() {
@@ -249,6 +264,8 @@ pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dy
         env,
         json: args.json,
         profile: args.profile.clone(),
+        session: args.session.clone(),
+        config_dir: args.config_dir.clone(),
     };
     match dispatch(&ctx, &args, out, err) {
         Ok(code) => code,

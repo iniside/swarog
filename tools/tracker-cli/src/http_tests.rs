@@ -19,6 +19,8 @@ fn session(dir: &TempDir, base: &str) -> Session {
         env: &env,
         json: false,
         profile: Some("me".into()),
+        session: None,
+        config_dir: None,
     })
     .unwrap()
 }

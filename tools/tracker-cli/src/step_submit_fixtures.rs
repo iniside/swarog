@@ -209,6 +209,8 @@ pub(super) fn run_in(
         env: &env,
         json: true,
         profile: None,
+        session: None,
+        config_dir: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = match args::parse(&argv) {

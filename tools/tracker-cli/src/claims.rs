@@ -77,11 +77,9 @@ pub struct Current {
     pub token: Option<String>,
 }
 
-const NO_SESSION: &str = "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID), so no claim file: name the item with --claim <key>";
-
 /// `--claim`, else `TRACKER_CLAIM`, else the one live claim of the session's claim file.
 pub fn current(ctx: &Ctx, args: &Args, store: &Store, profile: &str) -> Result<Current, Fail> {
-    let own = session::key(ctx.env).map(|key| store.claim_path(profile, &key.stem()));
+    let own = ctx.session_key().map(|key| store.claim_path(profile, &key.stem()));
     let named = match args.value("claim")? {
         Some(key) => Some(key),
         None => ctx.env.get("TRACKER_CLAIM"),
@@ -93,7 +91,7 @@ pub fn current(ctx: &Ctx, args: &Args, store: &Store, profile: &str) -> Result<C
             token,
         });
     }
-    let path = own.ok_or_else(|| Fail::usage(NO_SESSION))?;
+    let path = own.ok_or_else(|| session::missing_error("so no claim file: name the item with --claim <key>"))?;
     let now = now_secs();
     let live: Vec<Held> = load(&path)?
         .claims
@@ -293,8 +291,8 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
 
 /// `tracker.claim` for `key` with the lease's token kept in this session's claim file; the answer as sent.
 pub(crate) fn acquire(ctx: &Ctx, key: &str, model: &str, ttl_secs: i64, claimed_for: &str) -> Result<Value, Fail> {
-    let session_key = session::key(ctx.env).ok_or_else(|| {
-        Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID so the claim's token has a claim file")
+    let session_key = ctx.session_key().ok_or_else(|| {
+        session::missing_error("pass --session <id> or set TRACKER_SESSION_ID so the claim's token has a claim file")
     })?;
     let body = json!({ "claimed_for": claimed_for, "model": model, "ttl_secs": ttl_secs });
     let session = Session::open(ctx)?;
@@ -346,7 +344,7 @@ pub(crate) fn move_claim(store: &Store, profile: &str, from: &str, to: &str, key
 
 /// The live lease on `key` in this session's claim file, if any.
 pub(crate) fn held_here(ctx: &Ctx, store: &Store, profile: &str, key: &str) -> Result<Option<Held>, Fail> {
-    let Some(session_key) = session::key(ctx.env) else {
+    let Some(session_key) = ctx.session_key() else {
         return Ok(None);
     };
     let now = now_secs();

@@ -339,7 +339,7 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         Some("json") => true,
         Some(other) => return Err(Fail::usage(format!("`--format {other}`: expected text or json"))),
     };
-    let all = all(&Store::open(ctx.env)?)?;
+    let all = all(&ctx.store()?)?;
     let text = if as_json {
         serde_json::to_string(&all).map_err(|err| Fail::failed(err.to_string()))?
     } else if all.is_empty() {
@@ -373,7 +373,7 @@ pub fn release(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runne
     args.only(&["force"])?;
     let slot = slot_number(args::one_word(rest, "a slot number")?)?;
     let force = args.has("force");
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let steps = match force {
         true => None,
         false => Some(LoreSteps {
@@ -465,7 +465,7 @@ pub fn main_run(ctx: &Ctx, args: &Args, rest: &[&str], err: &mut dyn Write) -> R
     if args.separator != Some(2) {
         return Err(Fail::usage("usage: tracker main run -- <program> <args...>"));
     }
-    let store = Store::open(ctx.env)?;
+    let store = ctx.store()?;
     let _lock = main_lock(&store, &rest.join(" "), err)?;
     let status = Command::new(program)
         .args(words)

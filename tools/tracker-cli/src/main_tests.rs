@@ -129,4 +129,59 @@ fn bare_help_prints_the_whole_usage() {
     for argv in [&[][..], &["help"], &["--help"]] {
         assert_eq!(run_cli(argv), (0, USAGE.to_string(), String::new()), "{argv:?}");
     }
+    assert!(USAGE.contains("[--session <id>] [--config-dir <dir>]"), "{USAGE}");
+    assert!(USAGE.contains("ANTIGRAVITY_ROOT_CONVERSATION_ID"), "{USAGE}");
+    assert!(USAGE.contains("ANTIGRAVITY_CONVERSATION_ID"), "{USAGE}");
+}
+
+#[test]
+fn session_and_config_dir_flags_flow_through_run_and_missing_error_names_antigravity() {
+    let dir_env = crate::test_support::TempDir::new();
+    let dir_flag = crate::test_support::TempDir::new();
+    dir_flag
+        .store()
+        .save_profile("me", &crate::test_support::profile("http://127.0.0.1:9"))
+        .unwrap();
+    dir_flag
+        .store()
+        .save_settings(&config::Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let env = config::Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", dir_env.path.to_str().unwrap()),
+        ("TRACKER_SESSION_ID", "env-session"),
+    ]);
+    let flag_path = dir_flag.path.to_str().unwrap();
+
+    let (code, _, err) = crate::test_support::run(
+        &env,
+        &["--config-dir", flag_path, "--session", "flag-session", "unclaim"],
+    );
+    assert_eq!(code, EXIT_USAGE, "{err}");
+    assert!(err.contains("flag-session"), "{err}");
+    assert!(!err.contains("env-session"), "{err}");
+
+    let (code, _, err) = crate::test_support::run(&dir_flag.env(), &["unclaim"]);
+    assert_eq!(code, EXIT_USAGE, "{err}");
+    assert!(err.contains("ANTIGRAVITY_ROOT_CONVERSATION_ID"), "{err}");
+    assert!(err.contains("--session"), "{err}");
+
+    let (code, _, err) = crate::test_support::run(&env, &["--session", "", "profile", "list"]);
+    assert_eq!(code, EXIT_USAGE, "{err}");
+    assert!(err.contains("--session"), "{err}");
+
+    let (code, _, err) = crate::test_support::run(&env, &["--config-dir", "", "profile", "list"]);
+    assert_eq!(code, EXIT_USAGE, "{err}");
+    assert!(err.contains("--config-dir"), "{err}");
+
+    let (code, _, err) = crate::test_support::run(&env, &["lore", "--json", "--", "status"]);
+    assert_eq!(code, EXIT_USAGE, "{err}");
+    assert!(err.contains("--json"), "{err}");
+
+    let (code, _, err) = crate::test_support::run(
+        &env,
+        &["--config-dir", flag_path, "--session", "s1", "lore", "--", "status"],
+    );
+    assert_ne!(code, EXIT_USAGE, "{err}");
 }

@@ -38,7 +38,7 @@ pub struct Session {
 
 impl Session {
     pub fn open(ctx: &Ctx) -> Result<Self, Fail> {
-        let store = Store::open(ctx.env)?;
+        let store = ctx.store()?;
         let (name, profile) = config::select(ctx, &store)?;
         Ok(Session {
             store,

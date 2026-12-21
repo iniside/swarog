@@ -273,11 +273,9 @@ pub fn start(
     let key = args::one_word(rest, "an item key")?;
     let agent = flag(args, "agent")?;
     let model = flag(args, "model")?;
-    let session_key = session::key(ctx.env).ok_or_else(|| {
-        Fail::usage(
-            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
-        )
-    })?;
+    let session_key = ctx
+        .session_key()
+        .ok_or_else(|| session::missing_error("pass --session <id> or set TRACKER_SESSION_ID"))?;
     let session = Session::open(ctx)?;
     let steps = LoreSteps {
         runner,
