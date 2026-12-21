@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::{
     CommitFilter, LinkChange, MilestoneEdit, NewItem, NewMilestone, NewRoadmap, PlanEdit, PlanEditOp, RecordDecision,
-    RoadmapEdit, SetFields, SetState, ROUTES,
+    RoadmapEdit, SetFields, SetState, ViewFields, ROUTES,
 };
 use crate::gateway::tests::{client, Case, API_KEY, BEARER};
 use crate::gateway::OpError;
@@ -490,6 +490,25 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         1
     );
 
+    let columns = ["state".to_string()];
+    let fields = ViewFields {
+        name: "Open",
+        query: "state:open",
+        columns: &columns,
+    };
+    let view = user.create_view("PUB", &fields, false).await.unwrap();
+    assert!(view.mine && !view.shared);
+    let renamed = ViewFields {
+        name: "Open work",
+        ..fields
+    };
+    let view = user.edit_view("PUB", &view.id, view.version, &renamed).await.unwrap();
+    let view = user.share_view("PUB", &view.id, view.version).await.unwrap();
+    assert_eq!(user.list_views("PUB").await.unwrap().views, vec![view.clone()]);
+    assert_eq!(anon.list_views("PUB").await.unwrap().views.len(), 1);
+    user.delete_view("PUB", &view.id, view.version).await.unwrap();
+    assert!(user.list_views("PUB").await.unwrap().views.is_empty());
+
     // Every call carried API_KEY; user calls carried bearer, public calls carried none.
     let calls = fake.calls();
     for call in &calls {
@@ -505,7 +524,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 79);
+    assert_eq!(ROUTES.len(), 85);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();
@@ -514,6 +533,76 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         });
         assert!(matched, "route not called in test: {}", r.wire);
     }
+}
+
+#[tokio::test]
+async fn the_fake_refuses_what_the_view_ops_of_the_module_refuse() {
+    let (gateway, fake) = client(Vec::new()).await;
+    seed_public_and_private(&fake);
+    let user = gateway.tracker(Some(BEARER));
+    let anon = gateway.tracker(None);
+    let none: [String; 0] = [];
+    let view = |name: &'static str, query: &'static str| ViewFields {
+        name,
+        query,
+        columns: &none,
+    };
+    fn invalid<T: std::fmt::Debug>(answer: Result<T, OpError>) -> String {
+        match answer {
+            Err(OpError::Invalid(reason)) => reason,
+            other => panic!("expected Invalid: {other:?}"),
+        }
+    }
+
+    let listed = user
+        .list_items("PUB", "has:plan", &["plan".to_string()], "", 10)
+        .await
+        .unwrap();
+    let plan = listed.items[0].plan.as_ref().expect("the plan field was asked for");
+    assert_eq!((plan.slug.as_str(), plan.title.as_str()), ("plan-one", "Plan One"));
+
+    let mine = user.create_view("PUB", &view("Mine", ""), false).await.unwrap();
+    assert!(mine.columns.is_empty());
+    // A name is unique ignoring case in one scope only; a shared view may take a private one's.
+    invalid(user.create_view("PUB", &view("MINE", ""), false).await);
+    let shared = user.create_view("PUB", &view("Mine", ""), true).await.unwrap();
+    invalid(user.create_view("PUB", &view("Bad", "state:bogus"), false).await);
+    let bad_column = ["nope".to_string()];
+    let columns = ViewFields {
+        columns: &bad_column,
+        ..view("Bad", "")
+    };
+    invalid(user.create_view("PUB", &columns, false).await);
+    let nothing = user.edit_view("PUB", &mine.id, 1, &view("Mine", "")).await;
+    invalid(nothing);
+    assert!(matches!(
+        user.edit_view("PUB", &mine.id, 9, &view("Other", "")).await,
+        Err(OpError::Conflict(_))
+    ));
+    invalid(user.share_view("PUB", &shared.id, 1).await);
+    invalid(user.share_view("PUB", &mine.id, 1).await);
+    assert!(matches!(anon.list_views("PRIV").await, Err(OpError::NotFound)));
+
+    // Another user's private view does not exist; a reader writes no shared view.
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.tracker.caller_id = "user-bob".to_string();
+        let project = state.tracker.projects.iter_mut().find(|p| p["key"] == "PUB").unwrap();
+        project["actions"] = json!(["read"]);
+    }
+    assert!(matches!(
+        user.delete_view("PUB", &mine.id, 1).await,
+        Err(OpError::NotFound)
+    ));
+    assert!(matches!(
+        user.delete_view("PUB", &shared.id, 1).await,
+        Err(OpError::Forbidden(_))
+    ));
+    assert!(matches!(
+        user.create_view("PUB", &view("Theirs", ""), true).await,
+        Err(OpError::Forbidden(_))
+    ));
+    assert_eq!(user.list_views("PUB").await.unwrap().views.len(), 1);
 }
 
 #[tokio::test]

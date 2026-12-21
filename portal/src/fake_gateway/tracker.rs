@@ -24,6 +24,8 @@ mod milestone_ops;
 mod ops;
 #[path = "tracker_roadmap_ops.rs"]
 mod roadmap_ops;
+#[path = "tracker_view_ops.rs"]
+mod view_ops;
 
 pub(super) const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 pub(super) const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -63,6 +65,8 @@ pub(crate) struct Tracker {
     pub(crate) milestone_activity: BTreeMap<String, Vec<Value>>,
     /// Roadmaps by project id; a milestone is on one through its own `roadmap` (see `tracker_roadmap_ops.rs`).
     pub(crate) roadmaps: Vec<(String, Value)>,
+    /// Saved views, each with its project id, `owner` (empty for a shared one) and creator id.
+    pub(crate) views: Vec<Value>,
     /// Duplicate pairs by project id, in the wire shape.
     pub(crate) pairs: Vec<(String, Value)>,
     /// The (last, next) scan of a project by id; a project never scanned holds two empty times.
@@ -128,6 +132,7 @@ impl Default for Tracker {
             milestones: Vec::new(),
             milestone_activity: BTreeMap::new(),
             roadmaps: Vec::new(),
+            views: Vec::new(),
             pairs: Vec::new(),
             scans: BTreeMap::new(),
             status: None,
@@ -419,6 +424,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         )
         .merge(milestone_ops::routes())
         .merge(roadmap_ops::routes())
+        .merge(view_ops::routes())
 }
 
 async fn preflight(

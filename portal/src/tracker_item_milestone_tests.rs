@@ -98,7 +98,7 @@ async fn the_milestone_chip_lists_open_then_closed_milestones_quotes_spaces_and_
     item_on(&f, "On alpha", "open", &alpha);
     item_off(&f, "Loose");
 
-    let page = body(f.get(&issues()).await).await;
+    let page = body(f.get(&format!("{}?q=", issues())).await).await;
     assert!(page.contains(">milestone</button>"), "{page}");
     let item = |href: String, rest: &str| format!(r#"<a class="menu-item" role="menuitem" href="{href}">{rest}</a>"#);
     let href = |q: &str| escaped(&format!("{}?q={}", issues(), encoded(q)));

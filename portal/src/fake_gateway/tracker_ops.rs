@@ -706,39 +706,145 @@ impl Tracker {
         if fields.is_empty() {
             fields = DEFAULT_FIELDS.iter().map(|s| (*s).to_string()).collect();
         }
-        let tokens = split_tokens(&query);
-        // The module's refusal of a milestone title the project lacks, before any item is read.
-        for token in &tokens {
-            if let Some(("milestone", title)) = token.split_once(':') {
-                let title = unquoted(title).to_lowercase();
-                let known = self
-                    .milestones
-                    .iter()
-                    .any(|(p, m)| *p == pid && text(m, "title").to_lowercase() == title);
-                if !known {
-                    return Err((INVALID, "milestone: no milestone of that title in the project"));
-                }
-            }
-        }
-        let mut rows: Vec<Value> = self
+        let terms = parse_query(&query).map_err(|reason| (INVALID, reason))?;
+        let sort = terms
+            .iter()
+            .find(|t| t.field == "sort")
+            .map_or("new", |t| t.value.as_str());
+        let cursor = text(body, "cursor");
+        // A cursor of another sort is malformed; `sort:new` keeps the bare offset.
+        let cursor = match sort {
+            "new" => cursor.as_str(),
+            _ if cursor.is_empty() => "",
+            _ => cursor
+                .strip_prefix(&format!("{sort}:"))
+                .ok_or((INVALID, "cursor is malformed"))?,
+        };
+        self.check_names(&pid, &terms)?;
+        let mut kept: Vec<(&Value, Placed)> = self
             .items
             .iter()
             .rev()
             .filter(|i| i["project"] == pid.as_str())
-            .filter(|i| {
-                let milestone = self.milestone_of(&text(i, "key")).map(|m| text(&m, "title"));
-                tokens.iter().all(|tok| item_matches(i, tok, milestone.as_deref()))
-            })
-            .map(|i| {
+            .map(|i| (i, self.placed(&pid, i)))
+            .filter(|(i, placed)| terms.iter().all(|term| term_matches(i, placed, term)))
+            .collect();
+        match sort {
+            "updated" => kept.sort_by_key(|(i, _)| std::cmp::Reverse(text(i, "updated_at"))),
+            "priority" => kept.sort_by_key(|(i, _)| self.priority_position(&text(i, "priority"))),
+            _ => {}
+        }
+        let rows: Vec<Value> = kept
+            .into_iter()
+            .map(|(i, placed)| {
                 let mut shown = self.item_with_milestone(i.clone());
                 if shown["milestone"].is_null() {
                     shown["milestone"] = json!({ "id": "", "title": "" });
                 }
+                let (slug, title) = placed.plan.unwrap_or_default();
+                shown["plan"] = json!({ "slug": slug, "title": title });
                 project_item_summary(&shown, &fields)
             })
             .collect();
-        let (items, next) = page_vec(std::mem::take(&mut rows), &text(body, "cursor"), limit)?;
+        let (items, next) = page_vec(rows, cursor, limit)?;
+        let next = if next.is_empty() || sort == "new" {
+            next
+        } else {
+            format!("{sort}:{next}")
+        };
         Ok(Json(json!({ "items": items, "next": next })).into_response())
+    }
+
+    /// The module's refusal of a milestone title, plan slug or handle that names nothing, before any item is read.
+    fn check_names(&self, pid: &str, terms: &[Term]) -> Result<(), (StatusCode, &'static str)> {
+        for term in terms {
+            match term.field.as_str() {
+                "milestone" => {
+                    let title = term.value.to_lowercase();
+                    let known = self
+                        .milestones
+                        .iter()
+                        .any(|(p, m)| p == pid && text(m, "title").to_lowercase() == title);
+                    if !known {
+                        return Err((INVALID, "milestone: no milestone of that title in the project"));
+                    }
+                }
+                "plan" => {
+                    let known = self
+                        .documents
+                        .iter()
+                        .any(|(p, d)| p == pid && d["doc_type"] == "plan" && d["slug"] == term.value.as_str());
+                    if !known {
+                        return Err((INVALID, "plan: no plan of that slug in the project"));
+                    }
+                }
+                "owner" | "delegate" | "claimed_for" | "on_behalf_of"
+                    if term.value != self.caller_handle && !self.users.iter().any(|(_, h)| *h == term.value) =>
+                {
+                    return Err((INVALID, "query: no user has that handle"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The milestone, plan and area name of `item`.
+    fn placed(&self, pid: &str, item: &Value) -> Placed {
+        let key = text(item, "key");
+        let area = text(item, "area");
+        Placed {
+            milestone: self.milestone_of(&key).map(|m| text(&m, "title")),
+            plan: self.plan_of(pid, &key),
+            area: self
+                .areas
+                .get(pid)
+                .into_iter()
+                .flatten()
+                .find(|a| a["id"] == area.as_str())
+                .map(|a| text(a, "name"))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The slug and title of the document `key` is a step's task of (`tracker.item_plan`): a step row or a `part-of`
+    /// link, and not a step removed from its plan.
+    fn plan_of(&self, pid: &str, key: &str) -> Option<(String, String)> {
+        let removed = |slug: &str| {
+            self.doc_steps
+                .get(&(pid.to_string(), slug.to_string()))
+                .into_iter()
+                .flatten()
+                .any(|row| row["key"] == key && row.get("position").is_some_and(Value::is_null))
+        };
+        let in_step = |slug: &str| {
+            self.doc_steps
+                .get(&(pid.to_string(), slug.to_string()))
+                .into_iter()
+                .flatten()
+                .any(|row| row["key"] == key)
+        };
+        let linked = |slug: &str| {
+            self.links
+                .iter()
+                .any(|l| l["from"] == key && l["kind"] == "part-of" && l["to_kind"] == "document" && l["to"] == slug)
+        };
+        self.documents
+            .iter()
+            .filter(|(p, _)| p == pid)
+            .map(|(_, d)| (text(d, "slug"), text(d, "title")))
+            .find(|(slug, _)| (in_step(slug) || linked(slug)) && !removed(slug))
+    }
+
+    /// Where `priority` stands in the vocabulary; one it does not hold, none included, is after every position.
+    fn priority_position(&self, priority: &str) -> i64 {
+        self.vocabulary["priorities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["name"] == priority)
+            .and_then(|p| p["position"].as_i64())
+            .unwrap_or(i64::MAX)
     }
 
     pub(super) fn comment(&mut self, key: &str, body: &Value) -> Answer {
@@ -1083,33 +1189,148 @@ fn unquoted(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-/// Whether `item`, on the milestone titled `milestone` (none for `None`), matches one query token.
-fn item_matches(item: &Value, token: &str, milestone: Option<&str>) -> bool {
-    if let Some((field, val)) = token.split_once(':') {
-        let val = unquoted(val);
-        match field {
-            "milestone" => milestone.is_some_and(|title| title.to_lowercase() == val.to_lowercase()),
-            "state" => item["state"] == val,
-            "type" => item["item_type"] == val,
-            "priority" => item["priority"] == val,
-            "flag" => item["flags"].as_array().is_some_and(|f| f.iter().any(|x| x == val)),
-            "area" => item["area"] == val,
-            "owner" => item["owner"] == val,
-            "delegate" => item["delegate"] == val,
-            "claimed_for" => item["claimed_for"] == val,
-            "on_behalf_of" => item["on_behalf_of"] == val,
-            "model" => item["model"] == val,
-            "no" if val == "milestone" => milestone.is_none(),
-            "has" if val == "milestone" => milestone.is_some(),
-            "no" => item[val].as_str().is_some_and(str::is_empty) || item[val].as_array().is_some_and(Vec::is_empty),
-            "has" => {
-                item[val].as_str().is_some_and(|s| !s.is_empty()) || item[val].as_array().is_some_and(|a| !a.is_empty())
-            }
-            _ => false,
+/// One `field:value` token of a list query, `-` negated, or a word (`field` empty).
+pub(super) struct Term {
+    negated: bool,
+    field: String,
+    value: String,
+}
+
+/// `trackerapi::QUERY_FIELDS`, each negatable.
+const QUERY_FIELDS: [&str; 12] = [
+    "state",
+    "type",
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "claimed_for",
+    "on_behalf_of",
+    "model",
+    "milestone",
+    "plan",
+];
+/// `trackerapi::PRESENCE_FIELDS`.
+const PRESENCE_FIELDS: [&str; 10] = [
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "claimed_for",
+    "on_behalf_of",
+    "model",
+    "milestone",
+    "plan",
+];
+const SORTS: [&str; 3] = ["new", "updated", "priority"];
+
+/// `modules/tracker/src/query.rs` `parse`: the terms of `query`, or the refusal it gives before any I/O.
+pub(super) fn parse_query(query: &str) -> Result<Vec<Term>, &'static str> {
+    if query.len() > 512 {
+        return Err("query: at most 512 bytes");
+    }
+    let tokens = split_tokens(query);
+    if tokens.len() > 16 {
+        return Err("query: at most 16 tokens");
+    }
+    let mut terms = Vec::with_capacity(tokens.len());
+    let mut sorts = 0;
+    for token in tokens {
+        let (negated, positive) = match token.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, token),
+        };
+        let is_name = |name: &str| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let Some((field, value)) = positive.split_once(':').filter(|(field, _)| is_name(field)) else {
+            terms.push(Term {
+                negated: false,
+                field: String::new(),
+                value: token.to_string(),
+            });
+            continue;
+        };
+        if negated && !QUERY_FIELDS.contains(&field) {
+            return Err("query: - excludes a value of a filter field only");
         }
-    } else {
-        let hay = format!("{} {}", text(item, "title"), text(item, "body")).to_lowercase();
-        hay.contains(&token.to_lowercase())
+        let value = unquoted(value);
+        if value.is_empty() {
+            return Err("query: a value is needed");
+        }
+        match field {
+            "state" if !STATES.contains(&value) => return Err("state: one of the item states"),
+            "no" if !PRESENCE_FIELDS.contains(&value) => return Err("no: not a presence field"),
+            "has" if !PRESENCE_FIELDS.contains(&value) => return Err("has: not a presence field"),
+            "linked"
+                if value
+                    .rsplit_once('-')
+                    .is_none_or(|(k, n)| k.is_empty() || n.parse::<u64>().is_err()) =>
+            {
+                return Err("linked: not an item key");
+            }
+            "sort" if !SORTS.contains(&value) => return Err("sort: one of new, updated, priority"),
+            "sort" => {
+                sorts += 1;
+                if sorts > 1 {
+                    return Err("sort: at most one");
+                }
+            }
+            "no" | "has" | "linked" => {}
+            field if !QUERY_FIELDS.contains(&field) => return Err("query: unknown field"),
+            _ => {}
+        }
+        terms.push(Term {
+            negated,
+            field: field.to_string(),
+            value: value.to_string(),
+        });
+    }
+    Ok(terms)
+}
+
+/// What an item is on, as a term reads it.
+struct Placed {
+    milestone: Option<String>,
+    plan: Option<(String, String)>,
+    area: String,
+}
+
+/// Whether `item`'s `field` equals `value`, or holds it.
+fn field_is(item: &Value, placed: &Placed, field: &str, value: &str) -> bool {
+    match field {
+        "milestone" => placed
+            .milestone
+            .as_ref()
+            .is_some_and(|title| title.to_lowercase() == value.to_lowercase()),
+        "plan" => placed.plan.as_ref().is_some_and(|(slug, _)| slug == value),
+        "flag" => item["flags"].as_array().is_some_and(|f| f.iter().any(|x| x == value)),
+        "type" => item["item_type"] == value,
+        "area" => item["area"] == value || (!placed.area.is_empty() && placed.area == value),
+        "state" | "priority" | "owner" | "delegate" | "claimed_for" | "on_behalf_of" | "model" => item[field] == value,
+        _ => false,
+    }
+}
+
+fn is_set(item: &Value, placed: &Placed, field: &str) -> bool {
+    match field {
+        "milestone" => placed.milestone.is_some(),
+        "plan" => placed.plan.is_some(),
+        "flag" => item["flags"].as_array().is_some_and(|f| !f.is_empty()),
+        _ => item[field].as_str().is_some_and(|s| !s.is_empty()),
+    }
+}
+
+fn term_matches(item: &Value, placed: &Placed, term: &Term) -> bool {
+    match term.field.as_str() {
+        "" => {
+            let hay = format!("{} {}", text(item, "title"), text(item, "body")).to_lowercase();
+            hay.contains(&term.value.to_lowercase())
+        }
+        "no" => !is_set(item, placed, &term.value),
+        "has" => is_set(item, placed, &term.value),
+        "sort" => true,
+        field => field_is(item, placed, field, &term.value) != term.negated,
     }
 }
 

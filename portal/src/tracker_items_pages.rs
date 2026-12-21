@@ -16,8 +16,8 @@ use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
-    Areas, Candidate, CreateResult, ItemSummary, Milestones, NewItem, Project, Vocabulary, VocabularyValue,
-    DEFAULT_PAGE_LIMIT, STATES,
+    Areas, Candidate, CreateResult, DocumentSummary, ItemSummary, Milestones, NewItem, Project, Vocabulary,
+    VocabularyValue, DEFAULT_PAGE_LIMIT, STATES,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -26,7 +26,7 @@ use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
-use crate::tracker_milestone_groups::chip_options;
+use crate::tracker_milestone_groups::{chip_options, filter_value};
 use crate::tracker_pages::{
     banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key,
     InRepository, ProjectChrome,
@@ -52,6 +52,35 @@ const LIST_FIELDS: [&str; 11] = [
     "updated_at",
     "claimed_for",
     "milestone",
+];
+
+/// The filter a list with no `q` in its URL uses; `?q=` lists everything.
+const DEFAULT_QUERY: &str = "-state:obsolete -state:duplicate";
+
+/// Plan documents the plan chip offers at most; any other plan is reached by typing `plan:<slug>`.
+const PLAN_OPTIONS: i64 = 20;
+
+/// The fields a `-field:value` token excludes (`trackerapi::NEGATABLE_FIELDS`).
+const NEGATABLE_FIELDS: [&str; 12] = [
+    "state",
+    "type",
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "claimed_for",
+    "on_behalf_of",
+    "model",
+    "milestone",
+    "plan",
+];
+
+/// The Sort menu: the `sort:` value and its label; the first is the default and writes no token.
+const SORTS: [(&str, &str); 3] = [
+    ("new", "Newest"),
+    ("updated", "Recently updated"),
+    ("priority", "Priority"),
 ];
 
 /// Public tracker project-item read routes, mounted unconditionally with `optional_session` + `anonymous_limiter`.
@@ -109,7 +138,11 @@ struct ItemsPage {
     project: ProjectChrome,
     base_href: String,
     query: String,
+    /// The URL carried its own `q`, so an empty list is not the default filter's.
+    own_query: bool,
     chips: Vec<FilterChip>,
+    sort_label: &'static str,
+    sorts: Vec<SortOption>,
     banner: Option<Banner>,
     rows: Vec<ItemRow>,
     prev: Option<String>,
@@ -118,11 +151,13 @@ struct ItemsPage {
 
 #[derive(Serialize)]
 struct FilterChip {
-    label: &'static str,
+    label: String,
     value: String,
     clear: Option<String>,
     options: Vec<ChipOption>,
     empty: &'static str,
+    /// The link of a chip that applies its one filter itself, drawn without a menu.
+    toggle: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -133,8 +168,19 @@ pub(crate) struct ChipOption {
     pub(crate) href: String,
     /// A closed milestone: the menu notes it beside the title.
     pub(crate) closed: bool,
-    /// A filter word (`no:milestone`), drawn in the mono face.
+    /// A filter word (`no:milestone`, a plan slug), drawn in the mono face.
     pub(crate) mono: bool,
+    /// A separator is drawn above the option.
+    pub(crate) sep: bool,
+    /// The filter word the option writes, noted beside the label; empty for none.
+    pub(crate) hint: &'static str,
+}
+
+#[derive(Serialize)]
+struct SortOption {
+    label: &'static str,
+    href: String,
+    on: bool,
 }
 
 #[derive(Serialize)]
@@ -226,14 +272,14 @@ async fn read_vocabulary(tracker: &Tracker<'_>) -> Vocabulary {
         .unwrap_or_default()
 }
 
-fn items_href(base: &str, q: &str, cursor: &str, trail: &[String]) -> String {
-    let q = q.trim();
-    if q.is_empty() && cursor.is_empty() && trail.is_empty() {
+/// The list URL; `q` is `None` while the URL has no filter of its own, else it is written even when empty.
+fn items_href(base: &str, q: Option<&str>, cursor: &str, trail: &[String]) -> String {
+    if q.is_none() && cursor.is_empty() && trail.is_empty() {
         return base.to_string();
     }
     let mut query = url::form_urlencoded::Serializer::new(String::new());
-    if !q.is_empty() {
-        query.append_pair("q", q);
+    if let Some(q) = q {
+        query.append_pair("q", q.trim());
     }
     if !cursor.is_empty() {
         query.append_pair("cursor", cursor);
@@ -244,9 +290,14 @@ fn items_href(base: &str, q: &str, cursor: &str, trail: &[String]) -> String {
     format!("{base}?{}", query.finish())
 }
 
+/// The first page of the list filtered by `q`.
+fn filtered_href(base: &str, q: &str) -> String {
+    items_href(base, Some(q), "", &[])
+}
+
 fn items_pager(
     base: &str,
-    q: &str,
+    q: Option<&str>,
     cursor: &str,
     trail: &[String],
     next_cursor: &str,
@@ -311,6 +362,14 @@ fn without_filter(q: &str, field: &str) -> String {
         .join(" ")
 }
 
+fn without_token(q: &str, token: &str) -> String {
+    query_tokens(q)
+        .into_iter()
+        .filter(|tok| *tok != token)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn unquoted(value: &str) -> &str {
     value
         .strip_prefix('"')
@@ -318,7 +377,9 @@ fn unquoted(value: &str) -> &str {
         .unwrap_or(value)
 }
 
+/// `q` with `field:value` added, the value quoted as [`filter_value`] writes it.
 fn with_filter(q: &str, field: &str, value: &str) -> String {
+    let value = filter_value(value).unwrap_or_else(|| value.to_string());
     let trimmed = q.trim();
     if trimmed.is_empty() {
         format!("{field}:{value}")
@@ -333,6 +394,41 @@ fn live_vocab_names(values: &[VocabularyValue]) -> Vec<String> {
     live.into_iter().map(|v| v.name.clone()).collect()
 }
 
+/// The chip of an applied filter: it shows `value` and links to the list without it.
+fn active_chip(base: &str, label: impl Into<String>, value: String, rest: &str, empty: &'static str) -> FilterChip {
+    FilterChip {
+        label: label.into(),
+        value,
+        clear: Some(filtered_href(base, rest)),
+        options: Vec::new(),
+        empty,
+        toggle: None,
+    }
+}
+
+fn menu_chip(label: &'static str, options: Vec<ChipOption>, empty: &'static str) -> FilterChip {
+    FilterChip {
+        label: label.to_string(),
+        value: String::new(),
+        clear: None,
+        options,
+        empty,
+        toggle: None,
+    }
+}
+
+fn option(label: impl Into<String>, href: String) -> ChipOption {
+    ChipOption {
+        group: String::new(),
+        label: label.into(),
+        href,
+        closed: false,
+        mono: false,
+        sep: false,
+        hint: "",
+    }
+}
+
 fn build_chip(
     base: &str,
     q: &str,
@@ -342,32 +438,70 @@ fn build_chip(
     empty: &'static str,
 ) -> FilterChip {
     if let Some(active) = active_filter(q, label) {
-        let cleared = without_filter(q, label);
-        return FilterChip {
-            label,
-            value: display_of(active),
-            clear: Some(items_href(base, &cleared, "", &[])),
-            options: Vec::new(),
-            empty,
-        };
+        let value = display_of(unquoted(active));
+        return active_chip(base, label, value, &without_filter(q, label), empty);
     }
     let options = options
         .into_iter()
-        .map(|(value, opt_label)| ChipOption {
-            group: String::new(),
-            label: opt_label,
-            href: items_href(base, &with_filter(q, label, &value), "", &[]),
-            closed: false,
-            mono: false,
-        })
+        .filter(|(value, _)| filter_value(value).is_some())
+        .map(|(value, opt_label)| option(opt_label, filtered_href(base, &with_filter(q, label, &value))))
         .collect();
-    FilterChip {
-        label,
-        value: String::new(),
-        clear: None,
-        options,
-        empty,
-    }
+    menu_chip(label, options, empty)
+}
+
+/// The fields and tokens of the query's `-field:value` exclusions, in the query's order.
+fn exclusions(q: &str) -> Vec<(&str, &str, &str)> {
+    query_tokens(q)
+        .into_iter()
+        .filter_map(|token| {
+            let (field, value) = token.strip_prefix('-')?.split_once(':')?;
+            (NEGATABLE_FIELDS.contains(&field) && !unquoted(value).is_empty()).then_some((
+                field,
+                unquoted(value),
+                token,
+            ))
+        })
+        .collect()
+}
+
+/// `has:field` or `no:field` applied, as a chip of `field` showing `any` or `none`.
+fn presence_chip(base: &str, q: &str, field: &'static str, empty: &'static str) -> Option<FilterChip> {
+    [("no", "none"), ("has", "any")].into_iter().find_map(|(word, shown)| {
+        let token = format!("{word}:{field}");
+        query_tokens(q)
+            .contains(&token.as_str())
+            .then(|| active_chip(base, field, shown.to_string(), &without_token(q, &token), empty))
+    })
+}
+
+fn sort_of(q: &str) -> &str {
+    active_filter(q, "sort").map_or(SORTS[0].0, unquoted)
+}
+
+fn sort_label(q: &str) -> &'static str {
+    SORTS
+        .iter()
+        .find(|(value, _)| *value == sort_of(q))
+        .map_or(SORTS[0].1, |(_, label)| *label)
+}
+
+fn sort_options(base: &str, q: &str) -> Vec<SortOption> {
+    let rest = without_filter(q, "sort");
+    SORTS
+        .iter()
+        .map(|&(value, label)| {
+            let next = if value == SORTS[0].0 {
+                rest.clone()
+            } else {
+                with_filter(&rest, "sort", value)
+            };
+            SortOption {
+                label,
+                href: filtered_href(base, &next),
+                on: value == sort_of(q),
+            }
+        })
+        .collect()
 }
 
 fn distinct_handles<'a>(
@@ -391,52 +525,67 @@ fn distinct_handles<'a>(
     seen.into_iter().map(|h| (h.clone(), h)).collect()
 }
 
-/// The milestone chip: the project's milestones by roadmap, open first as the module orders them, and `no:milestone`.
-/// Selected, it shows the title and clears the filter.
+/// The milestone chip: any milestone, the project's milestones by roadmap, open first as the module orders them, and
+/// `no:milestone`. Selected, it shows the title, `any` or `none` and clears the filter.
 fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
     let label = "milestone";
-    if query_tokens(q).contains(&"no:milestone") {
-        let rest = query_tokens(q)
-            .into_iter()
-            .filter(|tok| *tok != "no:milestone")
-            .collect::<Vec<_>>()
-            .join(" ");
-        return FilterChip {
-            label,
-            value: "none".to_string(),
-            clear: Some(items_href(base, &rest, "", &[])),
-            options: Vec::new(),
-            empty: "No milestones",
-        };
+    let empty = "No milestones";
+    if let Some(chip) = presence_chip(base, q, label, empty) {
+        return chip;
     }
     if let Some(active) = active_filter(q, label) {
-        return FilterChip {
-            label,
-            value: unquoted(active).to_string(),
-            clear: Some(items_href(base, &without_filter(q, label), "", &[])),
-            options: Vec::new(),
-            empty: "No milestones",
-        };
+        let value = unquoted(active).to_string();
+        return active_chip(base, label, value, &without_filter(q, label), empty);
     }
-    let mut options = chip_options(milestones, |value| {
-        items_href(base, &with_filter(q, label, value), "", &[])
-    });
+    let mut options = chip_options(milestones, |value| filtered_href(base, &with_filter(q, label, value)));
     if !milestones.milestones.is_empty() {
-        options.push(ChipOption {
-            group: String::new(),
-            label: "no:milestone".to_string(),
-            href: items_href(base, &with_filter(q, "no", label), "", &[]),
-            closed: false,
-            mono: true,
-        });
+        let mut any = option("Any milestone", filtered_href(base, &with_filter(q, "has", label)));
+        any.hint = "has:milestone";
+        options.insert(0, any);
+        let mut none = option("no:milestone", filtered_href(base, &with_filter(q, "no", label)));
+        none.mono = true;
+        none.sep = true;
+        options.push(none);
     }
-    FilterChip {
-        label,
-        value: String::new(),
-        clear: None,
-        options,
-        empty: "No milestones",
+    menu_chip(label, options, empty)
+}
+
+/// The "Has delegate" chip: one click writes `has:delegate`. Applied, it clears that token alone.
+fn delegate_chip(base: &str, q: &str) -> FilterChip {
+    let label = "delegate";
+    presence_chip(base, q, label, "").unwrap_or_else(|| {
+        let mut chip = menu_chip(label, Vec::new(), "");
+        chip.toggle = Some(filtered_href(base, &with_filter(q, "has", label)));
+        chip
+    })
+}
+
+/// The plan chip: any plan, no plan and the project's first plan documents by slug.
+fn plan_chip(base: &str, q: &str, plans: &[DocumentSummary]) -> FilterChip {
+    let label = "plan";
+    let empty = "No plans";
+    if let Some(chip) = presence_chip(base, q, label, empty) {
+        return chip;
     }
+    if let Some(active) = active_filter(q, label) {
+        let value = unquoted(active).to_string();
+        return active_chip(base, label, value, &without_filter(q, label), empty);
+    }
+    let mut options: Vec<ChipOption> = [("Any plan", "has"), ("No plan", "no")]
+        .into_iter()
+        .map(|(shown, word)| {
+            let mut opt = option(shown, filtered_href(base, &with_filter(q, word, label)));
+            opt.hint = if word == "has" { "has:plan" } else { "no:plan" };
+            opt
+        })
+        .collect();
+    options.extend(plans.iter().enumerate().map(|(at, plan)| {
+        let mut opt = option(&plan.slug, filtered_href(base, &with_filter(q, label, &plan.slug)));
+        opt.mono = true;
+        opt.sep = at == 0;
+        opt
+    }));
+    menu_chip(label, options, empty)
 }
 
 /// What the filter chips are built from, besides the items listed.
@@ -448,6 +597,7 @@ struct ChipInputs<'a> {
     areas: &'a Areas,
     area_names: &'a HashMap<String, String>,
     milestones: &'a Milestones,
+    plans: &'a [DocumentSummary],
 }
 
 fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip> {
@@ -459,6 +609,7 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
         areas,
         area_names,
         milestones,
+        plans,
     } = *inputs;
     let mut live_areas: Vec<(&str, &str)> = areas
         .areas
@@ -475,7 +626,7 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
             .collect::<Vec<_>>()
     };
 
-    vec![
+    let chips = vec![
         build_chip(
             base,
             q,
@@ -484,7 +635,6 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
             STATES.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
             "No states",
         ),
-        milestone_chip(base, q, milestones),
         build_chip(
             base,
             q,
@@ -520,6 +670,8 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
                 .collect(),
             "No areas",
         ),
+        milestone_chip(base, q, milestones),
+        plan_chip(base, q, plans),
         build_chip(
             base,
             q,
@@ -528,6 +680,7 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
             distinct_handles(user, items, |i| i.owner.as_deref()),
             "No owners on this page",
         ),
+        delegate_chip(base, q),
         build_chip(
             base,
             q,
@@ -536,7 +689,28 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
             distinct_handles(user, items, |i| i.claimed_for.as_deref()),
             "No active claims on this page",
         ),
-    ]
+    ];
+
+    // Each exclusion is its own chip beside its field's; one of a field with no chip goes last.
+    let mut excluded = exclusions(q);
+    let mut all = Vec::with_capacity(chips.len() + excluded.len());
+    let negated = |(field, value, token): (&str, &str, &str)| {
+        let shown = match field {
+            "area" => area_names.get(value).map_or(value, String::as_str),
+            _ => value,
+        };
+        let label = format!("not {field}");
+        active_chip(base, label, shown.to_string(), &without_token(q, token), "")
+    };
+    for chip in chips {
+        let field = chip.label.clone();
+        all.push(chip);
+        let (own, others): (Vec<_>, Vec<_>) = excluded.into_iter().partition(|(f, ..)| *f == field);
+        excluded = others;
+        all.extend(own.into_iter().map(negated));
+    }
+    all.extend(excluded.into_iter().map(negated));
+    all
 }
 
 fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<String, String>, now: u64) -> ItemRow {
@@ -574,6 +748,20 @@ fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<Stri
         delegate: item.delegate.unwrap_or_default(),
         updated,
     }
+}
+
+/// The plan documents the plan chip offers; none when the read fails or runs late.
+async fn read_plans(tracker: &Tracker<'_>, project: &str) -> Vec<DocumentSummary> {
+    read_budget::within(COUNT_BUDGET, "the project's plans", async {
+        match tracker.list_documents(project, "plan", "", "", PLAN_OPTIONS).await {
+            Ok(page) => Ok(Some(page.documents)),
+            Err(OpError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+    .flatten()
+    .unwrap_or_default()
 }
 
 /// The project's milestones for the filter chip; none when the read fails or runs late.
@@ -652,7 +840,8 @@ async fn render_items(
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
     let ItemsParams { q, cursor, trail } = params.ok().map(|Query(p)| p).unwrap_or_default();
-    let query = q.unwrap_or_default();
+    let given = q;
+    let query = given.clone().unwrap_or_else(|| DEFAULT_QUERY.to_string());
     let cursor = cursor.unwrap_or_default();
     let trail = trail_of(trail.as_deref().unwrap_or_default());
     let bearer = match session {
@@ -665,10 +854,11 @@ async fn render_items(
         Under::Repository(InRepository { view, project }) => (false, Some(project), Some(view)),
         Under::Tracker { items_subpath } => (items_subpath, None, None),
     };
-    let (project, areas, milestones, vocabulary, listed, user) = tokio::join!(
+    let (project, areas, milestones, plans, vocabulary, listed, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         read_areas(&tracker, key),
         read_milestones(&tracker, key),
+        read_plans(&tracker, key),
         read_vocabulary(&tracker),
         tracker.list_items(key, &query, &fields, &cursor, DEFAULT_PAGE_LIMIT),
         signed_in(portal, session),
@@ -697,12 +887,15 @@ async fn render_items(
         areas: &areas,
         area_names: &area_names,
         milestones: &milestones,
+        plans: &plans,
     };
+    let sort_label = sort_label(&query);
+    let sorts = sort_options(&base_href, &query);
     match listed {
         Ok(listed) => {
             let now = now_ms();
             let chips = build_chips(&chip_inputs, &listed.items);
-            let (prev, next) = items_pager(&base_href, &query, &cursor, &trail, &listed.next);
+            let (prev, next) = items_pager(&base_href, given.as_deref(), &cursor, &trail, &listed.next);
             let rows = listed
                 .items
                 .into_iter()
@@ -716,7 +909,10 @@ async fn render_items(
                 project: chrome,
                 base_href,
                 query,
+                own_query: given.is_some(),
                 chips,
+                sort_label,
+                sorts,
                 banner: None,
                 rows,
                 prev,
@@ -735,7 +931,10 @@ async fn render_items(
                 project: chrome,
                 base_href,
                 query,
+                own_query: given.is_some(),
                 chips,
+                sort_label,
+                sorts,
                 banner: Some(Banner::err(reason)),
                 rows: Vec::new(),
                 prev: None,

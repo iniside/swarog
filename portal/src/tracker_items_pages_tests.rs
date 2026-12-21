@@ -767,7 +767,7 @@ async fn repository_issues_lists_the_projects_items_under_the_repository() {
 
     let filtered = body(f.get_anon(&format!("{issues_url}?q={}", encoded("state:done"))).await).await;
     assert!(
-        filtered.contains(&format!(r#"href="{issues}" aria-label="Clear state filter""#)),
+        filtered.contains(&format!(r#"href="{issues}?q=" aria-label="Clear state filter""#)),
         "{filtered}"
     );
     assert!(!filtered.contains("ASH-1</a>"), "{filtered}");
@@ -1002,4 +1002,276 @@ async fn item_pages_under_the_repository_answer_anonymous_reads_and_refuse_what_
         f.get_anon(&format!("{issues_url}/1")).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+/// ASH, public: ASH-1 open, ASH-2 obsolete, ASH-3 duplicate, and ASH-4 the step task of the plan `fog-plan`.
+fn seed_filters(f: &Fixture) {
+    let mut state = f.gateway.state.lock().unwrap();
+    let tracker = &mut state.tracker;
+    tracker.add_project("ASH", "Ashfall", true);
+    for (title, state) in [
+        ("Open", "open"),
+        ("Old", "obsolete"),
+        ("Twin", "duplicate"),
+        ("Step", "open"),
+    ] {
+        tracker.add_item("ASH", title, "task", state);
+    }
+    tracker.add_document("ASH", "fog-plan", "plan", "draft", "Fog plan", "Body");
+    tracker.add_document("ASH", "notes", "reference", "draft", "Notes", "Body");
+    tracker.add_doc_step(
+        "ASH",
+        "fog-plan",
+        json!({ "id": "1", "key": "ASH-4", "title": "1: Step", "state": "open" }),
+    );
+}
+
+fn lists(page: &str, key: &str) -> bool {
+    page.contains(&format!(">{key}</a>"))
+}
+
+/// The `q` of the link `marker` belongs to: the nearest `href` before it, or the one opening the same tag.
+fn q_of(page: &str, before: &str) -> String {
+    let at = page.find(before).unwrap_or_else(|| panic!("no {before}: {page}"));
+    let href = page[..at]
+        .rsplit(r#"href=""#)
+        .next()
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let href = href.replace("&amp;", "&").replace("&#x2f;", "/");
+    let url = url::Url::parse(&format!("http://portal{href}")).unwrap();
+    let q = url.query_pairs().find(|(name, _)| name == "q");
+    q.unwrap_or_else(|| panic!("no q in {href}")).1.into_owned()
+}
+
+fn query_sent(f: &Fixture) -> String {
+    let calls = f.tracker_calls();
+    let call = calls.iter().rev().find(|c| c.path.ends_with("/items/list")).unwrap();
+    call.body["query"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn no_q_lists_with_the_default_filter_and_an_empty_q_lists_everything() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    for anonymous in [false, true] {
+        let read = |path: &'static str| {
+            let f = &f;
+            async move {
+                body(if anonymous {
+                    f.get_anon(path).await
+                } else {
+                    f.get(path).await
+                })
+                .await
+            }
+        };
+        let page = read("/t/ASH").await;
+        assert_eq!(query_sent(&f), "-state:obsolete -state:duplicate");
+        assert!(
+            page.contains(r#"name="q" value="-state:obsolete -state:duplicate""#),
+            "{page}"
+        );
+        assert!(
+            lists(&page, "ASH-1") && !lists(&page, "ASH-2") && !lists(&page, "ASH-3"),
+            "{page}"
+        );
+
+        let all = read("/t/ASH?q=").await;
+        assert_eq!(query_sent(&f), "");
+        assert!(lists(&all, "ASH-2") && lists(&all, "ASH-3"), "{all}");
+    }
+
+    // Each negated chip clears its own token, and clearing the last one lists everything.
+    let page = body(f.get("/t/ASH").await).await;
+    assert!(page.contains("not state: <b>obsolete</b>"), "{page}");
+    let clear = |value: &str| format!(r#"" aria-label="Clear not state filter">not state: <b>{value}</b>"#);
+    assert_eq!(q_of(&page, &clear("obsolete")), "-state:duplicate");
+    assert_eq!(q_of(&page, &clear("duplicate")), "-state:obsolete");
+    let one = body(f.get("/t/ASH?q=-state%3Aduplicate").await).await;
+    assert_eq!(q_of(&one, &clear("duplicate")), "");
+    // The positive chip of an excluded field is still offered.
+    assert!(page.contains(">state</button>"), "{page}");
+}
+
+#[tokio::test]
+async fn pager_of_an_empty_q_keeps_it_and_still_lists_everything() {
+    let f = fixture(false, false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        for i in 0..=DEFAULT_PAGE_LIMIT {
+            let kind = if i == 0 { "obsolete" } else { "open" };
+            state.tracker.add_item("ASH", "Item", "task", kind);
+        }
+    }
+    let first = body(f.get_anon("/t/ASH?q=").await).await;
+    let next = pager_href(&first, "Next");
+    assert!(next.starts_with("/t/ASH?q=&cursor="), "{next}");
+    let second = body(f.get_anon(&next).await).await;
+    assert_eq!(query_sent(&f), "");
+    assert!(lists(&second, "ASH-1"), "{second}");
+    assert!(pager_href(&second, "Previous").starts_with("/t/ASH?q="), "{second}");
+}
+
+#[tokio::test]
+async fn plan_chip_offers_plans_and_filters_by_them() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    for anonymous in [false, true] {
+        let page = body(if anonymous {
+            f.get_anon("/t/ASH?q=").await
+        } else {
+            f.get("/t/ASH?q=").await
+        })
+        .await;
+        assert_eq!(q_of(&page, r#"">fog-plan</a>"#), "plan:fog-plan");
+        assert_eq!(q_of(&page, r#"">Any plan "#), "has:plan");
+        assert_eq!(q_of(&page, r#"">No plan "#), "no:plan");
+        assert!(!page.contains(">notes</a>"), "a reference document is no plan: {page}");
+    }
+    let calls = f.tracker_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.path.starts_with("/tracker/public/") && c.path.ends_with("/documents/list")),
+        "{calls:?}"
+    );
+
+    let filtered = body(f.get("/t/ASH?q=plan%3Afog-plan").await).await;
+    assert!(lists(&filtered, "ASH-4") && !lists(&filtered, "ASH-1"), "{filtered}");
+    assert!(filtered.contains("plan: <b>fog-plan</b>"), "{filtered}");
+    let without = body(f.get("/t/ASH?q=no%3Aplan").await).await;
+    assert!(!lists(&without, "ASH-4") && lists(&without, "ASH-1"), "{without}");
+    assert!(without.contains("plan: <b>none</b>"), "{without}");
+
+    let unknown = f.get("/t/ASH?q=plan%3Anotes").await;
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn sort_menu_replaces_the_sort_token() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    let page = body(f.get_anon("/t/ASH?q=type%3Atask%20sort%3Apriority").await).await;
+    assert!(page.contains("Sort: Priority"), "{page}");
+    assert_eq!(q_of(&page, r#"">Newest</a>"#), "type:task");
+    assert_eq!(q_of(&page, r#"">Recently updated</a>"#), "type:task sort:updated");
+
+    let unsorted = body(f.get("/t/ASH").await).await;
+    assert!(unsorted.contains("Sort: Newest"), "{unsorted}");
+    assert_eq!(
+        q_of(&unsorted, r#"">Priority</a>"#),
+        "-state:obsolete -state:duplicate sort:priority"
+    );
+}
+
+#[tokio::test]
+async fn milestone_chip_offers_any_milestone() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    f.gateway.state.lock().unwrap().tracker.add_milestone("ASH", "Alpha");
+    let page = body(f.get_anon("/t/ASH?q=").await).await;
+    assert_eq!(q_of(&page, r#"">Any milestone "#), "has:milestone");
+    let any = body(f.get_anon("/t/ASH?q=has%3Amilestone").await).await;
+    assert!(any.contains("milestone: <b>any</b>"), "{any}");
+}
+
+#[tokio::test]
+async fn filter_links_quote_a_value_holding_a_space() {
+    let f = fixture(false, false).await;
+    let handle = "Lukasz Baran#2260";
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state
+            .tracker
+            .users
+            .push(("user-lukasz".to_string(), handle.to_string()));
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_item("ASH", "His", "task", "open");
+        state.tracker.add_item("ASH", "Theirs", "task", "open");
+        state.tracker.items[0]["owner"] = json!(handle);
+        state.tracker.items[0]["claimed_for"] = json!(handle);
+    }
+    let page = body(f.get("/t/ASH?q=").await).await;
+    for field in ["owner", "claimed_for"] {
+        let token = format!(r#"{field}:"{handle}""#);
+        // The menu option of the handle is the only link labelled with it.
+        let before = format!(r#"">{handle}</a>"#);
+        let marked = page.split(r#"<div class="menu" role="menu">"#).collect::<Vec<_>>();
+        let menu = marked
+            .iter()
+            .find(|menu| menu.contains(&before) && menu.contains(&format!("?q={field}")))
+            .unwrap_or_else(|| panic!("no {field} option: {page}"));
+        assert_eq!(q_of(menu, &before), token);
+
+        let response = f.get(&format!("/t/ASH?q={}", encoded(&token))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let filtered = body(response).await;
+        assert!(lists(&filtered, "ASH-1") && !lists(&filtered, "ASH-2"), "{filtered}");
+        assert!(filtered.contains(&format!("{field}: <b>Lukasz Baran")), "{filtered}");
+
+        let negated = body(f.get(&format!("/t/ASH?q=-{}", encoded(&token))).await).await;
+        assert!(!lists(&negated, "ASH-1") && lists(&negated, "ASH-2"), "{negated}");
+        assert!(negated.contains(&format!("not {field}: <b>Lukasz Baran")), "{negated}");
+    }
+}
+
+#[tokio::test]
+async fn has_delegate_chip_writes_its_token_and_clears_only_it() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    f.gateway.state.lock().unwrap().tracker.items[0]["delegate"] = json!(HANDLE);
+    let page = body(f.get_anon("/t/ASH?q=").await).await;
+    assert_eq!(q_of(&page, r#"">Has delegate</a>"#), "has:delegate");
+    let applied = body(f.get_anon("/t/ASH?q=type%3Atask%20has%3Adelegate").await).await;
+    assert!(lists(&applied, "ASH-1") && !lists(&applied, "ASH-4"), "{applied}");
+    assert!(!applied.contains(">Has delegate</a>"), "{applied}");
+    assert_eq!(q_of(&applied, r#"" aria-label="Clear delegate filter""#), "type:task");
+}
+
+#[tokio::test]
+async fn sort_menu_reads_a_quoted_sort_value() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    let page = body(f.get_anon("/t/ASH?q=sort%3A%22updated%22").await).await;
+    assert!(page.contains("Sort: Recently updated"), "{page}");
+    assert!(page.contains(r#"aria-checked="true""#), "{page}");
+}
+
+#[tokio::test]
+async fn empty_list_wording_is_true_for_an_empty_project_and_a_filtered_one() {
+    let f = fixture(false, false).await;
+    f.gateway
+        .state
+        .lock()
+        .unwrap()
+        .tracker
+        .add_project("ASH", "Ashfall", true);
+    let plain = body(f.get_anon("/t/ASH").await).await;
+    assert!(plain.contains("No items to show"), "{plain}");
+    assert!(!plain.contains("No matching items"), "{plain}");
+    let all = body(f.get_anon("/t/ASH?q=").await).await;
+    assert!(all.contains("This project has no items yet."), "{all}");
+    let filtered = body(f.get_anon("/t/ASH?q=type%3Abug").await).await;
+    assert!(filtered.contains("No matching items"), "{filtered}");
+}
+
+#[tokio::test]
+async fn a_failed_plan_read_leaves_the_list_and_the_built_in_plan_options() {
+    let f = fixture(false, false).await;
+    seed_filters(&f);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/documents/list"));
+    }
+    let response = f.get("/t/ASH?q=").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    assert!(lists(&page, "ASH-4"), "{page}");
+    assert_eq!(q_of(&page, r#"">Any plan "#), "has:plan");
+    assert!(!page.contains(">fog-plan</a>"), "{page}");
 }

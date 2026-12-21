@@ -36,20 +36,20 @@ pub(crate) fn grouped<'a>(rows: impl IntoIterator<Item = &'a MilestoneRow>) -> V
         .collect()
 }
 
-/// A milestone title as a filter value: double-quoted when it holds whitespace. A title holding a double quote cannot
+/// `value` as a filter token writes it: double-quoted when it holds whitespace. A value holding a double quote cannot
 /// be written in the filter box, so it has none.
-fn filter_value(title: &str) -> Option<String> {
-    if title.contains('"') {
+pub(crate) fn filter_value(value: &str) -> Option<String> {
+    if value.contains('"') {
         None
-    } else if title.contains(char::is_whitespace) {
-        Some(format!("\"{title}\""))
+    } else if value.contains(char::is_whitespace) {
+        Some(format!("\"{value}\""))
     } else {
-        Some(title.to_string())
+        Some(value.to_string())
     }
 }
 
 /// The milestone chip's options, grouped: every milestone the filter box can name. `href_of` is the link that filters
-/// by that value.
+/// by that title.
 pub(crate) fn chip_options(milestones: &Milestones, href_of: impl Fn(&str) -> String) -> Vec<ChipOption> {
     let nameable = milestones
         .milestones
@@ -57,14 +57,14 @@ pub(crate) fn chip_options(milestones: &Milestones, href_of: impl Fn(&str) -> St
         .filter(|row| filter_value(&row.milestone.title).is_some());
     grouped(nameable)
         .into_iter()
-        .filter_map(|(group, row)| {
-            Some(ChipOption {
-                group,
-                label: row.milestone.title.clone(),
-                href: href_of(&filter_value(&row.milestone.title)?),
-                closed: row.milestone.state == "closed",
-                mono: false,
-            })
+        .map(|(group, row)| ChipOption {
+            group,
+            label: row.milestone.title.clone(),
+            href: href_of(&row.milestone.title),
+            closed: row.milestone.state == "closed",
+            mono: false,
+            sep: false,
+            hint: "",
         })
         .collect()
 }

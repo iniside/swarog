@@ -94,6 +94,12 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.editRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/edit" },
     Route { wire: "tracker.setRoadmapState", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/state" },
     Route { wire: "tracker.deleteRoadmap", method: Method::Post, path: "/tracker/projects/{id}/roadmaps/delete" },
+    Route { wire: "tracker.listViews", method: Method::Post, path: "/tracker/projects/{id}/views/list" },
+    Route { wire: "tracker.publicViews", method: Method::Post, path: "/tracker/public/projects/{id}/views/list" },
+    Route { wire: "tracker.createView", method: Method::Post, path: "/tracker/projects/{id}/views" },
+    Route { wire: "tracker.editView", method: Method::Post, path: "/tracker/projects/{id}/views/edit" },
+    Route { wire: "tracker.deleteView", method: Method::Post, path: "/tracker/projects/{id}/views/delete" },
+    Route { wire: "tracker.shareView", method: Method::Post, path: "/tracker/projects/{id}/views/share" },
 ];
 
 fn route(wire: &str) -> &'static Route {
@@ -639,6 +645,67 @@ impl Tracker<'_> {
             &body,
         )
         .await
+    }
+
+    /// The saved views of `project` the caller sees: shared ones, then the caller's own; anonymous reads the shared ones
+    /// of a public project.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn list_views(&self, project: &str) -> Result<SavedViews, OpError> {
+        self.call_dual_at("tracker.listViews", "tracker.publicViews", "{id}", project, &json!({}))
+            .await
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn create_view(
+        &self,
+        project: &str,
+        fields: &ViewFields<'_>,
+        shared: bool,
+    ) -> Result<SavedView, OpError> {
+        let body = json!({
+            "name": fields.name,
+            "query": fields.query,
+            "columns": fields.columns,
+            "shared": shared,
+        });
+        self.call_user_at("tracker.createView", "{id}", project, &body).await
+    }
+
+    /// Replaces the name, query and columns of `view` read at `expected_version`.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn edit_view(
+        &self,
+        project: &str,
+        view: &str,
+        expected_version: i64,
+        fields: &ViewFields<'_>,
+    ) -> Result<SavedView, OpError> {
+        let body = json!({
+            "view": view,
+            "expected_version": expected_version,
+            "name": fields.name,
+            "query": fields.query,
+            "columns": fields.columns,
+        });
+        self.call_user_at("tracker.editView", "{id}", project, &body).await
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn delete_view(&self, project: &str, view: &str, expected_version: i64) -> Result<(), OpError> {
+        let body = json!({ "view": view, "expected_version": expected_version });
+        self.send_user_at("tracker.deleteView", "{id}", project, &body).await
+    }
+
+    /// Turns the caller's private `view` into a shared one.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn share_view(
+        &self,
+        project: &str,
+        view: &str,
+        expected_version: i64,
+    ) -> Result<SavedView, OpError> {
+        let body = json!({ "view": view, "expected_version": expected_version });
+        self.call_user_at("tracker.shareView", "{id}", project, &body).await
     }
 
     /// The milestones of `project` with their counts over the items the caller reads.

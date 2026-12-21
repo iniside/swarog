@@ -196,6 +196,9 @@ pub(crate) struct ItemSummary {
     /// Selected, an item on no milestone answers an [`ItemMilestone`] with an empty id and title.
     #[serde(default)]
     pub(crate) milestone: Option<ItemMilestone>,
+    /// Selected, an item that is no plan step's task answers an [`ItemPlan`] with an empty slug and title.
+    #[serde(default)]
+    pub(crate) plan: Option<ItemPlan>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -509,6 +512,45 @@ pub(crate) struct DocumentRevision {
 pub(crate) struct RevisionPage {
     pub(crate) revisions: Vec<DocumentRevision>,
     pub(crate) next: String,
+}
+
+/// `trackerapi::ItemPlan`: the document an item is a step's task of; empty slug and title for none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct ItemPlan {
+    pub(crate) slug: String,
+    pub(crate) title: String,
+}
+
+/// `trackerapi::SavedView`: a list query and columns, private to one user or shared with the project.
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct SavedView {
+    pub(crate) id: String,
+    pub(crate) project: String,
+    pub(crate) name: String,
+    pub(crate) query: String,
+    pub(crate) columns: Vec<String>,
+    pub(crate) shared: bool,
+    pub(crate) mine: bool,
+    pub(crate) created_by: String,
+    pub(crate) version: i64,
+    pub(crate) created_at: String,
+    pub(crate) updated_at: String,
+}
+
+/// `trackerapi::SavedViews`: shared views first, each group by name ignoring case.
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct SavedViews {
+    pub(crate) views: Vec<SavedView>,
+}
+
+/// What a create or an edit of a saved view stores.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) struct ViewFields<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) query: &'a str,
+    pub(crate) columns: &'a [String],
 }
 
 /// `trackerapi::ItemMilestone`: the milestone an item is on, as the item shows it.
