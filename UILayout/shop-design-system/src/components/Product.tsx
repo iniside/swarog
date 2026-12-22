@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cx } from '../lib/cx';
 import { Badge, toneDot, toneText } from './Feedback';
@@ -70,8 +71,55 @@ const shapes: Record<SilhouetteShape, ReactNode> = {
   ),
 };
 
+/** Waits before a failed picture is asked for again; after the last the shape stays. */
+export const PICTURE_RETRY_MS = [2000, 4000, 8000];
+
+function Silhouette({ shape, name }: { shape: SilhouetteShape; name: string }) {
+  return (
+    <svg role="img" aria-label={name} viewBox="0 0 120 120" className="relative size-3/5">
+      {shapes[shape]}
+    </svg>
+  );
+}
+
+/** A picture over the shape, which holds its place until it has loaded and stays when it cannot. */
+function Picture({ src, alt, shape }: { src: string; alt: string; shape: SilhouetteShape }) {
+  const [attempt, setAttempt] = useState(0);
+  const [phase, setPhase] = useState<'asking' | 'loaded' | 'waiting' | 'failed'>('asking');
+  useEffect(() => {
+    if (phase !== 'waiting') return;
+    // Spread out: pictures refused together must not all come back together.
+    const wait = PICTURE_RETRY_MS[attempt]! * (1 + Math.random() / 2);
+    const timer = setTimeout(() => {
+      setAttempt(attempt + 1);
+      setPhase('asking');
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [phase, attempt]);
+  const loaded = phase === 'loaded';
+  return (
+    <>
+      {loaded ? null : <Silhouette shape={shape} name={alt} />}
+      {phase === 'asking' || loaded ? (
+        <img
+          key={attempt}
+          src={src}
+          alt={loaded ? alt : ''}
+          loading="lazy"
+          decoding="async"
+          className={cx('absolute inset-0 size-full object-contain', !loaded && 'opacity-0')}
+          onLoad={() => setPhase('loaded')}
+          onError={() => setPhase(attempt < PICTURE_RETRY_MS.length ? 'waiting' : 'failed')}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export interface ImageSlotProps {
   shape: SilhouetteShape;
+  /** The picture's address; without one the shape is drawn. */
+  image?: string;
   ratio?: SlotRatio;
   alt: string;
   lit?: boolean;
@@ -79,7 +127,7 @@ export interface ImageSlotProps {
   className?: string;
 }
 
-export function ImageSlot({ shape, ratio = 'square', alt, lit = false, caption, className }: ImageSlotProps) {
+export function ImageSlot({ shape, image, ratio = 'square', alt, lit = false, caption, className }: ImageSlotProps) {
   // A caller that sets its own width (w-*, size-*) wins: Tailwind would otherwise let w-full override size-*.
   const sized = /(^|\s)(?:[a-z0-9]+:)*(?:w|size)-/.test(className ?? '');
   return (
@@ -92,9 +140,7 @@ export function ImageSlot({ shape, ratio = 'square', alt, lit = false, caption, 
       )}
     >
       <span aria-hidden="true" className={cx('absolute inset-x-1/4 bottom-0 h-1/2 rounded-pill bg-accent opacity-10 blur-3xl transition motion-heat', lit && 'opacity-30')} />
-      <svg role="img" aria-label={alt} viewBox="0 0 120 120" className="relative size-3/5">
-        {shapes[shape]}
-      </svg>
+      {image ? <Picture key={image} src={image} alt={alt} shape={shape} /> : <Silhouette shape={shape} name={alt} />}
       {caption ? <span className="absolute bottom-2 left-2 type-caption text-muted">{caption}</span> : null}
     </div>
   );
@@ -142,6 +188,7 @@ export interface ProductCardProps {
   name: string;
   subtitle?: string;
   shape: SilhouetteShape;
+  image?: { src: string; alt: string };
   price: ReactNode;
   stock?: ReactNode;
   badge?: string;
@@ -151,11 +198,11 @@ export interface ProductCardProps {
   className?: string;
 }
 
-export function ProductCard({ name, subtitle, shape, price, stock, badge, reason, link, actions, className }: ProductCardProps) {
+export function ProductCard({ name, subtitle, shape, image, price, stock, badge, reason, link, actions, className }: ProductCardProps) {
   return (
     <article className={cx('group flex flex-col gap-3 wrap-break-word rounded-skin border-skin border-line bg-surface p-3 transition motion-strike hover:border-accent', className)}>
       <div className="relative">
-        <ImageSlot shape={shape} alt={name} />
+        <ImageSlot shape={shape} image={image?.src} alt={image?.alt ?? name} />
         {badge ? <Badge className="absolute left-2 top-2">{badge}</Badge> : null}
       </div>
       <div className="flex flex-1 flex-col gap-2">

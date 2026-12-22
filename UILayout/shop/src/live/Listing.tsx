@@ -80,6 +80,7 @@ function Catalogue({ families }: { families: LiveCard[] }) {
                   subtitle={summary(localized(card.tagline, lang))}
                   badge={localized(card.badge, lang) || undefined}
                   shape="neutral"
+                  image={card.image && { src: card.image.path, alt: localized(card.image.alt, lang, localized(card.names, lang, card.name)) }}
                   price={
                     <Price
                       amount={prices.map(({ price, currency: code, from }) => (from ? `${t.product.from} ${moneyIn(price, code)}` : moneyIn(price, code))).join(' / ')}

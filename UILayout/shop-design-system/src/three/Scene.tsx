@@ -1,7 +1,7 @@
-import { Component, Suspense, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Component, Suspense, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { Box3, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, Vector3 } from 'three';
+import { Box3, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, Texture, Vector3 } from 'three';
 import type { Group, Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -12,8 +12,12 @@ import { anchors, buildParts } from './procedural';
 import type { EngravingPlace, Role, Silhouette } from './procedural';
 
 export interface SceneProps {
-  shape: Silhouette;
+  /** Absent for a model of its own materials. */
+  shape?: Silhouette;
   modelUrl?: string;
+  /** `modelUrl` keeps its materials, and nothing stands in for it. */
+  own?: boolean;
+  onReady?: () => void;
   wood: WoodId;
   finish: FinishId;
   engraving: string;
@@ -172,6 +176,54 @@ function Gltf({ url, materials }: { url: string; materials: Materials }) {
   return <primitive object={scene} />;
 }
 
+function dispose(root: Object3D) {
+  root.traverse((node) => {
+    if (!(node instanceof Mesh)) return;
+    node.geometry.dispose();
+    for (const material of [node.material].flat()) {
+      for (const value of Object.values(material)) {
+        if (!(value instanceof Texture)) continue;
+        value.dispose();
+        if (typeof ImageBitmap !== 'undefined' && value.image instanceof ImageBitmap) value.image.close();
+      }
+      material.dispose();
+    }
+  });
+}
+
+/** Loaded past the loader's cache, so leaving the view frees it. */
+function OwnModel({ url, onReady, onFail }: { url: string; onReady: () => void; onFail: () => void }) {
+  const [model, setModel] = useState<Object3D | null>(null);
+  const fit = useContext(FitContext);
+  const report = useRef({ onReady, onFail });
+  report.current = { onReady, onFail };
+  useEffect(() => {
+    let live = true;
+    let loaded: Object3D | undefined;
+    new GLTFLoader().load(
+      url,
+      (gltf) => {
+        if (!live) return dispose(gltf.scene);
+        loaded = gltf.scene;
+        setModel(gltf.scene);
+        report.current.onReady();
+      },
+      undefined,
+      () => {
+        if (live) report.current.onFail();
+      },
+    );
+    return () => {
+      live = false;
+      if (loaded) dispose(loaded);
+    };
+  }, [url]);
+  useLayoutEffect(() => {
+    if (model) fit(model);
+  }, [model, fit]);
+  return model ? <primitive object={model} /> : null;
+}
+
 class Guard extends Component<{ fallback: ReactNode; onFail?: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -264,13 +316,13 @@ function Lights({ palette }: { palette: Palette }) {
 }
 
 export default function Scene(props: SceneProps) {
-  const { shape, modelUrl, palette, still, onFail } = props;
+  const { shape, modelUrl, own, palette, still, onFail, onReady = () => {} } = props;
   const materials = useMaterials();
   useEffect(() => () => Object.values(materials).forEach((m) => m.dispose()), [materials]);
-  const procedural = <Procedural shape={shape} materials={materials} />;
-  const overlay = (
+  const procedural = shape ? <Procedural shape={shape} materials={materials} /> : null;
+  const overlay = shape ? (
     <Engraving shape={shape} place={props.engravingPlace} text={props.engraving} font={props.engravingFont} palette={palette} host={props.host} />
-  );
+  ) : null;
   return (
     <Canvas
       frameloop="demand"
@@ -278,12 +330,15 @@ export default function Scene(props: SceneProps) {
       camera={{ position: [0, 0.35, props.zoom], fov: 32, near: 0.1, far: 50 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
       aria-hidden="true"
+      onCreated={own ? ({ gl }) => gl.domElement.addEventListener('webglcontextlost', onFail) : undefined}
     >
       <Lights palette={palette} />
       <MaterialDriver materials={materials} palette={palette} wood={props.wood} finish={props.finish} still={still} />
       <Rig yaw={props.yaw} pitch={props.pitch} zoom={props.zoom} still={still} spin={props.spin} resetKey={props.resetKey}>
         <FitFrame overlay={overlay}>
-          {modelUrl ? (
+          {own && modelUrl ? (
+            <OwnModel key={modelUrl} url={modelUrl} onReady={onReady} onFail={onFail} />
+          ) : modelUrl ? (
             <Guard key={modelUrl} fallback={procedural} onFail={onFail}>
               <Suspense fallback={procedural}>
                 <Gltf url={modelUrl} materials={materials} />

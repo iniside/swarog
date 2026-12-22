@@ -31,7 +31,8 @@ so it can be embedded without touching the host page's address.
 
 A second build of this folder shows the real catalogue of a Swarog server: one card per product family with the lowest
 price among its variants in stock, and a page that picks a variant by its axes, with price, stock and VAT rate, whose address names the chosen
-variant; nothing from the mock data. It is a different entry (`live.html`, `src/live/`), chosen at
+variant; nothing from the mock data. Cards and pages show the store's pictures, with the neutral shape where there
+is none or it cannot be loaded, and a product's own 3D model on request (`three` loads with it). It is a different entry (`live.html`, `src/live/`), chosen at
 build time; if its config or the server fails it shows an error with a retry, never mock data.
 
 ```bash

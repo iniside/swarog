@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { JSX, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { cx } from '../lib/cx';
 import { Icon } from '../icons';
@@ -7,6 +7,7 @@ import type { IconName } from '../icons';
 import { Badge, Skeleton } from './Feedback';
 import { ImageSlot } from './Product';
 import { usePalette } from '../three/palette';
+import type { Silhouette } from '../three/procedural';
 
 const Scene = lazy(() => import('../three/Scene'));
 
@@ -19,10 +20,15 @@ export interface Viewer3DLabels {
   zoomOut: string;
 }
 
-export interface Viewer3DProps {
-  shape: 'knife' | 'pan' | 'axe' | 'tool' | 'hook' | 'candle' | 'bottle';
+/**
+ * Either the procedural model of `shape`, painted in `wood` and `finish`, or with `stand` a real
+ * model that keeps its own materials: `stand` is what is drawn while it loads and when it cannot.
+ */
+export type Viewer3DProps = Viewer3DLook &
+  ({ shape: Silhouette; model?: string; stand?: never } | { model: string; stand: (state: 'loading' | 'failed') => ReactNode; shape?: never });
+
+interface Viewer3DLook {
   alt: string;
-  model?: string;
   wood?: 'oak' | 'walnut' | 'ash';
   finish?: 'satin' | 'forge';
   engraving?: string;
@@ -49,7 +55,10 @@ function hasWebGL(): boolean {
   if (typeof document === 'undefined') return false;
   try {
     const canvas = document.createElement('canvas');
-    return Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    // A browser holds few contexts at once.
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return Boolean(gl);
   } catch {
     return false;
   }
@@ -84,6 +93,7 @@ export function Viewer3D({
   shape,
   alt,
   model,
+  stand,
   wood = 'walnut',
   finish = 'satin',
   engraving = '',
@@ -93,10 +103,11 @@ export function Viewer3D({
   spin = false,
   labels,
   className,
-}: Viewer3DProps): JSX.Element {
+}: Viewer3DProps): ReactNode {
   const reduced = useReducedMotion() ?? false;
   const [webgl] = useState(hasWebGL);
   const [modelFailed, setModelFailed] = useState(false);
+  const [modelReady, setModelReady] = useState(false);
   const [pose, setPose] = useState(POSE);
   const [resetKey, setResetKey] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -109,7 +120,10 @@ export function Viewer3D({
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
 
-  useEffect(() => setModelFailed(false), [model]);
+  useEffect(() => {
+    setModelFailed(false);
+    setModelReady(false);
+  }, [model]);
 
   const setFrame = useCallback((node: HTMLDivElement | null) => {
     frame.current = node;
@@ -213,8 +227,8 @@ export function Viewer3D({
     event.preventDefault();
   };
 
-  const fallback = <ImageSlot shape={shape} ratio={ratio} alt={alt} caption={labels.unavailable} className={className} />;
-  if (!webgl) return fallback;
+  const fallback = stand ? stand('failed') : <ImageSlot shape={shape} ratio={ratio} alt={alt} caption={labels.unavailable} className={className} />;
+  if (!webgl || (stand && modelFailed)) return fallback;
 
   const skeleton = <Skeleton className="absolute inset-0 rounded-none" />;
 
@@ -243,6 +257,7 @@ export function Viewer3D({
             <Suspense fallback={skeleton}>
               <Scene
                 shape={shape}
+                own={stand !== undefined}
                 modelUrl={model && !modelFailed ? model : undefined}
                 wood={wood}
                 finish={finish}
@@ -258,12 +273,14 @@ export function Viewer3D({
                 palette={palette}
                 host={host}
                 onFail={() => setModelFailed(true)}
+                onReady={() => setModelReady(true)}
               />
             </Suspense>
           ) : (
             skeleton
           )}
         </div>
+        {stand && !modelReady ? <div className="pointer-events-none absolute inset-0">{stand('loading')}</div> : null}
         <div className="pointer-events-none absolute left-3 top-3 flex max-w-3/4 flex-col items-start gap-1">
           <Badge tone="neutral">{labels.badge}</Badge>
           <p id={hintId} className="type-caption text-muted">

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { buttonClass } from '@kovan/ds/components/Button';
 import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
-import { ImageSlot, Price, StockIndicator, VariantPicker } from '@kovan/ds/components/Product';
+import { Price, StockIndicator, VariantPicker } from '@kovan/ds/components/Product';
 import { SpecTable } from '@kovan/ds/components/ProductDetail';
 import { Icon } from '@kovan/ds/icons';
 import { ApiError } from '../api/error';
@@ -12,6 +12,7 @@ import { useI18n, useText } from '../i18n/core';
 import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
+import { Gallery } from './Gallery';
 import { liveText } from './text';
 import { useFamily } from './useFamily';
 
@@ -98,15 +99,25 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
   const tagline = localized(family.tagline, lang);
   const care = localized(family.care, lang);
   const specs = family.specs.map((row) => ({ label: localized(row.label, lang), value: localized(row.value, lang) })).filter((row) => row.label && row.value);
+  const tags = family.tags.map((tag) => localized(tag, lang)).filter(Boolean);
   const gone = !chosen && family.variants.length > 0;
   return (
     <article className="grid grid-cols-1 gap-8 md:grid-cols-2">
-      <ImageSlot shape="neutral" alt={name} />
+      <Gallery of={chosen?.id ?? ''} media={chosen?.media ?? []} name={name} />
       <div className="flex min-w-0 flex-col gap-4 wrap-break-word">
         {category && <p className="type-caption text-muted uppercase">{category}</p>}
         {badge && <Badge className="w-fit">{badge}</Badge>}
         <h1 className="type-display-lg">{name}</h1>
         {tagline && <p className="type-body-lg">{tagline}</p>}
+        {tags.length > 0 && (
+          <ul aria-label={x.tags} className="flex flex-wrap gap-2">
+            {tags.map((tag, n) => (
+              <li key={n}>
+                <Badge tone="neutral">{tag}</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
         <div aria-live="polite" className="flex flex-col gap-2">
           {chosen && <Offer variant={chosen} />}
           {gone && (

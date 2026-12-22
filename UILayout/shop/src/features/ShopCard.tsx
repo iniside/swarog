@@ -12,6 +12,8 @@ export interface ShopCardProps {
   nameNode?: ReactNode;
   subtitle: string;
   shape: SilhouetteShape;
+  /** The card layout's picture. */
+  image?: { src: string; alt: string };
   price: ReactNode;
   stock: number;
   badge?: string;
@@ -21,7 +23,7 @@ export interface ShopCardProps {
 }
 
 /** A product card or row from plain values: it knows no catalogue. */
-export function ShopCard({ to, name, nameNode, subtitle, shape, price, stock, badge, reason, actions, layout = 'card' }: ShopCardProps) {
+export function ShopCard({ to, name, nameNode, subtitle, shape, image, price, stock, badge, reason, actions, layout = 'card' }: ShopCardProps) {
   const level = useStock()(stock);
   const stockNode = <StockIndicator tone={level.tone} label={level.label} />;
 
@@ -51,6 +53,7 @@ export function ShopCard({ to, name, nameNode, subtitle, shape, price, stock, ba
       name={name}
       subtitle={subtitle}
       shape={shape}
+      image={image}
       badge={badge}
       reason={reason}
       price={price}

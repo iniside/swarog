@@ -31,12 +31,24 @@ export interface LiveOption {
   vatRateBp?: number;
 }
 
+/** A file of the shop, at `path` on the origin that answered. */
+export interface LiveImage {
+  path: string;
+  alt: LocalText;
+}
+
+export interface LiveMedia extends LiveImage {
+  kind: 'image' | 'model';
+}
+
 export interface LiveVariant extends LiveOption {
   axes: LiveLabelledAxis[];
   /** The product's words of no stated language. */
   title: string;
   description: string;
   localDescription: LocalText;
+  /** Pictures and the 3D model, in the feeder's order. */
+  media: LiveMedia[];
 }
 
 interface LiveHead {
@@ -49,12 +61,14 @@ interface LiveHead {
 }
 
 export interface LiveCard extends LiveHead {
+  image?: LiveImage;
   variants: LiveOption[];
 }
 
 export interface LiveFamily extends LiveHead {
   description: LocalText;
   care: LocalText;
+  tags: LocalText[];
   specs: { label: LocalText; value: LocalText }[];
   /** The ones on sale; empty when none is. */
   variants: LiveVariant[];
@@ -106,6 +120,19 @@ function axis(value: unknown): LiveLabelledAxis {
   return { axis: id(view.axis), value: id(view.value), axisLabel: localText(view.axis_label), valueLabel: localText(view.value_label) };
 }
 
+function image(value: unknown): LiveImage {
+  const view = fields(value);
+  return { path: id(view.path), alt: localText(view.alt) };
+}
+
+/** A kind this page cannot show is left out. */
+function media(value: unknown): LiveMedia[] {
+  return list(value).flatMap((item) => {
+    const { kind } = fields(item);
+    return kind === 'image' || kind === 'model' ? [{ kind, ...image(item) }] : [];
+  });
+}
+
 function head(view: Fields): LiveHead {
   return {
     id: id(view.id),
@@ -124,7 +151,7 @@ export function toCard(value: unknown): LiveCard {
     return { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp) };
   });
   if (variants.length === 0) throw malformed();
-  return { ...head(view), variants };
+  return { ...head(view), image: view.image === undefined ? undefined : image(view.image), variants };
 }
 
 function toVariant(value: unknown): LiveVariant {
@@ -137,6 +164,7 @@ function toVariant(value: unknown): LiveVariant {
     title: text(title),
     description: text(description),
     localDescription: localText(fields(v.texts).description),
+    media: media(v.media),
     axes: list(v.axes).map(axis),
     ...amounts(price, currency, fields(stock).available, v.vat_rate_bp),
   };
@@ -149,6 +177,7 @@ export function toFamily(value: unknown): LiveFamily {
     ...head(view),
     description: localText(view.description),
     care: localText(view.care),
+    tags: list(view.tags).map(localText),
     specs: list(view.specs).map((item) => {
       const { label, value: cell } = fields(item);
       return { label: localText(label), value: localText(cell) };
