@@ -39,9 +39,15 @@ async function apiKey(): Promise<string> {
   return key;
 }
 
-export type Post = (path: string, body: unknown) => Promise<unknown>;
+export interface Connection {
+  get: (path: string) => Promise<unknown>;
+  post: (path: string, body: unknown) => Promise<unknown>;
+}
 
-export async function connect(): Promise<Post> {
+export async function connect(): Promise<Connection> {
   const key = await apiKey();
-  return (path, body) => requestJson(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Key': key }, body: JSON.stringify(body) });
+  return {
+    get: (path) => requestJson(path, { headers: { 'X-Api-Key': key } }),
+    post: (path, body) => requestJson(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Key': key }, body: JSON.stringify(body) }),
+  };
 }

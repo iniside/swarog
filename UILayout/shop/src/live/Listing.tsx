@@ -30,6 +30,7 @@ function Catalogue({ products }: { products: LiveProduct[] }) {
 
   if (products.length === 0) return <Empty illustration="empty-list" title={x.nothingTitle} body={x.nothingBody} />;
 
+  const filters = params.size > 0 ? `?${params}` : '';
   const currency = singleCurrency(products);
   const steps = currency ? priceSteps(products) : [];
   const list = refine(products, { max, stock, sort });
@@ -73,7 +74,7 @@ function Catalogue({ products }: { products: LiveProduct[] }) {
             {list.map((product) => (
               <li key={product.id} className="grid grid-cols-1">
                 <ShopCard
-                  to={`/product/${encodeURIComponent(product.id)}`}
+                  to={`/product/${encodeURIComponent(product.id)}${filters}`}
                   name={product.title}
                   subtitle={summary(product.description)}
                   shape="neutral"

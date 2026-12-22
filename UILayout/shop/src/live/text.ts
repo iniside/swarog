@@ -8,6 +8,9 @@ export const liveText = {
     defaultOrder: 'Default order',
     nothingTitle: 'Nothing on sale yet',
     nothingBody: 'The shelves are empty right now. Come back later.',
+    notOnSale: 'Not on sale',
+    noProductTitle: 'No such product',
+    noProductBody: 'The shop has no product at this address.',
   },
   pl: {
     home: 'KOVAN, wszystkie produkty',
@@ -18,5 +21,8 @@ export const liveText = {
     defaultOrder: 'Kolejność domyślna',
     nothingTitle: 'Nic jeszcze nie jest w sprzedaży',
     nothingBody: 'Półki są teraz puste. Zajrzyj później.',
+    notOnSale: 'Nie jest w sprzedaży',
+    noProductTitle: 'Nie ma takiego produktu',
+    noProductBody: 'Sklep nie ma produktu pod tym adresem.',
   },
 };
