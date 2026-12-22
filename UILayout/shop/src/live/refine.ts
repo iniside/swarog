@@ -1,5 +1,7 @@
-/** Price, stock and sort, applied in the browser over the whole list. */
-import type { LiveProduct } from './catalog';
+/** Price, stock and sort, applied in the browser over the whole list of families. */
+import type { LiveCard, LiveOption } from './catalog';
+import { fromPrices } from './family';
+import type { FromPrice } from './family';
 
 export type LiveSort = 'default' | 'price_asc' | 'price_desc';
 
@@ -9,15 +11,29 @@ export interface Refinement {
   sort: LiveSort;
 }
 
-/** The one currency of every offer. With several, amounts do not compare and there is no price filter. */
-export function singleCurrency(products: LiveProduct[]): string | undefined {
-  const first = products[0]?.currency;
-  return products.every((p) => p.currency === first) ? first : undefined;
+export interface Listed {
+  card: LiveCard;
+  /** What the card says it costs, one entry per currency. */
+  prices: FromPrice[];
+  /** The variants that satisfy the price and the stock control together. */
+  matching: LiveOption[];
 }
 
-/** Up to three round "price up to" limits taken from the prices themselves, in any currency's scale. */
-export function priceSteps(products: LiveProduct[]): number[] {
-  const prices = products.map((p) => p.price).sort((a, b) => a - b);
+/** The variants a card's price speaks for: those in stock, or all when everything is sold out. */
+function priced(card: LiveCard): LiveOption[] {
+  const inStock = card.variants.filter((v) => v.available > 0);
+  return inStock.length > 0 ? inStock : card.variants;
+}
+
+/** The one currency of every variant. With several, amounts do not compare and there is no price filter. */
+export function singleCurrency(cards: LiveCard[]): string | undefined {
+  const all = new Set(cards.flatMap((card) => card.variants.map((v) => v.currency)));
+  return all.size === 1 ? [...all][0] : undefined;
+}
+
+/** Up to three round "price up to" limits taken from the families' lowest prices, in any currency's scale. */
+export function priceSteps(cards: LiveCard[]): number[] {
+  const prices = cards.map((card) => Math.min(...priced(card).map((v) => v.price))).sort((a, b) => a - b);
   const highest = prices[prices.length - 1] ?? 0;
   const steps = [0.25, 0.5, 0.75].map((quantile) => {
     const price = prices[Math.floor(quantile * (prices.length - 1))] ?? 0;
@@ -29,17 +45,22 @@ export function priceSteps(products: LiveProduct[]): number[] {
 
 const SUMMARY_LENGTH = 140;
 
-/** The card's short form of a description, cut between code points so no character is halved. */
+/** A card's short form of a text, cut between code points so no character is halved. */
 export function summary(text: string): string {
   const points = [...text];
   return points.length > SUMMARY_LENGTH ? `${points.slice(0, SUMMARY_LENGTH).join('').trimEnd()}…` : text;
 }
 
-export function refine(products: LiveProduct[], { max, stock, sort }: Refinement): LiveProduct[] {
-  const limit = singleCurrency(products) === undefined ? undefined : max;
-  const list = products.filter((p) => (limit === undefined || p.price <= limit) && (!stock || p.available > 0));
-  if (sort === 'default') return list;
+export function refine(cards: LiveCard[], { max, stock, sort }: Refinement): Listed[] {
+  const limit = singleCurrency(cards) === undefined ? undefined : max;
+  const listed = cards.flatMap((card): Listed[] => {
+    const pool = priced(card);
+    // The price control reads the same variants as the card's price, so no card shows more than it allows.
+    const matching = pool.filter((v) => (!stock || v.available > 0) && (limit === undefined || v.price <= limit));
+    return matching.length === 0 ? [] : [{ card, matching, prices: fromPrices(pool) }];
+  });
+  if (sort === 'default') return listed;
   const direction = sort === 'price_asc' ? 1 : -1;
-  // Several currencies are kept apart and sorted within each.
-  return list.sort((a, b) => a.currency.localeCompare(b.currency) || direction * (a.price - b.price));
+  // Several currencies are kept apart; a family with more than one stands under its first.
+  return listed.sort((a, b) => a.prices[0]!.currency.localeCompare(b.prices[0]!.currency) || direction * (a.prices[0]!.price - b.prices[0]!.price));
 }

@@ -46,7 +46,8 @@ export function Shell() {
         </div>
       </header>
       <main id="main" className="mx-auto w-full max-w-screen-2xl px-4 py-8">
-        <PageBoundary key={pathname}>
+        {/* One key for every product address: choosing a variant must not remount the page and drop focus. */}
+        <PageBoundary key={pathname.startsWith('/product/') ? '/product' : pathname}>
           <Outlet />
         </PageBoundary>
       </main>

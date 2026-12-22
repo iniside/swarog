@@ -29,8 +29,9 @@ so it can be embedded without touching the host page's address.
 
 ## The live build
 
-A second build of this folder shows the real catalogue of a Swarog server: the listing of the products on sale and
-a page for one product, with price, stock and whether it is on sale, and nothing from the mock data. It is a different entry (`live.html`, `src/live/`), chosen at
+A second build of this folder shows the real catalogue of a Swarog server: one card per product family with the lowest
+price among its variants in stock, and a page that picks a variant by its axes, with price, stock and VAT rate, whose address names the chosen
+variant; nothing from the mock data. It is a different entry (`live.html`, `src/live/`), chosen at
 build time; if its config or the server fails it shows an error with a retry, never mock data.
 
 ```bash

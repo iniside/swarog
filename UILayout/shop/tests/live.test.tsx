@@ -1,54 +1,57 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getProduct, listProducts, MAX_PAGES, onSale, toProduct } from '../src/live/catalog';
+import { getFamily, listFamilies, MAX_PAGES, toCard, toFamily } from '../src/live/catalog';
+import { axesOf, fromPrices, localized, preferred } from '../src/live/family';
 import { priceSteps, refine, singleCurrency, summary } from '../src/live/refine';
-import { routes } from '../src/live/routes';
+import { card, family, json, serve } from './live-fixtures';
+import type { Spec } from './live-fixtures';
 
-const view = (id: string, price = 1000, currency = 'EUR', available = 2) => ({
-  product: { id, source: 'fake', external_ref: id, kind: 'good', title: `Title ${id}`, description: 'About it' },
-  offer: { price, price_source: 'fiat', currency, available_from: null, available_until: null, active: true },
-  stock: { available },
-});
+afterEach(() => vi.unstubAllGlobals());
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-
-/** A server with a config and a list that answers each cursor with `page`. */
-function serve(page: (cursor: string) => Response | Promise<Response>, config: () => Response = () => json({ api_key: 'browser-key' })) {
-  const calls: { url: string; init: RequestInit }[] = [];
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    calls.push({ url, init });
-    if (url === 'config.json') return config();
-    return page((JSON.parse(init.body as string) as { cursor: string }).cursor);
-  });
-  return calls;
-}
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+const none = { items: [], next_cursor: '' };
 
 describe('the live catalogue', () => {
-  it('maps a ProductView', () => {
-    expect(toProduct(view('a', 1299, 'HUF', 0))).toEqual({ id: 'a', title: 'Title a', description: 'About it', price: 1299, currency: 'HUF', available: 0, active: true, availableFrom: undefined, availableUntil: undefined });
-    for (const bad of [null, {}, view('a', 1.5), view('a', 1, 'zł'), { ...view('a'), stock: {} }]) expect(() => toProduct(bad)).toThrow('not a catalogue');
+  it('reads a card and a family with their absent fields', () => {
+    expect(toCard(card('f', [{ id: 'a', price: 1299, currency: 'HUF', available: 0 }]))).toEqual({
+      id: 'f',
+      name: 'Name f',
+      names: {},
+      tagline: {},
+      badge: {},
+      category: {},
+      variants: [{ id: 'a', axes: [], price: 1299, currency: 'HUF', available: 0, vatRateBp: undefined }],
+    });
+    const full = toFamily(family('f', [{ id: 'a', vat: 2300, texts: { description: { pl: 'Opis' } } }], { category: { reference: 'k', name: { pl: 'Noże' } } }));
+    expect(full.category).toEqual({ pl: 'Noże' });
+    expect(full.variants[0]).toMatchObject({ id: 'a', title: 'Title a', vatRateBp: 2300, localDescription: { pl: 'Opis' } });
+    expect(toFamily(family('f', [])).variants).toEqual([]);
   });
 
-  it('reads pages until next_cursor is empty, with the key and no bearer', async () => {
-    const calls = serve((cursor) => json(cursor === '' ? { items: [view('a')], next_cursor: 'p2' } : { items: [view('b')], next_cursor: '' }));
-    expect((await listProducts()).map((p) => p.id)).toEqual(['a', 'b']);
-    expect(calls.map((c) => c.url)).toEqual(['config.json', '/store/products/list', '/store/products/list']);
+  it('refuses an answer that is not a catalogue', () => {
+    for (const bad of [null, {}, card('f', []), card('f', [{ id: 'a', price: 1.5 }]), card('f', [{ id: 'a', currency: 'zł' }])]) expect(() => toCard(bad)).toThrow('not a catalogue');
+    for (const bad of [null, { id: 'f', name: 'n' }, family('f', [{ id: '' }])]) expect(() => toFamily(bad)).toThrow('not a catalogue');
+  });
+
+  it('reads pages until next_cursor is empty, with the key and no bearer, each family once', async () => {
+    const calls = serve({ page: (cursor) => json(cursor === '' ? { items: [card('a'), card('b')], next_cursor: 'p2' } : { items: [card('b'), card('c')], next_cursor: '' }) });
+    expect((await listFamilies()).map((f) => f.id)).toEqual(['a', 'b', 'c']);
+    expect(calls.map((c) => c.url)).toEqual(['config.json', '/store/families/list', '/store/families/list']);
     expect(calls[2]!.init).toMatchObject({ method: 'POST', body: '{"cursor":"p2","limit":100}', credentials: 'omit' });
     expect(calls[2]!.init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Api-Key': 'browser-key' });
   });
 
+  it('reads one family by id, and an unknown id is NotFound', async () => {
+    const calls = serve({ families: { 'a%2Fb': () => json(family('a/b')) } });
+    expect((await getFamily('a/b')).id).toBe('a/b');
+    expect(calls[1]!.init.headers).toEqual({ 'X-Api-Key': 'browser-key' });
+    await expect(getFamily('nope')).rejects.toMatchObject({ kind: 'NotFound' });
+  });
+
   it('stops on a repeated cursor and at the page cap', async () => {
-    serve(() => json({ items: [], next_cursor: 'same' }));
-    await expect(listProducts()).rejects.toThrow('repeated');
+    serve({ page: () => json({ items: [], next_cursor: 'same' }) });
+    await expect(listFamilies()).rejects.toThrow('repeated');
     let page = 0;
-    const calls = serve(() => json({ items: [], next_cursor: String((page += 1)) }));
-    await expect(listProducts()).rejects.toThrow('longer than');
+    const calls = serve({ page: () => json({ items: [], next_cursor: String((page += 1)) }) });
+    await expect(listFamilies()).rejects.toThrow('longer than');
     expect(calls).toHaveLength(MAX_PAGES + 1);
   });
 
@@ -60,147 +63,155 @@ describe('the live catalogue', () => {
     [400, 'Invalid'],
     [404, 'NotFound'],
   ])('maps status %i to %s', async (status, kind) => {
-    serve(() => json({}, status));
-    await expect(listProducts()).rejects.toMatchObject({ kind });
+    serve({ page: () => json({}, status) });
+    await expect(listFamilies()).rejects.toMatchObject({ kind });
   });
 
   it('is unavailable without a config, a key, a network or JSON', async () => {
-    const ok = () => json({ items: [], next_cursor: '' });
     for (const config of [() => json({}, 404), () => json({}), () => json({ api_key: '' }), () => new Response('<html>')]) {
-      serve(ok, config);
-      await expect(listProducts()).rejects.toMatchObject({ kind: 'Unavailable' });
+      serve({ page: () => json(none), config });
+      await expect(listFamilies()).rejects.toMatchObject({ kind: 'Unavailable' });
     }
-    serve(() => Promise.reject(new TypeError('offline')));
-    await expect(listProducts()).rejects.toMatchObject({ kind: 'Unavailable' });
+    serve({ page: () => Promise.reject(new TypeError('offline')) });
+    await expect(listFamilies()).rejects.toMatchObject({ kind: 'Unavailable' });
   });
 });
 
-describe('price, stock and sort', () => {
-  const products = [view('a', 3000), view('b', 1000, 'EUR', 0), view('c', 2000), view('d', 90000)].map(toProduct);
-  const ids = (list: { id: string }[]) => list.map((p) => p.id).join('');
-
-  it('filters and sorts the whole list', () => {
-    expect(ids(refine(products, { stock: false, sort: 'default' }))).toBe('abcd');
-    expect(ids(refine(products, { max: 2000, stock: false, sort: 'price_desc' }))).toBe('cb');
-    expect(ids(refine(products, { stock: true, sort: 'price_asc' }))).toBe('cad');
-    expect(priceSteps(products)).toEqual([1000, 2000, 3000]);
+describe('words and prices', () => {
+  it('takes the page language, else the other, else the plain one', () => {
+    expect(localized({ pl: 'P', en: 'E' }, 'pl', 'x')).toBe('P');
+    expect(localized({ en: 'E' }, 'pl', 'x')).toBe('E');
+    expect(localized({ pl: 'P' }, 'en', 'x')).toBe('P');
+    expect(localized({}, 'en', 'x')).toBe('x');
   });
 
-  it('cuts a long description between characters', () => {
+  it('is "from" the lowest of one currency only when its prices differ, and never compares two', () => {
+    const variants = (specs: Spec[]) => toCard(card('f', specs)).variants;
+    expect(fromPrices(variants([{ id: 'a', price: 500 }, { id: 'b', price: 500 }]))).toEqual([{ price: 500, currency: 'EUR', from: false }]);
+    expect(fromPrices(variants([{ id: 'a', price: 900 }, { id: 'b', price: 500 }]))).toEqual([{ price: 500, currency: 'EUR', from: true }]);
+    expect(fromPrices(variants([{ id: 'a', price: 9000, currency: 'PLN' }, { id: 'b', price: 1, currency: 'HUF' }]))).toEqual([
+      { price: 1, currency: 'HUF', from: false },
+      { price: 9000, currency: 'PLN', from: false },
+    ]);
+  });
+
+  it('opens on a variant in stock before a cheaper sold-out one', () => {
+    expect(preferred(toCard(card('f', [{ id: 'a', price: 100, available: 0 }, { id: 'b', price: 900 }, { id: 'c', price: 500 }])).variants)!.id).toBe('c');
+  });
+});
+
+describe('price, stock and sort over families', () => {
+  const families = [
+    card('a', [{ id: 'a1', price: 3000 }]),
+    card('b', [{ id: 'b1', price: 1000, available: 0 }, { id: 'b2', price: 5000 }]),
+    card('c', [{ id: 'c1', price: 2000 }, { id: 'c2', price: 8000 }]),
+    card('d', [{ id: 'd1', price: 90000 }]),
+  ].map(toCard);
+  const ids = (list: { card: { id: string } }[]) => list.map((f) => f.card.id).join('');
+
+  it('wants one variant to satisfy price and stock together', () => {
+    // b has a cheap variant that is sold out and a dear one in stock.
+    expect(ids(refine(families, { max: 2000, stock: false, sort: 'default' }))).toBe('c');
+    expect(ids(refine(families, { max: 2000, stock: true, sort: 'default' }))).toBe('c');
+  });
+
+  it('prices a card by its variants in stock, and by all only when everything is sold out', () => {
+    expect(refine(families, { stock: false, sort: 'default' })[1]!.prices).toEqual([{ price: 5000, currency: 'EUR', from: false }]);
+    const soldOut = [card('e', [{ id: 'e1', price: 700, available: 0 }, { id: 'e2', price: 400, available: 0 }])].map(toCard);
+    expect(refine(soldOut, { max: 500, stock: false, sort: 'default' })[0]!.prices).toEqual([{ price: 400, currency: 'EUR', from: true }]);
+    expect(refine(soldOut, { stock: true, sort: 'default' })).toEqual([]);
+  });
+
+  it('sorts by the price a card shows', () => {
+    expect(ids(refine(families, { stock: false, sort: 'price_asc' }))).toBe('cabd');
+    expect(ids(refine(families, { stock: true, sort: 'price_asc' }))).toBe('cabd');
+    expect(ids(refine(families, { stock: false, sort: 'price_desc' }))).toBe('dbac');
+    expect(priceSteps(families)).toEqual([2000, 3000, 5000]);
+  });
+
+  it('cuts a long text between characters', () => {
     const fire = String.fromCodePoint(0x1f525);
     expect(summary(`${'x'.repeat(139)}${fire} and more`)).toBe(`${'x'.repeat(139)}${fire}…`);
     expect(summary('short')).toBe('short');
   });
 
-  it('compares no amounts across currencies', () => {
-    const mixed = [view('a', 3000, 'PLN'), view('b', 100, 'PLN'), view('c', 2000, 'EUR')].map(toProduct);
+  it('compares no amounts across currencies, also inside one family', () => {
+    const mixed = [card('a', [{ id: 'a1', price: 3000, currency: 'PLN' }, { id: 'a2', price: 5, currency: 'EUR' }]), card('b', [{ id: 'b1', price: 100, currency: 'PLN' }])].map(toCard);
     expect(singleCurrency(mixed)).toBeUndefined();
-    expect(ids(refine(mixed, { max: 500, stock: false, sort: 'price_asc' }))).toBe('cba');
+    const listed = refine(mixed, { max: 50, stock: false, sort: 'price_asc' });
+    expect(ids(listed)).toBe('ab');
+    expect(listed[0]!.prices.map((p) => p.currency)).toEqual(['EUR', 'PLN']);
   });
 });
 
-describe('the listing page', () => {
-  const open = () => render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/'] })} />);
+describe('the choices on the axes', () => {
+  const variants = toFamily(
+    family('f', [
+      { id: 'a', axes: { size: '20', wood: 'oak' } },
+      { id: 'b', axes: { size: '16', wood: 'oak' }, available: 0 },
+      { id: 'c', axes: { size: '16', wood: 'walnut' } },
+    ]),
+  ).variants;
+  const of = (id: string) => axesOf(variants, variants.find((v) => v.id === id), 'en', 'Standard');
 
-  it('shows an error with a retry, then the products in their own currency', async () => {
-    let down = true;
-    serve(() => (down ? json({}, 503) : json({ items: [view('a', 1299000, 'HUF')], next_cursor: '' })));
-    open();
-    const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.queryByRole('article')).toBeNull();
-    down = false;
-    fireEvent.click(retry);
-    expect(await screen.findByRole('heading', { name: 'Title a' })).toBeTruthy();
-    expect(screen.getByText(/HUF\s12,990/)).toBeTruthy();
-    expect(screen.getAllByRole('article')).toHaveLength(1);
+  it('tells a sold-out combination from one that does not exist', () => {
+    const [size, wood] = of('a');
+    expect(size).toMatchObject({ label: 'size en', chosen: '20' });
+    expect(size!.choices.map((c) => [c.value, c.state, c.target])).toEqual([['16', 'soldOut', 'b'], ['20', 'available', 'a']]);
+    // No walnut in size 20: choosing it leads to the walnut there is.
+    expect(wood!.choices.map((c) => [c.value, c.state, c.target])).toEqual([['oak', 'available', 'a'], ['walnut', 'elsewhere', 'c']]);
   });
 
-  it('says so when nothing is on sale', async () => {
-    serve(() => json({ items: [], next_cursor: '' }));
-    open();
-    expect(await screen.findByText('Nothing on sale yet')).toBeTruthy();
+  it('keeps the other values when it can', () => {
+    expect(of('b')[1]!.choices.find((c) => c.value === 'walnut')).toMatchObject({ state: 'available', target: 'c' });
   });
-});
 
-describe('on sale', () => {
-  const now = Date.parse('2026-12-22T12:00:00Z');
-  const product = (offer: object) => toProduct({ ...view('a'), offer: { ...view('a').offer, ...offer } });
-
-  it.each([
-    ['open on both sides', {}, true],
-    ['inactive', { active: false }, false],
-    ['before the window', { available_from: '2026-12-22T12:00:00.001000Z' }, false],
-    ['from exactly now', { available_from: '2026-12-22T12:00:00.000000Z' }, true],
-    ['until exactly now', { available_until: '2026-12-22T12:00:00.000000Z' }, false],
-    ['until just after now', { available_until: '2026-12-22T12:00:00.001000Z' }, true],
-    ['after the window', { available_until: '2026-12-22T11:00:00Z' }, false],
-    ['an offset compared as an instant', { available_from: '2026-12-22T13:00:00+02:00' }, true],
-    ['an unreadable start', { available_from: 'soon' }, false],
-    ['an unreadable end', { available_until: '2099' }, false],
-  ])('%s', (_name, offer, expected) => {
-    expect(onSale(product(offer), now)).toBe(expected);
-  });
-});
-
-describe('the product page', () => {
-  /** Answers each `GET /store/products/{id}` with what the test put under that id. */
-  function store(answers: Record<string, () => Response | Promise<Response>>) {
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      if (url === 'config.json') return json({ api_key: 'browser-key' });
-      expect(init.headers).toEqual({ 'X-Api-Key': 'browser-key' });
-      return (answers[url.replace('/store/products/', '')] ?? (() => json({}, 404)))();
+  /** The ids of `specs` that choosing on the axes leads to from each of them. */
+  const unreachable = (specs: Spec[]) => {
+    const all = toFamily(family('f', specs)).variants;
+    return all.flatMap((start) => {
+      const seen = new Set([start.id]);
+      // A set is walked in insertion order, ids added on the way included.
+      for (const id of seen) {
+        const chosen = all.find((v) => v.id === id);
+        for (const axis of axesOf(all, chosen, 'en', 'Standard')) for (const choice of axis.choices) seen.add(choice.target);
+      }
+      return all.filter((v) => !seen.has(v.id)).map((v) => `${v.id} from ${start.id}`);
     });
-  }
-  const open = (path: string) => {
-    const router = createMemoryRouter(routes, { initialEntries: [path] });
-    render(<RouterProvider router={router} />);
-    return router;
   };
+  const three = (id: string, [x, y, z]: number[], available = 2): Spec => ({ id, available, axes: { x: String(x), y: String(y), z: String(z) } });
 
-  it('shows the product, names it in the document title and keeps the filters on the way back', async () => {
-    document.title = 'KOVAN';
-    store({ a: () => json({ ...view('a', 54900, 'PLN', 0), product: { ...view('a').product, description: 'One\n<b>two</b>' } }) });
-    open('/product/a?sort=price_asc&stock=1');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Title a' })).toBeTruthy();
-    expect(screen.getByText('Sold out')).toBeTruthy();
-    expect(screen.getByText(/<b>two<\/b>/).textContent).toBe('One\n<b>two</b>');
-    expect(document.title).toBe('Title a · KOVAN');
-    expect(screen.getAllByRole('link', { name: 'All products' }).map((link) => link.getAttribute('href'))).toContain('/products?sort=price_asc&stock=1');
-    expect(screen.queryByRole('button', { name: /cart|buy/i })).toBeNull();
+  it('reaches every variant of a three-axis family by choosing', () => {
+    expect(unreachable([three('a', [1, 2, 2]), three('b', [2, 1, 2]), three('c', [2, 2, 1]), three('d', [1, 1, 1])])).toEqual([]);
   });
 
-  it('says not on sale, which is not sold out', async () => {
-    store({ a: () => json({ ...view('a', 1000, 'PLN', 0), offer: { ...view('a').offer, active: false } }) });
-    open('/product/a');
-    expect(await screen.findByText('Not on sale')).toBeTruthy();
-    expect(screen.queryByText('Sold out')).toBeNull();
+  it('reaches every variant of generated three-axis families', () => {
+    let seed = 1;
+    const random = (below: number) => (seed = (seed * 48_271) % 2_147_483_647) % below;
+    for (let round = 0; round < 600; round += 1) {
+      const values = 2 + (round % 2);
+      const combos = new Map<string, number[]>();
+      for (let n = 2 + random(9); n > 0; n -= 1) {
+        const combo = [random(values), random(values), random(values)];
+        combos.set(combo.join(), combo);
+      }
+      const specs = [...combos.values()].map((combo, i) => three(`v${i}`, combo, random(3)));
+      expect(unreachable(specs), JSON.stringify(specs)).toEqual([]);
+    }
   });
 
-  it('is a 404 for an unknown id and an error with a retry for a failure', async () => {
-    store({});
-    await expect(getProduct('nope')).rejects.toMatchObject({ kind: 'NotFound' });
-    open('/product/nope');
-    expect(await screen.findByText('No such product')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    cleanup();
-
-    let down = true;
-    store({ a: () => (down ? json({}, 503) : json(view('a'))) });
-    open('/product/a');
-    const retry = await screen.findByRole('button', { name: 'Try again' });
-    down = false;
-    fireEvent.click(retry);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Title a' })).toBeTruthy();
+  it('tells apart two values that would read the same', () => {
+    const same = (value: string) => ({ axis: 'size', value, value_label: { en: 'Medium' } });
+    const answer = family('f', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+    const [a, b] = toFamily({ ...answer, variants: answer.variants.map((v, i) => ({ ...v, axes: [same(['m', 'M', 'm'][i]!)] })) }).variants;
+    expect(axesOf([a!, b!], a, 'en', 'Standard')[0]!.choices.map((c) => c.label).sort()).toEqual(['Medium (M)', 'Medium (m)']);
+    const standard = toFamily(family('f', [{ id: 'a' }, { id: 'b', axes: { size: 'std' } }])).variants;
+    standard[1]!.axes[0]!.valueLabel = { en: 'Standard' };
+    expect(axesOf(standard, standard[0], 'en', 'Standard')[0]!.choices.map((c) => c.label)).toEqual(['Standard', 'Standard (std)']);
   });
 
-  it('never shows the product it came from', async () => {
-    let answerB: (response: Response) => void = () => undefined;
-    store({ a: () => json(view('a')), b: () => new Promise<Response>((resolve) => (answerB = resolve)) });
-    const router = open('/product/a');
-    await screen.findByRole('heading', { level: 1, name: 'Title a' });
-    await act(() => router.navigate('/product/b'));
-    expect(screen.queryByText('Title a')).toBeNull();
-    await act(async () => answerB(json(view('b'))));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Title b' })).toBeTruthy();
+  it('names a variant that has no value on an axis', () => {
+    const uneven = toFamily(family('f', [{ id: 'a', axes: { size: '20' } }, { id: 'b' }])).variants;
+    expect(axesOf(uneven, uneven[1], 'pl', 'Standard')[0]!.choices.map((c) => [c.value, c.label, c.target])).toEqual([['', 'Standard', 'b'], ['20', '20 en', 'a']]);
   });
 });

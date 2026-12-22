@@ -1,0 +1,69 @@
+/** Answers shaped like `store`'s: an absent optional field is left out, as the server leaves it. */
+import { vi } from 'vitest';
+
+export interface Spec {
+  id: string;
+  price?: number;
+  currency?: string;
+  available?: number;
+  /** Axis name to value. */
+  axes?: Record<string, string>;
+  vat?: number;
+  texts?: object;
+  description?: string;
+}
+
+const axes = (values: Record<string, string> = {}) => Object.entries(values);
+
+export const card = (id: string, variants: Spec[] = [{ id }], extra: object = {}) => ({
+  id,
+  source: 'fake',
+  name: `Name ${id}`,
+  ...extra,
+  variants: variants.map((v) => ({
+    product_id: v.id,
+    ...(v.axes ? { axes: axes(v.axes).map(([axis, value]) => ({ axis, value })) } : {}),
+    price: v.price ?? 1000,
+    currency: v.currency ?? 'EUR',
+    available: v.available ?? 2,
+    ...(v.vat === undefined ? {} : { vat_rate_bp: v.vat }),
+  })),
+});
+
+export const family = (id: string, variants: Spec[] = [{ id }], extra: object = {}) => ({
+  id,
+  source: 'fake',
+  name: `Name ${id}`,
+  ...extra,
+  variants: variants.map((v) => ({
+    product: {
+      product: { id: v.id, source: 'fake', external_ref: v.id, kind: 'good', title: `Title ${v.id}`, description: v.description ?? `About ${v.id}` },
+      offer: { price: v.price ?? 1000, price_source: 'fiat', currency: v.currency ?? 'EUR', available_from: null, available_until: null, active: true },
+      stock: { available: v.available ?? 2 },
+    },
+    ...(v.axes
+      ? { axes: axes(v.axes).map(([axis, value]) => ({ axis, value, axis_label: { en: `${axis} en`, pl: `${axis} pl` }, value_label: { en: `${value} en` } })) }
+      : {}),
+    ...(v.texts ? { texts: v.texts } : {}),
+    ...(v.vat === undefined ? {} : { vat_rate_bp: v.vat }),
+  })),
+});
+
+export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+type Answer = () => Response | Promise<Response>;
+
+/**
+ * A server with a config, the families by the id in the address (an unknown one is a 404) and a
+ * list that answers each cursor with `page`.
+ */
+export function serve({ families = {}, page, config = () => json({ api_key: 'browser-key' }) }: { families?: Record<string, Answer>; page?: (cursor: string) => Response | Promise<Response>; config?: () => Response }) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    if (url === 'config.json') return config();
+    if (url === '/store/families/list' && page) return page((JSON.parse(init.body as string) as { cursor: string }).cursor);
+    return (families[url.replace('/store/families/', '')] ?? (() => json({}, 404)))();
+  });
+  return calls;
+}

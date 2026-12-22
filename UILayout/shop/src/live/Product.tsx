@@ -1,50 +1,148 @@
 import { useEffect } from 'react';
-import { Link, useLocation, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { buttonClass } from '@kovan/ds/components/Button';
-import { Skeleton } from '@kovan/ds/components/Feedback';
-import { ImageSlot, Price, StockIndicator } from '@kovan/ds/components/Product';
+import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
+import { ImageSlot, Price, StockIndicator, VariantPicker } from '@kovan/ds/components/Product';
+import { SpecTable } from '@kovan/ds/components/ProductDetail';
 import { Icon } from '@kovan/ds/icons';
 import { ApiError } from '../api/error';
 import { Empty, StateView } from '../app/StateView';
 import { useStock } from '../features/stock';
 import { useI18n, useText } from '../i18n/core';
-import { useAsync } from '../lib/useAsync';
-import { getProduct, onSale } from './catalog';
-import type { LiveProduct } from './catalog';
+import type { LiveFamily, LiveVariant } from './catalog';
+import { axesOf, localized, preferred } from './family';
+import type { Axis } from './family';
 import { liveText } from './text';
+import { useFamily } from './useFamily';
 
-function Details({ product }: { product: LiveProduct }) {
-  const { moneyIn } = useI18n();
+/** No axis value holds a control character, so this checks none. */
+const NOTHING_CHOSEN = '\n';
+
+/** The price, stock and VAT of the chosen variant. */
+function Offer({ variant }: { variant: LiveVariant }) {
+  const { lang, moneyIn } = useI18n();
   const x = useText(liveText);
-  const stock = useStock()(product.available);
+  const level = useStock()(Math.max(0, variant.available));
+  const percent = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { style: 'percent', maximumFractionDigits: 2 });
+  return (
+    <>
+      <Price size="lg" amount={moneyIn(variant.price, variant.currency)} />
+      {variant.vatRateBp !== undefined && <p className="type-caption text-muted">{x.vat(percent.format(variant.vatRateBp / 10_000))}</p>}
+      <StockIndicator tone={level.tone} label={level.label} />
+    </>
+  );
+}
+
+function Picker({ family, chosen, onChoose }: { family: LiveFamily; chosen?: LiveVariant; onChoose: (id: string) => void }) {
+  const { t, lang } = useI18n();
+  const x = useText(liveText);
+  const axes = axesOf(family.variants, chosen, lang, x.noValue);
+  const notes = { available: undefined, soldOut: t.product.out, elsewhere: x.elsewhere };
+  // Without axes there is nothing to name the variants by but their titles.
+  const groups: Axis[] =
+    axes.length > 0
+      ? axes
+      : [
+          {
+            axis: '',
+            label: x.variant,
+            chosen: chosen?.id,
+            choices: family.variants.map((v) => ({ value: v.id, label: v.title, state: v.available > 0 ? 'available' : 'soldOut', target: v.id })),
+          },
+        ];
+  return groups.map((group) => (
+    <VariantPicker
+      key={group.axis}
+      // Two axes can read the same, and radios of one name are one group.
+      name={`axis-${group.axis}`}
+      className="min-w-0"
+      label={group.label}
+      value={group.chosen ?? NOTHING_CHOSEN}
+      unavailableLabel={t.product.unavailable}
+      // Every choice can be taken: a sold-out variant has a page, and a missing combination leads to the nearest one.
+      options={group.choices.map((choice) => ({ value: choice.value, label: choice.label, available: true, note: notes[choice.state] }))}
+      onChange={(value) => onChoose(group.choices.find((choice) => choice.value === value)!.target)}
+    />
+  ));
+}
+
+function Details({ family, id }: { family: LiveFamily; id: string }) {
+  const { t, lang } = useI18n();
+  const x = useText(liveText);
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  const asFamily = id === family.id && !family.variants.some((v) => v.id === id);
+  const chosen = asFamily ? preferred(family.variants) : family.variants.find((v) => v.id === id);
+  // Replaced, not pushed: arrow keys walk a radio group, and each step must not become history.
+  const choose = (variant: string) => navigate({ pathname: `/product/${encodeURIComponent(variant)}`, search }, { replace: true });
+
+  // A link by the family's id comes to name the variant it shows.
+  const named = asFamily ? chosen?.id : undefined;
+  useEffect(() => {
+    if (named) void choose(named);
+  }, [named]);
+
+  const name = localized(family.names, lang, family.name);
   useEffect(() => {
     const before = document.title;
-    document.title = `${product.title} · ${before}`;
+    document.title = `${name} · ${before}`;
     return () => {
       document.title = before;
     };
-  }, [product.title]);
-  const level = onSale(product, Date.now()) ? stock : { tone: 'neutral' as const, label: x.notOnSale };
+  }, [name]);
+
+  // With no variant chosen, no variant's words stand in for the family's.
+  const description = localized(family.description, lang) || (chosen ? localized(chosen.localDescription, lang, chosen.description) : '');
+  const category = localized(family.category, lang);
+  const badge = localized(family.badge, lang);
+  const tagline = localized(family.tagline, lang);
+  const care = localized(family.care, lang);
+  const specs = family.specs.map((row) => ({ label: localized(row.label, lang), value: localized(row.value, lang) })).filter((row) => row.label && row.value);
+  const gone = !chosen && family.variants.length > 0;
   return (
     <article className="grid grid-cols-1 gap-8 md:grid-cols-2">
-      <ImageSlot shape="neutral" alt={product.title} />
+      <ImageSlot shape="neutral" alt={name} />
       <div className="flex min-w-0 flex-col gap-4 wrap-break-word">
-        <h1 className="type-display-lg">{product.title}</h1>
-        <Price size="lg" amount={moneyIn(product.price, product.currency)} />
-        <StockIndicator tone={level.tone} label={level.label} />
-        <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{product.description}</p>
+        {category && <p className="type-caption text-muted uppercase">{category}</p>}
+        {badge && <Badge className="w-fit">{badge}</Badge>}
+        <h1 className="type-display-lg">{name}</h1>
+        {tagline && <p className="type-body-lg">{tagline}</p>}
+        <div aria-live="polite" className="flex flex-col gap-2">
+          {chosen && <Offer variant={chosen} />}
+          {gone && (
+            <Banner tone="warning" title={x.goneTitle}>
+              {x.goneBody}
+            </Banner>
+          )}
+          {family.variants.length === 0 && <StockIndicator tone="neutral" label={x.notOnSale} />}
+        </div>
+        {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
+        {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
+        {specs.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <h2 className="type-heading">{t.product.specs}</h2>
+            <SpecTable caption={t.product.specs} rows={specs} />
+          </section>
+        )}
+        {care && (
+          <section className="flex flex-col gap-2">
+            <h2 className="type-heading">{t.product.care}</h2>
+            <p className="max-w-prose whitespace-pre-line">{care}</p>
+          </section>
+        )}
       </div>
     </article>
   );
 }
 
-function ProductPage({ id }: { id: string }) {
+export function Product() {
+  const { id = '' } = useParams();
   const { t } = useI18n();
   const x = useText(liveText);
   // The listing's filters ride along in the address, so the way back keeps them.
   const { search } = useLocation();
   const listing = { pathname: '/products', search };
-  const state = useAsync(() => getProduct(id), [id]);
+  const state = useFamily(id);
   const unknown = state.status === 'error' && state.error instanceof ApiError && state.error.kind === 'NotFound';
   return (
     <div className="flex flex-col gap-6">
@@ -65,15 +163,9 @@ function ProductPage({ id }: { id: string }) {
         />
       ) : (
         <StateView state={state} reload={state.reload} skeleton={<Skeleton className="h-96 w-full" />}>
-          {(product) => <Details product={product} />}
+          {(family) => <Details key={family.id} family={family} id={id} />}
         </StateView>
       )}
     </div>
   );
-}
-
-export function Product() {
-  const { id = '' } = useParams();
-  // One page per id: what was loaded for one product is never drawn for the next.
-  return <ProductPage key={id} id={id} />;
 }

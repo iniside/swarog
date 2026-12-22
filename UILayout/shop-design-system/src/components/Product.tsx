@@ -179,7 +179,7 @@ export interface VariantOption {
   note?: string;
 }
 
-export function VariantPicker({ label, options, value, onChange, unavailableLabel, className }: { label: string; options: VariantOption[]; value: string; onChange: (value: string) => void; unavailableLabel: string; className?: string }) {
+export function VariantPicker({ label, name = label, options, value, onChange, unavailableLabel, className }: { label: string; name?: string; options: VariantOption[]; value: string; onChange: (value: string) => void; unavailableLabel: string; className?: string }) {
   return (
     <fieldset className={cx('flex flex-col gap-2', className)}>
       <legend className="type-small font-semibold">{label}</legend>
@@ -194,7 +194,7 @@ export function VariantPicker({ label, options, value, onChange, unavailableLabe
           >
             <input
               type="radio"
-              name={label}
+              name={name}
               className="sr-only"
               value={option.value}
               checked={option.value === value}
@@ -204,6 +204,7 @@ export function VariantPicker({ label, options, value, onChange, unavailableLabe
             <span>
               {option.label}
               {!option.available ? <span className="sr-only"> ({unavailableLabel})</span> : null}
+              {option.note ? <span className="sr-only">, </span> : null}
             </span>
             {option.note ? <span className="type-caption text-muted no-underline">{option.note}</span> : null}
           </label>

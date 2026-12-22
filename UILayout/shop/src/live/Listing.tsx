@@ -7,14 +7,15 @@ import { PriceFilter, SortSelect, StockFilter } from '../features/browse/PlainFi
 import { ShopCard } from '../features/ShopCard';
 import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
-import { listProducts } from './catalog';
-import type { LiveProduct } from './catalog';
+import { listFamilies } from './catalog';
+import type { LiveCard } from './catalog';
+import { localized, preferred } from './family';
 import { priceSteps, refine, singleCurrency, summary } from './refine';
 import type { LiveSort } from './refine';
 import { liveText } from './text';
 
-function Catalogue({ products }: { products: LiveProduct[] }) {
-  const { t, moneyIn } = useI18n();
+function Catalogue({ families }: { families: LiveCard[] }) {
+  const { t, lang, moneyIn } = useI18n();
   const x = useText(liveText);
   const [params, setParams] = useSearchParams();
   const rawSort = params.get('sort');
@@ -28,12 +29,12 @@ function Catalogue({ products }: { products: LiveProduct[] }) {
     setParams(next, { replace: true });
   };
 
-  if (products.length === 0) return <Empty illustration="empty-list" title={x.nothingTitle} body={x.nothingBody} />;
+  if (families.length === 0) return <Empty illustration="empty-list" title={x.nothingTitle} body={x.nothingBody} />;
 
   const filters = params.size > 0 ? `?${params}` : '';
-  const currency = singleCurrency(products);
-  const steps = currency ? priceSteps(products) : [];
-  const list = refine(products, { max, stock, sort });
+  const currency = singleCurrency(families);
+  const steps = currency ? priceSteps(families) : [];
+  const list = refine(families, { max, stock, sort });
   return (
     <div className="grid gap-8 lg:grid-cols-4">
       <form aria-label={t.list.filters} className="flex flex-col gap-4 lg:col-span-1" onSubmit={(event) => event.preventDefault()}>
@@ -71,15 +72,20 @@ function Catalogue({ products }: { products: LiveProduct[] }) {
           />
         ) : (
           <ul className="grid grid-cols-2 gap-4 xl:grid-cols-3">
-            {list.map((product) => (
-              <li key={product.id} className="grid grid-cols-1">
+            {list.map(({ card, prices, matching }) => (
+              <li key={card.id} className="grid grid-cols-1">
                 <ShopCard
-                  to={`/product/${encodeURIComponent(product.id)}${filters}`}
-                  name={product.title}
-                  subtitle={summary(product.description)}
+                  to={`/product/${encodeURIComponent(preferred(matching)!.id)}${filters}`}
+                  name={localized(card.names, lang, card.name)}
+                  subtitle={summary(localized(card.tagline, lang))}
+                  badge={localized(card.badge, lang) || undefined}
                   shape="neutral"
-                  price={<Price amount={moneyIn(product.price, product.currency)} />}
-                  stock={product.available}
+                  price={
+                    <Price
+                      amount={prices.map(({ price, currency: code, from }) => (from ? `${t.product.from} ${moneyIn(price, code)}` : moneyIn(price, code))).join(' / ')}
+                    />
+                  }
+                  stock={card.variants.reduce((sum, v) => sum + Math.max(0, v.available), 0)}
                 />
               </li>
             ))}
@@ -92,12 +98,12 @@ function Catalogue({ products }: { products: LiveProduct[] }) {
 
 export function Listing() {
   const { t } = useI18n();
-  const state = useAsync(listProducts, []);
+  const state = useAsync(listFamilies, []);
   return (
     <div className="flex flex-col gap-6">
       <h1 className="type-display-xl">{t.nav.all}</h1>
       <StateView state={state} reload={state.reload} skeleton={<GridSkeleton count={6} />}>
-        {(products) => <Catalogue products={products} />}
+        {(families) => <Catalogue families={families} />}
       </StateView>
     </div>
   );
