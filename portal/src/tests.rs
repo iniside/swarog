@@ -2,6 +2,7 @@
 //! state page renders it.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -31,6 +32,25 @@ pub(crate) fn complete() -> HashMap<&'static str, String> {
         (config::GATEWAY_URL, "https://swarog.example".to_string()),
         (config::API_KEY, "portal-api-key-value".to_string()),
     ])
+}
+
+/// A port of 127.0.0.1 that refuses every connection while the socket is held: bound and never listening, so no
+/// other test can take it, as one could a port that was bound and freed.
+pub(crate) fn refusing_port() -> (tokio::net::TcpSocket, SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+    (socket, addr)
+}
+
+#[tokio::test]
+async fn a_refusing_port_is_held_and_refuses() {
+    let (_held, addr) = refusing_port();
+    assert!(
+        std::net::TcpListener::bind(addr).is_err(),
+        "another test could take {addr}"
+    );
+    assert!(tokio::net::TcpStream::connect(addr).await.is_err(), "{addr} accepts");
 }
 
 pub(crate) fn load(vars: &HashMap<&'static str, String>) -> Result<Config, ConfigError> {

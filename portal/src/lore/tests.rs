@@ -548,9 +548,7 @@ async fn a_lookup_answered_too_late_to_scan_is_the_retry_page_not_a_folder_too_l
 
 #[tokio::test]
 async fn a_server_that_is_down_is_the_retry_page() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
+    let (_held, addr) = crate::tests::refusing_port();
     let answer = tokio::time::timeout(Duration::from_secs(30), lore_at(addr).branches(&REPO, TOKEN))
         .await
         .expect("bounded");

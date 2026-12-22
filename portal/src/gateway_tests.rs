@@ -161,9 +161,7 @@ async fn each_refusing_status_is_its_error_and_no_error_names_a_secret() {
 
 #[tokio::test]
 async fn a_gateway_that_takes_no_connection_is_unavailable() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
+    let (_held, addr) = crate::tests::refusing_port();
     let mut vars = crate::tests::complete();
     vars.insert(config::GATEWAY_URL, format!("http://{addr}"));
     let gateway = Gateway::new(&crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
