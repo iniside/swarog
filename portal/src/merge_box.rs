@@ -351,6 +351,9 @@ pub(crate) struct Gate {
     review_clear: bool,
     /// Each required check with where it stands at the source head.
     required: Vec<(String, State)>,
+    /// The approvals given at the source head and the number asked of the target branch; none while review is not
+    /// required and from a gateway without the number.
+    asked: Option<(i64, i64)>,
 }
 
 impl Gate {
@@ -362,6 +365,7 @@ impl Gate {
             blockers: view.merge_blockers.clone(),
             overridden: active.then(|| view.override_reason.clone()),
             review_clear: view.required_checks.is_some() && !view.review_blocked,
+            asked: view.approvals_required.map(|required| (view.approvals, required)),
             required: view.required_checks.as_deref().map_or_else(Vec::new, |required| {
                 checks::required(required, view.statuses.as_deref().unwrap_or_default())
             }),
@@ -376,6 +380,13 @@ impl Gate {
     /// Whether a required check holds the merge.
     fn checks_block(&self) -> bool {
         self.required.iter().any(|(_, state)| *state != State::Passed)
+    }
+}
+
+fn approvals_of(number: i64) -> String {
+    match number {
+        1 => "1 approval".to_string(),
+        n => format!("{n} approvals"),
     }
 }
 
@@ -412,6 +423,13 @@ pub(crate) struct MergeBox {
     #[serde(flatten)]
     mergeable: Mergeable,
     approvals: Check,
+    /// The `blocked` head's "<target> needs <needs>; it has <has>." when missing approvals hold the merge.
+    needs: Option<String>,
+    has: i64,
+    /// The number the round limit lifted, "2 approvals": the merge no longer waits for it.
+    lifted: Option<String>,
+    /// The target branch asks for no approval.
+    needs_none: bool,
     approved: Vec<String>,
     /// The reviewers who have not reviewed yet, by handle.
     pending: Vec<String>,
@@ -746,6 +764,10 @@ pub(crate) fn merge_box(
             class: if approved.is_empty() { "muted" } else { "ok" },
             text: approvals.to_string(),
         },
+        needs: None,
+        has: 0,
+        lifted: None,
+        needs_none: false,
         approved,
         pending,
         stale,
@@ -901,6 +923,32 @@ pub(crate) fn merge_box(
             "Not approved at this revision".to_string()
         };
         shown.approvals = Check { class: "warn", text };
+    }
+    if let Some((given, required)) = gate.asked.filter(|_| gate.overridden.is_none()) {
+        let target = &shown.target;
+        let count = format!("{given} of {required} approvals for {target}");
+        if required == 0 {
+            shown.needs_none = true;
+            shown.approvals = Check {
+                class: "ok",
+                text: format!("No approvals needed for {target}"),
+            };
+        } else if given < required && !gate.review() {
+            // Review asks for the number and does not block: only the round limit does that without an override.
+            shown.lifted = Some(approvals_of(required));
+            shown.approvals = Check {
+                class: "ok",
+                text: format!("{count}: round limit reached"),
+            };
+        } else if given < required && (shown.stale.is_empty() || !shown.approved.is_empty()) {
+            shown.approvals = Check {
+                class: "err",
+                text: count,
+            };
+            if shown.kind == "blocked" {
+                (shown.needs, shown.has) = (Some(approvals_of(required)), given);
+            }
+        }
     }
     if !matches!(shown.kind, "draft" | "changes" | "blocked") {
         shown.commands = commands(mr, ends, conflicts);

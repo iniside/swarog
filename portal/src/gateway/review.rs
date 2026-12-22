@@ -200,6 +200,10 @@ pub(crate) struct MergeRequestView {
     /// The statuses of the source head; none from a gateway without checks.
     #[serde(default)]
     pub(crate) statuses: Option<Vec<RevisionStatus>>,
+    /// The approvals the rules ask of the target branch now, whatever the request's state; none while review is not
+    /// required and from a gateway without the number.
+    #[serde(default)]
+    pub(crate) approvals_required: Option<i64>,
 }
 
 /// The last report of one check on one revision (`reviewapi::RevisionStatus`). A public read fills only `context`,
@@ -224,6 +228,21 @@ pub(crate) struct RequiredChecks {
     pub(crate) revision: i64,
 }
 
+/// The approvals a merge into the branch `branch` (id) needs (`reviewapi::BranchApproval`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct BranchApproval {
+    pub(crate) branch: String,
+    pub(crate) approvals: i64,
+}
+
+/// The branches with a number of approvals of their own (`reviewapi::BranchApprovals`); `revision` is `0` while the
+/// repository never had a list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct BranchApprovals {
+    pub(crate) branches: Vec<BranchApproval>,
+    pub(crate) revision: i64,
+}
+
 /// The merge rules of one repository (`reviewapi::RepositoryRules`); `revision` is `0` while none are stored.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub(crate) struct RepositoryRules {
@@ -238,6 +257,9 @@ pub(crate) struct RepositoryRules {
     /// Read only, as `required_checks`. None from a gateway without the rule.
     #[serde(default)]
     pub(crate) branch_cleanup: Option<BranchCleanup>,
+    /// Read only, as `required_checks`. None from a gateway without the numbers.
+    #[serde(default)]
+    pub(crate) branch_approvals: Option<BranchApprovals>,
 }
 
 /// The rule "delete the source branch after a merge" (`reviewapi::BranchCleanup`); `revision` is `0` while it was never
@@ -645,6 +667,25 @@ impl Review<'_> {
         self.call(
             &path,
             &serde_json::json!({ "contexts": contexts, "revision": revision }),
+        )
+        .await
+    }
+
+    /// Replaces the approvals per target branch of `repository` by `branches` when the stored list is still at
+    /// `revision`; Conflict otherwise (`review.setBranchApprovals`, lorehub admin or owner).
+    pub(crate) async fn set_branch_approvals(
+        &self,
+        repository: &str,
+        branches: &[BranchApproval],
+        revision: i64,
+    ) -> Result<BranchApprovals, OpError> {
+        let path = format!(
+            "review/repositories/{}/branch-approvals",
+            super::encode_segment(repository)?
+        );
+        self.call(
+            &path,
+            &serde_json::json!({ "branches": branches, "revision": revision }),
         )
         .await
     }

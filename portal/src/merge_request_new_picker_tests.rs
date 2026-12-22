@@ -385,3 +385,80 @@ async fn update_without_the_csrf_token_is_refused() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+fn approvals_line(body: &str) -> Option<&str> {
+    let at = body.find("<div class=\"help\"><b>")?;
+    body[at..].split("</div>").next()
+}
+
+fn ask(f: &Fixture, main: Option<i64>, review_required: bool) {
+    let mut state = f.gateway.state.lock().unwrap();
+    state.reviews.rules = Some(json!({
+        "review_required": review_required, "round_limit": 3, "approvals_required": 1, "override_allowed": true,
+        "revision": 1,
+    }));
+    let numbers = main.map(|n| vec![(crate::merge_request_pages::tests::branch_hex("main"), n)]);
+    state.reviews.approvals = (numbers.unwrap_or_default(), 1);
+}
+
+#[tokio::test]
+async fn the_line_under_reviewers_says_what_the_target_shown_asks_for() {
+    let f = setup().await;
+    ask(&f, Some(2), true);
+    let body = open(&f, "base=main&head=topic").await;
+    assert_eq!(
+        approvals_line(&body),
+        Some(
+            "<div class=\"help\"><b>main needs 2 approvals.</b> After one reviewer has given 3 verdicts (the round limit), \
+             the merge stops waiting for approvals; changes requested still block."
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("the locks and the approvals line describe main ← topic"),
+        "{body}"
+    );
+
+    // Update to a target without a number of its own: the repository's one, for that target.
+    let form = entered("topic", "Zed#0009", &[CY]).replace("base=main", "base=other");
+    let (status, _, body) = post(&f, &format!("{form}&show=update")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        approvals_line(&body)
+            .unwrap()
+            .contains("<b>other needs 1 approval.</b>"),
+        "{body}"
+    );
+    kept_values(&body);
+
+    ask(&f, Some(0), true);
+    let body = open(&f, "base=main&head=topic").await;
+    assert_eq!(
+        approvals_line(&body),
+        Some("<div class=\"help\"><b>main needs no approvals.</b>")
+    );
+}
+
+#[tokio::test]
+async fn no_line_while_review_is_off_or_the_rules_are_not_read_and_the_form_still_sends() {
+    let f = setup().await;
+    ask(&f, Some(2), false);
+    let body = open(&f, "base=main&head=topic").await;
+    assert!(!body.contains("needs 2 approvals"), "{body}");
+
+    ask(&f, Some(2), true);
+    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let body = open(&f, "base=main&head=topic").await;
+    assert!(!body.contains("approvals.</b>"), "{body}");
+
+    let f = setup().await;
+    ask(&f, Some(2), true);
+    f.gateway.state.lock().unwrap().reviews.without_approvals = true;
+    let body = open(&f, "base=main&head=topic").await;
+    assert!(
+        approvals_line(&body).unwrap().contains("main needs 1 approval."),
+        "{body}"
+    );
+    let (status, _, body) = post(&f, &entered("topic", "", &[])).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+}

@@ -274,6 +274,7 @@ mr show <id>
 mr rules [--repo <id> | --project <key>]
 mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
 mr set-checks [--repo <id> | --project <key>] <context>... | --none
+mr set-approvals [--repo <id> | --project <key>] <branch> <n> | --clear <branch>
 mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
        [--draft] [--reviewer <handle>]...   (a branch: an id, or a name resolved in a working copy of the repository)
 mr ready|close|reopen <id>
@@ -299,6 +300,12 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 - `set-checks` replaces the whole list with the contexts given (`--none` requires none), at the list revision it reads
   just before, so a change made in between is a Conflict and nothing is written. It needs what `set-rules` needs, with
   `review.setRequiredChecks` in the key's policy.
+- Approvals per branch: `rules` adds `branch approvals` with the list's revision and one line per branch, its id and
+  number. A server without the numbers answers no such field and nothing is printed.
+- `set-approvals` gives one target branch its own number of approvals, 0 to 10, in place of the repository's, or clears
+  it. It reads the list and writes it whole at the revision read, so a change made in between is a Conflict and nothing
+  is written. A branch is an id or a name, resolved as `create` resolves one; a deleted branch is cleared by its id. It
+  needs what `set-rules` needs, with `review.setBranchApprovals` in the key's policy.
 - `create` adopts the open draft of the same source and target (the first push of a branch opens one) instead of opening
   a second: it sets the draft's title and description, replaces its reviewers when any `--reviewer` is given, and makes it
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
@@ -577,7 +584,8 @@ Runbook for an implementer and a reviewer agent on one repository:
    `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
    writes and `tracker lore` refuse the profile.
 5. `mr set-rules` is run by a human holding lorehub `admin` or `owner` on the repository, with a key whose role allows
-   `review.setRules`; `mr set-checks` the same way, with `review.setRequiredChecks`.
+   `review.setRules`; `mr set-checks` and `mr set-approvals` the same way, with `review.setRequiredChecks` and
+   `review.setBranchApprovals`.
 
 The two roles are used by the existing implementer agents and `core-reviewer`, following the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`).
 

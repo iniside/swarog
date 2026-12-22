@@ -168,6 +168,8 @@ struct NewPage {
     reviewers_error: &'static str,
     /// The change summary; none while the two do not name branches that differ.
     summary: Option<Summary>,
+    /// What the target branch asks for.
+    asks: Option<Asks>,
     /// Every listed branch name, the default first: the Into and From selects' options.
     names: Vec<String>,
     /// The repository lists more branches than `names` holds: the branches are free-text inputs, since a select
@@ -184,6 +186,51 @@ struct NewPage {
     locked: Option<Locked>,
 }
 
+/// The line under Reviewers: what the target branch asks for.
+#[derive(Serialize)]
+struct Asks {
+    branch: String,
+    /// "2 approvals"; none when the branch asks for none.
+    approvals: Option<String>,
+    /// "2 verdicts", the round limit.
+    verdicts: String,
+}
+
+/// What a request into the branch `base` of `opened` (repository `id`) needs (`review.rules`), read within
+/// [`COUNT_BUDGET`]; none while review is not required, or when the rules or the branch are not read.
+async fn asks(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, base: &str) -> Option<Asks> {
+    let repository = RepositoryId::parse(id)?.hex();
+    let token = token(session).await;
+    let review = portal.gateway.review(&token);
+    let rules = read_budget::within(COUNT_BUDGET, "the merge rules", review.rules(&repository)).await?;
+    if !rules.review_required {
+        return None;
+    }
+    let numbers = rules.branch_approvals.map(|a| a.branches).unwrap_or_default();
+    let mut required = rules.approvals_required;
+    if !numbers.is_empty() {
+        let target = match branch_of(opened, base).await {
+            Ok(target) => id_of(&target?),
+            Err(error) => {
+                read_budget::failed(&format!("the target branch {base:?}"), &error);
+                return None;
+            }
+        };
+        if let Some(own) = numbers.iter().find(|b| b.branch == target) {
+            required = own.approvals;
+        }
+    }
+    let counted = |n: i64, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    Some(Asks {
+        branch: base.to_string(),
+        approvals: (required > 0).then(|| counted(required, "approval")),
+        verdicts: counted(rules.round_limit, "verdict"),
+    })
+}
+
 /// The locked panel: the files others hold locks on that merging `head` into `base` changes.
 #[derive(Serialize)]
 struct Locked {
@@ -197,7 +244,7 @@ struct Locked {
 
 /// The branch named `name` of `opened`: from its listing, else, when the listing is cut, one read by name; none for a
 /// name no branch has.
-async fn branch_of(opened: &Opened<'_>, name: &str) -> Result<Option<Branch>, BrowseError> {
+pub(crate) async fn branch_of(opened: &Opened<'_>, name: &str) -> Result<Option<Branch>, BrowseError> {
     let listed = opened
         .branches
         .entries
@@ -466,9 +513,10 @@ async fn filled(
     } else {
         String::new()
     };
-    let (merging, listed) = tokio::join!(
+    let (merging, listed, asks) = tokio::join!(
         merging(portal, session, id, opened, &base, &model.head),
-        candidates(portal, session, id)
+        candidates(portal, session, id),
+        asks(portal, session, id, opened, &base)
     );
     let Merging {
         merge,
@@ -478,6 +526,7 @@ async fn filled(
     } = merging;
     let model = picking(model, listed);
     let model = NewPage {
+        asks,
         summary,
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,

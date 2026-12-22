@@ -429,9 +429,11 @@ impl RevisionService for FakeLore {
 
     async fn branch_list(&self, request: Request<rev::BranchListRequest>) -> Answer<Self::BranchListStream> {
         self.take("BranchList", &request).await?;
+        let listed_deleted = request.get_ref().include_deleted;
         let branches = self.state.lock().unwrap().branches.clone();
         let answers = branches
             .into_iter()
+            .filter(|b| listed_deleted || !b.deleted)
             .map(|b| rev::BranchListResponse { branch: Some(b) });
         Ok(Response::new(stream(answers.collect())))
     }

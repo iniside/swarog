@@ -1,5 +1,5 @@
 //! Merge requests over the `review.*` ops: the reads `mr list`, `mr show` and `mr rules`, and the writes
-//! `mr set-rules`, `set-checks`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
+//! `mr set-rules`, `set-checks`, `set-approvals`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
 //! `request-changes`, `close`, `reopen` and `merge`; every write refuses a profile whose key
 //! was inherited. `merge` checks review's gate, then merges and pushes through the Lore CLI. A repository is `--repo <id>`, else the repository the selected project links (`tracker.get`).
 
@@ -280,6 +280,10 @@ fn rules_text(repository: &str, rules: &Value) -> String {
         on("override_allowed"),
         rules["revision"].as_i64().unwrap_or(0)
     );
+    for line in mr_approvals::rules_lines(rules) {
+        rendered.push('\n');
+        rendered.push_str(&line);
+    }
     if let Some(line) = mr_checks::rules_line(rules) {
         rendered.push('\n');
         rendered.push_str(&line);
@@ -552,7 +556,15 @@ pub fn open(
         draft,
         ..
     } = *wanted;
-    let [source, target] = branch_ids(ctx, runner, dir, repository, [wanted.source, wanted.target])?;
+    let names = [wanted.source, wanted.target];
+    let [source, target] = branch_ids(
+        ctx,
+        runner,
+        dir,
+        repository,
+        names,
+        "pass --source and --target as branch ids",
+    )?;
     let (source, target) = (source.as_str(), target.as_str());
     let adopt_found =
         |found: Value| -> Result<Value, Fail> { adopt(session, &found, title, description, reviewers, draft) };
@@ -579,15 +591,17 @@ pub fn open(
     Ok(opened)
 }
 
-/// `--source` and `--target` as branch ids: an id passes as given, a name is resolved with `lore branch info`
+/// Branches as branch ids: an id passes as given, a name is resolved with `lore branch info`
 /// in `dir` (none: the current directory), which must be a working copy of `repository` because names are per repository.
-fn branch_ids(
+/// `instead` is what to do where names do not resolve.
+fn branch_ids<const N: usize>(
     ctx: &Ctx,
     runner: &dyn Runner,
     dir: Option<&Path>,
     repository: &str,
-    branches: [&str; 2],
-) -> Result<[String; 2], Fail> {
+    branches: [&str; N],
+    instead: &str,
+) -> Result<[String; N], Fail> {
     if branches.iter().all(|branch| is_lore_id(branch)) {
         return Ok(branches.map(str::to_string));
     }
@@ -601,7 +615,7 @@ fn branch_ids(
     let (code, status) = steps.capture(&["status"])?;
     if code != 0 {
         return Err(Fail::usage(format!(
-            "branch names resolve only in a working copy of repository {repository}, and `lore status` exited {code} in {here}: pass --source and --target as branch ids (32 lowercase hex)"
+            "branch names resolve only in a working copy of repository {repository}, and `lore status` exited {code} in {here}: {instead} (32 lowercase hex)"
         )));
     }
     let copy = repository_line(&status);
@@ -611,11 +625,14 @@ fn branch_ids(
             |copy| format!("a working copy of repository {copy}"),
         );
         return Err(Fail::usage(format!(
-            "branch names resolve only in a working copy of repository {repository}, and {here} is {what}: pass --source and --target as branch ids (32 lowercase hex)"
+            "branch names resolve only in a working copy of repository {repository}, and {here} is {what}: {instead} (32 lowercase hex)"
         )));
     }
-    let [source, target] = branches;
-    Ok([steps.id(source)?, steps.id(target)?])
+    let mut ids = branches.map(str::to_string);
+    for id in &mut ids {
+        *id = steps.id(id)?;
+    }
+    Ok(ids)
 }
 
 /// `tracker mr ready <id>`: clears the draft flag.
@@ -838,6 +855,10 @@ fn repository_line(output: &str) -> Option<String> {
         })
         .filter(|value| is_lore_id(value))
 }
+
+#[path = "mr_approvals.rs"]
+mod mr_approvals;
+pub use mr_approvals::set_approvals;
 
 #[path = "mr_checks.rs"]
 mod mr_checks;

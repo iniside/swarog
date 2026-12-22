@@ -148,6 +148,9 @@ commands:
   mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
   mr set-checks [--repo <id> | --project <key>] <context>... | --none   (replaces the checks a merge needs; --none requires
          none; needs lorehub admin or owner and a key that allows review.setRequiredChecks, which agent role keys do not)
+  mr set-approvals [--repo <id> | --project <key>] <branch> <n> | --clear <branch>   (the approvals one target branch
+         asks for in place of the repository's; a branch: an id, or a name resolved in a working copy of the repository;
+         needs lorehub admin or owner and a key that allows review.setBranchApprovals, which agent role keys do not)
   mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
          [--draft] [--reviewer <handle>]...   (a branch: an id, or a name resolved in a working copy of the repository)
   mr ready|close|reopen <id>
@@ -353,6 +356,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),
         ["mr", "set-rules", rest @ ..] => mr::set_rules(ctx, args, rest, out),
         ["mr", "set-checks", rest @ ..] => mr::set_checks(ctx, args, rest, out),
+        ["mr", "set-approvals", rest @ ..] => mr::set_approvals(ctx, args, rest, out, &lore::Process),
         ["mr", "create", rest @ ..] => mr::create(ctx, args, rest, out, &lore::Process),
         ["mr", "ready", rest @ ..] => mr::ready(ctx, args, rest, out),
         ["mr", "edit", rest @ ..] => mr::edit(ctx, args, rest, out),

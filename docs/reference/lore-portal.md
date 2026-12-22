@@ -235,7 +235,18 @@ form of its own (`POST /r/{id}/branch-cleanup`, `review.setBranchCleanup`, loreh
 revision, as Required checks. It does not say whether the server may delete branches: that is the answer of a delete and
 the timeline line of the rule. From a gateway without these ops the pages draw none of it.
 
-**New merge request** (`portal/src/merge_request_new.rs`). Reviewers are check boxes over
+**Approvals per branch** (`portal/src/manage_pages/branch_approvals.rs`). Settings has an **Approvals per branch**
+form (`POST /r/{id}/branch-approvals`, `review.setBranchApprovals`, lorehub admin or owner): the listed branches with
+their number and a remove box, and one branch to add. A save sends the whole list the form holds with the revision it
+showed; a refused save keeps what was typed, and only a Conflict moves to the stored revision and shows the stored
+numbers. A listed branch is named from the listing or read by id, and is called deleted only on Lore's `deleted` flag:
+a read that fails shows the id as unknown. The merge box of an open request says "given of required approvals for
+target" from the view's `approvals_required`, and that the round limit lifted the number when review asks for more than
+given and no longer blocks; an override shows no number. From a gateway without the fields none of this is drawn.
+
+**New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
+for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not
+read. Reviewers are check boxes over
 `lorehub.reviewerCandidates` (read within 1 s) plus one text field for a handle not on the list. When the list is not
 read (a gateway or key without the op, Forbidden, a failure or a late answer) the field stands alone, with no error
 banner. A pick the list no longer holds, or cannot show, moves into the field; ticked and typed handles are sent once

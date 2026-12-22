@@ -16,6 +16,17 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
+mod branch_approvals;
+mod details;
+mod merge_settings;
+
+use branch_approvals::{approvals_form, set_branch_approvals, ApprovalsForm, RefusedApprovals};
+use details::{set_details, DetailsForm};
+use merge_settings::{
+    checks_form, cleanup_form, set_branch_cleanup, set_required_checks, set_rules, ChecksForm, CleanupForm,
+    RefusedChecks, RefusedCleanup,
+};
+
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, signed_in};
 use crate::gateway::review::RepositoryRules;
@@ -37,7 +48,8 @@ use crate::Portal;
 
 /// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/details`, `POST /r/{id}/members`, `POST
 /// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
-/// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
+/// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/branch-approvals`, `POST /r/{id}/required-checks`, `POST
+/// /r/{id}/branch-cleanup`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
@@ -49,6 +61,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/protect", axum::routing::post(protect))
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/rules", axum::routing::post(set_rules))
+        .route("/r/{id}/branch-approvals", axum::routing::post(set_branch_approvals))
         .route("/r/{id}/required-checks", axum::routing::post(set_required_checks))
         .route("/r/{id}/branch-cleanup", axum::routing::post(set_branch_cleanup))
         .route("/r/{id}/settings/tracker/create", axum::routing::post(create_tracker))
@@ -131,6 +144,8 @@ struct SettingsPage {
     rules_default: bool,
     /// The banner of a refused save of the merge rules.
     rules_banner: Option<Banner>,
+    /// The Approvals per branch panel; none from a gateway without the numbers.
+    approvals: Option<ApprovalsForm>,
     /// The Required checks panel; none from a gateway without checks.
     checks: Option<ChecksForm>,
     /// The Branch cleanup panel; none from a gateway without the rule.
@@ -141,275 +156,6 @@ struct SettingsPage {
     tracker_banner: Option<Banner>,
     /// The key the create form was sent with.
     tracker_key: String,
-}
-
-/// The Branch cleanup panel as drawn.
-#[derive(Default, Serialize)]
-struct CleanupForm {
-    /// The stored rule, `on` or `off`; empty when it was not read.
-    meta: &'static str,
-    /// The checkbox: the stored rule, or what a refused save sent.
-    enabled: bool,
-    /// The revision the form sends back.
-    revision: i64,
-    banner: Option<Banner>,
-    /// The rule could not be read: there is no form.
-    unreadable: bool,
-}
-
-/// What a refused save of the branch cleanup rule leaves for the panel.
-struct RefusedCleanup {
-    enabled: bool,
-    revision: i64,
-    text: String,
-    /// The rule changed since it was shown.
-    conflict: bool,
-}
-
-/// The panel over the stored rule in `rules` (none: the rules were not read) and a refused save.
-fn cleanup_form(rules: Option<&RepositoryRules>, refused: Option<RefusedCleanup>) -> Option<CleanupForm> {
-    let stored = match rules {
-        Some(rules) => Some(rules.branch_cleanup?),
-        None => None,
-    };
-    let mut form = CleanupForm::default();
-    if let Some(stored) = stored {
-        form.meta = if stored.enabled { "on" } else { "off" };
-        form.enabled = stored.enabled;
-        form.revision = stored.revision;
-    }
-    match refused {
-        // Only a conflict moves the form to the stored rule; any other refusal keeps what was sent.
-        Some(refused) if refused.conflict && stored.is_some() => {
-            form.banner = Some(Banner::err(refused.text));
-        }
-        Some(refused) => {
-            form.enabled = refused.enabled;
-            form.revision = refused.revision;
-            form.banner = Some(Banner::err(refused.text));
-        }
-        None if stored.is_none() => {
-            form.banner = Some(Banner::err(CLEANUP_UNAVAILABLE));
-            form.unreadable = true;
-        }
-        None => {}
-    }
-    Some(form)
-}
-
-const CLEANUP_UNAVAILABLE: &str = "Branch cleanup is unavailable right now. Try again later.";
-
-/// The Required checks panel as drawn.
-#[derive(Default, Serialize)]
-struct ChecksForm {
-    /// The box, one name per line: the stored list, or what a refused save sent.
-    text: String,
-    /// The revision of the stored list, which the form sends back.
-    revision: i64,
-    /// How many checks are required now, when the list was read.
-    required: Option<usize>,
-    max: usize,
-    /// The stored list, shown beside what was typed after a conflict.
-    stored: Option<Vec<String>>,
-    /// What is wrong with a name in the box.
-    error: Option<String>,
-    /// The banner of a refusal that names no line.
-    banner: Option<Banner>,
-    /// The list could not be read: there is no form.
-    unreadable: bool,
-}
-
-/// What a refused save of the required checks leaves for the panel.
-#[derive(Default)]
-struct RefusedChecks {
-    typed: String,
-    error: Option<String>,
-    banner: Option<Banner>,
-    /// The list changed since it was shown.
-    conflict: bool,
-    /// The revision the refused save was posted with.
-    revision: i64,
-}
-
-/// The panel over the stored list in `rules` (none: the rules were not read) and a refused save.
-fn checks_form(rules: Option<&RepositoryRules>, refused: Option<RefusedChecks>) -> Option<ChecksForm> {
-    const UNAVAILABLE: &str = "Required checks are unavailable right now. Try again later.";
-    let stored = match rules {
-        Some(rules) => Some(rules.required_checks.as_ref()?),
-        None => None,
-    };
-    let mut form = ChecksForm {
-        max: MAX_REQUIRED_CHECKS,
-        ..ChecksForm::default()
-    };
-    if let Some(stored) = stored {
-        form.text = stored.contexts.join("\n");
-        form.revision = stored.revision;
-        form.required = Some(stored.contexts.len());
-    }
-    match refused {
-        Some(refused) => {
-            // The box holds what was typed, so it keeps the revision it was typed against: only a conflict, which
-            // shows the stored list, moves to the stored one.
-            if !(refused.conflict && stored.is_some()) {
-                form.revision = refused.revision;
-            }
-            form.text = refused.typed;
-            form.error = refused.error;
-            form.banner = refused.banner;
-            form.stored = stored
-                .filter(|_| refused.conflict)
-                .map(|stored| stored.contexts.clone());
-            if refused.conflict && stored.is_none() {
-                form.banner = Some(Banner::err(
-                    "Someone changed the required checks since you opened this page. Nothing was saved. The stored \
-                     list cannot be read right now: try again later.",
-                ));
-            }
-        }
-        None if stored.is_none() => {
-            form.banner = Some(Banner::err(UNAVAILABLE));
-            form.unreadable = true;
-        }
-        None => {}
-    }
-    Some(form)
-}
-
-/// `reviewapi::MAX_REQUIRED_CHECKS`.
-const MAX_REQUIRED_CHECKS: usize = 20;
-/// `reviewapi::MAX_STATUS_CONTEXT_BYTES`.
-const MAX_CHECK_NAME_BYTES: usize = 100;
-
-/// The names of `text`, one per line, empty lines left out; else what is wrong, naming the line. Review checks the
-/// rest of what makes a name.
-fn check_names(text: &str) -> Result<Vec<String>, String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut lines = Vec::new();
-    for (number, line) in (1..).zip(text.split('\n')) {
-        let name = line.strip_suffix('\r').unwrap_or(line);
-        if !name.is_empty() {
-            lines.push((number, name));
-        }
-    }
-    if lines.len() > MAX_REQUIRED_CHECKS {
-        return Err(format!(
-            "At most {MAX_REQUIRED_CHECKS} checks can be required; this list has {}.",
-            lines.len()
-        ));
-    }
-    for (number, name) in lines {
-        if name.trim() != name || name.len() > MAX_CHECK_NAME_BYTES || name.chars().any(char::is_control) {
-            return Err(format!(
-                "Line {number}: a name has no space at either end and is 1 to {MAX_CHECK_NAME_BYTES} bytes of \
-                 printable text."
-            ));
-        }
-        if names.iter().any(|known| known == name) {
-            return Err(format!("Line {number}: this name is listed twice."));
-        }
-        names.push(name.to_string());
-    }
-    Ok(names)
-}
-
-/// The Details form as drawn: what its fields hold and what it sends back as the values lorehub stored.
-#[derive(Serialize)]
-struct DetailsForm {
-    description: String,
-    /// Space-separated, as typed.
-    topics: String,
-    /// None: lorehub stores no description, and the form sends none back.
-    shown_description: Option<String>,
-    shown_topics: String,
-    /// The banner of a refusal that names no field.
-    banner: Option<Banner>,
-    description_error: Option<String>,
-    topics_error: Option<String>,
-    max_description_bytes: usize,
-    max_topics: usize,
-    max_topic_bytes: usize,
-}
-
-impl DetailsForm {
-    /// The form over the description the page shows and what lorehub stores.
-    fn stored(description: &str, (stored, topics): (Option<&str>, &[String])) -> DetailsForm {
-        DetailsForm::new(
-            description.to_string(),
-            topics.join(" "),
-            stored.map(str::to_string),
-            topics.join(" "),
-        )
-    }
-
-    fn new(
-        description: String,
-        topics: String,
-        shown_description: Option<String>,
-        shown_topics: String,
-    ) -> DetailsForm {
-        DetailsForm {
-            description,
-            topics,
-            shown_description,
-            shown_topics,
-            banner: None,
-            description_error: None,
-            topics_error: None,
-            max_description_bytes: MAX_DESCRIPTION_BYTES,
-            max_topics: MAX_TOPICS,
-            max_topic_bytes: MAX_TOPIC_BYTES,
-        }
-    }
-}
-
-/// The topics a topics field names, separated by spaces or commas.
-fn topics_of(text: &str) -> Vec<String> {
-    text.split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|topic| !topic.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// Why `topics`, which lorehub refused as malformed, are: the first one too long or holding what a topic may not.
-fn topic_refusal(topics: &[String]) -> String {
-    let bad = topics.iter().find(|t| {
-        t.len() > MAX_TOPIC_BYTES
-            || !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || t.starts_with('-')
-            || t.ends_with('-')
-    });
-    match bad {
-        Some(topic) if topic.len() > MAX_TOPIC_BYTES => format!("A topic is at most {MAX_TOPIC_BYTES} characters."),
-        Some(topic) => {
-            format!("\"{topic}\" is not a topic: use a-z, 0-9 and -, not starting or ending with -.")
-        }
-        None => "A topic is not allowed: use a-z, 0-9 and -, not starting or ending with -.".to_string(),
-    }
-}
-
-/// The status of a refused save of the details, with its message put on `form`; none for an error that is the error
-/// page.
-fn details_refused(error: &OpError, form: &mut DetailsForm) -> Option<StatusCode> {
-    Some(match error {
-        OpError::Invalid(reason) if reason == MALFORMED_TOPIC => {
-            form.topics_error = Some(topic_refusal(&topics_of(&form.topics)));
-            StatusCode::BAD_REQUEST
-        }
-        OpError::Invalid(reason) if reason == TOO_MANY_TOPICS => {
-            form.topics_error = Some(format!("A repository has at most {MAX_TOPICS} topics."));
-            StatusCode::BAD_REQUEST
-        }
-        OpError::Invalid(reason) if reason == MALFORMED_DESCRIPTION => {
-            form.description_error = Some(if form.description.contains('\0') {
-                "The description holds a NUL character.".to_string()
-            } else {
-                format!("The description is over {MAX_DESCRIPTION_BYTES} bytes.")
-            });
-            StatusCode::BAD_REQUEST
-        }
-        _ => return None,
-    })
 }
 
 /// The Issues & Docs panel of a repository linked to a tracker project.
@@ -455,6 +201,7 @@ struct Forms {
     /// The banner of a save refused because the stored values changed.
     details_changed: bool,
     rules_banner: Option<Banner>,
+    approvals: Option<RefusedApprovals>,
     checks: Option<RefusedChecks>,
     cleanup: Option<RefusedCleanup>,
     tracker_banner: Option<Banner>,
@@ -508,54 +255,12 @@ struct VisibilityForm {
     shown_public: Option<bool>,
 }
 
-/// The Merge rules form: a checkbox is present when checked; `shown_revision` is the revision the page showed.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct RulesForm {
-    csrf: Option<String>,
-    review_required: Option<String>,
-    override_allowed: Option<String>,
-    round_limit: String,
-    approvals_required: String,
-    shown_revision: Option<i64>,
-}
-
-/// The Required checks form; `shown_revision` is the revision of the list the page showed.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ChecksPost {
-    csrf: Option<String>,
-    contexts: String,
-    shown_revision: Option<i64>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct CleanupPost {
-    csrf: Option<String>,
-    /// Sent only when the box is ticked.
-    enabled: Option<String>,
-    shown_revision: Option<i64>,
-}
-
 /// The Issues & Docs create form: only the key; the name and visibility follow the repository.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct TrackerCreateForm {
     csrf: Option<String>,
     key: String,
-}
-
-/// The Details form: the fields, and the stored values it was drawn from (`shown_description` is not sent when
-/// lorehub stored none).
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DetailsPost {
-    csrf: Option<String>,
-    description: String,
-    topics: String,
-    shown_description: Option<String>,
-    shown_topics: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -770,6 +475,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
              stored values: make your change again and save.",
         ));
     }
+    let approvals = approvals_form(&opened, rules.as_ref(), forms.approvals).await;
     let model = SettingsPage {
         title: format!("{} settings", repo.name),
         user: signed_in(portal, Some(session)).await,
@@ -794,6 +500,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         error: forms.delete_error,
         confirm: forms.confirm,
         rules_default: rules.as_ref().is_some_and(|rules| rules.revision == 0),
+        approvals,
         checks: checks_form(rules.as_ref(), forms.checks),
         cleanup: cleanup_form(rules.as_ref(), forms.cleanup),
         rules,
@@ -815,53 +522,6 @@ async fn settings(
     Path(id): Path<String>,
 ) -> Response {
     settings_page(&portal, &session, &id, Forms::default(), StatusCode::OK).await
-}
-
-/// Saves the description and topics against the stored values the form was drawn from and goes back to the Settings
-/// tab; a refusal is the Settings tab again with the values sent and its message, a Conflict with the stored ones.
-async fn set_details(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(id): Path<String>,
-    Form(form): Form<DetailsPost>,
-) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set details").await {
-        Ok(write) => write,
-        Err(response) => return *response,
-    };
-    let token = session.login.lock().await.access_token.clone();
-    let saved = portal
-        .gateway
-        .update_details(
-            &token,
-            &repository,
-            &form.description,
-            &topics_of(&form.topics),
-            form.shown_description.as_deref(),
-            &topics_of(&form.shown_topics),
-        )
-        .await;
-    let error = match saved {
-        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
-        Err(error) => error,
-    };
-    let mut forms = Forms::default();
-    let status = if matches!(&error, OpError::Conflict(reason) if reason == DETAILS_CHANGED) {
-        forms.details_changed = true;
-        StatusCode::CONFLICT
-    } else if matches!(&error, OpError::Forbidden(reason) if reason == MAY_NOT_EDIT_DETAILS) {
-        // The role was lost since the form was drawn: the tab answers for the role the caller holds now.
-        StatusCode::FORBIDDEN
-    } else {
-        let mut details = DetailsForm::new(form.description, form.topics, form.shown_description, form.shown_topics);
-        let Some(status) = details_refused(&error, &mut details) else {
-            return failed(&portal, Some(&session), &BrowseError::from(error)).await;
-        };
-        forms.details = Some(details);
-        status
-    };
-    tracing::warn!("set details on {id} refused: {error}");
-    settings_page(&portal, &session, &id, forms, status).await
 }
 
 /// The banner refusing to give `role`.
@@ -1186,211 +846,6 @@ async fn set_visibility(
         status,
     )
     .await
-}
-
-/// The banner and status of a refused save of the merge rules; `None` for an error that is the error page.
-fn rules_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
-    Some(match error {
-        OpError::Conflict(_) => (
-            StatusCode::CONFLICT,
-            Banner::err("The merge rules changed since you loaded this page. Reload and try again."),
-        ),
-        OpError::Forbidden(_) => (
-            StatusCode::FORBIDDEN,
-            Banner::err("Only a lorehub admin or owner may change the merge rules."),
-        ),
-        OpError::Invalid(reason) => (
-            StatusCode::BAD_REQUEST,
-            Banner::err(format!("The merge rules are refused: {reason}.")),
-        ),
-        _ => return None,
-    })
-}
-
-/// Saves the merge rules the form chose against the revision the page showed and goes back to the Settings tab; a
-/// refusal is the Settings tab again with its banner on the Merge rules panel.
-async fn set_rules(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(id): Path<String>,
-    Form(form): Form<RulesForm>,
-) -> Response {
-    let (session, repository) =
-        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set merge rules").await {
-            Ok(write) => write,
-            Err(response) => return *response,
-        };
-    let (Some(revision), Ok(round_limit), Ok(approvals_required)) = (
-        form.shown_revision,
-        form.round_limit.trim().parse::<i64>(),
-        form.approvals_required.trim().parse::<i64>(),
-    ) else {
-        tracing::warn!("set merge rules on {id} refused: the form does not carry the shown revision and two numbers");
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let rules = RepositoryRules {
-        review_required: form.review_required.is_some(),
-        round_limit,
-        approvals_required,
-        override_allowed: form.override_allowed.is_some(),
-        revision: 0,
-        required_checks: None,
-        branch_cleanup: None,
-    };
-    let token = session.login.lock().await.access_token.clone();
-    let error = match portal
-        .gateway
-        .review(&token)
-        .set_rules(&repository.hex(), &rules, revision)
-        .await
-    {
-        Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
-        Err(error) => error,
-    };
-    let Some((status, banner)) = rules_refused(&error) else {
-        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
-    };
-    tracing::warn!("set merge rules on {id} refused: {error}");
-    settings_page(
-        &portal,
-        &session,
-        &id,
-        Forms {
-            rules_banner: Some(banner),
-            ..Forms::default()
-        },
-        status,
-    )
-    .await
-}
-
-/// Saves the required checks the form names, one per line, against the revision of the list the page showed and goes
-/// back to the Settings tab; a refusal is the Settings tab again with what was typed, a Conflict with the stored list
-/// beside it.
-async fn set_required_checks(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(id): Path<String>,
-    Form(form): Form<ChecksPost>,
-) -> Response {
-    let (session, repository) =
-        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set required checks").await {
-            Ok(write) => write,
-            Err(response) => return *response,
-        };
-    let Some(revision) = form.shown_revision else {
-        tracing::warn!("set required checks on {id} refused: the form does not carry the shown revision");
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let mut refused = RefusedChecks {
-        typed: form.contexts.clone(),
-        revision,
-        ..RefusedChecks::default()
-    };
-    let status = match check_names(&form.contexts) {
-        Err(reason) => {
-            refused.error = Some(reason);
-            StatusCode::BAD_REQUEST
-        }
-        Ok(names) => {
-            let token = session.login.lock().await.access_token.clone();
-            let error = match portal
-                .gateway
-                .review(&token)
-                .set_required_checks(&repository.hex(), &names, revision)
-                .await
-            {
-                Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
-                Err(error) => error,
-            };
-            let (status, text) = match &error {
-                OpError::Conflict(_) => (
-                    StatusCode::CONFLICT,
-                    "Someone changed the required checks since you opened this page. Nothing was saved. What you \
-                     typed is still in the box, the stored list is under it: make your change again and save."
-                        .to_string(),
-                ),
-                OpError::Forbidden(_) => (
-                    StatusCode::FORBIDDEN,
-                    "Only a lore admin or owner may change the required checks.".to_string(),
-                ),
-                OpError::Invalid(reason) => (
-                    StatusCode::BAD_REQUEST,
-                    format!("The required checks are refused: {reason}."),
-                ),
-                OpError::Unavailable(_) => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Required checks are unavailable right now. Try again later.".to_string(),
-                ),
-                _ => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
-            };
-            tracing::warn!("set required checks on {id} refused: {error}");
-            refused.conflict = matches!(error, OpError::Conflict(_));
-            refused.banner = Some(Banner::err(text));
-            status
-        }
-    };
-    let forms = Forms {
-        checks: Some(refused),
-        ..Forms::default()
-    };
-    settings_page(&portal, &session, &id, forms, status).await
-}
-
-/// Saves the branch cleanup rule against the revision the page showed and goes back to the Settings tab; a refusal is
-/// the Settings tab again with its banner, a Conflict with the stored rule in the form.
-async fn set_branch_cleanup(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path(id): Path<String>,
-    Form(form): Form<CleanupPost>,
-) -> Response {
-    let (session, repository) =
-        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set branch cleanup").await {
-            Ok(write) => write,
-            Err(response) => return *response,
-        };
-    let Some(revision) = form.shown_revision else {
-        tracing::warn!("set branch cleanup on {id} refused: the form does not carry the shown revision");
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let enabled = form.enabled.is_some();
-    let token = session.login.lock().await.access_token.clone();
-    let error = match portal
-        .gateway
-        .review(&token)
-        .set_branch_cleanup(&repository.hex(), enabled, revision)
-        .await
-    {
-        Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
-        Err(error) => error,
-    };
-    let (status, text) = match &error {
-        OpError::Conflict(_) => (
-            StatusCode::CONFLICT,
-            "Someone changed this rule since you opened this page. Nothing was saved. The form now shows the stored \
-             value: make your change again and save."
-                .to_string(),
-        ),
-        OpError::Forbidden(_) => (
-            StatusCode::FORBIDDEN,
-            "Only a lore admin or owner may change this rule.".to_string(),
-        ),
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, format!("The rule is refused: {reason}.")),
-        OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, CLEANUP_UNAVAILABLE.to_string()),
-        _ => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
-    };
-    tracing::warn!("set branch cleanup on {id} refused: {error}");
-    let forms = Forms {
-        cleanup: Some(RefusedCleanup {
-            enabled,
-            revision,
-            text,
-            conflict: matches!(error, OpError::Conflict(_)),
-        }),
-        ..Forms::default()
-    };
-    settings_page(&portal, &session, &id, forms, status).await
 }
 
 /// Creates the repository's tracker project with the key the form names, the repository's name, and its visibility

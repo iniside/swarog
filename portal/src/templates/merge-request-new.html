@@ -38,7 +38,7 @@
           <a class="btn sm ghost" href="{{ compare_href }}">Open full compare</a>
         </div>
         {%- if summary %}
-        <div class="dim small" style="margin: -6px 0 12px">The badge, the change summary and the locks describe {{ base }} ← {{ head }}, the branches last shown. Update changes them and keeps everything you entered.</div>
+        <div class="dim small" style="margin: -6px 0 12px">The badge, the change summary{% if asks %}, the locks and the approvals line{% else %} and the locks{% endif %} describe {{ base }} ← {{ head }}, the branches last shown. Update changes them and keeps everything you entered.</div>
         {%- endif %}
         <div{% if summary or locked %} class="grid g-21" style="align-items: start"{% endif %}>
         <div class="panel">
@@ -85,6 +85,9 @@
                 {%- endif %}
                 {%- if moved %}
                 <div class="help">{{ moved }} is no longer on the list, so it is in the field above.</div>
+                {%- endif %}
+                {%- if asks %}
+                <div class="help"><b>{{ asks.branch }} needs {{ asks.approvals if asks.approvals else "no approvals" }}.</b>{% if asks.approvals %} After one reviewer has given {{ asks.verdicts }} (the round limit), the merge stops waiting for approvals; changes requested still block.{% endif %}</div>
                 {%- endif %}
               </div>
               <label class="fl" for="mr-labels">Labels</label>

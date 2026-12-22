@@ -1212,6 +1212,8 @@ pub(crate) fn tabs(body: &str) -> &str {
     &body[start..start + body[start..].find("</div>").unwrap()]
 }
 
+#[path = "merge_box_approvals_tests.rs"]
+mod box_approvals_tests;
 #[path = "merge_request_box_tests.rs"]
 mod box_tests;
 #[path = "merge_request_checks_tests.rs"]

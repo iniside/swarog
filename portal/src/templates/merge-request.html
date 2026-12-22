@@ -123,13 +123,13 @@
               {%- elif merge.kind == "changes" %}
               <div class="mbox-title">Changes requested</div><div class="mbox-detail">{% if merge.changes_quoted %}{% for cr in merge.change_requests %}{% if not loop.first %} {% endif %}{{ cr.handle }} requested changes{% if cr.comment %}: “{{ cr.comment }}”{% else %}.{% endif %}{% endfor %}{% elif merge.changes %}{{ merge.changes | join(", ") }} requested changes.{% else %}A reviewer requested changes.{% endif %}</div>
               {%- elif merge.kind == "blocked" %}
-              <div class="mbox-title">Not ready to merge</div><div class="mbox-detail">{% if merge.review_blocked and merge.stale and not merge.approved %}Not approved at this revision: {{ merge.stale | join(", ") }} approved an older revision.{% for s in merge.check_sentences %} {{ check_sentence(s) }}{% endfor %}{% elif not merge.review_blocked and merge.check_sentences %}{% for s in merge.check_sentences %}{% if not loop.first %} {% endif %}{{ check_sentence(s) }}{% endfor %}{% if merge.override_stops %} The author's override lifts the review only, meaning missing approvals and changes requested, never a required check. A repository admin can take the check off the required list.{% endif %}{% else %}{{ merge.blockers | join(" ") }}{% endif %}</div>
+              <div class="mbox-title">Not ready to merge</div><div class="mbox-detail">{% if merge.review_blocked and merge.stale and not merge.approved %}Not approved at this revision: {{ merge.stale | join(", ") }} approved an older revision.{% for s in merge.check_sentences %} {{ check_sentence(s) }}{% endfor %}{% elif merge.needs %}<span class="ref">{{ merge.target }}</span> needs {{ merge.needs }}; it has {{ merge.has }}.{% for s in merge.check_sentences %} {{ check_sentence(s) }}{% endfor %}{% elif not merge.review_blocked and merge.check_sentences %}{% for s in merge.check_sentences %}{% if not loop.first %} {% endif %}{{ check_sentence(s) }}{% endfor %}{% if merge.override_stops %} The author's override lifts the review only, meaning missing approvals and changes requested, never a required check. A repository admin can take the check off the required list.{% endif %}{% else %}{{ merge.blockers | join(" ") }}{% endif %}</div>
               {%- elif merge.kind == "unknown" %}
               <div class="mbox-title">Mergeability unknown</div><div class="mbox-detail">The portal cannot tell whether <span class="ref">{{ merge.source }}</span> merges into <span class="ref">{{ merge.target }}</span> without conflicts.</div>
               {%- elif merge.kind == "locked" %}
               <div class="mbox-title">Files are locked by others</div><div class="mbox-detail">{% if merge.locked_detail %}{{ merge.locked_detail }}{% else %}Others hold locks on <span class="ref">{{ merge.source }}</span>; the merge push may wait on them.{% endif %}</div>
               {%- else %}
-              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">{% if merge.overridden %}{{ merge.overridden }}{% else %}Merge it with the Lore client.{% endif %}</div>
+              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">{% if merge.overridden %}{{ merge.overridden }}{% elif merge.lifted %}The round limit is reached, so the merge no longer waits for the {{ merge.lifted }} <span class="ref">{{ merge.target }}</span> asks for. Changes requested still block.{% elif merge.needs_none %}<span class="ref">{{ merge.target }}</span> needs no approvals.{% else %}Merge it with the Lore client.{% endif %}</div>
               {%- endif %}
             </div></div>
             {%- if merge.mergeable and not (merge.overridden and merge.kind == "ready") %}
@@ -186,6 +186,10 @@
             <div class="mbox-foot"><span class="dim small">Push a fix and ask {{ merge.changes | join(", ") }} to review again.</span></div>
             {%- elif merge.kind == "blocked" and not merge.review_blocked and merge.check_foot %}
             <div class="mbox-foot"><span class="dim small">{% if merge.override_stops %}A repository that does not require review is held by its required checks all the same.{% else %}{{ merge.check_foot }}{% endif %}</span></div>
+            {%- elif merge.kind == "blocked" and merge.needs and not merge.stale %}
+            <div class="mbox-foot"><span class="dim small">Ask for another review. After one reviewer has given as many verdicts as the round limit, the merge stops waiting for approvals; changes requested still block.</span></div>
+            {%- elif merge.kind == "ready" and (merge.lifted or merge.needs_none) %}
+            <div class="mbox-foot"><span class="dim small">Merge it with the Lore client.</span></div>
             {%- elif merge.kind == "blocked" %}
             <div class="mbox-foot"><span class="dim small">{% if merge.stale %}Ask {{ merge.stale | join(", ") }} to review the new revision.{% else %}Ask a reviewer to review this revision.{% endif %}</span></div>
             {%- endif %}

@@ -24,6 +24,12 @@ use crate::views::UNKNOWN_USER;
 mod gate_tests;
 #[path = "review_revisions.rs"]
 mod revisions;
+#[path = "review_rules.rs"]
+mod rules_ops;
+#[path = "review_writes.rs"]
+mod writes;
+
+use rules_ops::{default_rules, rules, set_branch_approvals, set_branch_cleanup, set_required_checks, set_rules};
 
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
@@ -76,6 +82,12 @@ pub(crate) struct Reviews {
     pub(crate) cleanup_refusal: Option<(StatusCode, &'static str)>,
     /// Answer as a gateway without source branch cleanup: no rule and none of its ops.
     pub(crate) without_cleanup: bool,
+    /// The approvals per branch as `(branch id, number)`, and their revision.
+    pub(crate) approvals: (Vec<(String, i64)>, i64),
+    /// The answer `review.setBranchApprovals` gives instead of writing, when set.
+    pub(crate) approvals_refusal: Option<(StatusCode, &'static str)>,
+    /// Answer as a gateway without the numbers: no list in the rules, no number in a view, not the op.
+    pub(crate) without_approvals: bool,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -110,6 +122,9 @@ impl Default for Reviews {
             cleanup: (false, 0),
             cleanup_refusal: None,
             without_cleanup: false,
+            approvals: (Vec::new(), 0),
+            approvals_refusal: None,
+            without_approvals: false,
             next_id: 0,
             last_number: 0,
         }
@@ -449,6 +464,13 @@ impl Reviews {
             view["override_head"] = head;
             view["override_reason"] = json!("verified by hand");
         }
+        let review_required = self
+            .rules
+            .as_ref()
+            .is_none_or(|rules| rules["review_required"] != false);
+        if !self.without_approvals && review_required {
+            view["approvals_required"] = json!(self.approvals_asked(&view["merge_request"]));
+        }
         if !self.without_checks {
             view["review_blocked"] = json!(review_blocked);
             view["required_checks"] = json!(self.required_checks.0);
@@ -460,6 +482,17 @@ impl Reviews {
     fn statuses_of(&self, repository: &str, revision: &str) -> Vec<Value> {
         let key = (repository.to_string(), revision.to_string());
         self.statuses.get(&key).cloned().unwrap_or_default()
+    }
+
+    /// The approvals asked of `merge_request`'s target branch: its own number, else the repository's.
+    fn approvals_asked(&self, merge_request: &Value) -> i64 {
+        let own = self
+            .approvals
+            .0
+            .iter()
+            .find(|(b, _)| merge_request["target_branch"] == b.as_str());
+        let rules = self.rules.clone().unwrap_or_else(default_rules);
+        own.map_or_else(|| rules["approvals_required"].as_i64().unwrap_or(1), |(_, n)| *n)
     }
 
     /// Why the author may not merge yet, in the words of review's `merge_blockers` under its default rules (review
@@ -478,7 +511,7 @@ impl Reviews {
         }
         let rules = self.rules.clone().unwrap_or_else(default_rules);
         let round_limit = rules["round_limit"].as_i64().unwrap_or(2);
-        let required = rules["approvals_required"].as_i64().unwrap_or(1);
+        let required = self.approvals_asked(merge_request);
         if rules["review_required"] == false {
             return blockers;
         }
@@ -503,462 +536,6 @@ impl Reviews {
         }
         blockers
     }
-
-    fn create(&mut self, body: &Value) -> Answer {
-        let (repository, source, target) = (
-            text(body, "repository"),
-            text(body, "source_branch"),
-            text(body, "target_branch"),
-        );
-        if !is_lore_id(&source) {
-            return Err(SOURCE_NOT_ID);
-        }
-        if !is_lore_id(&target) {
-            return Err(TARGET_NOT_ID);
-        }
-        if source == target || text(body, "title").is_empty() {
-            return Err((INVALID, "the same branch twice or an empty title"));
-        }
-        let pair = |m: &&Value| {
-            m["repository"] == repository.as_str()
-                && m["source_branch"] == source.as_str()
-                && m["target_branch"] == target.as_str()
-        };
-        if self.merge_requests.iter().filter(pair).any(|m| m["state"] == "open") {
-            return Err((StatusCode::CONFLICT, OPEN_EXISTS));
-        }
-        let caller = self.caller_id.clone();
-        let reviewers = self.named(&texts(body, "reviewers"), &caller, &[])?;
-        let mut merge_request = self.add(&repository, &source, &target, &text(body, "title"), &caller, "open");
-        merge_request["description"] = body["description"].clone();
-        merge_request["draft"] = body["draft"].clone();
-        merge_request["labels"] = body["labels"].clone();
-        *self.merge_requests.last_mut().unwrap() = merge_request.clone();
-        self.reviewers.insert(text(&merge_request, "id"), reviewers);
-        Ok((StatusCode::CREATED, Json(merge_request)).into_response())
-    }
-
-    fn comment(&mut self, id: &str, body: &Value) -> Answer {
-        if text(body, "body").is_empty() {
-            return Err((INVALID, "body must not be empty"));
-        }
-        let (file, side, revision) = (text(body, "file"), text(body, "side"), text(body, "revision"));
-        if file.len() > MAX_FILE_BYTES {
-            return Err(FILE_OVER_CAP);
-        }
-        let line = body["line"].as_i64().unwrap_or(0);
-        if line < 0 {
-            return Err((INVALID, "line must not be negative"));
-        }
-        if line > 0 && file.is_empty() {
-            return Err((INVALID, "a line needs a file"));
-        }
-        if line > 0 && side != "old" && side != "new" {
-            return Err((INVALID, r#"a line needs side "old" or "new""#));
-        }
-        if line == 0 && !side.is_empty() {
-            return Err((INVALID, "a side needs a line"));
-        }
-        if !revision.is_empty() && !is_revision(&revision) {
-            return Err((INVALID, "revision must be 64 lowercase hex characters"));
-        }
-        let root = text(body, "thread_root");
-        if !root.is_empty() && !is_uuid_text(&root) {
-            return Err(NO_THREAD);
-        }
-        let root = root.to_ascii_lowercase();
-        // A thread that is there is answered in every state; a new one only while open.
-        if root.is_empty() {
-            self.open(id)?;
-        } else {
-            self.find(id)?;
-            self.thread_root(id, &root)?;
-        }
-        let comment = self.push_comment(id, body, &root);
-        Ok((StatusCode::CREATED, Json(comment)).into_response())
-    }
-
-    fn push_comment(&mut self, id: &str, body: &Value, root: &str) -> Value {
-        let comment = json!({
-            "id": self.next_uuid(),
-            "author_id": self.caller_id,
-            "author_handle": self.handle_of(&self.caller_id),
-            "body": body["body"],
-            "file": text(body, "file"),
-            "line": body["line"].as_i64().unwrap_or(0),
-            "side": text(body, "side"),
-            "revision": text(body, "revision"),
-            "thread_root": root,
-            "model": text(body, "model"),
-            "agent_type": text(body, "agent_type"),
-            "resolved": 0,
-            "resolved_by_handle": "",
-            "created_at": NOW,
-        });
-        let comments = self.comments.entry(id.to_string()).or_default();
-        comments.push(comment.clone());
-        let count = comments.len();
-        if let Ok(merge_request) = self.find(id) {
-            merge_request["comment_count"] = json!(count);
-        }
-        comment
-    }
-
-    fn resolve(&mut self, id: &str, body: &Value) -> Answer {
-        let comment_id = text(body, "comment_id");
-        if !is_uuid_text(&comment_id) {
-            return Err(NO_THREAD);
-        }
-        let comment_id = comment_id.to_ascii_lowercase();
-        self.find(id)?;
-        let caller = self.caller_id.clone();
-        let handle = self.handle_of(&caller);
-        let root = self.thread_root(id, &comment_id)?;
-        let changed = root["resolved"] != 1;
-        let file = text(root, "file");
-        if changed {
-            root["resolved"] = json!(1);
-            root["resolved_by_handle"] = json!(handle);
-        }
-        if changed {
-            let detail = if file.is_empty() {
-                comment_id.as_str()
-            } else {
-                file.as_str()
-            };
-            self.push_timeline(id, "resolved", &caller, &handle, detail);
-        }
-        Ok(StatusCode::NO_CONTENT.into_response())
-    }
-
-    fn review(&mut self, id: &str, body: &Value) -> Answer {
-        let state = match body["verdict"].as_str() {
-            Some("approve") => "approved",
-            Some("request_changes") => "changes_requested",
-            _ => return Err((INVALID, "verdict must be approve or request_changes")),
-        };
-        let caller = self.caller_id.clone();
-        if self.find(id)?["author_id"] == caller.as_str() {
-            return Err((INVALID, "the author cannot review their own merge request"));
-        }
-        self.open(id)?;
-        let source_head = self.find(id)?["source_head"].clone();
-        let asked = text(body, "head");
-        if !asked.is_empty() && source_head != asked.as_str() {
-            return Err((StatusCode::CONFLICT, "the merge request moved on; review the new head"));
-        }
-        let verdict = text(body, "verdict");
-        let handle = self.handle_of(&caller);
-        let reviewer = json!({
-            "user_id": caller, "handle": handle, "state": state,
-            "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
-            "verdict_comment": text(body, "body"),
-            "model": text(body, "model"),
-            "agent_type": text(body, "agent_type"),
-        });
-        let reviewers = self.reviewers.entry(id.to_string()).or_default();
-        match reviewers.iter_mut().find(|r| r["user_id"] == caller.as_str()) {
-            Some(held) => *held = reviewer.clone(),
-            None => reviewers.push(reviewer.clone()),
-        }
-        self.push_timeline(id, "reviewed", &caller, &handle, &verdict);
-        if let Some(event) = self.timeline_events.get_mut(id).and_then(|events| events.last_mut()) {
-            event["model"] = json!(text(body, "model"));
-            event["agent_type"] = json!(text(body, "agent_type"));
-        }
-        if !text(body, "body").is_empty() {
-            let by =
-                json!({ "body": body["body"], "model": text(body, "model"), "agent_type": text(body, "agent_type") });
-            self.push_comment(id, &by, "");
-        }
-        Ok(Json(reviewer).into_response())
-    }
-
-    /// reviewapi's order: the file, the revision, the flag, then the merge request (NotFound, else not open), then
-    /// the cap on a new mark.
-    fn viewed(&mut self, id: &str, body: &Value) -> Answer {
-        let (file, revision) = (text(body, "file"), text(body, "revision"));
-        if file.is_empty() {
-            return Err((INVALID, "file must not be empty"));
-        }
-        if file.len() > MAX_FILE_BYTES {
-            return Err(FILE_OVER_CAP);
-        }
-        if !is_revision(&revision) {
-            return Err((INVALID, "revision must be 64 lowercase hex characters"));
-        }
-        let viewed = match body["viewed"].as_i64() {
-            Some(flag @ (0 | 1)) => flag == 1,
-            _ => return Err((INVALID, "viewed must be 0 or 1")),
-        };
-        self.open(id)?;
-        let key = (id.to_string(), file);
-        if viewed
-            && !self.viewed.contains_key(&key)
-            && self.viewed.keys().filter(|(mr, _)| mr == id).count() >= MAX_VIEWED_FILES
-        {
-            return Err((
-                StatusCode::CONFLICT,
-                "too many files marked viewed on this merge request",
-            ));
-        }
-        let (id, file) = key;
-        if viewed {
-            self.viewed.insert((id.to_string(), file), revision);
-        } else {
-            self.viewed.remove(&(id.to_string(), file));
-        }
-        Ok(StatusCode::NO_CONTENT.into_response())
-    }
-
-    fn viewed_files(&mut self, id: &str, body: &Value) -> Answer {
-        if !is_uuid_text(id) {
-            return Err((StatusCode::NOT_FOUND, ""));
-        }
-        // reviewapi checks the cursor and the limit before it reads the merge request.
-        page(Vec::new(), body)?;
-        self.find(id)?;
-        let rows = self
-            .viewed
-            .iter()
-            .filter(|((mr, _), _)| mr == id)
-            .map(|((_, file), revision)| json!({ "file": file, "revision": revision }))
-            .collect();
-        let (items, next_cursor) = page(rows, body)?;
-        Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
-    }
-
-    fn timeline(&mut self, id: &str, body: &Value) -> Answer {
-        if !is_uuid_text(id) {
-            return Err((StatusCode::NOT_FOUND, ""));
-        }
-        let id = id.to_ascii_lowercase();
-        if body["limit"].as_i64().is_some_and(|limit| limit < 0) {
-            return Err((INVALID, "limit must not be negative"));
-        }
-        page(Vec::new(), body)?;
-        self.find(&id)?;
-        let rows = self.timeline_events.get(&id).cloned().unwrap_or_default();
-        let (items, next_cursor) = page(rows, body)?;
-        Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
-    }
-
-    fn delete_source(&mut self, id: &str) -> Value {
-        let mut answer = json!({
-            "merge_request_id": id, "result": "not_found", "branch_name": "", "head": "", "in_use_by": 0,
-        });
-        if let Some(set) = self.deletions.get(id) {
-            for (key, value) in set.as_object().into_iter().flatten() {
-                answer[key.as_str()] = value.clone();
-            }
-            return answer;
-        }
-        let caller = self.caller_id.clone();
-        let handle = self.handle_of(&caller);
-        let Ok(merge_request) = self.find(id) else {
-            return answer;
-        };
-        if merge_request["state"] != "merged" {
-            answer["result"] = json!("not_merged");
-            return answer;
-        }
-        merge_request["source_deleted_at"] = json!(NOW);
-        let head = text(merge_request, "source_head");
-        answer["result"] = json!("deleted");
-        answer["head"] = json!(head);
-        self.push_timeline(id, "branch_deleted", &caller, &handle, &head);
-        answer
-    }
-
-    fn merged_by_source(&self, repository: &str, branches: &[String]) -> Vec<Value> {
-        let number = |m: &Value| m["number"].as_i64().unwrap_or(0);
-        let here = || {
-            self.merge_requests
-                .iter()
-                .filter(move |m| m["repository"] == repository)
-        };
-        branches
-            .iter()
-            .filter_map(|branch| {
-                let merged = here()
-                    .filter(|m| m["state"] == "merged" && m["source_branch"] == *branch)
-                    .max_by_key(|m| number(m))?;
-                let in_use_by = here()
-                    .find(|m| m["state"] == "open" && (m["source_branch"] == *branch || m["target_branch"] == *branch))
-                    .map_or(0, number);
-                Some(json!({
-                    "branch": branch,
-                    "merge_request_id": merged["id"],
-                    "number": merged["number"],
-                    "source_head": merged["source_head"],
-                    "merged_at": merged["merged_at"],
-                    "in_use_by": in_use_by,
-                }))
-            })
-            .collect()
-    }
-
-    fn by_merge_revisions(&self, repository: &str, body: &Value) -> Answer {
-        if !is_lore_id(repository) {
-            return Err((INVALID, "repository must be 32 lowercase hex characters"));
-        }
-        let revisions = texts(body, "revisions");
-        if revisions.len() > 50 {
-            return Err((INVALID, "at most 50 revisions"));
-        }
-        if revisions.iter().any(|r| !is_revision(r)) {
-            return Err((INVALID, "revision must be 64 lowercase hex characters"));
-        }
-        if self.unreadable.iter().any(|r| r == repository) {
-            return Err((StatusCode::NOT_FOUND, ""));
-        }
-        let mut matches: Vec<&Value> = self
-            .merge_requests
-            .iter()
-            .filter(|m| {
-                m["repository"] == repository
-                    && m["merge_revision"]
-                        .as_str()
-                        .is_some_and(|rev| !rev.is_empty() && revisions.iter().any(|wanted| wanted == rev))
-            })
-            .collect();
-        matches.sort_by_key(|m| m["number"].as_i64().unwrap_or(0));
-        let refs: Vec<Value> = matches
-            .into_iter()
-            .map(|m| {
-                json!({
-                    "revision": m["merge_revision"],
-                    "merge_request_id": m["id"],
-                    "number": m["number"],
-                    "target_branch": m["target_branch"],
-                })
-            })
-            .collect();
-        Ok(Json(json!(refs)).into_response())
-    }
-
-    /// One of the ops on merge request `id`, by the last segment of its path.
-    fn on(&mut self, id: &str, op: &str, body: &Value) -> Answer {
-        if !is_uuid_text(id) {
-            return Err((StatusCode::NOT_FOUND, ""));
-        }
-        let id = &id.to_ascii_lowercase();
-        if let Some(refusal) = self.write_refusal.filter(|_| op != "get") {
-            return Err(refusal);
-        }
-        match op {
-            "get" => return self.get(id, body),
-            "comments" => return self.comment(id, body),
-            "resolve" => return self.resolve(id, body),
-            "review" => return self.review(id, body),
-            "viewed" => return self.viewed(id, body),
-            "reviewers" => {
-                let handles = texts(body, "reviewers");
-                if handles.len() > 16 {
-                    return Err((INVALID, "at most 16 reviewers"));
-                }
-                let author = text(self.find(id)?, "author_id");
-                if author != self.caller_id {
-                    return Err(NOT_AUTHOR);
-                }
-                let before = self.reviewers.get(id).cloned().unwrap_or_default();
-                let reviewers = self.named(&handles, &author, &before)?;
-                self.open(id)?;
-                let mut detail_parts: Vec<String> = reviewers
-                    .iter()
-                    .filter(|r| !before.iter().any(|b| b["user_id"] == r["user_id"]))
-                    .map(|r| format!("+{}", text(r, "handle")))
-                    .collect();
-                for r in &before {
-                    if !reviewers.iter().any(|n| n["user_id"] == r["user_id"]) {
-                        let label = {
-                            let h = text(r, "handle");
-                            if h.is_empty() {
-                                text(r, "user_id")
-                            } else {
-                                h
-                            }
-                        };
-                        detail_parts.push(format!("-{label}"));
-                    }
-                }
-                self.reviewers.insert(id.to_string(), reviewers.clone());
-                if !detail_parts.is_empty() {
-                    let caller = self.caller_id.clone();
-                    let handle = self.handle_of(&caller);
-                    self.push_timeline(id, "reviewers", &caller, &handle, &detail_parts.join(","));
-                }
-                return Ok(Json(reviewers).into_response());
-            }
-            "ready" => {
-                let caller = self.caller_id.clone();
-                let handle = self.handle_of(&caller);
-                let merge_request = self.authored(id)?;
-                if merge_request["draft"] != 1 {
-                    return Err((INVALID, "merge request is not a draft"));
-                }
-                merge_request["draft"] = json!(0);
-                merge_request["updated_at"] = json!(NOW);
-                let answer = merge_request.clone();
-                self.push_timeline(id, "ready", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
-            }
-            "edit" => {
-                if text(body, "title").is_empty() || text(body, "title").len() > 200 {
-                    return Err((INVALID, "title must be 1 to 200 bytes"));
-                }
-                let caller = self.caller_id.clone();
-                let handle = self.handle_of(&caller);
-                let merge_request = self.authored(id)?;
-                merge_request["title"] = body["title"].clone();
-                merge_request["description"] = body["description"].clone();
-                merge_request["updated_at"] = json!(NOW);
-                let answer = merge_request.clone();
-                self.push_timeline(id, "edited", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
-            }
-            "close" => {
-                let caller = self.caller_id.clone();
-                let handle = self.handle_of(&caller);
-                let merge_request = self.open(id)?;
-                merge_request["state"] = json!("closed");
-                merge_request["closed_by_handle"] = json!(handle);
-                merge_request["closed_at"] = json!(NOW);
-                merge_request["updated_at"] = json!(NOW);
-                let answer = merge_request.clone();
-                self.push_timeline(id, "closed", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
-            }
-            "reopen" => {
-                let merge_request = self.find(id)?.clone();
-                if merge_request["state"] == "merged" {
-                    return Err((StatusCode::CONFLICT, "a merged merge request cannot be reopened"));
-                }
-                if merge_request["state"] != "closed" {
-                    return Err((StatusCode::CONFLICT, "merge request is not closed"));
-                }
-                let pair = ["repository", "source_branch", "target_branch"];
-                if self
-                    .merge_requests
-                    .iter()
-                    .any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k]))
-                {
-                    return Err((StatusCode::CONFLICT, OPEN_EXISTS));
-                }
-                let caller = self.caller_id.clone();
-                let handle = self.handle_of(&caller);
-                let merge_request = self.find(id)?;
-                merge_request["state"] = json!("open");
-                merge_request["closed_by_handle"] = json!("");
-                merge_request["closed_at"] = json!("");
-                merge_request["updated_at"] = json!(NOW);
-                let answer = merge_request.clone();
-                self.push_timeline(id, "reopened", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
-            }
-            _ => return Err((StatusCode::NOT_FOUND, "")),
-        }
-    }
 }
 
 /// The review routes on `fake`'s state.
@@ -970,6 +547,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/activity", post(activity))
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
+        .route("/review/repositories/{id}/branch-approvals", post(set_branch_approvals))
         .route("/review/repositories/{id}/required-checks", post(set_required_checks))
         .route("/review/source-branches/delete", post(delete_source_branches))
         .route("/review/repositories/{id}/branch-cleanup", post(set_branch_cleanup))
@@ -1079,28 +657,6 @@ async fn on(
     answer(fake.state.lock().unwrap().reviews.on(&id, &op, &body))
 }
 
-/// review's defaults: review required, round limit 2, one approval, override allowed, revision 0.
-fn default_rules() -> Value {
-    json!({ "review_required": true, "round_limit": 2, "approvals_required": 1, "override_allowed": true, "revision": 0 })
-}
-
-async fn rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
-    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
-        return fault;
-    }
-    let state = fake.state.lock().unwrap();
-    let mut rules = state.reviews.rules.clone().unwrap_or_else(default_rules);
-    if !state.reviews.without_checks {
-        let (contexts, revision) = &state.reviews.required_checks;
-        rules["required_checks"] = json!({ "contexts": contexts, "revision": revision });
-    }
-    if !state.reviews.without_cleanup {
-        let (enabled, revision) = state.reviews.cleanup;
-        rules["branch_cleanup"] = json!({ "enabled": enabled, "revision": revision });
-    }
-    Json(rules).into_response()
-}
-
 /// `review.deleteSourceBranches`: a result per id as `deletions` says, else the branch of a merged request is deleted.
 async fn delete_source_branches(
     Extract(fake): Extract<FakeGateway>,
@@ -1147,56 +703,6 @@ async fn merged_sources(
         return (INVALID, "branches must be at most 100 branch ids").into_response();
     }
     Json(state.reviews.merged_by_source(&repository, &branches)).into_response()
-}
-
-/// `review.setBranchCleanup`: Forbidden comes from the `cleanup_refusal` knob and the `revision` must be the stored
-/// one (Conflict).
-async fn set_branch_cleanup(
-    Extract(fake): Extract<FakeGateway>,
-    uri: Uri,
-    head: Head,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
-        return status.into_response();
-    }
-    let mut state = fake.state.lock().unwrap();
-    if let Some(refusal) = state.reviews.cleanup_refusal {
-        return refusal.into_response();
-    }
-    if body["revision"].as_i64() != Some(state.reviews.cleanup.1) {
-        return (
-            StatusCode::CONFLICT,
-            "the branch cleanup rule changed since it was read",
-        )
-            .into_response();
-    }
-    let next = (body["enabled"] == true, state.reviews.cleanup.1 + 1);
-    state.reviews.cleanup = next;
-    Json(json!({ "enabled": next.0, "revision": next.1 })).into_response()
-}
-
-/// `review.setRequiredChecks`: Forbidden comes from the `checks_refusal` knob and the `revision` must be the stored
-/// one (Conflict).
-async fn set_required_checks(
-    Extract(fake): Extract<FakeGateway>,
-    uri: Uri,
-    head: Head,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
-        return status.into_response();
-    }
-    let mut state = fake.state.lock().unwrap();
-    if let Some(refusal) = state.reviews.checks_refusal {
-        return refusal.into_response();
-    }
-    if body["revision"].as_i64() != Some(state.reviews.required_checks.1) {
-        return (StatusCode::CONFLICT, "the required checks changed since they were read").into_response();
-    }
-    let next = state.reviews.required_checks.1 + 1;
-    state.reviews.required_checks = (texts(&body, "contexts"), next);
-    Json(json!({ "contexts": state.reviews.required_checks.0, "revision": next })).into_response()
 }
 
 async fn revision_statuses(
@@ -1249,38 +755,6 @@ async fn statuses_answer(
         return StatusCode::NOT_FOUND.into_response();
     }
     Json(state.reviews.statuses_of(repository, revision)).into_response()
-}
-
-/// `review.setRules`: Forbidden comes from the `rules_refusal` knob, a `round_limit` or `approvals_required` out of
-/// range is Invalid (review's `check_rules` wording), the `revision` must be the stored one (Conflict), and the
-/// stored revision rises by one.
-async fn set_rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
-        return status.into_response();
-    }
-    let mut state = fake.state.lock().unwrap();
-    if let Some(refusal) = state.reviews.rules_refusal {
-        return refusal.into_response();
-    }
-    let (limit, approvals) = (
-        body["rules"]["round_limit"].as_i64(),
-        body["rules"]["approvals_required"].as_i64(),
-    );
-    if !limit.is_some_and(|n| (1..=20).contains(&n)) {
-        return (StatusCode::BAD_REQUEST, "round_limit must be 1 to 20").into_response();
-    }
-    if !approvals.is_some_and(|n| (0..=10).contains(&n)) {
-        return (StatusCode::BAD_REQUEST, "approvals_required must be 0 to 10").into_response();
-    }
-    let stored = state.reviews.rules.clone().unwrap_or_else(default_rules);
-    let revision = stored["revision"].as_i64().unwrap_or(0);
-    if body["revision"].as_i64() != Some(revision) {
-        return (StatusCode::CONFLICT, "the rules changed since they were read").into_response();
-    }
-    let mut next = body["rules"].clone();
-    next["revision"] = json!(revision + 1);
-    state.reviews.rules = Some(next.clone());
-    Json(next).into_response()
 }
 
 async fn viewed_files(

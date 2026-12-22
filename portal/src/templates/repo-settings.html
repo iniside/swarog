@@ -137,12 +137,44 @@
                 <label class="fl" for="rl">Round limit</label>
                 <div><input id="rl" name="round_limit" class="input mono" type="number" min="1" max="20" style="width: 80px" value="{{ rules.round_limit }}"><div class="help">Verdicts one reviewer gives before the gate stops waiting for approvals. Changes requested at the head still block.</div></div>
                 <label class="fl" for="ar">Approvals required</label>
-                <div><input id="ar" name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="{{ rules.approvals_required }}"></div>
+                <div><input id="ar" name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="{{ rules.approvals_required }}">{% if approvals %}<div class="help">For every target branch without its own number below. After one reviewer has given as many verdicts as the round limit, the merge stops waiting for approvals; changes requested still block.</div>{% endif %}</div>
                 <div class="form-actions"><button class="btn primary" type="submit">Save merge rules</button></div>
               </form>
               {%- endif %}
             </div>
             <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
+          </div>
+          {%- endif %}
+          {%- if approvals %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Approvals per branch</div>{% if approvals.count is not none %}<div class="panel-meta">{{ approvals.count }} of {{ approvals.max }}</div>{% endif %}</div>
+            <div class="panel-body">
+              {%- if approvals.banner %}
+              <div class="banner {{ approvals.banner.class }}" style="margin-bottom: 12px"><div class="grow">{% if approvals.banner.name %}<span class="ref">{{ approvals.banner.name }}</span>{% endif %}{{ approvals.banner.tail }}</div></div>
+              {%- endif %}
+              {%- if not approvals.unreadable %}
+              <form class="stack" method="post" action="{{ repo.href }}/branch-approvals" style="gap: 8px; margin: 0">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_revision" value="{{ approvals.revision }}">
+                {%- if approvals.rows %}
+                <div>
+                  {%- for row in approvals.rows %}
+                  <div class="row" style="gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border)"><span class="grow" style="min-width: 0; overflow-wrap: anywhere">{% if row.name %}<span class="ref">{{ row.name }}</span>{% else %}<span class="mono small">{{ row.id }}</span> <span class="badge {{ "warn plain" if row.state == "deleted" else "plain" }}">{{ row.state }}</span>{% endif %}</span><input class="input mono{% if row.invalid %} invalid{% endif %}" type="number" min="0" max="{{ approvals.max_approvals }}" style="width: 72px" name="approvals-{{ row.id }}" value="{{ row.value }}" aria-label="Approvals for {{ row.what }}"><label class="row" style="gap: 6px"><input type="checkbox" name="remove" value="{{ row.id }}" aria-label="Remove {{ row.what }}"{% if row.remove %} checked{% endif %}> Remove</label></div>
+                  {%- endfor %}
+                </div>
+                {%- else %}
+                <div class="dim small">No branch has its own number: each takes the repository's "Approvals required".</div>
+                {%- endif %}
+                <div class="row" style="gap: 8px; flex-wrap: wrap">
+                  {%- if approvals.cut %}<input class="input mono" name="add_branch" aria-label="Branch to add" placeholder="Add a branch" value="{{ approvals.add_branch }}">
+                  {%- else %}<select class="select mono" name="add_branch" aria-label="Branch to add"><option value="">Add a branch</option>{% if approvals.add_branch and approvals.add_branch not in approvals.options %}<option value="{{ approvals.add_branch }}" selected>{{ approvals.add_branch }}</option>{% endif %}{% for option in approvals.options %}<option value="{{ option }}"{% if option == approvals.add_branch %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
+                  {%- endif %}<input class="input mono{% if approvals.add_invalid %} invalid{% endif %}" type="number" min="0" max="{{ approvals.max_approvals }}" style="width: 72px" name="add_approvals" aria-label="Approvals for the added branch" value="{{ approvals.add_approvals }}">
+                </div>
+                <div class="row" style="justify-content: flex-end"><button class="btn primary" type="submit">Save branch approvals</button></div>
+              </form>
+              {%- endif %}
+            </div>
+            <div class="panel-foot"><span class="dim small">A branch's number replaces "Approvals required" for requests into it, also when it is lower (0 to {{ approvals.max_approvals }}). Once one reviewer has given as many verdicts as the round limit (2 by default), the merge stops waiting for approvals; changes requested still block. Nothing is asked while "Review required" is off. Only lore admin or owner may save.</span></div>
           </div>
           {%- endif %}
           {%- if checks %}

@@ -212,6 +212,13 @@ impl Fields {
         self.first(name).unwrap_or_default().to_string()
     }
 
+    /// Each field named `prefix` and more, as the rest of its name and its value, in the order sent.
+    pub(crate) fn prefixed<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.0
+            .iter()
+            .filter_map(move |(key, value)| Some((key.strip_prefix(prefix)?, value.as_str())))
+    }
+
     pub(crate) fn all(&self, name: &str) -> Vec<String> {
         self.0
             .iter()
