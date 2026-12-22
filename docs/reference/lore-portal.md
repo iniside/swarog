@@ -328,6 +328,13 @@ expires.
   `X-Forwarded-For` hops are walked from the right past trusted proxies, and the first untrusted hop is the client;
   when that hop does not parse, or its line is not visible ASCII, the client is the peer. `X-Real-IP` is never
   read.
+- **A file's bytes.** `/r/{id}/raw/{*path}` and `/r/{id}/download/{*path}` never serve a type a browser renders or
+  runs: raw is `text/plain; charset=utf-8` when the first leaf of the file is UTF-8 with no NUL, else
+  `application/octet-stream`, which a download always is, with `Content-Disposition: attachment`; every answer has
+  `nosniff`. The right to read is checked when a request starts, and a running transfer is not cut by a sign-out. The
+  content address of a path is remembered for 60 seconds (`portal/src/browse_transfer.rs`), apart for each session and
+  for the anonymous client, so lost access shows up to 60 seconds later; each request still takes the caller's token,
+  which loreserver checks, before a 304 as well.
 - **Errors.** A repository the user may not read and one that does not exist answer the same "Not found" page; a
   timeout or an unreachable issuer or loreserver answers a retry page. No token or error detail reaches the browser.
 - **README and tracker markdown.** A folder's `README.md` (any case) is rendered with pulldown-cmark, its raw HTML escaped. A relative
@@ -349,6 +356,25 @@ expires.
 - A file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
   metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; content not stored in
   a form the portal can preview (Oodle, or obliterated) shows "cannot preview".
+- Raw and Download stream a file of any size (`portal/src/lore/transfer.rs`), whole or one range, with a strong ETag
+  (the content hash and the size), `If-Range`, `If-None-Match` and `HEAD`. Several ranges get the whole file. A file
+  obliterated or stored with Oodle, and one that claims 2^63 bytes or more, is refused (501). A read that fails in the
+  middle, or a dropped transfer, closes the connection short of its `Content-Length`, so a client sees an incomplete
+  download; the journal names the repository and the content address.
+- Transfers at once (`Limits::TRANSFERS` in `portal/src/transfers.rs`): 8 for a user over all sessions or for a
+  visitor's address (IPv6: its /64), 64 for the portal, 32 of them for visitors. A range or `HEAD` request counts while
+  it runs. Another waits up to 10 seconds, at most 16 for one reader and 128 in the portal; past that the answer is 503
+  with `Retry-After: 30`. A transfer that moves less than 1 MiB in 60 seconds, or lasts over 6 hours (a visitor's 1
+  hour), is dropped and its connection closed. One holds at most 6 MiB of the file, beside the buffers of its
+  connection.
+- A stopping portal takes no new connection and waits at most 30 seconds for the open requests, then cuts the rest.
+- **Reverse proxy.** It must stream answers, not collect them, must not compress or cut them off by a total or write
+  timeout under 6 hours, and must close the client's connection when the portal closes its own early. Its stop timeout
+  for the portal must be over 30 seconds. Caddy as `scripts/lib/proxy.sh` configures it does all of this with no
+  setting (its own default drops a client that takes nothing for a minute, as the portal does), and systemd waits 90
+  seconds; `docker stop` waits 10 unless `stop_grace_period` says more. For nginx: `proxy_max_temp_file_size 0` (or `proxy_buffering off`) and
+  `proxy_read_timeout` over 10 seconds. A proxy in front of the portal belongs in `PORTAL_TRUSTED_PROXIES`, else all
+  visitors share one address and its 8 transfers.
 - Every listing (repositories, branches, one folder level) keeps at most 1,000 entries and says when it was cut. A
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from

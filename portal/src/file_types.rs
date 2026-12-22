@@ -1,8 +1,7 @@
 //! What a file is by its extension: the language label of a text file and the type of an asset, from one table; and
-//! the responses that serve a file's bytes, raw or as a download.
+//! the headers a file's bytes are served with, raw or as a download.
 
-use axum::http::{header, HeaderValue};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, HeaderValue};
 
 /// Each extension (lowercase) and what a file of it is.
 const TYPES: &[(&str, &str)] = &[
@@ -84,15 +83,14 @@ pub(crate) enum Serve {
     Download,
 }
 
-/// The response serving `bytes`, the content of the file `name`; `text` says they are text (UTF-8, no NUL). User
-/// content is never served as a type a browser renders as a page or runs, and `nosniff` keeps it from guessing one.
-pub(crate) fn served(how: Serve, name: &str, bytes: Vec<u8>, text: bool) -> Response {
+/// The headers of the file `name`'s bytes; `text` says they are text (UTF-8, no NUL). User content is never served as a
+/// type a browser renders as a page or runs, and `nosniff` keeps it from guessing one.
+pub(crate) fn headers(how: Serve, name: &str, text: bool) -> HeaderMap {
     let content_type = match how {
         Serve::Raw if text => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     };
-    let mut response = bytes.into_response();
-    let headers = response.headers_mut();
+    let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if let Serve::Download = how {
@@ -100,7 +98,7 @@ pub(crate) fn served(how: Serve, name: &str, bytes: Vec<u8>, text: bool) -> Resp
         let disposition = HeaderValue::from_str(&attachment(name)).expect("an ASCII disposition");
         headers.insert(header::CONTENT_DISPOSITION, disposition);
     }
-    response
+    headers
 }
 
 /// The `Content-Disposition` of a download of the file `name`: an ASCII `filename` with every other character, a

@@ -223,13 +223,13 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
 }
 
 /// The asset file page: metadata and the lock state, read only; none on a page pinned to a revision. `reason` says
-/// why the file is not shown as text; `whole` says the portal read its content whole, so it can serve a download.
-pub(crate) fn file_asset(input: FileInput<'_>, reason: &str, lock: Option<LockView>, whole: bool) -> FileAssetPage {
+/// why the file is not shown as text; `served` says the portal can serve its bytes.
+pub(crate) fn file_asset(input: FileInput<'_>, reason: &str, lock: Option<LockView>, served: bool) -> FileAssetPage {
     let (crumbs, name, history, last) = input.parts();
     FileAssetPage {
         title: name.clone(),
         type_line: format!("{} · {reason}", file_types::type_of(&name).unwrap_or("File")),
-        download: whole.then(|| input.file_link("/download")),
+        download: served.then(|| input.file_link("/download")),
         kind: name.rsplit_once('.').map_or("file", |(_, ext)| ext).to_string(),
         size: size(input.node.size),
         hash: input

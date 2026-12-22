@@ -1,5 +1,5 @@
 //! The Raw and Download routes: a file's content as text, never as a page, or saved under its name, read at the
-//! branch or the revision the file page reads; a file the portal cannot read whole, a folder, and an unknown
+//! branch or the revision the file page reads; a file in a form the portal cannot read, a folder, and an unknown
 //! revision answer no content.
 
 use axum::body::to_bytes;
@@ -9,27 +9,19 @@ use lore_wire::lore::model::v1::Fragment;
 use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
 
 use super::branch_tests::unescaped;
-use super::tests::{get, lore, node, page, pinnable, portal, sig, REPO};
+use super::tests::{get, lore, node, node_of, page, pinnable, portal, sig, stored, REPO};
 use crate::fake_issuer::FakeIssuer;
 use crate::lore::content::CONTENT_CAP;
-use crate::lore::fake_lore::FakeLore;
+use crate::lore::fake_lore::{list, put, FakeLore};
 use crate::pages_history::hex;
 
 const PAGE: &[u8] = b"<html><script>alert(1)</script></html>\n";
 
 /// `lore` whose root holds `index.html`, the text [`PAGE`].
 fn html_file() -> FakeLore {
-    let fake = lore(vec![node("index.html", 0)]);
-    let blob = Fragment {
-        flags: 0,
-        size_payload: PAGE.len() as u32,
-        size_content: PAGE.len() as u64,
-    };
-    fake.state
-        .lock()
-        .unwrap()
-        .blobs
-        .insert(vec![7; 32], (blob, PAGE.to_vec()));
+    let fake = lore(Vec::new());
+    let page = stored(&fake, "index.html", PAGE);
+    fake.state.lock().unwrap().tree = vec![page];
     fake
 }
 
@@ -160,29 +152,28 @@ async fn an_unknown_revision_a_folder_and_a_missing_file_serve_nothing() {
 }
 
 #[tokio::test]
-async fn a_file_past_the_content_cap_is_not_served_and_its_page_draws_download_disabled() {
+async fn a_file_past_the_text_cap_is_served_and_its_page_links_download() {
     let issuer = FakeIssuer::start().await;
-    let fake = lore(vec![node("Frost.umap", 0)]);
-    let blob = Fragment {
-        flags: 0,
-        size_payload: 3,
-        size_content: CONTENT_CAP + 1,
-    };
-    fake.state
-        .lock()
-        .unwrap()
-        .blobs
-        .insert(vec![7; 32], (blob, vec![1, 2, 3]));
+    let fake = lore(Vec::new());
+    let content = vec![3; CONTENT_CAP as usize + 1];
+    // Eight leaves of one fragment, and one of the byte left.
+    let leaf = &content[..CONTENT_CAP as usize / 8];
+    stored(&fake, "leaf", leaf);
+    stored(&fake, "last", &[3]);
+    let mut references = (0..8)
+        .map(|i| (*blake3::hash(leaf).as_bytes(), i * leaf.len() as u64))
+        .collect::<Vec<_>>();
+    references.push((*blake3::hash(&[3]).as_bytes(), CONTENT_CAP));
+    let payload = list(&references);
+    let root = *blake3::hash(&payload).as_bytes();
+    put(&fake, root, lorefragment::FRAGMENTED, payload, CONTENT_CAP + 1);
+    fake.state.lock().unwrap().tree = vec![node_of("Frost.umap", root, 0)];
     let (app, session) = portal(&issuer, &fake).await;
     let r = format!("/r/{REPO}");
     for route in ["raw", "download"] {
-        let (status, body) = page(&app, &format!("{r}/{route}/Frost.umap"), &session).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
-        assert!(body.contains("The portal cannot serve this file"), "{route}: {body}");
-        assert!(
-            !body.contains("failed with") && !body.contains("Request id"),
-            "a refusal is no failure: {route}: {body}"
-        );
+        let response = get(&app, &format!("{r}/{route}/Frost.umap"), &session).await;
+        assert_eq!(response.status(), StatusCode::OK, "{route}");
+        assert!(body_of(response).await == content, "{route}");
     }
     let (status, body) = page(&app, &format!("{r}/blob/Frost.umap"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -192,7 +183,9 @@ async fn a_file_past_the_content_cap_is_not_served_and_its_page_draws_download_d
         "{body}"
     );
     assert!(
-        body.contains(r#"<button class="btn sm" type="button" disabled"#) && !body.contains("/download/"),
+        body.contains(&format!(
+            r#"<a class="btn sm" href="{r}/download/Frost.umap">Download</a>"#
+        )),
         "{body}"
     );
 }

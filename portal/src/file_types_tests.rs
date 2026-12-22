@@ -1,7 +1,6 @@
-use axum::body::to_bytes;
 use axum::http::header;
 
-use super::{attachment, served, type_of, Serve};
+use super::{attachment, headers, type_of, Serve};
 
 #[test]
 fn the_type_of_a_file_is_its_extensions_without_case_and_none_for_an_unknown_or_missing_one() {
@@ -34,8 +33,8 @@ fn a_download_name_is_ascii_with_quotes_controls_and_other_characters_replaced_a
     assert_eq!(attachment(""), r#"attachment; filename="download"; filename*=UTF-8''"#);
 }
 
-#[tokio::test]
-async fn raw_text_is_plain_text_raw_binary_and_every_download_octet_stream_all_nosniff() {
+#[test]
+fn raw_text_is_plain_text_raw_binary_and_every_download_octet_stream_all_nosniff() {
     let cases = [
         (Serve::Raw, true, "text/plain; charset=utf-8", None),
         (Serve::Raw, false, "application/octet-stream", None),
@@ -47,8 +46,7 @@ async fn raw_text_is_plain_text_raw_binary_and_every_download_octet_stream_all_n
         ),
     ];
     for (how, text, content_type, disposition) in cases {
-        let response = served(how, "x.html", b"<b>".to_vec(), text);
-        let headers = response.headers();
+        let headers = headers(how, "x.html", text);
         let value = |name| {
             headers
                 .get(name)
@@ -57,6 +55,5 @@ async fn raw_text_is_plain_text_raw_binary_and_every_download_octet_stream_all_n
         assert_eq!(value(header::CONTENT_TYPE).as_deref(), Some(content_type));
         assert_eq!(value(header::X_CONTENT_TYPE_OPTIONS).as_deref(), Some("nosniff"));
         assert_eq!(value(header::CONTENT_DISPOSITION).as_deref(), disposition);
-        assert_eq!(&to_bytes(response.into_body(), 64).await.unwrap()[..], b"<b>");
     }
 }

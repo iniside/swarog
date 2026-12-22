@@ -19,9 +19,11 @@ mod config;
 mod confirm_dialog;
 #[cfg(test)]
 mod confirm_dialog_tests;
+mod connection;
 mod cursor_trail;
 mod explore_pages;
 mod file_highlight;
+mod file_range;
 mod file_types;
 mod gateway;
 mod history_pages;
@@ -74,12 +76,14 @@ mod tracker_roadmap_forms;
 mod tracker_roadmap_pages;
 mod tracker_settings_pages;
 mod tracker_views_pages;
+mod transfers;
 mod views;
 mod visitor;
 mod webhooks_pages;
 
-use std::net::SocketAddr;
+use std::future::{Future, IntoFuture as _};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::Request;
 use axum::http::{header, HeaderValue};
@@ -88,19 +92,25 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{middleware, Router};
 
+use lore_wire::lore::model::v1::Address;
+
 use crate::auth::public::PublicTokens;
 use crate::auth::{Issuer, Timeouts};
+use crate::browse_pages::transfer::MAX_ADDRESSES;
 use crate::config::Config;
+use crate::connection::{Connections, Peer};
 use crate::gateway::Gateway;
 use crate::languages::Languages;
 use crate::limiter::Limiter;
 use crate::lore::Lore;
 use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
+use crate::transfers::{Limits, Slots};
 use crate::views::Views;
 
 /// What every handler shares: the configuration read once at startup, the templates, the
 /// issuer client, the loreserver client, the gateway client, the sign-in limiter, the anonymous visitors' limiter, the
-/// sign-ins in flight, the sessions, the anonymous client's tokens and the language scans.
+/// sign-ins in flight, the sessions, the anonymous client's tokens, the language scans, the running file
+/// transfers and the addresses they read.
 pub(crate) struct Portal {
     pub(crate) config: Config,
     pub(crate) views: Views,
@@ -115,6 +125,10 @@ pub(crate) struct Portal {
     pub(crate) public_tokens: PublicTokens,
     /// The language scans of repository pages and their results.
     pub(crate) languages: Languages,
+    /// The places of the running file transfers.
+    pub(crate) transfers: Arc<Slots>,
+    /// The content addresses of the paths served lately, for a player's many ranges of one file.
+    pub(crate) addresses: Capped<Address>,
 }
 
 impl Portal {
@@ -134,6 +148,8 @@ impl Portal {
             sessions: Capped::new(MAX_SESSIONS),
             public_tokens: PublicTokens::default(),
             languages: Languages::default(),
+            transfers: Slots::new(Limits::TRANSFERS),
+            addresses: Capped::new(MAX_ADDRESSES),
         })
     }
 }
@@ -153,11 +169,41 @@ async fn main() -> anyhow::Result<()> {
     let portal = Arc::new(Portal::new(config, Timeouts::DEFAULT)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("portal listening on {listen}");
-    // The peer address is the limiters' client IP unless a trusted proxy names another.
-    let app = router(portal).into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, app).with_graceful_shutdown(stop_signal()).await?;
+    serve(listener, router(portal), stop_signal(), STOP_GRACE).await?;
     tracing::info!("portal stopped");
     Ok(())
+}
+
+/// How long a stopping portal waits for the open requests, the running transfers among them; the rest are cut.
+const STOP_GRACE: Duration = Duration::from_secs(30);
+
+/// Serves `app` until `stop` and then the requests still open, for `grace` at most. The peer address each request
+/// carries is the limiters' client IP unless a trusted proxy names another.
+async fn serve(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    stop: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> std::io::Result<()> {
+    let app = app
+        .layer(middleware::map_request(connection::unpack))
+        .into_make_service_with_connect_info::<Peer>();
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<()>();
+    let served = axum::serve(Connections(listener), app).with_graceful_shutdown(async move {
+        stop.await;
+        drop(stopping);
+    });
+    let late = async {
+        let _ = stopped.await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        served = served.into_future() => served,
+        () = late => {
+            tracing::warn!("requests still open after {grace:?} are cut");
+            Ok(())
+        }
+    }
 }
 
 /// `routes` with the shell counts started inside the session layer added after it ([`shell::counting`]).
@@ -168,12 +214,13 @@ fn counted(routes: Router<Arc<Portal>>, portal: &Arc<Portal>) -> Router<Arc<Port
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
     // With an anonymous client the browse pages also serve visitors without a session.
+    let browse = counted(browse_pages::routes(), &portal).merge(browse_pages::transfer_routes());
     let browse = match portal.config.public_client {
-        Some(_) => counted(browse_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+        Some(_) => browse.route_layer(middleware::from_fn_with_state(
             portal.clone(),
             auth::routes::optional_session,
         )),
-        None => counted(browse_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+        None => browse.route_layer(middleware::from_fn_with_state(
             portal.clone(),
             auth::routes::require_session,
         )),
@@ -478,7 +525,7 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
-/// Resolves on Ctrl-C, or on SIGTERM on Unix; axum then finishes the open requests.
+/// Resolves on Ctrl-C, or on SIGTERM on Unix.
 async fn stop_signal() {
     let ctrl_c = async {
         if let Err(error) = tokio::signal::ctrl_c().await {

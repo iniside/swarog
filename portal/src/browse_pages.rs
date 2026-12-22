@@ -46,7 +46,9 @@ use crate::Portal;
 
 #[path = "browse_file_page.rs"]
 mod file_page;
-use file_page::{download, file, raw};
+use file_page::file;
+#[path = "browse_transfer.rs"]
+pub(crate) mod transfer;
 
 /// The browse routes, behind the session layer `main` picks.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -55,11 +57,16 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}", get(root))
         .route("/r/{id}/tree/{*path}", get(folder))
         .route("/r/{id}/blob/{*path}", get(file))
-        .route("/r/{id}/raw/{*path}", get(raw))
-        .route("/r/{id}/download/{*path}", get(download))
         .merge(history_pages::routes())
         .merge(home_pages::routes())
         .merge(crate::explore_pages::routes())
+}
+
+/// The routes that serve a file's bytes, behind the same layer; a page's shell counts are not read for them.
+pub(crate) fn transfer_routes() -> Router<Arc<Portal>> {
+    Router::new()
+        .route("/r/{id}/raw/{*path}", get(transfer::raw))
+        .route("/r/{id}/download/{*path}", get(transfer::download))
 }
 
 /// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
@@ -184,8 +191,12 @@ pub(crate) async fn failed(portal: &Portal, session: Option<&Session>, error: &B
 /// status code and the request id, a refusal (Cannot serve) does not.
 async fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
     let mut state = pages::state(signed_in(portal, session).await, kind);
-    if matches!(kind, StateKind::Unavailable | StateKind::Failed) {
-        state = state.failed_with(status.as_u16(), request_id::current());
+    match kind {
+        StateKind::Unavailable | StateKind::Failed => {
+            state = state.failed_with(status.as_u16(), request_id::current());
+        }
+        StateKind::Busy => state = state.retrying(request_id::current().as_ref()),
+        _ => {}
     }
     let mut response = page(portal, "state.html", &state);
     if response.status() == StatusCode::OK {
@@ -460,13 +471,7 @@ async fn open_files<'a>(
     id: &str,
     params: &FilesParam,
 ) -> Result<Opened<'a>, Opening> {
-    let signature = match params.rev.as_deref().filter(|rev| !rev.is_empty()) {
-        None => None,
-        Some(rev) => match unhex(rev).filter(|bytes| !unpushed(bytes)) {
-            Some(bytes) => Some(Bytes::from(bytes)),
-            None => return Err(not_found(format_args!("the revision {rev:?} in the URL is not a revision id")).into()),
-        },
-    };
+    let signature = signature(params)?;
     let mut opened = open_on(portal, session, id, params.branch.as_deref(), "").await?;
     if let Some(signature) = signature {
         let revision = opened.repo.revision(RevisionRef::Signature(signature.clone())).await?;
@@ -476,6 +481,19 @@ async fn open_files<'a>(
         });
     }
     Ok(opened)
+}
+
+/// The revision `params` pin the page to.
+fn signature(params: &FilesParam) -> Result<Option<Bytes>, BrowseError> {
+    let Some(rev) = params.rev.as_deref().filter(|rev| !rev.is_empty()) else {
+        return Ok(None);
+    };
+    match unhex(rev).filter(|bytes| !unpushed(bytes)) {
+        Some(bytes) => Ok(Some(Bytes::from(bytes))),
+        None => Err(not_found(format_args!(
+            "the revision {rev:?} in the URL is not a revision id"
+        ))),
+    }
 }
 
 /// How long a page waits for a count it decorates with: its open merge request counts (a repository's Merge requests
@@ -977,3 +995,6 @@ mod raw_tests;
 #[cfg(test)]
 #[path = "browse_fixtures.rs"]
 pub(crate) mod tests;
+#[cfg(test)]
+#[path = "browse_transfer_tests.rs"]
+mod transfer_tests;

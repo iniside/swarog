@@ -20,7 +20,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID};
-use crate::lore::fake_lore::FakeLore;
+use crate::lore::fake_lore::{put, FakeLore};
 use crate::lore::SCAN_BOUND;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -28,11 +28,23 @@ use crate::{router, Portal};
 pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
 
 pub(crate) fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
+    node_of(path, [7; 32], link_repository_index)
+}
+
+/// A file node at `path` whose content is `content`, stored in `fake` as one fragment under its real hash.
+pub(crate) fn stored(fake: &FakeLore, path: &str, content: &[u8]) -> RevisionTreeResponse {
+    let hash = *blake3::hash(content).as_bytes();
+    put(fake, hash, 0, content.to_vec(), content.len() as u64);
+    node_of(path, hash, 0)
+}
+
+/// A file node at `path` whose content has `hash`.
+pub(crate) fn node_of(path: &str, hash: [u8; 32], link_repository_index: u32) -> RevisionTreeResponse {
     let node = TreeNode {
         path: path.to_string(),
         node_type: NodeType::File as i32,
         address: Some(Address {
-            hash: Bytes::from_static(&[7; 32]),
+            hash: Bytes::copy_from_slice(&hash),
             context: Bytes::new(),
         }),
         link_repository_index,
@@ -320,10 +332,9 @@ pub(crate) fn retry_button(path: &str) -> String {
 /// `lore` with `main` and `feat/x` (at `feature-tip`), a root of `docs` and the binary `hero.psd`, `docs` holding
 /// `b.txt`; RevisionInfo knows only `old`, rev 5.
 pub(crate) fn pinnable() -> FakeLore {
-    let fake = rooted(
-        lore(vec![node("docs/b.txt", 0)]),
-        vec![typed("docs", NodeType::Directory, 0), node("hero.psd", 0)],
-    );
+    let fake = lore(vec![node("docs/b.txt", 0)]);
+    let hero = stored(&fake, "hero.psd", &[0xff, 0xfe, 0x00]);
+    let fake = rooted(fake, vec![typed("docs", NodeType::Directory, 0), hero]);
     let mut state = fake.state.lock().unwrap();
     let feature = Branch {
         id: Bytes::from_static(b"feature-id"),
@@ -338,12 +349,6 @@ pub(crate) fn pinnable() -> FakeLore {
         ..Default::default()
     };
     state.revisions.insert(sig("old").to_vec(), old);
-    let blob = Fragment {
-        flags: 0,
-        size_payload: 3,
-        size_content: 3,
-    };
-    state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     drop(state);
     fake
 }
@@ -379,6 +384,16 @@ pub(crate) async fn anonymous_portal(
     fake: &FakeLore,
     anonymous: bool,
 ) -> (Router, Arc<Portal>, String, FakeGateway) {
+    anonymous_tuned(issuer, fake, anonymous, |_| {}).await
+}
+
+/// [`anonymous_portal`] with `tune` applied to the portal before it serves.
+pub(crate) async fn anonymous_tuned(
+    issuer: &FakeIssuer,
+    fake: &FakeLore,
+    anonymous: bool,
+    tune: impl FnOnce(&mut Portal),
+) -> (Router, Arc<Portal>, String, FakeGateway) {
     issuer.set_public(&[SHARED, PUBLIC_ONLY]);
     let addr = fake.serve(None).await;
     let fake_gateway = FakeGateway::over(fake);
@@ -391,7 +406,9 @@ pub(crate) async fn anonymous_portal(
         vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
         vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
     }
-    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let mut portal = Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    tune(&mut portal);
+    let portal = Arc::new(portal);
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
     let login = Login {

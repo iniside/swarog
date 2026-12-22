@@ -3,6 +3,7 @@
 //! out. Linked entries are never read (D11 Q16): a link mount is a row that links to the
 //! repository it names, or says it is linked from another repository.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use lore_wire::lore::model::v1::Branch;
@@ -15,6 +16,7 @@ use crate::gateway::Marks;
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::pages_history::hex;
 use crate::request_id::{retry_form, RequestTag, RetryForm};
+use crate::transfers::RETRY_SECONDS;
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
@@ -767,7 +769,7 @@ pub(crate) struct StatePage {
     /// "denied" (not found, too large to search) or "err" (unavailable or failed).
     kind: &'static str,
     heading: &'static str,
-    detail: &'static str,
+    detail: Cow<'static, str>,
     /// The kind offers a Retry: [`StatePage::failed_with`] gives it the request's form.
     #[serde(skip)]
     retries: bool,
@@ -790,42 +792,52 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
     let sign_in = signed_out && matches!(kind, StateKind::NotFound);
     // The mockup's "not found, signed out" cell: a lock icon under a "Repository" panel head.
     let lock = sign_in;
-    let (kind, heading, detail, retry) = match kind {
+    let (kind, heading, detail, retry): (_, _, Cow<'static, str>, _) = match kind {
         StateKind::NotFound if signed_out => (
             "denied",
             "Not found — sign in to see private repositories",
-            "There is no public repository with this name.",
+            "There is no public repository with this name.".into(),
             false,
         ),
         StateKind::NotFound => (
             "denied",
             "Not found",
-            "This page does not exist, or you may not read it.",
+            "This page does not exist, or you may not read it.".into(),
             false,
         ),
         StateKind::Unavailable => (
             "err",
             "Lore is not answering",
-            "The server did not answer in time. Try again in a moment.",
+            "The server did not answer in time. Try again in a moment.".into(),
             true,
         ),
         StateKind::Failed => (
             "err",
             "Could not load this page",
-            "Try again, or ask a lead if it persists.",
+            "Try again, or ask a lead if it persists.".into(),
             true,
         ),
         StateKind::CannotServe => (
             "denied",
             "The portal cannot serve this file",
-            "This file is larger than 1 MiB or stored in a form the portal cannot read. Fetch it with the Lore CLI.",
+            "This file is stored in a form the portal cannot read. Fetch it with the Lore CLI.".into(),
             false,
+        ),
+        StateKind::Busy => (
+            "err",
+            "The server is busy",
+            format!(
+                "Too many downloads are running right now. Nothing is wrong with the file: try again in {RETRY_SECONDS} \
+                 seconds."
+            )
+            .into(),
+            true,
         ),
         StateKind::PastCut => (
             "denied",
             "This folder is too large to search",
             "This folder has too many entries for the portal to search, and this file is not among those it \
-             read, so the portal cannot show it.",
+             read, so the portal cannot show it.".into(),
             false,
         ),
     };
@@ -856,13 +868,17 @@ impl StatePage {
     /// This page answering `status` for `request`: the status code and request id, and the Retry form to it when the
     /// kind offers one; no Retry for a request a link cannot repeat (a POST).
     pub(crate) fn failed_with(mut self, status: u16, request: Option<RequestTag>) -> Self {
-        let request_id = request.map(|tag| {
-            if self.retries {
-                self.retry = tag.retry.as_deref().map(retry_form);
-            }
-            format!("req:{}", tag.id)
-        });
+        self = self.retrying(request.as_ref());
+        let request_id = request.map(|tag| format!("req:{}", tag.id));
         self.failure = Some(Failure { status, request_id });
+        self
+    }
+
+    /// This page with the Retry form to `request`, when the kind offers one and a link can repeat it.
+    pub(crate) fn retrying(mut self, request: Option<&RequestTag>) -> Self {
+        if self.retries {
+            self.retry = request.and_then(|tag| tag.retry.as_deref()).map(retry_form);
+        }
         self
     }
 }
@@ -875,7 +891,7 @@ pub(crate) fn unknown_branch(user: Option<User>, default: BranchLink) -> StatePa
         user,
         kind: "denied",
         heading,
-        detail: "This repository has no branch with this name.",
+        detail: "This repository has no branch with this name.".into(),
         retries: false,
         retry: None,
         failure: None,
@@ -894,7 +910,7 @@ pub(crate) fn tracker_not_found(user: Option<User>) -> StatePage {
         user,
         kind: "denied",
         heading,
-        detail: "This project does not exist, or you may not read it.",
+        detail: "This project does not exist, or you may not read it.".into(),
         retries: false,
         retry: None,
         failure: None,
@@ -913,8 +929,10 @@ pub(crate) enum StateKind {
     /// [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`] either: the
     /// folder is too large to search.
     PastCut,
-    /// A file the portal cannot read whole, so it cannot serve it raw or as a download.
+    /// A file stored in a form the portal cannot read, so it cannot serve it raw or as a download.
     CannotServe,
+    /// Too many transfers run: a retry after [`RETRY_SECONDS`].
+    Busy,
 }
 
 pub(crate) use crate::pages_file::{

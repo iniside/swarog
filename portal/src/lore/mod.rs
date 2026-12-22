@@ -19,10 +19,6 @@ pub(crate) mod linked;
 pub(crate) mod locks;
 #[cfg(test)]
 mod tests;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no route reads through it before Raw and Download do (SWG-730)")
-)]
 pub(crate) mod transfer;
 
 use std::future::Future;

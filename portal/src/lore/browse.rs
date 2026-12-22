@@ -14,6 +14,7 @@ use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
+use super::transfer::Opened;
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
@@ -245,6 +246,11 @@ impl<'a> Repo<'a> {
     /// The content at `address`, a file node's, as D7 reads it.
     pub(crate) async fn content(&self, address: Address) -> Result<Content, BrowseError> {
         Ok(self.lore.content(&self.id, &self.token, address).await?)
+    }
+
+    /// The content at `address`, a file node's, opened to be streamed: loreserver checked this repository's token.
+    pub(crate) async fn open_content(&self, address: Address) -> Result<Opened, BrowseError> {
+        Ok(self.lore.open(&self.id, &self.token, address).await?)
     }
 
     pub(crate) async fn revision(&self, at: RevisionRef) -> Result<Revision, BrowseError> {
