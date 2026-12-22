@@ -1,5 +1,5 @@
 # Product families: variants, categories, attributes and store texts
-Version: 2
+Version: 3
 
 Priority: next
 Area: store
@@ -57,7 +57,7 @@ ratings and reviews (SWG-606).
   Texts written on a product standing alone are kept under its product id: when it joins a family without operator texts of
   its own, the read uses those of the member with the lowest product id that has some.
 - **D5 Two public reads.** `Storefront::list_families` (paged by family) and `get_family` are `auth = "none"` and join the
-  `dev-storefront` and `dev-client` roles. `list_products` and `get_product` stay: `/shop` and the cart read one product.
+  `dev-storefront` role. Not `dev-client`: its policy would pass the 4096-byte check on the live `apikeys.roles` table. `list_products` and `get_product` stay: `/shop` and the cart read one product.
 - **D6 A missing text is absent.** A text is Polish, English or both. The store returns what it has; the app shows the other
   language when one is missing. Nothing is translated by machine.
 - **D7 VAT is information here.** The rate is shown, prices stay gross, and order lines do not change.
