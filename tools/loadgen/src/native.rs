@@ -759,6 +759,11 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("ERP_ANONYMIZE_ON_DELETE", "ERP_PROVIDER=fake"),
     ("STORE_SECRETS_KEK", "the load run registers no payment provider"),
     ("STORE_AUTO_REFUND_AFTER", "off in the dev profile"),
+    (
+        "SHIPPING_SHOP_BASE_URL",
+        "the load run pays no order, so there is none to mail about",
+    ),
+    ("SHIPPING_SHOP_MAILS_PER_HOUR", "read only with SHIPPING_SHOP_BASE_URL"),
 ];
 
 /// The run-specific values of the native server env.

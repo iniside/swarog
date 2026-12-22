@@ -60,6 +60,9 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
   - STORE_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting store: the key that
       seals the payment-provider secrets. Keep it; a changed KEK strands the stored secrets.
       Unset, no payment provider is registered. STORE_RETURN_ORIGINS lists the storefront origins a return_url may use.
+  - SHIPPING_SHOP_BASE_URL=https://<your-shop>/   on the process hosting shipping (optional): the shop's public
+      address. Set, customers get mail when an order is paid, shipped, delivered and refunded; unset, none.
+      SHIPPING_SHOP_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with
       ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST.
       Keep the KEK; a changed one strands the stored Odoo key.

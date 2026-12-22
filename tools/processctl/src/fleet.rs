@@ -8,9 +8,11 @@ use thiserror::Error;
 
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, MAIL_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV,
-    SERVICE_ENV_ALLOWLIST, SHIPPING_SHOP_BASE_URL_ENV,
+    SERVICE_ENV_ALLOWLIST, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
 };
-use crate::fleet_shop::{clear_shop_session_env, DEV_SHOP_SESSION_ENV, PROOF_SHOP_SESSION_ENV};
+use crate::fleet_shop::{
+    clear_shop_env, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ORDER_MAIL_ENV, PROOF_SHOP_SESSION_ENV,
+};
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
 /// `Proof` overlays drop every key under it ([`clear_provider_env`]) so no ambient shell
@@ -1101,7 +1103,7 @@ pub fn game_backend_fleet_with_environment(
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
     store.overrideable_env = &["STORE_SECRETS_KEK"];
-    shipping.overrideable_env = &[SHIPPING_SHOP_BASE_URL_ENV];
+    shipping.overrideable_env = &[SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());
@@ -1174,8 +1176,10 @@ pub fn game_backend_fleet_with_environment(
             .env
             .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
         clear_provider_env(&mut accounts.env);
-        clear_shop_session_env(&mut accounts.env);
-        shipping.env.remove(SHIPPING_SHOP_BASE_URL_ENV);
+        clear_shop_env(&mut accounts.env);
+        clear_shop_env(&mut shipping.env);
+        let (key, value) = PROOF_ORDER_MAIL_ENV;
+        shipping.env.insert(key.into(), value.into());
         for (key, value) in PROOF_SHOP_SESSION_ENV {
             accounts.env.insert(key.into(), value.into());
         }
@@ -1313,7 +1317,7 @@ pub fn game_backend_monolith(
         env.insert(key.into(), value);
     }
     if flavor == FleetFlavor::Development {
-        for (key, value) in DEV_SHOP_SESSION_ENV {
+        for (key, value) in DEV_SHOP_SESSION_ENV.into_iter().chain([DEV_ORDER_MAIL_ENV]) {
             env.insert(key.into(), value.into());
         }
     }
@@ -1328,8 +1332,7 @@ pub fn game_backend_monolith(
         // Google is cleared and never pinned here: the monolith is where the known but
         // unconfigured provider's 503 arm is proven. Epic is cleared, then pinned below.
         clear_provider_env(&mut env);
-        clear_shop_session_env(&mut env);
-        env.remove(SHIPPING_SHOP_BASE_URL_ENV);
+        clear_shop_env(&mut env);
         for key in PROOF_CLEARED_MAIL_SMTP_ENV {
             env.remove(*key);
         }

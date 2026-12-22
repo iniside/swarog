@@ -4,17 +4,22 @@ use sqlx::PgPool;
 use storeevents::{OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
-use crate::order_mail::{parse_shop_base_url, ClaimedMail, SHOP_BASE_URL_ENV};
+use crate::order_mail::{parse_mails_per_hour, parse_shop_base_url, ClaimedMail, OrderMail, SHOP_BASE_URL_ENV};
 use crate::projection;
 use crate::tests::*;
 
-const SHOP: &str = "https://shop.example/kovan/";
+pub(crate) const SHOP: &str = "https://shop.example/kovan/";
 
 /// A module whose order mail is turned on.
-async fn mailing(pool: &PgPool) -> Kit {
+pub(crate) async fn mailing(pool: &PgPool) -> Kit {
+    limited(pool, i32::MAX).await
+}
+
+/// As [`mailing`], for a deployment that sends at most `per_hour` order mails in an hour.
+pub(crate) async fn limited(pool: &PgPool, per_hour: i32) -> Kit {
     let k = kit(pool).await;
     let shop = parse_shop_base_url(SHOP).unwrap().unwrap();
-    k.svc.order_mail_shop.set(shop).unwrap();
+    k.svc.order_mail.set(OrderMail { shop, per_hour }).unwrap();
     k
 }
 
@@ -43,7 +48,7 @@ async fn language(pool: &PgPool, order_id: &str) -> Option<String> {
         .unwrap()
 }
 
-async fn reversed(k: &Kit, order_id: &str, reason: RefundReason) {
+pub(crate) async fn reversed(k: &Kit, order_id: &str, reason: RefundReason) {
     let mut tx = k.pool.begin().await.unwrap();
     let e = OrderRefunded {
         order_id: order_id.into(),
@@ -54,7 +59,7 @@ async fn reversed(k: &Kit, order_id: &str, reason: RefundReason) {
     tx.commit().await.unwrap();
 }
 
-async fn set(k: &Kit, who: &Identity, order_id: &str, language: Option<&str>) -> Result<(), opsapi::Error> {
+pub(crate) async fn set(k: &Kit, who: &Identity, order_id: &str, language: Option<&str>) -> Result<(), opsapi::Error> {
     k.delivery
         .set_address(
             who.clone(),
@@ -67,7 +72,7 @@ async fn set(k: &Kit, who: &Identity, order_id: &str, language: Option<&str>) ->
         .map(|_| ())
 }
 
-async fn forget(pool: &PgPool, order_id: &str) {
+pub(crate) async fn forget(pool: &PgPool, order_id: &str) {
     sqlx::query("DELETE FROM shipping.order_mail_jobs WHERE order_id = $1")
         .bind(order_id)
         .execute(pool)
@@ -233,7 +238,7 @@ async fn the_purge_deletes_the_language_and_the_jobs_of_that_user_only() {
 /// Every job due now, each leased once.
 async fn claim_all(k: &Kit) -> Vec<ClaimedMail> {
     let mut claimed = Vec::new();
-    while let Some(job) = k.svc.claim_order_mail().await.unwrap() {
+    while let Some(job) = k.svc.claim_order_mail(i32::MAX).await.unwrap() {
         claimed.push(job);
     }
     claimed
@@ -279,6 +284,16 @@ async fn a_job_is_leased_to_one_worker_until_the_lease_ends() {
         .unwrap();
     assert!(claim_all(&k).await.iter().all(|j| j.order_id != id));
     forget(&pool, &id).await;
+}
+
+#[test]
+fn the_hourly_limit_is_a_whole_number_from_one_or_the_default() {
+    assert_eq!(parse_mails_per_hour(" ").unwrap(), 100);
+    assert_eq!(parse_mails_per_hour(" 7 ").unwrap(), 7);
+    for bad in ["0", "-1", "1.5", "many", "2147483648"] {
+        let e = parse_mails_per_hour(bad).unwrap_err().to_string();
+        assert!(e.contains("SHIPPING_SHOP_MAILS_PER_HOUR"), "{bad}: {e}");
+    }
 }
 
 #[test]

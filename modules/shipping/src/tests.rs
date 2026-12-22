@@ -18,16 +18,20 @@ use crate::{Service, ShippingModule};
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Default)]
-pub(crate) struct FakeOrders(Mutex<HashMap<String, String>>);
+pub(crate) struct FakeOrders {
+    owners: Mutex<HashMap<String, String>>,
+    /// What `find_order` answers; an order not here is unknown to store.
+    pub(crate) found: Mutex<HashMap<String, Result<storeapi::Order, Error>>>,
+}
 
 #[async_trait]
 impl Orders for FakeOrders {
     async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
-        Ok(self.0.lock().unwrap().get(&order_id).cloned())
+        Ok(self.owners.lock().unwrap().get(&order_id).cloned())
     }
 
-    async fn find_order(&self, _order_id: String) -> Result<Option<storeapi::Order>, Error> {
-        unimplemented!("shipping reads no order")
+    async fn find_order(&self, order_id: String) -> Result<Option<storeapi::Order>, Error> {
+        self.found.lock().unwrap().get(&order_id).cloned().transpose()
     }
 }
 
@@ -139,7 +143,7 @@ pub(crate) fn uid(identity: &Identity) -> String {
 
 pub(crate) fn order(k: &Kit, owner: &Identity) -> String {
     let id = uuid();
-    k.orders.0.lock().unwrap().insert(id.clone(), uid(owner));
+    k.orders.owners.lock().unwrap().insert(id.clone(), uid(owner));
     id
 }
 

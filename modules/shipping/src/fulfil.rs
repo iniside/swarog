@@ -1,20 +1,16 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use opsapi::{Error, Status};
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use crate::service::{internal, Service};
 
 /// The fulfiller name shipping reports to store.
 pub const FULFILLER: &str = "shipping";
 
+/// Most jobs of one kind of worker in one pass.
+pub(crate) const WORKER_BATCH: usize = 64;
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
 const BACKOFF_MAX_SECS: f64 = 300.0;
-const WORKER_TICK: Duration = Duration::from_secs(5);
-const WORKER_BATCH: usize = 64;
-const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
 
 const CLAIM_JOB_SQL: &str = "\
 WITH due AS ( \
@@ -99,32 +95,5 @@ impl Service {
             .await
             .map_err(internal)?;
         Ok(())
-    }
-}
-
-pub(crate) fn spawn_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(WORKER_TICK);
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
-            }
-            if let Err(e) = svc.drain_fulfil_jobs(WORKER_BATCH).await {
-                tracing::warn!(error = %e.msg, "shipping: a fulfil pass failed");
-            }
-        }
-    })
-}
-
-pub(crate) async fn stop_worker(stop: watch::Sender<bool>, task: JoinHandle<()>) {
-    let _ = stop.send(true);
-    let abort = task.abort_handle();
-    if tokio::time::timeout(WORKER_STOP_GRACE, task).await.is_err() {
-        abort.abort();
     }
 }

@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use accountsapi::DEV_GAME_CLIENT_ID;
 
-use crate::fleet_env::SHIPPING_SHOP_BASE_URL_ENV;
-use crate::fleet_shop::{DEV_SHOP_SESSION_ENV, PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV};
+use crate::fleet_env::{SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV};
+use crate::fleet_shop::{
+    DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ORDER_MAIL_ENV, PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV,
+};
 use crate::fleet_tests::{ambient, inputs};
 use crate::{game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor};
 
@@ -70,25 +72,44 @@ fn proof_pins_the_shop_session_env_in_the_split_and_clears_it_in_the_monolith() 
     assert!(proof["ACCOUNTS_SHOP_BASE_URL"].starts_with(&format!("{PROOF_SHOP_ORIGIN}/")));
 }
 
-/// Order mail is off unless the operator's shell turns it on, in the monolith and in shipping-svc alone, and
-/// a `Proof` fleet ignores the shell.
+fn order_mail_env(env: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
+    env.iter()
+        .filter(|(key, _)| key.starts_with("SHIPPING_SHOP_"))
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect()
+}
+
+/// Order mail is on in a local monolith, whose shop its links lead to, and in the shipping-svc of the split
+/// `Proof` fleet. A shell reaches the development fleets only, and there only the process that hosts shipping.
 #[test]
-fn the_order_mail_setting_reaches_the_monolith_and_shipping_only() {
-    const KEY: &str = SHIPPING_SHOP_BASE_URL_ENV;
-    let shell = ambient(&[KEY]);
-    let set = shell.value(KEY);
-    assert!(set.is_some());
-    for (flavor, environment, want) in [
-        (FleetFlavor::Development, EnvironmentSnapshot::from_values([]), None),
-        (FleetFlavor::Development, shell.clone(), set),
-        (FleetFlavor::Proof, shell.clone(), None),
+fn the_order_mail_settings_reach_only_the_process_that_hosts_shipping() {
+    let shell = ambient(&[SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV]);
+    let set: BTreeMap<&str, &str> = [SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV]
+        .map(|key| (key, shell.value(key).unwrap()))
+        .into();
+    let dev = BTreeMap::from([DEV_ORDER_MAIL_ENV]);
+    let proof = BTreeMap::from([PROOF_ORDER_MAIL_ENV]);
+    let none = EnvironmentSnapshot::from_values([]);
+    for (flavor, environment, monolith, split) in [
+        (FleetFlavor::Development, &none, dev, BTreeMap::new()),
+        (FleetFlavor::Development, &shell, set.clone(), set),
+        (FleetFlavor::Proof, &none, BTreeMap::new(), proof.clone()),
+        (FleetFlavor::Proof, &shell, BTreeMap::new(), proof),
     ] {
-        let monolith = game_backend_monolith(&inputs(), flavor, &environment);
-        assert_eq!(monolith.env.get(KEY).map(String::as_str), want, "{flavor:?} monolith");
-        let split = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
-        for svc in split.services() {
-            let want = want.filter(|_| svc.name == "shipping-svc");
-            assert_eq!(svc.env.get(KEY).map(String::as_str), want, "{flavor:?} {}", svc.name);
+        let spec = game_backend_monolith(&inputs(), flavor, environment);
+        assert_eq!(order_mail_env(&spec.env), monolith, "{flavor:?} monolith");
+        for svc in game_backend_fleet_with_environment(&inputs(), flavor, environment).services() {
+            let want = if svc.name == "shipping-svc" {
+                split.clone()
+            } else {
+                BTreeMap::new()
+            };
+            assert_eq!(order_mail_env(&svc.env), want, "{flavor:?} {}", svc.name);
         }
     }
+    let sessions = BTreeMap::from(DEV_SHOP_SESSION_ENV);
+    assert_eq!(
+        DEV_ORDER_MAIL_ENV.1, sessions["ACCOUNTS_SHOP_BASE_URL"],
+        "both mails link to one shop"
+    );
 }

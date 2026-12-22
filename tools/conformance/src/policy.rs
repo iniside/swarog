@@ -4986,6 +4986,11 @@ fn shipping() -> Entry {
                         bad_value: "ftp://shop.example/",
                         expect: "invalid SHIPPING_SHOP_BASE_URL: must be an absolute http or https URL",
                     },
+                    EnvCase {
+                        var: "SHIPPING_SHOP_MAILS_PER_HOUR",
+                        bad_value: "0",
+                        expect: "invalid SHIPPING_SHOP_MAILS_PER_HOUR",
+                    },
                 ])),
             ),
             (

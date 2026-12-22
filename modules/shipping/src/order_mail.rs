@@ -10,6 +10,9 @@ use crate::service::{internal, Service};
 
 /// The shop's public address, which the links in the mails start with.
 pub(crate) const SHOP_BASE_URL_ENV: &str = "SHIPPING_SHOP_BASE_URL";
+const MAILS_PER_HOUR_ENV: &str = "SHIPPING_SHOP_MAILS_PER_HOUR";
+/// As many as accounts sends of its verification mails: the buyer types the email, and nobody has verified it.
+pub(crate) const DEFAULT_MAILS_PER_HOUR: i32 = 100;
 /// A link in a mail stays well inside a mail's own limits.
 const MAX_BASE_URL_BYTES: usize = 1024;
 
@@ -23,6 +26,8 @@ ON CONFLICT (order_id, kind) DO NOTHING";
 const CLAIM_SQL: &str = "\
 WITH due AS ( \
   SELECT order_id, kind FROM shipping.order_mail_jobs WHERE state = 'pending' AND next_attempt_at <= now() \
+     AND NOT EXISTS (SELECT 1 FROM shipping.order_mail_quota q \
+                      WHERE q.mails >= $2 AND q.window_started_at > now() - interval '1 hour') \
    ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
 ) \
 UPDATE shipping.order_mail_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
@@ -47,10 +52,21 @@ impl MailKind {
             MailKind::Refunded => "refunded",
         }
     }
+
+    pub(crate) fn parse(text: &str) -> Result<MailKind, Error> {
+        [
+            MailKind::Paid,
+            MailKind::Shipped,
+            MailKind::Delivered,
+            MailKind::Refunded,
+        ]
+        .into_iter()
+        .find(|kind| kind.text() == text)
+        .ok_or_else(|| internal(format!("unknown order mail {text:?}")))
+    }
 }
 
 /// A job under a lease. The lease is over when `generation` in the table is no longer this one.
-#[cfg_attr(not(test), expect(dead_code, reason = "no worker leases these jobs yet"))]
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub(crate) struct ClaimedMail {
     pub(crate) order_id: String,
@@ -60,12 +76,37 @@ pub(crate) struct ClaimedMail {
     pub(crate) generation: i32,
 }
 
-/// The setting, `None` when it is unset or blank.
-pub(crate) fn shop_base_url() -> anyhow::Result<Option<Url>> {
-    match std::env::var(SHOP_BASE_URL_ENV) {
-        Ok(raw) => parse_shop_base_url(&raw),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {SHOP_BASE_URL_ENV}: not UTF-8"),
+/// What turns order mail on: the shop the links lead to and how many order mails the whole deployment sends in
+/// an hour.
+#[derive(Clone, Debug)]
+pub(crate) struct OrderMail {
+    pub(crate) shop: Url,
+    pub(crate) per_hour: i32,
+}
+
+impl OrderMail {
+    /// `None` when the shop's address is unset or blank; an error when either setting is malformed.
+    pub(crate) fn from_env() -> anyhow::Result<Option<OrderMail>> {
+        let read = |key: &str| match std::env::var(key) {
+            Ok(value) => Ok(value),
+            Err(std::env::VarError::NotPresent) => Ok(String::new()),
+            Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {key}: not UTF-8"),
+        };
+        let per_hour = parse_mails_per_hour(&read(MAILS_PER_HOUR_ENV)?)?;
+        let shop = parse_shop_base_url(&read(SHOP_BASE_URL_ENV)?)?;
+        Ok(shop.map(|shop| OrderMail { shop, per_hour }))
+    }
+}
+
+pub(crate) fn parse_mails_per_hour(raw: &str) -> anyhow::Result<i32> {
+    match raw.trim() {
+        "" => Ok(DEFAULT_MAILS_PER_HOUR),
+        raw => raw.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+            anyhow::anyhow!(
+                "invalid {MAILS_PER_HOUR_ENV} {raw:?}: must be a whole number from 1 to {}",
+                i32::MAX
+            )
+        }),
     }
 }
 
@@ -100,7 +141,7 @@ impl Service {
         user_id: Option<&str>,
         kind: MailKind,
     ) -> Result<(), sqlx::Error> {
-        if self.order_mail_shop.get().is_none() {
+        if self.order_mail.get().is_none() {
             return Ok(());
         }
         sqlx::query(QUEUE_SQL)
@@ -112,11 +153,11 @@ impl Service {
         Ok(())
     }
 
-    /// Leases the job that is due the longest.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no worker leases these jobs yet"))]
-    pub(crate) async fn claim_order_mail(&self) -> Result<Option<ClaimedMail>, Error> {
+    /// Leases the job that is due the longest; none while the deployment has sent `per_hour` mails in this hour.
+    pub(crate) async fn claim_order_mail(&self, per_hour: i32) -> Result<Option<ClaimedMail>, Error> {
         sqlx::query_as(CLAIM_SQL)
             .bind(JOB_LEASE.as_secs_f64())
+            .bind(per_hour)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)

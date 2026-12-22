@@ -31,6 +31,10 @@ storeevents = { workspace = true }
 accountsevents = { workspace = true }
 # The purge sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }
+# The command that sends an order mail.
+mailevents = { workspace = true }
+metrics = { workspace = true }
+prometheus = { workspace = true }
 # The zero-width and direction characters an address may not hold.
 invisiblechars = { workspace = true }
 # What counts as one email address, the same as for accounts.
@@ -43,9 +47,9 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-# The shop's public address, which turns order mail on.
+# The shop's public address and the links in the order mails.
 url = { workspace = true }
-# The fulfil worker's task, ticker and stop signal.
+# The tasks, tickers and stop signals of the workers.
 tokio = { workspace = true }
 
 [dev-dependencies]

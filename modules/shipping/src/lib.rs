@@ -7,7 +7,9 @@
 //! address book (`saved_addresses`) is the user's own list; an order keeps a copy of its address.
 //! An order's email (`order_emails`) is part of its address: written and deleted with it, and read
 //! only through the wire-only `Shipments::address_for`. The language of its mails (`order_languages`) is
-//! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer.
+//! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer; while order mail is on
+//! a worker reads each order from `storeapi::Orders` and hands its mail to `mail`, at most so many in an hour
+//! (`order_mail_quota`).
 
 mod address;
 mod address_book;
@@ -16,10 +18,13 @@ mod capabilities;
 pub mod conformance;
 mod fulfil;
 mod order_mail;
+mod order_mail_send;
+mod order_mail_text;
 mod projection;
 mod service;
 mod shipment;
 mod status;
+mod worker;
 
 pub use fulfil::FULFILLER;
 pub(crate) use service::Service;
@@ -123,6 +128,12 @@ CREATE TABLE IF NOT EXISTS shipping.order_mail_jobs (
 	CONSTRAINT order_mail_jobs_pkey PRIMARY KEY (order_id, kind)
 );
 
+CREATE TABLE IF NOT EXISTS shipping.order_mail_quota (
+	id                boolean     CONSTRAINT order_mail_quota_pkey PRIMARY KEY CHECK (id),
+	window_started_at timestamptz NOT NULL,
+	mails             integer     NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS shipping.purged_users (
 	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
 	created_at timestamptz NOT NULL DEFAULT now(),
@@ -133,7 +144,7 @@ CREATE TABLE IF NOT EXISTS shipping.purged_users (
 #[derive(Default)]
 pub struct ShippingModule {
     svc: OnceLock<Arc<Service>>,
-    worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
+    workers: Mutex<Vec<worker::Worker>>,
 }
 
 impl ShippingModule {
@@ -164,13 +175,10 @@ impl Module for ShippingModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?
             .clone();
-        if order_mail::shop_base_url()?.is_some() {
-            tracing::warn!(
-                "shipping: {} is set, but this release sends no order mail",
-                order_mail::SHOP_BASE_URL_ENV
-            );
-        }
         let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
+        if let Some(settings) = order_mail::OrderMail::from_env()? {
+            let _ = svc.order_mail.set(settings);
+        }
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("shipping.register ran twice"))?;
@@ -293,17 +301,26 @@ impl Module for ShippingModule {
     }
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
-        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let task = fulfil::spawn_worker(self.svc(), stop_rx);
-        *self.worker.lock().unwrap() = Some((stop_tx, task));
+        let svc = self.svc();
+        let mut workers = Vec::new();
+        if svc.order_mail.get().is_some() {
+            let mails = svc.clone();
+            workers.push(worker::Worker::spawn("order mail", move || {
+                let svc = mails.clone();
+                async move { svc.drain_order_mails(fulfil::WORKER_BATCH).await }
+            }));
+        }
+        workers.push(worker::Worker::spawn("fulfil", move || {
+            let svc = svc.clone();
+            async move { svc.drain_fulfil_jobs(fulfil::WORKER_BATCH).await }
+        }));
+        *self.workers.lock().unwrap() = workers;
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
-        let worker = self.worker.lock().unwrap().take();
-        if let Some((stop_tx, task)) = worker {
-            fulfil::stop_worker(stop_tx, task).await;
-        }
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        futures::future::join_all(workers.into_iter().map(worker::Worker::stop)).await;
         Ok(())
     }
 }
@@ -313,7 +330,11 @@ mod address_book_tests;
 #[cfg(test)]
 mod email_tests;
 #[cfg(test)]
+mod order_mail_send_tests;
+#[cfg(test)]
 mod order_mail_tests;
+#[cfg(test)]
+mod order_mail_text_tests;
 #[cfg(test)]
 mod shipment_tests;
 #[cfg(test)]

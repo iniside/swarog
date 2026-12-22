@@ -1,5 +1,5 @@
 //! The `ACCOUNTS_SHOP_*` settings a fleet gives accounts for the shop's session routes, which exist
-//! only where they are set.
+//! only where they are set, and the shop's address that turns on the order mail of shipping.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +31,20 @@ pub(crate) const PROOF_SHOP_SESSION_ENV: [(&str, &str); 3] = [
     ),
 ];
 
-/// Drops every shop session key, by prefix, so none from an operator's shell reaches a `Proof` fleet.
-pub(crate) fn clear_shop_session_env(env: &mut BTreeMap<String, String>) {
-    env.retain(|key, _| !key.starts_with("ACCOUNTS_SHOP_"));
+/// The shop the order mails of a local monolith link to: the one it serves itself.
+pub(crate) const DEV_ORDER_MAIL_ENV: (&str, &str) = (
+    crate::fleet_env::SHIPPING_SHOP_BASE_URL_ENV,
+    "http://localhost:8080/kovan/",
+);
+
+/// The shop the order mails of the split `Proof` shipping-svc link to; no process of that fleet serves it.
+pub(crate) const PROOF_ORDER_MAIL_ENV: (&str, &str) = (
+    crate::fleet_env::SHIPPING_SHOP_BASE_URL_ENV,
+    concat!(crate::split_gateway_origin!(), "/kovan/"),
+);
+
+/// Drops every shop key of accounts and shipping, by prefix, so none from an operator's shell reaches a `Proof`
+/// fleet.
+pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
+    env.retain(|key, _| !key.starts_with("ACCOUNTS_SHOP_") && !key.starts_with("SHIPPING_SHOP_"));
 }

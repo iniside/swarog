@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
-| `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -24,7 +24,7 @@ The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `stor
 stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
-`mail` (password reset), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
+`mail` (password reset, order mail), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
 ### The split
@@ -334,14 +334,37 @@ checkout with the total shown, sets the address with the email and begins the pa
 - Both adapters write it to the ERP's customer record of the order (Odoo: `email` of the `res.partner`). It is read when the
   sales order is made; a later change does not reach the ERP.
 
-### The language of an order and its mail jobs
+### The language of an order and its mails
 
 - `PUT /shipping/orders/{id}/address` also takes `language`, `pl` or `en`; anything else is `400`. Like the email it is replaced by each
   call, and a call without it leaves the order without one, which means English. No page may send it before every gateway and
   shipping process runs the release that added it: an older process drops it. It is kept in `shipping.order_languages`.
-- **Nothing sends order mail yet.** `shipping.order_mail_jobs` holds the mails owed, at most one per order and kind: `paid`, `shipped`,
-  `delivered` and `refunded`. A corrected tracking number and a chargeback owe none, nor does the refund of an order without a shipment. A job is
-  added in the transaction of the change it tells about, and only when order mail is on. This release never turns it on, so the table stays empty.
+- **What is sent.** With `SHIPPING_SHOP_BASE_URL` set, `shipping` mails the order's email, at most once per order and kind, in the order's language:
+
+  | Mail | After | Says | Not sent |
+  |---|---|---|---|
+  | `paid` | `store.order_paid` | The lines with quantities and amounts, the delivery with its price, the total | Once the payment was refunded or charged back; it waits while a refund is in progress |
+  | `shipped` | The first `shipped` status; a corrected tracking number sends nothing | The tracking number, when there is one | Once the payment was refunded or charged back |
+  | `delivered` | The `delivered` status | That the order is marked as delivered | Once the payment was refunded or charged back |
+  | `refunded` | `store.order_refunded`, never a chargeback | The total, and that the bank may take a few days | For an order without a shipment, which has no email |
+
+  Nothing is sent for an order that was never paid. A customer whose order was refunded before the `paid` mail went out gets only `refunded`.
+- Each mail links to `<shop>/#/orders/<id>` and says that without an account the page opens only in the browser that ordered. Titles,
+  names and numbers are put on one line without invisible characters (`modules/shipping/src/order_mail_text.rs`).
+- **How it is sent.** The change adds a row to `shipping.order_mail_jobs` in its own transaction. A worker reads the order from store
+  (`Orders::find_order`), then, under the user's lock, reads the email and the language, requests the mail (`mail.send_requested`) and marks the
+  job `sent`. `sent` means handed to `mail`, whose outbox has what became of it. A deleted user's job is closed.
+- **What waits.** While store does not answer, is too old or does not know the order, the job is tried again without end, after pauses that
+  grow from 5 seconds to 15 minutes. A job waits for the email, the payment or the end of a refund for a day after its trigger and is then `closed`.
+  `last_error` has the reason.
+- **The hourly limit.** The deployment, all its processes together, sends `SHIPPING_SHOP_MAILS_PER_HOUR` order mails in an hour, since a buyer types the email and
+  nobody verifies it. Over it the jobs wait for the next hour and none is dropped; it logs a warning and adds to `shipping_order_mail_limited_total`. Without a
+  module that reads `mail.send_requested` each mail logs an error and adds to `shipping_order_mail_unread_total`, and is lost.
+- **Turning it on.** Upgrade every store process first, then every shipping process, have `mail` running, and only then set
+  `SHIPPING_SHOP_BASE_URL`, the same in every process that hosts shipping. Changes from before it was set are not mailed.
+- **Turning it off.** Unset it and restart those processes. No job is added and none is sent. The waiting jobs stay, the purge of a deleted user still
+  removes theirs, and once the setting is back the ones still true are sent, however old. To drop them instead, run
+  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off.
 
 ### Refunds and chargebacks
 
@@ -435,7 +458,8 @@ a boot, in this order:
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:22-31`). |
-| `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. A valid one only logs a warning, as no order mail is sent yet. |
+| `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns order mail on (**The language of an order and its mails**); unset, none is sent. |
+| `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many order mails the whole deployment sends in an hour, a whole number from 1; the others wait. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -582,7 +606,8 @@ Two passes run before them on the same fleet, also without twins. `[SF1]`-`[SF8]
 catalogue with the storefront key and no bearer: a product, the 401 and 403 of the key, a fake ERP family of two variants,
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
-empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`).
+empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
+sets `SHIPPING_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`
