@@ -414,7 +414,7 @@ expires.
   timeout under 6 hours, and must close the client's connection when the portal closes its own early. Its stop timeout
   for the portal must be over 30 seconds. Caddy as `scripts/lib/proxy.sh` configures it does all of this with no
   setting (its own default drops a client that takes nothing for a minute, as the portal does), and systemd waits 90
-  seconds; `docker stop` waits 10 unless `stop_grace_period` says more. For nginx: `proxy_max_temp_file_size 0` (or `proxy_buffering off`) and
+  seconds; `docker stop` waits 10 unless told otherwise, so the exported `compose.yaml` sets `stop_grace_period: 40s`. For nginx: `proxy_max_temp_file_size 0` (or `proxy_buffering off`) and
   `proxy_read_timeout` over 10 seconds. A proxy in front of the portal belongs in `PORTAL_TRUSTED_PROXIES`, else all
   visitors share one address and its 8 transfers.
 - Every listing (repositories, branches, one folder level) keeps at most 1,000 entries and says when it was cut. A

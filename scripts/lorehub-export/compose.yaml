@@ -108,6 +108,8 @@ services:
     depends_on:
       - server
     restart: unless-stopped
+    # A stopping portal gives running downloads 30 seconds; Docker kills it after 10 by default.
+    stop_grace_period: 40s
 
 volumes:
   pgdata:
