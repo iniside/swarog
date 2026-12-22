@@ -1,5 +1,5 @@
 # Repository About panel, topics and Explore
-Version: 1
+Version: 2
 
 Priority: next
 Area: portal
@@ -67,7 +67,7 @@ event or cache.
   They come from `lorehub.list` alone (its 1,000-entry cut stays), on the first page only, and leave out the ones known to be public.
 - **D10 Signed out, Explore replaces Repositories.** Both would show the same public list, so `/` and `/repositories` send a visitor to
   `/explore`, keeping `q`. The visitor half of the Repositories page, its navigation entry for visitors and its mockup go away. A signed-in user's
-  Repositories page does not change. **Needs the owner's yes.**
+  Repositories page keeps its look; its filter also matches topics, so that "All matches" on Explore shows what it promises (changed 2026-12-22, review of !253). **Needs the owner's yes.**
 - **D11 The header box** is a plain GET form to `/explore`, on every page, labelled "Search repositories". The mockup's "files, merge requests,
   people" and Ctrl K are not promised.
 

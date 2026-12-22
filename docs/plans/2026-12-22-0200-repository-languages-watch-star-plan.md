@@ -1,5 +1,5 @@
 # Repository languages, stars and watching
-Version: 1
+Version: 2
 
 Priority: next
 Area: lore
@@ -52,8 +52,9 @@ any change to `lorehub.branch_pushed` or the `review.*` payloads.
   The six largest and "Other", as shares of the counted bytes.
 - **D10 Cost of a scan.** One scan per repository and revision, shared by the requests that want it, at most 200,000 stream messages (linked entries count too) and 20 seconds. While two scans run
   a further one is not queued and the bar is left out. The page waits
-  at most 500 ms; a slower scan finishes in the background and shows on the next view. A finished result is kept in a bounded cache, and so is "too large", which a
-  scan that hits either limit is; any other failure is remembered for 60 seconds. Without a result the bar is left out, never shown partial.
+  at most 500 ms; a slower scan finishes in the background and shows on the next view. A finished result is kept in a bounded cache, and so is "too large", a scan over the
+  message cap. Changed 2026-12-22 (review of !258), because loreserver walks the whole tree before it answers and does not notice a cancelled call: a scan out of time is forgotten after 10 minutes, after either
+  limit the repository starts no scan for 10 minutes whatever the revision, and a page pinned with `?rev=` shows a cached bar but never starts a scan. Any other failure is remembered for 60 seconds. Without a result the bar is left out, never shown partial.
 
 ## Invariants
 
