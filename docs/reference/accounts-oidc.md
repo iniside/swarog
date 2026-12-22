@@ -245,6 +245,41 @@ authz.
 (`Forbidden`: an agent holds no login of its own), so a bad credential answers its own error before the
 agent refusal. The Epic callback maps that `Forbidden` to `/?epic=error`.
 
+## Shop session routes
+
+Sign-in for the shop page, beside the issuer: `modules/accounts/src/web/shop.rs`. The page gets only the access token and
+keeps it in memory; the refresh token is the cookie `swarog_shop_refresh` (`HttpOnly`, `SameSite=Strict`,
+`Path=/accounts/session`, `Secure` by `ACCOUNTS_COOKIE_SECURE`), which no answer or log repeats.
+
+| Setting | Value |
+| --- | --- |
+| `ACCOUNTS_SHOP_CLIENT_ID` | The public client the sessions are minted for, with the `password`, `guest` and `refresh_token` grants |
+| `ACCOUNTS_SHOP_ORIGINS` | The origins whose pages may call the routes, comma separated, as a browser sends them (`https://shop.example`) |
+| `ACCOUNTS_SHOP_BASE_URL` | The shop's address for links, ending in `/`; its origin must be in the list |
+
+With none of them set the routes do not exist (404). Setting only some, or a malformed one, stops the start. A client that is
+missing or lacks a grant does not: sign-in answers 503 and logs the setting. `devctl up monolith` sets all three for the
+`dev-game` client, port 8080 and the Vite dev server's port 5173; a shell value replaces each one, in the split
+(`accounts-svc`) too, where nothing sets them by default.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /accounts/session/register` | `email`, `password`, optional `display_name` | 200 and the cookie; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email |
+| `POST /accounts/session/login` | `email`, `password` | 200 and the cookie; one 401 for an unknown email and a wrong password |
+| `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
+| `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
+| `POST /accounts/session/logout` | `{}` | 204, the session ended and the cookie cleared |
+
+- A 200 is `{user_id, token, access_expires_in_secs}`; an error is the operations' `{status, err}`.
+- A request needs one `Origin` from the list and the header `X-Swarog-Session: 1` (else 403), and
+  `Content-Type: application/json` (else 415). No route answers a CORS preflight.
+- The routes share the hosted pages' per-IP bucket (429, `Retry-After: 1`). `refresh` and `logout` spend it only for a cookie
+  that names no live session.
+- Two refreshes of one cookie within 30 seconds get the same successor; a later reuse ends the session.
+- A new sign-in ends the session the browser held. The page finds its own session in `listSessions` by the `sid` of its
+  access token.
+- Without a `display_name` the public name is `customer:<random>`; one that contains the email is refused.
+
 ## Relying parties outside Swarog (Lore)
 
 loreserver verifies access tokens itself against the JWKS.

@@ -9,7 +9,7 @@ use accountsapi::auth_rpc::{METHOD_LOGIN, METHOD_LOGIN_FEDERATED, METHOD_ME, MET
 
 /// A service with registration forced open/closed over a LAZY pool; the gate rejects
 /// before any DB access.
-fn gated_service(open_registration: bool) -> Arc<Service> {
+pub(super) fn gated_service(open_registration: bool) -> Arc<Service> {
     Arc::new(Service {
         tokens: test_tokens(&PgPool::connect_lazy(DEFAULT_DSN).unwrap()),
         store: Store {

@@ -103,7 +103,8 @@ async fn main() -> anyhow::Result<()> {
     //
     // Peer edge addresses and passthrough origins are resolved HERE (the composition
     // root owns topology), never read inside the module: `/admin` → admin-svc,
-    // `/accounts/epic` (Epic web OAuth) and `/accounts/oidc` (hosted login) → accounts-svc.
+    // `/accounts/epic` (Epic web OAuth), `/accounts/oidc` (hosted login) and `/accounts/session`
+    // (the shop's session routes) → accounts-svc.
     //
     // WHERE those addresses come from is `addrs`'s one decision, made once:
     // `ORCHESTRATOR_URL` set ⇒ managed (ask the local weles agent over

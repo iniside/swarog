@@ -44,7 +44,7 @@ async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
     accounts.register(&ctx).unwrap();
     let issuer = "http://127.0.0.1:8082/accounts/oidc";
     accounts
-        .init_with(&ctx, both_flows(), false, Vec::new(), issuer)
+        .init_with(&ctx, both_flows(), false, Vec::new(), issuer, None)
         .unwrap();
     let app = ctx.take_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

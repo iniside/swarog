@@ -67,6 +67,9 @@ pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
     "TRUSTED_PROXY_CIDRS",
     "ACCOUNTS_SIGNING_KEK",
     "ACCOUNTS_OIDC_ISSUER",
+    "ACCOUNTS_SHOP_CLIENT_ID",
+    "ACCOUNTS_SHOP_ORIGINS",
+    "ACCOUNTS_SHOP_BASE_URL",
     "EPIC_CLIENT_ID",
     "EPIC_JWKS_URL",
     "EPIC_ISSUER_PREFIX",
@@ -104,13 +107,16 @@ const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// other than mail's — one process hosts accounts, so the provider keys are read from
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 29] = &[
+const MONOLITH_BASE_ENV: &[&str; 32] = &[
     "APIKEYS_DEV_SEED",
     "ACCOUNTS_DEV_SEED",
     "ACCOUNTS_OPEN_REGISTRATION",
     "ACCOUNTS_COOKIE_SECURE",
     "ACCOUNTS_SIGNING_KEK",
     "ACCOUNTS_OIDC_ISSUER",
+    "ACCOUNTS_SHOP_CLIENT_ID",
+    "ACCOUNTS_SHOP_ORIGINS",
+    "ACCOUNTS_SHOP_BASE_URL",
     "INVENTORY_DEV_GRANT",
     "WALLET_DEV_SEED",
     "ADMIN_COOKIE_SECURE",
@@ -139,27 +145,27 @@ const MONOLITH_BASE_ENV: &[&str; 29] = &[
     "SHOP_APP_API_KEY",
 ];
 
-/// Concatenates [`MONOLITH_BASE_ENV`] (29 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// Concatenates [`MONOLITH_BASE_ENV`] (32 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
 /// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
 /// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
 /// is monomorphic to the two callers' concrete sizes rather than generic; a length
 /// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_29_10(a: &[&'static str; 29], b: &[&'static str; 10]) -> [&'static str; 39] {
-    let mut out = [""; 39];
+const fn concat_env_32_10(a: &[&'static str; 32], b: &[&'static str; 10]) -> [&'static str; 42] {
+    let mut out = [""; 42];
     let mut i = 0;
-    while i < 29 {
+    while i < 32 {
         out[i] = a[i];
         i += 1;
     }
     let mut j = 0;
     while j < 10 {
-        out[29 + j] = b[j];
+        out[32 + j] = b[j];
         j += 1;
     }
     out
 }
 
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 39] = concat_env_29_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 42] = concat_env_32_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
 pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
@@ -179,6 +185,24 @@ pub(crate) const GOOGLE_ENV_PREFIX: &str = "GOOGLE_";
 /// epic key the pins do not overwrite (`EPIC_AUTHORIZE_URL`, and in the monolith the
 /// browser-flow keys too) never rides along beside them.
 pub(crate) const EPIC_ENV_PREFIX: &str = "EPIC_";
+
+/// The shop session routes of a local monolith, which serves the shop at `/kovan/`: the public
+/// client `ACCOUNTS_DEV_SEED` makes, the monolith's own origins and those of the Vite dev server of
+/// `UILayout/shop`. `Proof` clears these keys, so its fleet serves none of the routes.
+pub(crate) const DEV_SHOP_SESSION_ENV: [(&str, &str); 3] = [
+    ("ACCOUNTS_SHOP_CLIENT_ID", "dev-game"),
+    (
+        "ACCOUNTS_SHOP_ORIGINS",
+        "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173",
+    ),
+    ("ACCOUNTS_SHOP_BASE_URL", "http://localhost:8080/kovan/"),
+];
+
+fn clear_shop_session_env(env: &mut BTreeMap<String, String>) {
+    for (key, _) in DEV_SHOP_SESSION_ENV {
+        env.remove(key);
+    }
+}
 
 /// Drops every accounts provider key from a `Proof` service env, by prefix rather than by
 /// list, so a provider key added to the allowlists is cleared here with no other edit.
@@ -1322,6 +1346,7 @@ pub fn game_backend_fleet_with_environment(
             .env
             .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
         clear_provider_env(&mut accounts.env);
+        clear_shop_session_env(&mut accounts.env);
         accounts
             .env
             .insert("GOOGLE_CLIENT_IDS".into(), PROOF_GOOGLE_CLIENT_ID.into());
@@ -1455,6 +1480,11 @@ pub fn game_backend_monolith(
     ] {
         env.insert(key.into(), value);
     }
+    if flavor == FleetFlavor::Development {
+        for (key, value) in DEV_SHOP_SESSION_ENV {
+            env.insert(key.into(), value.into());
+        }
+    }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {
         if let Some(value) = environment.value(key) {
@@ -1466,6 +1496,7 @@ pub fn game_backend_monolith(
         // Google is cleared and never pinned here: the monolith is where the known but
         // unconfigured provider's 503 arm is proven. Epic is cleared, then pinned below.
         clear_provider_env(&mut env);
+        clear_shop_session_env(&mut env);
         for key in PROOF_CLEARED_MAIL_SMTP_ENV {
             env.remove(*key);
         }

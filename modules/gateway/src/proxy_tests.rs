@@ -48,6 +48,15 @@ fn origin_matches_prefix_and_subtree_not_sibling() {
     assert_eq!(origin(&t, "/characters"), None);
 }
 
+/// The shop's session routes go to accounts-svc; the session operations stay the gateway's.
+#[test]
+fn the_session_prefix_does_not_capture_the_session_operations() {
+    let t = table(&[("/accounts/session", "127.0.0.1:8084")]);
+    assert_eq!(origin(&t, "/accounts/session/refresh"), Some("http://127.0.0.1:8084"));
+    assert_eq!(origin(&t, "/accounts/sessions"), None);
+    assert_eq!(origin(&t, "/accounts/sessions/revoke"), None);
+}
+
 #[test]
 fn longest_prefix_wins() {
     let t = table(&[("/accounts", "127.0.0.1:1"), ("/accounts/epic", "127.0.0.1:2")]);

@@ -78,7 +78,7 @@ async fn family_revocation_count(pool: &PgPool, family_id: &str) -> i64 {
 /// Rewrites `used_at` relative to now — the boundary control for the grace window.
 /// Negative = in the past (outside grace once beyond -30s); small negative = still
 /// inside it. Never a sleep.
-async fn set_used_at_offset(pool: &PgPool, token: &str, offset_seconds: f64) {
+pub(super) async fn set_used_at_offset(pool: &PgPool, token: &str, offset_seconds: f64) {
     sqlx::query(
         "UPDATE accounts.refresh_tokens SET used_at = now() + make_interval(secs => $2) \
          WHERE token = $1",

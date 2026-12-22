@@ -53,7 +53,7 @@ pub(crate) fn mint_ticket() -> GuestTicket {
 /// A random v4 UUID rendered as text, from `OsRng` — the `accounts.identities.subject`
 /// value for a guest. Hand-rendered rather than pulling a `uuid` dependency in for one
 /// call site; the version/variant nibbles are set as RFC 4122 requires.
-fn new_subject() -> String {
+pub(crate) fn new_subject() -> String {
     let mut b = [0u8; 16];
     rand::rngs::OsRng.fill_bytes(&mut b);
     b[6] = (b[6] & 0x0f) | 0x40;

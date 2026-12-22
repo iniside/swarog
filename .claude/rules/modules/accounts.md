@@ -55,7 +55,9 @@ paths:
   every mint is `Unauthorized` `ACCOUNT_SUSPENDED` and live tokens are revoked. `accounts.agents`
   (`accountsapi::Agents`, wire-only `parents_of`) lets tracker treat an agent as its parent; lorehub and review label the actors of their activity ops with it (`accountsapi::actor_labels`, `ActorKind` agent, person or unknown). The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
-  `docs/reference/accounts-oidc.md`. `wallet` grants starter
+  `docs/reference/accounts-oidc.md`. The shop page signs in through `/accounts/session` (`web/shop.rs`), which exists only with
+  `ACCOUNTS_SHOP_CLIENT_ID`, `_ORIGINS` and `_BASE_URL` set: the refresh token is an HttpOnly cookie no answer or log
+  repeats, and a new route there goes into its `router`, behind `guard`. `wallet` grants starter
   currency on `user.promoted` (and non-guest `user.registered`) when configured.
   Self-delete: `begin` mints/upserts a confirmation ticket (a repeat returns the same
   live one); `delete` consumes it and in one tx writes a user revocation and deletes

@@ -1680,7 +1680,9 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
     let verified = svc.verify_password(&lower, "old-pw".into()).await.unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     admin.invoke(revoke(RESET_PASSWORD, Some(&id), None)).await.unwrap();
-    let bearer = svc.issue_password_session(&verified, TEST_CLIENT_ID).await;
+    let bearer = svc
+        .issue_password_session(&verified, crate::LoginClient::op(TEST_CLIENT_ID))
+        .await;
     let browser = svc.issue_password_browser_session(&verified, None).await;
     let rows: (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid), \
@@ -1732,8 +1734,8 @@ async fn reset_password_refuses_a_user_without_a_password_and_a_missing_user() {
                 subject: &subject,
                 secret_hash: None,
             },
-            TEST_CLIENT_ID,
-            crate::store::SessionMeta::kind("federated"),
+            crate::LoginClient::op(TEST_CLIENT_ID),
+            "federated",
         )
         .await
         .unwrap();

@@ -144,15 +144,19 @@ fn grant_error(what: &str, e: Error) -> TokenError {
     }
 }
 
-/// The parameters of a form body; an empty value counts as absent (RFC 6749 §3.1), and a
-/// parameter sent twice is `None` (§3.2).
-pub(crate) fn parse_form(headers: &HeaderMap, body: &[u8]) -> Option<HashMap<String, String>> {
-    let form_type = headers
+/// Whether the request's `Content-Type` is `mime`, its parameters aside.
+pub(crate) fn has_content_type(headers: &HeaderMap, mime: &str) -> bool {
+    headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
-    if !form_type {
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case(mime))
+}
+
+/// The parameters of a form body; an empty value counts as absent (RFC 6749 §3.1), and a
+/// parameter sent twice is `None` (§3.2).
+pub(crate) fn parse_form(headers: &HeaderMap, body: &[u8]) -> Option<HashMap<String, String>> {
+    if !has_content_type(headers, "application/x-www-form-urlencoded") {
         return None;
     }
     let mut form = HashMap::new();

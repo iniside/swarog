@@ -95,7 +95,14 @@ async fn external_login_stamps_on_first_and_later_sight() {
     let (_ctx, svc) = wired(&pool).await;
     let sub = format!("used-{}", suffix());
     let (first, _) = svc
-        .external_login("epic", &sub, "epic:used", None, TEST_CLIENT_ID, "federated")
+        .external_login(
+            "epic",
+            &sub,
+            "epic:used",
+            None,
+            LoginClient::op(TEST_CLIENT_ID),
+            "federated",
+        )
         .await
         .unwrap();
     let id = first.user_id.clone();
@@ -103,7 +110,14 @@ async fn external_login_stamps_on_first_and_later_sight() {
 
     backdate(&pool, &id).await;
     let again = svc
-        .external_login("epic", &sub, "epic:used", None, TEST_CLIENT_ID, "federated")
+        .external_login(
+            "epic",
+            &sub,
+            "epic:used",
+            None,
+            LoginClient::op(TEST_CLIENT_ID),
+            "federated",
+        )
         .await
         .map(|_| ());
     let after_again = idle_secs(&pool, &id, "epic").await;

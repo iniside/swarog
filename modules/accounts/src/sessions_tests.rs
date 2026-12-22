@@ -313,7 +313,7 @@ async fn non_oidc_flows_populate_expected_grant_kinds() {
             &format!("sub-{}", suffix()),
             "Fed",
             None,
-            &test_client(),
+            crate::LoginClient::op(crate::tests::TEST_CLIENT_ID),
             "federated",
         )
         .await

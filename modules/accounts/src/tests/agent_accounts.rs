@@ -281,7 +281,14 @@ async fn the_monolith_serves_and_describes_both_ops() {
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();
     accounts
-        .init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER)
+        .init_with(
+            &ctx,
+            providers,
+            false,
+            Vec::new(),
+            accountsapi::DEFAULT_OIDC_ISSUER,
+            None,
+        )
         .unwrap();
     let pid = parent(&minter, "AgOpsLocal").await;
 

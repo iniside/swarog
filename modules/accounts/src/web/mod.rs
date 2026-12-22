@@ -10,6 +10,7 @@ pub(crate) mod authorize;
 pub(crate) mod device;
 pub(crate) mod revoke;
 pub(crate) mod session;
+pub(crate) mod shop;
 pub(crate) mod token;
 
 use std::net::{IpAddr, SocketAddr};
@@ -69,9 +70,14 @@ pub(crate) fn cookie_secure_from_env() -> bool {
 
 /// An accounts cookie scoped to the hosted pages.
 pub(crate) fn cookie(secure: bool, name: &str, value: &str, same_site: &str, max_age: u64) -> HeaderValue {
+    cookie_at(PREFIX, secure, name, value, same_site, max_age)
+}
+
+/// An accounts cookie scoped to `path`.
+fn cookie_at(path: &str, secure: bool, name: &str, value: &str, same_site: &str, max_age: u64) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{name}={value}; HttpOnly; SameSite={same_site}; Path={PREFIX}; Max-Age={max_age}{secure}"
+        "{name}={value}; HttpOnly; SameSite={same_site}; Path={path}; Max-Age={max_age}{secure}"
     ))
     .expect("cookie value is ASCII")
 }

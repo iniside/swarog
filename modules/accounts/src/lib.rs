@@ -602,10 +602,13 @@ async fn refuse_stale_wave_b_columns(pool: &sqlx::PgPool, schema: &str) -> anyho
     Ok(())
 }
 
+/// The message of [`invalid_client`].
+pub(crate) const INVALID_CLIENT: &str = "invalid client";
+
 /// The one answer to a client a mint or refresh may not issue for: an id over
 /// [`accountsapi::MAX_CLIENT_ID_BYTES`], no such client, or a client not listing the grant.
 fn invalid_client() -> Error {
-    Error::unauthorized("invalid client")
+    Error::unauthorized(INVALID_CLIENT)
 }
 
 /// The answer to a mint for a suspended account (its own suspension or its parent's).
@@ -640,6 +643,37 @@ struct MintedVia<'a> {
     provider: &'a str,
     subject: &'a str,
     secret_hash: Option<&'a str>,
+}
+
+/// Who a login is minted for: the client, and what its session records of the browser.
+#[derive(Clone, Copy)]
+pub(crate) struct LoginClient<'a> {
+    pub(crate) client_id: &'a str,
+    pub(crate) user_agent: Option<&'a str>,
+    pub(crate) ip: Option<&'a str>,
+    /// Answers a client without the `refresh_token` grant with [`invalid_client`], and nothing
+    /// is minted, instead of minting a session that cannot be refreshed.
+    pub(crate) must_refresh: bool,
+}
+
+impl<'a> LoginClient<'a> {
+    /// A login through an operation, which learns nothing of the caller's browser.
+    pub(crate) const fn op(client_id: &'a str) -> Self {
+        LoginClient {
+            client_id,
+            user_agent: None,
+            ip: None,
+            must_refresh: false,
+        }
+    }
+
+    const fn meta(self, grant_kind: &'a str) -> store::SessionMeta<'a> {
+        store::SessionMeta {
+            grant_kind,
+            user_agent: self.user_agent,
+            ip: self.ip,
+        }
+    }
 }
 
 /// Who presents a refresh token: an op-path caller, which names no client, or a client
@@ -749,8 +783,8 @@ impl Service {
         conn: &mut PgConnection,
         p: &User,
         via: MintedVia<'_>,
-        client_id: &str,
-        meta: store::SessionMeta<'_>,
+        client: LoginClient<'_>,
+        grant_kind: &str,
     ) -> Result<accountsapi::Session, Error> {
         let MintedVia {
             provider,
@@ -759,13 +793,18 @@ impl Service {
         } = via;
         let Some(grants) = self
             .store
-            .client_allows_tx(conn, client_id, clients::grant_for_provider(provider))
+            .client_allows_tx(conn, client.client_id, clients::grant_for_provider(provider))
             .await
             .map_err(internal)?
         else {
             return Err(invalid_client());
         };
-        let (session, _) = self.mint_session_tx(conn, &p.id, client_id, grants, None, meta).await?;
+        if client.must_refresh && !grants.refresh_token {
+            return Err(invalid_client());
+        }
+        let (session, _) = self
+            .mint_session_tx(conn, &p.id, client.client_id, grants, None, client.meta(grant_kind))
+            .await?;
         let stamped = self
             .store
             .stamp_identity_used_tx(conn, provider, subject, &p.id, secret_hash)
@@ -851,7 +890,7 @@ impl Service {
     async fn issue_password_session(
         &self,
         verified: &VerifiedPassword,
-        client_id: &str,
+        client: LoginClient<'_>,
     ) -> Result<accountsapi::Session, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let session = self
@@ -863,8 +902,8 @@ impl Service {
                     subject: &verified.email,
                     secret_hash: Some(&verified.hash),
                 },
-                client_id,
-                store::SessionMeta::kind("password"),
+                client,
+                "password",
             )
             .await?;
         tx.commit().await.map_err(internal)?;
@@ -1084,7 +1123,7 @@ impl Service {
         email: &str,
         display: &str,
         hash: &str,
-        client_id: &str,
+        client: LoginClient<'_>,
     ) -> Result<accountsapi::Session, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let p = match self.insert_password_user_tx(&mut tx, email, display, hash).await {
@@ -1107,8 +1146,8 @@ impl Service {
                     subject: email,
                     secret_hash: None,
                 },
-                client_id,
-                store::SessionMeta::kind("password"),
+                client,
+                "password",
             )
             .await
         {
@@ -1131,7 +1170,7 @@ impl Service {
         subject: &str,
         display_name: &str,
         secret_hash: Option<&str>,
-        client_id: &str,
+        client: LoginClient<'_>,
         grant_kind: &str,
     ) -> Result<(accountsapi::Session, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
@@ -1154,8 +1193,8 @@ impl Service {
                     subject,
                     secret_hash: None,
                 },
-                client_id,
-                store::SessionMeta::kind(grant_kind),
+                client,
+                grant_kind,
             )
             .await
         {
@@ -1878,6 +1917,81 @@ impl accountsapi::TokenState for Service {
     }
 }
 
+/// The bodies of the login operations, shared with the shop's session routes (`web/shop.rs`).
+impl Service {
+    pub(crate) async fn register_for(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+        client: LoginClient<'_>,
+    ) -> Result<accountsapi::Session, Error> {
+        if !self.open_registration {
+            return Err(Error::not_found("registration is not enabled"));
+        }
+        let email = normalize_email(&email);
+        if email.is_empty() || password.is_empty() {
+            return Err(Error::invalid("email and password are required"));
+        }
+        if !email_within_cap(&email) || !password_within_cap(&password) {
+            return Err(Error::invalid("email or password too long"));
+        }
+        if !client_id_within_cap(client.client_id) {
+            return Err(invalid_client());
+        }
+        let display = if display_name.is_empty() {
+            email.clone()
+        } else {
+            display_name
+        };
+        if !display_name_within_cap(&display) {
+            return Err(Error::invalid("display name too long"));
+        }
+
+        let hash = self.hash_on_permit(password).await?;
+        self.register_hashed(&email, &display, &hash, client).await
+    }
+
+    pub(crate) async fn login_for(
+        &self,
+        email: String,
+        password: String,
+        client: LoginClient<'_>,
+    ) -> Result<accountsapi::Session, Error> {
+        if !client_id_within_cap(client.client_id) {
+            return Err(invalid_client());
+        }
+        let email = normalize_email(&email);
+        let verified = self.verify_password(&email, password).await?;
+        self.issue_password_session(&verified, client).await
+    }
+
+    pub(crate) async fn create_guest_for(&self, client: LoginClient<'_>) -> Result<accountsapi::GuestSession, Error> {
+        if !client_id_within_cap(client.client_id) {
+            return Err(invalid_client());
+        }
+        let ticket = guest::mint_ticket();
+        let display_name = format!("{GUEST}:{}", oidc::short_id(&ticket.subject));
+        let (session, _created) = self
+            .external_login(
+                GUEST,
+                &ticket.subject,
+                &display_name,
+                Some(&ticket.secret_hash),
+                client,
+                "guest",
+            )
+            .await?;
+        Ok(accountsapi::GuestSession {
+            user_id: session.user_id,
+            token: session.token,
+            refresh_token: session.refresh_token,
+            access_expires_in_secs: session.access_expires_in_secs,
+            device_secret: ticket.credential,
+        })
+    }
+}
+
 #[async_trait]
 impl accountsapi::Auth for Service {
     /// Password self-registration (AuthNone): creates a user + password identity
@@ -1891,30 +2005,8 @@ impl accountsapi::Auth for Service {
         display_name: String,
         client_id: String,
     ) -> Result<accountsapi::Session, Error> {
-        if !self.open_registration {
-            return Err(Error::not_found("registration is not enabled"));
-        }
-        let email = normalize_email(&email);
-        if email.is_empty() || password.is_empty() {
-            return Err(Error::invalid("email and password are required"));
-        }
-        if !email_within_cap(&email) || !password_within_cap(&password) {
-            return Err(Error::invalid("email or password too long"));
-        }
-        if !client_id_within_cap(&client_id) {
-            return Err(invalid_client());
-        }
-        let display = if display_name.is_empty() {
-            email.clone()
-        } else {
-            display_name
-        };
-        if !display_name_within_cap(&display) {
-            return Err(Error::invalid("display name too long"));
-        }
-
-        let hash = self.hash_on_permit(password).await?;
-        self.register_hashed(&email, &display, &hash, &client_id).await
+        self.register_for(email, password, display_name, LoginClient::op(&client_id))
+            .await
     }
 
     /// Password login (AuthNone): [`Service::verify_password`] on the normalised email,
@@ -1925,12 +2017,7 @@ impl accountsapi::Auth for Service {
     /// reaches this service. Per-IP throttling, if wanted, lives at the gateway
     /// (which already rate-limits by source IP).
     async fn login(&self, email: String, password: String, client_id: String) -> Result<accountsapi::Session, Error> {
-        if !client_id_within_cap(&client_id) {
-            return Err(invalid_client());
-        }
-        let email = normalize_email(&email);
-        let verified = self.verify_password(&email, password).await?;
-        self.issue_password_session(&verified, &client_id).await
+        self.login_for(email, password, LoginClient::op(&client_id)).await
     }
 
     /// Federated login (AuthNone): resolves `provider`, verifies `credential` with
@@ -1957,7 +2044,7 @@ impl accountsapi::Auth for Service {
                 &verified.subject,
                 &verified.display_name,
                 None,
-                &client_id,
+                LoginClient::op(&client_id),
                 "federated",
             )
             .await?;
@@ -1971,28 +2058,7 @@ impl accountsapi::Auth for Service {
     /// else: `guest::mint_ticket` is the only place the plaintext exists, and the
     /// store keeps only its SHA-256 digest.
     async fn create_guest(&self, client_id: String) -> Result<accountsapi::GuestSession, Error> {
-        if !client_id_within_cap(&client_id) {
-            return Err(invalid_client());
-        }
-        let ticket = guest::mint_ticket();
-        let display_name = format!("{GUEST}:{}", oidc::short_id(&ticket.subject));
-        let (session, _created) = self
-            .external_login(
-                GUEST,
-                &ticket.subject,
-                &display_name,
-                Some(&ticket.secret_hash),
-                &client_id,
-                "guest",
-            )
-            .await?;
-        Ok(accountsapi::GuestSession {
-            user_id: session.user_id,
-            token: session.token,
-            refresh_token: session.refresh_token,
-            access_expires_in_secs: session.access_expires_in_secs,
-            device_secret: ticket.credential,
-        })
+        self.create_guest_for(LoginClient::op(&client_id)).await
     }
 
     /// Rotates a refresh token (AuthNone): consumes the presented one, mints its
@@ -2615,6 +2681,7 @@ impl Accounts {
         cookie_secure: bool,
         trusted: Vec<ipnet::IpNet>,
         issuer: &str,
+        shop: Option<web::shop::ShopConfig>,
     ) -> anyhow::Result<()> {
         let svc = self.svc();
 
@@ -2679,6 +2746,15 @@ impl Accounts {
             epic: epic_flow,
             google: google_flow,
         };
+        if let Some(shop) = shop {
+            tracing::info!(client = %shop.client_id, base_url = %shop.base_url, "shop session routes enabled");
+            ctx.mount(web::shop::router(
+                svc.clone(),
+                cookie_secure,
+                login_limiter.clone(),
+                shop,
+            ));
+        }
         ctx.mount(web::hosted_browser_router(
             svc.clone(),
             cookie_secure,
@@ -2868,7 +2944,14 @@ impl Module for Accounts {
                 accountsapi::DEV_GAME_CLIENT_ID
             );
         }
-        self.init_with(ctx, config, cookie_secure, trusted, issuer)
+        self.init_with(
+            ctx,
+            config,
+            cookie_secure,
+            trusted,
+            issuer,
+            web::shop::ShopConfig::from_env()?,
+        )
     }
 
     /// First I/O/CPU (#8): forces the argon2 `DUMMY_HASH` LazyLock here, on a

@@ -47,7 +47,7 @@ async fn revoke_token(svc: &Service, headers: &HeaderMap, form: &HashMap<String,
     };
     // `token_type_hint` is only a hint (RFC 7009 section 2.1), and both kinds are tried.
     match locate(svc, &client, token).await? {
-        Some(target) => revoke_family(svc, &client, &target).await,
+        Some(target) => revoke_family(svc, &client.client_id, &target).await.map(drop),
         None => Ok(()),
     }
 }
@@ -58,23 +58,8 @@ async fn locate(svc: &Service, client: &TokenClient, token: &str) -> Result<Opti
     if token.len() > MAX_ACCESS_TOKEN_BYTES {
         return Ok(None);
     }
-    let mut conn = svc
-        .store
-        .pool
-        .acquire()
-        .await
-        .map_err(|e| unavailable("revoke connection", e))?;
-    let row = svc
-        .store
-        .refresh_row_tx(&mut conn, token)
-        .await
-        .map_err(|e| unavailable("refresh token lookup", e))?;
-    drop(conn);
-    if let Some(row) = row {
-        return Ok(Some(Target {
-            user_id: row.user_id,
-            family_id: row.family_id,
-        }));
+    if let Some(target) = locate_refresh(svc, token).await? {
+        return Ok(Some(target));
     }
     let claims = svc
         .tokens
@@ -87,11 +72,39 @@ async fn locate(svc: &Service, client: &TokenClient, token: &str) -> Result<Opti
     }))
 }
 
-/// Kills the family when it is the client's: the user row first (a refresh takes it before
+/// The family of the refresh token `token`, a consumed one included.
+async fn locate_refresh(svc: &Service, token: &str) -> Result<Option<Target>, TokenError> {
+    let mut conn = svc
+        .store
+        .pool
+        .acquire()
+        .await
+        .map_err(|e| unavailable("revoke connection", e))?;
+    let row = svc
+        .store
+        .refresh_row_tx(&mut conn, token)
+        .await
+        .map_err(|e| unavailable("refresh token lookup", e))?;
+    Ok(row.map(|row| Target {
+        user_id: row.user_id,
+        family_id: row.family_id,
+    }))
+}
+
+/// Ends the login the refresh token `token` of the client `client_id` belongs to, answering
+/// whether there was one.
+pub(crate) async fn end_login(svc: &Service, client_id: &str, token: &str) -> Result<bool, TokenError> {
+    match locate_refresh(svc, token).await? {
+        Some(target) => revoke_family(svc, client_id, &target).await,
+        None => Ok(false),
+    }
+}
+
+/// Kills the family when it is the client's, answering whether it did: the user row first (a refresh takes it before
 /// its token, so one rotating inside the family either committed before and goes with it, or
 /// waits and finds its token gone), then the family's owner, then the family. A vanished
 /// user or family, or another client's, revokes nothing.
-async fn revoke_family(svc: &Service, client: &TokenClient, target: &Target) -> Result<(), TokenError> {
+async fn revoke_family(svc: &Service, client_id: &str, target: &Target) -> Result<bool, TokenError> {
     let store = &svc.store;
     let mut tx = store.pool.begin().await.map_err(|e| unavailable("revoke begin", e))?;
     let user = store
@@ -99,19 +112,19 @@ async fn revoke_family(svc: &Service, client: &TokenClient, target: &Target) -> 
         .await
         .map_err(|e| unavailable("revoke user lock", e))?;
     if !user {
-        return Ok(());
+        return Ok(false);
     }
     let owner = store
         .family_client_tx(&mut tx, &target.family_id, REFRESH_TOKEN)
         .await
         .map_err(|e| unavailable("revoke family owner", e))?;
-    if !owner.is_some_and(|o| o.client_id == client.client_id) {
-        return Ok(());
+    if !owner.is_some_and(|o| o.client_id == client_id) {
+        return Ok(false);
     }
     store
         .kill_family_tx(&mut tx, &target.family_id)
         .await
         .map_err(|e| unavailable("revoke family", e))?;
     tx.commit().await.map_err(|e| unavailable("revoke commit", e))?;
-    Ok(())
+    Ok(true)
 }

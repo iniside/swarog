@@ -280,8 +280,8 @@ const ADDR_SPECS: &[AddrSpec] = &[
         env_default: "127.0.0.1:9024",
     },
     // The two passthrough ORIGINS: `/admin` → admin-svc; `/accounts/epic` (the Epic
-    // web OAuth flow) and `/accounts/oidc` (the hosted login pages) → accounts-svc's
-    // one HTTP origin. A blank default drops every prefix of that origin (the proxy
+    // web OAuth flow), `/accounts/oidc` (the hosted login pages) and `/accounts/session`
+    // (the shop's session routes, a 404 there unless configured) → accounts-svc's one HTTP origin. A blank default drops every prefix of that origin (the proxy
     // table skips empties), so an unset var leaves those routes a 404 — the semantics
     // the managed path's `unknown_peer` arm reproduces exactly.
     AddrSpec {
@@ -294,7 +294,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         env_key: "ACCOUNTS_HTTP_ADDR",
         provider: "accounts",
         class: AddrClass::Passthrough {
-            prefixes: &["/accounts/epic", "/accounts/oidc"],
+            prefixes: &["/accounts/epic", "/accounts/oidc", "/accounts/session"],
         },
         env_default: "",
     },

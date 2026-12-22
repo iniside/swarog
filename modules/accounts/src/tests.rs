@@ -29,6 +29,7 @@ mod refresh;
 mod registration_gate;
 mod revoke;
 mod service_tokens;
+mod shop_session;
 mod signing_keys;
 mod suspension;
 mod token;
@@ -1059,7 +1060,7 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
             &attempted_email,
             &attempted_display,
             "unused-test-hash",
-            "no-such-client",
+            LoginClient::op("no-such-client"),
         )
         .await;
     let identity_rows: i64 =
@@ -1170,14 +1171,28 @@ async fn external_login_is_idempotent_and_issues_each_session() {
     let sub = format!("puid-{}", suffix());
 
     let (first, created) = svc
-        .external_login("epic", &sub, "epic:new", None, TEST_CLIENT_ID, "federated")
+        .external_login(
+            "epic",
+            &sub,
+            "epic:new",
+            None,
+            LoginClient::op(TEST_CLIENT_ID),
+            "federated",
+        )
         .await
         .unwrap();
     assert!(created, "first login must provision");
     assert_eq!(registered_events(&pool, &first.user_id).await, 1);
 
     let (again, created2) = svc
-        .external_login("epic", &sub, "epic:new", None, TEST_CLIENT_ID, "federated")
+        .external_login(
+            "epic",
+            &sub,
+            "epic:new",
+            None,
+            LoginClient::op(TEST_CLIENT_ID),
+            "federated",
+        )
         .await
         .unwrap();
     assert!(!created2, "second login must not provision");
@@ -1201,16 +1216,30 @@ async fn concurrent_first_logins_create_one_user_event_and_two_sessions() {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated")
-                .await
+            svc.external_login(
+                "epic",
+                &sub,
+                "Race first",
+                None,
+                LoginClient::op(TEST_CLIENT_ID),
+                "federated",
+            )
+            .await
         })
     };
     let second = {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated")
-                .await
+            svc.external_login(
+                "epic",
+                &sub,
+                "Race first",
+                None,
+                LoginClient::op(TEST_CLIENT_ID),
+                "federated",
+            )
+            .await
         })
     };
     let both_waiting = wait_for_identity_lock_waiters(&pool, key, 2).await;
@@ -1261,8 +1290,15 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "External racer", None, TEST_CLIENT_ID, "federated")
-                .await
+            svc.external_login(
+                "epic",
+                &sub,
+                "External racer",
+                None,
+                LoginClient::op(TEST_CLIENT_ID),
+                "federated",
+            )
+            .await
         })
     };
     let both_waiting = wait_for_identity_lock_waiters(&pool, key, 2).await;

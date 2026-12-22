@@ -760,7 +760,14 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();
     accounts
-        .init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER)
+        .init_with(
+            &ctx,
+            providers,
+            false,
+            Vec::new(),
+            accountsapi::DEFAULT_OIDC_ISSUER,
+            None,
+        )
         .unwrap();
     assert!(accounts.svc().authz.get().is_some(), "init took the authz query");
     let app = ctx.take_router();

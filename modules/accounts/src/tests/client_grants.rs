@@ -243,7 +243,14 @@ async fn an_external_login_needs_only_an_existing_client() {
     let sub = format!("epic-{}", suffix());
 
     let session = svc
-        .external_login("epic", &sub, "epic:grantless", None, &client, "federated")
+        .external_login(
+            "epic",
+            &sub,
+            "epic:grantless",
+            None,
+            LoginClient::op(&client),
+            "federated",
+        )
         .await
         .map(|(s, _)| s);
     if let Ok(s) = &session {
@@ -278,7 +285,7 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     let guest = svc.create_guest(client.clone()).await;
     let sub = format!("epic-{}", suffix());
     let external = svc
-        .external_login("epic", &sub, "epic:conf", None, &client, "federated")
+        .external_login("epic", &sub, "epic:conf", None, LoginClient::op(&client), "federated")
         .await
         .map(|(s, _)| s);
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;

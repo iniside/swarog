@@ -313,7 +313,7 @@ impl Gateway {
     }
 
     /// Adds one HTTP reverse-proxy passthrough: an unmatched request under `prefix`
-    /// (`/admin`, `/accounts/epic`, `/accounts/oidc`) is proxied to `origin` (a bare `host:port` or a
+    /// (such as `/admin` or `/accounts/session`) is proxied to `origin` (a bare `host:port` or a
     /// full URL) instead of 404-ing. Builder-style + accumulating, so a composition
     /// root can wire several. `origin` is resolved by `cmd/*` (typically from env via
     /// its `env_addr` helper); a blank origin is dropped by [`proxy::ProxyTable`], so

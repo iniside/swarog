@@ -286,6 +286,7 @@ async fn standalone_unset_env_is_todays_defaults() {
             ("/admin".to_string(), String::new()),
             ("/accounts/epic".to_string(), String::new()),
             ("/accounts/oidc".to_string(), String::new()),
+            ("/accounts/session".to_string(), String::new()),
             ("/store/webhooks".to_string(), String::new()),
             ("/store/pay".to_string(), String::new()),
             ("/store/media".to_string(), String::new()),
@@ -426,17 +427,19 @@ async fn the_lorehub_origin_serves_both_user_url_services_as_grpc_routes() {
     );
 }
 
-/// accounts-svc's ONE HTTP origin serves both browser trees: `/accounts/epic` (the Epic
-/// web OAuth flow) and `/accounts/oidc` (the hosted login pages). Both modes hand the
+/// accounts-svc's ONE HTTP origin serves every browser tree: `/accounts/epic` (the Epic
+/// web OAuth flow), `/accounts/oidc` (the hosted login pages) and `/accounts/session` (the
+/// shop's session routes). Both modes hand the
 /// gateway one `(prefix, origin)` pair per prefix, all on that one origin, and the agent
 /// is asked for it exactly once — still one address per provider, not one per prefix.
-/// An `unknown_peer` for that origin blanks BOTH prefixes, so neither is half-routed.
+/// An `unknown_peer` for that origin blanks EVERY prefix, so none is half-routed.
 #[tokio::test]
-async fn the_accounts_origin_serves_both_browser_prefixes() {
+async fn the_accounts_origin_serves_every_browser_prefix() {
     let expected = vec![
         ("/admin".to_string(), "127.0.0.1:8085".to_string()),
         ("/accounts/epic".to_string(), "127.0.0.1:8084".to_string()),
         ("/accounts/oidc".to_string(), "127.0.0.1:8084".to_string()),
+        ("/accounts/session".to_string(), "127.0.0.1:8084".to_string()),
         ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
         ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
         ("/store/media".to_string(), "127.0.0.1:8105".to_string()),
@@ -456,12 +459,13 @@ async fn the_accounts_origin_serves_both_browser_prefixes() {
     let refusing = FakeAgent::healthy().with("accounts", AddrKind::Http, refused(ErrorCode::UnknownPeer));
     let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
     assert_eq!(
-        passthroughs(&blanked)[1..3],
+        passthroughs(&blanked)[1..4],
         [
             ("/accounts/epic".to_string(), String::new()),
             ("/accounts/oidc".to_string(), String::new()),
+            ("/accounts/session".to_string(), String::new()),
         ],
-        "no origin ⇒ every prefix of it is blank ⇒ the proxy table drops both",
+        "no origin ⇒ every prefix of it is blank ⇒ the proxy table drops them all",
     );
 }
 
@@ -526,6 +530,7 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
         [
             ("/accounts/epic".to_string(), "127.0.0.1:8084".to_string()),
             ("/accounts/oidc".to_string(), "127.0.0.1:8084".to_string()),
+            ("/accounts/session".to_string(), "127.0.0.1:8084".to_string()),
             ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
             ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
             ("/store/media".to_string(), "127.0.0.1:8105".to_string()),

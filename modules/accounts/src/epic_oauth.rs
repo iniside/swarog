@@ -249,7 +249,7 @@ async fn login(svc: &Service, subject: &str, client_id: &str) -> Response {
             subject,
             &SPEC.display_name(subject),
             None,
-            client_id,
+            crate::LoginClient::op(client_id),
             "federated",
         )
         .await
