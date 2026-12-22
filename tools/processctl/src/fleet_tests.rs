@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(windows)]
 use crate::build_environment;
 use crate::fleet::{
-    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, DEV_SHOP_SESSION_ENV,
-    DEV_WEBHOOKS_SECRETS_KEK, EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV, PROOF_STORE_SECRETS_KEK,
+    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, DEV_WEBHOOKS_SECRETS_KEK,
+    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV, PROOF_STORE_SECRETS_KEK,
     PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST,
 };
 use crate::{
@@ -17,9 +17,9 @@ use crate::{
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
     PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
 };
-use accountsapi::{DEFAULT_OIDC_ISSUER, DEV_GAME_CLIENT_ID, EPIC_ENV_KEYS, GOOGLE_ENV_KEYS};
+use accountsapi::{DEFAULT_OIDC_ISSUER, EPIC_ENV_KEYS, GOOGLE_ENV_KEYS};
 
-fn inputs() -> FleetInputs {
+pub(crate) fn inputs() -> FleetInputs {
     FleetInputs {
         database_url: "postgres://proof".into(),
         edge_ca_cert: "run/edge-ca.crt".into(),
@@ -905,7 +905,7 @@ fn lore_public_client_only_in_the_proof_flavor() {
     }
 }
 
-fn ambient(keys: &[&str]) -> EnvironmentSnapshot {
+pub(crate) fn ambient(keys: &[&str]) -> EnvironmentSnapshot {
     EnvironmentSnapshot::from_values(keys.iter().map(|key| ((*key).into(), format!("ambient-{key}"))))
 }
 
@@ -923,40 +923,6 @@ fn development_fleet_passes_every_google_key_to_accounts_in_both_topologies() {
         let expected = format!("ambient-{key}");
         assert_eq!(accounts.get(key), Some(&expected), "accounts-svc {key}");
         assert_eq!(monolith.env.get(key), Some(&expected), "monolith {key}");
-    }
-}
-
-/// A local monolith serves the shop's session routes for the client the dev seed makes, a shell may
-/// override each setting in both topologies, and no `Proof` fleet serves the routes.
-#[test]
-fn shop_session_env_is_a_development_default_a_shell_may_override() {
-    let get = |env: &BTreeMap<String, String>, key: &str| env.get(key).cloned();
-    let dev = game_backend_monolith(
-        &inputs(),
-        FleetFlavor::Development,
-        &EnvironmentSnapshot::from_values([]),
-    );
-    for (key, value) in DEV_SHOP_SESSION_ENV {
-        assert_eq!(get(&dev.env, key).as_deref(), Some(value), "{key}");
-    }
-    assert_eq!(
-        get(&dev.env, "ACCOUNTS_SHOP_CLIENT_ID").as_deref(),
-        Some(DEV_GAME_CLIENT_ID)
-    );
-    assert_eq!(get(&dev.env, "ACCOUNTS_DEV_SEED").as_deref(), Some("1"));
-
-    let [id, origins, base_url] = DEV_SHOP_SESSION_ENV.map(|(key, _)| key);
-    let keys = [id, origins, base_url, "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR"];
-    let shell = ambient(&keys);
-    for key in keys {
-        for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
-            let expected = (flavor == FleetFlavor::Development).then(|| shell.value(key).unwrap().to_string());
-            let monolith = game_backend_monolith(&inputs(), flavor, &shell);
-            let split = game_backend_fleet_with_environment(&inputs(), flavor, &shell);
-            let accounts = split.service("accounts-svc").unwrap();
-            assert_eq!(get(&monolith.env, key), expected, "{flavor:?} monolith {key}");
-            assert_eq!(get(&accounts.env, key), expected, "{flavor:?} accounts-svc {key}");
-        }
     }
 }
 

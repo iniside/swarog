@@ -416,10 +416,16 @@ masked (SWG-525).
 
 ## Proof
 
-`tools/splitproof/src/shop_checks.rs` runs `[SHOP0]`-`[SHOP8]` and `[SHOPA]` on the split fleet: an ERP product in the
+`tools/splitproof/src/shop_checks.rs` and `shop_order_checks.rs` run `[SHOP0]`-`[SHOP8]` and `[SHOPA]` on the split fleet: an ERP product in the
 storefront, a signed paid webhook through gateway-svc, the ERP sales order exactly once after erp-svc restarts, an
 `out_of_stock` order, a done picking shipping the order, delivered by the admin, a refund, and the address purge on
 `user.deleted`. They have no monolith twins.
+
+Two passes run before them on the same fleet, also without twins. `[SF1]`-`[SF8]` (`shop_storefront_checks.rs`) read the
+catalogue with the storefront key and no bearer: a product, the 401 and 403 of the key, a fake ERP family of two variants,
+its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
+(`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
+empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`).
 
 The `/shop` storefront walk passed on 2026-12-21 on a local `devctl` monolith with a dev `STORE_SECRETS_KEK`, the fake ERP
 and the fake provider: sync of a product, stock on `/shop`, buyer registration, cart, checkout with an address, the fake

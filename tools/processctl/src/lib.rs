@@ -17,6 +17,7 @@ macro_rules! split_gateway_origin {
 }
 
 mod fleet;
+mod fleet_shop;
 mod layout;
 mod lock;
 mod process;
@@ -45,6 +46,9 @@ pub use state::{
     validate_private_path, write_private_atomic, FailureRecord, FleetState, FleetStatus, ManagedProcess, ManagedStatus,
     StateCheckpointError, StateError, StateStore, MAX_STATE_BYTES, STATE_VERSION,
 };
+
+#[cfg(test)]
+mod fleet_shop_tests;
 
 #[cfg(test)]
 mod fleet_tests;
@@ -111,5 +115,6 @@ pub use fleet::{
     PROOF_OIDC_ISSUER, PROOF_OIDC_JWKS_URL, PROOF_STORE_SECRETS_KEK, REQUIRED_MAX_CONNECTIONS, SERVICE_ENV_ALLOWLIST,
     SPLITPROOF_ASSERTION_POOL_MAX, SPLITPROOF_REPLICA_SESSIONS,
 };
+pub use fleet_shop::PROOF_SHOP_ORIGIN;
 pub use layout::WorkspaceLayout;
 pub use wipe::{wipe_database, wipe_database_blocking, wipe_schemas, WipeError};

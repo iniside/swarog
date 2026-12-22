@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::fleet_shop::{clear_shop_session_env, DEV_SHOP_SESSION_ENV, PROOF_SHOP_SESSION_ENV};
+
 pub const BUILD_ENV_ALLOWLIST: &[&str] = &[
     "ALL_PROXY",
     "APPDATA",
@@ -187,22 +189,6 @@ pub(crate) const GOOGLE_ENV_PREFIX: &str = "GOOGLE_";
 /// epic key the pins do not overwrite (`EPIC_AUTHORIZE_URL`, and in the monolith the
 /// browser-flow keys too) never rides along beside them.
 pub(crate) const EPIC_ENV_PREFIX: &str = "EPIC_";
-
-/// The shop session routes of a local monolith, which serves the shop at `/kovan/`: the public
-/// client `ACCOUNTS_DEV_SEED` makes, the monolith's own origins and those of the Vite dev server of
-/// `UILayout/shop`. `Proof` clears these keys, so its fleet serves none of the routes.
-pub(crate) const DEV_SHOP_SESSION_ENV: [(&str, &str); 3] = [
-    ("ACCOUNTS_SHOP_CLIENT_ID", "dev-game"),
-    (
-        "ACCOUNTS_SHOP_ORIGINS",
-        "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173",
-    ),
-    ("ACCOUNTS_SHOP_BASE_URL", "http://localhost:8080/kovan/"),
-];
-
-fn clear_shop_session_env(env: &mut BTreeMap<String, String>) {
-    env.retain(|key, _| !key.starts_with("ACCOUNTS_SHOP_"));
-}
 
 /// Drops every accounts provider key from a `Proof` service env, by prefix rather than by
 /// list, so a provider key added to the allowlists is cleared here with no other edit.
@@ -1347,6 +1333,9 @@ pub fn game_backend_fleet_with_environment(
             .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
         clear_provider_env(&mut accounts.env);
         clear_shop_session_env(&mut accounts.env);
+        for (key, value) in PROOF_SHOP_SESSION_ENV {
+            accounts.env.insert(key.into(), value.into());
+        }
         accounts
             .env
             .insert("GOOGLE_CLIENT_IDS".into(), PROOF_GOOGLE_CLIENT_ID.into());

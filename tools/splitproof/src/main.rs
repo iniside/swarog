@@ -65,7 +65,10 @@ mod review_drafts_checks;
 mod review_schema_checks;
 mod review_watch_checks;
 mod scheduler_admin_checks;
+mod shop_account_checks;
 mod shop_checks;
+mod shop_order_checks;
+mod shop_storefront_checks;
 mod storage_admin_checks;
 mod storage_checks;
 mod tracker_admin_checks;
@@ -1035,6 +1038,11 @@ async fn proof_phase(
     // deterministic lock/contention proof lives in worker_tests.rs:317; this is the e2e belt.
     // The second instance is scenario-local (never in the fleet); #1 is restored before [LV2].
     replicas_exactly_once(ctx, pool, &mut fleet, p).await?;
+
+    // [SF1]-[SF8] the public catalogue with the storefront key and [SU1]-[SU4] a shop customer's
+    // account, through gateway-svc. Before [SHOP*]: no process they meet was restarted by it.
+    Box::pin(shop_storefront_checks::run(ctx, pool, p)).await;
+    Box::pin(shop_account_checks::run(ctx, pool, p)).await;
 
     // [SHOP0]-[SHOP8], [SHOPA] the real-world shop loop through gateway-svc: store-svc seals
     // the fake webhook secret itself through its set-secret panel form, erp-svc stopped and respawned for the exactly-once ERP
