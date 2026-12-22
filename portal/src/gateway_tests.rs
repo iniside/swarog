@@ -84,7 +84,10 @@ async fn both_lists_carry_what_lore_keeps_of_each_repository() {
     for (listed, id, is_public) in [(&mine.entries[0], 1, false), (&public.entries[0], 2, true)] {
         assert_eq!(listed.id, RepositoryId([id; 16]));
         assert_eq!(
-            (listed.description.as_str(), listed.default_branch.as_str()),
+            (
+                listed.description.as_deref().unwrap_or_default(),
+                listed.default_branch.as_str()
+            ),
             ("the game", "dev")
         );
         assert_eq!(listed.last_push_at.as_deref(), Some("2026-12-09T10:00:00Z"));

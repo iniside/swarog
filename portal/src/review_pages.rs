@@ -86,7 +86,7 @@ async fn pick(State(portal): State<Arc<Portal>>, Extension(session): Extension<A
         .filter(|repository| repository.writes())
         .map(|repository| Pick {
             name: shown(&repository.name),
-            description: repository.description.clone(),
+            description: repository.description.clone().unwrap_or_default(),
             href: format!("/r/{}/mr/new", repository.id.hex()),
         })
         .collect();

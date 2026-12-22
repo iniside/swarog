@@ -5,6 +5,7 @@
 //! but `lore-wire` and shared/ crates (`lorefragment`; archcheck rule 24).
 //! The browser never holds a token; pages are minijinja templates rendered here.
 
+mod about;
 mod agents_pages;
 mod assets;
 mod auth;
@@ -23,6 +24,7 @@ mod gateway;
 mod history_pages;
 mod home_pages;
 mod limiter;
+mod limits;
 mod lock_release;
 mod lock_rows;
 mod locks_pages;

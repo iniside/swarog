@@ -417,7 +417,12 @@ fn the_empty_repository_page_has_the_tabs_and_the_quick_start_from_login_to_push
         listed.actions = actions;
         let page = render(
             "repo-empty.html",
-            &pages::empty(user(), view(&listed), "lore.emberline.gg"),
+            &pages::empty(
+                user(),
+                view(&listed),
+                "lore.emberline.gg",
+                crate::about::About::head(&listed),
+            ),
         );
         assert!(
             page.contains("This repository is empty")

@@ -41,7 +41,7 @@ use crate::session::Session;
 use crate::Portal;
 
 /// Revisions on one history page.
-const PAGE: u32 = 30;
+pub(crate) const PAGE: u32 = 30;
 /// How many diff pairs or branches one page reads at once.
 const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows

@@ -5,7 +5,7 @@
 //! (`lorehub.delete`), `POST /lorehub/repositories/{id}/members/list` (`lorehub.members`) and the member
 //! writes `POST /lorehub/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), `.../protect` (`lorehub.protect`),
-//! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
+//! `.../visibility` (`lorehub.setVisibility`), `.../details` (`lorehub.updateDetails`), `.../locks/list` (`lorehub.locks`) and
 //! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`) and `POST /lorehub/public/repositories/{id}/users` (`lorehub.publicUsers`), `POST /lorehub/activity`
 //! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
 //! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`), the five agent account ops (`accounts`) and the webhooks ops (`webhooks`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
@@ -77,6 +77,10 @@ pub(crate) struct State {
     pub(crate) actions_on: std::collections::HashMap<String, Vec<String>>,
     /// Fields added to every row of both lists (`last_push_at`, `locks`, ...).
     pub(crate) row: serde_json::Map<String, serde_json::Value>,
+    /// What lorehub stores of the listed repository of this 32-hex id (`description`, `topics`, `registered_at`):
+    /// the fields are put on its row of both lists and of the pins, over the fake loreserver's, and
+    /// `lorehub.updateDetails` rewrites them.
+    pub(crate) details: std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
     /// `lorehub.publicList` answers this status, with `body` as its text.
     pub(crate) public_status: Option<(StatusCode, String)>,
     /// Every create, delete, member write, protect and visibility write answers this status, with `body` as its text.
@@ -175,6 +179,7 @@ impl FakeGateway {
             .route("/lorehub/repositories/{id}/members", post(write))
             .route("/lorehub/repositories/{id}/members/{write}", post(write))
             .route("/lorehub/repositories/{id}/protect", post(write))
+            .route("/lorehub/repositories/{id}/details", post(update_details))
             .route("/lorehub/repositories/{id}/visibility", post(write))
             .route("/lorehub/repositories/{id}/locks/list", post(locks))
             .route("/lorehub/repositories/{id}/users", post(users))
@@ -297,6 +302,88 @@ async fn write(
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();
     }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Puts what the fake's `details` hold for `row`'s id on `row`.
+fn stored_details(fake: &FakeGateway, row: &mut serde_json::Value) {
+    let stored = row["id"]
+        .as_str()
+        .and_then(|id| fake.state.lock().unwrap().details.get(id).cloned());
+    if let (Some(stored), Some(row)) = (stored, row.as_object_mut()) {
+        row.extend(stored);
+    }
+}
+
+/// A description and topics as `lorehub.updateDetails` checks and stores them (`modules/lorehub/src/details.rs`): line
+/// endings LF, each topic in lower case and once; the refusal's reason for one the op refuses.
+fn checked_details(
+    description: &serde_json::Value,
+    topics: &serde_json::Value,
+) -> Result<(Option<String>, Vec<String>), &'static str> {
+    use crate::limits::{MAX_DESCRIPTION_BYTES, MAX_TOPICS, MAX_TOPIC_BYTES};
+    let description = description
+        .as_str()
+        .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
+    if description
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_DESCRIPTION_BYTES || text.contains('\0'))
+    {
+        return Err(crate::reasons::MALFORMED_DESCRIPTION);
+    }
+    let mut checked: Vec<String> = Vec::new();
+    for topic in topics.as_array().into_iter().flatten() {
+        let topic = topic.as_str().unwrap_or_default();
+        if topic.is_empty()
+            || topic.len() > MAX_TOPIC_BYTES
+            || !topic.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || topic.starts_with('-')
+            || topic.ends_with('-')
+        {
+            return Err(crate::reasons::MALFORMED_TOPIC);
+        }
+        let topic = topic.to_ascii_lowercase();
+        if checked.contains(&topic) {
+            continue;
+        }
+        if checked.len() == MAX_TOPICS {
+            return Err(crate::reasons::TOO_MANY_TOPICS);
+        }
+        checked.push(topic);
+    }
+    Ok((description, checked))
+}
+
+/// `lorehub.updateDetails`: `write_status`, else as the real op, Invalid for new or shown values it refuses
+/// ([`checked_details`]), Conflict when the stored values are not the shown ones, else the new ones stored.
+async fn update_details(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lorehub/repositories/{id}/details"), &head, &body);
+    let mut state = fake.state.lock().unwrap();
+    if let Some((status, text)) = status.or(state.write_status.clone()) {
+        return (status, text).into_response();
+    }
+    let (new, shown) = match (
+        checked_details(&body["description"], &body["topics"]),
+        checked_details(&body["shown_description"], &body["shown_topics"]),
+    ) {
+        (Ok(new), Ok(shown)) => (new, shown),
+        (Err(reason), _) | (_, Err(reason)) => return (StatusCode::BAD_REQUEST, reason).into_response(),
+    };
+    let stored = state.details.entry(id).or_default();
+    let held = checked_details(
+        stored.get("description").unwrap_or(&serde_json::Value::Null),
+        stored.get("topics").unwrap_or(&serde_json::Value::Null),
+    );
+    if held != Ok(shown) {
+        return (StatusCode::CONFLICT, crate::reasons::DETAILS_CHANGED).into_response();
+    }
+    stored.insert("description".to_string(), new.0.into());
+    stored.insert("topics".to_string(), new.1.into());
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -530,6 +617,7 @@ async fn pinned(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Jso
         .map(|r| {
             let mut row = serde_json::json!({ "id": hex(r), "name": r.name, "actions": [] });
             row.as_object_mut().unwrap().extend(extra.clone());
+            stored_details(&fake, &mut row);
             row
         })
         .collect();
@@ -584,6 +672,7 @@ fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json:
     };
     for row in &mut rows {
         row.as_object_mut().unwrap().extend(extra.clone());
+        stored_details(fake, row);
     }
     let start: usize = body["cursor"].as_str().unwrap_or_default().parse().unwrap_or(0);
     let mut limit = body["limit"].as_u64().unwrap_or(0) as usize;

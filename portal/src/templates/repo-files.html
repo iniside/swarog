@@ -59,8 +59,29 @@
           </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title">About</div></div>
-            <div class="panel-body">
+            <div class="panel-body stack" style="gap: 12px">
+              {%- if about %}
+              {%- include "about-head.html" %}
+              {%- endif %}
               <dl class="props">
+                {%- if about %}
+                {%- if readme_href %}
+                <dt>README</dt><dd><a href="{{ readme_href }}">{{ readme_name }}</a></dd>
+                {%- endif %}
+                {%- if about.license %}
+                <dt>License</dt><dd><a href="{{ about.license.href }}">{{ about.license.name }}</a></dd>
+                {%- endif %}
+                {%- if about.revision %}
+                <dt>Latest revision</dt><dd><a href="{{ about.revision.href }}">{{ about.revision.name }}</a></dd>
+                {%- endif %}
+                <dt>Branches</dt><dd><a href="{{ repo.href }}/branches">{{ repo.branches }}</a></dd>
+                {%- if about.added %}
+                <dt>Added</dt><dd>{{ about.added }}</dd>
+                {%- endif %}
+                {%- if about.contributors %}
+                <dt>Recent contributors</dt><dd><div class="row" style="gap: 6px 14px; flex-wrap: wrap">{% for person in about.contributors %}<span class="row" style="gap: 6px"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ person.initials }}</span>{{ person.name }}</span>{% endfor %}</div></dd>
+                {%- endif %}
+                {%- endif %}
                 <dt>Default branch</dt><dd class="mono">{{ repo.default_branch }}</dd>
                 {%- if size_on %}
                 <dt>Size on {{ repo.branch }}</dt><dd>{{ size_on }}</dd>

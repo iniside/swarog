@@ -1,0 +1,10 @@
+//! The lorehub limits the portal's forms name: copies of `lorehubapi`'s constants, which the portal may not depend
+//! on (archcheck rule 24). A lorehubapi test includes this file and pins each copy to the contract, so it holds
+//! plain constants and no imports.
+
+/// Bytes of a repository description.
+pub(crate) const MAX_DESCRIPTION_BYTES: usize = 4096;
+/// The most topics a repository has.
+pub(crate) const MAX_TOPICS: usize = 10;
+/// Bytes of a topic.
+pub(crate) const MAX_TOPIC_BYTES: usize = 32;

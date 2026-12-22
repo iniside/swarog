@@ -41,7 +41,9 @@ fn repo(n: u8, name: &str) -> ListedRepository {
     ListedRepository {
         id: id(n),
         name: name.to_string(),
-        description: "game".to_string(),
+        description: Some("game".to_string()),
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: "main".to_string(),
         public: false,
         actions: Vec::new(),

@@ -24,9 +24,10 @@ use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SEC
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::LISTING_CAP;
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER,
-    MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING,
-    PUBLIC_ROLE_TOO_BROAD, ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MALFORMED_TOPIC,
+    MAY_NOT_EDIT_DETAILS, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH,
+    PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, ROLE_NOT_HELD, SEVERAL_BRANCHES,
+    TOO_MANY_TOPICS, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -608,7 +609,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert_eq!(
         page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf))
             .count(),
-        3 + 3,
+        4 + 3,
         "{page}"
     );
     let lists: Vec<_> = f
@@ -867,12 +868,12 @@ async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only
             let foot =
                 "The current protection state is not shown here. Protect and Unprotect set it for the named branch.";
             assert!(page.contains(foot), "{page}");
-            // The members' add form, the protect form, the Merge rules form, the Issues & Docs create form and the
+            // The details form, the members' add form, the protect form, the Merge rules form, the Issues & Docs create form and the
             // sign-out form each carry the token.
             assert_eq!(
                 page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf))
                     .count(),
-                2 + 3,
+                3 + 3,
                 "{page}"
             );
         }
@@ -1411,4 +1412,149 @@ async fn a_merge_rules_save_over_a_moved_revision_is_the_reload_banner() {
     let page = body(response).await;
     assert!(page.contains("Reload and try again."), "{page}");
     assert!(page.contains(r#"name="shown_revision" value="1""#), "{page}");
+}
+
+/// A signed-in admin of `REPO`, which loreserver describes as `text`.
+async fn described(actions: &[&str], text: &'static str) -> Fixture {
+    fixture_over(actions, None, move |fake, _, _| {
+        fake.state.lock().unwrap().repositories[0].description = text.to_string();
+    })
+    .await
+}
+
+impl Fixture {
+    async fn settings_page(&self) -> String {
+        body(self.get(&format!("/r/{REPO}/settings")).await).await
+    }
+
+    /// The bodies of the `lorehub.updateDetails` calls.
+    fn saves(&self) -> Vec<serde_json::Value> {
+        let path = format!("/lorehub/repositories/{REPO}/details");
+        let calls = self.gateway.calls().into_iter().filter(|c| c.path == path);
+        calls.map(|c| c.body).collect()
+    }
+
+    fn stored(&self, fields: serde_json::Value) {
+        let fields = fields.as_object().unwrap().clone();
+        self.gateway
+            .state
+            .lock()
+            .unwrap()
+            .details
+            .insert(REPO.to_string(), fields);
+    }
+}
+
+#[tokio::test]
+async fn the_details_form_saves_a_repository_showing_loreservers_description_on_the_first_try() {
+    let f = described(&["read", "admin"], "from loreserver").await;
+    let page = f.settings_page().await;
+    assert!(page.contains(">\nfrom loreserver</textarea>"), "{page}");
+    assert!(!page.contains("shown_description"), "{page}");
+
+    let form = f.signed("description=from+loreserver&topics=unreal%2C+game++cpp&shown_topics=");
+    let saved = f.post(&format!("/r/{REPO}/details"), &form).await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        f.saves(),
+        [serde_json::json!({
+            "description": "from loreserver", "topics": ["unreal", "game", "cpp"],
+            "shown_description": null, "shown_topics": []
+        })]
+    );
+
+    // The next form sends back what was stored.
+    let page = f.settings_page().await;
+    assert!(
+        page.contains(r#"name="shown_description" value="from loreserver">"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"name="shown_topics" value="unreal game cpp">"#),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn a_stored_empty_description_is_shown_and_sent_back_as_empty() {
+    let f = described(&["read", "admin"], "from loreserver").await;
+    f.stored(serde_json::json!({ "description": "" }));
+    let page = f.settings_page().await;
+    assert!(page.contains(r#"name="shown_description" value="">"#), "{page}");
+    assert!(!page.contains("from loreserver"), "{page}");
+}
+
+#[tokio::test]
+async fn a_save_over_changed_details_shows_the_stored_values_and_writes_nothing() {
+    let f = described(&["read", "admin"], "").await;
+    f.stored(serde_json::json!({ "description": "theirs", "topics": ["theirs-topic"] }));
+    let form = f.signed("description=mine&topics=mine-topic&shown_description=old&shown_topics=");
+    let response = f.post(&format!("/r/{REPO}/details"), &form).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let page = body(response).await;
+    assert!(
+        page.contains("Someone changed these details since you opened this page."),
+        "{page}"
+    );
+    assert!(page.contains(">\ntheirs</textarea>"), "{page}");
+    assert!(
+        page.contains(r#"name="shown_description" value="theirs">"#) && page.contains(r#"value="theirs-topic""#),
+        "{page}"
+    );
+    assert!(!page.contains(">\nmine<") && !page.contains("mine-topic"), "{page}");
+    let stored = f.gateway.state.lock().unwrap().details[REPO].clone();
+    assert_eq!(stored["description"], "theirs");
+}
+
+#[tokio::test]
+async fn a_refused_save_shows_why_beside_the_field_and_keeps_what_was_sent_and_shown() {
+    let long = "a".repeat(33);
+    let eleven = "a+b+c+d+e+f+g+h+i+j+k";
+    let over = "x".repeat(4097);
+    let cases = [
+        ("mine", "ok+C%2B%2B", "C++&quot; is not a topic", "dte"),
+        ("mine", long.as_str(), "A topic is at most 32 characters.", "dte"),
+        ("mine", eleven, "A repository has at most 10 topics.", "dte"),
+        (over.as_str(), "a", "The description is over 4096 bytes.", "dde"),
+    ];
+    for (description, topics, message, field) in cases {
+        let f = described(&["read", "admin"], "").await;
+        let form = f.signed(&format!(
+            "description={description}&topics={topics}&shown_description=was&shown_topics=before"
+        ));
+        let response = f.post(&format!("/r/{REPO}/details"), &form).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{message}");
+        let page = body(response).await;
+        let at = format!(r#"<div class="err-msg" id="{field}">"#);
+        let shown = page.split_once(&at).unwrap_or_else(|| panic!("{message}: {page}")).1;
+        assert!(shown.split("</div>").next().unwrap().contains(message), "{shown}");
+        assert!(page.contains(&format!(">\n{description}</textarea>")), "{page}");
+        assert!(
+            page.contains(r#"name="shown_description" value="was">"#)
+                && page.contains(r#"name="shown_topics" value="before">"#),
+            "{page}"
+        );
+        assert!(!f.gateway.state.lock().unwrap().details.contains_key(REPO), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn a_save_by_a_caller_who_lost_the_role_answers_not_found() {
+    // What a gateway answers after the role is gone: the op refuses, and the list no longer names `admin`.
+    let f = described(&["read"], "").await;
+    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::FORBIDDEN, MAY_NOT_EDIT_DETAILS.to_string()));
+    let response = f.post(&format!("/r/{REPO}/details"), &f.signed("topics=a")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!body(response).await.contains("Save details"));
+    assert_eq!(f.saves().len(), 1);
+}
+
+#[tokio::test]
+async fn a_details_save_without_the_csrf_token_is_refused_before_any_call() {
+    let f = described(&["read", "admin"], "").await;
+    let response = f
+        .post(&format!("/r/{REPO}/details"), "description=x&topics=&shown_topics=")
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(f.gateway.calls(), []);
 }

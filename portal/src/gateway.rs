@@ -97,6 +97,10 @@ struct Repository {
     actions: Vec<String>,
     description: Option<String>,
     default_branch: Option<String>,
+    #[serde(default)]
+    topics: Vec<String>,
+    #[serde(default)]
+    registered_at: Option<String>,
     last_push_at: Option<String>,
     last_push_handle: Option<String>,
     locks: Option<u32>,
@@ -600,6 +604,28 @@ impl Gateway {
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
+    /// Sets the description and topics of repository `id` (`lorehub.updateDetails`) as the user whose access token is
+    /// `bearer`. `shown_description` and `shown_topics` are the values lorehub stored when the form was drawn (none:
+    /// never set); when the stored ones differ the op answers Conflict and writes nothing.
+    pub(crate) async fn update_details(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        description: &str,
+        topics: &[String],
+        shown_description: Option<&str>,
+        shown_topics: &[String],
+    ) -> Result<(), OpError> {
+        let path = format!("lorehub/repositories/{}/details", id.hex());
+        let body = serde_json::json!({
+            "description": description,
+            "topics": topics,
+            "shown_description": shown_description,
+            "shown_topics": shown_topics,
+        });
+        self.send(&path, Some(bearer), &body).await.map(drop)
+    }
+
     /// Makes repository `id` public (`public`) or private from `shown_public`, the visibility the
     /// page showed (`lorehub.setVisibility`), as the user whose access token is `bearer`.
     pub(crate) async fn set_visibility(
@@ -624,8 +650,10 @@ fn listed(path: &str, repository: Repository) -> Option<ListedRepository> {
     Some(ListedRepository {
         id,
         name: repository.name,
-        description: repository.description.unwrap_or_default(),
+        description: repository.description,
         default_branch: repository.default_branch.unwrap_or_default(),
+        topics: repository.topics,
+        registered_at: repository.registered_at,
         public: false,
         actions: repository.actions,
         last_push_at: repository.last_push_at,

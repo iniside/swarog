@@ -17,6 +17,7 @@ use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
+use crate::about::{self, About};
 use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
@@ -26,7 +27,7 @@ use crate::history_pages;
 use crate::home_pages;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
-use crate::lore::history::RevisionRef;
+use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::lore::{
     unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP,
 };
@@ -239,6 +240,9 @@ pub(crate) struct Opened<'a> {
     pub(crate) repo: Repo<'a>,
     pub(crate) known: Vec<ListedRepository>,
     listed: ListedRepository,
+    /// The description lorehub stores, before `listed` took loreserver's for an unset one: what the Details form
+    /// sends back as shown.
+    stored_description: Option<String>,
     visibility_known: bool,
     pub(crate) branches: Listing<Branch>,
     pub(crate) default_branch: Branch,
@@ -348,11 +352,13 @@ async fn open_reading<'a>(
     };
     let hex = id.hex();
     let repo = Repo::open(portal, session, id, Instant::now()).await?;
+    let stored_description = listed.description.clone();
     // A row of a repository lorehub keeps no default branch for (a CLI or admin create): loreserver's record names it.
+    // Lorehub's description wins over the record's, which shows only while lorehub never set one.
     if listed.default_branch.is_empty() {
         let record = repo.record().await?;
-        listed.description = record.description;
         listed.default_branch = record.default_branch;
+        listed.description = listed.description.or(record.description);
     }
     let token = match session {
         Some(session) => Some(session_token(session).await),
@@ -390,6 +396,7 @@ async fn open_reading<'a>(
         repo,
         known,
         listed,
+        stored_description,
         visibility_known,
         branches,
         default_branch,
@@ -578,6 +585,16 @@ impl Opened<'_> {
         self.listed.public || self.visibility_known
     }
 
+    /// The description and topics lorehub stores: what the Details form was drawn from.
+    pub(crate) fn stored_details(&self) -> (Option<&str>, &[String]) {
+        (self.stored_description.as_deref(), &self.listed.topics)
+    }
+
+    /// The description the pages show.
+    pub(crate) fn description(&self) -> &str {
+        self.listed.description.as_deref().unwrap_or_default()
+    }
+
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
@@ -595,6 +612,19 @@ impl Opened<'_> {
             view.on = view.pinned_query(&pinned.signature);
         }
         view
+    }
+
+    /// The newest page of the history of the branch the page reads, from its head also when the page is pinned,
+    /// within [`COUNT_BUDGET`]; empty when the read fails or runs late, which marks the page partial.
+    async fn newest_revisions(&self) -> Vec<lore_wire::urc::model::Revision> {
+        let read = self.repo.history(HistoryQuery {
+            branch: Some(self.branch.id.clone()),
+            source: None,
+            target: None,
+            limit: history_pages::PAGE,
+        });
+        let listed = read_budget::within(COUNT_BUDGET, "the newest revisions of the branch", read).await;
+        listed.map(|history| history.revisions).unwrap_or_default()
     }
 
     /// Whether the page reads the default branch.
@@ -618,6 +648,7 @@ impl Opened<'_> {
             signed_in(portal, session).await,
             self.view(portal),
             &portal.config.clone_host,
+            About::head(&self.listed),
         )))
     }
 
@@ -746,14 +777,26 @@ async fn folder_page(
         // would cost every view of the folder a scan of the whole level. A README that cannot be
         // read leaves the folder without one and marks the page partial; it never fails the page.
         let readme_node = pages::readme_node(&tree);
-        let mut readme = None;
-        if let Some(address) = readme_node.and_then(|n| n.address.clone()) {
+        let read_readme = async {
+            let address = readme_node.and_then(|n| n.address.clone())?;
             match opened.repo.content(address).await {
-                Ok(Content::Bytes(bytes)) => readme = text(bytes).ok(),
-                Ok(_) => {}
-                Err(error) => read_budget::failed("the README", &error),
+                Ok(Content::Bytes(bytes)) => text(bytes).ok(),
+                Ok(_) => None,
+                Err(error) => {
+                    read_budget::failed("the README", &error);
+                    None
+                }
             }
-        }
+        };
+        // The root page's About panel names the newest page of the branch's history.
+        let read_history = async {
+            if folder.is_empty() {
+                opened.newest_revisions().await
+            } else {
+                Vec::new()
+            }
+        };
+        let (readme, history) = tokio::join!(read_readme, read_history);
         let accounts = opened.accounts(portal, session).await;
         // The root page's head draws the Pin / Unpin form, so it also reads the caller's pins.
         let pin_state = async {
@@ -763,7 +806,8 @@ async fn folder_page(
                 None
             }
         };
-        let (names, pinned) = tokio::join!(accounts.names(pages::authors(&tree)), pin_state);
+        let authors = pages::authors(&tree).chain(about::authors(&history));
+        let (names, pinned) = tokio::join!(accounts.names(authors), pin_state);
         let route = if folder.is_empty() {
             String::new()
         } else {
@@ -774,7 +818,11 @@ async fn folder_page(
             pinned,
             back: repo.link(""),
         });
+        let about = folder
+            .is_empty()
+            .then(|| About::root(&opened.listed, &repo, &tree, &history, &names));
         let page = pages::files(FolderInput {
+            about,
             user: signed_in(portal, session).await,
             repo,
             folder,

@@ -9,6 +9,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
 
+use crate::about::About;
 use crate::gateway::tracker_types::Project;
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::pages_history::hex;
@@ -16,12 +17,13 @@ use crate::request_id::{retry_form, RequestTag, RetryForm};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 37] = [
+pub(crate) const TEMPLATES: [(&str, &str); 38] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
     ("repo-empty.html", include_str!("templates/repo-empty.html")),
     ("repo-folder.html", include_str!("templates/repo-folder.html")),
+    ("about-head.html", include_str!("templates/about-head.html")),
     ("branch-picker.html", include_str!("templates/branch-picker.html")),
     ("file-text.html", include_str!("templates/file-text.html")),
     ("file-asset.html", include_str!("templates/file-asset.html")),
@@ -176,7 +178,11 @@ pub(crate) fn matching<'a>(listing: &'a Listing<ListedRepository>, filter: &str)
         .filter(|r| {
             needle.is_empty()
                 || r.name.to_lowercase().contains(&needle)
-                || r.description.to_lowercase().contains(&needle)
+                || r.description
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&needle)
         })
         .collect()
 }
@@ -204,7 +210,7 @@ pub(crate) fn repositories(
         .map(|(at, r)| RepositoryRow {
             name: r.name.clone(),
             href: format!("/r/{}", r.id.hex()),
-            description: r.description.clone(),
+            description: r.description.clone().unwrap_or_default(),
             default_branch: r.default_branch.clone(),
             public: r.public,
             pushed: at.map(|at| ago(at, now_ms)),
@@ -340,7 +346,7 @@ impl RepoView {
         let count = branches.entries.len();
         RepoView {
             name: repo.name.clone(),
-            description: repo.description.clone(),
+            description: repo.description.clone().unwrap_or_default(),
             href: format!("/r/{}", repo.id.hex()),
             branch: repo.default_branch.clone(),
             public: repo.public,
@@ -436,10 +442,13 @@ pub(crate) struct EmptyPage {
     /// no empty or dot-leading segment. A folder may start with `-` or be a lone `-`, so `cd` gets
     /// `./` first: `cd -- -` would still go to the previous directory.
     folder: String,
+    /// The About panel: the description, topics and date added only.
+    about: About,
 }
 
-pub(crate) fn empty(user: Option<User>, repo: RepoView, clone_host: &str) -> EmptyPage {
+pub(crate) fn empty(user: Option<User>, repo: RepoView, clone_host: &str, about: About) -> EmptyPage {
     EmptyPage {
+        about,
         title: repo.name.clone(),
         user,
         login: format!("lore login lore://{clone_host}"),
@@ -596,6 +605,8 @@ pub(crate) struct FilesPage {
     /// About's "Size on <branch>": the root level's sizes summed (a folder's size counts what is under it), at the
     /// root only and only when that level was read whole.
     size_on: Option<String>,
+    /// The About panel's added rows, on the root page only.
+    about: Option<About>,
 }
 
 /// What a folder page is built from.
@@ -614,6 +625,8 @@ pub(crate) struct FolderInput<'a> {
     /// The account names of the [`authors`] of `tree`.
     pub(crate) names: &'a Names,
     pub(crate) now_ms: u64,
+    /// The About panel's added rows; none below the root.
+    pub(crate) about: Option<About>,
 }
 
 /// The folder page (`repo-files.html` at the root, `repo-folder.html` below it).
@@ -628,6 +641,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         readme,
         names,
         now_ms,
+        about,
     } = input;
     let mut rows = Vec::new();
     for entry in &tree.listing.entries {
@@ -701,6 +715,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         readme: readme.map(|source| crate::markdown::render(source, &repo.href, &repo.on, folder)),
         readme_href: readme_node.map(|n| repo.link(&format!("/blob/{}", encode_path(&n.path)))),
         readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
+        about,
         user,
         repo,
     }

@@ -31,7 +31,9 @@ fn repo_view_as(actions: &[&str]) -> RepoView {
     let listed = ListedRepository {
         id: RepositoryId([1; 16]),
         name: "ashfall-game".to_string(),
-        description: "Ashfall game project".to_string(),
+        description: Some("Ashfall game project".to_string()),
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: "main".to_string(),
         public: true,
         actions: actions.iter().map(|a| (*a).to_string()).collect(),

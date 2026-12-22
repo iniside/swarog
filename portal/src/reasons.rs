@@ -1,6 +1,6 @@
 //! The lorehub op refusals the portal tells apart: copies of `lorehubapi::reasons`, which the portal may
-//! not depend on (archcheck rule 24). A lorehubapi test includes this file and pins each copy to the
-//! contract, so it holds plain constants and no imports. An op's error body is compared with these
+//! not depend on (archcheck rule 24). A
+//! lorehubapi test includes this file and pins each copy to the contract, so it holds plain constants and no imports. An op's error body is compared with these
 //! exactly.
 
 /// The longest part of a 400's, a 403's or a 409's body an op error keeps; every reason below fits.
@@ -12,6 +12,19 @@ pub(crate) const NAME_TAKEN: &str = "lorehub: a repository of that name already 
 pub(crate) const MALFORMED_NAME: &str = "lorehub: malformed repository name";
 /// `lorehub.create`, Invalid: the description is too long or holds a NUL.
 pub(crate) const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository description";
+/// `lorehub.updateDetails`, Invalid: a topic that is not 1 to [`crate::limits::MAX_TOPIC_BYTES`] letters, digits and `-`, no `-`
+/// first or last.
+#[rustfmt::skip]
+pub(crate) const MALFORMED_TOPIC: &str = "lorehub: a topic is 1 to 32 letters a to z, digits and '-', with no '-' first or last";
+/// `lorehub.updateDetails`, Invalid: more than [`crate::limits::MAX_TOPICS`] different topics.
+pub(crate) const TOO_MANY_TOPICS: &str = "lorehub: a repository has at most 10 topics";
+/// `lorehub.updateDetails`, Forbidden: the caller holds neither `admin` nor `owner` on the repository.
+#[rustfmt::skip]
+pub(crate) const MAY_NOT_EDIT_DETAILS: &str = "lorehub: editing a repository's description and topics needs admin or owner on the repository";
+/// `lorehub.updateDetails`, Conflict: the stored description or topics are not the ones the form was drawn from.
+#[rustfmt::skip]
+pub(crate) const DETAILS_CHANGED: &str = "This repository's description or topics changed since the form was shown; \
+     reload it and try again.";
 /// `lorehub.create`, Forbidden: the caller's global role on lorehub lacks `create-repo`.
 pub(crate) const MAY_NOT_REGISTER: &str = "lorehub: may not register a repository";
 /// `lorehub.create` and `lorehub.setVisibility`, Invalid: lorehub has no anonymous client.

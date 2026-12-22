@@ -82,6 +82,13 @@ pub(crate) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
         ..Default::default()
     };
     state.branches = vec![main];
+    // The revision `main`'s tip names, which the root page's About panel walks from.
+    let tip = ListedRevision {
+        id: Bytes::from_static(&[1; 32]),
+        number: 1,
+        ..Default::default()
+    };
+    state.graph.insert(vec![1; 32], tip);
     state.tree = tree;
     drop(state);
     fake

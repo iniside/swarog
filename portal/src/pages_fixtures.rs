@@ -37,7 +37,9 @@ pub(crate) fn repo(n: u8, name: &str, description: &str) -> ListedRepository {
     ListedRepository {
         id: id(n),
         name: name.to_string(),
-        description: description.to_string(),
+        description: Some(description.to_string()),
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: "main".to_string(),
         public: false,
         actions: Vec::new(),
@@ -104,6 +106,7 @@ pub(crate) fn folder_input<'a>(
 ) -> FolderInput<'a> {
     let readme_node = crate::pages::readme_node(tree);
     FolderInput {
+        about: None,
         user: user(),
         repo: view(&known[0]),
         folder,

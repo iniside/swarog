@@ -4,6 +4,27 @@
       <div class="grid g-21">
         <div class="stack">
           <div class="panel">
+            <div class="panel-head"><div class="panel-title">Details</div><div class="panel-meta">Shown on the repository page and Explore</div></div>
+            <div class="panel-body">
+              {%- if details.banner %}
+              <div class="banner {{ details.banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ details.banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/details" style="margin: 0">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                {%- if details.shown_description is not none %}
+                <input type="hidden" name="shown_description" value="{{ details.shown_description }}">
+                {%- endif %}
+                <input type="hidden" name="shown_topics" value="{{ details.shown_topics }}">
+                <label class="fl" for="dd">Description</label>
+                <div><textarea id="dd" name="description" class="input{% if details.description_error %} invalid{% endif %}" style="width: 100%; min-height: 76px"{% if details.description_error %} aria-invalid="true" aria-describedby="dde"{% endif %}>
+{{ details.description }}</textarea>{% if details.description_error %}<div class="err-msg" id="dde">{{ details.description_error }}</div>{% else %}<div class="help">Up to {{ details.max_description_bytes }} bytes. Leave it empty to show none.</div>{% endif %}</div>
+                <label class="fl" for="dt">Topics</label>
+                <div><input id="dt" name="topics" class="input mono{% if details.topics_error %} invalid{% endif %}" style="width: 100%" value="{{ details.topics }}"{% if details.topics_error %} aria-invalid="true" aria-describedby="dte"{% endif %}>{% if details.topics_error %}<div class="err-msg" id="dte">{{ details.topics_error }}</div>{% else %}<div class="help">Separate with spaces or commas. Up to {{ details.max_topics }} topics of 1 to {{ details.max_topic_bytes }} characters: a-z, 0-9 and -, not starting or ending with -.</div>{% endif %}</div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save details</button></div>
+              </form>
+            </div>
+          </div>
+          <div class="panel">
             <div class="panel-head"><div class="panel-title">Members</div><div class="panel-meta">{{ members|length }}</div></div>
             <div class="panel-body flush">
               {%- if member_banner %}

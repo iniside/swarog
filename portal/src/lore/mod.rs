@@ -121,8 +121,14 @@ impl RepositoryId {
 pub(crate) struct ListedRepository {
     pub(crate) id: RepositoryId,
     pub(crate) name: String,
-    pub(crate) description: String,
+    /// Lorehub's description: none when it never set one (only then does a page show loreserver's), empty when
+    /// cleared.
+    pub(crate) description: Option<String>,
     pub(crate) default_branch: String,
+    /// The topics lorehub keeps, in the order given.
+    pub(crate) topics: Vec<String>,
+    /// When lorehub registered the repository, RFC3339 in UTC; none from a repository's own record.
+    pub(crate) registered_at: Option<String>,
     /// The anonymous client may read it too (its row says Public).
     pub(crate) public: bool,
     /// The caller's lorehub actions there as `lorehub.list` answered them; empty on a row only the public
@@ -293,8 +299,10 @@ impl Lore {
             Ok(ListedRepository {
                 id,
                 name: found.name,
-                description: found.description,
+                description: Some(found.description),
                 default_branch: found.default_branch_name,
+                topics: Vec::new(),
+                registered_at: None,
                 public: false,
                 actions: Vec::new(),
                 last_push_at: None,

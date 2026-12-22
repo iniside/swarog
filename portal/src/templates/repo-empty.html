@@ -1,5 +1,7 @@
 {% extends "repo.html" %}
 {% block body %}
+      <div class="grid g-21">
+        <div class="stack">
       <div class="panel">
         <div class="panel-body flush">
           <div class="state empty">
@@ -22,6 +24,21 @@
           <div class="clone"><span class="mono">lore stage --scan .</span></div>
           <div class="clone"><span class="mono">lore commit "First commit"</span></div>
           <div class="clone"><span class="mono">lore push</span></div>
+        </div>
+      </div>
+        </div>
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">About</div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              {%- include "about-head.html" %}
+              {%- if about.added %}
+              <dl class="props">
+                <dt>Added</dt><dd>{{ about.added }}</dd>
+              </dl>
+              {%- endif %}
+            </div>
+          </div>
         </div>
       </div>
 {% endblock %}

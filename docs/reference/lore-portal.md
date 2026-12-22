@@ -37,10 +37,22 @@ modules it names). The plan it landed under:
   `/repository`, `/members`, `/members/change`, `/members/remove`, `/areas`, `/areas/rename`, `/areas/archive` and
   `/delete`, and `POST /t/{key}/docs/{slug}/decision` and `/status`; the item forms, the settings routes and the document decision and status are
   also served under `/r/{id}/issues/{n}`, `/r/{id}/issues/new`, `/r/{id}/settings/tracker` and
-  `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` (`portal/src/manage_pages.rs`); `POST /t/{key}/i/{item}/milestone` and `/r/{id}/issues/{n}/milestone`;
+  `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/details` (`portal/src/manage_pages.rs`); `POST /t/{key}/i/{item}/milestone` and `/r/{id}/issues/{n}/milestone`;
   `GET`/`POST /r/{id}/roadmap/new` and `/r/{id}/roadmap/{milestone}/edit`, `POST` `.../close`, `/reopen` and `/delete`;
   `GET`/`POST /r/{id}/roadmaps/new` and `/r/{id}/roadmaps/{roadmap}/edit`, `POST` `.../archive`, `/reopen` and `/delete`; and `GET /r/{id}/settings/tracker/duplicates` with `POST` `/merge`, `/dismiss` and `/later`. On `/r/{id}`,
   `repo.html` adds conditional **Issues**, **Roadmap** and **Docs** tabs when a readable linked tracker project is found.
+
+**Description, topics and the About panel.** A repository's description is lorehub's; loreserver's record is shown only
+while lorehub has none set (an empty one means cleared and shows as none), whether or not lorehub keeps a default branch.
+The About panel on the root Files page (`portal/src/about.rs`, signed in or not) names the description, the topics
+(links to `/explore?topic=`), the root README and license file (`LICENSE`, `LICENCE` or `COPYING`, any case and
+extension, among the listed entries), the latest revision and at most 8 recent contributors (both from one read of the
+newest history page of the shown branch, within the page's read budget), the branches and the date lorehub registered the
+repository, above the default branch, size and access rows. A part with nothing to show or a failed read is left out. An
+empty repository's page shows description, topics and the date only. The Settings **Details** panel
+(`POST /r/{id}/details`, `lorehub.updateDetails`, admin or owner) saves description and topics (separated by spaces or
+commas) together against the stored values the form was drawn from: changed ones answer a Conflict that shows the stored
+values and writes nothing. Its limits are copies of `lorehubapi`'s (`portal/src/limits.rs`, pinned by a lorehubapi test).
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds

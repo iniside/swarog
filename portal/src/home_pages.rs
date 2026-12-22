@@ -455,7 +455,7 @@ fn pin_row(repository: &ListedRepository, open: &HashMap<String, i64>, now: u64)
         name: shown(&repository.name),
         href: format!("/r/{hex}"),
         unpin: format!("/r/{hex}/unpin"),
-        description: repository.description.clone(),
+        description: repository.description.clone().unwrap_or_default(),
         pushed: repository
             .last_push_at
             .as_deref()

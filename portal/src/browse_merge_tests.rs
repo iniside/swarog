@@ -8,7 +8,9 @@ fn listed(n: u8, public: bool) -> ListedRepository {
     ListedRepository {
         id,
         name: format!("r{n}"),
-        description: String::new(),
+        description: None,
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: "main".into(),
         public,
         actions: Vec::new(),
@@ -37,7 +39,9 @@ fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
 #[test]
 fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_row() {
     let bare = |n: u8| ListedRepository {
-        description: String::new(),
+        description: None,
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: String::new(),
         ..listed(n, false)
     };
@@ -46,7 +50,7 @@ fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_r
         cut: false,
     };
     let mut described = listed(2, false);
-    described.description = "the shared game".into();
+    described.description = Some("the shared game".into());
     merge(
         &mut mine,
         Listing {
@@ -61,7 +65,7 @@ fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_r
     let shared = &mine.entries[1];
     assert_eq!(
         (
-            shared.description.as_str(),
+            shared.description.as_deref().unwrap_or_default(),
             shared.default_branch.as_str(),
             shared.public
         ),

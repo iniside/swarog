@@ -101,9 +101,27 @@ pub const PIN_LIMIT: &str = "lorehub: at most 20 repositories can be pinned; unp
 #[path = "../../../../portal/src/reasons.rs"]
 mod portal;
 
+// The limits the portal's forms name, copied the same way.
+#[cfg(test)]
+#[path = "../../../../portal/src/limits.rs"]
+mod portal_limits;
+
 #[cfg(test)]
 mod tests {
     use super::portal;
+    use super::portal_limits;
+
+    #[test]
+    fn the_portal_limits_are_the_contract_limits() {
+        assert_eq!(
+            (
+                portal_limits::MAX_DESCRIPTION_BYTES,
+                portal_limits::MAX_TOPICS,
+                portal_limits::MAX_TOPIC_BYTES
+            ),
+            (crate::MAX_DESCRIPTION_BYTES, crate::MAX_TOPICS, crate::MAX_TOPIC_BYTES)
+        );
+    }
 
     /// Every reason `portal/src/reasons.rs` copies, in its file order: (name, copy, contract).
     const PINNED: &[(&str, &str, &str)] = &[
@@ -114,6 +132,14 @@ mod tests {
             portal::MALFORMED_DESCRIPTION,
             super::MALFORMED_DESCRIPTION,
         ),
+        ("MALFORMED_TOPIC", portal::MALFORMED_TOPIC, super::MALFORMED_TOPIC),
+        ("TOO_MANY_TOPICS", portal::TOO_MANY_TOPICS, super::TOO_MANY_TOPICS),
+        (
+            "MAY_NOT_EDIT_DETAILS",
+            portal::MAY_NOT_EDIT_DETAILS,
+            super::MAY_NOT_EDIT_DETAILS,
+        ),
+        ("DETAILS_CHANGED", portal::DETAILS_CHANGED, super::DETAILS_CHANGED),
         ("MAY_NOT_REGISTER", portal::MAY_NOT_REGISTER, super::MAY_NOT_REGISTER),
         (
             "PUBLIC_NOT_CONFIGURED",

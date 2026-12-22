@@ -126,7 +126,7 @@ async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRep
 }
 
 /// `public` merged into `listing`, one row per id: a repository in both keeps its row in `listing`,
-/// its empty description and default branch and its missing last push and locks taken from `public`'s; one only in `public` is
+/// its unset description, its empty default branch and topics and its missing registration time, last push and locks taken from `public`'s; one only in `public` is
 /// appended while `listing` holds fewer than [`crate::lore::LISTING_CAP`]; each row of `public` is
 /// marked public. Either listing's cut cuts the merge, but the walk reads `public` to its end, so a
 /// row of `listing` that `public` names past the cut is still marked public.
@@ -137,9 +137,13 @@ pub(crate) fn merge(listing: &mut Listing<ListedRepository>, public: Listing<Lis
         if let Some(&i) = at.get(&entry.id) {
             let row = &mut listing.entries[i];
             row.public = true;
-            if row.description.is_empty() {
+            if row.description.is_none() {
                 row.description = entry.description;
             }
+            if row.topics.is_empty() {
+                row.topics = entry.topics;
+            }
+            row.registered_at = row.registered_at.take().or(entry.registered_at);
             if row.default_branch.is_empty() {
                 row.default_branch = entry.default_branch;
             }

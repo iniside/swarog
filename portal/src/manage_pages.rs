@@ -1,6 +1,7 @@
 //! The repository management routes, every one behind a signed-in session: the New repository page
 //! and its create (`lorehub.create`), a repository's Settings tab with its members (`lorehub.members`,
-//! `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), its branch protection (`lorehub.protect`),
+//! `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), its description and topics
+//! (`lorehub.updateDetails`), its branch protection (`lorehub.protect`),
 //! its visibility (`lorehub.setVisibility`), its Issues & Docs project (`tracker.create` with the repository) and its
 //! delete (`lorehub.delete`). Each
 //! POST carries the session's CSRF token, checked before anything is read or called; every rule is
@@ -19,26 +20,29 @@ use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, signed_in};
 use crate::gateway::review::RepositoryRules;
 use crate::gateway::{Members, OpError, Visibility};
+use crate::limits::{MAX_DESCRIPTION_BYTES, MAX_TOPICS, MAX_TOPIC_BYTES};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER,
-    MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING,
-    PUBLIC_ROLE_TOO_BROAD, ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
+    ALREADY_MEMBER, DETAILS_CHANGED, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME,
+    MALFORMED_TOPIC, MAY_NOT_EDIT_DETAILS, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH,
+    PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, ROLE_NOT_HELD, SEVERAL_BRANCHES,
+    TOO_MANY_TOPICS, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
 use crate::session::Session;
 use crate::tracker_pages::{banner_of, valid_project_key};
 use crate::views::User;
 use crate::Portal;
 
-/// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/members`, `POST
+/// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/details`, `POST /r/{id}/members`, `POST
 /// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
 /// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
         .route("/r/{id}/settings", get(settings))
+        .route("/r/{id}/details", axum::routing::post(set_details))
         .route("/r/{id}/members", axum::routing::post(add_member))
         .route("/r/{id}/members/change", axum::routing::post(change_member))
         .route("/r/{id}/members/remove", axum::routing::post(remove_member))
@@ -113,6 +117,8 @@ struct SettingsPage {
     public: bool,
     /// The banner of a refused visibility change.
     visibility_banner: Option<Banner>,
+    /// The Details panel: the description and topics form.
+    details: DetailsForm,
     /// The delete form's error banner.
     error: Option<String>,
     /// The name the delete form was sent with.
@@ -129,6 +135,105 @@ struct SettingsPage {
     tracker_banner: Option<Banner>,
     /// The key the create form was sent with.
     tracker_key: String,
+}
+
+/// The Details form as drawn: what its fields hold and what it sends back as the values lorehub stored.
+#[derive(Serialize)]
+struct DetailsForm {
+    description: String,
+    /// Space-separated, as typed.
+    topics: String,
+    /// None: lorehub stores no description, and the form sends none back.
+    shown_description: Option<String>,
+    shown_topics: String,
+    /// The banner of a refusal that names no field.
+    banner: Option<Banner>,
+    description_error: Option<String>,
+    topics_error: Option<String>,
+    max_description_bytes: usize,
+    max_topics: usize,
+    max_topic_bytes: usize,
+}
+
+impl DetailsForm {
+    /// The form over the description the page shows and what lorehub stores.
+    fn stored(description: &str, (stored, topics): (Option<&str>, &[String])) -> DetailsForm {
+        DetailsForm::new(
+            description.to_string(),
+            topics.join(" "),
+            stored.map(str::to_string),
+            topics.join(" "),
+        )
+    }
+
+    fn new(
+        description: String,
+        topics: String,
+        shown_description: Option<String>,
+        shown_topics: String,
+    ) -> DetailsForm {
+        DetailsForm {
+            description,
+            topics,
+            shown_description,
+            shown_topics,
+            banner: None,
+            description_error: None,
+            topics_error: None,
+            max_description_bytes: MAX_DESCRIPTION_BYTES,
+            max_topics: MAX_TOPICS,
+            max_topic_bytes: MAX_TOPIC_BYTES,
+        }
+    }
+}
+
+/// The topics a topics field names, separated by spaces or commas.
+fn topics_of(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|topic| !topic.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Why `topics`, which lorehub refused as malformed, are: the first one too long or holding what a topic may not.
+fn topic_refusal(topics: &[String]) -> String {
+    let bad = topics.iter().find(|t| {
+        t.len() > MAX_TOPIC_BYTES
+            || !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || t.starts_with('-')
+            || t.ends_with('-')
+    });
+    match bad {
+        Some(topic) if topic.len() > MAX_TOPIC_BYTES => format!("A topic is at most {MAX_TOPIC_BYTES} characters."),
+        Some(topic) => {
+            format!("\"{topic}\" is not a topic: use a-z, 0-9 and -, not starting or ending with -.")
+        }
+        None => "A topic is not allowed: use a-z, 0-9 and -, not starting or ending with -.".to_string(),
+    }
+}
+
+/// The status of a refused save of the details, with its message put on `form`; none for an error that is the error
+/// page.
+fn details_refused(error: &OpError, form: &mut DetailsForm) -> Option<StatusCode> {
+    Some(match error {
+        OpError::Invalid(reason) if reason == MALFORMED_TOPIC => {
+            form.topics_error = Some(topic_refusal(&topics_of(&form.topics)));
+            StatusCode::BAD_REQUEST
+        }
+        OpError::Invalid(reason) if reason == TOO_MANY_TOPICS => {
+            form.topics_error = Some(format!("A repository has at most {MAX_TOPICS} topics."));
+            StatusCode::BAD_REQUEST
+        }
+        OpError::Invalid(reason) if reason == MALFORMED_DESCRIPTION => {
+            form.description_error = Some(if form.description.contains('\0') {
+                "The description holds a NUL character.".to_string()
+            } else {
+                format!("The description is over {MAX_DESCRIPTION_BYTES} bytes.")
+            });
+            StatusCode::BAD_REQUEST
+        }
+        _ => return None,
+    })
 }
 
 /// The Issues & Docs panel of a repository linked to a tracker project.
@@ -169,6 +274,10 @@ struct Forms {
     visibility_banner: Option<Banner>,
     delete_error: Option<String>,
     confirm: String,
+    /// The Details form of a refused save, holding what was sent; none draws it from the stored values.
+    details: Option<DetailsForm>,
+    /// The banner of a save refused because the stored values changed.
+    details_changed: bool,
     rules_banner: Option<Banner>,
     tracker_banner: Option<Banner>,
     tracker_key: String,
@@ -239,6 +348,18 @@ struct RulesForm {
 struct TrackerCreateForm {
     csrf: Option<String>,
     key: String,
+}
+
+/// The Details form: the fields, and the stored values it was drawn from (`shown_description` is not sent when
+/// lorehub stored none).
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DetailsPost {
+    csrf: Option<String>,
+    description: String,
+    topics: String,
+    shown_description: Option<String>,
+    shown_topics: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -444,6 +565,15 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
     let owns = opened.owns();
     let protects = opened.protects();
     let public = opened.public();
+    let mut details = forms
+        .details
+        .unwrap_or_else(|| DetailsForm::stored(opened.description(), opened.stored_details()));
+    if forms.details_changed {
+        details.banner = Some(Banner::err(
+            "Someone changed these details since you opened this page. Nothing was saved. The form now shows the \
+             stored values: make your change again and save.",
+        ));
+    }
     let model = SettingsPage {
         title: format!("{} settings", repo.name),
         user: signed_in(portal, Some(session)).await,
@@ -464,6 +594,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         visibility: owns && opened.visibility_known(),
         public,
         visibility_banner: forms.visibility_banner,
+        details,
         error: forms.delete_error,
         confirm: forms.confirm,
         rules_default: rules.is_some_and(|rules| rules.revision == 0),
@@ -486,6 +617,53 @@ async fn settings(
     Path(id): Path<String>,
 ) -> Response {
     settings_page(&portal, &session, &id, Forms::default(), StatusCode::OK).await
+}
+
+/// Saves the description and topics against the stored values the form was drawn from and goes back to the Settings
+/// tab; a refusal is the Settings tab again with the values sent and its message, a Conflict with the stored ones.
+async fn set_details(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    Form(form): Form<DetailsPost>,
+) -> Response {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set details").await {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let saved = portal
+        .gateway
+        .update_details(
+            &token,
+            &repository,
+            &form.description,
+            &topics_of(&form.topics),
+            form.shown_description.as_deref(),
+            &topics_of(&form.shown_topics),
+        )
+        .await;
+    let error = match saved {
+        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let mut forms = Forms::default();
+    let status = if matches!(&error, OpError::Conflict(reason) if reason == DETAILS_CHANGED) {
+        forms.details_changed = true;
+        StatusCode::CONFLICT
+    } else if matches!(&error, OpError::Forbidden(reason) if reason == MAY_NOT_EDIT_DETAILS) {
+        // The role was lost since the form was drawn: the tab answers for the role the caller holds now.
+        StatusCode::FORBIDDEN
+    } else {
+        let mut details = DetailsForm::new(form.description, form.topics, form.shown_description, form.shown_topics);
+        let Some(status) = details_refused(&error, &mut details) else {
+            return failed(&portal, Some(&session), &BrowseError::from(error)).await;
+        };
+        forms.details = Some(details);
+        status
+    };
+    tracing::warn!("set details on {id} refused: {error}");
+    settings_page(&portal, &session, &id, forms, status).await
 }
 
 /// The banner refusing to give `role`.

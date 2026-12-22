@@ -732,7 +732,9 @@ fn recently_pushed_sorts_newest_push_first_then_by_name_and_keeps_ten() {
     let repository = |n: u8, at: Option<&str>| crate::lore::ListedRepository {
         id: crate::lore::RepositoryId([n; 16]),
         name: format!("r{n:02}"),
-        description: String::new(),
+        description: None,
+        topics: Vec::new(),
+        registered_at: None,
         default_branch: "main".to_string(),
         public: false,
         actions: Vec::new(),
