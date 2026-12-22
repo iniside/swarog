@@ -10,6 +10,7 @@
     .tbl-toolbar a.filter-chip { text-decoration: none; }
     .tbl-toolbar .menu { max-height: 320px; overflow-y: auto; min-width: 200px; }
     .tbl-toolbar .menu-item { text-decoration: none; }
+    .tbl-toolbar .menu button.menu-item { border: 0; background: none; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
   </style>
 {% endblock %}
 {% block crumbs %}<a href="/tracker">Tracker</a><span class="sep">/</span><a class="mono" href="{{ project.href }}">{{ project.key }}</a><span class="sep">/</span>{% block project_crumb %}<span class="cur">Items</span>{% endblock %}{% endblock %}

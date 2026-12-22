@@ -1275,3 +1275,6 @@ async fn a_failed_plan_read_leaves_the_list_and_the_built_in_plan_options() {
     assert_eq!(q_of(&page, r#"">Any plan "#), "has:plan");
     assert!(!page.contains(">fog-plan</a>"), "{page}");
 }
+
+#[path = "tracker_views_pages_tests.rs"]
+mod views;

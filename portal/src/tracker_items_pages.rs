@@ -4,8 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -13,7 +12,8 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
-use crate::cursor_trail::{trail_of, trail_text};
+use crate::confirm_dialog::ConfirmDialog;
+use crate::cursor_trail::trail_of;
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
     Areas, Candidate, CreateResult, DocumentSummary, ItemSummary, Milestones, NewItem, Project, Vocabulary,
@@ -26,11 +26,13 @@ use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
+use crate::tracker_items_query::{filtered_href, items_href, items_pager, query_tokens, Links, ListRequest, COLUMNS};
 use crate::tracker_milestone_groups::{chip_options, filter_value};
 use crate::tracker_pages::{
-    banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key,
-    InRepository, ProjectChrome,
+    banner_of, encode_key, item_link, known_or_read, project_base, project_not_found, split_place, state_tone,
+    valid_project_key, InRepository, ProjectChrome,
 };
+use crate::tracker_views_pages::{delete_dialog, here_href, read_views, views_bar, BarInputs, ViewsBar};
 use crate::views::User;
 use crate::Portal;
 
@@ -40,22 +42,12 @@ pub(crate) const TEMPLATES: [(&str, &str); 3] = [
     ("tracker-item-new.html", include_str!("templates/tracker-item-new.html")),
 ];
 
-const LIST_FIELDS: [&str; 11] = [
-    "title",
-    "item_type",
-    "priority",
-    "flags",
-    "area",
-    "state",
-    "owner",
-    "delegate",
-    "updated_at",
-    "claimed_for",
-    "milestone",
-];
+/// The fields every row asks for beside its shown columns: the title, the state (the row's tone) and the two handles
+/// the owner and claimed_for chips offer from the page's items, whichever columns show.
+const ROW_FIELDS: [&str; 4] = ["title", "state", "owner", "claimed_for"];
 
 /// The filter a list with no `q` in its URL uses; `?q=` lists everything.
-const DEFAULT_QUERY: &str = "-state:obsolete -state:duplicate";
+pub(crate) const DEFAULT_QUERY: &str = "-state:obsolete -state:duplicate";
 
 /// Plan documents the plan chip offers at most; any other plan is reached by typing `plan:<slug>`.
 const PLAN_OPTIONS: i64 = 20;
@@ -96,37 +88,31 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/t/{key}/items/new", get(new_item_page).post(create_item))
         .route("/r/{id}/issues/new", get(new_item_page).post(create_item))
+        .merge(crate::tracker_views_pages::routes())
 }
 
-/// The path of the new-item page: `/t/{key}/items/new`, or `/r/{id}/issues/new` under the project's repository.
+/// The path of a page or form of one project: by its `{key}`, or by the `{id}` of its repository.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct NewItemPath {
+pub(crate) struct PlacePath {
     key: Option<String>,
     id: Option<String>,
 }
 
-/// The project a new-item page is for: its key and, under the repository, the repository with the project.
-async fn new_item_place(
+/// The project a page or form is for: its key and, under the repository, the repository with the project.
+pub(crate) async fn list_place(
     portal: &Portal,
     session: &Session,
-    path: NewItemPath,
+    path: PlacePath,
 ) -> Result<(String, Option<InRepository>), Response> {
     match path {
-        NewItemPath { key: Some(key), .. } => Ok((key, None)),
-        NewItemPath { id: Some(id), .. } => {
+        PlacePath { key: Some(key), .. } => Ok((key, None)),
+        PlacePath { id: Some(id), .. } => {
             let repo = InRepository::open(portal, Some(session), &id).await?;
             Ok((repo.project.key.clone(), Some(repo)))
         }
-        NewItemPath { .. } => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+        PlacePath { .. } => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
     }
-}
-
-#[derive(Default, Deserialize)]
-struct ItemsParams {
-    q: Option<String>,
-    cursor: Option<String>,
-    trail: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -140,6 +126,14 @@ struct ItemsPage {
     query: String,
     /// The URL carried its own `q`, so an empty list is not the default filter's.
     own_query: bool,
+    /// The `cols` and `view` of the URL, which the filter form sends along.
+    cols: Option<String>,
+    view: Option<String>,
+    clear_href: String,
+    views: ViewsBar,
+    delete_dialog: Option<ConfirmDialog>,
+    columns: Vec<ColumnChoice>,
+    default_columns_href: String,
     chips: Vec<FilterChip>,
     sort_label: &'static str,
     sorts: Vec<SortOption>,
@@ -184,6 +178,13 @@ struct SortOption {
 }
 
 #[derive(Serialize)]
+struct ColumnChoice {
+    field: &'static str,
+    label: &'static str,
+    on: bool,
+}
+
+#[derive(Serialize)]
 struct ItemRow {
     key: String,
     href: String,
@@ -198,8 +199,14 @@ struct ItemRow {
     milestone: String,
     /// The milestone page; empty when the project has no repository to draw it under.
     milestone_href: String,
+    /// The title of the plan the item is a step of, its slug and its Docs page; all empty for none.
+    plan: String,
+    plan_slug: String,
+    plan_href: String,
     owner: String,
     delegate: String,
+    claimed_for: String,
+    created: String,
     updated: String,
 }
 
@@ -272,80 +279,6 @@ async fn read_vocabulary(tracker: &Tracker<'_>) -> Vocabulary {
         .unwrap_or_default()
 }
 
-/// The list URL; `q` is `None` while the URL has no filter of its own, else it is written even when empty.
-fn items_href(base: &str, q: Option<&str>, cursor: &str, trail: &[String]) -> String {
-    if q.is_none() && cursor.is_empty() && trail.is_empty() {
-        return base.to_string();
-    }
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    if let Some(q) = q {
-        query.append_pair("q", q.trim());
-    }
-    if !cursor.is_empty() {
-        query.append_pair("cursor", cursor);
-    }
-    if !trail.is_empty() {
-        query.append_pair("trail", &trail_text(trail));
-    }
-    format!("{base}?{}", query.finish())
-}
-
-/// The first page of the list filtered by `q`.
-fn filtered_href(base: &str, q: &str) -> String {
-    items_href(base, Some(q), "", &[])
-}
-
-fn items_pager(
-    base: &str,
-    q: Option<&str>,
-    cursor: &str,
-    trail: &[String],
-    next_cursor: &str,
-) -> (Option<String>, Option<String>) {
-    let prev = (!cursor.is_empty()).then(|| match trail.split_last() {
-        Some((last, before)) => items_href(base, q, last, before),
-        None => items_href(base, q, "", &[]),
-    });
-    let next = (!next_cursor.is_empty()).then(|| {
-        let mut after = trail.to_vec();
-        if !cursor.is_empty() {
-            after.push(cursor.to_string());
-        }
-        items_href(base, q, next_cursor, &after)
-    });
-    (prev, next)
-}
-
-/// The query's words as the module splits them: on whitespace, except inside a double-quoted value that follows a `:`
-/// (`milestone:"Ashfall Alpha"`), which stays whole with its quotes.
-fn query_tokens(q: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut start: Option<usize> = None;
-    let mut quoted = false;
-    let mut prev = ' ';
-    for (at, ch) in q.char_indices() {
-        if quoted {
-            if ch == '"' {
-                quoted = false;
-            }
-        } else if ch.is_whitespace() {
-            if let Some(from) = start.take() {
-                tokens.push(&q[from..at]);
-            }
-        } else {
-            start.get_or_insert(at);
-            if ch == '"' && prev == ':' {
-                quoted = true;
-            }
-        }
-        prev = ch;
-    }
-    if let Some(from) = start {
-        tokens.push(&q[from..]);
-    }
-    tokens
-}
-
 fn active_filter<'a>(q: &'a str, field: &str) -> Option<&'a str> {
     let prefix = format!("{field}:");
     query_tokens(q)
@@ -395,7 +328,13 @@ fn live_vocab_names(values: &[VocabularyValue]) -> Vec<String> {
 }
 
 /// The chip of an applied filter: it shows `value` and links to the list without it.
-fn active_chip(base: &str, label: impl Into<String>, value: String, rest: &str, empty: &'static str) -> FilterChip {
+fn active_chip(
+    base: Links<'_>,
+    label: impl Into<String>,
+    value: String,
+    rest: &str,
+    empty: &'static str,
+) -> FilterChip {
     FilterChip {
         label: label.into(),
         value,
@@ -430,7 +369,7 @@ fn option(label: impl Into<String>, href: String) -> ChipOption {
 }
 
 fn build_chip(
-    base: &str,
+    base: Links<'_>,
     q: &str,
     label: &'static str,
     display_of: impl Fn(&str) -> String,
@@ -465,7 +404,7 @@ fn exclusions(q: &str) -> Vec<(&str, &str, &str)> {
 }
 
 /// `has:field` or `no:field` applied, as a chip of `field` showing `any` or `none`.
-fn presence_chip(base: &str, q: &str, field: &'static str, empty: &'static str) -> Option<FilterChip> {
+fn presence_chip(base: Links<'_>, q: &str, field: &'static str, empty: &'static str) -> Option<FilterChip> {
     [("no", "none"), ("has", "any")].into_iter().find_map(|(word, shown)| {
         let token = format!("{word}:{field}");
         query_tokens(q)
@@ -485,7 +424,7 @@ fn sort_label(q: &str) -> &'static str {
         .map_or(SORTS[0].1, |(_, label)| *label)
 }
 
-fn sort_options(base: &str, q: &str) -> Vec<SortOption> {
+fn sort_options(base: Links<'_>, q: &str) -> Vec<SortOption> {
     let rest = without_filter(q, "sort");
     SORTS
         .iter()
@@ -527,7 +466,7 @@ fn distinct_handles<'a>(
 
 /// The milestone chip: any milestone, the project's milestones by roadmap, open first as the module orders them, and
 /// `no:milestone`. Selected, it shows the title, `any` or `none` and clears the filter.
-fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
+fn milestone_chip(base: Links<'_>, q: &str, milestones: &Milestones) -> FilterChip {
     let label = "milestone";
     let empty = "No milestones";
     if let Some(chip) = presence_chip(base, q, label, empty) {
@@ -551,7 +490,7 @@ fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
 }
 
 /// The "Has delegate" chip: one click writes `has:delegate`. Applied, it clears that token alone.
-fn delegate_chip(base: &str, q: &str) -> FilterChip {
+fn delegate_chip(base: Links<'_>, q: &str) -> FilterChip {
     let label = "delegate";
     presence_chip(base, q, label, "").unwrap_or_else(|| {
         let mut chip = menu_chip(label, Vec::new(), "");
@@ -561,7 +500,7 @@ fn delegate_chip(base: &str, q: &str) -> FilterChip {
 }
 
 /// The plan chip: any plan, no plan and the project's first plan documents by slug.
-fn plan_chip(base: &str, q: &str, plans: &[DocumentSummary]) -> FilterChip {
+fn plan_chip(base: Links<'_>, q: &str, plans: &[DocumentSummary]) -> FilterChip {
     let label = "plan";
     let empty = "No plans";
     if let Some(chip) = presence_chip(base, q, label, empty) {
@@ -590,7 +529,7 @@ fn plan_chip(base: &str, q: &str, plans: &[DocumentSummary]) -> FilterChip {
 
 /// What the filter chips are built from, besides the items listed.
 struct ChipInputs<'a> {
-    base: &'a str,
+    base: Links<'a>,
     q: &'a str,
     user: Option<&'a User>,
     vocabulary: &'a Vocabulary,
@@ -713,6 +652,10 @@ fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip
     all
 }
 
+fn ago_of(at: Option<&str>, now: u64) -> String {
+    at.and_then(rfc3339_ms).map(|ms| ago(ms, now)).unwrap_or_default()
+}
+
 fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<String, String>, now: u64) -> ItemRow {
     let href = chrome.item_href(&item.key);
     let area = item
@@ -726,12 +669,11 @@ fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<Stri
         (Some(m), Some(_)) => format!("{}/roadmap/{}", chrome.base, encode_key(&m.id)),
         _ => String::new(),
     };
-    let updated = item
-        .updated_at
-        .as_deref()
-        .and_then(rfc3339_ms)
-        .map(|ms| ago(ms, now))
-        .unwrap_or_default();
+    let plan = item.plan.filter(|p| !p.slug.is_empty()).unwrap_or_default();
+    let plan_href = match plan.slug.is_empty() {
+        true => String::new(),
+        false => format!("{}/{}", chrome.docs_href, encode_key(&plan.slug)),
+    };
     ItemRow {
         key: item.key,
         href,
@@ -744,9 +686,14 @@ fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<Stri
         state,
         milestone: milestone.map(|m| m.title).unwrap_or_default(),
         milestone_href,
+        plan: plan.title,
+        plan_slug: plan.slug,
+        plan_href,
         owner: item.owner.unwrap_or_default(),
         delegate: item.delegate.unwrap_or_default(),
-        updated,
+        claimed_for: item.claimed_for.unwrap_or_default(),
+        created: ago_of(item.created_at.as_deref(), now),
+        updated: ago_of(item.updated_at.as_deref(), now),
     }
 }
 
@@ -782,39 +729,29 @@ async fn project_items(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path(key): Path<String>,
-    params: Result<Query<ItemsParams>, QueryRejection>,
+    RawQuery(query): RawQuery,
 ) -> Response {
-    render_items(
-        &portal,
-        session.as_deref(),
-        &key,
-        Under::Tracker { items_subpath: false },
-        params,
-    )
-    .await
+    let request = ListRequest::parse(query.as_deref().unwrap_or_default());
+    let under = Under::Tracker { items_subpath: false };
+    render_items(&portal, session.as_deref(), &key, under, request, None).await
 }
 
 async fn items_page(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path(key): Path<String>,
-    params: Result<Query<ItemsParams>, QueryRejection>,
+    RawQuery(query): RawQuery,
 ) -> Response {
-    render_items(
-        &portal,
-        session.as_deref(),
-        &key,
-        Under::Tracker { items_subpath: true },
-        params,
-    )
-    .await
+    let request = ListRequest::parse(query.as_deref().unwrap_or_default());
+    let under = Under::Tracker { items_subpath: true };
+    render_items(&portal, session.as_deref(), &key, under, request, None).await
 }
 
 async fn repository_issues(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
-    params: Result<Query<ItemsParams>, QueryRejection>,
+    RawQuery(query): RawQuery,
 ) -> Response {
     let session = session.as_deref();
     let repo = match InRepository::open(&portal, session, &id).await {
@@ -822,45 +759,74 @@ async fn repository_issues(
         Err(answer) => return answer,
     };
     let key = repo.project.key.clone();
-    render_items(&portal, session, &key, Under::Repository(repo), params).await
+    let request = ListRequest::parse(query.as_deref().unwrap_or_default());
+    render_items(&portal, session, &key, Under::Repository(repo), request, None).await
 }
 
 /// Where an items list is drawn: under `/t/{key}` (`items_subpath` for `/t/{key}/items`) or under its repository,
 /// with the project read when the repository opened.
-enum Under {
+pub(crate) enum Under {
     Tracker { items_subpath: bool },
     Repository(InRepository),
 }
 
-async fn render_items(
+impl Under {
+    /// The list the forms of a page under `repo`, or under `/t/{key}`, belong to.
+    pub(crate) fn of(repo: Option<InRepository>) -> Self {
+        match repo {
+            Some(repo) => Under::Repository(repo),
+            None => Under::Tracker { items_subpath: false },
+        }
+    }
+
+    /// The path of the list of project `key`.
+    pub(crate) fn list_href(&self, key: &str) -> String {
+        match self {
+            Under::Repository(repo) => format!("{}/issues", repo.view.href),
+            Under::Tracker { items_subpath: false } => project_base(key, None),
+            Under::Tracker { items_subpath: true } => format!("{}/items", project_base(key, None)),
+        }
+    }
+}
+
+/// Draws the list `request` asks for; `refused` is the status and banner of a view write the page answers.
+pub(crate) async fn render_items(
     portal: &Portal,
     session: Option<&Session>,
     key: &str,
     under: Under,
-    params: Result<Query<ItemsParams>, QueryRejection>,
+    request: ListRequest,
+    refused: Option<(StatusCode, Banner)>,
 ) -> Response {
-    let ItemsParams { q, cursor, trail } = params.ok().map(|Query(p)| p).unwrap_or_default();
-    let given = q;
+    let given = request.q.clone();
     let query = given.clone().unwrap_or_else(|| DEFAULT_QUERY.to_string());
-    let cursor = cursor.unwrap_or_default();
-    let trail = trail_of(trail.as_deref().unwrap_or_default());
+    let cursor = request.cursor.clone();
+    let trail = trail_of(&request.trail);
+    let shown = request.shown_columns();
     let bearer = match session {
         Some(s) => Some(token(s).await),
         None => None,
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
-    let fields: Vec<String> = LIST_FIELDS.iter().map(|s| (*s).to_string()).collect();
-    let (items_subpath, known, view) = match under {
-        Under::Repository(InRepository { view, project }) => (false, Some(project), Some(view)),
-        Under::Tracker { items_subpath } => (items_subpath, None, None),
+    let mut fields: Vec<String> = ROW_FIELDS.iter().map(|s| (*s).to_string()).collect();
+    for field in &shown {
+        if !ROW_FIELDS.contains(field) {
+            fields.push((*field).to_string());
+        }
+    }
+    let base_href = under.list_href(key);
+    let (known, view) = match under {
+        Under::Repository(InRepository { view, project }) => (Some(project), Some(view)),
+        Under::Tracker { .. } => (None, None),
     };
-    let (project, areas, milestones, plans, vocabulary, listed, user) = tokio::join!(
+    let (project, areas, milestones, plans, vocabulary, listed, views, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         read_areas(&tracker, key),
         read_milestones(&tracker, key),
         read_plans(&tracker, key),
         read_vocabulary(&tracker),
         tracker.list_items(key, &query, &fields, &cursor, DEFAULT_PAGE_LIMIT),
+        read_views(&tracker, key),
         signed_in(portal, session),
     );
     let project = match project {
@@ -873,14 +839,26 @@ async fn render_items(
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
     let chrome = ProjectChrome::placed(&project, user.is_some(), view);
-    let base_href = if items_subpath {
-        format!("{}/items", chrome.base)
-    } else {
-        chrome.href.clone()
+    let cols = request.cols.as_ref().map(|cols| cols.join(","));
+    let links = Links {
+        base: &base_href,
+        cols: cols.as_deref(),
+        view: request.view.as_deref(),
     };
+    let here = here_href(&base_href, &request, cols.as_deref(), &trail);
+    let bar_inputs = BarInputs {
+        chrome: &chrome,
+        list_href: &base_href,
+        request: &request,
+        query: &query,
+        signed_in: user.is_some(),
+        here: &here,
+    };
+    let views = views_bar(&bar_inputs, views.as_deref());
+    let delete_dialog = session.and_then(|s| delete_dialog(&views, &request, &s.csrf));
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     let chip_inputs = ChipInputs {
-        base: &base_href,
+        base: links,
         q: &query,
         user: user.as_ref(),
         vocabulary: &vocabulary,
@@ -889,65 +867,73 @@ async fn render_items(
         milestones: &milestones,
         plans: &plans,
     };
-    let sort_label = sort_label(&query);
-    let sorts = sort_options(&base_href, &query);
-    match listed {
+    let (mut status, mut banner) = match refused {
+        Some((status, banner)) => (status, Some(banner)),
+        None => (StatusCode::OK, None),
+    };
+    let (chips, rows, (prev, next)) = match listed {
         Ok(listed) => {
             let now = now_ms();
             let chips = build_chips(&chip_inputs, &listed.items);
-            let (prev, next) = items_pager(&base_href, given.as_deref(), &cursor, &trail, &listed.next);
+            let pager = items_pager(links, given.as_deref(), &cursor, &trail, &listed.next);
             let rows = listed
                 .items
                 .into_iter()
                 .map(|item| item_row(&chrome, item, &area_names, now))
                 .collect();
-            let model = ItemsPage {
-                title: format!("{} items", chrome.key),
-                user,
-                nav: "tracker",
-                tab: "items",
-                project: chrome,
-                base_href,
-                query,
-                own_query: given.is_some(),
-                chips,
-                sort_label,
-                sorts,
-                banner: None,
-                rows,
-                prev,
-                next,
-            };
-            page(portal, "tracker-items.html", &model)
+            (chips, rows, pager)
         }
-        Err(OpError::NotFound) => project_not_found(portal, user),
+        Err(OpError::NotFound) => return project_not_found(portal, user),
         Err(OpError::Invalid(reason)) => {
-            let chips = build_chips(&chip_inputs, &[]);
-            let model = ItemsPage {
-                title: format!("{} items", chrome.key),
-                user,
-                nav: "tracker",
-                tab: "items",
-                project: chrome,
-                base_href,
-                query,
-                own_query: given.is_some(),
-                chips,
-                sort_label,
-                sorts,
-                banner: Some(Banner::err(reason)),
-                rows: Vec::new(),
-                prev: None,
-                next: None,
-            };
-            let mut response = page(portal, "tracker-items.html", &model);
-            if response.status() == StatusCode::OK {
-                *response.status_mut() = StatusCode::BAD_REQUEST;
+            if banner.is_none() {
+                status = StatusCode::BAD_REQUEST;
+                banner = Some(Banner::err(reason));
             }
-            response
+            (build_chips(&chip_inputs, &[]), Vec::new(), (None, None))
         }
-        Err(error) => failed(portal, session, &BrowseError::from(error)).await,
+        Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
+    };
+    let columns = COLUMNS
+        .iter()
+        .map(|column| ColumnChoice {
+            field: column.field,
+            label: column.label,
+            on: shown.contains(&column.field),
+        })
+        .collect();
+    let default_columns_href = items_href(Links { cols: None, ..links }, given.as_deref(), "", &[]);
+    let clear_href = filtered_href(links, "");
+    let sort_label = sort_label(&query);
+    let sorts = sort_options(links, &query);
+    let model = ItemsPage {
+        title: format!("{} items", chrome.key),
+        user,
+        nav: "tracker",
+        tab: "items",
+        project: chrome,
+        own_query: given.is_some(),
+        cols,
+        view: request.view.clone(),
+        clear_href,
+        views,
+        delete_dialog,
+        columns,
+        default_columns_href,
+        base_href,
+        query,
+        chips,
+        sort_label,
+        sorts,
+        banner,
+        rows,
+        prev,
+        next,
+    };
+    let mut response = page(portal, "tracker-items.html", &model);
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = status;
     }
+    response
 }
 
 fn select_options(values: Vec<String>, selected_value: &str, default_first: bool) -> Vec<SelectOption> {
@@ -1086,9 +1072,9 @@ async fn render_new_item(
 async fn new_item_page(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(path): Path<NewItemPath>,
+    Path(path): Path<PlacePath>,
 ) -> Response {
-    let (key, repo) = match new_item_place(&portal, &session, path).await {
+    let (key, repo) = match list_place(&portal, &session, path).await {
         Ok(place) => place,
         Err(answer) => return answer,
     };
@@ -1108,14 +1094,14 @@ async fn new_item_page(
 async fn create_item(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(path): Path<NewItemPath>,
+    Path(path): Path<PlacePath>,
     Form(form): Form<NewItemForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker create item refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    let (key, repo) = match new_item_place(&portal, &session, path).await {
+    let (key, repo) = match list_place(&portal, &session, path).await {
         Ok(place) => place,
         Err(answer) => return answer,
     };

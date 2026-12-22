@@ -5,12 +5,112 @@
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
       {%- endif %}
       <div class="panel">
+        <div class="tbl-toolbar" aria-label="Saved views">
+          <span class="dim small">Views</span>
+          {%- for v in views.links %}
+          {%- if v.heading %}
+          <span class="dim small">My views</span>
+          {%- endif %}
+          {%- if v.on and views.open and views.open.manage %}
+          <div data-pop>
+            <button class="filter-chip" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false" aria-current="page" style="border-color: var(--accent)"><b>{{ v.label }}</b> ▾</button>
+            <div class="menu" role="menu">
+              <div class="menu-group"><span>{{ "Shared view" if views.open.shared else "My view" }}</span></div>
+              <a class="menu-item" role="menuitem" href="{{ views.open.rename_href }}">Rename</a>
+              {%- if views.open.modified %}
+              <button class="menu-item" role="menuitem" type="submit" form="view-save">Save changes</button>
+              {%- else %}
+              <span class="menu-item disabled" role="menuitem" aria-disabled="true">Save changes</span>
+              {%- endif %}
+              {%- if views.open.share %}
+              <button class="menu-item" role="menuitem" type="submit" form="view-share">Share with project</button>
+              {%- endif %}
+              <div class="menu-sep"></div>
+              <a class="menu-item danger" role="menuitem" href="{{ views.open.delete_href }}" data-open="delete-view">Delete</a>
+            </div>
+          </div>
+          {%- elif v.on %}
+          <a class="filter-chip" href="{{ v.href }}" style="padding-right: 10px; border-color: var(--accent)" aria-current="page"><b>{{ v.label }}</b></a>
+          {%- else %}
+          <a class="filter-chip" href="{{ v.href }}" style="padding-right: 10px">{{ v.label }}</a>
+          {%- endif %}
+          {%- endfor %}
+          {%- if views.open and views.open.modified %}
+          <span class="badge warn">modified</span>
+          {%- if views.open.manage %}
+          <button class="btn sm primary" type="submit" form="view-save">Save changes</button>
+          {%- endif %}
+          {%- endif %}
+          {%- if views.stale %}
+          <span class="badge warn">stale: saved views could not be read</span>
+          {%- endif %}
+          {%- if views.can_save %}
+          <span class="grow"></span>
+          <div data-pop>
+            <button class="btn sm" type="button" data-pop-toggle aria-haspopup="true" aria-expanded="false">Save view ▾</button>
+            <div class="popover" style="width: 280px">
+              <form method="post" action="{{ views.action }}" style="padding: 12px 16px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="query" value="{{ views.query }}">
+                <input type="hidden" name="cols" value="{{ views.cols }}">
+                <input type="hidden" name="back" value="{{ views.back }}">
+                <div class="stack" style="gap: 8px">
+                  <label class="small">Name<input class="input" name="name" maxlength="64" required style="width: 100%" placeholder="Plan tasks by priority"></label>
+                  {%- if views.can_share %}
+                  <label class="row small" style="gap: 8px"><input type="checkbox" name="shared" value="1"> Share with project</label>
+                  {%- endif %}
+                  <div class="dim small">Saves the current filter, sort and columns.</div>
+                  <div class="row" style="gap: 8px"><button class="btn sm primary" type="submit">Save view</button></div>
+                </div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
+        </div>
+        {%- if views.open and views.open.manage %}
+        <form id="view-save" method="post" action="{{ views.action }}/edit">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="view" value="{{ views.open.id }}">
+          <input type="hidden" name="version" value="{{ views.open.version }}">
+          <input type="hidden" name="name" value="{{ views.open.name }}">
+          <input type="hidden" name="query" value="{{ views.query }}">
+          <input type="hidden" name="cols" value="{{ views.cols }}">
+          <input type="hidden" name="back" value="{{ views.back }}">
+        </form>
+        {%- if views.open.share %}
+        <form id="view-share" method="post" action="{{ views.action }}/share">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="view" value="{{ views.open.id }}">
+          <input type="hidden" name="version" value="{{ views.open.version }}">
+          <input type="hidden" name="back" value="{{ views.back }}">
+        </form>
+        {%- endif %}
+        {%- if views.open.renaming %}
+        <form class="tbl-toolbar" method="post" action="{{ views.action }}/edit">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="view" value="{{ views.open.id }}">
+          <input type="hidden" name="version" value="{{ views.open.version }}">
+          <input type="hidden" name="query" value="{{ views.open.query }}">
+          <input type="hidden" name="cols" value="{{ views.open.cols }}">
+          <input type="hidden" name="back" value="{{ views.back }}">
+          <input class="input" name="name" value="{{ views.open.name }}" maxlength="64" required aria-label="View name" style="width: 260px">
+          <button class="btn sm primary" type="submit">Rename</button>
+          <a class="btn sm" href="{{ views.cancel_href }}">Cancel</a>
+        </form>
+        {%- endif %}
+        {%- endif %}
         <div class="tbl-toolbar">
           <form class="row" style="gap: 8px; flex-wrap: wrap" method="get" action="{{ base_href }}">
             <input class="input mono" style="width: 420px; max-width: 100%" name="q" value="{{ query }}" placeholder="state:open no:delegate text" aria-label="Filter items">
+            {%- if cols is not none %}
+            <input type="hidden" name="cols" value="{{ cols }}">
+            {%- endif %}
+            {%- if view %}
+            <input type="hidden" name="view" value="{{ view }}">
+            {%- endif %}
             <button class="btn" type="submit">Filter</button>
             {%- if query %}
-            <a class="btn ghost sm" href="{{ base_href }}?q=">Clear</a>
+            <a class="btn ghost sm" href="{{ clear_href }}">Clear</a>
             {%- endif %}
           </form>
           {%- for chip in chips %}
@@ -46,27 +146,63 @@
               <a class="menu-item" role="menuitemradio" aria-checked="{{ 'true' if s.on else 'false' }}" href="{{ s.href }}">{% if s.on %}<b>{{ s.label }}</b>{% else %}{{ s.label }}{% endif %}</a>
               {%- endfor %}
             </div>
+          </div>
+          <div data-pop>
+            <button class="btn sm" type="button" data-pop-toggle aria-haspopup="true" aria-expanded="false">Columns ▾</button>
+            <div class="popover" style="width: 220px">
+              <form method="get" action="{{ base_href }}">
+                <input type="hidden" name="q" value="{{ query }}">
+                <input type="hidden" name="cols" value="">
+                {%- if view %}
+                <input type="hidden" name="view" value="{{ view }}">
+                {%- endif %}
+                <div class="menu-group"><span>Columns</span></div>
+                {%- for c in columns %}
+                <label class="menu-item"><input type="checkbox" name="cols" value="{{ c.field }}"{% if c.on %} checked{% endif %}> {{ c.label }}</label>
+                {%- endfor %}
+                <div class="menu-sep"></div>
+                <div class="row" style="gap: 8px; padding: 4px 10px 10px"><button class="btn sm primary" type="submit">Apply</button><a class="btn sm" href="{{ default_columns_href }}">Default columns</a></div>
+              </form>
+            </div>
           </div>{% if user and project.can_write and project.repo %} <a class="btn primary" href="{{ project.new_item_href }}">New item</a>{% endif %}
         </div>
         <div class="panel-foot" style="border-top: 0"><span class="dim small">Filter syntax: <span class="mono">field:value</span> for state, type, priority, flag, area, owner, delegate, claimed_for, milestone (<span class="mono">milestone:"Two words"</span>, quoted when it has spaces), plan (<span class="mono">plan:plan-slug</span>); <span class="mono">-field:value</span> excludes; <span class="mono">no:field</span> and <span class="mono">has:field</span> (<span class="mono">has:plan</span>, <span class="mono">has:milestone</span>); <span class="mono">linked:{{ project.key }}-1</span>; <span class="mono">sort:new</span>, <span class="mono">sort:updated</span> or <span class="mono">sort:priority</span>; any other word is text in the title and body. Words are ANDed. Without a filter in the address the list hides obsolete and duplicate items.</span></div>
         <div class="panel-body flush">
           {%- if rows %}
           <table class="tbl">
-            <thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Flags</th><th>Area</th><th>State</th><th>Milestone</th><th>Owner</th><th>Delegate</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Key</th><th>Title</th>{% for c in columns if c.on %}<th>{{ c.label }}</th>{% endfor %}</tr></thead>
             <tbody>
               {%- for row in rows %}
               <tr>
                 <td><a class="key" href="{{ row.href }}">{{ row.key }}</a></td>
                 <td class="wrap">{{ row.title }}</td>
+                {%- for c in columns if c.on %}
+                {%- if c.field == "item_type" %}
                 <td>{% if row.item_type %}{{ row.item_type }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "priority" %}
                 <td>{% if row.priority %}{{ row.priority }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "flags" %}
                 <td>{% for flag in row.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>
+                {%- elif c.field == "area" %}
                 <td>{% if row.area %}{{ row.area }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "state" %}
                 <td><span class="badge {{ row.state_tone }}">{{ row.state }}</span></td>
+                {%- elif c.field == "milestone" %}
                 <td>{% if row.milestone_href %}<a href="{{ row.milestone_href }}">{{ row.milestone }}</a>{% elif row.milestone %}{{ row.milestone }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "plan" %}
+                <td>{% if row.plan_href %}<a href="{{ row.plan_href }}" title="{{ row.plan_slug }}">{{ row.plan }}</a>{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "owner" %}
                 <td class="mono">{% if row.owner %}{{ row.owner }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "delegate" %}
                 <td class="mono">{% if row.delegate %}{{ row.delegate }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "claimed_for" %}
+                <td class="mono">{% if row.claimed_for %}{{ row.claimed_for }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                {%- elif c.field == "created_at" %}
+                <td class="dim small">{{ row.created or "—" }}</td>
+                {%- else %}
                 <td class="dim small">{{ row.updated or "—" }}</td>
+                {%- endif %}
+                {%- endfor %}
               </tr>
               {%- endfor %}
             </tbody>
@@ -83,4 +219,9 @@
         </div>
         <div class="tbl-foot"><span class="dim small">{% if prev or next %}Showing {{ rows | length }} {{ "item" if rows | length == 1 else "items" }} on this page.{% else %}{{ rows | length }} {{ "item" if rows | length == 1 else "items" }}.{% endif %}</span><div class="pager">{% if prev %}<a class="btn sm" href="{{ prev }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
+{%- if delete_dialog %}
+      {%- with dialog = delete_dialog %}
+      {%- include "confirm-dialog.html" %}
+      {%- endwith %}
+      {%- endif %}
 {%- endblock %}

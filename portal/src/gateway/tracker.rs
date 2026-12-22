@@ -649,13 +649,11 @@ impl Tracker<'_> {
 
     /// The saved views of `project` the caller sees: shared ones, then the caller's own; anonymous reads the shared ones
     /// of a public project.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn list_views(&self, project: &str) -> Result<SavedViews, OpError> {
         self.call_dual_at("tracker.listViews", "tracker.publicViews", "{id}", project, &json!({}))
             .await
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn create_view(
         &self,
         project: &str,
@@ -672,7 +670,6 @@ impl Tracker<'_> {
     }
 
     /// Replaces the name, query and columns of `view` read at `expected_version`.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn edit_view(
         &self,
         project: &str,
@@ -690,14 +687,12 @@ impl Tracker<'_> {
         self.call_user_at("tracker.editView", "{id}", project, &body).await
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn delete_view(&self, project: &str, view: &str, expected_version: i64) -> Result<(), OpError> {
         let body = json!({ "view": view, "expected_version": expected_version });
         self.send_user_at("tracker.deleteView", "{id}", project, &body).await
     }
 
     /// Turns the caller's private `view` into a shared one.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn share_view(
         &self,
         project: &str,

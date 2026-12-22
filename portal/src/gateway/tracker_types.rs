@@ -522,7 +522,6 @@ pub(crate) struct ItemPlan {
 }
 
 /// `trackerapi::SavedView`: a list query and columns, private to one user or shared with the project.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct SavedView {
     pub(crate) id: String,
@@ -539,14 +538,12 @@ pub(crate) struct SavedView {
 }
 
 /// `trackerapi::SavedViews`: shared views first, each group by name ignoring case.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct SavedViews {
     pub(crate) views: Vec<SavedView>,
 }
 
 /// What a create or an edit of a saved view stores.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) struct ViewFields<'a> {
     pub(crate) name: &'a str,
     pub(crate) query: &'a str,

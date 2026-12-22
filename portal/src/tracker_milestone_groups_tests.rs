@@ -32,9 +32,10 @@ fn seed(f: &Fixture) -> String {
 fn menu<'a>(page: &'a str, marker: &str, words: &[&'a str]) -> Vec<&'a str> {
     let at = page.find(marker).unwrap_or_else(|| panic!("no {marker}: {page}"));
     let start = page[..at].rfind(r#"<div class="menu" role="menu""#).unwrap();
-    let end = page[at..]
-        .find("</form>")
-        .or_else(|| page[at..].find("</div>\n          </div>"));
+    let end = ["</form>", "</div>\n          </div>"]
+        .into_iter()
+        .filter_map(|close| page[at..].find(close))
+        .min();
     let menu = &page[start..at + end.unwrap_or(page.len() - at)];
     let mut found: Vec<(usize, &str)> = words
         .iter()

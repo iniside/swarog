@@ -53,6 +53,8 @@ pub(crate) struct ConfirmDialog {
     pub(crate) csrf: String,
     pub(crate) fields: Vec<ConfirmField>,
     pub(crate) submit_label: String,
+    /// The submit button removes something.
+    pub(crate) danger: bool,
     /// A link under the body that swaps this dialog for another.
     pub(crate) alt: Option<ConfirmAlt>,
 }
@@ -82,6 +84,7 @@ impl ConfirmDialog {
             csrf: text.csrf.to_string(),
             fields: Vec::new(),
             submit_label: text.submit_label.to_string(),
+            danger: false,
             alt: None,
         }
     }
@@ -91,6 +94,11 @@ impl ConfirmDialog {
             name: name.to_string(),
             value: value.to_string(),
         });
+        self
+    }
+
+    pub(crate) fn danger(mut self) -> Self {
+        self.danger = true;
         self
     }
 
