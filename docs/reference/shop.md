@@ -374,9 +374,17 @@ later chargeback are two events). `shipping` cancels a shipment that has not shi
 or raises an attention row when the picking is already done. A refund that fails repeatedly parks and sets
 `refund_failed`.
 
+A partial refund is a row of `store.partial_refunds` with its own key, beside the refund queue
+(`modules/store/src/partial_refunds.rs`). Nothing outside the tests asks for one yet and nothing sends it. Under the
+order's lock the store keeps what was asked for and made within the paid total, the bought pieces and the delivery price;
+only a failed one gives its part back. A whole refund and a partial one exclude each other: every request for a whole
+refund, `STORE_AUTO_REFUND_AFTER` included, goes through `store.queue_refund`, which refuses while a partial one stands.
+A mismatched payment's refund is outside this rule. A chargeback fails the partial refunds not sent yet and sets
+`refund_failed` when one may have been sent.
+
 A reversal can arrive before its paid event. If the provider's event names the order, the store keeps it in
-`store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:403-415`,
-`modules/store/src/orders.rs:461-478`). If it names only the payment and no order holds that payment yet, the webhook
+`store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:463-479`,
+`modules/store/src/orders.rs:428-449`). If it names only the payment and no order holds that payment yet, the webhook
 answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:56-71`).
 
 ### Media files
@@ -457,7 +465,7 @@ a boot, in this order:
 | `ERP_ANONYMIZE_ON_DELETE` | erp | off | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails `migrate`. On: erp anonymizes the ERP customers it created for a deleted user. |
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
-| `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:22-31`). |
+| `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:25-35`). |
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns order mail on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many order mails the whole deployment sends in an hour, a whole number from 1; the others wait. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |

@@ -148,6 +148,37 @@ async fn refund_of_a_paid_order_queues_its_payment() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_refund_buttons_refuse_an_order_refunded_in_part() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let w = wired(&pool).await;
+    let a = admin(&w.svc, &pool, None);
+    let (p, _) = fed_product(&w.svc, &pool, &unique("f"), 5).await;
+    let o = paid_order(&w.svc, vec![line(&p, 2)]).await;
+    let payment_ref = payment_ref_of(&pool, &o.id).await;
+    let part = crate::partial_refunds::PartialRefundRequest {
+        order_id: o.id.clone(),
+        key: unique("rk-"),
+        lines: Vec::new(),
+        lines_amount: 1,
+        delivery_amount: 0,
+    };
+    w.svc.request_partial_refund(&part).await.unwrap();
+    let err = a.invoke(call(REFUND, Some(&o.id), &[])).await.unwrap_err();
+    assert_eq!(err.status, Status::Conflict);
+    let by_ref = [(FIELD_PROVIDER, "fake"), (FIELD_PAYMENT_REF, payment_ref.as_str())];
+    let err = a.invoke(call(REFUND_BY_REF, None, &by_ref)).await.unwrap_err();
+    assert_eq!(err.status, Status::Conflict);
+    assert_eq!(refund_jobs(&pool, "fake", &payment_ref).await, 0);
+    sqlx::query("DELETE FROM store.partial_refunds WHERE order_id = $1")
+        .bind(&o.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    cleanup(&pool, &o.id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn refund_of_a_pending_order_takes_its_one_mismatch() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;

@@ -8,6 +8,7 @@ use storeevents::RefundReason;
 
 use crate::order_read::event_lines_on;
 use crate::orders::{flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
+use crate::partial_refunds::stop_for_chargeback_on;
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
 use crate::service::{internal, Service};
 
@@ -85,22 +86,83 @@ UPDATE store.payment_jobs SET state = $3, last_error = $4, \
        updated_at = now() \
  WHERE id = $1 AND generation = $2";
 
-const REQUEST_REFUND_SQL: &str = "\
-WITH payment AS ( \
-  SELECT o.id AS order_id, o.total AS amount, o.currency, 0 AS pick FROM store.orders o \
-   WHERE o.paid_provider = $1 AND o.payment_ref = $2 AND o.state IN ('paid', 'fulfilled') \
-  UNION ALL \
-  SELECT m.order_id, m.amount, m.currency, 1 FROM store.payment_mismatches m \
-   WHERE m.provider = $1 AND m.payment_ref = $2 \
-  ORDER BY pick LIMIT 1 \
-), queued AS ( \
-  INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
-  SELECT 'refund', p.order_id, $1, $2, p.amount, p.currency FROM payment p \
-  ON CONFLICT (kind, provider, ref) DO UPDATE SET state = 'pending', attempts = 0, id = gen_random_uuid()::text, \
-         next_attempt_at = now(), updated_at = now() \
-   WHERE payment_jobs.state = 'parked' \
-) \
-SELECT EXISTS (SELECT 1 FROM payment)";
+/// Every request for a whole refund, first or repeated, goes through `store.queue_refund`: it takes the order's
+/// lock and refuses while a partial refund of that payment stands. The lock is `NO KEY` because parking a job
+/// holds the job's row while its attention row takes a key share of the order.
+pub(crate) const REFUND_FUNCTIONS_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION store.queue_refund(p_provider text, p_ref text, p_requeue boolean) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_order    text;
+	v_state    text;
+	v_own      boolean;
+	v_amount   bigint;
+	v_currency text;
+	v_partial  text;
+BEGIN
+	SELECT p.order_id INTO v_order FROM (
+		SELECT o.id AS order_id, 0 AS pick FROM store.orders o
+		 WHERE o.paid_provider = p_provider AND o.payment_ref = p_ref AND o.state IN ('paid', 'fulfilled')
+		UNION ALL
+		SELECT m.order_id, 1 FROM store.payment_mismatches m
+		 WHERE m.provider = p_provider AND m.payment_ref = p_ref
+	) p ORDER BY p.pick LIMIT 1;
+
+	-- What is checked is read after the lock, in statements of their own: a snapshot older than it misses the
+	-- partial refund its holder committed.
+	SELECT o.state, COALESCE(o.paid_provider = p_provider AND o.payment_ref = p_ref, false), o.total, o.currency
+	  INTO v_state, v_own, v_amount, v_currency
+	  FROM store.orders o WHERE o.id = v_order FOR NO KEY UPDATE;
+	IF NOT FOUND THEN
+		RETURN 'unknown';
+	END IF;
+	IF NOT v_own OR v_state NOT IN ('paid', 'fulfilled') THEN
+		SELECT m.amount, m.currency INTO v_amount, v_currency FROM store.payment_mismatches m
+		 WHERE m.provider = p_provider AND m.payment_ref = p_ref AND m.order_id = v_order;
+		IF NOT FOUND THEN
+			RETURN 'unknown';
+		END IF;
+	END IF;
+
+	IF v_own THEN
+		SELECT CASE WHEN bool_or(r.state <> 'done') THEN 'partial_open' ELSE 'partial_made' END INTO v_partial
+		  FROM store.partial_refunds r WHERE r.order_id = v_order AND r.state <> 'failed' HAVING count(*) > 0;
+		IF FOUND THEN
+			RETURN v_partial;
+		END IF;
+	END IF;
+
+	INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency)
+	VALUES ('refund', v_order, p_provider, p_ref, v_amount, v_currency)
+	ON CONFLICT (kind, provider, ref) DO UPDATE SET state = 'pending', attempts = 0, id = gen_random_uuid()::text,
+	       next_attempt_at = now(), updated_at = now()
+	 WHERE payment_jobs.state = 'parked' AND p_requeue;
+	RETURN CASE WHEN FOUND THEN 'queued' ELSE 'standing' END;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION store.queue_auto_refunds(p_after_seconds double precision) RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_payment record;
+	v_queued  bigint := 0;
+BEGIN
+	-- An order somebody works on now is left to the next run, so the delivery's transaction never waits for one.
+	FOR v_payment IN
+		SELECT o.paid_provider, o.payment_ref
+		  FROM store.orders o JOIN store.order_attention a ON a.order_id = o.id AND a.reason = 'out_of_stock'
+		 WHERE o.state = 'paid' AND o.paid_provider IS NOT NULL AND o.payment_ref IS NOT NULL
+		   AND a.since <= now() - make_interval(secs => p_after_seconds)
+		 FOR NO KEY UPDATE OF o SKIP LOCKED
+	LOOP
+		IF store.queue_refund(v_payment.paid_provider, v_payment.payment_ref, false) = 'queued' THEN
+			v_queued := v_queued + 1;
+		END IF;
+	END LOOP;
+	RETURN v_queued;
+END
+$fn$;
+"#;
 
 const DEFER_REVERSAL_SQL: &str = "\
 WITH known AS ( \
@@ -125,14 +187,6 @@ WITH cleared AS ( \
 ) \
 SELECT EXISTS (SELECT 1 FROM cleared)";
 
-const AUTO_REFUND_SQL: &str = "\
-INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
-SELECT 'refund', o.id, o.paid_provider, o.payment_ref, o.total, o.currency \
-  FROM store.orders o JOIN store.order_attention a ON a.order_id = o.id AND a.reason = 'out_of_stock' \
- WHERE o.state = 'paid' AND o.paid_provider IS NOT NULL AND o.payment_ref IS NOT NULL \
-   AND a.since <= now() - make_interval(secs => $1) \
-ON CONFLICT (kind, provider, ref) DO NOTHING";
-
 pub(crate) async fn request_auto_refunds_on(
     conn: &mut PgConnection,
     after: Option<Duration>,
@@ -140,11 +194,11 @@ pub(crate) async fn request_auto_refunds_on(
     let Some(after) = after else {
         return Ok(0);
     };
-    let done = sqlx::query(AUTO_REFUND_SQL)
+    let queued: i64 = sqlx::query_scalar("SELECT store.queue_auto_refunds($1)")
         .bind(after.as_secs_f64())
-        .execute(conn)
+        .fetch_one(conn)
         .await?;
-    Ok(done.rows_affected())
+    Ok(queued.unsigned_abs())
 }
 
 type JobRow = (
@@ -201,18 +255,24 @@ impl Service {
     }
 
     /// Queues a refund of one payment: the paid payment of a paid order, or a payment kept as
-    /// `payment_mismatch`. A parked refund is queued again.
+    /// `payment_mismatch`. A parked refund is queued again; a payment refunded in part is refused.
     pub async fn request_refund_payment(&self, provider: &str, payment_ref: &str) -> Result<(), Error> {
-        let found: bool = sqlx::query_scalar(REQUEST_REFUND_SQL)
+        let outcome: String = sqlx::query_scalar("SELECT store.queue_refund($1, $2, true)")
             .bind(provider)
             .bind(payment_ref)
             .fetch_one(&self.pool)
             .await
             .map_err(internal)?;
-        if found {
-            Ok(())
-        } else {
-            Err(Error::not_found("no refundable payment with that reference"))
+        match outcome.as_str() {
+            "queued" | "standing" => Ok(()),
+            "unknown" => Err(Error::not_found("no refundable payment with that reference")),
+            "partial_open" => Err(Error::conflict(
+                "a partial refund of this order is not finished; the whole payment cannot be refunded",
+            )),
+            "partial_made" => Err(Error::conflict(
+                "part of this order was already refunded; refund the rest as a partial refund",
+            )),
+            other => Err(internal(format!("unknown refund outcome {other:?}"))),
         }
     }
 
@@ -459,6 +519,9 @@ impl Service {
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
+        if matches!(fact.reason, RefundReason::Chargeback) {
+            stop_for_chargeback_on(conn, &fact.order_id).await?;
+        }
         let refunded = storeevents::OrderRefunded {
             order_id: fact.order_id.clone(),
             reason: fact.reason,

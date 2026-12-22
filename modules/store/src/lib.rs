@@ -2,7 +2,7 @@
 //! offer each, the families a feeder groups them in, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
-//! job outbox (refunds, checkout expiry), the webhook ingress with its inbox, and the
+//! job outbox (refunds, checkout expiry), the limits of partial refunds, the webhook ingress with its inbox, and the
 //! reconciliation worker.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
@@ -30,6 +30,14 @@ mod order_delivery;
 mod order_number;
 mod order_read;
 mod orders;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests ask for a partial refund; the store has no operation for it"
+    )
+)]
+mod partial_refunds;
 mod payments;
 mod prices;
 mod product_check;
@@ -415,6 +423,9 @@ impl Module for StoreModule {
             .sql(delivery::DELIVERY_FUNCTIONS_DDL)
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_number::ORDER_NUMBER_TABLES_DDL)
+            .sql(partial_refunds::PARTIAL_REFUND_TABLES_DDL)
+            .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
+            .sql(refunds::REFUND_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
@@ -468,6 +479,15 @@ impl Module for StoreModule {
             .index(
                 "store.payment_jobs_due_idx",
                 "CREATE INDEX payment_jobs_due_idx ON store.payment_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "store.partial_refunds_order_idx",
+                "CREATE INDEX partial_refunds_order_idx ON store.partial_refunds (order_id)",
+            )
+            .index(
+                "store.partial_refunds_due_idx",
+                "CREATE INDEX partial_refunds_due_idx ON store.partial_refunds (next_attempt_at) \
+                 WHERE state IN ('pending', 'sent')",
             )
             .index(
                 "store.order_attention_reason_idx",
@@ -637,6 +657,8 @@ mod listing_tests;
 mod order_cancel_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod partial_refund_tests;
 #[cfg(test)]
 mod payment_tests;
 #[cfg(test)]
