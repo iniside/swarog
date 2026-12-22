@@ -1,5 +1,5 @@
 # Product families: variants, categories, attributes and store texts
-Version: 1
+Version: 2
 
 Priority: next
 Area: store
@@ -48,6 +48,9 @@ ratings and reviews (SWG-606).
   declared again; only a duplicate inside one call is `Invalid`. A call of 500 products with every field at its cap,
   JSON-escaped, stays under the edge's `MAX_FRAME`; the caps are chosen for that. A family has a maximum number of variants,
   and the list returns card data without the long texts.
+  To keep the caps useful, the new text fields refuse control characters other than newline and tab (JSON spends six bytes
+  on each), so the call that must fit is the largest the store accepts. A product has at most three axes; texts longer than
+  the feed's caps come from the operator (D4).
 - **D4 The operator gives the shop's words, in separate rows.** Per family: name, tagline, description, care and badge per
   language, tags and specs. The sync never writes them. In a read an operator value wins over the feed value, field by field;
   an empty one falls back to the feed. The answer is already merged and does not say which side a value came from.
