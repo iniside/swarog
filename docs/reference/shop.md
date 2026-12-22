@@ -248,6 +248,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is absent
   for an order without a method.
 - A method is switched off, never deleted, and the store holds at most 50.
+- A product of the source `erp` that a method names, on or off, is not goods: no catalogue read or product check knows it and a checkout
+  refuses it as off sale, until no method names it (`is_goods!` in `modules/store/src/delivery.rs`).
 - `DeliveryMethod::price_for` in `storeapi` is the one rule of free delivery: a sum of the lines equal to the amount or above it
   makes the price 0. The amount is in the method's currency.
 - The save names the revision its form was opened at, so the second of two operators is refused. The row keeps who saved it last and

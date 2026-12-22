@@ -88,7 +88,7 @@ fn refused(result: Result<Order, Error>) -> Status {
     result.unwrap_err().status
 }
 
-async fn paid_event(pool: &PgPool, order_id: &str) -> storeevents::OrderPaid {
+pub(crate) async fn paid_event(pool: &PgPool, order_id: &str) -> storeevents::OrderPaid {
     let payload: String = sqlx::query_scalar(
         "SELECT payload::text FROM asyncevents.events WHERE topic = 'store.order_paid' AND payload->>'order_id' = $1",
     )

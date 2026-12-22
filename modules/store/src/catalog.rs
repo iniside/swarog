@@ -7,6 +7,7 @@ use storeapi::{
     MAX_FEED_BATCH, MAX_PAGE_LIMIT, MAX_PRICE, MAX_SOURCE_BYTES, MAX_TITLE_BYTES, SOURCE_OWN, SOURCE_VIRTUAL,
 };
 
+use crate::delivery::is_goods;
 use crate::families;
 use crate::prices::current_claim_join;
 use crate::rfc3339::is_rfc3339;
@@ -29,8 +30,8 @@ macro_rules! product_columns {
     };
 }
 
-/// Whether `store.products p` with `store.offers o` is on sale now.
-macro_rules! on_sale {
+/// Whether `store.products p` with `store.offers o` is offered now, goods or not.
+macro_rules! is_offered {
     () => {
         "(p.retired_at IS NULL AND o.active \
           AND (o.available_from IS NULL OR o.available_from <= now()) \
@@ -38,7 +39,20 @@ macro_rules! on_sale {
     };
 }
 
-pub(crate) use {on_sale, product_columns};
+/// Whether a customer can buy `store.products p` with `store.offers o` now.
+macro_rules! on_sale {
+    () => {
+        concat!(
+            "(",
+            $crate::catalog::is_offered!(),
+            " AND ",
+            $crate::delivery::is_goods!(),
+            ")"
+        )
+    };
+}
+
+pub(crate) use {is_offered, on_sale, product_columns};
 
 macro_rules! product_select {
     () => {
@@ -59,7 +73,7 @@ const LIST_SQL: &str = concat!(
      ORDER BY p.id LIMIT $2"
 );
 
-const GET_SQL: &str = concat!(product_select!(), "WHERE p.id = $1");
+const GET_SQL: &str = concat!(product_select!(), "WHERE p.id = $1 AND ", is_goods!());
 
 // Every writer of several product rows locks them in id order, as store.reserve does.
 pub(crate) const LOCK_EXISTING_SQL: &str =
@@ -330,7 +344,8 @@ impl Service {
     }
 
     /// `Storefront::get_product`: any product by id, retired ones included, so an order's
-    /// lines stay readable; the offer reads inactive once the product is retired.
+    /// lines stay readable; the offer reads inactive once the product is retired. One that is not
+    /// goods is unknown.
     pub(crate) async fn get_product(&self, product_id: String) -> Result<ProductView, Error> {
         if !is_uuid_text(&product_id) {
             return Err(Error::not_found("no such product"));

@@ -283,6 +283,9 @@ pub struct OrderPage {
 /// The customer's store. The catalogue reads are public and answer every caller the same;
 /// the other methods take the caller's identity as the leading `Identity`.
 ///
+/// The ERP product that a delivery method is sold as is not goods: every catalogue read and
+/// `check_products` treat it as an unknown product, and `start_checkout` as one that is off sale.
+///
 /// A paged read starts at an empty `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a
 /// `limit` above `MAX_PAGE_LIMIT` is clamped to it. A negative `limit`, or a cursor that is
 /// malformed or longer than `MAX_CURSOR_BYTES`, is `Status::Invalid`.

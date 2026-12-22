@@ -33,6 +33,18 @@ CREATE TABLE IF NOT EXISTS store.delivery_methods (
 );
 "#;
 
+/// Whether `store.products p` is goods: not the ERP product that a delivery method, on or off, is sold
+/// as. Only the ERP feed's products can be: the same reference in another source is another product.
+/// `NOT IN` over a plain subquery reads the methods once per statement, not once per product.
+macro_rules! is_goods {
+    () => {
+        "(p.source <> 'erp' OR p.external_ref NOT IN \
+           (SELECT dm.erp_ref FROM store.delivery_methods dm WHERE dm.erp_ref IS NOT NULL))"
+    };
+}
+
+pub(crate) use is_goods;
+
 /// Without `p_expected` it adds the method, with it the method is replaced if it is still at that revision.
 pub(crate) const DELIVERY_FUNCTIONS_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION store.save_delivery_method(

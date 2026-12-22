@@ -4,7 +4,7 @@ use sqlx::Row as _;
 use storeapi::{LocalText, Spec};
 
 use super::*;
-use crate::catalog::on_sale;
+use crate::catalog::is_offered;
 use crate::shop_texts::{
     self, held_texts_join, shop_texts_columns, shop_texts_join, shown_name, Saved, ShopTexts, MAX_BADGE_BYTES,
     MAX_LONG_TEXT_BYTES, MAX_SPECS, MAX_SPEC_LABEL_BYTES, MAX_SPEC_VALUE_BYTES, MAX_TAGLINE_BYTES, MAX_TAGS,
@@ -52,7 +52,7 @@ const FAMILIES_SQL: &str = concat!(
        LEFT JOIN store.products wp ON wp.id = l.subject_id AND l.subject_id <> l.id \
       CROSS JOIN LATERAL ( \
             SELECT count(*) AS variants, count(*) FILTER (WHERE ",
-    on_sale!(),
+    is_offered!(),
     ") AS on_sale \
               FROM (SELECT l.id WHERE l.family_id IS NULL \
                     UNION ALL \

@@ -122,7 +122,7 @@ macro_rules! member_texts {
 }
 
 /// Joins, as `w`, the shop texts the family `k (id)` shows: its own, else those of the member with
-/// the lowest product id that has some and lends them. The texts are read once for the statement: a
+/// the lowest product id that is goods, has some and lends them. The texts are read once for the statement: a
 /// read per family would go through all of them again for each.
 macro_rules! shop_texts_join {
     () => {
@@ -134,7 +134,9 @@ macro_rules! shop_texts_join {
             $crate::shop_texts::member_texts!(),
             "AND ",
             $crate::shop_texts::lends_texts!(),
-            " ORDER BY tm.family_id, t.subject_id) \
+            " AND EXISTS (SELECT 1 FROM store.products p WHERE p.id = tm.product_id AND ",
+            $crate::delivery::is_goods!(),
+            ") ORDER BY tm.family_id, t.subject_id) \
              ) w ON w.shown_for = k.id "
         )
     };

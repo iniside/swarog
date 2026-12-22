@@ -4,6 +4,7 @@ use opsapi::Error;
 use storeapi::{ProductCheck, MAX_CART_LINES};
 
 use crate::catalog::{is_uuid_text, on_sale};
+use crate::delivery::is_goods;
 use crate::service::{internal, Service};
 
 const CHECK_SQL: &str = concat!(
@@ -11,7 +12,9 @@ const CHECK_SQL: &str = concat!(
     on_sale!(),
     ", GREATEST(store.available(p.id), 0) \
        FROM store.products p JOIN store.offers o ON o.product_id = p.id \
-      WHERE p.id = ANY ($1) ORDER BY p.id"
+      WHERE p.id = ANY ($1) AND ",
+    is_goods!(),
+    " ORDER BY p.id"
 );
 
 type CheckRow = (String, String, String, i64, String, bool, i64);

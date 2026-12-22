@@ -10,7 +10,7 @@ use storeapi::{
 };
 use storeevents::RefundReason;
 
-use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
+use crate::catalog::{is_uuid_text, on_sale, LOCK_EXISTING_SQL};
 use crate::delivery::check_key;
 use crate::order_delivery;
 use crate::order_number;
@@ -48,12 +48,12 @@ pub enum PaidOutcome {
     Unchanged,
 }
 
-const LOCK_CART_SQL: &str = "\
-SELECT p.id, p.source, p.kind, p.external_ref, p.title, p.retired_at IS NOT NULL, o.price, o.currency, \
-       o.active AND (o.available_from IS NULL OR o.available_from <= now()) \
-                AND (o.available_until IS NULL OR o.available_until > now()) \
-  FROM store.products p JOIN store.offers o ON o.product_id = p.id \
- WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p";
+const LOCK_CART_SQL: &str = concat!(
+    "SELECT p.id, p.source, p.kind, p.external_ref, p.title, o.price, o.currency, ",
+    on_sale!(),
+    " FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+      WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p"
+);
 
 const REPLAY_SQL: &str = "\
 SELECT o.id, d.method_key FROM store.orders o LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
@@ -169,7 +169,7 @@ WITH due AS ( \
 
 type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
-type CartRow = (String, String, String, String, String, bool, i64, String, bool);
+type CartRow = (String, String, String, String, String, i64, String, bool);
 
 fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
     let CheckoutRequest {
@@ -551,15 +551,15 @@ impl Service {
         if rows.iter().map(|r| r.1.as_str()).collect::<BTreeSet<_>>().len() > 1 {
             return Err(Error::invalid("a cart holds products of one source only"));
         }
-        if rows.iter().map(|r| r.7.as_str()).collect::<BTreeSet<_>>().len() > 1 {
+        if rows.iter().map(|r| r.6.as_str()).collect::<BTreeSet<_>>().len() > 1 {
             return Err(Error::invalid("a cart's offers must share one currency"));
         }
-        if let Some(r) = rows.iter().find(|r| r.5 || !r.8) {
+        if let Some(r) = rows.iter().find(|r| !r.7) {
             return Err(Error::conflict(format!("product {} is off sale", r.0)));
         }
         let source = &rows[0].1;
-        let currency = &rows[0].7;
-        let lines_total: i64 = lines.iter().map(|l| by_id[l.product_id.as_str()].6 * l.quantity).sum();
+        let currency = &rows[0].6;
+        let lines_total: i64 = lines.iter().map(|l| by_id[l.product_id.as_str()].5 * l.quantity).sum();
         let method = request.delivery_method.as_deref();
         let delivery = order_delivery::choose_on(conn, method, currency, lines_total).await?;
         let total = lines_total + delivery.as_ref().map_or(0, |d| d.price);
@@ -590,7 +590,7 @@ impl Service {
             .bind(line_rows.iter().map(|r| r.3.clone()).collect::<Vec<_>>())
             .bind(line_rows.iter().map(|r| r.4.clone()).collect::<Vec<_>>())
             .bind(lines.iter().map(|l| l.quantity).collect::<Vec<_>>())
-            .bind(line_rows.iter().map(|r| r.6).collect::<Vec<_>>())
+            .bind(line_rows.iter().map(|r| r.5).collect::<Vec<_>>())
             .execute(&mut *conn)
             .await
             .map_err(internal)?;

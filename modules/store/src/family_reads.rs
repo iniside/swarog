@@ -6,12 +6,14 @@ use storeapi::{
 };
 
 use crate::catalog::{is_uuid_text, on_sale, product_columns, view};
+use crate::delivery::is_goods;
 use crate::media_route::path_of;
 use crate::prices::current_claim_join;
 use crate::service::{internal, Service};
 use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name, ShopTexts};
 
-/// The members of one family, one row each; a family with no member is one row without a product.
+/// The members of one family that are goods, one row each; a family with no member is one row without a
+/// product, and one whose members are all no goods is no row.
 const GET_SQL: &str = concat!(
     "WITH page AS ( \
        SELECT COALESCE((SELECT id FROM store.families WHERE id = $1), \
@@ -43,7 +45,9 @@ const GET_SQL: &str = concat!(
     current_claim_join!(),
     "LEFT JOIN store.product_details d ON d.product_id = p.id \
      LEFT JOIN store.categories c ON c.id = d.category_id \
-     WHERE k.id IS NOT NULL ORDER BY p.id"
+     WHERE k.id IS NOT NULL AND (p.id IS NULL OR ",
+    is_goods!(),
+    ") ORDER BY p.id"
 );
 
 #[derive(serde::Deserialize)]
