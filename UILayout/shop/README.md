@@ -37,12 +37,15 @@ build time; if its config or the server fails it shows an error with a retry, ne
 
 ```bash
 npm run build:live   # writes dist-live/
-npm run dev:live     # development server; /store is proxied to GATEWAY_URL (default http://127.0.0.1:8080)
+npm run dev:live     # development server; /store and /accounts are proxied to GATEWAY_URL (default http://127.0.0.1:8080)
 ```
 
 To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute path of `dist-live/` and
 `SHOP_APP_API_KEY=dev-key-storefront`, then open `http://127.0.0.1:8080/kovan/`. The dev server answers
 `/config.json` itself from `SHOP_APP_API_KEY` (default: the dev key).
+
+Sign-in and registration (`src/live/account/`) use the server's shop session routes
+(`docs/reference/accounts-oidc.md`); a server without them shows no sign-in link.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.

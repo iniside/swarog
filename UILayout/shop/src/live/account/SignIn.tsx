@@ -1,0 +1,51 @@
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { Button } from '@kovan/ds/components/Button';
+import { Input } from '@kovan/ds/components/Field';
+import { useText } from '../../i18n/core';
+import { SignedOutOnly, useAuthForm } from './Form';
+import { AuthFrame, PasswordInput } from './Frame';
+import { isEmail } from './rules';
+import { session } from './session';
+import { accountText } from './text';
+
+export function SignIn() {
+  const text = useText(accountText);
+  const { state } = useLocation();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const form = useAuthForm({
+    check: () => ({
+      email: !email.trim() ? text.emailRequired : !isEmail(email) ? text.emailInvalid : undefined,
+      password: password ? undefined : text.passwordRequired,
+    }),
+    send: () => session.signIn('login', { email: email.trim(), password }),
+    // One text for an unknown email and a wrong password.
+    refusal: (status) =>
+      status === 401
+        ? { title: text.wrong, body: text.wrongBody }
+        : status === 429
+          ? { title: text.limited, body: text.limitedBody }
+          : { title: text.unavailable, body: text.unavailableBody },
+  });
+  return (
+    <SignedOutOnly busy={form.busy}>
+      <AuthFrame title={text.signIn} lead={text.signInLead}>
+        <form noValidate onSubmit={(event) => void form.submit(event)} className="flex max-w-md flex-col gap-4">
+          {form.alert}
+          <Input id="email" name="email" type="email" autoComplete="username" required label={text.email} value={email} error={form.errors.email} onChange={(e) => setEmail(e.target.value)} />
+          <PasswordInput id="password" name="password" autoComplete="current-password" required label={text.password} value={password} error={form.errors.password} onChange={(e) => setPassword(e.target.value)} />
+          <Button type="submit" loading={form.busy}>
+            {text.signIn}
+          </Button>
+        </form>
+        <p className="type-body">
+          {text.noAccount}{' '}
+          <Link to="/register" state={state} className="focus-ring rounded-sm font-semibold underline">
+            {text.register}
+          </Link>
+        </p>
+      </AuthFrame>
+    </SignedOutOnly>
+  );
+}

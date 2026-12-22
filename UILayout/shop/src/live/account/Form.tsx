@@ -1,0 +1,94 @@
+/** What the sign-in and registration forms share: field errors, the server's refusal and the focus. */
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { buttonClass } from '@kovan/ds/components/Button';
+import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
+import { NotFound } from '../../app/StateView';
+import { useText } from '../../i18n/core';
+import { returnPath } from './rules';
+import { useAccount } from './session';
+import { useSignOut, SignOutButton } from './SignOut';
+import { accountText } from './text';
+
+export interface Refusal {
+  title: string;
+  body: string;
+}
+
+export type Errors = Partial<Record<string, string>>;
+
+/** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status. */
+export function useAuthForm({ check, send, refusal }: { check: () => Errors; send: () => Promise<number>; refusal: (status: number) => Refusal }) {
+  const [errors, setErrors] = useState<Errors>({});
+  const [status, setStatus] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState(0);
+  const alert = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const { state } = useLocation();
+
+  useEffect(() => {
+    if (refused > 0) alert.current?.focus();
+  }, [refused]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    const found = check();
+    setErrors(found);
+    const first = Object.keys(found).find((id) => found[id]);
+    if (first) {
+      document.getElementById(first)?.focus();
+      return;
+    }
+    setBusy(true);
+    setStatus(undefined);
+    const answer = await send();
+    setBusy(false);
+    if (answer === 200) {
+      void navigate(returnPath(state), { replace: true });
+      return;
+    }
+    setStatus(answer);
+    setRefused((n) => n + 1);
+  }
+
+  return {
+    errors,
+    busy,
+    submit,
+    alert:
+      status === undefined ? null : (
+        <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
+          <Banner tone="danger" title={refusal(status).title}>
+            {refusal(status).body}
+          </Banner>
+        </div>
+      ),
+  };
+}
+
+/** The form, unless there are no accounts here or the visitor is signed in already. */
+export function SignedOutOnly({ busy, children }: { busy: boolean; children: ReactNode }) {
+  const text = useText(accountText);
+  const { status } = useAccount();
+  const signOut = useSignOut();
+  if (status === 'off') return <NotFound />;
+  if (status === 'checking') return <Skeleton className="h-64 w-full" label={text.checking} />;
+  if (status === 'signedIn' && !busy) {
+    return (
+      <div className="flex flex-col items-start gap-4 py-8">
+        <h1 className="type-title">{text.already}</h1>
+        <p className="text-muted">{text.alreadyBody}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link to="/account" className={buttonClass({ variant: 'primary', size: 'md' })}>
+            {text.toAccount}
+          </Link>
+          <SignOutButton {...signOut} />
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}

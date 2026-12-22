@@ -25,7 +25,7 @@ async function requestJson(url: string, init: RequestInit = {}): Promise<unknown
   }
 }
 
-async function apiKey(): Promise<string> {
+export async function apiKey(): Promise<string> {
   let config: unknown;
   try {
     // Relative to the page, so the app works under any prefix.
