@@ -190,7 +190,7 @@ pub(crate) fn check_line(what: &str, value: &str, cap: usize) -> Result<(), Erro
     Ok(())
 }
 
-fn check_text(what: &str, value: &str, cap: usize) -> Result<(), Error> {
+pub(crate) fn check_text(what: &str, value: &str, cap: usize) -> Result<(), Error> {
     check_len(what, value, cap)?;
     if value.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
         return Err(Error::invalid(format!(

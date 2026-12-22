@@ -11,6 +11,16 @@ DATA.shop = (() => {
 { id: "p-2001", source: "own", ref: "GIFT-CARD-100", title: "Gift card 100 PLN", price: 10000, currency: CUR, active: true, from: "", until: "", level: 500, held: 0, retired: "" },
 { id: "p-2002", source: "own", ref: "SEASON-2026-SET", title: "Winter set (limited)", price: 89900, currency: CUR, active: true, from: "2026-12-01 00:00", until: "2027-01-06 23:59", level: 8, held: 0, retired: "" },
   ];
+  // Families (a group of the feed, or a product standing alone) with the shop's own words, store.shop_texts.
+  // `from` names the product the words were written for before it joined the family.
+  const families = [
+{ id: "f-3001", ref: "KVN-CHEF", source: "erp", name: "Chef knife", variants: 4, onSale: 3, by: "mira", at: "2026-12-21 14:05", from: "",
+  texts: { name: ["Nóż szefa", "Chef's knife"], tagline: ["Do wszystkiego w kuchni", "For everything in the kitchen"], badge: ["Bestseller", "Bestseller"], description: ["", ""], care: ["Myj ręcznie i od razu osusz.", "Wash by hand and dry at once."], tags: "Do kuchni | For the kitchen\nPrezent | Gift", specs: "Twardość: 60 HRC | Hardness: 60 HRC\nStal: 1.4116 | Steel: 1.4116" } },
+{ id: "f-3002", ref: "KVN-PAN", source: "erp", name: "Forged pan", variants: 2, onSale: 2, by: "mira", at: "2026-12-18 09:40", from: "KVN-PAN-26", held: "KVN-PAN-20",
+  texts: { name: ["Patelnia kuta", ""], tagline: ["", ""], badge: ["", ""], description: ["", ""], care: ["Nie myj w zmywarce.", ""], tags: "", specs: "" } },
+{ id: "p-1003", ref: "KVN-AXE-HAND", source: "erp", name: "Hand axe", variants: 1, onSale: 1, by: "", at: "", from: "", feed: ["Siekierka", ""],
+  texts: { name: ["", ""], tagline: ["", ""], badge: ["", ""], description: ["", ""], care: ["", ""], tags: "", specs: "" } },
+  ];
   const orders = [
 { id: "o-7d31", user: "NightOwl_77", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-20 18:20", note: "reservation expires in 14 min", attention: [] },
 { id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", attention: [] },
@@ -81,5 +91,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, orders, mismatches, refunds, mismatchRefund, providers, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, shipments, fulfilJobs, erp, money };
 })();

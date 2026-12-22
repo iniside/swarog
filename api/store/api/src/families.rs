@@ -115,13 +115,14 @@ pub struct FamilyVariant {
 
 /// A family with its variants. A product in no group is a family of one whose `id` is the
 /// product's id. `name` has no stated language and is always present; `names` holds the
-/// languages the shop has. A group's `names` and `description` are never guessed from one of its
-/// variants, whose own words are in `FamilyVariant::texts`.
+/// languages the shop has. An operator's words win over the feed's, language by language. The feed's
+/// words for one variant, in `FamilyVariant::texts`, never stand for a group.
 ///
 /// `variants` are the ones on sale, in product id order: a sold-out one stays with no stock, and
 /// the list is empty when none is on sale. Nothing of a group's variant that is off sale is
-/// here, its id included. A caller that asked by a product id which is neither `id` nor in
-/// `variants` holds one that is not on sale.
+/// here, its id included, save words an operator wrote for it before it joined, and those only once
+/// its sale has started and while it is not switched off. A caller that asked by a product id which
+/// is neither `id` nor in `variants` holds one that is not on sale.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilyView {
     pub id: String,

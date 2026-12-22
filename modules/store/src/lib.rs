@@ -31,6 +31,7 @@ mod return_url;
 mod rfc3339;
 mod secrets;
 mod service;
+mod shop_texts;
 mod stock;
 mod sweep;
 mod webhooks;
@@ -377,6 +378,8 @@ impl Module for StoreModule {
             .sql(families::FAMILY_TABLES_DDL)
             .sql(FUNCTIONS_DDL)
             .sql(families::FAMILY_FUNCTIONS_DDL)
+            .sql(shop_texts::SHOP_TEXTS_TABLES_DDL)
+            .sql(shop_texts::SHOP_TEXTS_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
@@ -588,6 +591,8 @@ mod payment_tests;
 mod return_url_tests;
 #[cfg(test)]
 mod secret_tests;
+#[cfg(test)]
+mod shop_texts_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]

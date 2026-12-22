@@ -9,6 +9,7 @@ use storeapi::{
 use crate::catalog::{decode_cursor, is_uuid_text, on_sale, product_columns, resolve_limit, view};
 use crate::media_route::path_of;
 use crate::service::{internal, Service};
+use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name, ShopTexts};
 
 /// The members of the families whose ids the CTE `page (id)` holds, one row each; a family with
 /// no member is one row without a product. `$media` is an expression over `p`, a JSON array of
@@ -17,7 +18,13 @@ macro_rules! family_select {
     ($description:literal, $texts:literal, $media:expr) => {
         concat!(
             "SELECT k.id AS family_id, f.id IS NOT NULL AS grouped, COALESCE(f.source, p.source) AS family_source, \
-                    COALESCE(f.name, p.title) AS family_name, m.axes::text AS axes, \
+                    COALESCE(f.name, p.title) AS family_name, m.axes::text AS axes, ",
+            shown_name!("pl"),
+            " AS shown_name_pl, ",
+            shown_name!("en"),
+            " AS shown_name_en, ",
+            shop_texts_columns!(),
+            ", \
                     d.vat_rate_bp, c.reference AS category, c.name_pl AS category_pl, c.name_en AS category_en, \
                     d.title_pl, d.title_en, ",
             $texts,
@@ -28,8 +35,9 @@ macro_rules! family_select {
             ", false) AS on_sale, ",
             product_columns!($description),
             "FROM page k \
-             LEFT JOIN store.families f ON f.id = k.id \
-             LEFT JOIN store.family_members m ON m.family_id = f.id \
+             LEFT JOIN store.families f ON f.id = k.id ",
+            shop_texts_join!(),
+            "LEFT JOIN store.family_members m ON m.family_id = f.id \
              LEFT JOIN store.products p ON p.id = COALESCE(m.product_id, CASE WHEN f.id IS NULL THEN k.id END) \
              LEFT JOIN store.offers o ON o.product_id = p.id \
              LEFT JOIN store.product_details d ON d.product_id = p.id \
@@ -48,7 +56,7 @@ macro_rules! media_json {
 
 const LIST_SQL: &str = concat!(
     "WITH page AS ( \
-       SELECT id FROM ( \
+       SELECT id, false AS whole FROM ( \
          (SELECT g.id FROM store.families g \
            WHERE ($1::text IS NULL OR g.id > $1) \
              AND EXISTS (SELECT 1 FROM store.family_members gm \
@@ -84,7 +92,7 @@ const GET_SQL: &str = concat!(
     "WITH page AS ( \
        SELECT COALESCE((SELECT id FROM store.families WHERE id = $1), \
                        (SELECT family_id FROM store.family_members WHERE product_id = $1), \
-                       (SELECT id FROM store.products WHERE id = $1)) AS id \
+                       (SELECT id FROM store.products WHERE id = $1)) AS id, true AS whole \
      ) ",
     family_select!(
         "p.description",
@@ -115,18 +123,19 @@ struct Variant {
     media: Vec<ProductMedia>,
 }
 
-/// `texts` are those of a product standing alone. A product of a group that is not on sale leaves
-/// nothing here, so no answer can name an unreleased one.
+/// `shop` is the operator's words, its names merged with the feed's by [`shown_name`]; `texts` are
+/// the feed's, those of a product standing alone. A product of a group that is not on sale leaves
+/// nothing here but the shop texts it lends the family, and an unreleased one lends none.
 struct Family {
     id: String,
     source: String,
     name: String,
+    shop: ShopTexts,
     texts: ProductTexts,
     variants: Vec<Variant>,
 }
 
 /// What a family shows beside its variants, for a card and for its page alike.
-#[derive(Default)]
 struct Shown {
     names: LocalText,
     tagline: LocalText,
@@ -138,10 +147,11 @@ struct Shown {
 impl Family {
     fn shown(&self) -> Shown {
         Shown {
-            names: self.texts.title.clone(),
-            description: self.texts.description.clone(),
+            names: self.shop.names.clone(),
+            tagline: self.shop.tagline.clone(),
+            description: or_feed(&self.shop.description, &self.texts.description),
+            badge: self.shop.badge.clone(),
             category: self.variants.iter().find_map(|v| v.category.clone()),
-            ..Shown::default()
         }
     }
 
@@ -159,7 +169,7 @@ impl Family {
             names: shown.names,
             tagline: shown.tagline,
             badge: shown.badge,
-            tags: Vec::new(),
+            tags: self.shop.tags,
             category: shown.category,
             image,
             variants: self.variants.into_iter().map(card_variant).collect(),
@@ -175,10 +185,10 @@ impl Family {
             names: shown.names,
             tagline: shown.tagline,
             description: shown.description,
-            care: LocalText::default(),
+            care: self.shop.care,
             badge: shown.badge,
-            tags: Vec::new(),
-            specs: Vec::new(),
+            tags: self.shop.tags,
+            specs: self.shop.specs,
             category: shown.category,
             variants: self
                 .variants
@@ -210,6 +220,14 @@ fn card_variant(v: Variant) -> CardVariant {
         currency: v.product.offer.currency,
         available: v.product.stock.available,
         vat_rate_bp: v.vat_rate_bp,
+    }
+}
+
+/// An operator's text, each language the operator left out filled from the feed's.
+fn or_feed(shop: &LocalText, feed: &LocalText) -> LocalText {
+    LocalText {
+        pl: shop.pl.clone().or_else(|| feed.pl.clone()),
+        en: shop.en.clone().or_else(|| feed.en.clone()),
     }
 }
 
@@ -290,6 +308,7 @@ fn families(rows: &[PgRow]) -> Result<Vec<Family>, Error> {
                 id,
                 source: row.try_get("family_source").map_err(internal)?,
                 name: row.try_get("family_name").map_err(internal)?,
+                shop: shop_texts::from_row(row, "shown_name_pl", "shown_name_en")?,
                 texts: if grouped {
                     ProductTexts::default()
                 } else {

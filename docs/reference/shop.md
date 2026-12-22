@@ -113,6 +113,30 @@ Across calls the incoming product wins: a stored product that holds the same axi
 declared again. A family that grows past 100 drops products the call does not name, retired ones first, then the longest
 undeclared. When products of one call name a group or a category differently, the last one counts.
 
+An operator writes the shop's own words on Shop → Products & offers, in "Families and shop texts" (role operator or admin;
+`modules/store/src/shop_texts.rs`, table `store.shop_texts`). No feed call writes them, and both reads below show them over the
+feed's. An empty field shows the feed's text in its language, or else the text in the other language. The feed's text of no
+stated language shows only while both languages are empty; the form's empty name and description fields say which of these applies.
+
+| Text | Limit (bytes, per language) |
+|---|---|
+| Name, tagline, badge | 200, 200, 40 |
+| Description, care | 4000; newlines and tabs allowed |
+| Tags | 12 of 40 |
+| Specs | 24 lines, label 60, value 120; the form takes 4096 bytes in all |
+
+- Texts are kept under the family's id, or under the product's while it stands alone. A family without texts of its own shows
+  those of the member with the lowest product id that has some and lends them.
+- **An unreleased member lends nothing**: not while its sale starts in the future, nor while it is switched off. One that is
+  sold out, past the end of its sale or retired by the ERP still lends, so the family keeps its words. Retiring a product
+  that lent nothing does not make it lend. Lent texts are the only thing of a group's off-sale variant a family read shows.
+  The form names a member whose texts are held back, and until when.
+- When the product leaves, its own texts show again. Editing the family writes the family's row, never the product's.
+- Emptying every field of a family also turns down the texts its members lend then. A member that joins or is released
+  later, or whose texts were edited since, still brings its own.
+- Two operators at once: the save names the revision its form was opened at. The second one is refused, its form stays on
+  screen with what was typed, and nothing of the first is lost.
+
 Two public reads show them (`modules/store/src/family_reads.rs`), each one statement:
 
 - `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own

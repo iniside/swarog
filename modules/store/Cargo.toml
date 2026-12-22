@@ -50,6 +50,8 @@ tokio = { workspace = true }
 # The paid-transition tests install asyncevents' `bus::Transport` to count the `store.order_paid` log rows.
 asyncevents = { workspace = true }
 testdb = { workspace = true }
+# The portal that serves the admin pages, to prove who may edit through it.
+admin = { workspace = true }
 # A local HTTPS double of api.stripe.com.
 outbound = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

@@ -32,7 +32,7 @@ Topbar controls (mockup only):
 | Characters / character detail | `characters.html`, `character.html?c=<id>` |
 | Groups / group detail (members, pending, raw record) | `groups.html`, `group.html?g=<id>` |
 | Item catalog (Economy) | `items.html` |
-| Shop admin: orders (attention queue, refund by payment ref; `?stage=after` = after the verified refund of the mismatch payment), products and offers, payment providers (write-only secret; `?secret=unset`) | `store-orders.html`, `store-products.html`, `store-providers.html` |
+| Shop admin: orders (attention queue, refund by payment ref; `?stage=after` = after the verified refund of the mismatch payment), products and offers with the families' shop texts, payment providers (write-only secret; `?secret=unset`) | `store-orders.html`, `store-products.html`, `store-providers.html` |
 | Shipping (mark shipped with tracking, mark delivered) | `shipping.html` |
 | ERP (connection, write-only API key `?key=unset`, sync, attention, skipped products, the fake provider is the default and shows the fake ERP controls; `?provider=odoo` shows the Odoo connection and hides them) | `erp.html`, `erp.html?provider=odoo` |
 | Storefront, buyer view (catalog, product, cart, checkout with address, my orders with shipment status; `?state=` variants listed at each page foot) | `shop-catalog.html`, `shop-product.html?p=KVN-PAN-26`, `shop-cart.html`, `shop-checkout.html`, `shop-orders.html` |

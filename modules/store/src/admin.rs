@@ -24,6 +24,16 @@ use crate::service::{internal, Service};
 use crate::webhooks::WEBHOOK_ROUTE;
 use crate::{arm_fake, arm_stripe, SECRETS_KEK_ENV};
 
+#[path = "admin_families.rs"]
+mod families;
+#[path = "admin_orders.rs"]
+mod orders;
+#[path = "admin_products.rs"]
+mod products;
+use families::edit_texts_action;
+pub(crate) use families::EDIT_TEXTS;
+use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
+
 const MODULE: &str = "store";
 const SECTION: &str = "shop";
 const SECTION_ORDER: i32 = 35;
@@ -34,6 +44,7 @@ const PROVIDERS_PAGE: &str = "providers";
 
 const TILES: &str = "products.tiles";
 const PRODUCTS: &str = "products.table";
+const FAMILIES: &str = "products.families";
 const ORDERS: &str = "orders.queue";
 const MISMATCHES: &str = "orders.mismatches";
 const REFUNDS: &str = "orders.refunds";
@@ -101,16 +112,6 @@ impl StoreAdmin {
     ) -> StoreAdmin {
         StoreAdmin { svc, fake, stripe, kek }
     }
-}
-
-/// The payment a refund of an order takes: the order's own payment while it is paid, else
-/// its one mismatched payment.
-struct RefundTarget {
-    provider: String,
-    payment_ref: String,
-    amount: i64,
-    currency: String,
-    mismatch: bool,
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -196,35 +197,6 @@ fn done(message: impl Into<String>) -> InvokeOutcome {
     }
 }
 
-fn order_tone(state: &str) -> Option<Tone> {
-    match state {
-        "pending" => Some(Tone::Info),
-        "paid" | "fulfilled" => Some(Tone::Ok),
-        "chargeback" => Some(Tone::Err),
-        _ => None,
-    }
-}
-
-fn reason_tone(reason: &str) -> Tone {
-    if reason == "out_of_stock" {
-        Tone::Warn
-    } else {
-        Tone::Err
-    }
-}
-
-fn order_item(item: Option<&str>) -> Result<&str, Error> {
-    item.filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::invalid("store: this action needs an order"))
-}
-
-/// A mismatch row's item, `<provider>:<payment ref>`.
-pub(crate) fn payment_item(item: Option<&str>) -> Result<(&str, &str), Error> {
-    item.and_then(|s| s.split_once(':'))
-        .filter(|(p, r)| !p.is_empty() && !r.is_empty())
-        .ok_or_else(|| Error::invalid("store: this action needs a payment as provider:ref"))
-}
-
 fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {
     ContributionDecl {
         id: id.to_string(),
@@ -288,61 +260,6 @@ fn form(fields: Vec<Field>, submit_label: &str) -> FormSpec {
     }
 }
 
-fn refund_by_ref_form() -> FormSpec {
-    form(
-        vec![
-            Field {
-                default: Some(FAKE.to_string()),
-                ..string_field(FIELD_PROVIDER, "Provider")
-            },
-            Field {
-                help: Some("The payment to refund; it may belong to an order or sit in the mismatch list.".to_string()),
-                ..string_field(FIELD_PAYMENT_REF, "Payment ref")
-            },
-            Field {
-                required: false,
-                readonly: true,
-                mono: false,
-                default: Some("full payment".to_string()),
-                help: Some("The store refunds the whole payment.".to_string()),
-                ..string_field(FIELD_AMOUNT, "Amount")
-            },
-        ],
-        "Request refund",
-    )
-}
-
-fn refund_confirm(t: &RefundTarget, order_id: &str) -> ConfirmSpec {
-    let body = if t.mismatch {
-        format!(
-            "Refunds by payment ref, with the payment provider {}. After the provider verifies the refund, the \
-             payment_mismatch reason on {order_id} is cleared and its mismatch row is removed. The refund stays in \
-             the refund history.",
-            t.provider
-        )
-    } else {
-        format!(
-            "Refunds by payment ref, with the payment provider {}. The store refunds the whole payment.",
-            t.provider
-        )
-    };
-    ConfirmSpec {
-        title: format!("Refund payment {}?", t.payment_ref),
-        body,
-        tone: ConfirmTone::Danger,
-        impact: vec![
-            ("Provider".to_string(), text(CellKind::Mono, t.provider.clone())),
-            ("Payment ref".to_string(), text(CellKind::Mono, t.payment_ref.clone())),
-            ("Order".to_string(), text(CellKind::Mono, order_id)),
-            ("Amount".to_string(), text(CellKind::Mono, money(t.amount, &t.currency))),
-        ],
-        reason: ReasonReq::None,
-        reason_hint: None,
-        type_to_confirm: None,
-        confirm_label: "Request refund".to_string(),
-    }
-}
-
 pub(crate) fn manifest() -> Manifest {
     let placeholder = ConfirmSpec {
         title: "Refund this payment?".to_string(),
@@ -402,7 +319,7 @@ pub(crate) fn manifest() -> Manifest {
                 "Products & offers",
                 "The store catalog: a product, its fiat offer and its stock level.",
                 vec![TILES.to_string()],
-                &[PRODUCTS],
+                &[PRODUCTS, FAMILIES],
                 &[FILTER_SOURCE, FILTER_OFFER],
             ),
             page(
@@ -430,6 +347,12 @@ pub(crate) fn manifest() -> Manifest {
                 Point::Page(PRODUCTS_PAGE.to_string()),
                 10,
                 "Products and offers",
+            ),
+            contribution(
+                FAMILIES,
+                Point::Page(PRODUCTS_PAGE.to_string()),
+                20,
+                "Families and shop texts",
             ),
             contribution(ORDERS, Point::Page(ORDERS_PAGE.to_string()), 10, "Orders"),
             contribution(
@@ -484,6 +407,7 @@ pub(crate) fn manifest() -> Manifest {
                 danger: true,
                 ..own_row(RETIRE, "Retire product…", "ban", 30)
             },
+            edit_texts_action(),
             ActionDecl {
                 danger: true,
                 prepare: true,
@@ -547,130 +471,6 @@ pub(crate) fn manifest() -> Manifest {
     }
 }
 
-const TILES_SQL: &str = "\
-SELECT count(*), count(*) FILTER (WHERE p.retired_at IS NOT NULL), \
-       count(*) FILTER (WHERE p.source <> $1), count(*) FILTER (WHERE p.source = $1), \
-       count(*) FILTER (WHERE p.retired_at IS NULL AND COALESCE(s.level, 0) = 0) \
-  FROM store.products p LEFT JOIN store.stock_levels s ON s.product_id = p.id";
-
-const PRODUCTS_SQL: &str = "\
-SELECT p.id, p.source, p.external_ref, p.kind, p.title, o.price, o.currency, o.active, \
-       to_char(o.available_from AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       to_char(o.available_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       to_char(p.retired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       COALESCE(s.level, 0), \
-       COALESCE((SELECT sum(r.quantity) FROM store.reservations r \
-                  WHERE r.product_id = p.id AND r.expires_at > now()), 0)::bigint \
-  FROM store.products p JOIN store.offers o ON o.product_id = p.id \
-  LEFT JOIN store.stock_levels s ON s.product_id = p.id \
- WHERE ($1::text IS NULL OR p.title ILIKE $1 OR p.external_ref ILIKE $1) \
-   AND ($2::text IS NULL OR p.source = $2) \
-   AND ($3::text IS NULL OR CASE WHEN p.retired_at IS NOT NULL THEN 'retired' \
-                                 WHEN o.active THEN 'active' ELSE 'inactive' END = $3) \
-   AND ($4::text IS NULL OR (p.external_ref, p.id) > \
-        (SELECT c.external_ref, c.id FROM store.products c WHERE c.id = $4)) \
- ORDER BY p.external_ref, p.id LIMIT $5";
-
-type ProductRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    String,
-    bool,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    i64,
-    i64,
-);
-
-/// Exact counts: no index covers the attention rows by order nor orders by state, which the
-/// store reads this way only here.
-const ORDER_COUNTS_SQL: &str = "\
-SELECT (SELECT count(DISTINCT order_id) FROM store.order_attention), \
-       count(*) FILTER (WHERE state = 'pending'), count(*) FILTER (WHERE state = 'paid'), \
-       count(*) FILTER (WHERE state = 'fulfilled'), \
-       count(*) FILTER (WHERE state IN ('refunded', 'chargeback', 'cancelled')) \
-  FROM store.orders";
-
-const ORDERS_SQL: &str = "\
-SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider, o.payment_ref, \
-       to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       ARRAY(SELECT a.reason FROM store.order_attention a WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
-       ARRAY(SELECT to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.order_attention a \
-              WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
-       EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id) \
-  FROM store.orders o \
- WHERE CASE $1 WHEN 'attention' THEN EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = o.id) \
-               WHEN 'closed' THEN o.state IN ('refunded', 'chargeback', 'cancelled') \
-               ELSE o.state = $1 END \
-   AND ($2::text IS NULL OR o.id ILIKE $2 OR o.user_id ILIKE $2 OR o.payment_ref ILIKE $2 \
-        OR EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id AND m.payment_ref ILIKE $2)) \
-   AND ($3::text IS NULL OR (o.created_at, o.id) < \
-        (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
- ORDER BY o.created_at DESC, o.id DESC LIMIT $4";
-
-type OrderRow = (
-    String,
-    String,
-    String,
-    i64,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    Vec<String>,
-    Vec<String>,
-    bool,
-);
-
-const MISMATCHES_SQL: &str = "\
-SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, o.total, o.currency, \
-       to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), count(*) OVER () \
-  FROM store.payment_mismatches m JOIN store.orders o ON o.id = m.order_id \
- ORDER BY m.created_at DESC, m.provider, m.payment_ref LIMIT $1";
-
-type MismatchRow = (String, String, String, i64, String, i64, String, String, i64);
-
-const MISMATCH_SQL: &str = "\
-SELECT order_id, amount, currency FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2";
-
-const ORDER_MISMATCHES_SQL: &str = "\
-SELECT provider, payment_ref, amount, currency FROM store.payment_mismatches WHERE order_id = $1 \
- ORDER BY provider, payment_ref";
-
-const REFUND_ORDER_SQL: &str = "\
-SELECT state, paid_provider, payment_ref, total, currency FROM store.orders WHERE id = $1";
-
-type RefundOrderRow = (String, Option<String>, Option<String>, i64, String);
-
-/// A done refund of a payment that is not its order's own paid payment was a mismatch
-/// refund, whose verification cleared the mismatch row.
-const REFUNDS_SQL: &str = "\
-SELECT j.provider, j.ref, j.order_id, j.amount, j.currency, j.state, \
-       to_char(j.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), j.last_error, \
-       j.state = 'done' AND (o.paid_provider IS DISTINCT FROM j.provider OR o.payment_ref IS DISTINCT FROM j.ref), \
-       count(*) OVER () \
-  FROM store.payment_jobs j JOIN store.orders o ON o.id = j.order_id \
- WHERE j.kind = 'refund' \
- ORDER BY j.created_at DESC, j.id DESC LIMIT $1";
-
-type RefundRow = (
-    String,
-    String,
-    String,
-    Option<i64>,
-    Option<String>,
-    String,
-    String,
-    Option<String>,
-    bool,
-    i64,
-);
-
 const PROVIDER_SQL: &str = "\
 SELECT (SELECT count(*) FROM store.webhook_inbox WHERE provider = $1), \
        (SELECT to_char(max(received_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
@@ -680,312 +480,7 @@ SELECT (SELECT count(*) FROM store.webhook_inbox WHERE provider = $1), \
 
 const SECRET_SET_SQL: &str = "SELECT EXISTS (SELECT 1 FROM store.secrets WHERE name = $1)";
 
-fn tile(label: &str, value: i64, delta: &str) -> KpiTile {
-    KpiTile {
-        label: label.to_string(),
-        value: thousands(value),
-        unit: None,
-        delta: Some(Delta {
-            value: delta.to_string(),
-            period: String::new(),
-            tone: None,
-        }),
-        series: Vec::new(),
-        spark: Palette::Chart1,
-        capacity: None,
-        link: None,
-    }
-}
-
 impl StoreAdmin {
-    async fn tiles(&self) -> Result<PanelBody, Error> {
-        let (all, retired, feed, own, out): (i64, i64, i64, i64, i64) = sqlx::query_as(TILES_SQL)
-            .bind(SOURCE_OWN)
-            .fetch_one(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        Ok(PanelBody::new(Primitive::KpiTiles(vec![
-            tile("Products", all, &format!("{} retired", thousands(retired))),
-            tile("From the ERP", feed, "synced, read-only here"),
-            tile("Own", own, "created in the portal"),
-            tile("Out of stock", out, "level 0"),
-        ])))
-    }
-
-    async fn products(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let needle = search(req);
-        let source = param(req, FILTER_SOURCE);
-        let offer = param(req, FILTER_OFFER);
-        if let Some(o) = offer.filter(|o| !OFFER_STATES.contains(o)) {
-            return Err(Error::invalid(format!("store: unknown offer state {o:?}")));
-        }
-        let mut rows: Vec<ProductRow> = sqlx::query_as(PRODUCTS_SQL)
-            .bind(needle.as_deref())
-            .bind(source)
-            .bind(offer)
-            .bind(req.cursor.as_deref())
-            .bind(PAGE_SIZE as i64 + 1)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let next_cursor = if rows.len() > PAGE_SIZE {
-            rows.truncate(PAGE_SIZE);
-            rows.last().map(|r| r.0.clone())
-        } else {
-            None
-        };
-        let narrowed = needle.is_some() || source.is_some() || offer.is_some();
-        let total = if narrowed {
-            None
-        } else {
-            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM store.products")
-                .fetch_one(&self.svc.pool)
-                .await
-                .map_err(internal)?;
-            Some(n.max(0) as u64)
-        };
-        let table = DataTable {
-            columns: vec![
-                column("product", "Product", CellKind::Text, Align::Left),
-                column("ref", "Reference", CellKind::Mono, Align::Left),
-                column("source", "Source", CellKind::Badge, Align::Left),
-                column("price", "Price", CellKind::Mono, Align::Right),
-                column("offer", "Offer", CellKind::Badge, Align::Left),
-                column("window", "Window", CellKind::Time, Align::Left),
-                column("stock", "Stock", CellKind::Number, Align::Right),
-                column("held", "Held", CellKind::Number, Align::Right),
-            ],
-            rows: rows.into_iter().map(product_row).collect(),
-            page: PageInfo {
-                next_cursor,
-                size: PAGE_SIZE as u32,
-                total,
-            },
-            filters: vec![
-                FilterDef {
-                    key: FILTER_SOURCE.to_string(),
-                    label: "Source".to_string(),
-                    kind: FilterKind::Text,
-                },
-                FilterDef {
-                    key: FILTER_OFFER.to_string(),
-                    label: "State".to_string(),
-                    kind: FilterKind::Select(OFFER_STATES.iter().map(|s| s.to_string()).collect()),
-                },
-            ],
-            search_placeholder: Some("Title or reference".to_string()),
-            selectable: false,
-            list_columns_for: None,
-            list_columns_at: 0,
-            item_noun: Some(Noun::new("product", "products")),
-        };
-        let mut body = PanelBody::new(Primitive::DataTable(table));
-        body.banner = Some(Banner {
-            tone: Tone::Info,
-            text: ERP_NOTE.to_string(),
-        });
-        Ok(body)
-    }
-
-    async fn orders(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let selected = match req.queue_state.as_deref() {
-            None => 0,
-            Some(key) => TABS
-                .iter()
-                .position(|(k, _)| *k == key)
-                .ok_or_else(|| Error::invalid(format!("store: unknown order state {key:?}")))?,
-        };
-        let tab = TABS[selected].0;
-        let needle = search(req);
-        let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(ORDER_COUNTS_SQL)
-            .fetch_one(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let counts = [counts.0, counts.1, counts.2, counts.3, counts.4];
-        let mut rows: Vec<OrderRow> = sqlx::query_as(ORDERS_SQL)
-            .bind(tab)
-            .bind(needle.as_deref())
-            .bind(req.cursor.as_deref())
-            .bind(PAGE_SIZE as i64 + 1)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let next_cursor = if rows.len() > PAGE_SIZE {
-            rows.truncate(PAGE_SIZE);
-            rows.last().map(|r| r.0.clone())
-        } else {
-            None
-        };
-        let queue = WorkQueue {
-            states: TABS
-                .iter()
-                .zip(counts)
-                .map(|((key, label), count)| QueueState {
-                    key: key.to_string(),
-                    label: label.to_string(),
-                    count: count.max(0) as u64,
-                    tone: None,
-                })
-                .collect(),
-            selected: tab.to_string(),
-            items: rows.into_iter().map(order_item_row).collect(),
-            item_label: "Order".to_string(),
-            item_noun: Noun::new("order", "orders"),
-            columns: vec![
-                column("user", "User", CellKind::User, Align::Left),
-                column("state", "State", CellKind::Badge, Align::Left),
-                column("attention", "Needs attention", CellKind::Badge, Align::Left),
-                column("total", "Total", CellKind::Mono, Align::Right),
-                column("payment", "Payment", CellKind::Ref, Align::Left),
-                column("created", "Created", CellKind::Time, Align::Left),
-            ],
-            page: PageInfo {
-                next_cursor,
-                size: PAGE_SIZE as u32,
-                total: needle.is_none().then(|| counts[selected].max(0) as u64),
-            },
-            filters: Vec::new(),
-            search_placeholder: Some("Order id, user or payment ref".to_string()),
-            selectable: false,
-        };
-        let mut body = PanelBody::new(Primitive::WorkQueue(queue));
-        body.meta = Some("attention queue".to_string());
-        body.foot = Some(WAIT_NOTE.to_string());
-        Ok(body)
-    }
-
-    async fn mismatches(&self) -> Result<PanelBody, Error> {
-        let rows: Vec<MismatchRow> = sqlx::query_as(MISMATCHES_SQL)
-            .bind(LIST_CAP)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let total = rows.first().map_or(0, |r| r.8);
-        let table = DataTable {
-            columns: vec![
-                column("payment", "Payment", CellKind::Ref, Align::Left),
-                column("order", "Order", CellKind::Mono, Align::Left),
-                column("paid", "Paid", CellKind::Mono, Align::Right),
-                column("why", "Why", CellKind::Text, Align::Left),
-                column("seen", "Seen", CellKind::Time, Align::Left),
-            ],
-            rows: rows
-                .into_iter()
-                .map(
-                    |(provider, payment_ref, order_id, amount, currency, total, order_currency, seen, _)| {
-                        let why = if amount == total && currency == order_currency {
-                            "the order was paid by another payment".to_string()
-                        } else {
-                            format!(
-                                "amount {} paid, order total {}",
-                                money(amount, &currency),
-                                money(total, &order_currency)
-                            )
-                        };
-                        Row {
-                            entity: None,
-                            cells: vec![
-                                text(CellKind::Ref, format!("{provider}:{payment_ref}")),
-                                text(CellKind::Mono, order_id),
-                                text(CellKind::Mono, money(amount, &currency)),
-                                text(CellKind::Text, why),
-                                text(CellKind::Time, seen),
-                            ],
-                            highlight: false,
-                            item: Some(format!("{provider}:{payment_ref}")),
-                            actions: vec![REFUND_PAYMENT.to_string()],
-                        }
-                    },
-                )
-                .collect(),
-            page: PageInfo {
-                next_cursor: None,
-                size: LIST_CAP as u32,
-                total: Some(total.max(0) as u64),
-            },
-            filters: Vec::new(),
-            search_placeholder: None,
-            selectable: false,
-            list_columns_for: None,
-            list_columns_at: 0,
-            item_noun: Some(Noun::new("payment", "payments")),
-        };
-        let mut body = PanelBody::new(Primitive::DataTable(table));
-        body.meta = Some(thousands(total));
-        Ok(body)
-    }
-
-    async fn refunds(&self) -> Result<PanelBody, Error> {
-        let rows: Vec<RefundRow> = sqlx::query_as(REFUNDS_SQL)
-            .bind(LIST_CAP)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let total = rows.first().map_or(0, |r| r.9);
-        let table = DataTable {
-            columns: vec![
-                column("payment", "Payment", CellKind::Ref, Align::Left),
-                column("order", "Order", CellKind::Mono, Align::Left),
-                column("amount", "Amount", CellKind::Mono, Align::Right),
-                column("state", "State", CellKind::Badge, Align::Left),
-                column("requested", "Requested", CellKind::Time, Align::Left),
-                Column {
-                    wrap: true,
-                    ..column("error", "Last error", CellKind::Mono, Align::Left)
-                },
-            ],
-            rows: rows
-                .into_iter()
-                .map(
-                    |(provider, payment_ref, order_id, amount, currency, state, at, last_error, cleared, _)| {
-                        let amount = match (amount, currency) {
-                            (Some(a), Some(c)) => text(CellKind::Mono, money(a, &c)),
-                            _ => dash(),
-                        };
-                        let tone = match state.as_str() {
-                            "done" => Tone::Ok,
-                            "parked" => Tone::Err,
-                            _ => Tone::Info,
-                        };
-                        let error = match last_error.filter(|e| !e.is_empty()) {
-                            Some(e) => text(CellKind::Mono, e),
-                            None if cleared => text(CellKind::Text, "mismatch cleared"),
-                            None => dash(),
-                        };
-                        Row {
-                            entity: None,
-                            cells: vec![
-                                text(CellKind::Ref, format!("{provider}:{payment_ref}")),
-                                text(CellKind::Mono, order_id),
-                                amount,
-                                toned(CellKind::Badge, state, Some(tone)),
-                                text(CellKind::Time, at),
-                                error,
-                            ],
-                            highlight: false,
-                            item: None,
-                            actions: Vec::new(),
-                        }
-                    },
-                )
-                .collect(),
-            page: PageInfo {
-                next_cursor: None,
-                size: LIST_CAP as u32,
-                total: Some(total.max(0) as u64),
-            },
-            filters: Vec::new(),
-            search_placeholder: None,
-            selectable: false,
-            list_columns_for: None,
-            list_columns_at: 0,
-            item_noun: Some(Noun::new("refund", "refunds")),
-        };
-        let mut body = PanelBody::new(Primitive::DataTable(table));
-        body.meta = Some("by payment ref".to_string());
-        Ok(body)
-    }
-
     async fn fake_provider(&self) -> Result<PanelBody, Error> {
         let (inbox, last, sessions, replaced): (i64, Option<String>, i64, Option<String>) =
             sqlx::query_as(PROVIDER_SQL)
@@ -1078,101 +573,6 @@ impl StoreAdmin {
             });
         }
         Ok(body)
-    }
-
-    async fn refund_target(&self, order_id: &str) -> Result<RefundTarget, Error> {
-        let order: Option<RefundOrderRow> = sqlx::query_as(REFUND_ORDER_SQL)
-            .bind(order_id)
-            .fetch_optional(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let Some((state, provider, payment_ref, total, currency)) = order else {
-            return Err(Error::not_found(format!("store: no order {order_id}")));
-        };
-        if let (true, Some(provider), Some(payment_ref)) =
-            (state == "paid" || state == "fulfilled", provider, payment_ref)
-        {
-            return Ok(RefundTarget {
-                provider,
-                payment_ref,
-                amount: total,
-                currency,
-                mismatch: false,
-            });
-        }
-        let mut found: Vec<(String, String, i64, String)> = sqlx::query_as(ORDER_MISMATCHES_SQL)
-            .bind(order_id)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        match (found.pop(), found.is_empty()) {
-            (Some((provider, payment_ref, amount, currency)), true) => Ok(RefundTarget {
-                provider,
-                payment_ref,
-                amount,
-                currency,
-                mismatch: true,
-            }),
-            _ => Err(Error::conflict(format!(
-                "store: order {order_id} has no single payment to refund; refund by payment ref"
-            ))),
-        }
-    }
-
-    async fn mismatch_target(&self, provider: &str, payment_ref: &str) -> Result<(String, RefundTarget), Error> {
-        let row: Option<(String, i64, String)> = sqlx::query_as(MISMATCH_SQL)
-            .bind(provider)
-            .bind(payment_ref)
-            .fetch_optional(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let (order_id, amount, currency) =
-            row.ok_or_else(|| Error::not_found(format!("store: no mismatched payment {provider}:{payment_ref}")))?;
-        Ok((
-            order_id,
-            RefundTarget {
-                provider: provider.to_string(),
-                payment_ref: payment_ref.to_string(),
-                amount,
-                currency,
-                mismatch: true,
-            },
-        ))
-    }
-
-    async fn refund(&self, order_id: &str) -> Result<InvokeOutcome, Error> {
-        let target = self.refund_target(order_id).await?;
-        if target.mismatch {
-            self.svc
-                .request_refund_payment(&target.provider, &target.payment_ref)
-                .await?;
-        } else {
-            self.svc.request_refund(order_id).await?;
-        }
-        Ok(done(format!("Refund of {} requested", target.payment_ref)))
-    }
-
-    async fn refund_by_ref(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let value = |key: &str| req.input.get(key).map(|v| v.trim()).unwrap_or("");
-        let (provider, payment_ref) = (value(FIELD_PROVIDER), value(FIELD_PAYMENT_REF));
-        let mut errors = BTreeMap::new();
-        if provider.is_empty() {
-            errors.insert(FIELD_PROVIDER.to_string(), "Enter the payment provider".to_string());
-        }
-        if payment_ref.is_empty() {
-            errors.insert(FIELD_PAYMENT_REF.to_string(), "Enter the payment ref".to_string());
-        }
-        if !errors.is_empty() {
-            return Ok(InvokeOutcome::FieldErrors(errors));
-        }
-        match self.svc.request_refund_payment(provider, payment_ref).await {
-            Ok(()) => Ok(done(format!("Refund of {payment_ref} requested"))),
-            Err(e) if e.status == Status::NotFound => Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
-                FIELD_PAYMENT_REF.to_string(),
-                "No refundable payment with that reference".to_string(),
-            )]))),
-            Err(e) => Err(e),
-        }
     }
 
     async fn set_secret(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
@@ -1271,110 +671,6 @@ impl StoreAdmin {
     }
 }
 
-fn product_row(r: ProductRow) -> Row {
-    let (id, source, external_ref, kind, title, price, currency, active, from, until, retired, level, held) = r;
-    let offer = match retired {
-        Some(at) => Cell {
-            more: vec![text(CellKind::Time, at)],
-            ..toned(CellKind::Badge, "retired", None)
-        },
-        None if active => toned(CellKind::Badge, "active", Some(Tone::Ok)),
-        None => toned(CellKind::Badge, "inactive", Some(Tone::Warn)),
-    };
-    let window = if from.is_some() || until.is_some() {
-        text(
-            CellKind::Time,
-            format!(
-                "{} → {}",
-                from.as_deref().unwrap_or("…"),
-                until.as_deref().unwrap_or("…")
-            ),
-        )
-    } else {
-        dash()
-    };
-    let own = source == SOURCE_OWN;
-    let actions = match (own, offer.value.as_str()) {
-        (false, _) => Vec::new(),
-        (true, "retired") => vec![EDIT_OFFER.to_string(), SET_STOCK.to_string()],
-        (true, _) => vec![EDIT_OFFER.to_string(), SET_STOCK.to_string(), RETIRE.to_string()],
-    };
-    let source_tone = (!own).then_some(Tone::Info);
-    Row {
-        entity: None,
-        cells: vec![
-            Cell {
-                more: vec![text(CellKind::Time, format!("{id} · {kind}"))],
-                ..text(CellKind::Text, title)
-            },
-            text(CellKind::Mono, external_ref.clone()),
-            toned(CellKind::Badge, source, source_tone),
-            text(CellKind::Mono, money(price, &currency)),
-            offer,
-            window,
-            toned(CellKind::Number, thousands(level), (level == 0).then_some(Tone::Err)),
-            text(CellKind::Number, thousands(held)),
-        ],
-        highlight: false,
-        item: Some(external_ref),
-        actions,
-    }
-}
-
-fn order_item_row(r: OrderRow) -> QueueItem {
-    let (id, user_id, state, total, currency, provider, payment_ref, created, reasons, sinces, has_mismatch) = r;
-    let attention = if reasons.is_empty() {
-        dash()
-    } else {
-        let mut cells = reasons.iter().zip(&sinces).flat_map(|(reason, since)| {
-            [
-                toned(CellKind::Badge, reason.replace('_', " "), Some(reason_tone(reason))),
-                text(CellKind::Time, format!("since {since}")),
-            ]
-        });
-        let first = cells.next().unwrap_or_else(dash);
-        Cell {
-            more: cells.collect(),
-            ..first
-        }
-    };
-    let payment = match (&provider, &payment_ref) {
-        (Some(p), Some(r)) => text(CellKind::Ref, format!("{p}:{r}")),
-        _ if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
-        _ => text(CellKind::Text, "no payment"),
-    };
-    let refundable = !reasons.is_empty() && (payment_ref.is_some() || has_mismatch);
-    QueueItem {
-        id,
-        entity: None,
-        state: state.clone(),
-        attempts: 0,
-        max_attempts: 0,
-        next_attempt_at: None,
-        last_error: None,
-        payload_preview: None,
-        actions: if refundable {
-            vec![REFUND.to_string()]
-        } else {
-            Vec::new()
-        },
-        cells: vec![
-            Cell {
-                link: Some(Link::Entity(EntityRef {
-                    kind: "user".to_string(),
-                    id: user_id.clone(),
-                })),
-                ..text(CellKind::User, user_id)
-            },
-            toned(CellKind::Badge, state.clone(), order_tone(&state)),
-            attention,
-            text(CellKind::Mono, money(total, &currency)),
-            payment,
-            text(CellKind::Time, created),
-        ],
-    }
-}
-
 #[async_trait]
 impl Provider for StoreAdmin {
     fn manifest(&self) -> Manifest {
@@ -1385,6 +681,7 @@ impl Provider for StoreAdmin {
         match req.contribution.as_str() {
             TILES => self.tiles().await,
             PRODUCTS => self.products(&req).await,
+            FAMILIES => self.families(&req).await,
             ORDERS => self.orders(&req).await,
             MISMATCHES => self.mismatches().await,
             REFUNDS => self.refunds().await,
@@ -1400,6 +697,10 @@ impl Provider for StoreAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
+        // Its caps are at most the general one, and it names the field that is over.
+        if req.action == EDIT_TEXTS {
+            return self.edit_texts(&req).await;
+        }
         if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
@@ -1423,6 +724,7 @@ impl Provider for StoreAdmin {
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
         match req.action.as_str() {
+            EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             REFUND => {
                 let order_id = order_item(req.item.as_deref())?;
                 let target = self.refund_target(order_id).await?;

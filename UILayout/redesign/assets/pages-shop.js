@@ -34,6 +34,22 @@ return [{ c: { module: "store", point: "entity.product.row_action", prim: "MenuA
   { label: p.retired ? "Already retired" : "Retire product…", icon: "ban", danger: true, disabled: p.retired ? "retired products stay retired" : undefined, run: "UI.toast('Retire…','info')" },
 ] }];
   });
+  UI.defineMenu("family", id => [{ c: { module: "store", point: "table.products.families.row_action", prim: "MenuAction" }, label: "store", items: [
+{ label: "Edit shop texts…", icon: "edit", run: `PAGES.shopTexts('${id}')` },
+  ] }]);
+  // An empty field shows the feed's text, which the placeholder gives; saving checks the revision the form was opened at.
+  P.shopTexts = id => {
+const f = S.families.find(x => x.id === id);
+const t = f.texts;
+const empty = (local, plain) => [0, 1].map(i => local[i] ? `From the feed: ${local[i]}` : local[1 - i] ? `The shop shows the ${["Polish", "English"][1 - i]} text while this is empty` : plain ? `While both languages are empty: ${plain}` : "");
+const pair = (key, label, cap, o = {}) => ["Polish", "English"].map((side, i) => ({ label: `${label} (${side})`, value: t[key][i], help: `At most ${cap} bytes; a Polish letter such as ż takes two.`, ...o, ...(o.empty ? { placeholder: o.empty[i] } : {}) }));
+UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("edit")}</div><div><h2>Shop texts: ${esc(f.name)}</h2></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
+  ...pair("name", "Name", 200, { empty: empty(f.feed || ["", ""], f.name) }), ...pair("tagline", "Tagline", 200), ...pair("badge", "Badge", 40),
+  ...pair("description", "Description", 4000, { type: "textarea", typeName: "text", empty: empty(["", ""], f.variants > 1 ? "each variant's own from the feed" : "") }), ...pair("care", "Care", 4000, { type: "textarea", typeName: "text" }),
+  { label: "Tags", type: "textarea", typeName: "text", value: t.tags, help: "One per line, Polish | English; a side may stay empty. At most 12 tags of 40 bytes." },
+  { label: "Specs", type: "textarea", typeName: "text", value: t.specs, help: "One per line, label: value, Polish | English; a side may stay empty. At most 24 lines and 4096 bytes in all, a label 60 and a value 120." },
+] })}<div class="muted" style="font-size:12px;margin-top:10px">${f.from ? `Written for product ${esc(f.from)} while it stood alone; saving keeps them for the family. ` : ""}${f.held ? `Product ${esc(f.held)} has texts of its own, held back until its sale starts on 2027-02-01 09:00 UTC; after that they show here, unless the family has its own. ` : ""}An empty field shows the feed's text in its language, or else the text in the other language.</div></div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('Shop texts saved')">Save texts</button></div>`);
+  };
   P.storeProducts = {
 meta: { nav: "store.products", crumbs: [shop, ["Products & offers"]] },
 render: () => {
@@ -54,8 +70,16 @@ render: () => {
         p.from || p.until ? `<span class="dim">${p.from || "…"} → ${p.until || "…"}</span>` : dash,
         p.level === 0 ? `<span style="color:var(--err);font-weight:600">0</span>` : String(p.level), p.held ? String(p.held) : dash, ""]),
       rowMenu: (r, i) => rowMenuBtn("product", st[i].ref), total: `${st.length} products`, page: "1 / 1" }) });
+  const wrote = f => f.from ? badge(`from ${f.from}`, "info") : f.at ? badge("written", "ok") : dash;
+  const shown = f => ["PL", "EN"].map((lang, i) => [lang, f.texts.name[i] || (f.feed || [])[i]]).filter(([, n]) => n).map(([lang, n]) => `${lang} ${esc(n)}`).join("<br>") || dash;
+  const fam = panel({ c: pg("store", "DataTable"), flush: true, title: "Families and shop texts",
+    body: `<div class="banner info">${icon("info")} The shop's own words, one row per family or per product standing alone. They win over the feed's texts field by field, and a sync never changes them.</div>` + table({ searchPlaceholder: "Name or reference",
+      cols: [{ label: "Family" }, { label: "Reference" }, { label: "Source" }, { label: "Variants", num: true }, { label: "Name in the shop" }, { label: "Shop texts" }, { label: "Edited" }, { label: "" }],
+      rows: S.families.map(f => [`<span style="font-weight:500">${esc(f.name)}</span><div class="muted" style="font-size:11.5px">${f.id}</div>`, mono(f.ref), badge(f.source, "info"),
+        `${f.variants}<div class="muted" style="font-size:11.5px">${f.onSale} on sale</div>`, shown(f), wrote(f), f.at ? dim(f.at) + `<div class="muted" style="font-size:11.5px">${f.by}</div>` : dash, ""]),
+      rowMenu: (r, i) => rowMenuBtn("family", S.families[i].id), total: `${S.families.length} families`, page: "1 / 1" }) });
   const note = `<div class="banner info">${icon("info")} ERP products come from the sync and cannot be edited here; their price, active flag and stock level follow the ERP. Skipped invalid ERP products are listed on the <a href="erp.html">ERP page</a>.</div>`;
-  return P.head("Products & offers", "The store catalog: a product, its fiat offer and its stock level.", "") + note + `<div class="grid g-tiles" style="margin:12px 0">${k}</div>` + t;
+  return P.head("Products & offers", "The store catalog: a product, its fiat offer and its stock level.", "") + note + `<div class="grid g-tiles" style="margin:12px 0">${k}</div><div class="stack">${t}${fam}</div>`;
 },
   };
 
