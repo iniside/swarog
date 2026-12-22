@@ -17,8 +17,9 @@ use crate::request_id::{retry_form, RequestTag, RetryForm};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 38] = [
+pub(crate) const TEMPLATES: [(&str, &str); 39] = [
     ("repositories.html", include_str!("templates/repositories.html")),
+    ("explore.html", include_str!("templates/explore.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
     ("repo-empty.html", include_str!("templates/repo-empty.html")),
@@ -169,7 +170,7 @@ struct RepositoryRow {
     open: Option<i64>,
 }
 
-/// The listed repositories whose name or description holds `filter` (ignoring case, surrounding blanks trimmed).
+/// The listed repositories whose name, description or a topic holds `filter` (ignoring case, surrounding blanks trimmed).
 pub(crate) fn matching<'a>(listing: &'a Listing<ListedRepository>, filter: &str) -> Vec<&'a ListedRepository> {
     let needle = filter.trim().to_lowercase();
     listing
@@ -183,12 +184,13 @@ pub(crate) fn matching<'a>(listing: &'a Listing<ListedRepository>, filter: &str)
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&needle)
+                || r.topics.iter().any(|topic| topic.to_lowercase().contains(&needle))
         })
         .collect()
 }
 
 /// The repositories page over `listing`; `visibility` draws the Public/Private column. Only the
-/// rows whose name or description holds `filter` (ignoring case) are drawn, the latest push first,
+/// rows whose name, description or a topic holds `filter` (ignoring case) are drawn, the latest push first,
 /// the rows with no push last, then by name; the head's count is the whole listing's. `open` holds the open merge
 /// requests counted per repository id (hex); a row with no entry shows "—".
 pub(crate) fn repositories(

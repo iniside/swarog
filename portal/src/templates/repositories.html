@@ -10,18 +10,16 @@
       <div class="page-head">
         <div class="grow">
           <h1>Repositories</h1>
-          <div class="muted">{% if user %}{{ count }} {{ "repository" if count == 1 else "repositories" }} you can access in {{ deployment or "—" }}. Access is set by a lead in Swarog Admin.{% else %}{{ count }} public {{ "repository" if count == 1 else "repositories" }} in {{ deployment or "—" }}. <a href="/login">Sign in</a> to see the private ones you have access to.{% endif %}</div>
+          <div class="muted">{{ count }} {{ "repository" if count == 1 else "repositories" }} you can access in {{ deployment or "—" }}. Access is set by a lead in Swarog Admin.</div>
         </div>
-        {%- if user %}
         <a class="btn primary" href="/new">New repository</a>
-        {%- endif %}
       </div>
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} repositories are shown: the list was cut at {{ cap }}.</div>
       {%- endif %}
       <div class="panel">
         <form class="tbl-toolbar" method="get" action="/repositories" role="search">
-          <input class="input" style="width: 280px" type="search" name="q" value="{{ filter }}" placeholder="Filter by name or description" aria-label="Filter repositories">
+          <input class="input" style="width: 280px" type="search" name="q" value="{{ filter }}" placeholder="Filter by name, description or topic" aria-label="Filter repositories">
           <span class="grow"></span>
           <span class="dim small">Sorted by last push</span>
         </form>
@@ -36,11 +34,11 @@
             </tbody>
           </table>
           {%- elif filter %}
-          <div class="state compact"><div class="state-title">No repositories match</div><div class="state-detail">No name or description holds <span class="mono">{{ filter }}</span>.</div></div>
+          <div class="state compact"><div class="state-title">No repositories match</div><div class="state-detail">No name, description or topic holds <span class="mono">{{ filter }}</span>.</div></div>
           {%- else %}
-          <div class="state compact"><div class="state-title">No repositories</div><div class="state-detail">{% if user %}You cannot read any repository yet. Ask a lead to add you.{% else %}There is no public repository yet. Sign in to see the ones you have access to.{% endif %}</div></div>
+          <div class="state compact"><div class="state-title">No repositories</div><div class="state-detail">You cannot read any repository yet. Ask a lead to add you.</div></div>
           {%- endif %}
         </div>
-        <div class="panel-foot"><span class="dim small">{% if not visibility %}Repositories you have no access to are not listed. Ask a lead to add you.{% elif user %}Private repositories you have no access to are not listed. Ask a lead to add you.{% else %}Private repositories are not listed. Sign in to see the ones you have access to.{% endif %}</span></div>
+        <div class="panel-foot"><span class="dim small">{% if visibility %}Private repositories{% else %}Repositories{% endif %} you have no access to are not listed. Ask a lead to add you.</span></div>
       </div>
 {% endblock %}

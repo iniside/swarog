@@ -81,8 +81,10 @@ pub(crate) struct State {
     /// the fields are put on its row of both lists and of the pins, over the fake loreserver's, and
     /// `lorehub.updateDetails` rewrites them.
     pub(crate) details: std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
-    /// `lorehub.publicList` answers this status, with `body` as its text.
+    /// `lorehub.publicList` and `lorehub.publicSearch` answer this status, with `body` as its text.
     pub(crate) public_status: Option<(StatusCode, String)>,
+    /// `lorehub.publicList` alone answers this status, with `body` as its text.
+    pub(crate) public_list_status: Option<(StatusCode, String)>,
     /// Every create, delete, member write, protect and visibility write answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
     /// A create's `visibility`; none set answers what the create asked for.
@@ -173,6 +175,7 @@ impl FakeGateway {
         let app = Router::new()
             .route("/lorehub/repositories/list", post(list))
             .route("/lorehub/public/repositories/list", post(public_list))
+            .route("/lorehub/public/repositories/search", post(public_search))
             .route("/lorehub/repositories", post(create))
             .route("/lorehub/repositories/{id}/delete", post(delete))
             .route("/lorehub/repositories/{id}/members/list", post(members))
@@ -546,12 +549,20 @@ async fn public_locks(
 /// default branch, no action and no pusher id.
 async fn public_list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lorehub/public/repositories/list".to_string(), &head, &body);
-    let public_status = fake.state.lock().unwrap().public_status.clone();
+    let public_status = {
+        let state = fake.state.lock().unwrap();
+        state.public_list_status.clone().or_else(|| state.public_status.clone())
+    };
     if let Some((status, text)) = status.or(public_status) {
         return (status, text).into_response();
     }
+    page(&fake, public_rows(&fake), &body, "repositories")
+}
+
+/// The fake loreserver's `public` repositories as `lorehub.publicList` answers them, before the added fields.
+fn public_rows(fake: &FakeGateway) -> Vec<serde_json::Value> {
     let public = fake.lore.state.lock().unwrap().public.clone();
-    let rows = public
+    public
         .iter()
         .filter_map(|r| {
             let id = hex(r)?;
@@ -563,8 +574,50 @@ async fn public_list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body)
                 "default_branch": r.default_branch_name,
             }))
         })
-        .collect();
-    page(&fake, rows, &body, "repositories")
+        .collect()
+}
+
+/// `lorehub.publicSearch`, or `public_status`: as the real op (`modules/lorehub/src/search.rs`), a query over the cap or
+/// with a NUL, a topic `updateDetails` would refuse and a cursor the fake did not give are Invalid; the rows of
+/// `public_rows` with the added fields that hold the query (ignoring case, in the name, description or a topic) and the
+/// topic, the latest push first, those never pushed last.
+async fn public_search(
+    Extract(fake): Extract<FakeGateway>,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, "/lorehub/public/repositories/search".to_string(), &head, &body);
+    let public_status = fake.state.lock().unwrap().public_status.clone();
+    if let Some((status, text)) = status.or(public_status) {
+        return (status, text).into_response();
+    }
+    let refused = |reason: &'static str| (StatusCode::BAD_REQUEST, reason).into_response();
+    let text = |key: &str| body[key].as_str().unwrap_or_default().to_string();
+    let query = text("query");
+    if query.len() > crate::limits::MAX_QUERY_BYTES || query.contains('\0') {
+        return refused(crate::reasons::MALFORMED_QUERY);
+    }
+    let topic = match text("topic") {
+        topic if topic.is_empty() => topic,
+        topic => match checked_details(&serde_json::Value::Null, &serde_json::json!([topic])) {
+            Ok((_, mut topics)) => topics.remove(0),
+            Err(reason) => return refused(reason),
+        },
+    };
+    let cursor = text("cursor");
+    if !cursor.is_empty() && cursor.parse::<usize>().is_err() {
+        return refused(crate::reasons::MALFORMED_CURSOR);
+    }
+    let query = query.to_lowercase();
+    let holds = |value: &serde_json::Value| value.as_str().is_some_and(|v| v.to_lowercase().contains(&query));
+    let mut rows = decorated(&fake, public_rows(&fake));
+    rows.retain(|row| {
+        let topics = row["topics"].as_array().cloned().unwrap_or_default();
+        (query.is_empty() || holds(&row["name"]) || holds(&row["description"]) || topics.iter().any(holds))
+            && (topic.is_empty() || topics.iter().any(|t| t.as_str() == Some(topic.as_str())))
+    });
+    rows.sort_by(|a, b| b["last_push_at"].as_str().cmp(&a["last_push_at"].as_str()));
+    paged(&fake, rows, &body, "repositories")
 }
 
 /// `lorehub.activity`: the page of `activity` after the offset `cursor`, `limit` clamped to 50, or `activity_status`. As the
@@ -664,16 +717,24 @@ pub(super) fn hex(r: &Repository) -> Option<String> {
         .map(|id| RepositoryId(id).hex())
 }
 
-/// The page of `rows` the request `body` asks for under `key`, each with the fake's added fields.
-fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json::Value, key: &str) -> Response {
-    let (bound, extra) = {
-        let state = fake.state.lock().unwrap();
-        (state.page, state.row.clone())
-    };
+/// `rows`, each with the fake's added fields and stored details.
+fn decorated(fake: &FakeGateway, mut rows: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let extra = fake.state.lock().unwrap().row.clone();
     for row in &mut rows {
         row.as_object_mut().unwrap().extend(extra.clone());
         stored_details(fake, row);
     }
+    rows
+}
+
+/// The page of `rows` the request `body` asks for under `key`, each with the fake's added fields.
+fn page(fake: &FakeGateway, rows: Vec<serde_json::Value>, body: &serde_json::Value, key: &str) -> Response {
+    paged(fake, decorated(fake, rows), body, key)
+}
+
+/// The page of `rows` the request `body` asks for under `key`.
+fn paged(fake: &FakeGateway, rows: Vec<serde_json::Value>, body: &serde_json::Value, key: &str) -> Response {
+    let bound = fake.state.lock().unwrap().page;
     let start: usize = body["cursor"].as_str().unwrap_or_default().parse().unwrap_or(0);
     let mut limit = body["limit"].as_u64().unwrap_or(0) as usize;
     if bound > 0 {

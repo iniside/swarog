@@ -402,6 +402,26 @@ impl Gateway {
         Ok(listing)
     }
 
+    /// One `lorehub.publicSearch` page (the API key alone) and the cursor of the next, empty on the last; every row is
+    /// marked public. An id that is not 32 lowercase hex digits is skipped.
+    pub(crate) async fn public_search(
+        &self,
+        query: &str,
+        topic: &str,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<(Vec<ListedRepository>, String), OpError> {
+        const PATH: &str = "lorehub/public/repositories/search";
+        let body = serde_json::json!({ "query": query, "topic": topic, "cursor": cursor, "limit": limit });
+        let page: RepositoryPage = self.call(PATH, None, &body).await?;
+        let rows = page.repositories.into_iter().filter_map(|r| listed(PATH, r));
+        let rows = rows.map(|mut row| {
+            row.public = true;
+            row
+        });
+        Ok((rows.collect(), page.next))
+    }
+
     /// The names of the repositories on the first `lorehub.list` page ([`LIST_PAGE`] rows) of the user whose access
     /// token is `bearer`, by id, and whether the list goes on past it.
     pub(crate) async fn repository_names(&self, bearer: &str) -> Result<(HashMap<String, String>, bool), OpError> {

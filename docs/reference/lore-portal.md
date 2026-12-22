@@ -1,7 +1,7 @@
 # Lore portal
 
 The Lore portal is a server-rendered web front (a backend for the browser) where a signed-in user browses the Lore
-repositories they may read: the repositories list, a repository's files and folders, a file (text, or metadata for
+repositories they may read: the repositories list, Explore, a repository's files and folders, a file (text, or metadata for
 anything else), history, a revision with its diff, and branches. Source: `portal/` (`portal/src/main.rs` and the
 modules it names). The plan it landed under:
 [lore-portal-login-browse](../plans/2026-12-08-1539-lore-portal-login-browse-plan.md).
@@ -54,11 +54,22 @@ empty repository's page shows description, topics and the date only. The Setting
 commas) together against the stored values the form was drawn from: changed ones answer a Conflict that shows the stored
 values and writes nothing. Its limits are copies of `lorehubapi`'s (`portal/src/limits.rs`, pinned by a lorehubapi test).
 
+**Explore.** `GET /explore` (`portal/src/explore_pages.rs`, in the navigation for everyone, mounted as the browse
+routes are) lists the public repositories that match `q` and `topic`, latest push first, with Next paging: one
+`lorehub.publicSearch` page of at most 100 rows with the API key alone, so a visitor's view can name no private
+repository. A refused query, topic or cursor answers 400 and a failed search 503 or 500 in the results panel, never "no
+match". A signed-in user with a query also sees, on the first page, up to 5 private matches of their own, from the list the
+Repositories page reads (up to 1,000, merged with the public list, under one read budget): its filter (name, description
+or topic) and the topic; a public one is left to the public results, and a row is marked Private only when the public list
+was read. A failed read says so in that panel. Every page's header has a "Search repositories"
+form to it. A visitor who asks for `/` or `/repositories` is sent there with `q`, and visitor pages link to Explore, not
+to Repositories. No page of the portal sets cache or crawler headers, Explore included.
+
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
 `public-viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
-menu; the repositories page lists the public repositories (`lorehub.publicList`, with the API key alone) with a Public
-badge (a signed-in list adds the Private ones the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
+menu; Explore stands where the repositories page does (a signed-in list shows a Public badge on the public ones, read
+from `lorehub.publicList`, beside the Private ones); a repository that is private or unknown answers the same "Not found — sign in to see private
 repositories" page. A visitor is limited per client address (`anonymous_limiter`); over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. The same holds for a public repository's Locks page, its merge request list, a merge request page and its Revisions and Files pages
 (`GET /r/{id}/locks`, `/r/{id}/merge-requests`, `/r/{id}/mr/{mr}`, `/revisions`, `/files`): read-only, through `lorehub.publicLocks` and

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,8 @@ impl Show {
 #[derive(Deserialize)]
 struct HomeParams {
     activity: Option<String>,
+    /// Carried to Explore for a visitor.
+    q: Option<String>,
 }
 
 /// One button of the activity filter.
@@ -472,11 +474,12 @@ async fn home(
     Extension(session): Extension<Option<Arc<Session>>>,
     params: Result<Query<HomeParams>, QueryRejection>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/repositories").into_response();
-    };
     // A query that does not parse shows All: the home always renders.
-    let show = Show::asked(params.ok().and_then(|Query(params)| params.activity).as_deref());
+    let (shown_to, q) = params.map_or((None, None), |Query(params)| (params.activity, params.q));
+    let Some(session) = session else {
+        return crate::explore_pages::visitor_redirect(q.as_deref());
+    };
+    let show = Show::asked(shown_to.as_deref());
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
     let me = session.user_id.as_str();

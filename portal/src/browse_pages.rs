@@ -58,6 +58,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/download/{*path}", get(download))
         .merge(history_pages::routes())
         .merge(home_pages::routes())
+        .merge(crate::explore_pages::routes())
 }
 
 /// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
@@ -212,6 +213,10 @@ async fn repositories(
 ) -> Response {
     // A query that does not parse (a repeated `q`, say) filters nothing: the list page always renders.
     let filter = params.ok().and_then(|Query(params)| params.q).unwrap_or_default();
+    // D10: a visitor's list of repositories is Explore.
+    if session.is_none() {
+        return crate::explore_pages::visitor_redirect(Some(&filter));
+    }
     match browse::repositories(&portal, session.as_deref()).await {
         Ok(listed) => {
             let filter = filter.as_str();

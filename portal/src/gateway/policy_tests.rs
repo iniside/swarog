@@ -39,6 +39,7 @@ const HELPERS: [(&str, &str); 2] = [
 const PATHS: &[(&str, &str)] = &[
     ("lorehub/repositories/list", "lorehub.list"),
     ("lorehub/public/repositories/list", "lorehub.publicList"),
+    ("lorehub/public/repositories/search", "lorehub.publicSearch"),
     ("lorehub/repositories", "lorehub.create"),
     ("lorehub/repositories/{}/delete", "lorehub.delete"),
     ("lorehub/repositories/{}/members/list", "lorehub.members"),

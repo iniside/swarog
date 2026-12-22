@@ -8,3 +8,6 @@ pub(crate) const MAX_DESCRIPTION_BYTES: usize = 4096;
 pub(crate) const MAX_TOPICS: usize = 10;
 /// Bytes of a topic.
 pub(crate) const MAX_TOPIC_BYTES: usize = 32;
+/// Bytes of a search query.
+#[cfg(test)]
+pub(crate) const MAX_QUERY_BYTES: usize = 256;

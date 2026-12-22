@@ -18,6 +18,10 @@ pub(crate) const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository de
 pub(crate) const MALFORMED_TOPIC: &str = "lorehub: a topic is 1 to 32 letters a to z, digits and '-', with no '-' first or last";
 /// `lorehub.updateDetails`, Invalid: more than [`crate::limits::MAX_TOPICS`] different topics.
 pub(crate) const TOO_MANY_TOPICS: &str = "lorehub: a repository has at most 10 topics";
+/// `lorehub.publicSearch`, Invalid: the query is too long or holds a NUL.
+pub(crate) const MALFORMED_QUERY: &str = "lorehub: malformed search query";
+/// A list or search cursor the op did not give, Invalid.
+pub(crate) const MALFORMED_CURSOR: &str = "lorehub: malformed cursor";
 /// `lorehub.updateDetails`, Forbidden: the caller holds neither `admin` nor `owner` on the repository.
 #[rustfmt::skip]
 pub(crate) const MAY_NOT_EDIT_DETAILS: &str = "lorehub: editing a repository's description and topics needs admin or owner on the repository";

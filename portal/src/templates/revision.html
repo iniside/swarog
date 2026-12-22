@@ -39,7 +39,7 @@
             <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}">Cancel</a></div>
           </form>
 {%- endmacro %}
-{% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
+{% block crumbs %}{% if user is defined and user %}<a href="/repositories">Repositories</a>{% else %}<a href="/explore">Explore</a>{% endif %}<span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">

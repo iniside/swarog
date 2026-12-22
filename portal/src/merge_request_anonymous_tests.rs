@@ -303,8 +303,8 @@ async fn a_visitor_reads_a_public_merge_request_through_the_public_ops() {
         "the sign-in link in place of the comment box: {body}"
     );
     assert!(
-        !body.contains("<form") && !body.contains("csrf"),
-        "a visitor gets no form: {body}"
+        !body[body.find("<main").unwrap()..].contains("<form") && !body.contains("csrf"),
+        "a visitor gets no form besides the header's search box: {body}"
     );
     assert!(
         !body.contains("(you)") && !body.contains(HANDLE),

@@ -18,6 +18,7 @@ mod confirm_dialog;
 #[cfg(test)]
 mod confirm_dialog_tests;
 mod cursor_trail;
+mod explore_pages;
 mod file_highlight;
 mod file_types;
 mod gateway;

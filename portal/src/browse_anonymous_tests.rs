@@ -59,35 +59,6 @@ fn bearers(fake: &FakeLore, method: &str) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
-async fn an_anonymous_visitor_lists_only_the_public_repositories() {
-    let issuer = FakeIssuer::start().await;
-    let fake = lore();
-    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
-    let (status, body) = anonymous_page(&app, "/repositories", None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
-    assert!(!body.contains("private-tools"), "{body}");
-    assert!(body.contains("<th>Visibility</th>"), "{body}");
-    // No user token, no review call: the Open merge requests cell of every row is a dash.
-    assert!(
-        body.contains(r#"<th style="text-align: right">Open merge requests</th>"#),
-        "{body}"
-    );
-    assert_eq!(
-        body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#)
-            .count(),
-        2,
-        "{body}"
-    );
-    let calls = gateway.calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].path, "/lorehub/public/repositories/list");
-    assert!(calls[0].api_key.is_some() && calls[0].bearer.is_none(), "{calls:?}");
-    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
-    assert_eq!(issuer.anonymous(), 0, "listing mints no anonymous token");
-}
-
 /// Server HTML only: a signed-out topbar has the Sign in link and no Account menu, so boot.js
 /// finds no account anchor and must still insert the width switch and theme button.
 #[tokio::test]
@@ -95,7 +66,7 @@ async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_g
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
-    let (status, body) = anonymous_page(&app, "/repositories", None).await;
+    let (status, body) = anonymous_page(&app, "/explore", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#),
@@ -103,21 +74,6 @@ async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_g
     );
     assert!(!body.contains(r#"aria-label="Account menu""#), "{body}");
     assert!(crate::assets::BOOT_JS.contains("var anchor = account ? (account.closest(\".acct\") || account) : null;"));
-}
-
-#[tokio::test]
-async fn an_empty_public_list_lists_nothing_to_a_visitor() {
-    let issuer = FakeIssuer::start().await;
-    let fake = lore();
-    let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
-    fake.state.lock().unwrap().public.clear();
-    let (status, body) = anonymous_page(&app, "/repositories", None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(
-        !body.contains("shared-game") && !body.contains("private-tools"),
-        "{body}"
-    );
-    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
 #[tokio::test]
@@ -600,24 +556,6 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
 }
 
 #[tokio::test]
-async fn a_failing_public_list_gives_an_anonymous_visitor_its_error_page() {
-    let issuer = FakeIssuer::start().await;
-    let fake = lore();
-    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
-    // An unavailable gateway is the retry page, as an unavailable loreserver was; any other failure the error page.
-    for (answer, shown) in [
-        (StatusCode::SERVICE_UNAVAILABLE, StatusCode::SERVICE_UNAVAILABLE),
-        (StatusCode::INTERNAL_SERVER_ERROR, StatusCode::INTERNAL_SERVER_ERROR),
-    ] {
-        gateway.state.lock().unwrap().public_status = Some((answer, String::new()));
-        let (status, body) = anonymous_page(&app, "/repositories", None).await;
-        assert_eq!(status, shown, "{body}");
-        assert!(!body.contains("shared-game"), "{body}");
-    }
-    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
-}
-
-#[tokio::test]
 async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
@@ -638,12 +576,9 @@ async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
     let fake = lore();
     let (app, _, session, _) = anonymous_portal(&issuer, &fake, true).await;
     for _ in 0..LOGIN_BURST {
-        assert_eq!(
-            anonymous_get(&app, "/repositories", None).await.status(),
-            StatusCode::OK
-        );
+        assert_eq!(anonymous_get(&app, "/explore", None).await.status(), StatusCode::OK);
     }
-    let over = anonymous_get(&app, "/repositories", None).await;
+    let over = anonymous_get(&app, "/explore", None).await;
     assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(over.headers()[header::RETRY_AFTER], "1");
     // A session is not limited, and the sign-in limit is its own.
@@ -699,12 +634,12 @@ async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry()
 }
 
 #[tokio::test]
-async fn a_visitor_at_home_goes_to_the_repositories_list_and_a_signed_in_user_stays() {
+async fn a_visitor_at_home_goes_to_explore_and_a_signed_in_user_stays() {
     let issuer = FakeIssuer::start().await;
     let (app, _portal, session, _gateway) = anonymous_portal(&issuer, &lore(), true).await;
     let response = anonymous_get(&app, "/", None).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()[header::LOCATION], "/repositories");
+    assert_eq!(response.headers()[header::LOCATION], "/explore");
     let (status, body) = anonymous_page(&app, "/", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<h1>Home</h1>"), "{body}");

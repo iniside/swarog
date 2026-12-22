@@ -186,10 +186,10 @@ fn the_repositories_filter_keeps_name_or_description_matches_and_the_toolbar() {
     );
     let page = render(
         "repositories.html",
-        &pages::repositories(None, &listing, true, "<b>nothing", &Default::default(), NOW),
+        &pages::repositories(user(), &listing, true, "<b>nothing", &Default::default(), NOW),
     );
     assert!(
-        page.contains("No repositories match") && page.contains("Filter by name or description"),
+        page.contains("No repositories match") && page.contains("Filter by name, description or topic"),
         "{page}"
     );
     assert!(
@@ -455,7 +455,7 @@ fn the_empty_repository_page_has_the_tabs_and_the_quick_start_from_login_to_push
 }
 
 #[test]
-fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_badges() {
+fn the_repositories_page_draws_the_visibility_badges_and_the_footer() {
     let mut private = repo(2, "ashfall-art", "art");
     private.public = false;
     let mut public = repo(1, "ashfall-game", "game");
@@ -466,28 +466,14 @@ fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_bad
     };
     let page = render(
         "repositories.html",
-        &pages::repositories(None, &listing, true, "", &Default::default(), NOW),
+        &pages::repositories(user(), &listing, true, "", &Default::default(), NOW),
     );
-    assert!(
-        page.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#),
-        "{page}"
-    );
-    assert!(page.contains("2 public repositories in emberline-prod"), "{page}");
     assert!(
         page.contains("<th>Visibility</th>") && page.contains(r#"<span class="badge info">Public</span>"#),
         "{page}"
     );
     assert!(page.contains(r#"<span class="badge plain">Private</span>"#), "{page}");
-    assert!(
-        page.contains("Private repositories are not listed. Sign in to see the ones you have access to."),
-        "{page}"
-    );
-    assert!(!page.contains("Signed in as") && !page.contains("/logout"), "{page}");
-    // Signed in, the footer is the mockup's; with no anonymous client there is no column.
-    let page = render(
-        "repositories.html",
-        &pages::repositories(user(), &listing, true, "", &Default::default(), NOW),
-    );
+    // The footer is the mockup's; with no anonymous client there is no column.
     assert!(
         page.contains("Private repositories you have no access to are not listed."),
         "{page}"

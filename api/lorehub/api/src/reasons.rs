@@ -117,9 +117,15 @@ mod tests {
             (
                 portal_limits::MAX_DESCRIPTION_BYTES,
                 portal_limits::MAX_TOPICS,
-                portal_limits::MAX_TOPIC_BYTES
+                portal_limits::MAX_TOPIC_BYTES,
+                portal_limits::MAX_QUERY_BYTES
             ),
-            (crate::MAX_DESCRIPTION_BYTES, crate::MAX_TOPICS, crate::MAX_TOPIC_BYTES)
+            (
+                crate::MAX_DESCRIPTION_BYTES,
+                crate::MAX_TOPICS,
+                crate::MAX_TOPIC_BYTES,
+                crate::MAX_QUERY_BYTES
+            )
         );
     }
 
@@ -134,6 +140,8 @@ mod tests {
         ),
         ("MALFORMED_TOPIC", portal::MALFORMED_TOPIC, super::MALFORMED_TOPIC),
         ("TOO_MANY_TOPICS", portal::TOO_MANY_TOPICS, super::TOO_MANY_TOPICS),
+        ("MALFORMED_QUERY", portal::MALFORMED_QUERY, super::MALFORMED_QUERY),
+        ("MALFORMED_CURSOR", portal::MALFORMED_CURSOR, super::MALFORMED_CURSOR),
         (
             "MAY_NOT_EDIT_DETAILS",
             portal::MAY_NOT_EDIT_DETAILS,

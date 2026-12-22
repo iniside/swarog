@@ -1,0 +1,69 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .repo-name { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>Explore</h1>
+          <div class="muted">Public repositories in {{ deployment or "—" }}.{% if not user %} <a href="/login">Sign in</a> to find the private ones you have access to.{% endif %}</div>
+        </div>
+      </div>
+      {%- if own %}
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Your repositories</div><div class="panel-tools"><a class="btn sm ghost" href="{{ own.all }}">All matches in your repositories</a></div></div>
+        <div class="panel-body flush">
+          {%- if own.failed %}
+          <div class="state compact err"><div class="state-title">Your repositories could not be read</div><div class="state-detail">This is not the same as no match. Try again in a moment.</div></div>
+          {%- elif own.rows %}
+          <table class="tbl">
+            <thead><tr><th>Name</th><th>Description</th><th>Visibility</th><th>Last push</th></tr></thead>
+            <tbody>
+              {%- for row in own.rows %}
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.visibility %}<span class="badge plain">{{ row.visibility }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-detail">No private match among the repositories searched.</div></div>
+          {%- endif %}
+        </div>
+        <div class="panel-foot"><span class="dim small">Up to 5 matches from the repositories you can access, on the first page only. Public ones are in the list below.{% if own.more %} Your list was cut at 1,000, so a match may be missing.{% endif %}</span></div>
+      </div>
+      <h2 style="margin: 16px 0 8px; font-size: 15px">Public repositories</h2>
+      {%- endif %}
+      <div class="panel">
+        <form class="tbl-toolbar" method="get" action="/explore" role="search">
+          <input class="input" style="width: 280px" type="search" name="q" value="{{ query }}" placeholder="Name, description or topic" aria-label="Search public repositories">
+          <input class="input mono" style="width: 180px" type="text" name="topic" value="{{ topic }}" placeholder="Topic" aria-label="Topic">
+          <button class="btn" type="submit">Search</button>
+          {%- if query or topic %}
+          <a class="btn ghost" href="/explore">Clear</a>
+          {%- endif %}
+          <span class="grow"></span>
+          <span class="dim small">Sorted by last push</span>
+        </form>
+        <div class="panel-body flush">
+          {%- if refused %}
+          <div class="state compact err"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">{{ refused.heading }}</div><div class="state-detail">{% if refused.failure %}The request failed with <span class="mono">{{ refused.failure.status }}</span>.{% if refused.failure.request_id %} Request id <span class="mono">{{ refused.failure.request_id }}</span>.{% endif %} {% endif %}{{ refused.detail }}</div>{% if refused.link %}<div style="margin-top: 10px"><a class="btn sm" href="{{ refused.link[1] }}">{{ refused.link[0] }}</a></div>{% endif %}</div>
+          {%- elif rows %}
+          <table class="tbl">
+            <thead><tr><th>Name</th><th>Description</th><th>Topics</th><th>Last push</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td class="wrap">{% if row.topics %}<div class="row" style="gap: 6px; flex-wrap: wrap">{% for topic in row.topics %}<a class="tag" href="{{ topic.href }}" style="text-decoration: none">{{ topic.name }}</a>{% endfor %}</div>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- elif query or topic %}
+          <div class="state compact"><div class="state-title">No public repositories match</div><div class="state-detail">{% if query and topic %}No public repository has <span class="mono">{{ query }}</span> in its name, description or topics and the topic <span class="mono">{{ topic }}</span>.{% elif query %}No public repository has <span class="mono">{{ query }}</span> in its name, description or topics.{% else %}No public repository has the topic <span class="mono">{{ topic }}</span>.{% endif %}</div></div>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No public repositories</div><div class="state-detail">There is no public repository yet.</div></div>
+          {%- endif %}
+        </div>
+        <div class="panel-foot"><span class="dim small">Private repositories are never listed here.</span>{% if next %}<span class="grow"></span><a class="btn sm" href="{{ next }}">Next</a>{% endif %}</div>
+      </div>
+{% endblock %}

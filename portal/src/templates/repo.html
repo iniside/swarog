@@ -19,7 +19,7 @@
     .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   </style>
 {% endblock %}
-{% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}{{ repo.on }}">{{ repo.name }}</a><span class="sep">/</span>{% block crumb_tail %}<span class="cur mono">{{ repo.branch }}</span>{% endblock %}{% endblock %}
+{% block crumbs %}{% if user is defined and user %}<a href="/repositories">Repositories</a>{% else %}<a href="/explore">Explore</a>{% endif %}<span class="sep">/</span><a class="mono" href="{{ repo.href }}{{ repo.on }}">{{ repo.name }}</a><span class="sep">/</span>{% block crumb_tail %}<span class="cur mono">{{ repo.branch }}</span>{% endblock %}{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">
