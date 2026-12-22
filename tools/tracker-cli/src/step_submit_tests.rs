@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use super::step_submit_fixtures::*;
-use super::{commit_and_push, never};
+use super::{commit_and_push, never, pattern_set};
 use crate::config::write_json;
 use crate::step_start::Baseline;
 use crate::test_support::{stub, Scripted};
@@ -128,6 +128,18 @@ fn a_never_path_is_refused_with_113_in_every_mode() {
         message.contains(".env.local") && message.contains("a.cpython-314.pyc") && !message.contains("portal"),
         "{message}"
     );
+}
+
+#[test]
+fn area_patterns_keep_case_and_read_a_trailing_slash_as_everything_below() {
+    let patterns = ["portal/".to_string(), "docs/*.md".to_string()];
+    let area = pattern_set(&patterns).expect("the area patterns");
+    for path in ["portal/a", "portal/b/c.js", "docs/guide.md"] {
+        assert!(area.is_match(path), "{path}");
+    }
+    for path in ["Portal/a", "portal", "docs/api/guide.md", "docs/guide.MD"] {
+        assert!(!area.is_match(path), "{path}");
+    }
 }
 
 #[test]

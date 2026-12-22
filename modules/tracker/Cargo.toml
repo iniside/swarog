@@ -50,6 +50,8 @@ tracing = { workspace = true }
 serde_json = { workspace = true }
 # The plan file format: a synced plan is rendered from its structure (documents.rs).
 planmarkdown = { workspace = true }
+# The area path syntax check (scope.rs).
+pathpatterns = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

@@ -11,36 +11,14 @@ use crate::service::{internal, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_
 
 pub(crate) const SAME_MODE: &str = "mode: the same as from_mode";
 
-fn is_relative(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    !pattern.starts_with(['/', '\\']) && !drive
-}
+const _: () = assert!(MAX_AREA_PATH_BYTES == pathpatterns::MAX_PATTERN_BYTES);
 
 pub(crate) fn check_patterns(patterns: &[String]) -> Result<(), Error> {
     if patterns.len() > MAX_AREA_PATHS {
         return Err(Error::invalid(format!("patterns: at most {MAX_AREA_PATHS}")));
     }
     for (i, pattern) in patterns.iter().enumerate() {
-        if pattern.is_empty() || pattern.len() > MAX_AREA_PATH_BYTES {
-            return Err(Error::invalid(format!(
-                "patterns[{i}]: 1 to {MAX_AREA_PATH_BYTES} bytes"
-            )));
-        }
-        if !is_relative(pattern) {
-            return Err(Error::invalid(format!("patterns[{i}]: a repository-relative path")));
-        }
-        if pattern.contains('\\') {
-            return Err(Error::invalid(format!(
-                "patterns[{i}]: a backslash; paths are /-separated"
-            )));
-        }
-        if pattern.split('/').any(|segment| segment == "..") {
-            return Err(Error::invalid(format!("patterns[{i}]: a .. segment")));
-        }
-        if pattern.chars().any(char::is_control) {
-            return Err(Error::invalid(format!("patterns[{i}]: a control character")));
-        }
+        pathpatterns::check_syntax(pattern).map_err(|err| Error::invalid(format!("patterns[{i}]: {err}")))?;
         if patterns[..i].contains(pattern) {
             return Err(Error::invalid(format!("patterns[{i}]: a repeat")));
         }

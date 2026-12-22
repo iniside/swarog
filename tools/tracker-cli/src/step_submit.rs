@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+use pathpatterns::{Case, Patterns};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -80,18 +81,8 @@ fn glob(pattern: &str) -> Result<Glob, globset::Error> {
     GlobBuilder::new(pattern).literal_separator(true).build()
 }
 
-fn pattern_set(patterns: &[String]) -> Result<GlobSet, Fail> {
-    let mut set = GlobSetBuilder::new();
-    for pattern in patterns {
-        let pattern = if pattern.ends_with('/') {
-            format!("{pattern}**")
-        } else {
-            pattern.clone()
-        };
-        set.add(glob(&pattern).map_err(|err| Fail::failed(format!("bad path pattern {pattern}: {err}")))?);
-    }
-    set.build()
-        .map_err(|err| Fail::failed(format!("bad path patterns: {err}")))
+fn pattern_set(patterns: &[String]) -> Result<Patterns, Fail> {
+    Patterns::compile(patterns, Case::Sensitive).map_err(|err| Fail::failed(format!("bad path pattern {err}")))
 }
 
 /// An extension of the step's scope: `kind` `path` (a pattern) or `area` (an area name).

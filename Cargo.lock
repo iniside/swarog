@@ -3834,6 +3834,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pathpatterns"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6407,6 +6415,7 @@ dependencies = [
  "lorehubapi",
  "lorehubevents",
  "opsapi",
+ "pathpatterns",
  "pgpipe",
  "planmarkdown",
  "reviewevents",
@@ -6425,6 +6434,7 @@ name = "tracker-cli"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "pathpatterns",
  "planmarkdown",
  "reqwest",
  "serde",

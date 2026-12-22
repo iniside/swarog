@@ -244,6 +244,8 @@ members = [
     "shared/sealing",
     # The characters a reader cannot see, refused in input by the review and shipping modules.
     "shared/invisible-chars",
+    # Path patterns (syntax and matching), used by the tracker CLI and the tracker module.
+    "shared/path-patterns",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
     # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
@@ -519,6 +521,8 @@ planmarkdown = { path = "shared/plan-markdown" }
 shellassign = { path = "shared/shell-assign" }
 sealing = { path = "shared/sealing" }
 invisiblechars = { path = "shared/invisible-chars" }
+pathpatterns = { path = "shared/path-patterns" }
+globset = { version = "0.4.22", default-features = false }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

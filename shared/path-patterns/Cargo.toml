@@ -1,0 +1,13 @@
+[package]
+name = "pathpatterns"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Repository path patterns (tracker area paths, code owners): the syntax check, matching and the question
+# whether a pattern can match below a folder. A shared/ crate: no workspace crate, no tokio, tonic or sqlx
+# (archcheck rule 24).
+[dependencies]
+globset = { workspace = true }
+thiserror = { workspace = true }
