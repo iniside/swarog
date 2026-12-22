@@ -6,11 +6,14 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::Revision;
 use serde::Serialize;
 
+use crate::confirm_dialog::confirm_href;
+use crate::gateway::review::{MergedSource, MAX_BRANCH_DELETIONS};
 use crate::lore::history::Divergence;
 use crate::merge_request_pages::query_value;
 use crate::pages::{ago, RepoView};
 use crate::pages_history::{first_line, hex, DAY_MS};
 use crate::review_pages::segment;
+use crate::source_branch::{rev, Notice, Outcome, Segment};
 use crate::views::{initials, Names, User};
 
 /// What one branch row is built from: the branch, its head revision (the one its `latest` names)
@@ -122,7 +125,63 @@ pub(crate) struct BranchesInput<'a> {
     pub(crate) names: &'a Names,
     /// The open merge requests of the repository; none when they were not read, so the page leaves the column out.
     pub(crate) merge_requests: Option<&'a OpenSources>,
+    /// The latest merged merge request of each row's branch, by branch id hex; none when not read.
+    pub(crate) merged: Option<&'a HashMap<String, MergedSource>>,
+    /// The caller may delete branches here: `write` on the repository, read as that user.
+    pub(crate) may_delete: bool,
+    /// The page was asked with the delete confirmation open.
+    pub(crate) confirm: bool,
+    /// What a bulk delete answered, or why it was not made.
+    pub(crate) result: Option<ResultPanel>,
+    pub(crate) notice: Option<Notice>,
     pub(crate) now_ms: u64,
+}
+
+/// The dialog that confirms the bulk delete, and `?confirm=` naming it.
+pub(crate) const DELETE_MERGED_DIALOG: &str = "delete-merged";
+
+/// The latest merged merge request of a row's branch.
+#[derive(Serialize)]
+struct RowMerged {
+    href: String,
+    number: i64,
+    /// The branch moved past the merged revision.
+    moved: bool,
+}
+
+/// A branch the confirmation lists.
+#[derive(Serialize)]
+struct Deletable {
+    merge_request: String,
+    name: String,
+    id: String,
+    head: String,
+    number: i64,
+}
+
+#[derive(Serialize)]
+struct DeleteDialog {
+    href: String,
+    action: String,
+    cancel: String,
+    open: bool,
+    rows: Vec<Deletable>,
+}
+
+/// The answer of a bulk delete, a row per branch asked.
+#[derive(Serialize)]
+pub(crate) struct ResultPanel {
+    pub(crate) title: String,
+    pub(crate) rows: Vec<ResultRow>,
+    /// How to bring the deleted branches back; empty when none was deleted.
+    pub(crate) restore: Vec<Segment>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ResultRow {
+    pub(crate) name: String,
+    #[serde(flatten)]
+    pub(crate) outcome: Outcome,
 }
 
 #[derive(Serialize)]
@@ -155,6 +214,8 @@ struct BranchRow {
     new_href: String,
     /// The open merge request from this branch, shown instead of the new merge request form.
     merge_request: Option<RowMergeRequest>,
+    /// The merged merge request, shown when no open one is.
+    merged: Option<RowMerged>,
 }
 
 #[derive(Serialize)]
@@ -194,6 +255,10 @@ pub(crate) struct BranchesPage {
     unread: usize,
     /// The Merge request column is drawn: the open merge requests were read.
     merge_column: bool,
+    /// The Delete merged branches button and its dialog, for a caller who may delete.
+    delete: Option<DeleteDialog>,
+    result: Option<ResultPanel>,
+    notice: Option<Notice>,
     /// The read of the open merge requests held them all: a branch without one shows "none".
     merge_complete: bool,
     cut: bool,
@@ -257,8 +322,14 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
         late,
         names,
         merge_requests,
+        merged,
+        may_delete,
+        confirm,
+        result,
+        notice,
         now_ms,
     } = input;
+    let mut deletable = Vec::new();
     let rows = inputs
         .iter()
         .map(|input| {
@@ -285,7 +356,33 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
                     number: mr.number,
                     draft: mr.draft,
                 });
+            let source = merged
+                .and_then(|merged| merged.get(&hex(&input.branch.id)))
+                .filter(|_| !is_default);
+            let moved = source.is_some_and(|m| !hex(&input.branch.latest).eq_ignore_ascii_case(&m.source_head));
+            if let Some(m) = source.filter(|m| !moved && m.in_use_by == 0) {
+                if deletable.len() < MAX_BRANCH_DELETIONS {
+                    deletable.push(Deletable {
+                        merge_request: m.merge_request_id.clone(),
+                        name: name.clone(),
+                        id: hex(&input.branch.id),
+                        head: rev(&m.source_head),
+                        number: m.number,
+                    });
+                }
+            }
+            let row_merged = source.filter(|_| merge_request.is_none()).map(|m| RowMerged {
+                href: format!("{}/mr/{}", repo.href, segment(&m.merge_request_id)),
+                number: m.number,
+                moved,
+            });
+            // A merged branch still where it was merged has nothing new to ask a merge for.
+            let new_href = match &row_merged {
+                Some(row) if !row.moved => String::new(),
+                _ => new_href,
+            };
             BranchRow {
+                merged: row_merged,
                 name: name.clone(),
                 default: is_default,
                 compare_href,
@@ -341,7 +438,24 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
             from.saturating_add(crate::pages_history::BRANCH_PAGE),
         )
     });
+    let delete = (may_delete && merged.is_some()).then(|| {
+        let href = branches_href(&base, query, show, from);
+        let with = |path: &str| match href.split_once('?') {
+            Some((_, params)) => format!("{path}?{params}"),
+            None => path.to_string(),
+        };
+        DeleteDialog {
+            action: with(&format!("{base}/delete-merged")),
+            href: confirm_href(&href, DELETE_MERGED_DIALOG),
+            cancel: href,
+            open: confirm,
+            rows: deletable,
+        }
+    });
     BranchesPage {
+        delete,
+        result,
+        notice,
         title: "Branches",
         tab: "branches",
         default_name: default.name.clone(),
@@ -354,7 +468,7 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
         previous,
         next,
         unread,
-        merge_column: merge_requests.is_some(),
+        merge_column: merge_requests.is_some() || merged.is_some(),
         merge_complete: merge_requests.is_some_and(|known| known.complete),
         cap: "1,000",
         rows,

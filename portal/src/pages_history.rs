@@ -25,7 +25,8 @@ use crate::review_pages::segment;
 use crate::views::{initials, Names, User};
 
 pub(crate) use crate::pages_branches::{
-    branches, stale, BranchCounts, BranchInput, BranchesInput, OpenSources, Show, SourceOf,
+    branches, stale, BranchCounts, BranchInput, BranchesInput, OpenSources, ResultPanel, ResultRow, Show, SourceOf,
+    DELETE_MERGED_DIALOG,
 };
 #[cfg(test)]
 pub(crate) use crate::pages_branches::{BranchesPage, STALE_AFTER_MS};

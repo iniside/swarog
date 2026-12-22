@@ -1,6 +1,7 @@
 //! A merge request's Conversation page, `GET /r/{id}/mr/{mr}` (open to a visitor without a session on a public repository,
 //! who sees no form), and its forms: `POST /r/{id}/mr/{mr}/comment` (a
-//! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers` and `edit`. A form
+//! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers`, `edit` and
+//! `delete-source-branch`. A merged or closed request still takes a reply and a resolve. A form
 //! checks the session's CSRF token before any call and sends its op once. An op that took it answers 303 to the page (its
 //! cursor kept), so a reload reads the page and never sends the op again; a refusal is the page read again with the
 //! op's refusal as a banner over the values sent.
@@ -20,9 +21,11 @@ use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
+use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::checks;
-use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, TimelineEvent};
+use crate::gateway::review::{
+    MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, SourceBranchDeletion, TimelineEvent,
+};
 use crate::gateway::OpError;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
@@ -32,12 +35,13 @@ use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_files::{compare, diff_pair};
 use crate::merge_request_panel::{head_revision, read_implements, HeadRevision, Implements};
 use crate::merge_request_revisions::source_history;
-use crate::merge_request_timeline::{read_timeline, timeline_row, TimelineRow};
+use crate::merge_request_timeline::{read_timeline, timeline_row, Source, TimelineRow};
 use crate::pages::{ago, encode_path, rfc3339_ms};
-use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
+use crate::pages_history::{binary_view, hex, BinaryView, DIFF_CAP_LABEL};
 use crate::read_budget;
 use crate::repository_names::{self, Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
+use crate::source_branch::{self, Notice, Segment};
 use crate::views::{initials, User, UNKNOWN_USER};
 use crate::{markdown, Portal};
 
@@ -58,12 +62,15 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/mr/{mr}/ready", post(ready))
         .route("/r/{id}/mr/{mr}/reviewers", post(reviewers))
         .route("/r/{id}/mr/{mr}/edit", post(edit))
+        .route("/r/{id}/mr/{mr}/delete-source-branch", post(delete_source))
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct PageParams {
     cursor: String,
+    /// The dialog to render open ([`crate::confirm_dialog`]).
+    confirm: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -129,6 +136,29 @@ struct Kept {
     reviewers: Option<String>,
     edit: Option<(String, String)>,
     open: &'static str,
+    /// Why the source branch was not deleted.
+    refused_delete: Option<SourceBranchDeletion>,
+    /// The reopen was refused because the source branch is gone.
+    source_gone: bool,
+}
+
+/// The dialog that confirms the delete of the source branch, and `?confirm=` naming it.
+const DELETE_DIALOG: &str = "delete-source";
+/// `reviewapi`'s Conflict reason for a reopen whose source branch was deleted.
+const REOPEN_SOURCE_DELETED: &str = "the source branch was deleted; bring it back before you reopen";
+
+/// The source branch of a merged merge request as the foot of its merge box says it.
+#[derive(Serialize)]
+struct Cleanup {
+    /// The caller may delete the branch now: the foot has the button and the page its dialog.
+    offer: bool,
+    foot: Vec<Segment>,
+    name: String,
+    /// The branch id, and the head the dialog names.
+    id: String,
+    head: String,
+    number: i64,
+    stays: Vec<Segment>,
 }
 
 /// What every page of a merge request shows over its tabs.
@@ -147,6 +177,8 @@ pub(crate) struct Head {
     description: String,
     labels: Vec<String>,
     comments: i64,
+    /// The merge request is open and its source branch was deleted.
+    source_deleted: bool,
 }
 
 #[derive(Serialize)]
@@ -202,7 +234,10 @@ pub(crate) struct May {
     review: bool,
     close: bool,
     reopen: bool,
+    /// Open a new thread.
     comment: bool,
+    /// Answer and resolve a thread that is there, in every state.
+    reply: bool,
 }
 
 /// What the page counts of the merge request beside its comments, each none when its read failed or missed
@@ -252,6 +287,10 @@ struct ConversationPage {
     /// The statuses of the source head; none when the gateway answers without checks.
     checks: Option<checks::Panel>,
     banner: Option<Banner>,
+    /// A refused delete or reopen.
+    notice: Option<Notice>,
+    /// The foot of a merged request.
+    cleanup: Option<Cleanup>,
     comment: String,
     review_body: String,
     review_verdict: String,
@@ -285,12 +324,13 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
         state,
         author: named(&mr.author_handle),
         initials: initials(&mr.author_handle),
-        source: ends.source_name(),
+        source: ends.source_name(mr),
         target: ends.target_name(),
         opened: when(&mr.created_at, now),
         description: markdown::render(&mr.description, repo_href, "", ""),
         labels: mr.labels.clone(),
         comments: mr.comment_count,
+        source_deleted: mr.state == "open" && !mr.source_deleted_at.is_empty(),
     }
 }
 
@@ -339,9 +379,9 @@ pub(crate) fn read_only_threads(comments: &[ReviewComment], repo_href: &str, now
     threads(comments, false, &Kept::default(), repo_href, now)
 }
 
-/// `comments` (oldest first) grouped by their thread root; only an unresolved thread with its root on this page of an open
-/// merge request takes a reply or a resolve.
-fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str, now: u64) -> Vec<Thread> {
+/// `comments` (oldest first) grouped by their thread root; only an unresolved thread with its root on this page takes a
+/// reply or a resolve, from a caller who may (`answers`).
+fn threads(comments: &[ReviewComment], answers: bool, kept: &Kept, repo_href: &str, now: u64) -> Vec<Thread> {
     let mut threads: Vec<Thread> = Vec::new();
     let mut by_root: HashMap<String, usize> = HashMap::new();
     for comment in comments {
@@ -363,7 +403,7 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
                 } else {
                     String::new()
                 },
-                answerable: open && !comment.resolved,
+                answerable: answers && !comment.resolved,
                 reply,
             });
             continue;
@@ -445,6 +485,8 @@ struct Input<'a> {
     timeline: Vec<TimelineEvent>,
     kept: Kept,
     banner: Option<Banner>,
+    /// The caller may delete the source branch of this merged request now ([`deletable`]).
+    deletable: bool,
     now: u64,
 }
 
@@ -463,14 +505,29 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         timeline,
         kept,
         banner,
+        deletable,
         now,
     } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let may = may(mr, session);
     let head = head(mr, &ends, &repo_href, now);
-    let threads = threads(&view.comments, may.comment, &kept, &repo_href, now);
-    let timeline = timeline.iter().map(|ev| timeline_row(ev, &repo_href, now)).collect();
+    let threads = threads(&view.comments, may.reply, &kept, &repo_href, now);
+    let source = Source {
+        name: ends.source_name(mr),
+        id: &mr.source_branch,
+        head: &mr.source_head,
+    };
+    let timeline = timeline
+        .iter()
+        .map(|ev| timeline_row(ev, &source, &repo_href, now))
+        .collect();
+    let notice = kept
+        .refused_delete
+        .as_ref()
+        .map(|answer| source_branch::refused(answer, &source.name, &mr.source_head).1)
+        .or_else(|| kept.source_gone.then(|| reopen_refused(&source)));
+    let cleanup = (mr.state == "merged").then(|| cleanup(mr, &ends, &source.name, deletable));
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
     let cancel = if cursor.is_empty() {
@@ -537,6 +594,8 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         merge,
         checks,
         banner,
+        notice,
+        cleanup,
         comment: kept.comment,
         review_body: kept.review_body,
         review_verdict: kept.review_verdict,
@@ -561,6 +620,7 @@ pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
             close: false,
             reopen: false,
             comment: false,
+            reply: false,
         };
     };
     let open = mr.state == "open";
@@ -570,9 +630,98 @@ pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
         ready: author && open && mr.draft,
         review: !author && open,
         close: open,
-        reopen: mr.state == "closed",
+        // Refused by review without its source branch.
+        reopen: mr.state == "closed" && mr.source_deleted_at.is_empty(),
         comment: open,
+        reply: true,
     }
+}
+
+/// The banner of a reopen review refused because the source branch is gone.
+fn reopen_refused(source: &Source<'_>) -> Notice {
+    let mut text = vec![
+        source_branch::plain("Not reopened: the source branch "),
+        source_branch::branch(&source.name),
+        source_branch::plain(" no longer exists."),
+    ];
+    if let Some(command) = source_branch::restore_command(&source.name, source.id) {
+        text.extend([
+            source_branch::plain(" Bring it back first: "),
+            source_branch::mono(command),
+            source_branch::plain(format!(". {}", source_branch::ANOTHER_BRANCH)),
+        ]);
+    }
+    Notice { class: "err", text }
+}
+
+/// The foot of merged request `mr`, whose source branch is shown as `name`: that it is deleted, the delete the caller
+/// may ask for, or what was merged into.
+fn cleanup(mr: &MergeRequest, ends: &Ends, name: &str, deletable: bool) -> Cleanup {
+    let stays = source_branch::history_stays(name, &mr.source_branch);
+    let foot = if !mr.source_deleted_at.is_empty() {
+        let mut foot = vec![source_branch::plain("Source branch deleted. ")];
+        foot.extend(source_branch::history_stays(name, &mr.source_branch));
+        foot
+    } else if deletable {
+        let mut foot = vec![
+            source_branch::branch(name),
+            source_branch::plain(" is still at the merged revision. "),
+        ];
+        foot.extend(source_branch::history_stays(name, &mr.source_branch));
+        foot
+    } else {
+        vec![
+            source_branch::plain("Merged into "),
+            source_branch::branch(&ends.target_name()),
+            source_branch::plain("."),
+        ]
+    };
+    Cleanup {
+        offer: deletable,
+        foot,
+        name: name.to_string(),
+        id: mr.source_branch.clone(),
+        head: source_branch::rev(&mr.source_head),
+        number: mr.number,
+        stays,
+    }
+}
+
+/// Whether the caller of `session` may delete the source branch of `mr` now: merged, still at the merged revision, not
+/// the default branch, `write` on the repository and no open merge request using it. False when a read fails, or from a
+/// gateway without the ops, so the page offers nothing it cannot know.
+async fn deletable(
+    portal: &Portal,
+    session: &Session,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> bool {
+    let Some(source) = &ends.source else {
+        return false;
+    };
+    if mr.state != "merged"
+        || !mr.source_deleted_at.is_empty()
+        || !hex(&source.latest).eq_ignore_ascii_case(&mr.source_head)
+    {
+        return false;
+    }
+    let hex = repository.hex();
+    let read = async {
+        let opened = open(portal, Some(session), &hex).await?;
+        if !opened.writes() || opened.repo.opened_publicly() || source.id == opened.default_branch.id {
+            return Ok(false);
+        }
+        let token = token(session).await;
+        let merged = portal
+            .gateway
+            .review(&token)
+            .merged_by_source(&hex, std::slice::from_ref(&mr.source_branch))
+            .await?;
+        Ok::<_, BrowseError>(merged.iter().any(|m| m.branch == mr.source_branch && m.in_use_by == 0))
+    };
+    let what = format!("whether the source branch of merge request {} may be deleted", mr.id);
+    read_budget::within(COUNT_BUDGET, &what, read).await.unwrap_or(false)
 }
 
 /// The Files changed tab's count of `count` changed files, `cut` when the diff stopped at its cap: "9", or "1,000+".
@@ -760,8 +909,20 @@ async fn counts(
         .unwrap_or_default()
 }
 
-/// The page `at` names, read again, with `status`.
+/// The page `at` names, read again, with `status`. Boxed: its reads make a future too large to nest in each form
+/// handler's, which overflows the stack.
 async fn render(
+    portal: &Portal,
+    session: Option<&Session>,
+    at: &Shown<'_>,
+    kept: Kept,
+    banner: Option<Banner>,
+    status: StatusCode,
+) -> Response {
+    Box::pin(render_page(portal, session, at, kept, banner, status)).await
+}
+
+async fn render_page(
     portal: &Portal,
     session: Option<&Session>,
     at: &Shown<'_>,
@@ -781,7 +942,15 @@ async fn render(
     };
     let hex = repository.hex();
     let repo_href = format!("/r/{hex}");
-    let (reads, counts, timeline, implements) = tokio::join!(
+    let writer = session.filter(|_| bearer.is_some());
+    let deletable = async {
+        match writer {
+            // Boxed: it opens the repository, and inlined into a refused form's handler that overflows the stack.
+            Some(session) => Box::pin(deletable(portal, session, repository, &view.merge_request, &ends)).await,
+            None => false,
+        }
+    };
+    let (reads, counts, timeline, implements, deletable) = tokio::join!(
         merge_box::read(
             portal,
             session,
@@ -793,6 +962,7 @@ async fn render(
         counts(portal, session, repository, &view.merge_request, &ends),
         read_timeline(portal, bearer.as_deref(), &view.merge_request.id),
         read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
+        deletable,
     );
     let model = conversation(Input {
         session: session.filter(|_| bearer.is_some()),
@@ -808,6 +978,7 @@ async fn render(
         timeline,
         kept,
         banner,
+        deletable,
         now: now_ms(),
     });
     let mut response = page(portal, "merge-request.html", &model);
@@ -823,7 +994,16 @@ async fn view(
     Path((id, mr)): Path<(String, String)>,
     params: Result<Query<PageParams>, QueryRejection>,
 ) -> Response {
-    let cursor = params.map(|Query(params)| params.cursor).unwrap_or_default();
+    let params = params.map(|Query(params)| params).unwrap_or_default();
+    let cursor = params.cursor;
+    let kept = Kept {
+        open: if params.confirm == DELETE_DIALOG {
+            DELETE_DIALOG
+        } else {
+            ""
+        },
+        ..Kept::default()
+    };
     render(
         &portal,
         session.as_deref(),
@@ -832,7 +1012,7 @@ async fn view(
             mr: &mr,
             cursor: &cursor,
         },
-        Kept::default(),
+        kept,
         None,
         StatusCode::OK,
     )
@@ -1076,6 +1256,19 @@ async fn reopen(
     }
     let token = token(&session).await;
     let sent = portal.gateway.review(&token).reopen(&mr).await.map(drop);
+    if matches!(&sent, Err(OpError::Conflict(reason)) if reason == REOPEN_SOURCE_DELETED) {
+        tracing::warn!("Reopening merge request {mr} refused: its source branch is deleted");
+        let kept = Kept {
+            source_gone: true,
+            ..Kept::default()
+        };
+        let at = Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        };
+        return render(&portal, Some(&session), &at, kept, None, StatusCode::CONFLICT).await;
+    }
     answered(
         &portal,
         &session,
@@ -1089,6 +1282,76 @@ async fn reopen(
         Kept::default(),
     )
     .await
+}
+
+/// Asks review to delete the source branch of a merged request, once. 303 to the page when the branch is gone; else the
+/// page with why it was not deleted, or that the portal cannot tell when the answer was lost.
+async fn delete_source(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<PlainForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "delete source branch").await {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal
+        .gateway
+        .review(&token)
+        .delete_source_branches(std::slice::from_ref(&mr))
+        .await;
+    let unanswered = |result: &str| SourceBranchDeletion {
+        merge_request_id: mr.clone(),
+        result: result.to_string(),
+        ..SourceBranchDeletion::default()
+    };
+    let answer = match sent {
+        Ok(answers) => answers
+            .into_iter()
+            .find(|a| a.merge_request_id.eq_ignore_ascii_case(&mr))
+            .unwrap_or_else(|| unanswered("unknown")),
+        // The request may have reached review: the branch may be deleted.
+        Err(error @ (OpError::Unavailable(_) | OpError::Failed(_))) => {
+            tracing::warn!("delete source branch of merge request {mr}: {error}");
+            unanswered("unknown")
+        }
+        Err(error @ OpError::Forbidden(_)) => {
+            tracing::warn!("delete source branch of merge request {mr} refused: {error}");
+            unanswered("forbidden")
+        }
+        Err(error) => {
+            let at = Shown {
+                id: &id,
+                mr: &mr,
+                cursor: &form.cursor,
+            };
+            return answered(
+                &portal,
+                &session,
+                at,
+                Err(error),
+                "Deleting the branch",
+                Kept::default(),
+            )
+            .await;
+        }
+    };
+    let at = Shown {
+        id: &id,
+        mr: &mr,
+        cursor: &form.cursor,
+    };
+    if source_branch::deleted(&answer.result) {
+        return answered(&portal, &session, at, Ok(()), "Deleting the branch", Kept::default()).await;
+    }
+    tracing::warn!("delete source branch of merge request {mr} refused: {}", answer.result);
+    let status = source_branch::refused(&answer, "", "").0;
+    let kept = Kept {
+        refused_delete: Some(answer),
+        ..Kept::default()
+    };
+    render(&portal, Some(&session), &at, kept, None, status).await
 }
 
 async fn ready(
@@ -1201,6 +1464,10 @@ async fn edit(
 #[cfg(test)]
 #[path = "merge_request_pages_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "source_branch_tests.rs"]
+mod source_branch_tests;
 
 #[cfg(test)]
 #[path = "merge_request_provenance_tests.rs"]

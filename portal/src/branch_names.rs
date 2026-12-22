@@ -86,8 +86,12 @@ impl Ends {
         }
     }
 
-    pub(crate) fn source_name(&self) -> String {
-        shown(self.source.as_ref())
+    /// The source branch's name; for a deleted one, which no read by id names, the name review kept.
+    pub(crate) fn source_name(&self, mr: &MergeRequest) -> String {
+        match &self.source {
+            None if !mr.source_branch_name.is_empty() => mr.source_branch_name.clone(),
+            source => shown(source.as_ref()),
+        }
     }
 
     pub(crate) fn target_name(&self) -> String {

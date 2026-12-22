@@ -271,6 +271,8 @@ fn open() -> MergeRequest {
         merged_by_handle: String::new(),
         merge_revision: String::new(),
         comment_count: 0,
+        source_deleted_at: String::new(),
+        source_branch_name: String::new(),
     }
 }
 

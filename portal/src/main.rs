@@ -58,6 +58,7 @@ mod review_pages;
 mod revision_comments;
 mod session;
 mod shell;
+mod source_branch;
 mod tracker_docs_pages;
 mod tracker_duplicates_pages;
 mod tracker_item_detail;

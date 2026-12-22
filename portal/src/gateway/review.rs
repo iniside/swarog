@@ -40,6 +40,14 @@ pub(crate) struct MergeRequest {
     #[serde(default)]
     pub(crate) merge_revision: String,
     pub(crate) comment_count: i64,
+    /// When review found the source branch deleted, empty while it is not known to be; a gateway without it says
+    /// nothing.
+    #[serde(default)]
+    pub(crate) source_deleted_at: String,
+    /// The name of that deleted branch, which no listing holds; empty while `source_deleted_at` is, and when nobody
+    /// told review.
+    #[serde(default)]
+    pub(crate) source_branch_name: String,
 }
 
 /// One page of `review.list` (`reviewapi::MergeRequestPage`), newest first; `next_cursor` is empty on the
@@ -227,6 +235,40 @@ pub(crate) struct RepositoryRules {
     /// Read only: `review.setRules` ignores it. None from a gateway without checks.
     #[serde(default)]
     pub(crate) required_checks: Option<RequiredChecks>,
+    /// Read only, as `required_checks`. None from a gateway without the rule.
+    #[serde(default)]
+    pub(crate) branch_cleanup: Option<BranchCleanup>,
+}
+
+/// The rule "delete the source branch after a merge" (`reviewapi::BranchCleanup`); `revision` is `0` while it was never
+/// set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct BranchCleanup {
+    pub(crate) enabled: bool,
+    pub(crate) revision: i64,
+}
+
+/// What `review.deleteSourceBranches` did for one merge request (`reviewapi::SourceBranchDeletion`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct SourceBranchDeletion {
+    pub(crate) merge_request_id: String,
+    pub(crate) result: String,
+    pub(crate) branch_name: String,
+    pub(crate) head: String,
+    pub(crate) in_use_by: i64,
+}
+
+/// The latest merged merge request from one branch (`reviewapi::MergedSource`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct MergedSource {
+    pub(crate) branch: String,
+    pub(crate) merge_request_id: String,
+    pub(crate) number: i64,
+    pub(crate) source_head: String,
+    /// The open merge request, drafts included, that uses the branch; `0` for none.
+    pub(crate) in_use_by: i64,
 }
 
 /// A file the caller marked viewed, at the revision of its latest mark (`reviewapi::ViewedFile`).
@@ -304,6 +346,9 @@ pub(crate) struct RevisionCommentPage {
 }
 
 pub(crate) const MAX_REVISION_COMMENTS_LIMIT: i64 = 100;
+
+/// `reviewapi::MAX_BRANCH_DELETIONS`: the most merge requests one `review.deleteSourceBranches` call names.
+pub(crate) const MAX_BRANCH_DELETIONS: usize = 50;
 
 /// `reviewapi::MAX_MERGE_REVISIONS`: the most revision signatures one `review.byMergeRevisions` call names.
 pub(crate) const MAX_MERGE_REVISIONS: usize = 50;
@@ -602,6 +647,49 @@ impl Review<'_> {
             &serde_json::json!({ "contexts": contexts, "revision": revision }),
         )
         .await
+    }
+
+    /// Deletes the source branch of each of `ids` and answers one result each (`review.deleteSourceBranches`).
+    pub(crate) async fn delete_source_branches(&self, ids: &[String]) -> Result<Vec<SourceBranchDeletion>, OpError> {
+        let body = serde_json::json!({ "merge_request_ids": ids });
+        self.call("review/source-branches/delete", &body).await
+    }
+
+    /// Turns the branch cleanup rule of `repository` on or off when it is still at `revision`; Conflict otherwise
+    /// (`review.setBranchCleanup`, lorehub admin or owner).
+    pub(crate) async fn set_branch_cleanup(
+        &self,
+        repository: &str,
+        enabled: bool,
+        revision: i64,
+    ) -> Result<BranchCleanup, OpError> {
+        let path = format!(
+            "review/repositories/{}/branch-cleanup",
+            super::encode_segment(repository)?
+        );
+        self.call(&path, &serde_json::json!({ "enabled": enabled, "revision": revision }))
+            .await
+    }
+
+    /// The latest merged merge request from each of `branches` of `repository` that has one (`review.mergedBySource`,
+    /// anonymous: `review.publicMergedBySource`).
+    pub(crate) async fn merged_by_source(
+        &self,
+        repository: &str,
+        branches: &[String],
+    ) -> Result<Vec<MergedSource>, OpError> {
+        let repository = super::encode_segment(repository)?;
+        let body = serde_json::json!({ "branches": branches });
+        match self.bearer {
+            Some(_) => {
+                let path = format!("review/repositories/{repository}/merged-sources");
+                self.call(&path, &body).await
+            }
+            None => {
+                let path = format!("review/public/repositories/{repository}/merged-sources");
+                self.gateway.call(&path, None, &body).await
+            }
+        }
     }
 
     /// The statuses of `revision` in `repository` (`review.revisionStatuses`, anonymous:

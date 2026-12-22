@@ -15,7 +15,7 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
+use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository, UNKNOWN_BRANCH};
 use crate::browse_pages::{budgeted_counts, failed, now_ms, open_counting, page, signed_in};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::review::{
@@ -477,7 +477,11 @@ pub(crate) fn row(
         draft: mr.draft,
         labels: mr.labels.clone(),
         repository,
-        source: branch(&mr.repository, &mr.source_branch),
+        // A deleted branch is in no listing: review kept its name.
+        source: match branch(&mr.repository, &mr.source_branch) {
+            unknown if unknown == UNKNOWN_BRANCH && !mr.source_branch_name.is_empty() => mr.source_branch_name.clone(),
+            listed => listed,
+        },
         target: branch(&mr.repository, &mr.target_branch),
         author: mr.author_handle.clone(),
         initials: initials(&mr.author_handle),

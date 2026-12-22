@@ -41,7 +41,7 @@
         <div class="grow">
           <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">!{{ head.number }}</span></h1>
           <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
-            <span class="badge {{ head.badge }}">{{ head.state }}</span>
+            <span class="badge {{ head.badge }}">{{ head.state }}</span>{% if head.source_deleted %} <span class="badge err plain">source branch deleted</span>{% endif %}
             <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge {% if revisions_text %}{{ revisions_text }} from {% endif %}<span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
             <span class="dim">· opened {{ head.opened }}</span>
           </div>

@@ -7,6 +7,7 @@ use crate::history_pages::READS_TIME;
 use crate::merge_request_pages::{by, when};
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
+use crate::source_branch::{self, branch, history_stays, mono, person, plain, rev, Segment};
 use crate::{read_budget, Portal};
 
 /// Timeline events per page.
@@ -21,9 +22,10 @@ pub(crate) struct TimelineRow {
     handles: Vec<String>,
     removed: Vec<String>,
     file: String,
+    /// The rest of a row about the source branch.
+    tail: Vec<Segment>,
     rev_short: String,
     rev_href: Option<String>,
-    extra: String,
     when: String,
     /// `<agent type> · <model>` of a verdict; none without provenance.
     pub(crate) by: Option<String>,
@@ -49,7 +51,70 @@ fn timeline_rev(detail: &str, repo_href: &str) -> (String, Option<String>) {
     (short, href)
 }
 
-pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> TimelineRow {
+/// The source branch of the merge request a timeline is of.
+pub(crate) struct Source<'a> {
+    pub(crate) name: String,
+    pub(crate) id: &'a str,
+    /// The source head, which is what a merged request merged.
+    pub(crate) head: &'a str,
+}
+
+/// What the rule is called in Settings.
+const RULE: &str = "the repository rule “Delete the source branch after a merge”";
+
+/// "The source branch <name> was deleted[ at rev:X]" of a delete, or "<lead> ... but it had moved" when `head`, the one
+/// it was deleted at, is not the merged one: a push landed in the same moment.
+fn deletion(source: &Source<'_>, head: &str, by_rule: bool, actor: &str) -> Vec<Segment> {
+    let moved = !head.is_empty() && !head.eq_ignore_ascii_case(source.head);
+    let mut tail = Vec::new();
+    if actor.is_empty() {
+        tail.push(plain("The source branch "));
+        tail.push(branch(&source.name));
+        tail.push(plain(" was deleted"));
+    } else {
+        tail.push(plain("deleted the source branch "));
+        tail.push(branch(&source.name));
+    }
+    if moved {
+        if by_rule {
+            tail.push(plain(format!(" by {RULE}")));
+        }
+        tail.extend([
+            plain(", but it had moved: "),
+            mono(rev(head)),
+            plain(" was archived, not the merged "),
+            mono(rev(source.head)),
+            plain(". "),
+        ]);
+        tail.extend(history_stays(&source.name, source.id));
+        return tail;
+    }
+    if !head.is_empty() {
+        tail.push(plain(" at "));
+        tail.push(mono(rev(head)));
+    }
+    if by_rule {
+        tail.push(plain(format!(" by {RULE}")));
+    }
+    tail
+}
+
+/// A branch found gone after a delete was asked for, its answer lost: who deleted it is not known, so it says who asked,
+/// never who deleted.
+fn asked(source: &Source<'_>, head: &str, by: Option<Segment>) -> Vec<Segment> {
+    let mut tail = vec![plain("The source branch "), branch(&source.name), plain(" was deleted")];
+    if !head.is_empty() {
+        tail.push(plain(" at "));
+        tail.push(mono(rev(head)));
+    }
+    if let Some(by) = by {
+        tail.push(plain(", asked for by "));
+        tail.push(by);
+    }
+    tail
+}
+
+pub(crate) fn timeline_row(event: &TimelineEvent, source: &Source<'_>, repo_href: &str, now: u64) -> TimelineRow {
     let actor = event.actor_handle.trim().to_string();
     let empty = actor.is_empty();
     let when = when(&event.created_at, now);
@@ -61,9 +126,9 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
         handles: Vec::new(),
         removed: Vec::new(),
         file: String::new(),
+        tail: Vec::new(),
         rev_short: String::new(),
         rev_href: None,
-        extra: String::new(),
         when,
         by: None,
     };
@@ -191,8 +256,56 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
                 (false, false) => "overrode review blockers at",
             };
         }
-        other => {
-            row.extra = other.to_string();
+        "source_deleted" => {
+            row.tone = " err";
+            row.icon = "err";
+            row.actor.clear();
+            row.tail = vec![plain("The source branch "), branch(&source.name), plain(" was deleted")];
+        }
+        "source_restored" => {
+            row.actor.clear();
+            row.tail = vec![
+                plain("The source branch "),
+                branch(&source.name),
+                plain(" was restored"),
+            ];
+            if !event.detail.is_empty() {
+                row.tail.extend([plain(" at "), mono(rev(&event.detail))]);
+            }
+        }
+        "branch_deleted" => {
+            row.tail = deletion(source, &event.detail, false, &row.actor);
+        }
+        "branch_deleted_by_rule" => {
+            row.actor.clear();
+            row.tail = deletion(source, &event.detail, true, "");
+        }
+        "branch_deletion_asked" => {
+            let by = (!row.actor.is_empty()).then(|| person(&row.actor));
+            row.actor.clear();
+            row.tail = asked(source, &event.detail, by);
+        }
+        "branch_deletion_asked_by_rule" => {
+            row.actor.clear();
+            row.tail = asked(source, &event.detail, Some(plain(RULE)));
+        }
+        "branch_kept" => {
+            row.tone = " err";
+            row.icon = "err";
+            row.actor.clear();
+            row.tail = vec![
+                plain("The repository rule did not delete "),
+                branch(&source.name),
+                plain(format!(": {}", source_branch::kept(&event.detail))),
+            ];
+        }
+        // A kind this portal does not know: a line that says nothing wrong, never the kind's own name.
+        _ => {
+            row.lead = if row.actor.is_empty() {
+                "Updated the merge request"
+            } else {
+                "updated the merge request"
+            };
         }
     }
     row

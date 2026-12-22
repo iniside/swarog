@@ -777,3 +777,44 @@ async fn with_no_anonymous_client_the_repository_list_sends_a_visitor_to_sign_in
     );
     assert_eq!(v.page_review_calls(), Vec::new());
 }
+
+#[tokio::test]
+async fn a_visitor_sees_the_merged_request_of_a_branch_and_no_delete_control() {
+    let test = async {
+        let v = visit(true).await;
+        {
+            let mut state = v.gateway.state.lock().unwrap();
+            let mr = state
+                .reviews
+                .merge_requests
+                .iter_mut()
+                .find(|m| m["id"] == v.shared.as_str())
+                .unwrap();
+            mr["state"] = json!("merged");
+            mr["draft"] = json!(0);
+            mr["source_head"] = json!("02".repeat(32));
+        }
+        let (status, body) = v.page(&format!("/r/{SHARED}/mr/{}", v.shared), false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("Merged into <span class=\"ref\">main</span>."), "{body}");
+        assert!(!body.contains("Delete source branch"), "{body}");
+        let (status, body) = v.page(&format!("/r/{SHARED}/branches"), false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains(r#"<span class="badge accent">merged</span>"#), "{body}");
+        assert!(!body.contains("Delete merged branches"), "{body}");
+        let merged: Vec<_> = v
+            .gateway
+            .calls()
+            .into_iter()
+            .filter(|c| c.path.ends_with("/merged-sources"))
+            .map(|c| (c.path, c.bearer))
+            .collect();
+        assert_eq!(
+            merged,
+            [(format!("/review/public/repositories/{SHARED}/merged-sources"), None)]
+        );
+    };
+    tokio::time::timeout(Duration::from_secs(30), test)
+        .await
+        .expect("the test ran past its time limit");
+}

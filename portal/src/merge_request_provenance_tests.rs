@@ -90,7 +90,12 @@ fn a_reviewer_row_carries_the_verdict_provenance_whole_half_or_not() {
 
 #[test]
 fn only_a_reviewed_timeline_row_carries_provenance() {
-    let row = |e: &TimelineEvent| timeline_row(e, "/r", 0);
+    let source = Source {
+        name: "feature".to_string(),
+        id: "",
+        head: "",
+    };
+    let row = |e: &TimelineEvent| timeline_row(e, &source, "/r", 0);
     assert_eq!(
         row(&event("reviewed", "approve", "core-reviewer", "claude-opus-5-5"))
             .by

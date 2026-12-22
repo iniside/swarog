@@ -10,9 +10,9 @@ use std::time::Duration;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
-use axum::routing::get;
-use axum::{Extension, Router};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Form, Router};
 use futures::stream::{self, StreamExt as _};
 use lore_wire::lore::model::v1::{Address, Branch};
 use lore_wire::lore::thin_client::v1::Revision;
@@ -25,20 +25,25 @@ use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::checks;
 use crate::cursor_trail::trail_of;
-use crate::gateway::review::{ListFilter, MergeRevisionRef, RevisionStatus, MAX_MERGE_REVISIONS};
+use crate::gateway::review::{
+    ListFilter, MergeRevisionRef, MergedSource, RevisionStatus, SourceBranchDeletion, MAX_BRANCH_DELETIONS,
+    MAX_MERGE_REVISIONS,
+};
 use crate::gateway::{OpError, REVIEW_PAGE};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
+use crate::merge_request_pages::{checked, sentence};
 use crate::pages;
 use crate::pages_history::{
-    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, RevisionInput,
-    SourceOf, BRANCH_PAGE, DIFF_TIME, MAX_DIFFS,
+    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, ResultPanel,
+    ResultRow, RevisionInput, SourceOf, BRANCH_PAGE, DELETE_MERGED_DIALOG, DIFF_TIME, MAX_DIFFS,
 };
 use crate::read_budget;
 use crate::revision_comments::{self, Kept, RevisionParams, Target};
 use crate::session::Session;
+use crate::source_branch::{self, Notice, UNCONFIRMED};
 use crate::Portal;
 
 /// Revisions on one history page.
@@ -72,6 +77,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/history", get(history))
         .route("/r/{id}/rev/{signature}", get(revision))
         .route("/r/{id}/branches", get(branches))
+        .route("/r/{id}/branches/delete-merged", post(delete_merged))
 }
 
 #[derive(Deserialize)]
@@ -523,6 +529,15 @@ struct BranchesParams {
     show: Option<String>,
     /// The place of the page's first branch among those the filter and the segment keep.
     from: Option<usize>,
+    /// The dialog to render open.
+    confirm: Option<String>,
+}
+
+/// What a bulk delete leaves on the page it is shown over.
+#[derive(Default)]
+struct Deleted {
+    result: Option<ResultPanel>,
+    notice: Option<Notice>,
 }
 
 async fn branches(
@@ -533,8 +548,151 @@ async fn branches(
 ) -> Response {
     // A query that does not parse (a repeated `q`, a `from` that is not a number) is the first page of every branch.
     let params = params.map(|Query(params)| params).unwrap_or_default();
+    branches_page(&portal, session.as_deref(), &id, params, Deleted::default()).await
+}
+
+/// Deletes the merged branches the confirmation listed, in one call, and shows the page with a result for each. The
+/// form carries the merge request, name and id of each, in that order; only the id of the request is sent to review.
+async fn delete_merged(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    params: Result<Query<BranchesParams>, QueryRejection>,
+    Form(form): Form<Vec<(String, String)>>,
+) -> Response {
+    let values = |key: &str| -> Vec<String> {
+        form.iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .collect()
+    };
+    let csrf = values("csrf");
+    let Some(session) = session.as_deref() else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if let Some(refusal) = checked(
+        &portal,
+        session,
+        csrf.first().map(String::as_str),
+        &id,
+        "delete merged branches",
+    )
+    .await
+    {
+        return refusal;
+    }
+    let (requests, names, ids) = (values("mr"), values("branch"), values("id"));
+    if requests.is_empty()
+        || requests.len() > MAX_BRANCH_DELETIONS
+        || names.len() != requests.len()
+        || ids.len() != requests.len()
+    {
+        tracing::warn!("delete merged branches of {id} refused: the form does not list 1 to 50 branches");
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let token = session.login.lock().await.access_token.clone();
+    let sent = portal.gateway.review(&token).delete_source_branches(&requests).await;
+    let mut deleted = Deleted::default();
+    match sent {
+        Ok(answers) => deleted.result = Some(result_panel(&requests, &names, &ids, &answers)),
+        Err(error) => {
+            tracing::warn!("delete merged branches of {id}: {error}");
+            deleted.notice = Some(match &error {
+                // The request may have reached review: any of the branches may be deleted.
+                OpError::Unavailable(_) | OpError::Failed(_) => Notice::new("warn", UNCONFIRMED),
+                OpError::Forbidden(_) => Notice::new("err", "Deleting a branch needs write access to this repository."),
+                OpError::Invalid(reason) => Notice::new("err", sentence(reason)),
+                _ => return failed(&portal, Some(session), &BrowseError::from(error)).await,
+            });
+        }
+    }
+    let mut params = params.map(|Query(params)| params).unwrap_or_default();
+    params.confirm = None;
+    branches_page(&portal, Some(session), &id, params, deleted).await
+}
+
+/// A row per branch asked, in order; a request the answer leaves out may have been deleted.
+fn result_panel(
+    requests: &[String],
+    names: &[String],
+    ids: &[String],
+    answers: &[SourceBranchDeletion],
+) -> ResultPanel {
+    let mut restore = Vec::new();
+    let mut gone = 0;
+    let rows = requests
+        .iter()
+        .zip(names.iter().zip(ids))
+        .map(|(request, (name, id))| {
+            let unanswered = SourceBranchDeletion {
+                result: "unknown".to_string(),
+                ..SourceBranchDeletion::default()
+            };
+            let answer = answers
+                .iter()
+                .find(|a| a.merge_request_id.eq_ignore_ascii_case(request))
+                .unwrap_or(&unanswered);
+            if source_branch::deleted(&answer.result) {
+                gone += 1;
+                if let Some(command) = source_branch::restore_command(name, id) {
+                    if !restore.is_empty() {
+                        restore.push(source_branch::plain(", "));
+                    }
+                    restore.push(source_branch::mono(command));
+                }
+            }
+            ResultRow {
+                name: name.clone(),
+                outcome: source_branch::outcome(answer),
+            }
+        })
+        .collect();
+    if !restore.is_empty() {
+        let lead = if gone == 1 {
+            "To bring the deleted one back: "
+        } else {
+            "To bring the deleted ones back: "
+        };
+        restore.insert(0, source_branch::plain(lead));
+        restore.push(source_branch::plain(format!(". {}", source_branch::ANOTHER_BRANCH)));
+    }
+    ResultPanel {
+        title: format!("{gone} of {} deleted", requests.len()),
+        rows,
+        restore,
+    }
+}
+
+/// The latest merged merge request of each of `ids`, branch ids, as `session`'s user, or publicly without one; none
+/// when there is nothing to ask, or the read fails or runs late (a gateway without the op), so the page shows none.
+async fn merged_sources(
+    portal: &Portal,
+    bearer: Option<&str>,
+    repository: &str,
+    ids: &[String],
+) -> Option<HashMap<String, MergedSource>> {
+    if ids.is_empty() {
+        return None;
+    }
+    let review = portal.gateway.review_as(bearer);
+    let found = read_budget::within(
+        COUNT_BUDGET,
+        "the merged merge requests of the branches",
+        review.merged_by_source(repository, ids),
+    )
+    .await?;
+    Some(found.into_iter().map(|m| (m.branch.clone(), m)).collect())
+}
+
+async fn branches_page(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    params: BranchesParams,
+    deleted: Deleted,
+) -> Response {
+    let confirm = params.confirm.as_deref() == Some(DELETE_MERGED_DIALOG);
     let query = params.q.unwrap_or_default();
-    let session = session.as_deref();
     let show = match pages_history::Show::parse(params.show.as_deref().unwrap_or_default()) {
         pages_history::Show::Mine if session.is_none() => pages_history::Show::All,
         show => show,
@@ -542,7 +700,7 @@ async fn branches(
     let from = params.from.unwrap_or(0);
     let built =
         async {
-            let opened = open(&portal, session, &id).await?;
+            let opened = open(portal, session, id).await?;
             let now = now_ms();
             let needle = query.trim().to_lowercase();
             let listed: Vec<&Branch> = opened
@@ -564,7 +722,7 @@ async fn branches(
                     show => show,
                 }
             };
-            let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
+            let repository = RepositoryId::parse(id).map(|id| id.hex()).unwrap_or_default();
             let deadline = tokio::time::Instant::now() + READS_TIME;
             let (repo, default) = (&opened.repo, &opened.default_branch);
             // Active and Stale read the head of every branch the filter keeps: the page's reads when the segment needs
@@ -574,7 +732,7 @@ async fn branches(
                 if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
                     let reads = listed.iter().map(|branch| head_of(repo, branch)).collect();
                     let ((heads, late), open_sources) =
-                        tokio::join!(heads_by(reads, deadline), merge_requests(&portal, session, &repository));
+                        tokio::join!(heads_by(reads, deadline), merge_requests(portal, session, &repository));
                     let wanted = show == pages_history::Show::Stale;
                     let selected: Vec<usize> = (0..listed.len())
                 .filter(|&i| matches!(&heads[i], Ok(Some(revision)) if pages_history::stale(revision, now) == wanted))
@@ -609,7 +767,7 @@ async fn branches(
                     let ((mut details, late), (counted, _), open_sources) = tokio::join!(
                         gather(details, deadline),
                         heads_by(counting, tokio::time::Instant::now() + COUNT_BUDGET),
-                        merge_requests(&portal, session, &repository),
+                        merge_requests(portal, session, &repository),
                     );
                     details.resize_with(shown.len(), || (Err(()), None));
                     let mut heads: Vec<HeadRead> = (0..listed.len()).map(|_| Err(())).collect();
@@ -657,10 +815,19 @@ async fn branches(
                 .iter()
                 .filter_map(|input| input.head)
                 .map(|r| r.created_by.as_str());
-            let names = opened.accounts(&portal, session).await.names(authors).await;
+            let names = opened.accounts(portal, session).await.names(authors).await;
+            let asked: Vec<String> = shown
+                .iter()
+                .filter(|&&i| listed[i].id != default.id)
+                .map(|&i| pages_history::hex(&listed[i].id))
+                // Review refuses the whole call for one malformed id.
+                .filter(|id| branch_names::branch_id(id).is_some())
+                .collect();
+            let bearer = opened.bearer(session).await;
+            let merged = merged_sources(portal, bearer.as_deref(), &repository, &asked).await;
             Ok::<_, BrowseError>(pages_history::branches(BranchesInput {
-                user: signed_in(&portal, session).await,
-                repo: opened.view(&portal),
+                user: signed_in(portal, session).await,
+                repo: opened.view(portal),
                 default,
                 inputs: &inputs,
                 query: &query,
@@ -673,13 +840,18 @@ async fn branches(
                 late,
                 names: &names,
                 merge_requests: open_sources.as_ref(),
+                merged: merged.as_ref(),
+                may_delete: bearer.is_some() && opened.writes(),
+                confirm,
+                result: deleted.result,
+                notice: deleted.notice,
                 now_ms: now,
             }))
         }
         .await;
     match built {
-        Ok(model) => page(&portal, "branches.html", &model),
-        Err(error) => failed(&portal, session, &error).await,
+        Ok(model) => page(portal, "branches.html", &model),
+        Err(error) => failed(portal, session, &error).await,
     }
 }
 

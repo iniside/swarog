@@ -23,6 +23,7 @@ use crate::pages::encode_path;
 use crate::pages_history::unhex;
 use crate::read_budget;
 use crate::session::Session;
+use crate::source_branch;
 use crate::Portal;
 
 const _: () = assert!(DIFF_CAP == 1000, "the merge box's cut note names 1,000");
@@ -390,7 +391,7 @@ struct ChangeRequest {
     comment: String,
 }
 
-/// The box as the template draws it; `kind` picks its head: `merged`, `closed`, `draft`, `conflicts`,
+/// The box as the template draws it; `kind` picks its head: `merged`, `closed`, `source_deleted`, `draft`, `conflicts`,
 /// `changes`, `blocked`, `unknown`, `locked` or `ready`.
 #[derive(Serialize)]
 pub(crate) struct MergeBox {
@@ -402,6 +403,9 @@ pub(crate) struct MergeBox {
     by: String,
     /// A closed merge request's source branch was read: it still exists.
     source_exists: bool,
+    /// The source branch of an open or closed merge request was deleted, and the command that brings it back.
+    source_deleted: bool,
+    restore: Option<String>,
     when: String,
     revision: Option<String>,
     revision_short: String,
@@ -529,7 +533,7 @@ const MERGE_SUBCOMMANDS: [&str; 8] = [
 
 /// Whether `word` is one argument, unquoted and unchanged, in sh, cmd.exe and PowerShell, and never an option or a
 /// subcommand: ASCII letters, digits and `/ . _ -`, not empty, with no leading `-` and none of [`MERGE_SUBCOMMANDS`].
-fn shell_safe(word: &str) -> bool {
+pub(crate) fn shell_safe(word: &str) -> bool {
     !word.is_empty()
         && !word.starts_with('-')
         && !MERGE_SUBCOMMANDS.contains(&word)
@@ -728,10 +732,12 @@ pub(crate) fn merge_box(
         check_foot: required.foot,
         kind: "ready",
         icon: "ok",
-        source: ends.source_name(),
+        source: ends.source_name(mr),
         target: ends.target_name(),
         by: String::new(),
         source_exists: false,
+        source_deleted: false,
+        restore: None,
         when: String::new(),
         revision: None,
         revision_short: String::new(),
@@ -781,7 +787,18 @@ pub(crate) fn merge_box(
             (shown.kind, shown.icon) = ("closed", "muted");
             shown.by = mr.closed_by_handle.clone();
             shown.when = when(&mr.closed_at);
-            shown.source_exists = ends.source.is_some();
+            shown.source_deleted = !mr.source_deleted_at.is_empty();
+            shown.source_exists = !shown.source_deleted && ends.source.is_some();
+            if shown.source_deleted {
+                shown.restore = source_branch::restore_command(&shown.source, &mr.source_branch);
+            }
+            return shown;
+        }
+        // It blocks before anything a read could say, and there is nothing to merge with the client.
+        _ if !mr.source_deleted_at.is_empty() => {
+            (shown.kind, shown.icon) = ("source_deleted", "err");
+            shown.source_deleted = true;
+            shown.restore = source_branch::restore_command(&shown.source, &mr.source_branch);
             return shown;
         }
         _ => {}

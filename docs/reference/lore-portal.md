@@ -23,7 +23,8 @@ modules it names). The plan it landed under:
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
-  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility`, `/r/{id}/required-checks` and `/r/{id}/delete`,
+  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility`, `/r/{id}/required-checks`, `/r/{id}/branch-cleanup`
+  and `/r/{id}/delete`,
   each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
   `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
@@ -215,6 +216,24 @@ page's Create token form has "Report build statuses", off by default, refused wi
 without checks (no new fields, no status op) the pages draw no panel; a "not found" of the revision page's status read
 counts as that only when the page reads publicly or review answered its comments read, and otherwise is "Checks are
 unavailable".
+
+**Source branches** (`portal/src/source_branch.rs`). A merged or closed request still takes a reply and a resolve in a
+thread that is there. An open request whose `source_deleted_at` is set shows "source branch deleted", a merge box that
+says so and the `lore branch create <name> --id <id>` that brings it back; a closed one offers no Reopen, and a reopen
+review refuses says the same. A deleted branch is named by review's `source_branch_name`, on the request and in the
+lists; one deleted before review kept names shows "unknown branch". The timeline words the branch kinds, says "asked for
+by" and never "deleted by" where the delete's answer was lost, and draws a kind it does not know as "Updated the merge
+request".
+
+A merged request offers **Delete source branch** (`POST /r/{id}/mr/{mr}/delete-source-branch`,
+`review.deleteSourceBranches`) to a caller with `write` while the branch is at the merged revision, is not the default
+and no open request uses it (`review.mergedBySource`). The Branches page shows the merged request of each branch of the
+page from one such read (`review.publicMergedBySource` without a session) and offers **Delete merged branches**
+(`POST /r/{id}/branches/delete-merged`) over at most 50 of them, with a result for each. A refusal is shown with its
+reason; a lost answer is "Could not confirm the delete", never "nothing was deleted". Settings has a **Branch cleanup**
+form of its own (`POST /r/{id}/branch-cleanup`, `review.setBranchCleanup`, lorehub admin or owner) with its own
+revision, as Required checks. It does not say whether the server may delete branches: that is the answer of a delete and
+the timeline line of the rule. From a gateway without these ops the pages draw none of it.
 
 **New merge request** (`portal/src/merge_request_new.rs`). Reviewers are check boxes over
 `lorehub.reviewerCandidates` (read within 1 s) plus one text field for a handle not on the list. When the list is not

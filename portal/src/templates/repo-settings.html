@@ -168,6 +168,25 @@
             <div class="panel-foot"><span class="dim small">A build reports with a <a href="/profile">personal access token</a> limited to this repository with "Report build statuses". Anyone with write access can make one, so a required check guards against mistakes, not against a writer. Only lore admin or owner may save.</span></div>
           </div>
           {%- endif %}
+          {%- if cleanup %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Branch cleanup</div>{% if cleanup.meta %}<div class="panel-meta">{{ cleanup.meta }}</div>{% endif %}</div>
+            <div class="panel-body">
+              {%- if cleanup.banner %}
+              <div class="banner {{ cleanup.banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ cleanup.banner.tail }}</div></div>
+              {%- endif %}
+              {%- if not cleanup.unreadable %}
+              <form class="form" method="post" action="{{ repo.href }}/branch-cleanup" style="margin: 0">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_revision" value="{{ cleanup.revision }}">
+                <div class="stack" style="gap: 6px"><label class="row" style="gap: 8px"><input type="checkbox" name="enabled" value="on"{% if cleanup.enabled %} checked{% endif %}><span>Delete the source branch after a merge</span></label><div class="help">Off by default. History stays, and the branch can be brought back with the Lore client. A branch that moved, holds locks, is protected or is used by another open request is kept.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save branch cleanup</button></div>
+              </form>
+              {%- endif %}
+            </div>
+            <div class="panel-foot"><span class="dim small">Only lore admin or owner may save.</span></div>
+          </div>
+          {%- endif %}
           {%- if owns %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>

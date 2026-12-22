@@ -50,6 +50,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/rules", axum::routing::post(set_rules))
         .route("/r/{id}/required-checks", axum::routing::post(set_required_checks))
+        .route("/r/{id}/branch-cleanup", axum::routing::post(set_branch_cleanup))
         .route("/r/{id}/settings/tracker/create", axum::routing::post(create_tracker))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
@@ -132,6 +133,8 @@ struct SettingsPage {
     rules_banner: Option<Banner>,
     /// The Required checks panel; none from a gateway without checks.
     checks: Option<ChecksForm>,
+    /// The Branch cleanup panel; none from a gateway without the rule.
+    cleanup: Option<CleanupForm>,
     /// The repository's tracker project when one is linked and the caller reads it; none draws the create form.
     tracker: Option<TrackerPanel>,
     /// The banner of a refused create of the tracker project.
@@ -139,6 +142,62 @@ struct SettingsPage {
     /// The key the create form was sent with.
     tracker_key: String,
 }
+
+/// The Branch cleanup panel as drawn.
+#[derive(Default, Serialize)]
+struct CleanupForm {
+    /// The stored rule, `on` or `off`; empty when it was not read.
+    meta: &'static str,
+    /// The checkbox: the stored rule, or what a refused save sent.
+    enabled: bool,
+    /// The revision the form sends back.
+    revision: i64,
+    banner: Option<Banner>,
+    /// The rule could not be read: there is no form.
+    unreadable: bool,
+}
+
+/// What a refused save of the branch cleanup rule leaves for the panel.
+struct RefusedCleanup {
+    enabled: bool,
+    revision: i64,
+    text: String,
+    /// The rule changed since it was shown.
+    conflict: bool,
+}
+
+/// The panel over the stored rule in `rules` (none: the rules were not read) and a refused save.
+fn cleanup_form(rules: Option<&RepositoryRules>, refused: Option<RefusedCleanup>) -> Option<CleanupForm> {
+    let stored = match rules {
+        Some(rules) => Some(rules.branch_cleanup?),
+        None => None,
+    };
+    let mut form = CleanupForm::default();
+    if let Some(stored) = stored {
+        form.meta = if stored.enabled { "on" } else { "off" };
+        form.enabled = stored.enabled;
+        form.revision = stored.revision;
+    }
+    match refused {
+        // Only a conflict moves the form to the stored rule; any other refusal keeps what was sent.
+        Some(refused) if refused.conflict && stored.is_some() => {
+            form.banner = Some(Banner::err(refused.text));
+        }
+        Some(refused) => {
+            form.enabled = refused.enabled;
+            form.revision = refused.revision;
+            form.banner = Some(Banner::err(refused.text));
+        }
+        None if stored.is_none() => {
+            form.banner = Some(Banner::err(CLEANUP_UNAVAILABLE));
+            form.unreadable = true;
+        }
+        None => {}
+    }
+    Some(form)
+}
+
+const CLEANUP_UNAVAILABLE: &str = "Branch cleanup is unavailable right now. Try again later.";
 
 /// The Required checks panel as drawn.
 #[derive(Default, Serialize)]
@@ -397,6 +456,7 @@ struct Forms {
     details_changed: bool,
     rules_banner: Option<Banner>,
     checks: Option<RefusedChecks>,
+    cleanup: Option<RefusedCleanup>,
     tracker_banner: Option<Banner>,
     tracker_key: String,
 }
@@ -466,6 +526,15 @@ struct RulesForm {
 struct ChecksPost {
     csrf: Option<String>,
     contexts: String,
+    shown_revision: Option<i64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CleanupPost {
+    csrf: Option<String>,
+    /// Sent only when the box is ticked.
+    enabled: Option<String>,
     shown_revision: Option<i64>,
 }
 
@@ -726,6 +795,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         confirm: forms.confirm,
         rules_default: rules.as_ref().is_some_and(|rules| rules.revision == 0),
         checks: checks_form(rules.as_ref(), forms.checks),
+        cleanup: cleanup_form(rules.as_ref(), forms.cleanup),
         rules,
         rules_banner: forms.rules_banner,
         tracker,
@@ -1165,6 +1235,7 @@ async fn set_rules(
         override_allowed: form.override_allowed.is_some(),
         revision: 0,
         required_checks: None,
+        branch_cleanup: None,
     };
     let token = session.login.lock().await.access_token.clone();
     let error = match portal
@@ -1261,6 +1332,62 @@ async fn set_required_checks(
     };
     let forms = Forms {
         checks: Some(refused),
+        ..Forms::default()
+    };
+    settings_page(&portal, &session, &id, forms, status).await
+}
+
+/// Saves the branch cleanup rule against the revision the page showed and goes back to the Settings tab; a refusal is
+/// the Settings tab again with its banner, a Conflict with the stored rule in the form.
+async fn set_branch_cleanup(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    Form(form): Form<CleanupPost>,
+) -> Response {
+    let (session, repository) =
+        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set branch cleanup").await {
+            Ok(write) => write,
+            Err(response) => return *response,
+        };
+    let Some(revision) = form.shown_revision else {
+        tracing::warn!("set branch cleanup on {id} refused: the form does not carry the shown revision");
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let enabled = form.enabled.is_some();
+    let token = session.login.lock().await.access_token.clone();
+    let error = match portal
+        .gateway
+        .review(&token)
+        .set_branch_cleanup(&repository.hex(), enabled, revision)
+        .await
+    {
+        Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let (status, text) = match &error {
+        OpError::Conflict(_) => (
+            StatusCode::CONFLICT,
+            "Someone changed this rule since you opened this page. Nothing was saved. The form now shows the stored \
+             value: make your change again and save."
+                .to_string(),
+        ),
+        OpError::Forbidden(_) => (
+            StatusCode::FORBIDDEN,
+            "Only a lore admin or owner may change this rule.".to_string(),
+        ),
+        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, format!("The rule is refused: {reason}.")),
+        OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, CLEANUP_UNAVAILABLE.to_string()),
+        _ => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
+    };
+    tracing::warn!("set branch cleanup on {id} refused: {error}");
+    let forms = Forms {
+        cleanup: Some(RefusedCleanup {
+            enabled,
+            revision,
+            text,
+            conflict: matches!(error, OpError::Conflict(_)),
+        }),
         ..Forms::default()
     };
     settings_page(&portal, &session, &id, forms, status).await

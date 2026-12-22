@@ -93,6 +93,13 @@ const PATHS: &[(&str, &str)] = &[
     ("review/repositories/{}/merge-revisions", "review.byMergeRevisions"),
     ("review/merge-requests/{}/timeline", "review.timeline"),
     ("review/activity", "review.activity"),
+    ("review/source-branches/delete", "review.deleteSourceBranches"),
+    ("review/repositories/{}/branch-cleanup", "review.setBranchCleanup"),
+    ("review/repositories/{}/merged-sources", "review.mergedBySource"),
+    (
+        "review/public/repositories/{}/merged-sources",
+        "review.publicMergedBySource",
+    ),
     ("review/public/merge-requests/list", "review.publicList"),
     ("review/public/merge-requests/{}/get", "review.publicGet"),
     ("review/public/merge-requests/{}/timeline", "review.publicTimeline"),

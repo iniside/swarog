@@ -696,6 +696,11 @@ fn branches_with(
         late,
         names: &names,
         merge_requests,
+        merged: None,
+        may_delete: false,
+        confirm: false,
+        result: None,
+        notice: None,
         now_ms: NOW,
     })
 }
@@ -750,6 +755,11 @@ fn a_page_whose_reads_ran_late_says_loreserver_did_not_answer_in_time() {
             late: true,
             names: &names,
             merge_requests: None,
+            merged: None,
+            may_delete: false,
+            confirm: false,
+            result: None,
+            notice: None,
             now_ms: NOW,
         });
         let page = render("branches.html", &model);
@@ -1034,6 +1044,11 @@ fn the_toolbar_keeps_the_filter_and_segment_and_the_pager_links_the_pages_around
             late: false,
             names: &names,
             merge_requests: None,
+            merged: None,
+            may_delete: false,
+            confirm: false,
+            result: None,
+            notice: None,
             now_ms: NOW,
         })
     };

@@ -619,9 +619,12 @@ async fn a_branch_with_an_open_merge_request_or_draft_links_it_and_one_without_o
         r#"<td><span class="dim">none</span></td>"#,
         r#"<td><span class="dim">—</span></td>"#,
     );
-    assert_eq!(cells.iter().filter(|cell| *cell == none).count(), 2, "{page}");
+    // feature/done shows its merged request instead; the branch is past the merged head.
+    assert_eq!(cells.iter().filter(|cell| *cell == none).count(), 1, "{page}");
+    let merged = r#"<span class="badge accent">merged</span><div class="dim small">moved since</div></td>"#;
+    assert_eq!(cells.iter().filter(|cell| cell.ends_with(merged)).count(), 1, "{page}");
     assert_eq!(cells[0], dash, "the default branch: {page}");
-    // feature/done (merged) and feature/ask (closed) keep the form.
+    // feature/done (merged, moved since) and feature/ask (closed) keep the form.
     assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 2, "{page}");
     let mut asked: Vec<(String, String, i64)> = f
         .lists()

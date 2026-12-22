@@ -65,6 +65,17 @@ pub(crate) struct Reviews {
     pub(crate) overrides: BTreeMap<String, Value>,
     /// Answer as a gateway without checks: no new field and no status op.
     pub(crate) without_checks: bool,
+    /// What `review.deleteSourceBranches` answers for a merge request (`reviewapi::SourceBranchDeletion` without its
+    /// id), by merge request id; without one a merged request's branch is deleted.
+    pub(crate) deletions: BTreeMap<String, Value>,
+    /// The answer `review.deleteSourceBranches` gives instead of deleting, when set.
+    pub(crate) delete_refusal: Option<(StatusCode, &'static str)>,
+    /// The branch cleanup rule: enabled and revision.
+    pub(crate) cleanup: (bool, i64),
+    /// The answer `review.setBranchCleanup` gives instead of writing, when set.
+    pub(crate) cleanup_refusal: Option<(StatusCode, &'static str)>,
+    /// Answer as a gateway without source branch cleanup: no rule and none of its ops.
+    pub(crate) without_cleanup: bool,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -94,6 +105,11 @@ impl Default for Reviews {
             checks_refusal: None,
             overrides: BTreeMap::new(),
             without_checks: false,
+            deletions: BTreeMap::new(),
+            delete_refusal: None,
+            cleanup: (false, 0),
+            cleanup_refusal: None,
+            without_cleanup: false,
             next_id: 0,
             last_number: 0,
         }
@@ -551,8 +567,11 @@ impl Reviews {
             return Err(NO_THREAD);
         }
         let root = root.to_ascii_lowercase();
-        self.open(id)?;
-        if !root.is_empty() {
+        // A thread that is there is answered in every state; a new one only while open.
+        if root.is_empty() {
+            self.open(id)?;
+        } else {
+            self.find(id)?;
             self.thread_root(id, &root)?;
         }
         let comment = self.push_comment(id, body, &root);
@@ -591,7 +610,7 @@ impl Reviews {
             return Err(NO_THREAD);
         }
         let comment_id = comment_id.to_ascii_lowercase();
-        self.open(id)?;
+        self.find(id)?;
         let caller = self.caller_id.clone();
         let handle = self.handle_of(&caller);
         let root = self.thread_root(id, &comment_id)?;
@@ -722,6 +741,61 @@ impl Reviews {
         let rows = self.timeline_events.get(&id).cloned().unwrap_or_default();
         let (items, next_cursor) = page(rows, body)?;
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
+    }
+
+    fn delete_source(&mut self, id: &str) -> Value {
+        let mut answer = json!({
+            "merge_request_id": id, "result": "not_found", "branch_name": "", "head": "", "in_use_by": 0,
+        });
+        if let Some(set) = self.deletions.get(id) {
+            for (key, value) in set.as_object().into_iter().flatten() {
+                answer[key.as_str()] = value.clone();
+            }
+            return answer;
+        }
+        let caller = self.caller_id.clone();
+        let handle = self.handle_of(&caller);
+        let Ok(merge_request) = self.find(id) else {
+            return answer;
+        };
+        if merge_request["state"] != "merged" {
+            answer["result"] = json!("not_merged");
+            return answer;
+        }
+        merge_request["source_deleted_at"] = json!(NOW);
+        let head = text(merge_request, "source_head");
+        answer["result"] = json!("deleted");
+        answer["head"] = json!(head);
+        self.push_timeline(id, "branch_deleted", &caller, &handle, &head);
+        answer
+    }
+
+    fn merged_by_source(&self, repository: &str, branches: &[String]) -> Vec<Value> {
+        let number = |m: &Value| m["number"].as_i64().unwrap_or(0);
+        let here = || {
+            self.merge_requests
+                .iter()
+                .filter(move |m| m["repository"] == repository)
+        };
+        branches
+            .iter()
+            .filter_map(|branch| {
+                let merged = here()
+                    .filter(|m| m["state"] == "merged" && m["source_branch"] == *branch)
+                    .max_by_key(|m| number(m))?;
+                let in_use_by = here()
+                    .find(|m| m["state"] == "open" && (m["source_branch"] == *branch || m["target_branch"] == *branch))
+                    .map_or(0, number);
+                Some(json!({
+                    "branch": branch,
+                    "merge_request_id": merged["id"],
+                    "number": merged["number"],
+                    "source_head": merged["source_head"],
+                    "merged_at": merged["merged_at"],
+                    "in_use_by": in_use_by,
+                }))
+            })
+            .collect()
     }
 
     fn by_merge_revisions(&self, repository: &str, body: &Value) -> Answer {
@@ -897,6 +971,10 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/repositories/{id}/required-checks", post(set_required_checks))
+        .route("/review/source-branches/delete", post(delete_source_branches))
+        .route("/review/repositories/{id}/branch-cleanup", post(set_branch_cleanup))
+        .route("/review/repositories/{id}/merged-sources", post(merged_sources))
+        .route("/review/public/repositories/{id}/merged-sources", post(merged_sources))
         .route(
             "/review/repositories/{repository}/revisions/{revision}/statuses/list",
             post(revision_statuses),
@@ -1016,7 +1094,86 @@ async fn rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(b
         let (contexts, revision) = &state.reviews.required_checks;
         rules["required_checks"] = json!({ "contexts": contexts, "revision": revision });
     }
+    if !state.reviews.without_cleanup {
+        let (enabled, revision) = state.reviews.cleanup;
+        rules["branch_cleanup"] = json!({ "enabled": enabled, "revision": revision });
+    }
     Json(rules).into_response()
+}
+
+/// `review.deleteSourceBranches`: a result per id as `deletions` says, else the branch of a merged request is deleted.
+async fn delete_source_branches(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
+        return status.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    let reviews = &mut state.reviews;
+    if reviews.without_cleanup {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some(refusal) = reviews.delete_refusal {
+        return refusal.into_response();
+    }
+    let ids = texts(&body, "merge_request_ids");
+    if ids.len() > 50 {
+        return (INVALID, "at most 50 merge requests").into_response();
+    }
+    let answers: Vec<Value> = ids.iter().map(|id| reviews.delete_source(id)).collect();
+    Json(answers).into_response()
+}
+
+/// `review.mergedBySource` and its public twin.
+async fn merged_sources(
+    Extract(fake): Extract<FakeGateway>,
+    Path(repository): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
+        return fault;
+    }
+    let state = fake.state.lock().unwrap();
+    if state.reviews.without_cleanup {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let branches = texts(&body, "branches");
+    if branches.len() > 100 || branches.iter().any(|b| !is_lore_id(b)) {
+        return (INVALID, "branches must be at most 100 branch ids").into_response();
+    }
+    Json(state.reviews.merged_by_source(&repository, &branches)).into_response()
+}
+
+/// `review.setBranchCleanup`: Forbidden comes from the `cleanup_refusal` knob and the `revision` must be the stored
+/// one (Conflict).
+async fn set_branch_cleanup(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
+        return status.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    if let Some(refusal) = state.reviews.cleanup_refusal {
+        return refusal.into_response();
+    }
+    if body["revision"].as_i64() != Some(state.reviews.cleanup.1) {
+        return (
+            StatusCode::CONFLICT,
+            "the branch cleanup rule changed since it was read",
+        )
+            .into_response();
+    }
+    let next = (body["enabled"] == true, state.reviews.cleanup.1 + 1);
+    state.reviews.cleanup = next;
+    Json(json!({ "enabled": next.0, "revision": next.1 })).into_response()
 }
 
 /// `review.setRequiredChecks`: Forbidden comes from the `checks_refusal` knob and the `revision` must be the stored

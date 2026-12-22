@@ -30,6 +30,21 @@
       <div class="banner warn">Loreserver did not answer in time: some branches are shown without their head and movement.</div>
       {%- endif %}
       {%- endif %}
+      {%- if notice %}
+      <div class="banner {{ notice.class }}" style="margin-bottom: 12px"><div class="grow">{% for s in notice.text %}{{ s.text }}{% endfor %}</div></div>
+      {%- endif %}
+      {%- if result %}
+      <div class="panel" style="margin-bottom: 12px"><div class="panel-head"><div class="panel-title">{{ result.title }}</div></div>
+        <div class="panel-body flush"><table class="tbl"><thead><tr><th>Branch</th><th>Result</th></tr></thead><tbody>
+          {%- for row in result.rows %}
+          <tr><td class="mono small">{{ row.name }}</td><td class="wrap"><span class="badge {{ row.class }} plain">{{ row.badge }}</span> {{ row.reason }}</td></tr>
+          {%- endfor %}
+        </tbody></table></div>
+        {%- if result.restore %}
+        <div class="panel-foot"><span class="dim small">{% for s in result.restore %}{% if s.kind == "mono" %}<span class="mono" style="overflow-wrap: anywhere">{{ s.text }}</span>{% else %}{{ s.text }}{% endif %}{% endfor %}</span></div>
+        {%- endif %}
+      </div>
+      {%- endif %}
       <div class="panel">
         <form class="tbl-toolbar" method="get" action="{{ repo.href }}/branches" role="search">
           <input class="input" style="width: 260px" type="search" name="q" value="{{ query }}" placeholder="Filter branches" aria-label="Filter branches">
@@ -37,6 +52,9 @@
           <div class="seg">{% for s in segments %}<a{% if s.on %} class="on"{% endif %} href="{{ s.href }}">{{ s.label }}{% if s.count %} {{ s.count }}{% endif %}</a>{% endfor %}</div>
           <span class="grow"></span>
           <span class="dim small">Behind / ahead of <span class="ref">{{ default_name }}</span>, since fork</span>
+          {%- if delete %}
+          <a class="btn sm danger-ghost" href="{{ delete.href }}" data-open="delete-merged">Delete merged branches</a>
+          {%- endif %}
         </form>
         <div class="tbl-wrap"><table class="tbl">
           <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th>{% if merge_column %}<th>Merge request</th>{% endif %}<th></th></tr></thead>
@@ -53,9 +71,9 @@
               {%- endif %}
               <td>{% if row.default %}<span class="dim small">base</span>{% elif row.ab %}<div class="ab"><span class="n">{{ row.ab.behind }}</span><span class="bar l"><i style="width: {{ row.ab.behind_width }}px"></i></span><span class="bar r"><i style="width: {{ row.ab.ahead_width }}px"></i></span><span class="n">{{ row.ab.ahead }}</span></div>{% else %}<span class="dim">—</span>{% endif %}</td>
               {%- if merge_column %}
-              <td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> {% if row.merge_request.draft %}<span class="badge plain">draft</span>{% else %}<span class="badge info">open</span>{% endif %}{% elif row.default or not merge_complete %}<span class="dim">—</span>{% else %}<span class="dim">none</span>{% endif %}</td>
+              <td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> {% if row.merge_request.draft %}<span class="badge plain">draft</span>{% else %}<span class="badge info">open</span>{% endif %}{% elif row.merged %}<a class="mr-id" href="{{ row.merged.href }}">!{{ row.merged.number }}</a> <span class="badge accent">merged</span>{% if row.merged.moved %}<div class="dim small">moved since</div>{% endif %}{% elif row.default or not merge_complete %}<span class="dim">—</span>{% else %}<span class="dim">none</span>{% endif %}</td>
               {%- endif %}
-              <td style="text-align: right">{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}{% if row.merge_request %}<a class="btn sm ghost" href="{{ row.merge_request.href }}">Open</a>{% else %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}{% endif %}</span>{% endif %}</td>
+              <td style="text-align: right">{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}{% if row.merge_request %}<a class="btn sm ghost" href="{{ row.merge_request.href }}">Open</a>{% elif row.new_href %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}{% endif %}</span>{% endif %}</td>
             </tr>
             {%- else %}
             <tr><td colspan="{{ 7 if merge_column else 6 }}" class="dim">No branches.</td></tr>
@@ -64,4 +82,23 @@
         </table></div>
         <div class="panel-foot"><span class="dim small">Showing {{ count }} of {{ total }} {{ "branch" if total == "1" else "branches" }}.</span><span class="grow"></span><div class="pager">{% if previous %}<a class="btn sm" href="{{ previous }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
+      {%- if delete %}
+      <dialog class="modal" id="delete-merged" aria-labelledby="delete-merged-title" style="max-width: 760px"{% if delete.open %} open data-opened="1"{% endif %}>
+        {%- if delete.rows %}
+        <form method="post" action="{{ delete.action }}">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <div class="modal-head"><div class="grow"><b id="delete-merged-title">Delete {{ delete.rows | length }} merged {{ "branch" if delete.rows | length == 1 else "branches" }}?</b><div class="dim small">History stays, and each branch can be brought back: <span class="mono">lore branch create &lt;branch&gt; --id &lt;id&gt;</span>. A new branch of the same name is another branch.</div></div></div>
+          <div class="modal-body"><table class="tbl"><thead><tr><th>Branch</th><th>Head</th><th>Merged in</th><th>Branch id</th></tr></thead><tbody>
+            {%- for row in delete.rows %}
+            <tr><td class="mono small">{{ row.name }}<input type="hidden" name="mr" value="{{ row.merge_request }}"><input type="hidden" name="branch" value="{{ row.name }}"><input type="hidden" name="id" value="{{ row.id }}"></td><td class="mono small">{{ row.head }}</td><td class="mono small">!{{ row.number }}</td><td class="mono small" style="overflow-wrap: anywhere">{{ row.id }}</td></tr>
+            {%- endfor %}
+          </tbody></table></div>
+          <div class="modal-foot"><a class="btn" href="{{ delete.cancel }}" data-close>Cancel</a><button class="btn danger" type="submit">Delete {{ delete.rows | length }} {{ "branch" if delete.rows | length == 1 else "branches" }}</button></div>
+        </form>
+        {%- else %}
+        <div class="modal-body"><div class="state compact"><div class="state-title" id="delete-merged-title">No merged branches to delete</div><div class="state-detail">A branch is offered when it is still at its merged revision and no open request uses it.</div></div></div>
+        <div class="modal-foot"><a class="btn" href="{{ delete.cancel }}" data-close>Close</a></div>
+        {%- endif %}
+      </dialog>
+      {%- endif %}
 {% endblock %}
