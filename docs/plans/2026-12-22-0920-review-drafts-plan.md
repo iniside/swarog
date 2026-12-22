@@ -1,5 +1,5 @@
 # Review comments sent together as one review
-Version: 1
+Version: 2
 
 Priority: next
 Area: lore
@@ -35,7 +35,7 @@ Excluded: code owners (SWG-415), suggestions that apply a change, drafts on revi
 - **D6 Audit and webhooks** still see one event per comment and one for the review. A webhook receiver can now meet the verdict `comment` and the review id; the reference and the type's description in `webhook_source.rs` say so, with the declared version raised.
 - **D7 Mentions** are resolved when the review is sent, before the transaction: 10 handles per text as today, each distinct handle looked up once for the whole review, a few at a time. A draft sends nothing to anybody.
 - **D8 Portal.** Every new line comment form and every reply on an open request has two buttons: "Add to review" and "Comment now". Enter in a one-line field does not decide between them; the first button is "Add to review". Drafts show in place on Files changed and in a list in the "Finish your review" popover, marked "Pending, only you see it", with edit and delete.
-  The popover says how many comments go out and has "Comment" as a third choice. For the request's author it offers only that one. Everything works without script. When drafts cannot be read, the page says so and the popover sends none.
+  The popover says how many comments go out and has "Comment" as a third choice. For the request's author it offers only that one. Everything works without script. When drafts cannot be read, the page says so and the popover sends none. A closed or merged request has no popover; when its reader still has drafts there, the Conversation page shows them in a small list with delete only, since D2 keeps them readable.
 - **D9 A new push** leaves drafts where they are. They show like comments on an older revision, and are sent with the revision they were written on.
 - **D10 CLI.** Commands keep posting at once. `mr comment --draft` saves a draft, `mr drafts <id>` lists them, `mr drafts <id> --delete <draft>` removes one; `mr approve`, `mr request-changes`, `review pass` and `review reject` take `--with-drafts`, which sends the drafts read just before. Without the flag a verdict prints how many drafts stay unsent. `mr send-drafts <id> [<body>]` sends them with the verdict `comment`, which is also the way of the request's author.
   With `--with-drafts`, a read of the drafts that fails for any reason stops the command before the verdict, since an older server would ignore the list and take the verdict alone. Without the flag a failed count (older server, 403, timeout) prints a note and the verdict's exit code is unchanged. `--agent` and `--model` are refused with `--draft`: the review declares them.
