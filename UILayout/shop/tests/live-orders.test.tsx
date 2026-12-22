@@ -100,6 +100,19 @@ describe('my orders', () => {
     expect(screen.getByRole('link', { name: 'My orders' }).getAttribute('aria-current')).toBe('page');
   });
 
+  it('does not call an order over while the payment opened here may still arrive', async () => {
+    const attempt = (orderId: string) => JSON.stringify({ key: 'k', userId: 'ann', lines: [], method: null, at: 0, orderId, opened: true });
+    for (const state of ['pending', 'cancelled']) {
+      localStorage.setItem('kovan-live-order', attempt('o1'));
+      shop([[order('o1', { state })]]);
+      await open();
+      await screen.findByRole('list', { name: 'Your orders' });
+      expect(rows()[0]!.textContent).toContain('The payment is not confirmed yet');
+      expect(rows()[0]!.textContent).not.toMatch(/Not paid in time|Cancelled/);
+      cleanup();
+    }
+  });
+
   it('adds the next pages, keeping the rows and the focus', async () => {
     const server = shop([[order('o4'), order('o3')], [order('o3'), order('o2')], [order('o1')]]);
     await open();

@@ -5,7 +5,7 @@ import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
-import type { Address } from '../account/addresses';
+import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
 import { listDeliveryMethods, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
@@ -60,8 +60,6 @@ function Part({ title, change, to, children }: { title: string; change: string; 
     </section>
   );
 }
-
-const written = (a: Address) => [a.recipient, a.line1, a.line2, `${a.postal_code} ${a.city}`, a.country, a.phone].filter(Boolean);
 
 function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
   const x = useText(checkoutText);
@@ -205,7 +203,7 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
         {address ? (
           <>
             <address className="not-italic">
-              {written(address).map((row, at) => (
+              {addressLines(address).map((row, at) => (
                 <div key={at}>{row}</div>
               ))}
             </address>

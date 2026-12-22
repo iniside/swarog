@@ -6,6 +6,7 @@ import type { Tone } from '@kovan/ds/components/Feedback';
 import { OrderCard } from '@kovan/ds/components/Orders';
 import { Empty } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
+import { mayStillBePaid } from '../checkout/settle';
 import { orderText, stateName } from '../orderText';
 import type { LiveOrder } from '../orders';
 import { useMyOrders } from '../useMyOrders';
@@ -86,9 +87,9 @@ export function OrdersPage() {
   );
 }
 
-function tone(order: LiveOrder): Tone {
+function tone(order: LiveOrder, late: boolean): Tone {
   if (order.refunding) return 'info';
-  if (order.payable) return 'warning';
+  if (order.payable || late) return 'warning';
   if (order.state === 'paid' || order.state === 'fulfilled') return 'success';
   return order.state === 'chargeback' ? 'danger' : 'neutral';
 }
@@ -97,6 +98,7 @@ function Row({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
   const { moneyIn, date } = useI18n();
   const rest = order.lines.length - LINES;
+  const late = mayStillBePaid(order);
   return (
     <OrderCard
       title={
@@ -105,7 +107,7 @@ function Row({ order }: { order: LiveOrder }) {
         </Link>
       }
       date={order.createdAt === undefined ? '' : x.placed(date(order.createdAt))}
-      pills={<Badge tone={tone(order)}>{stateName(x, order)}</Badge>}
+      pills={<Badge tone={tone(order, late)}>{stateName(x, order, late)}</Badge>}
       thumbnails={
         <div className="flex min-w-0 flex-col gap-1">
           <ul className="flex flex-col gap-1">

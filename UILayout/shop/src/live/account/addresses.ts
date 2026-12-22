@@ -21,6 +21,9 @@ export interface Entry {
   is_default: boolean;
 }
 
+/** The lines an address is written in. */
+export const addressLines = (a: Address) => [a.recipient, a.line1, a.line2, `${a.postal_code} ${a.city}`, a.country, a.phone].filter(Boolean);
+
 export interface SavedAddress extends Entry {
   id: string;
 }

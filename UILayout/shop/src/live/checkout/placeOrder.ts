@@ -11,6 +11,7 @@ import { browserLock } from '../account/lock';
 import { loadMe } from '../account/me';
 import { clean, isOrderEmail } from '../account/rules';
 import { session } from '../account/session';
+import { useSettings } from '../../state/settings';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine } from '../orders';
 import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
@@ -147,7 +148,7 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
   let booked: Promise<unknown> = Promise.resolve();
   if (to) {
     try {
-      await setOrderAddress(id, to.address, to.email, userId);
+      await setOrderAddress(id, to.address, to.email, useSettings.getState().lang, userId);
     } catch (error) {
       if (statusOf(error) === 400) return { kind: 'addressRefused' };
       // The order is not this user's to send any more, or it is past sending.

@@ -8,7 +8,7 @@ import type { Attempt } from './attempt';
 import { retrying } from './Frame';
 import { checkoutText } from './text';
 
-const providerName = (provider: string, fake: string) => (provider === 'fake' ? fake : provider.charAt(0).toUpperCase() + provider.slice(1));
+export const providerName = (provider: string, fake: string) => (provider === 'fake' ? fake : provider.charAt(0).toUpperCase() + provider.slice(1));
 
 /** `attempt` is the order's record in this browser; `picked` what the customer chose here. */
 export function chooseProvider(attempt: Attempt | undefined, offered: string[], picked: string | undefined) {

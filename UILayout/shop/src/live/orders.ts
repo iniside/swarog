@@ -1,4 +1,5 @@
 /** The customer's orders and how they are paid (`api/store`: `Order`, `CheckoutSession`, `PaymentOption`). */
+import type { Lang } from '../api/contract/catalog';
 import { ApiError } from '../api/error';
 import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
@@ -27,6 +28,14 @@ export interface LiveOrder {
   linesTotal: number;
   delivery?: { key: string; names: LocalText; price: number };
   createdAt?: number;
+  /** When each of these happened, as the store keeps it; absent while it did not. */
+  paidAt?: number;
+  /** The provider whose payment paid the order. */
+  paidProvider?: string;
+  cancelledAt?: number;
+  refundRequestedAt?: number;
+  refundedAt?: number;
+  chargedBackAt?: number;
   /** A refund was asked for and is not made yet. */
   refunding: boolean;
   /** Why the shop has to look at it (`api/store`: AttentionReason). */
@@ -42,6 +51,10 @@ const fields = (value: unknown) => (typeof value === 'object' && value !== null 
 
 const list = (value: unknown) => (Array.isArray(value) ? value.map(fields) : []);
 const amount = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : undefined);
+const time = (value: unknown) => {
+  const at = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : undefined;
+};
 
 /** An answer that is no order leaves open what happened, as no answer does. `now` is the server's time of the answer. */
 function toOrder(value: unknown, now = Date.now()): LiveOrder {
@@ -51,7 +64,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
   const lines = list(body.lines).map((line) => ({ title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0 }));
   const delivery = fields(body.delivery);
-  const made = Date.parse(String(body.created_at ?? ''));
+  const made = time(body.created_at);
   const payable = known === 'pending' && typeof until === 'string';
   const left = payable ? Date.parse(until) - now : NaN;
   return {
@@ -66,7 +79,13 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     lines,
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0 } }),
-    ...(Number.isFinite(made) && { createdAt: made }),
+    createdAt: made,
+    paidAt: time(body.paid_at),
+    ...(typeof body.paid_provider === 'string' && { paidProvider: body.paid_provider }),
+    cancelledAt: time(body.cancelled_at),
+    refundRequestedAt: time(body.refund_requested_at),
+    refundedAt: time(body.refunded_at),
+    chargedBackAt: time(body.charged_back_at),
     refunding: typeof body.refund_requested_at === 'string' && typeof body.refunded_at !== 'string' && known !== 'refunded' && known !== 'chargeback',
     attention: list(body.attention).map((item) => String(item.reason)),
   };
@@ -103,7 +122,44 @@ export async function listOrders(cursor: string, as: string): Promise<{ orders: 
 
 export const cancelOrder = (id: string, as: string) => send('POST', `${path(id)}/cancel`, {}, as);
 
-export const setOrderAddress = (id: string, address: Address, email: string, as: string) => send('PUT', `/shipping/orders/${encodeURIComponent(id)}/address`, { address, email }, as);
+const shipping = (id: string) => `/shipping/orders/${encodeURIComponent(id)}`;
+
+/** `language` is that of the order's mails. Each call replaces all three, so it can be repeated. */
+export const setOrderAddress = (id: string, address: Address, email: string, language: Lang, as: string) =>
+  send('PUT', `${shipping(id)}/address`, { address, email, language }, as);
+
+const SHIPMENT_STATES = ['awaiting', 'shipped', 'delivered', 'cancelled'] as const;
+
+export interface LiveShipment {
+  status: (typeof SHIPMENT_STATES)[number];
+  /** Empty when there is none. */
+  tracking: string;
+  shippedAt?: number;
+  deliveredAt?: number;
+  cancelledAt?: number;
+  address: Address;
+}
+
+/** Undefined: there is no shipment to show. */
+export async function getShipment(id: string, as: string): Promise<LiveShipment | undefined> {
+  let body: Record<string, unknown>;
+  try {
+    body = fields(await send('GET', `${shipping(id)}/shipment`, undefined, as));
+  } catch (error) {
+    if (error instanceof Refused && error.status === 404) return undefined;
+    throw error;
+  }
+  const status = SHIPMENT_STATES.find((name) => name === body.status);
+  if (!status || typeof body.address !== 'object' || body.address === null) throw new Refused(0);
+  return {
+    status,
+    tracking: typeof body.tracking === 'string' ? body.tracking : '',
+    shippedAt: time(body.shipped_at),
+    deliveredAt: time(body.delivered_at),
+    cancelledAt: time(body.cancelled_at),
+    address: body.address as Address,
+  };
+}
 
 /**
  * The address to go to for `to`: a path on our own origin (the fake provider's page) or an absolute

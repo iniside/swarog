@@ -23,8 +23,11 @@ interface Order {
   session?: string;
   attention?: string[];
   until?: number;
+  /** What else the store says of it, and its shipment; none answers 404. */
+  more?: Record<string, unknown>;
+  shipment?: Record<string, unknown>;
 }
-type Route = 'guest' | 'checkout' | 'address' | 'pay';
+type Route = 'guest' | 'checkout' | 'address' | 'pay' | 'shipment';
 
 /** The store, the accounts and the shipping as far as an order needs them. */
 class Shop {
@@ -75,6 +78,7 @@ class Shop {
       delivery: { key: 'courier', names: { en: 'Courier' }, price: 1500 },
       created_at: '2026-12-20T10:00:00Z',
       attention: attention.map((reason) => ({ reason, since: '2026-12-20T10:00:00Z' })),
+      ...order.more,
       ...(state === 'pending' && !expired && { payable_until: new Date(order.until).toISOString() }),
     };
   }
@@ -117,6 +121,10 @@ class Shop {
       if (order.state !== 'pending' && order.state !== 'cancelled') return json({}, 409);
       order.state = 'cancelled';
       return json(this.view(order));
+    }
+    if (action === 'shipment') {
+      if (this.fail.shipment) return json({}, this.fail.shipment);
+      return order.shipment ? json({ order_id: id, address: home, tracking: '', ...order.shipment }) : json({}, 404);
     }
     if (action === 'address') {
       if (this.fail.address) return json({}, this.fail.address);
@@ -241,7 +249,7 @@ describe('order and pay', () => {
       ['POST /store/orders/o1/pay', 'guest1'],
     ]);
     expect(sent[1]!.body).toEqual({ lines: [{ product_id: 'a', quantity: 1 }], idempotency_key: expect.stringMatching(/^[0-9a-f]{32}$/), delivery_method: 'courier', shown_total: 2500 });
-    expect(sent[2]!.body).toEqual({ address: home, email: 'ann@example.com' });
+    expect(sent[2]!.body).toEqual({ address: home, email: 'ann@example.com', language: 'en' });
     expect(sent[3]!.body).toEqual({ provider: 'stripe', return_url: `${location.origin}${location.pathname}#/orders/o1` });
   });
 
@@ -321,7 +329,7 @@ describe('a press repeated', () => {
     expect(shop.guests).toBe(1);
     expect(shop.orders).toHaveLength(1);
     expect(new Set(keys()).size).toBe(1);
-    expect(shop.orders[0]!.address).toEqual({ address: home, email: 'ann@example.com' });
+    expect(shop.orders[0]!.address).toEqual({ address: home, email: 'ann@example.com', language: 'en' });
   });
 
   it.each(['checkout', 'address', 'pay'] as const)('after a lost answer to the %s and a reload goes on with the same order', async (route) => {
@@ -1076,6 +1084,104 @@ describe('a payment on its way when the order runs out', () => {
     await says('Paid');
     await waitFor(() => expect(app.readAttempt()).toBeUndefined());
     expect(cartNow()).toEqual([]);
+  });
+});
+
+describe('what happened to the order', () => {
+  const at = (hour: string) => `2026-12-20T${hour}Z`;
+  const paid = async (more: Record<string, unknown>, shipment?: Record<string, unknown>, state = 'paid') => {
+    await ordered();
+    Object.assign(shop.orders[0]!, { state, shipment, more: { paid_at: at('10:05:00'), paid_provider: 'stripe', ...more } });
+    await reload('/orders/o1');
+  };
+  const events = async () => {
+    const list = await screen.findByRole('list', { name: 'What happened' });
+    return within(list).getAllByRole('listitem').map((item) => item.querySelector('span.font-semibold')!.textContent);
+  };
+  const reads = () => shop.made('GET /shipping/orders/o1/shipment').length;
+
+  it('tells the times of both modules oldest first, and the shipment with its number and address', async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
+    await paid({}, { status: 'delivered', tracking: 'PL123', shipped_at: at('12:00:00'), delivered_at: at('15:00:00') }, 'fulfilled');
+    await says('PL123');
+    expect(await events()).toEqual(['Ordered', 'Paid with Stripe', 'Shipped', 'Delivered']);
+    const shipment = within(main().getByRole('region', { name: 'Shipment' }));
+    expect(shipment.getByText('Delivered')).toBeTruthy();
+    expect(shipment.getByText('Prosta 1')).toBeTruthy();
+    expect(shipment.queryByRole('link')).toBeNull();
+    fireEvent.click(shipment.getByRole('button', { name: 'Copy: Tracking number' }));
+    await says('Tracking number copied');
+    expect(write).toHaveBeenCalledWith('PL123');
+  });
+
+  it.each(['11:59:59', '12:00:00', '12:00:01'])('puts a shipment cancelled at %s after the refund made at noon', async (cancelled) => {
+    await paid({ refund_requested_at: at('11:00:00'), refunded_at: at('12:00:00') }, { status: 'cancelled', cancelled_at: at(cancelled) }, 'refunded');
+    await within(await screen.findByRole('main')).findByRole('region', { name: 'Shipment' });
+    expect(await events()).toEqual(['Ordered', 'Paid with Stripe', 'Refund asked for', 'Refunded', 'Shipment cancelled']);
+  });
+
+  it('puts a chargeback before the shipment it cancels', async () => {
+    await paid({ charged_back_at: at('12:00:00') }, { status: 'cancelled', cancelled_at: at('12:00:01') }, 'chargeback');
+    await within(await screen.findByRole('main')).findByRole('region', { name: 'Shipment' });
+    expect(await events()).toEqual(['Ordered', 'Paid with Stripe', 'Payment taken back', 'Shipment cancelled']);
+  });
+
+  const comeBack = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+  it('shows the parcel that shipped while the page was open, keeping the shipment on screen', async () => {
+    await paid({}, { status: 'awaiting' });
+    await says('Being prepared');
+    shop.orders[0]!.shipment = { status: 'shipped', tracking: 'PL123', shipped_at: at('12:00:00') };
+    await comeBack();
+    expect(main().getByRole('region', { name: 'Shipment' })).toBeTruthy();
+    await says('PL123');
+    expect(await events()).toEqual(['Ordered', 'Paid with Stripe', 'Shipped']);
+  });
+
+  it('never says a refunded order is being prepared, and reads its cancelled shipment later', async () => {
+    await paid({ refunded_at: at('12:00:00') }, { status: 'awaiting' }, 'refunded');
+    await within(await screen.findByRole('main')).findByRole('region', { name: 'Shipment' });
+    expect(screen.queryByText('Being prepared')).toBeNull();
+    shop.orders[0]!.shipment = { status: 'cancelled', cancelled_at: at('12:00:00') };
+    await comeBack();
+    await waitFor(() => expect(within(main().getByRole('region', { name: 'Shipment' })).getByText('Shipment cancelled')).toBeTruthy());
+  });
+
+  it('says a refund is in progress', async () => {
+    await paid({ refund_requested_at: at('11:00:00') });
+    await says('A refund was asked for and is not made yet.');
+    expect(main().getAllByText('Refund in progress')).toHaveLength(1);
+    expect(await events()).toEqual(['Ordered', 'Paid with Stripe', 'Refund asked for']);
+  });
+
+  it('shows no shipment and no error where there is none', async () => {
+    await paid({});
+    await says('Paid with Stripe');
+    await waitFor(() => expect(reads()).toBe(1));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Shipment' })).toBeNull());
+    expect(screen.queryByText('The shipment did not load')).toBeNull();
+  });
+
+  it('keeps the order when the shipment does not load, and reads it again', async () => {
+    shop.fail.shipment = 503;
+    await paid({}, { status: 'awaiting' });
+    await says('The shipment did not load');
+    expect(main().getByText('Knife a × 1')).toBeTruthy();
+    delete shop.fail.shipment;
+    fireEvent.click(main().getByRole('button', { name: 'Try again' }));
+    await says('Being prepared');
+  });
+
+  it('reads no shipment before the payment, and reads it when the order is paid', async () => {
+    await ordered();
+    shop.orders[0]!.shipment = { status: 'awaiting' };
+    await reload('/orders/o1');
+    await screen.findByRole('timer');
+    expect(reads()).toBe(0);
+    shop.orders[0]!.state = 'paid';
+    await says('Being prepared');
+    expect(reads()).toBe(1);
   });
 });
 

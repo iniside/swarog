@@ -21,7 +21,8 @@ import { checkoutText } from './checkout/text';
 import { localized } from './family';
 import { listPaymentProviders } from './orders';
 import type { LiveOrder } from './orders';
-import { orderText } from './orderText';
+import { History, Shipment, useShipment } from './OrderHistory';
+import { orderText, stateName } from './orderText';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
 
@@ -100,20 +101,23 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   const paid = wasPaid(order);
   /** Over by the clock or the sweep, and the payment opened from here may still arrive: not told as over yet. */
   const late = read.asking && mayStillBePaid(order);
+  const waiting = order.payable && back && read.asking;
+  const line = waiting ? x.waiting : stateName(x, order, late);
   const state = order.payable
-    ? back && read.asking
-      ? { line: x.waiting, body: x.waitingBody, seal: 'waiting' as const }
-      : { line: x.unconfirmed, body: x.unconfirmedBody, seal: 'waiting' as const }
+    ? { body: waiting ? x.waitingBody : x.unconfirmedBody, seal: 'waiting' as const }
     : late
-      ? { line: x.unconfirmed, body: x.lateBody, seal: 'waiting' as const }
-      : {
-        paid: { line: x.paid, body: x.paidBody, seal: 'confirmed' as const },
-        fulfilled: { line: x.fulfilled, body: x.paidBody, seal: 'confirmed' as const },
-        refunded: { line: x.refunded, body: x.refundedBody, seal: 'confirmed' as const },
-        chargeback: { line: x.chargeback, body: x.chargebackBody, seal: 'failed' as const },
-        cancelled: { line: x.cancelled, body: x.cancelledBody, seal: 'failed' as const },
-        pending: { line: x.expired, body: x.expiredBody, seal: 'failed' as const },
-      }[order.state];
+      ? { body: x.lateBody, seal: 'waiting' as const }
+      : order.refunding
+        ? { body: x.refundingBody, seal: 'waiting' as const }
+        : {
+          paid: { body: x.paidBody, seal: 'confirmed' as const },
+          fulfilled: { body: x.paidBody, seal: 'confirmed' as const },
+          refunded: { body: x.refundedBody, seal: 'confirmed' as const },
+          chargeback: { body: x.chargebackBody, seal: 'failed' as const },
+          cancelled: { body: x.cancelledBody, seal: 'failed' as const },
+          pending: { body: x.expiredBody, seal: 'failed' as const },
+        }[order.state];
+  const shipment = useShipment(order, userId);
   const reasons = [
     order.attention.includes('paid_after_cancel') && x.paidLate,
     order.attention.includes('out_of_stock') && x.short,
@@ -124,7 +128,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
       <StepHeading title={x.title(name)} />
-      <ConfirmSeal state={state.seal} label={state.line} />
+      <ConfirmSeal state={state.seal} label={line} />
       <p className="text-center text-muted">{state.body}</p>
       {read.failed && (
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
@@ -141,6 +145,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         </Link>
       )}
       <Summary order={order} />
+      <History order={order} shipment={shipment.shipment ?? undefined} />
+      <Shipment order={order} read={shipment} />
       {me.status === 'ready' && me.data.guest && <p className="type-small text-muted">{x.keep(name)}</p>}
       {paid && (
         <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
@@ -229,11 +235,11 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
   const words = told && {
     choose: [c.choose, c.chooseBody],
     providers: [c.providersOutcome, c.providersOutcomeBody],
-    payFailed: [c.payFailed, x.payFailedBody],
+    payFailed: [c.payFailed, c.payFailedBody],
     payElsewhere: [c.payElsewhere, x.payElsewhereBody],
     otherUser: [c.otherUser, c.otherUserBody],
     cancelFailed: [c.cancelFailed, c.cancelFailedBody],
-    lost: [c.lost, x.payFailedBody],
+    lost: [c.lost, c.payFailedBody],
   }[told];
 
   return (
@@ -297,13 +303,12 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
 
 function Summary({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
-  const { lang, moneyIn, date } = useI18n();
+  const { lang, moneyIn } = useI18n();
   const money = (minor: number) => moneyIn(minor, order.currency);
   const { delivery } = order;
   return (
     <section aria-label={x.products} className="flex flex-col gap-3 border-t border-line pt-4">
       <h2 className="type-title">{x.products}</h2>
-      {order.createdAt !== undefined && <p className="type-small text-muted">{x.placed(date(order.createdAt))}</p>}
       <ul className="flex flex-col gap-2">
         {order.lines.map((line, at) => (
           <li key={at} className="flex justify-between gap-4">

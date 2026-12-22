@@ -27,7 +27,6 @@ export const orderText = {
     noAddress: 'This order has no address yet',
     noAddressBody: 'Give the address before you pay.',
     toAddress: 'Give the address',
-    payFailedBody: 'If you have already paid, wait for the confirmation. If not, try again in a moment.',
     payElsewhereBody: 'This order can only be paid where you started. Press the button again to go there.',
     paid: 'Paid',
     paidBody: 'We have your payment.',
@@ -65,6 +64,28 @@ export const orderText = {
     moreLines: (count: number) => `and ${count} more`,
     showMore: 'Show more',
     showMoreFailed: 'More orders did not load',
+    refundingBody: 'A refund was asked for and is not made yet.',
+    history: 'What happened',
+    events: {
+      ordered: 'Ordered',
+      paid: 'Paid',
+      cancelled: 'Order cancelled',
+      shipped: 'Shipped',
+      delivered: 'Delivered',
+      refundAsked: 'Refund asked for',
+      refunded: 'Refunded',
+      shipmentCancelled: 'Shipment cancelled',
+      chargedBack: 'Payment taken back',
+    },
+    paidWith: (provider: string) => `Paid with ${provider}`,
+    shipment: 'Shipment',
+    shipmentState: { awaiting: 'Being prepared', shipped: 'On its way', delivered: 'Delivered', cancelled: 'Shipment cancelled' },
+    shipmentFailed: 'The shipment did not load',
+    tracking: 'Tracking number',
+    copy: 'Copy',
+    copied: 'Tracking number copied',
+    copyFailed: 'Copying is blocked here. Select the number and copy it by hand.',
+    address: 'Delivery address',
   },
   pl: {
     title: (name: string) => `Zamówienie ${name}`,
@@ -92,7 +113,6 @@ export const orderText = {
     noAddress: 'Zamówienie nie ma jeszcze adresu',
     noAddressBody: 'Podaj adres przed zapłatą.',
     toAddress: 'Podaj adres',
-    payFailedBody: 'Jeśli płatność już poszła, poczekaj na potwierdzenie. Jeśli nie, spróbuj ponownie za chwilę.',
     payElsewhereBody: 'To zamówienie można opłacić tylko tam, gdzie płatność została rozpoczęta. Naciśnij przycisk ponownie, aby tam przejść.',
     paid: 'Opłacone',
     paidBody: 'Mamy Twoją płatność.',
@@ -130,12 +150,34 @@ export const orderText = {
     moreLines: (count: number) => `i ${count} więcej`,
     showMore: 'Pokaż więcej',
     showMoreFailed: 'Nie wczytały się kolejne zamówienia',
+    refundingBody: 'Zlecono zwrot pieniędzy, nie został jeszcze wykonany.',
+    history: 'Przebieg zamówienia',
+    events: {
+      ordered: 'Zamówiono',
+      paid: 'Opłacono',
+      cancelled: 'Anulowano zamówienie',
+      shipped: 'Wysłano',
+      delivered: 'Dostarczono',
+      refundAsked: 'Zlecono zwrot pieniędzy',
+      refunded: 'Zwrócono pieniądze',
+      shipmentCancelled: 'Anulowano przesyłkę',
+      chargedBack: 'Cofnięto płatność',
+    },
+    paidWith: (provider: string) => `Opłacono przez: ${provider}`,
+    shipment: 'Przesyłka',
+    shipmentState: { awaiting: 'W przygotowaniu', shipped: 'W drodze', delivered: 'Dostarczona', cancelled: 'Przesyłka anulowana' },
+    shipmentFailed: 'Przesyłka się nie wczytała',
+    tracking: 'Numer przesyłki',
+    copy: 'Kopiuj',
+    copied: 'Skopiowano numer przesyłki',
+    copyFailed: 'Kopiowanie jest tu zablokowane. Zaznacz numer i skopiuj go ręcznie.',
+    address: 'Adres dostawy',
   },
 };
 
-/** An order's state in a few words, the order page's own. */
-export function stateName(x: (typeof orderText)['en'], order: Pick<LiveOrder, 'state' | 'payable' | 'refunding'>): string {
+/** An order's state in a few words, for the list and the order page. `late`: it can no longer be paid and a payment may still arrive. */
+export function stateName(x: (typeof orderText)['en'], order: Pick<LiveOrder, 'state' | 'payable' | 'refunding'>, late: boolean): string {
   if (order.refunding) return x.refunding;
-  if (order.state === 'pending') return order.payable ? x.unconfirmed : x.expired;
-  return x[order.state];
+  if (late || (order.state === 'pending' && order.payable)) return x.unconfirmed;
+  return order.state === 'pending' ? x.expired : x[order.state];
 }
