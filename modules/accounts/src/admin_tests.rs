@@ -1864,7 +1864,7 @@ fn sessions_panel_merges_both_kinds_newest_first_under_one_cap() {
 }
 
 /// The conformance probes of Create account's caps answer at and over each cap through
-/// `invoke`: at the cap the value passes every check and reaches the (dead) store.
+/// `invoke`: at the cap the cap's own refusal is not given.
 #[test]
 fn create_account_caps_refuse_one_byte_over_and_pass_at_the_cap() {
     use crate::conformance::{

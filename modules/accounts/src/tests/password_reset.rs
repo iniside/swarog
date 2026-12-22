@@ -1,14 +1,12 @@
 //! A password reset by mail: what a request tells, the mail it writes, and what a token may do, once.
 
-use std::str::FromStr as _;
-
 use accountsapi::{CustomerDetails, CustomerProfile as _};
 use serde_json::json;
 
 use super::prune::deliver_prune;
 use super::shop_session::{captured_logs, email, post, register, serve, Answer};
 use super::*;
-use crate::account_mail::{mailable, reset_mail, shop_link};
+use crate::account_mail::{reset_mail, shop_link};
 use crate::store::one_time::{address_digest, Quota, QUOTA, QUOTA_WINDOW_MINUTES};
 
 const NEW: &str = "Another-1-pass";
@@ -178,44 +176,6 @@ fn the_link_is_a_hash_route_and_the_mail_fits_the_command() {
             assert!(mail.kind.len() <= mailevents::MAX_KIND_BYTES);
         }
     }
-}
-
-/// `mail` drops a command whose recipient its parser refuses, so what we call mailable must parse there.
-#[test]
-fn every_mailable_address_parses_as_a_recipient() {
-    let (local, label) = ("l".repeat(64), "d".repeat(63));
-    for good in [
-        "ann@shop.test",
-        "o'brien+kovan!#$%&*-/=?^_`{|}~@x.io",
-        "żaneta@żółw.pl",
-        "a@localhost",
-        &format!("{local}@{label}.{label}.io"),
-    ] {
-        assert!(mailable(good), "{good}");
-    }
-    for bad in [
-        "ann",
-        "a@x..io",
-        "a b@x.io",
-        "a\n@x.io",
-        "€@x.io",
-        "a@xͺy.io",
-        "a@１.２.３.４",
-        &format!("l{local}@x.io"),
-        &format!("a@d{label}.io"),
-        &format!("a@{}io", format!("{label}.").repeat(4)),
-    ] {
-        assert!(!mailable(bad), "{bad:?}");
-    }
-    for c in (0..=0x2_ffff).filter_map(char::from_u32) {
-        for address in [format!("a{c}b@x.io"), format!("a@x{c}y.io")] {
-            assert!(
-                !mailable(&address) || lettre::Address::from_str(&address).is_ok(),
-                "mail refuses {address:?}"
-            );
-        }
-    }
-    assert!(lettre::Address::from_str(&format!("{local}@{label}.{label}.io")).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]

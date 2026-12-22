@@ -244,7 +244,7 @@ members = [
     "shared/sealing",
     # The characters a reader cannot see, refused in input by the review and shipping modules.
     "shared/invisible-chars",
-    # What counts as one email address, used by the accounts and shipping modules.
+    # What counts as one email address, used by the accounts, mail and shipping modules.
     "shared/email-address",
     # Path patterns (syntax and matching), used by the tracker CLI and the tracker module.
     "shared/path-patterns",

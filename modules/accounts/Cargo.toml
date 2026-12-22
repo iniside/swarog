@@ -30,7 +30,7 @@ mailevents = { workspace = true }
 metrics = { workspace = true }
 # The characters a profile, an email and a public name refuse because no reader sees them.
 invisiblechars = { workspace = true }
-# What counts as one email address, the same as for shipping.
+# What counts as one email address, the same as for mail and shipping.
 emailaddress = { workspace = true }
 prometheus = { workspace = true }
 # The shape of a repository's `resource_id`, which a personal access token that reports must name.
@@ -86,6 +86,4 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 # Self-minted RS256 test JWTs + a local JWKS fixture (NO live Epic calls): an RSA
 # key is generated in-test, exported as PKCS#8 PEM for jsonwebtoken and as (n, e)
 # for the JWKS document — the port of Go's accounts_test.go buildJWKS approach.
-# `mail` parses a recipient with lettre: the test that every address we mail passes it uses the same parser.
-lettre = { workspace = true }
 rsa = { version = "0.9", features = ["pem"] }

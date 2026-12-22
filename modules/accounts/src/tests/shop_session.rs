@@ -468,9 +468,11 @@ async fn the_email_never_becomes_the_public_name() {
         refused.push(post(&base, "register", None, body).await.status);
     }
     let mut not_emails = Vec::new();
-    for bad in ["ann", "a@x..io", "a\u{200b}@x.io"] {
+    for bad in ["ann", "a@x..io", "a\u{200b}@x.io", "€@x.io", "a@１.２.３.４"] {
         let body = json!({ "email": bad, "password": PW });
         not_emails.push(post(&base, "register", None, body).await.status);
+        let body = json!({ "email": bad });
+        not_emails.push(post(&base, "password/reset-request", None, body).await.status);
     }
     let unnamed = post(
         &base,
@@ -494,7 +496,7 @@ async fn the_email_never_becomes_the_public_name() {
     cleanup_user(&pool, &emoji.field("user_id")).await;
     assert_eq!(refused, [400; 14]);
     assert!(emoji_handle.starts_with(EMOJI_NAME), "{emoji_handle}");
-    assert_eq!(not_emails, [400, 400, 400]);
+    assert_eq!(not_emails, [400; 10]);
     assert!(handle.starts_with("customer:"), "{handle}");
     assert_eq!(taken.status, 409);
 }

@@ -544,9 +544,8 @@ pub fn conformance_admin_family_rejected(len: usize) -> bool {
 }
 
 /// Drives `create-account` through `AccountsAdmin::invoke` over the dead pool; `true` when
-/// `field` is refused as a field error. A value that passes every check is hashed and
-/// reaches the dead store, which answers `Internal`.
-fn create_field_refused(field: &str, email: String, display: String) -> bool {
+/// `field` is refused with the field error of its `cap`, whatever another rule says of it.
+fn create_field_over_cap(field: &str, cap: usize, email: String, display: String) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -572,23 +571,26 @@ fn create_field_refused(field: &str, email: String, display: String) -> bool {
     };
     matches!(
         rt.block_on(admin.invoke(call)),
-        Ok(controlplane::InvokeOutcome::FieldErrors(errors)) if errors.contains_key(field)
+        Ok(controlplane::InvokeOutcome::FieldErrors(errors))
+            if errors.get(field).is_some_and(|e| *e == format!("at most {cap} bytes"))
     )
 }
 
-/// The email cap of the admin's Create account, executed through `AccountsAdmin::invoke`:
-/// a `len`-byte address (`a…a@x`), so only its length decides.
+/// The email cap of the admin's Create account, executed through `AccountsAdmin::invoke` with
+/// a `len`-byte address (`a…a@x`). No address of the cap's length is an email, so only the
+/// cap's own refusal counts.
 #[doc(hidden)]
 pub fn conformance_admin_create_email_rejected(len: usize) -> bool {
     let email = format!("{}@x", "a".repeat(len.saturating_sub(2)));
-    create_field_refused(FIELD_EMAIL, email, "Probe".to_string())
+    create_field_over_cap(FIELD_EMAIL, crate::MAX_EMAIL_BYTES, email, "Probe".to_string())
 }
 
 /// The display-name cap of the admin's Create account, on the same authority.
 #[doc(hidden)]
 pub fn conformance_admin_create_display_name_rejected(len: usize) -> bool {
-    create_field_refused(
+    create_field_over_cap(
         FIELD_DISPLAY_NAME,
+        accountsapi::MAX_DISPLAY_NAME_BYTES,
         "probe@conformance.local".to_string(),
         "a".repeat(len),
     )

@@ -210,9 +210,23 @@ describe('address and email', () => {
     await screen.findByRole('radio', { name: /Home/ });
   });
 
-  it('takes an email only as the server does', () => {
-    for (const good of ['ann@example.com', ' Ann.B+x@sub.example-1.org ', 'zoś@żółw.pl', 'ann@localhost']) expect(app.isOrderEmail(good), good).toBe(true);
-    for (const bad of ['', 'ann', 'a@@b', 'a b@c.pl', 'a..b@c.pl', 'a@-c.pl', 'a@c_d.pl', 'Ann <a@c.pl>', 'a@c.pl,b@c.pl', 'a\u{200b}@c.pl', `${'a'.repeat(315)}@c.plx`]) expect(app.isOrderEmail(bad), bad).toBe(false);
+  // The table of shared/email-address/src/tests.rs, as far as the form judges it.
+  it('refuses at the field what is no address to send mail to', () => {
+    const local = 'l'.repeat(64);
+    const label = 'd'.repeat(63);
+    const domain = `${label}.${label}.${label}.${'d'.repeat(61)}`;
+    for (const good of [
+      'a@x.io', ' Ann.B+x@sub.example-1.org ', "o'brien+kovan!#$%&*-/=?^_`{|}~@x-y.io", 'ż@żółw.pl', 'ann@localhost', `${local}@${domain}`,
+    ]) expect(app.isOrderEmail(good), good).toBe(true);
+    for (const bad of [
+      '', 'a', '@x.io', 'a@', 'a@@x.io', 'a@b@x.io', 'a b@x.io', 'a\n@x.io', 'a@x..io', '.a@x.io', 'a..b@x.io', 'a@-x.io', 'a@x-.io', 'a@c_d.pl',
+      'a@x.io,b@x.io', '<a@x.io>', 'Ann <a@x.io>', 'a\u{200d}@x.io', 'a@x\u{202e}.io', '€@x.io', '"a b"@x.io', 'a@[10.0.0.1]',
+      `l${local}@x.io`, `${'ż'.repeat(33)}@x.io`, `a@d${label}.io`, `a@${domain}d`,
+    ]) expect(app.isOrderEmail(bad), bad).toBe(false);
+  });
+
+  it('leaves to the server what an international domain maps to', () => {
+    for (const unsure of ['a@xͺy.io', 'a@１.２.３.４', `a@${'é.'.repeat(32)}io`]) expect(app.isOrderEmail(unsure), unsure).toBe(true);
   });
 });
 

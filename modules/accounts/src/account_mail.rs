@@ -9,7 +9,6 @@ use opsapi::Error;
 use prometheus::IntCounter;
 use url::Url;
 
-use crate::service_customer::is_email;
 use crate::store::one_time::{Admitted, Purpose};
 use crate::{internal, store, Service};
 
@@ -93,33 +92,6 @@ pub(crate) fn verification_mail(shop: &Url, language: &str, token: &str) -> Mail
     }
 }
 
-/// Whether `mail` takes `email`, already normalised, as a recipient: [`is_email`] and the length limits and
-/// characters of RFC 5321 and 5322.
-pub(crate) fn mailable(email: &str) -> bool {
-    let Some((local, domain)) = email.split_once('@') else {
-        return false;
-    };
-    is_email(email)
-        && email.len() <= mailevents::MAX_ADDRESS_BYTES
-        && local.len() <= 64
-        && local
-            .chars()
-            .all(|c| c.is_alphanumeric() || ".!#$%&'*+-/=?^_`{|}~".contains(c))
-        && domain.len() <= 253
-        && domain.split('.').all(|label| label.len() <= 63)
-        && (domain.is_ascii() || maps_to_host_name(domain))
-}
-
-/// Whether an internationalised `domain` maps to an ASCII host name: some characters map to a space, a comma
-/// or the digits of an IP address, which `mail` refuses.
-fn maps_to_host_name(domain: &str) -> bool {
-    let Ok(url::Host::Domain(ascii)) = url::Host::parse(domain) else {
-        return false;
-    };
-    ascii.split('.').all(|label| label.len() <= 63)
-        && ascii.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-}
-
 /// Mails written while no module subscribes to the command: nothing will send them.
 pub(crate) fn unread_mails() -> &'static IntCounter {
     static C: OnceLock<IntCounter> = OnceLock::new();
@@ -163,7 +135,7 @@ impl Admitted {
 }
 
 impl Service {
-    /// Appends the command to send `mail` to `to`, a [`mailable`] address, on the caller's transaction.
+    /// Appends the command to send `mail` to `to`, an address [`emailaddress::is_email`] accepts, on the caller's transaction.
     pub(crate) async fn send_mail_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

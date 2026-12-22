@@ -26,7 +26,6 @@ dependencies = [
  "invisiblechars",
  "ipnet",
  "jsonwebtoken",
- "lettre",
  "lifecycle",
  "lorehubapi",
  "mailevents",
@@ -1696,6 +1695,7 @@ name = "emailaddress"
 version = "0.1.0"
 dependencies = [
  "invisiblechars",
+ "url",
 ]
 
 [[package]]
@@ -3250,6 +3250,7 @@ dependencies = [
  "asyncevents",
  "bus",
  "controlplane",
+ "emailaddress",
  "futures",
  "httpmw",
  "lettre",

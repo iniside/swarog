@@ -1,9 +1,10 @@
 //! A forgotten password: the mail with a one-time link, and the new password set through it.
 
+use emailaddress::is_email;
 use opsapi::Error;
 use url::Url;
 
-use crate::account_mail::{mailable, reset_mail};
+use crate::account_mail::reset_mail;
 use crate::service_password::check_chosen_password;
 use crate::store::one_time::Purpose;
 use crate::{internal, store, Service};
@@ -23,7 +24,7 @@ impl Service {
         let Some(admitted) = admitted.map_err(internal)? else {
             return Ok(());
         };
-        if mailable(email) {
+        if is_email(email) {
             let token = store::new_token();
             let language = self
                 .store

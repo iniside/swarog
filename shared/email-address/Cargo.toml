@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# What counts as one bare email address, read by the modules that take one from a customer (accounts, shipping). A
-# shared/ crate: no workspace crate but another shared one, no tokio, tonic or sqlx (archcheck rule 24).
+# What counts as one bare email address that mail can be sent to, read by the modules that take one (accounts, mail,
+# shipping). A shared/ crate: no workspace crate but another shared one, no tokio, tonic or sqlx (archcheck rule 24).
 [dependencies]
 invisiblechars = { workspace = true }
+# Maps an internationalised domain to its ASCII name.
+url = { workspace = true }

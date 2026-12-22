@@ -328,7 +328,7 @@ checkout with the total shown, sets the address with the email and begins the pa
 - **No page may send an email with an address before every gateway and shipping process runs the release that added it.** An older
   process drops the email, or replaces the address and leaves the earlier email in place.
 - `PUT /shipping/orders/{id}/address` takes `email` beside `address`. It is trimmed, its ASCII letters are lowered, and it must be one bare
-  address of at most 320 bytes: the rule of the account's contact email (`shared/email-address`).
+  address that mail can be sent to: the rule of the account's contact email and of `mail` itself (`shared/email-address`), at most 318 bytes.
 - **Each call replaces the address and the email together.** A call without `email`, or with a blank one, leaves the order without
   one, so a page that lets the customer edit the address sends the email again.
 - It is kept in `shipping.order_emails`, written in the address's transaction. Only the wire-only `Shipments::address_for` answers it, as an

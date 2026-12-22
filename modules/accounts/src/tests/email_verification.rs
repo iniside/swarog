@@ -125,8 +125,7 @@ async fn the_shops_registration_mails_a_link_and_does_not_wait_for_it() {
     assert_eq!(silent, (0, None));
 }
 
-/// A registration stands when its mail cannot be written: the address has no quota left, or `mail` would
-/// refuse it.
+/// A registration stands when its mail cannot be written because the address has no quota left.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registration_without_a_mail_succeeds() {
     let Some(pool) = test_pool().await else { return };
@@ -136,18 +135,14 @@ async fn a_registration_without_a_mail_succeeds() {
     for _ in 0..QUOTA {
         svc.mail_reset_link(&limited, &shop()).await.unwrap();
     }
-    let mut seen = Vec::new();
-    for address in [limited, format!("€{}", email())] {
-        let body = json!({ "email": address, "password": PW });
-        let answer = post(&base, "register", None, body).await;
-        let user = answer.field("user_id");
-        // Ends only when the work has, as the task's own run does.
-        let again = send_link(&svc, &user).await.is_ok();
-        let written = (mails(&pool, &address).await.len(), tokens_of(&pool, &user).await);
-        clean(&pool, &user, &address).await;
-        seen.push((answer.status, again, written));
-    }
-    assert_eq!(seen, [(200, true, (0, 0)), (200, false, (0, 0))]);
+    let body = json!({ "email": limited, "password": PW });
+    let answer = post(&base, "register", None, body).await;
+    let user = answer.field("user_id");
+    // Ends only when the work has, as the task's own run does.
+    let again = send_link(&svc, &user).await.is_ok();
+    let written = (mails(&pool, &limited).await.len(), tokens_of(&pool, &user).await);
+    clean(&pool, &user, &limited).await;
+    assert_eq!((answer.status, again, written), (200, true, (0, 0)));
 }
 
 /// A guest proves who reads a mailbox and no more: the address signs nobody in, resets nothing, and answers

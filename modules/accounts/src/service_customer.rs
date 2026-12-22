@@ -2,18 +2,14 @@
 
 use accountsapi::{CustomerDetails, CustomerProfileView, CUSTOMER_LANGUAGES, MAX_PERSON_NAME_BYTES, MAX_PHONE_BYTES};
 use async_trait::async_trait;
+use emailaddress::is_email;
 use opsapi::{Error, Identity};
 
 use crate::store::customer::CustomerRow;
-use crate::{account_suspended, email_within_cap, internal, normalize_email, store, Service};
+use crate::{account_suspended, internal, normalize_email, store, Service};
 
 pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control() || invisiblechars::is_invisible(c)
-}
-
-/// Whether `s`, already normalised, is one bare email address within the cap.
-pub(crate) fn is_email(s: &str) -> bool {
-    email_within_cap(s) && emailaddress::is_email(s)
 }
 
 fn text(field: &str, raw: &str, cap: usize) -> Result<String, Error> {
@@ -29,16 +25,14 @@ fn text(field: &str, raw: &str, cap: usize) -> Result<String, Error> {
     Ok(value.to_string())
 }
 
-/// `details` as they are stored, or the first field that is malformed.
+/// `details` as they are stored, or the first field that is malformed. Whether mail can go to the contact email
+/// is [`check_contact_email`]'s, which knows the saved one.
 fn checked(details: &CustomerDetails) -> Result<CustomerDetails, Error> {
     let contact_email = normalize_email(&text(
         "contact email",
         &details.contact_email,
         accountsapi::MAX_EMAIL_BYTES,
     )?);
-    if !contact_email.is_empty() && !is_email(&contact_email) {
-        return Err(Error::invalid("contact email is not an email address"));
-    }
     let phone = text("phone", &details.phone, MAX_PHONE_BYTES)?;
     let dialable = |c: char| c.is_ascii_digit() || " +-./()".contains(c);
     if !phone.is_empty() && (!phone.chars().all(dialable) || !phone.contains(|c: char| c.is_ascii_digit())) {
@@ -56,8 +50,17 @@ fn checked(details: &CustomerDetails) -> Result<CustomerDetails, Error> {
     })
 }
 
+/// Refuses a new contact email that no mail can go to. The `saved` one passes, so a profile whose address was
+/// saved under a wider rule can change its other fields.
+fn check_contact_email(new: &str, saved: &str) -> Result<(), Error> {
+    if new.is_empty() || new == saved || is_email(new) {
+        return Ok(());
+    }
+    Err(Error::invalid("contact email is not an email address"))
+}
+
 impl CustomerRow {
-    /// The email the account signs in with: the oldest password identity whose subject is one.
+    /// The email the account signs in with: the oldest password identity whose subject is one mail can go to.
     fn sign_in_email(&self) -> Option<&str> {
         self.sign_in_subjects.iter().map(String::as_str).find(|s| is_email(s))
     }
@@ -149,6 +152,7 @@ impl accountsapi::CustomerProfile for Service {
         if row.suspended {
             return Err(account_suspended());
         }
+        check_contact_email(&details.contact_email, &row.contact_email)?;
         let sign_in = row.sign_in_email();
         if let Some(email) = sign_in {
             if !details.contact_email.is_empty() && details.contact_email != normalize_email(email) {

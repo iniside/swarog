@@ -37,7 +37,7 @@ metrics = { workspace = true }
 prometheus = { workspace = true }
 # The zero-width and direction characters an address may not hold.
 invisiblechars = { workspace = true }
-# What counts as one email address, the same as for accounts.
+# What counts as one email address, the same as for accounts and mail.
 emailaddress = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }

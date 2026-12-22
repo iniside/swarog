@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opsapi::{Identity, Status};
-use shippingapi::{Address, AddressEntry, ShipmentStatus, SOURCE_ADMIN};
+use shippingapi::{Address, AddressEntry, ShipmentStatus, MAX_EMAIL_BYTES, SOURCE_ADMIN};
 
 use async_trait::async_trait;
 use opsapi::Error;
@@ -33,6 +33,14 @@ fn rejected<F, T>(call: impl FnOnce(Service) -> F) -> bool
 where
     F: std::future::Future<Output = Result<T, opsapi::Error>>,
 {
+    refusal(call).is_some()
+}
+
+/// The text of the `Invalid` the call answers.
+fn refusal<F, T>(call: impl FnOnce(Service) -> F) -> Option<String>
+where
+    F: std::future::Future<Output = Result<T, opsapi::Error>>,
+{
     let rt = runtime();
     let svc = {
         let _guard = rt.enter();
@@ -42,7 +50,8 @@ where
             .expect("lazy pool from a well-formed DSN");
         Service::new(pool, Arc::new(bus::Bus::new()))
     };
-    matches!(rt.block_on(call(svc)), Err(e) if e.status == Status::Invalid)
+    let answer = rt.block_on(call(svc));
+    answer.err().filter(|e| e.status == Status::Invalid).map(|e| e.msg)
 }
 
 struct UnavailableOrders;
@@ -142,10 +151,11 @@ pub fn conformance_address_phone_rejected(len: usize) -> bool {
     })
 }
 
+/// No address of the cap's length is an email, so only the cap's own refusal counts.
 #[doc(hidden)]
 pub fn conformance_address_email_rejected(len: usize) -> bool {
     let email = format!("{:a>len$}", "@x.io");
-    rejected(|svc| async move {
+    let refused = refusal(|svc| async move {
         svc.set_address(
             Identity::user(PROBE_USER),
             PROBE_ID.into(),
@@ -154,7 +164,8 @@ pub fn conformance_address_email_rejected(len: usize) -> bool {
             None,
         )
         .await
-    })
+    });
+    refused.is_some_and(|text| text == format!("email must be at most {MAX_EMAIL_BYTES} bytes"))
 }
 
 /// Whether `add_address` and `update_address` refuse an entry whose `field` is `len` bytes; the two

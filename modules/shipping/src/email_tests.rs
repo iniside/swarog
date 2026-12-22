@@ -63,8 +63,10 @@ async fn a_malformed_email_is_refused_unrepeated_and_changes_nothing() {
     let k = kit(&pool).await;
     let owner = user();
     let id = order(&k, &owner);
-    let longest = format!("{:a>MAX_EMAIL_BYTES$}", "@x.io");
-    let too_long = format!("a{longest}");
+    let (local, label) = ("l".repeat(64), "d".repeat(63));
+    let longest = format!("{local}@{label}.{label}.{label}.{}", "d".repeat(61));
+    let too_long = format!("{:a>1$}", "@x.io", MAX_EMAIL_BYTES + 1);
+    let long_local = format!("l{local}@x.io");
     for bad in [
         "jan",
         "a@b@x.io",
@@ -72,6 +74,9 @@ async fn a_malformed_email_is_refused_unrepeated_and_changes_nothing() {
         "jan@x.io,b@x.io",
         "jan\n@x.io",
         "jan\u{202e}@x.io",
+        "€@x.io",
+        "jan@１.２.３.４",
+        &long_local,
         &too_long,
     ] {
         let e = set(&k, &owner, &id, Some(bad)).await.unwrap_err();
@@ -86,6 +91,12 @@ async fn a_malformed_email_is_refused_unrepeated_and_changes_nothing() {
         "the table takes what the module takes"
     );
     cleanup(&pool, &id).await;
+}
+
+#[test]
+fn the_email_cap_refuses_one_byte_over_and_not_at_it() {
+    use crate::conformance::conformance_address_email_rejected as over_cap;
+    assert!(!over_cap(MAX_EMAIL_BYTES) && over_cap(MAX_EMAIL_BYTES + 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

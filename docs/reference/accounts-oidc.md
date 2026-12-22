@@ -271,7 +271,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
 | `POST /accounts/session/logout` | `{}` | 204, the session ended and the cookie cleared |
 | `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer or a suspended account, 403 for a wrong current password, 409 for an account without a password |
-| `POST /accounts/session/password/reset-request` | `email` | 202 with no body, whoever the address belongs to; 400 for what is not an email |
+| `POST /accounts/session/password/reset-request` | `email` | 202 with no body, whoever the address belongs to; 400 for an address no mail can go to |
 | `POST /accounts/session/password/reset` | `token`, `new_password` | 204 and no session. 400 for a password the rule refuses, which leaves the token usable; 404 for a token that is used, replaced, expired or unknown |
 | `POST /accounts/session/email/verification-request` | `{}`, and the access token as the bearer | 202 with no body, also when the address has had its mails. 400 for a profile without a contact email or with one no mail can go to, 401 for the bearer or a suspended account, 403 for an agent, 409 when it is verified already, 429 without `Retry-After` when the account asked 5 times in a day |
 | `POST /accounts/session/email/verification` | `token` | 204; needs no bearer, so the link works in any browser. One 404 for every token that verifies nothing |
@@ -340,7 +340,9 @@ empty, an account without a row included.
 
 - An account that signs in with an email has that one as its contact email (the oldest of several) and cannot change it here:
   `contact_email_read_only`. Any other account, a guest or one made through Google, sets its own, which is not
-  verified until a mailed link proves it.
+  verified until a mailed link proves it. A new address must be one that mail can be sent to (`shared/email-address`).
+- An account made with a sign-in address that rule refuses still signs in with it and sets its own contact email like a guest. A
+  saved contact email the rule refuses stays until it is changed.
 - `contact_email_verified_at` is the time the owner proved the address; a changed address loses it.
 - A body without `details`, a control character and one that is invisible or changes the text direction are a 400.
 - An agent has no profile (403). Deleting the account deletes the row.

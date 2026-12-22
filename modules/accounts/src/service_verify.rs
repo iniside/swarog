@@ -1,10 +1,11 @@
 //! Proof that a customer reads the mailbox of their contact email: the mail with a one-time link, and the address
 //! marked verified through it. It never touches how anyone signs in.
 
+use emailaddress::is_email;
 use opsapi::Error;
 use url::Url;
 
-use crate::account_mail::{limited_verification_mails, mailable, verification_mail};
+use crate::account_mail::{limited_verification_mails, verification_mail};
 use crate::service_reset::dead_link;
 use crate::store::customer::CustomerRow;
 use crate::store::one_time::{Purpose, Quota};
@@ -22,7 +23,7 @@ fn address_to_verify(row: &CustomerRow) -> Result<&str, Error> {
     if row.verified_at().is_some() {
         return Err(Error::conflict("the contact email is verified already"));
     }
-    if !mailable(email) {
+    if !is_email(email) {
         return Err(Error::invalid("no mail can be sent to the contact email"));
     }
     Ok(email)

@@ -267,6 +267,7 @@ party.promote	user_id	external
 party.setReady	state	external
 rating.mmr	player_id	wire
 review.activity	cursor	external
+review.askOwners	merge_request_id	external
 review.byMergeRevisions	repository	external
 review.byMergeRevisions	revisions	external
 review.close	merge_request_id	external

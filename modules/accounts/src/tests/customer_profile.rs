@@ -50,39 +50,6 @@ async fn rows(pool: &PgPool, uid: &str) -> i64 {
         .unwrap()
 }
 
-#[test]
-fn an_email_is_one_bare_address() {
-    use crate::service_customer::is_email;
-    for good in [
-        "a@x.io",
-        "a.b+c@shop.example",
-        "o'neil@x-y.io",
-        "ż@żółw.pl",
-        "a@localhost",
-    ] {
-        assert!(is_email(good), "{good}");
-    }
-    for bad in [
-        "",
-        "a",
-        "@x.io",
-        "a@",
-        "a@@x.io",
-        "a@b@x.io",
-        "a b@x.io",
-        "a@x..io",
-        ".a@x.io",
-        "a@-x.io",
-        "a@x.io,b@x.io",
-        "<a@x.io>",
-        "a\n@x.io",
-        "a\u{200d}@x.io",
-        "a@x\u{202e}.io",
-    ] {
-        assert!(!is_email(bad), "{bad:?}");
-    }
-}
-
 /// A user with no row, which is every account made before the table, reads as empty but for the
 /// sign-in email, and reading writes nothing.
 #[tokio::test(flavor = "multi_thread")]
@@ -216,6 +183,51 @@ async fn the_oldest_password_subject_that_is_an_email_is_the_contact_email() {
     assert_eq!(set.contact_email, "named@x.io");
 }
 
+/// Addresses kept under a wider rule: one the account signs in with, and one a guest saved. Neither is refused
+/// until it is changed, and the new one is held to the rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_address_no_mail_can_go_to_stays_until_it_is_changed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let old = format!("€{}@x.io", suffix().to_ascii_lowercase());
+    let member = register(&svc, &old).await;
+    let visitor = guest(&svc).await;
+    for uid in [&member, &visitor] {
+        sqlx::query("INSERT INTO accounts.customer_profiles (user_id, contact_email) VALUES ($1::uuid, $2)")
+            .bind(uid)
+            .bind(&old)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let mut seen = Vec::new();
+    for uid in [&member, &visitor] {
+        let before = read(&svc, uid).await;
+        let mailed = svc.check_verifiable(uid).await.map_err(|e| e.msg);
+        let kept = save(&svc, uid, details(&old)).await;
+        let other = save(&svc, uid, details("€@x.io")).await.map_err(|e| e.msg);
+        let changed = save(&svc, uid, details("new@x.io")).await;
+        let back = save(&svc, uid, details(&old)).await.map_err(|e| e.status);
+        seen.push((before, mailed, kept, other, changed, back));
+    }
+    let signed_in = svc.login(old.clone(), PW.into(), test_client()).await;
+    for uid in [&member, &visitor] {
+        cleanup_user(&pool, uid).await;
+    }
+
+    assert!(signed_in.is_ok(), "the old address still signs in");
+    for (before, mailed, kept, other, changed, back) in seen {
+        assert!(before.contact_email == old && !before.contact_email_read_only);
+        assert_eq!(mailed.unwrap_err(), "no mail can be sent to the contact email");
+        let kept = kept.unwrap();
+        assert!(kept.contact_email == old && kept.first_name == "Zofia");
+        assert_eq!(other.err().as_deref(), Some("contact email is not an email address"));
+        assert_eq!(changed.unwrap().contact_email, "new@x.io");
+        assert_eq!(back.err(), Some(Status::Invalid), "it is new input again");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_malformed_field_is_refused_and_writes_nothing() {
     let Some(pool) = test_pool().await else { return };
@@ -223,8 +235,9 @@ async fn a_malformed_field_is_refused_and_writes_nothing() {
     let uid = guest(&svc).await;
     let long = "é".repeat(MAX_PERSON_NAME_BYTES / 2);
 
-    let cases: [fn(&mut CustomerDetails); 13] = [
+    let cases: [fn(&mut CustomerDetails); 14] = [
         |d| d.contact_email = "not an email".into(),
+        |d| d.contact_email = "a@１.２.３.４".into(),
         |d| d.contact_email = "a@x.io\r\nBcc: b@x.io".into(),
         |d| d.first_name = "Zo\0fia".into(),
         |d| d.last_name = "Ż\nak".into(),
@@ -257,7 +270,7 @@ async fn a_malformed_field_is_refused_and_writes_nothing() {
     .unwrap();
     cleanup_user(&pool, &uid).await;
 
-    assert_eq!(outcomes, vec![Err(Status::Invalid); 13]);
+    assert_eq!(outcomes, vec![Err(Status::Invalid); 14]);
     assert_eq!(written, 0);
     assert_eq!(at_cap.first_name, long);
 }
@@ -375,4 +388,11 @@ async fn a_suspension_beside_a_save_refuses_it() {
     cleanup_user(&pool, &uid).await;
     assert!(waited);
     assert_eq!((saved, written), (Err(accountsapi::ACCOUNT_SUSPENDED.to_string()), 0));
+}
+
+#[test]
+fn the_contact_email_cap_refuses_one_byte_over_and_not_at_it() {
+    use crate::conformance::conformance_customer_contact_email_rejected as over_cap;
+    let cap = accountsapi::MAX_EMAIL_BYTES;
+    assert!(!over_cap(cap) && over_cap(cap + 1));
 }

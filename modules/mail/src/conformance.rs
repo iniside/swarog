@@ -63,8 +63,8 @@ pub fn conformance_idempotency_key_rejected(len: usize) -> bool {
     })
 }
 
-/// The recipient's cap, on the same authority. `lettre::Address` limits the local part to 64
-/// and the domain to 254 raw bytes, so the longest address it accepts is 319 bytes and it
+/// The recipient's cap, on the same authority. `emailaddress::is_email` limits the local part
+/// to 64 bytes and the domain to 253, so the longest address it accepts is 318 bytes and it
 /// refuses both probe lengths itself. The probe therefore asks WHICH rule refused: only the
 /// cap's own refusal counts, and it exists only over the cap, before the parser runs.
 ///

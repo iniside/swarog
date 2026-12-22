@@ -20,7 +20,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-use crate::address::parse_address;
+use crate::address::{envelope_address, parse_address};
 use crate::providers::{Outgoing, SendError, Sender, SMTP};
 
 /// How the connection is encrypted. There is no plaintext arm: this channel carries
@@ -221,12 +221,11 @@ impl Sender for SmtpSender {
 }
 
 impl SmtpSender {
-    /// The only address parsed here is the recipient, through the SAME parser that refused
-    /// it at ingress — so this can fail only for a row enqueued before that rule existed.
-    /// Such a row will never be accepted by any relay, which is why the caller maps this to
-    /// the permanent arm.
+    /// The only address parsed here is the recipient, which ingress parsed before it made the
+    /// row. One that does not parse will never be accepted by any relay, which is why the
+    /// caller maps this to the permanent arm.
     fn build_message(&self, m: &Outgoing<'_>) -> anyhow::Result<Message> {
-        let to = parse_address(m.to).map_err(|reason| anyhow::anyhow!("recipient {reason}"))?;
+        let to = envelope_address(m.to).map_err(|reason| anyhow::anyhow!("recipient {reason}"))?;
         Ok(Message::builder()
             .from(self.from.clone())
             .to(Mailbox::new(None, to))

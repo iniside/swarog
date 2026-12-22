@@ -17,6 +17,7 @@ use controlplane::{
     PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit,
     SearchQuery, SecretReveal, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
 };
+use emailaddress::is_email;
 use opsapi::Error;
 
 use crate::admin_client_label::client_labels;
@@ -24,7 +25,6 @@ use crate::clients::{
     device_code_ttl_bounds, device_code_ttl_within, lifetime, ClientField, ClientRefusal, ClientRow, NewClientSpec,
     DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_DEVICE_CODE_TTL_SECS, MIN_DEVICE_CODE_TTL_SECS,
 };
-use crate::service_customer::is_email;
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};

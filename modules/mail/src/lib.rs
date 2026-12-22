@@ -29,6 +29,8 @@ mod worker;
 // `Service`/`Store`/`Drain` directly.
 // ============================================================================
 #[cfg(test)]
+mod address_tests;
+#[cfg(test)]
 mod config_tests;
 #[cfg(test)]
 mod projection_tests;

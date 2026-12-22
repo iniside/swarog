@@ -18,6 +18,8 @@ lifecycle = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 mailevents = { workspace = true }
+# What counts as one email address, the same as for accounts and shipping.
+emailaddress = { workspace = true }
 # The retention sweep's zero-coupling subscription to `scheduler.fired` (audit's shape:
 # subscribe by the contract topic const, without importing a sync capability).
 schedulerevents = { workspace = true }
