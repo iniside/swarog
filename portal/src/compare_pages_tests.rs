@@ -173,6 +173,10 @@ async fn a_conflict_is_conflicts() {
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
+        f.read_from_the_base(),
+        "conflicts come with a base, so the source's side is read"
+    );
+    assert!(
         body.contains(r#"<span class="badge err">1 file has conflicts"#),
         "{body}"
     );

@@ -17,9 +17,9 @@ use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 use url::Url;
 
-use super::{Count, Divergence, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
+use super::{Count, Diff, Divergence, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
 use crate::auth::Timeouts;
-use crate::lore::fake_lore::{FakeLore, Seen};
+use crate::lore::fake_lore::{diff_header, FakeLore, Seen};
 use crate::lore::linked::Link;
 use crate::lore::{Lore, LoreError, RepositoryId};
 
@@ -224,6 +224,53 @@ async fn no_walk_for_the_default_branch_or_a_branch_forked_from_another() {
         .unwrap()
         .is_some());
     assert_eq!(fake.seen().len(), 2, "only the forked branch is walked");
+}
+
+#[tokio::test]
+async fn a_merge_diff_reads_the_sources_own_changes_only_from_the_base_of_a_moved_target() {
+    let fake = FakeLore::default();
+    let header = |from, to, base| diff_header((sig("t"), from), (sig("s"), to), base);
+    let own = vec![header(3, 4, None), change("own")];
+    fake.state
+        .lock()
+        .unwrap()
+        .diffs
+        .insert((sig("b").to_vec(), sig("s").to_vec()), own);
+    let lore = lore_at(fake.serve(None).await);
+    let paths = |diff: &Diff| diff.changes.iter().map(|c| c.path.clone()).collect::<Vec<_>>();
+    let heads = (sig("t").to_vec(), sig("s").to_vec());
+    for (answer, changed, calls) in [
+        (header(5, 4, Some(sig("b"))), vec!["own"], 2),
+        (header(2, 4, None), vec!["theirs"], 1),
+        (header(7, 4, None), vec!["theirs"], 1),
+    ] {
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.diff_requests.clear();
+            state.diffs.insert(heads.clone(), vec![answer, change("theirs")]);
+        }
+        let merge = lore.merge_diff(&REPO, TOKEN, sig("t"), sig("s")).await.unwrap();
+        assert_eq!(paths(&merge.diff), ["theirs"]);
+        assert_eq!(paths(&merge.changes.unwrap()), changed);
+        assert_eq!(fake.state.lock().unwrap().diff_requests.len(), calls);
+    }
+}
+
+#[tokio::test]
+async fn an_ancestor_named_by_the_second_read_of_a_merge_diff_fails_it() {
+    let fake = FakeLore::default();
+    let header = |base| diff_header((sig("t"), 5), (sig("s"), 4), Some(sig(base)));
+    {
+        let mut state = fake.state.lock().unwrap();
+        let first = vec![header("b"), change("theirs")];
+        state.diffs.insert((sig("t").to_vec(), sig("s").to_vec()), first);
+        let second = vec![header("older"), change("own")];
+        state.diffs.insert((sig("b").to_vec(), sig("s").to_vec()), second);
+    }
+    let lore = lore_at(fake.serve(None).await);
+    let merge = lore.merge_diff(&REPO, TOKEN, sig("t"), sig("s")).await.unwrap();
+    assert!(matches!(merge.changes, Err(LoreError::Failed { .. })));
+    assert_eq!(merge.diff.changes.len(), 1, "mergeability keeps the first read");
 }
 
 fn change(path: &str) -> RevisionDiffResponse {

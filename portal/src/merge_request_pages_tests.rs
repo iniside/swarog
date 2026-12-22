@@ -24,7 +24,7 @@ use crate::config;
 use crate::fake_gateway::review::NOW;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
-use crate::lore::fake_lore::FakeLore;
+use crate::lore::fake_lore::{FakeLore, THREE_WAY_BASE};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -1085,6 +1085,12 @@ impl Fixture {
 
     pub(super) fn lore_calls(&self) -> Vec<&'static str> {
         self.lore.seen().into_iter().map(|seen| seen.method).collect()
+    }
+
+    /// Whether a `RevisionDiff` was asked from the common ancestor of a conflicted stream.
+    pub(crate) fn read_from_the_base(&self) -> bool {
+        let state = self.lore.state.lock().unwrap();
+        state.diff_requests.iter().any(|(from, _)| from == &THREE_WAY_BASE)
     }
 
     pub(super) fn lock_calls(&self) -> Vec<Value> {

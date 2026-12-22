@@ -400,6 +400,10 @@ async fn a_conflicting_merge_is_an_err_badge() {
     let (status, body) = f.merging().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
+        f.read_from_the_base(),
+        "conflicts come with a base, so the source's side is read"
+    );
+    assert!(
         body.contains(r#"<span class="badge err">1 file has conflicts</span>"#),
         "{body}"
     );

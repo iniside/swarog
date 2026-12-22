@@ -13,7 +13,7 @@ use lore_wire::urc::lock::{Lock, Resource};
 use tonic::codegen::Bytes;
 
 use super::content::Content;
-use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
+use super::history::{Diff, Divergence, History, HistoryQuery, MergeDiff, RevisionRef};
 use super::transfer::Opened;
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
@@ -264,6 +264,11 @@ impl<'a> Repo<'a> {
 
     pub(crate) async fn diff(&self, from: RevisionRef, to: RevisionRef) -> Result<Diff, BrowseError> {
         Ok(self.lore.diff(&self.id, &self.token, from, to).await?)
+    }
+
+    /// See [`Lore::merge_diff`].
+    pub(crate) async fn merge_diff(&self, target: Bytes, source: Bytes) -> Result<MergeDiff, BrowseError> {
+        Ok(self.lore.merge_diff(&self.id, &self.token, target, source).await?)
     }
 
     /// The header of the content diff of `from` and `to` over `base`; see [`Lore::content_diff`].

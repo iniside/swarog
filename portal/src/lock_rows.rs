@@ -9,7 +9,7 @@ use crate::browse_pages::COUNT_BUDGET;
 use crate::gateway::{is_mine, Lock, LockPage, OpError, LOCK_PAGE};
 use crate::lore::history::Diff;
 use crate::lore::linked::under;
-use crate::lore::RepositoryId;
+use crate::lore::{LoreError, RepositoryId};
 use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::session::Session;
@@ -92,6 +92,18 @@ pub(crate) fn changed(diff: &Diff) -> Option<HashSet<String>> {
             .map(str::to_string)
             .collect(),
     )
+}
+
+/// The paths a merge changes ([`changed`] of [`MergeDiff::changes`]); `None` when they are not all known, a read of
+/// them that failed also marking the page partial.
+pub(crate) fn merged_paths(changes: &Result<Diff, LoreError>) -> Option<HashSet<String>> {
+    match changes {
+        Ok(diff) => changed(diff),
+        Err(error) => {
+            read_budget::failed("the files the merge changes", error);
+            None
+        }
+    }
 }
 
 /// The first page of the locks on branch `branch` of `repository` read with `bearer` (none: `lorehub.publicLocks`),

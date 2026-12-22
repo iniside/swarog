@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use futures::{Stream, StreamExt as _};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use lore_wire::lore::model::v1::{Address, Branch, Fragment, ItemStatus, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, Fragment, ItemStatus, Repository, RevisionIdentifier};
 use lore_wire::lore::repository::v1 as repo;
 use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
 use lore_wire::lore::revision::v1 as rev;
@@ -23,6 +23,7 @@ use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, Re
 use lore_wire::lore::storage::v1 as store;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
+use lore_wire::lore::thin_client::v1::revision_diff_response::Payload as DiffPayload;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
 use lore_wire::urc::lock;
 use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
@@ -92,8 +93,17 @@ pub(crate) struct State {
     pub(crate) revision: Option<thin::Revision>,
     /// Every `RevisionInfo` call for a signature here is answered after its wait.
     pub(crate) late_revisions: HashMap<Vec<u8>, Duration>,
-    /// `RevisionDiff`'s stream.
+    /// `RevisionDiff`'s stream for a pair of revisions not in `diffs`. A stream that does not start with a header is
+    /// sent after one, as loreserver sends every stream: `to` ahead of `from`, with no base unless the stream has a
+    /// conflict, which loreserver sends only with one ([`THREE_WAY_BASE`]). Asked from that base, a pair not in
+    /// `diffs` answers the changes and the source's half of each conflict.
     pub(crate) diff: Vec<thin::RevisionDiffResponse>,
+    /// `RevisionDiff`'s stream by the signatures it is asked from and to.
+    pub(crate) diffs: HashMap<(Vec<u8>, Vec<u8>), Vec<thin::RevisionDiffResponse>>,
+    /// The signatures each `RevisionDiff` call was asked from and to, in order.
+    pub(crate) diff_requests: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Every `RevisionDiff` call from the revision with this signature answers this code instead.
+    pub(crate) refuse_diff_from: Option<(Vec<u8>, Code)>,
     /// Every `RevisionDiff` call from the revision with this signature is answered after this wait.
     pub(crate) late_diff: Option<(Vec<u8>, Duration)>,
     /// The revision graph `BranchRevisionList` walks, by signature; the branches' tips and fork
@@ -607,18 +617,81 @@ impl ThinClientService for FakeLore {
 
     async fn revision_diff(&self, request: Request<thin::RevisionDiffRequest>) -> Answer<Self::RevisionDiffStream> {
         self.take("RevisionDiff", &request).await?;
-        let (diff, late) = {
-            let state = self.state.lock().unwrap();
-            (state.diff.clone(), state.late_diff.clone())
-        };
         let from = match &request.get_ref().query_from {
-            Some(thin::revision_diff_request::QueryFrom::SignatureFrom(signature)) => Some(signature.to_vec()),
-            _ => None,
+            Some(thin::revision_diff_request::QueryFrom::SignatureFrom(signature)) => signature.clone(),
+            _ => Default::default(),
         };
-        if let Some((_, wait)) = late.filter(|(signature, _)| from.as_ref() == Some(signature)) {
+        let to = match &request.get_ref().query_to {
+            Some(thin::revision_diff_request::QueryTo::SignatureTo(signature)) => signature.clone(),
+            _ => Default::default(),
+        };
+        let (mut diff, late, refused) = {
+            let mut state = self.state.lock().unwrap();
+            let pair = (from.to_vec(), to.to_vec());
+            let diff = match state.diffs.get(&pair) {
+                Some(diff) => diff.clone(),
+                None if pair.0 == THREE_WAY_BASE => state.diff.iter().cloned().filter_map(source_side).collect(),
+                None => state.diff.clone(),
+            };
+            state.diff_requests.push(pair);
+            (diff, state.late_diff.clone(), state.refuse_diff_from.clone())
+        };
+        if let Some((_, code)) = refused.filter(|(signature, _)| from == signature.as_slice()) {
+            return Err(Status::new(code, "refused"));
+        }
+        if let Some((_, wait)) = late.filter(|(signature, _)| from == signature.as_slice()) {
             tokio::time::sleep(wait).await;
         }
+        if !matches!(
+            diff.first(),
+            Some(thin::RevisionDiffResponse {
+                payload: Some(DiffPayload::Header(_))
+            })
+        ) {
+            let conflicted = diff
+                .iter()
+                .any(|answer| matches!(answer.payload, Some(DiffPayload::Conflict(_))));
+            let base = conflicted.then(|| Bytes::from_static(&THREE_WAY_BASE));
+            diff.insert(0, diff_header((from, 1), (to, 2), base));
+        }
         Ok(Response::new(stream(diff)))
+    }
+}
+
+/// The common ancestor the header of a configured stream with a conflict names.
+pub(crate) const THREE_WAY_BASE: [u8; 32] = [0xba; 32];
+
+/// `answer` as the two-way diff from the common ancestor to the source has it: a conflict as the source's change.
+fn source_side(mut answer: thin::RevisionDiffResponse) -> Option<thin::RevisionDiffResponse> {
+    answer.payload = match answer.payload? {
+        DiffPayload::Conflict(conflict) => Some(DiffPayload::Change(conflict.change_to?)),
+        payload => Some(payload),
+    };
+    Some(answer)
+}
+
+/// `RevisionDiff`'s first message as loreserver sends it: each side's signature and revision number, and the common
+/// ancestor `base` when both sides moved since it.
+pub(crate) fn diff_header(
+    (from, from_number): (Bytes, u64),
+    (to, to_number): (Bytes, u64),
+    base: Option<Bytes>,
+) -> thin::RevisionDiffResponse {
+    let identifier = |number| {
+        Some(RevisionIdentifier {
+            number,
+            ..Default::default()
+        })
+    };
+    thin::RevisionDiffResponse {
+        payload: Some(DiffPayload::Header(thin::RevisionDiffHeader {
+            identifier_from: identifier(from_number),
+            signature_from: from,
+            identifier_to: identifier(to_number),
+            signature_to: to,
+            identifier_base: None,
+            signature_base: base,
+        })),
     }
 }
 

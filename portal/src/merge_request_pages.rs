@@ -898,6 +898,10 @@ pub(crate) mod tests;
 mod source_branch_tests;
 
 #[cfg(test)]
+#[path = "merge_locks_tests.rs"]
+mod merge_locks_tests;
+
+#[cfg(test)]
 #[path = "merge_request_provenance_tests.rs"]
 mod provenance_tests;
 

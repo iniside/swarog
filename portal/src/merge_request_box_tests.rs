@@ -52,6 +52,10 @@ async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in
     ];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        f.read_from_the_base(),
+        "conflicts come with a base, so the source's side is read"
+    );
     let shown = merge_box(&body);
     for text in [
         r#"Conflicts with <span class="ref">main</span>"#,

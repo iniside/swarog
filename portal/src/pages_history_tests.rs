@@ -466,6 +466,7 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
         cut: true,
         hidden_conflicts: 0,
         other_paths: Vec::new(),
+        ..Default::default()
     };
     let reads = vec![
         (text("a\nb\nc\nd\ne\nf\ng\nh\n"), text("a\nb\nc\nd\nE <x>\nf\ng\nh\n")),

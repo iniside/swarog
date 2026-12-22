@@ -21,11 +21,11 @@ use crate::branch_names::picker_names;
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::change_summary::{changes, Changes};
 use crate::history_pages::READS_TIME;
-use crate::lock_rows::{changed, held_within};
+use crate::lock_rows::{held_within, merged_paths};
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::{BranchQuery, RepositoryId};
-use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
+use crate::merge_box::{Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, Row};
@@ -268,13 +268,13 @@ async fn compared(
         held_within(locks.portal, locks.session, repository, &source.name).await
     };
     let (merged, changes, held) = tokio::join!(
-        merge_diff(repo, target.latest.clone(), source.latest.clone()),
+        repo.merge_diff(target.latest.clone(), source.latest.clone()),
         changes(repo, target, source, fork, true, deadline, None),
         held,
     );
     let Changes { history, behind, files } = changes;
     let (mergeability, changed) = match merged {
-        Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
+        Ok(merge) => (Mergeability::of(&merge.diff), merged_paths(&merge.changes)),
         Err(error) => {
             read_budget::failed(
                 &format!("the mergeability of {:?} into {:?}", source.name, target.name),

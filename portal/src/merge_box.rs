@@ -15,9 +15,9 @@ use crate::checks::{self, State};
 use crate::gateway::review::{MergeRequest, MergeRequestView, Reviewer};
 use crate::gateway::LOCK_PAGE;
 use crate::history_pages::gather;
-use crate::lock_rows::{changed, held, plural, Held, HeldRow};
+use crate::lock_rows::{held, merged_paths, plural, Held, HeldRow};
 use crate::lore::browse::{not_found, BrowseError, Repo};
-use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
+use crate::lore::history::{Diff, MergeDiff, DIFF_CAP};
 use crate::lore::RepositoryId;
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
@@ -174,13 +174,13 @@ async fn mergeability(
             .as_ref()
             .ok_or_else(|| not_found("the target branch was not read"))?;
         let repo = Repo::open(portal, session, repository, Instant::now()).await?;
-        let diff = merge_diff(&repo, target.latest.clone(), Bytes::from(source)).await?;
+        let MergeDiff { diff, changes } = repo.merge_diff(target.latest.clone(), Bytes::from(source)).await?;
         let mergeability = Mergeability::of(&diff);
         let kinds = match &mergeability {
             Mergeability::Conflicts { paths, .. } => kinds(&repo, &diff, paths).await,
             _ => Vec::new(),
         };
-        Ok::<_, BrowseError>((mergeability, kinds, changed(&diff)))
+        Ok::<_, BrowseError>((mergeability, kinds, merged_paths(&changes)))
     };
     match read.await {
         Ok(read) => read,
@@ -191,13 +191,6 @@ async fn mergeability(
             (Mergeability::Unknown(Unknown::Failed), Vec::new(), None)
         }
     }
-}
-
-/// The diff whose conflicts say whether `source` merges into the target branch whose head is `target`: from the target
-/// head to the source head, read as is (I8 is [`Mergeability::of`]).
-pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) -> Result<Diff, BrowseError> {
-    repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source))
-        .await
 }
 
 /// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;

@@ -9,12 +9,13 @@ use lore_wire::lore::model::v1::Branch;
 use tonic::codegen::Bytes;
 
 use super::{
-    changed, commands, locked_detail, merge_box, merge_message, shell_safe, Gate, Held, HeldRow, Mergeability, Reads,
-    Unknown, MERGE_SUBCOMMANDS,
+    commands, locked_detail, merge_box, merge_message, shell_safe, Gate, Held, HeldRow, Mergeability, Reads, Unknown,
+    MERGE_SUBCOMMANDS,
 };
 use crate::branch_names::{Ends, UNKNOWN_BRANCH};
 use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::Lock;
+use crate::lock_rows::changed;
 use crate::lore::history::Diff;
 
 fn conflict(path: &str) -> DiffConflict {

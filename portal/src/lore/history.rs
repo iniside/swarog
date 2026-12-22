@@ -18,6 +18,7 @@ use tonic::codegen::Bytes;
 
 use super::linked::{Kind, Link, Partitions};
 use super::{Lore, LoreError, RepositoryId};
+use crate::browse_pages::COUNT_BUDGET;
 
 /// The most revisions one `BranchRevisionList` answers: loreserver's own cap (`REVISIONS_LIMIT`).
 pub(crate) const HISTORY_PAGE: u32 = 100;
@@ -45,6 +46,17 @@ pub(crate) struct Diff {
     /// The paths of this repository the diff changes that no kept entry names: the path a link
     /// mount moved from and the own halves of the hidden conflicts ([`Partitions::own_paths`]).
     pub(crate) other_paths: Vec<String>,
+    /// The common ancestor the header names (`signature_base`): both revisions moved since it, and the entries are
+    /// then `to`'s changes of the files both could have changed, not all of them. None in a two-way diff.
+    pub(crate) base: Option<Bytes>,
+}
+
+/// The two reads of merging a source into a target: `diff`, from the target's head to the source's, says whether it
+/// merges ([`Diff::conflicts`]); `changes` holds what the merge changes, the source's own side, or why that could not
+/// be read.
+pub(crate) struct MergeDiff {
+    pub(crate) diff: Diff,
+    pub(crate) changes: Result<Diff, LoreError>,
 }
 
 impl Diff {
@@ -186,7 +198,8 @@ impl Lore {
                     _ => Kind::Own,
                 };
                 match answer.payload {
-                    Some(Payload::Header(_)) | None => {}
+                    None => {}
+                    Some(Payload::Header(header)) => diff.base = header.signature_base,
                     Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
                     Some(Payload::Conflict(conflict)) if kind == Kind::Hidden => {
                         diff.hidden_conflicts += 1;
@@ -213,6 +226,40 @@ impl Lore {
             Ok(diff)
         })
         .await
+    }
+
+    /// The [`MergeDiff`] of the source head `source` into the target head `target`. A diff with a common ancestor
+    /// (both sides moved) answers the target's own changes and the conflicts only, so what the merge changes is then
+    /// read a second time, from that ancestor. Without one the first diff is used and nothing more is read, a source
+    /// the target already holds included. The second read only narrows a list of locks, so it has [`COUNT_BUDGET`]: one
+    /// that runs late, or is answered with an ancestor of its own (not the two-way diff asked for), failed.
+    pub(crate) async fn merge_diff(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        target: Bytes,
+        source: Bytes,
+    ) -> Result<MergeDiff, LoreError> {
+        let from = RevisionRef::Signature(target);
+        let diff = self
+            .diff(repository, token, from, RevisionRef::Signature(source.clone()))
+            .await?;
+        let changes = match &diff.base {
+            Some(base) => {
+                let base = RevisionRef::Signature(base.clone());
+                let read = self.diff(repository, token, base, RevisionRef::Signature(source));
+                let own = tokio::time::timeout(COUNT_BUDGET, read).await;
+                match own.unwrap_or(Err(LoreError::Timeout)) {
+                    Ok(own) if own.base.is_some() => Err(LoreError::Failed {
+                        code: tonic::Code::Internal,
+                        message: "RevisionDiff from the common ancestor was answered with another one".to_string(),
+                    }),
+                    own => own,
+                }
+            }
+            None => Ok(diff.clone()),
+        };
+        Ok(MergeDiff { diff, changes })
     }
 
     /// One page of the history `query` names.

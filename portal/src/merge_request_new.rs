@@ -32,12 +32,12 @@ use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened
 use crate::change_summary::{changes, summary, Summary, SUMMARY_TIME};
 use crate::gateway::review::{ListFilter, MergeRequest, NewMergeRequest, Review};
 use crate::gateway::{OpError, LOCK_PAGE, REVIEW_PAGE};
-use crate::lock_rows::{changed, held_within, HeldRow};
+use crate::lock_rows::{held_within, merged_paths, HeldRow};
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::manage_pages::Banner;
 use crate::markdown;
-use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
+use crate::merge_box::{Mergeability, Mergeable, Unknown};
 use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token, when};
 use crate::merge_request_revisions::fork_of;
 use crate::pages::encode_path;
@@ -369,13 +369,13 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
         summary(changes, forked)
     };
     let (merged, held, existing, summary) = tokio::join!(
-        merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()),
+        opened.repo.merge_diff(target.latest.clone(), source.latest.clone()),
         held,
         found,
         summarized
     );
     let (mergeability, changed) = match merged {
-        Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
+        Ok(merge) => (Mergeability::of(&merge.diff), merged_paths(&merge.changes)),
         Err(error) => {
             read_budget::failed(&format!("the mergeability of {head:?} into {base:?}"), &error);
             (Mergeability::Unknown(Unknown::Failed), None)
