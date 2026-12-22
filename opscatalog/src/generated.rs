@@ -112,6 +112,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.revisionComments", verb: "POST", path: "/review/repositories/{repository}/revisions/{revision}/comments/list", auth: "user", success: 200, path_args: &[("repository", "repository"), ("revision", "revision")] },
     OpInfo { method: "review.revisionStatuses", verb: "POST", path: "/review/repositories/{repository}/revisions/{revision}/statuses/list", auth: "user", success: 200, path_args: &[("repository", "repository"), ("revision", "revision")] },
     OpInfo { method: "review.rules", verb: "POST", path: "/review/repositories/{id}/rules/get", auth: "user", success: 200, path_args: &[("repository", "id")] },
+    OpInfo { method: "review.setBranchApprovals", verb: "POST", path: "/review/repositories/{id}/branch-approvals", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setBranchCleanup", verb: "POST", path: "/review/repositories/{id}/branch-cleanup", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setRequiredChecks", verb: "POST", path: "/review/repositories/{id}/required-checks", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setReviewers", verb: "POST", path: "/review/merge-requests/{id}/reviewers", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },

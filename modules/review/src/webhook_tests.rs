@@ -232,6 +232,7 @@ async fn each_write_requests_one_dispatch_with_the_public_payload_in_its_transac
             revision: 0,
             required_checks: Default::default(),
             branch_cleanup: Default::default(),
+            branch_approvals: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), wide, 0)

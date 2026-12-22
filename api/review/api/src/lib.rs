@@ -452,7 +452,7 @@ pub trait User: Send + Sync {
     /// repository: a reader without either is [`opsapi::Status::Forbidden`], a caller without
     /// `read` NotFound. `revision` is the one [`User::rules`] answered (`0` for none stored);
     /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes
-    /// nothing. `rules.revision`, `rules.required_checks` and `rules.branch_cleanup` are ignored; the answer carries the stored ones. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
+    /// nothing. `rules.revision`, `rules.required_checks`, `rules.branch_cleanup` and `rules.branch_approvals` are ignored; the answer carries the stored ones. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
     /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
     /// Invalid. An unregistered repository is NotFound as soon as its tombstone is planted.
     #[http(
@@ -766,6 +766,31 @@ pub trait User: Send + Sync {
         enabled: bool,
         revision: i64,
     ) -> Result<BranchCleanup, Error>;
+
+    /// Replaces the approvals per target branch of `repository` and answers them with the new revision; an empty
+    /// list leaves [`RepositoryRules::approvals_required`] for every branch. Needs lorehub `admin` or `owner` as
+    /// [`User::set_rules`] does. `revision` is the [`BranchApprovals::revision`] the caller saw (`0` for none
+    /// stored); when the stored list moved past it the call is [`opsapi::Status::Conflict`] and writes nothing.
+    /// More than [`MAX_BRANCH_APPROVALS`] branches, one named twice, a `branch` that is no id, `approvals`
+    /// outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is Invalid.
+    ///
+    /// A branch the stored list does not have must exist, else Invalid; one it has may stay after the branch was
+    /// deleted. When lorehub cannot say whether an added branch exists the call is
+    /// [`opsapi::Status::Unavailable`] and writes nothing.
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{id}/branch-approvals",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    async fn set_branch_approvals(
+        &self,
+        identity: Identity,
+        repository: String,
+        branches: Vec<BranchApproval>,
+        revision: i64,
+    ) -> Result<BranchApprovals, Error>;
 
     /// The latest merged merge request from each of `branches` of `repository`, in the order asked; a branch
     /// without one is left out. More than [`MAX_MERGED_SOURCES`] ids or a malformed one is Invalid; a

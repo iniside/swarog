@@ -31,9 +31,13 @@ const PUBLIC_READS: [&str; 5] = [
 /// The one write without a signed-in user: a token in the body authorises it.
 const TOKEN_WRITE: &str = "review.reportStatus";
 
-const BRANCH_WRITES: [&str; 2] = ["review.deleteSourceBranches", "review.setBranchCleanup"];
+const BRANCH_WRITES: [&str; 3] = [
+    "review.deleteSourceBranches",
+    "review.setBranchApprovals",
+    "review.setBranchCleanup",
+];
 
-const MUTATIONS: [&str; 16] = [
+const MUTATIONS: [&str; 17] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -45,6 +49,7 @@ const MUTATIONS: [&str; 16] = [
     "review.reopen",
     "review.resolve",
     "review.review",
+    "review.setBranchApprovals",
     "review.setBranchCleanup",
     "review.setRequiredChecks",
     "review.setReviewers",
@@ -295,6 +300,11 @@ fn the_branch_ops_are_posts_with_only_the_repository_on_the_path() {
             vec!["repository"],
         ),
         (
+            "review.setBranchApprovals",
+            format!("/{repositories}/{{id}}/branch-approvals"),
+            vec!["repository"],
+        ),
+        (
             "review.mergedBySource",
             format!("/{repositories}/{{repository}}/merged-sources"),
             vec!["repository"],
@@ -326,8 +336,15 @@ fn answers_without_later_fields_still_read() {
     }
     let view: crate::MergeRequestView = serde_json::from_value(view).unwrap();
     assert_eq!(view, crate::MergeRequestView::default());
+    assert_eq!(view.approvals_required, None);
+    let mut asks_none = serde_json::to_value(&view).unwrap();
+    assert!(asks_none.get("approvals_required").is_none(), "no number is no field");
+    asks_none["approvals_required"] = 0.into();
+    let asks_none: crate::MergeRequestView = serde_json::from_value(asks_none).unwrap();
+    assert_eq!(asks_none.approvals_required, Some(0));
+    assert_eq!(serde_json::to_value(&asks_none).unwrap()["approvals_required"], 0);
     let mut rules = serde_json::to_value(crate::RepositoryRules::default()).unwrap();
-    for field in ["required_checks", "branch_cleanup"] {
+    for field in ["required_checks", "branch_cleanup", "branch_approvals"] {
         rules.as_object_mut().unwrap().remove(field).expect(field);
     }
     let rules: crate::RepositoryRules = serde_json::from_value(rules).unwrap();
@@ -374,6 +391,7 @@ fn every_op_answers_its_success_code() {
         ("review.revisionStatuses", 200),
         ("review.rules", 200),
         ("review.review", 200),
+        ("review.setBranchApprovals", 200),
         ("review.setBranchCleanup", 200),
         ("review.setRequiredChecks", 200),
         ("review.setReviewers", 200),

@@ -67,7 +67,7 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, source checks, marks
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, source checks, marks
     /// of deleted branches, queued branch deletions, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
@@ -98,6 +98,7 @@ impl Store {
             "DELETE FROM review.deleted_branches WHERE repository = $1",
             "DELETE FROM review.branch_deletes WHERE repository = $1",
             "DELETE FROM review.branch_cleanup WHERE repository = $1",
+            "DELETE FROM review.branch_approvals WHERE repository = $1",
         ] {
             sqlx::query(sql).bind(repository).execute(&mut *conn).await?;
         }
@@ -285,7 +286,7 @@ impl Store {
     }
 
     /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
-    /// writer of merge rules, required checks and branch cleanup and as who asked for a queued branch deletion,
+    /// writer of merge rules, required checks, branch cleanup and approvals per branch and as who asked for a queued branch deletion,
     /// and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
         &self,
@@ -309,6 +310,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("UPDATE review.branch_cleanup SET updated_by = '' WHERE updated_by = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE review.branch_approvals SET updated_by = '' WHERE updated_by = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

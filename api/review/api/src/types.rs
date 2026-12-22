@@ -177,7 +177,7 @@ pub struct MergeRequestView {
     /// Why the merge is not allowed, one sentence each: the merge request is not open, its source branch was
     /// deleted, is a draft, or
     /// (with `review_required`) a reviewer requested changes at the current head, at any round, or
-    /// fewer current approvals than [`RepositoryRules::approvals_required`] while no reviewer's
+    /// fewer current approvals than `approvals_required` while no reviewer's
     /// `rounds` reached [`RepositoryRules::round_limit`].
     /// Only a reviewer who holds `write` on the repository now counts, in each of these.
     /// The review sentences go while `override_head` is the current source head. A reviewer is
@@ -211,6 +211,12 @@ pub struct MergeRequestView {
     /// Every status of [`MergeRequest::source_head`], required or not, in byte order of the context.
     #[serde(default)]
     pub statuses: Vec<RevisionStatus>,
+    /// The approvals the rules ask of a request into this target branch: its number in
+    /// [`RepositoryRules::branch_approvals`], else [`RepositoryRules::approvals_required`]. Absent while
+    /// `review_required` is off and from a server without the field; `0` only when the number is `0`. A reviewer
+    /// at the round limit and an override lift the approvals but leave the number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approvals_required: Option<i64>,
 }
 
 /// A file the caller marked viewed by [`crate::User::viewed`], at the `revision` of its latest

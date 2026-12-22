@@ -1,4 +1,4 @@
-//! `[RV1]`-`[RV11]`, `[RV18]` and `[RV19]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! `[RV1]`-`[RV11]` and `[RV18]`-`[RV20]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
 //! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
@@ -64,6 +64,7 @@
 //!   cursor passed RV1's two merge requests and before RV5's move, which is on its
 //!   default branch, and gets one `repository.pushed` inbox row; A, who does not watch, none.
 //! - [RV19] (`review_branch_checks.rs`) the author deletes merged MR1's source branch.
+//! - [RV20] (`review_approvals_checks.rs`) `main` gets a number of approvals of its own and MR2 waits for it.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -199,7 +200,7 @@ async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
 }
 
 /// Deletes repository `repo`'s merge requests (their reviewers, comments, timeline events and
-/// viewed files by cascade), revision comments, build statuses, required checks, merge rules, merge checks, source
+/// viewed files by cascade), revision comments, build statuses, required checks, approvals per branch, merge rules, merge checks, source
 /// checks, deleted-branch marks and lorehub grants; nothing is emitted.
 async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
@@ -207,6 +208,7 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
         "DELETE FROM review.revision_comments WHERE repository = $1",
         "DELETE FROM review.revision_statuses WHERE repository = $1",
         "DELETE FROM review.required_checks WHERE repository = $1",
+        "DELETE FROM review.branch_approvals WHERE repository = $1",
         "DELETE FROM review.repository_rules WHERE repository = $1",
         "DELETE FROM review.merge_checks WHERE repository = $1",
         "DELETE FROM review.source_checks WHERE repository = $1",

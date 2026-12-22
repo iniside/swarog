@@ -1,17 +1,19 @@
 //! The `review.repository_rules` statements.
 
-use reviewapi::{BranchCleanup, RepositoryRules, RequiredChecks};
+use reviewapi::{BranchApproval, BranchApprovals, BranchCleanup, RepositoryRules, RequiredChecks};
 use sqlx::PgConnection;
 
 use crate::store::Store;
 
-/// The rules and the required checks of repository `$1`, always one row: either table may have none.
+/// The rules of repository `$1` with the lists that have a table of their own, always one row: each table may have
+/// none.
 const RULES: &str = "SELECT r.review_required, r.round_limit, r.approvals_required, r.override_allowed, r.revision, \
-       c.contexts, c.revision, b.enabled, b.revision \
+       c.contexts, c.revision, b.enabled, b.revision, a.branches, a.approvals, a.revision \
      FROM (SELECT $1::text AS repository) q \
      LEFT JOIN review.repository_rules r USING (repository) \
      LEFT JOIN review.required_checks c USING (repository) \
-     LEFT JOIN review.branch_cleanup b USING (repository)";
+     LEFT JOIN review.branch_cleanup b USING (repository) \
+     LEFT JOIN review.branch_approvals a USING (repository)";
 
 type RulesRow = (
     Option<bool>,
@@ -23,7 +25,20 @@ type RulesRow = (
     Option<i64>,
     Option<bool>,
     Option<i64>,
+    Option<Vec<String>>,
+    Option<Vec<i64>>,
+    Option<i64>,
 );
+
+fn branch_approvals(branches: Vec<String>, approvals: Vec<i64>, revision: i64) -> BranchApprovals {
+    let pairs = branches.into_iter().zip(approvals);
+    BranchApprovals {
+        branches: pairs
+            .map(|(branch, approvals)| BranchApproval { branch, approvals })
+            .collect(),
+        revision,
+    }
+}
 
 fn rules(row: RulesRow) -> RepositoryRules {
     let (
@@ -36,6 +51,9 @@ fn rules(row: RulesRow) -> RepositoryRules {
         checks_revision,
         cleanup,
         cleanup_revision,
+        branches,
+        approvals,
+        approvals_revision,
     ) = row;
     let default = RepositoryRules::default();
     RepositoryRules {
@@ -52,11 +70,17 @@ fn rules(row: RulesRow) -> RepositoryRules {
             enabled: cleanup.unwrap_or_default(),
             revision: cleanup_revision.unwrap_or_default(),
         },
+        branch_approvals: branch_approvals(
+            branches.unwrap_or_default(),
+            approvals.unwrap_or_default(),
+            approvals_revision.unwrap_or_default(),
+        ),
     }
 }
 
 impl Store {
-    /// The stored rules of `repository`, the defaults without a row, its required checks and its branch cleanup.
+    /// The stored rules of `repository`, the defaults without a row, its required checks, its branch cleanup and the
+    /// approvals of its branches.
     pub(crate) async fn rules(&self, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
         let row: RulesRow = sqlx::query_as(RULES).bind(repository).fetch_one(&self.pool).await?;
         Ok(rules(row))
@@ -73,7 +97,8 @@ impl Store {
     }
 
     /// Writes `new` as revision `revision + 1` when the stored revision is `revision` (`0`: no
-    /// row); false when it is not. The required checks and the branch cleanup of `new` are not written.
+    /// row); false when it is not. The settings of `new` with a revision of their own
+    /// are not written.
     pub(crate) async fn set_rules_tx(
         &self,
         conn: &mut PgConnection,
@@ -103,6 +128,37 @@ impl Store {
             .execute(conn)
             .await?;
         Ok(written.rows_affected() == 1)
+    }
+
+    /// Writes the whole list of approvals per branch as revision `revision + 1` when the stored revision is
+    /// `revision` (`0`: no row); `None` when it is not.
+    pub(crate) async fn set_branch_approvals_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        new: &[BranchApproval],
+        revision: i64,
+        updated_by: &str,
+    ) -> Result<Option<BranchApprovals>, sqlx::Error> {
+        let sql = if revision == 0 {
+            "INSERT INTO review.branch_approvals (repository, branches, approvals, revision, updated_by, updated_at) \
+             VALUES ($1, $2, $3, $4 + 1, $5, now()) ON CONFLICT (repository) DO NOTHING \
+             RETURNING branches, approvals, revision"
+        } else {
+            "UPDATE review.branch_approvals \
+             SET branches = $2, approvals = $3, revision = $4 + 1, updated_by = $5, updated_at = now() \
+             WHERE repository = $1 AND revision = $4 RETURNING branches, approvals, revision"
+        };
+        let (branches, approvals): (Vec<&str>, Vec<i64>) = new.iter().map(|b| (b.branch.as_str(), b.approvals)).unzip();
+        let row: Option<(Vec<String>, Vec<i64>, i64)> = sqlx::query_as(sql)
+            .bind(repository)
+            .bind(branches)
+            .bind(approvals)
+            .bind(revision)
+            .bind(updated_by)
+            .fetch_optional(conn)
+            .await?;
+        Ok(row.map(|(branches, approvals, revision)| branch_approvals(branches, approvals, revision)))
     }
 
     /// Writes the branch cleanup rule as revision `revision + 1` when the stored revision is `revision` (`0`:

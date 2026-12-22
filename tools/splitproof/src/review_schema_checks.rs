@@ -322,11 +322,18 @@ pub(super) async fn assertions(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str,
             && b_unread_rc_list["items"] == json!([]),
         format!("root={rc_root_code} {rc_root_body} reply={rc_reply_code} {rc_reply_body} list={rc_list_code} {rc_list_body} unread={unread_rc_write_code}/{unread_rc_list_code}/{b_unread_rc_list_code}"),
     );
-    required_check(ctx, p, front, tag, &r).await
+    required_check(ctx, p, front, tag, &r).await?;
+    crate::review_approvals_checks::assertions(ctx, p, front, tag, &r).await
 }
 
 /// `method` with `dev-key-server`: the ops of the checks are outside the dev-client role.
-async fn server_call(ctx: &Ctx, front: &str, bearer: Option<&str>, path: &str, body: Value) -> Result<(u16, Value)> {
+pub(super) async fn server_call(
+    ctx: &Ctx,
+    front: &str,
+    bearer: Option<&str>,
+    path: &str,
+    body: Value,
+) -> Result<(u16, Value)> {
     for _ in 0..15 {
         let mut request = ctx
             .http

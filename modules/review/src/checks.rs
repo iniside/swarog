@@ -85,6 +85,22 @@ pub(crate) const MAY_NOT_SET_CLEANUP: &str = "only a repository admin or owner m
 /// What `set_branch_cleanup` answers when the stored rule moved past the revision it was given (Conflict).
 pub(crate) const CLEANUP_MOVED: &str = "the branch cleanup rule changed; reload it";
 
+/// What `set_branch_approvals` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
+pub(crate) const MAY_NOT_SET_APPROVALS: &str =
+    "only a repository admin or owner may change the approvals of its branches";
+
+/// What `set_branch_approvals` answers when the stored list moved past the revision it was given (Conflict).
+pub(crate) const APPROVALS_MOVED: &str = "the approvals of the branches changed; reload them";
+
+/// What `set_branch_approvals` answers for an added branch that does not exist, before its id (Invalid).
+pub(crate) const NO_SUCH_BRANCH: &str = "no branch with the id";
+
+/// What `set_branch_approvals` answers for a branch id given twice (Invalid).
+pub(crate) const BRANCH_NAMED_TWICE: &str = "a branch is named twice";
+
+/// What `set_branch_approvals` answers when lorehub did not say whether an added branch exists (Unavailable).
+pub(crate) const BRANCHES_UNREADABLE: &str = "the branches could not be read; nothing was changed";
+
 /// What `reopen` answers when the source branch was deleted (Conflict).
 pub(crate) const SOURCE_DELETED: &str = "the source branch was deleted; bring it back before you reopen";
 

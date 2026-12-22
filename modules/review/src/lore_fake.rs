@@ -61,6 +61,10 @@ pub(super) struct FakeLore {
     /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
     /// waits for `release`.
     pub(super) gates: Mutex<std::collections::VecDeque<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// The branches `branch_head` was asked for.
+    pub(super) head_calls: Mutex<Vec<String>>,
+    /// `branch_head` calls running now, and the most at once.
+    pub(super) heads_in_flight: Mutex<(usize, usize)>,
     /// Taken by the next `branch_head`, which then answers what it read, but only once released.
     pub(super) head_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     /// The branches `archive_branch` deleted; `branch_head` answers them as unknown.
@@ -78,6 +82,14 @@ pub(super) fn head_of(branch: &str) -> String {
 #[async_trait]
 impl Revisions for FakeLore {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
+        self.head_calls.lock().unwrap().push(branch.clone());
+        {
+            let mut running = self.heads_in_flight.lock().unwrap();
+            running.0 += 1;
+            running.1 = running.1.max(running.0);
+        }
+        tokio::task::yield_now().await;
+        self.heads_in_flight.lock().unwrap().0 -= 1;
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
             return Err(Error::unavailable("fake lorehub down"));

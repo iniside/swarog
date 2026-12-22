@@ -150,6 +150,7 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
                 revision: 1,
                 required_checks: Default::default(),
                 branch_cleanup: Default::default(),
+                branch_approvals: Default::default(),
             }
         );
         assert_eq!(

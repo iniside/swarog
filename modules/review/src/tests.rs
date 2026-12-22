@@ -36,6 +36,8 @@ use lore_fake::{head_of, ArchiveScript, FakeLore};
 mod activity;
 #[path = "auto_open_tests.rs"]
 mod auto_open;
+#[path = "branch_approvals_tests.rs"]
+mod branch_approvals;
 #[path = "branch_credit_tests.rs"]
 mod branch_credit;
 #[path = "branch_deletes_tests.rs"]
@@ -607,6 +609,7 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         "DELETE FROM review.deleted_branches WHERE repository = ANY($1)",
         "DELETE FROM review.branch_deletes WHERE repository = ANY($1)",
         "DELETE FROM review.branch_cleanup WHERE repository = ANY($1)",
+        "DELETE FROM review.branch_approvals WHERE repository = ANY($1)",
         "DELETE FROM review.revision_statuses WHERE repository = ANY($1)",
         "DELETE FROM review.revision_comments WHERE repository = ANY($1)",
     ] {

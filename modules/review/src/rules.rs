@@ -1,5 +1,5 @@
 //! Per-repository merge rules (`review.repository_rules`), required checks (`review.required_checks`), the branch
-//! cleanup rule (`review.branch_cleanup`) and the merge gate `get` and `list` compute from them.
+//! cleanup rule (`review.branch_cleanup`), the check every settings write starts with, and the merge gate `get` and `list` compute from them.
 
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
 use opsapi::Error;
@@ -9,6 +9,7 @@ use reviewapi::{
 };
 use sqlx::{Postgres, Transaction};
 
+use crate::branch_approvals::approvals_in_force;
 use crate::checks::{
     check_lore_id, CHECKS_MOVED, CLEANUP_MOVED, MAY_NOT_SET_CHECKS, MAY_NOT_SET_CLEANUP, MAY_NOT_SET_RULES,
     NO_REPOSITORY, RULES_MOVED,
@@ -95,14 +96,9 @@ impl Service {
         Ok(stored)
     }
 
-    /// Opens the transaction of a settings write: `caller` holds lorehub `admin` or `owner` (Forbidden
-    /// `refusal` for another reader), then the caller's and the repository's locks and tombstones.
-    async fn begin_settings(
-        &self,
-        caller: &str,
-        repository: &str,
-        refusal: &str,
-    ) -> Result<Transaction<'static, Postgres>, Error> {
+    /// Whether `caller` holds lorehub `admin` or `owner` on `repository`: Forbidden `refusal` for another reader,
+    /// NotFound without `read`.
+    pub(crate) async fn may_change_settings(&self, caller: &str, repository: &str, refusal: &str) -> Result<(), Error> {
         let held = self.held_actions(caller, repository).await?;
         if !held.iter().any(|action| action == READ_ACTION) {
             return Err(Error::not_found(NO_REPOSITORY));
@@ -113,6 +109,18 @@ impl Service {
         {
             return Err(Error::forbidden(refusal));
         }
+        Ok(())
+    }
+
+    /// Opens the transaction of a settings write: [`Service::may_change_settings`], then the caller's and the
+    /// repository's locks and tombstones.
+    pub(crate) async fn begin_settings(
+        &self,
+        caller: &str,
+        repository: &str,
+        refusal: &str,
+    ) -> Result<Transaction<'static, Postgres>, Error> {
+        self.may_change_settings(caller, repository, refusal).await?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let purged = self.store.lock_users_tx(&mut tx, &[caller]).await.map_err(internal)?;
@@ -178,6 +186,8 @@ pub(crate) struct MergeBlockers {
     pub(crate) lines: Vec<String>,
     /// Whether the review is among them.
     pub(crate) review: bool,
+    /// [`approvals_in_force`] for the target branch, in every state of the merge request.
+    pub(crate) approvals_required: Option<i64>,
 }
 
 /// Why the author may not merge yet under `rules`. `reviewers` are the rows that count, the reviewers who may
@@ -191,10 +201,12 @@ pub(crate) fn merge_blockers(
     override_head: &str,
     states: &[(String, String)],
 ) -> MergeBlockers {
+    let approvals_required = approvals_in_force(rules, &merge_request.target_branch);
     if merge_request.state != STATE_OPEN {
         return MergeBlockers {
             lines: vec![format!("the merge request is {}", merge_request.state)],
             review: false,
+            approvals_required,
         };
     }
     let mut lines = Vec::new();
@@ -205,10 +217,9 @@ pub(crate) fn merge_blockers(
         lines.push("the merge request is a draft".to_string());
     }
     let overridden = !override_head.is_empty() && override_head == merge_request.source_head;
-    let review = if overridden || !rules.review_required {
-        Vec::new()
-    } else {
-        review_blockers(reviewers, rules)
+    let review = match approvals_required {
+        Some(required) if !overridden => review_blockers(reviewers, rules.round_limit, required),
+        _ => Vec::new(),
     };
     let review_blocks = !review.is_empty();
     lines.extend(review);
@@ -216,23 +227,23 @@ pub(crate) fn merge_blockers(
     MergeBlockers {
         lines,
         review: review_blocks,
+        approvals_required,
     }
 }
 
 /// A counting reviewer's changes requested at the current head block at any round; a counting reviewer whose
 /// rounds reached the round limit lifts only the approvals requirement.
-fn review_blockers(reviewers: &[Reviewer], rules: &RepositoryRules) -> Vec<String> {
+fn review_blockers(reviewers: &[Reviewer], round_limit: i64, approvals_required: i64) -> Vec<String> {
     let mut blockers: Vec<String> = reviewers
         .iter()
         .filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED)
         .map(|reviewer| format!("{} requested changes at the current head", user_label(&reviewer.handle)))
         .collect();
-    let at_round_limit = reviewers.iter().any(|r| r.rounds >= rules.round_limit);
+    let at_round_limit = reviewers.iter().any(|r| r.rounds >= round_limit);
     let approvals = approvals_at_head(reviewers);
-    if !at_round_limit && approvals < rules.approvals_required {
+    if !at_round_limit && approvals < approvals_required {
         blockers.push(format!(
-            "{approvals} of {} required approvals at the current head",
-            rules.approvals_required
+            "{approvals} of {approvals_required} required approvals at the current head"
         ));
     }
     blockers

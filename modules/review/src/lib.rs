@@ -24,7 +24,7 @@
 //! drains them on the `user-purge` fire.
 //!
 //! `review.repository_rules` keeps one row of merge rules per repository (`rules`); `get`
-//! computes the merge gate from it, the reviewers' verdicts at the current head and the author's
+//! computes the merge gate from it, the approvals of the target branch (`branch_approvals`), the reviewers' verdicts at the current head and the author's
 //! override (`override_review`) when it was recorded at that head, then the required checks
 //! (`review.required_checks`) against the build statuses of that head (`review.revision_statuses`), which no
 //! override lifts. `report_status` has no signed-in user: accounts names the owner of the token in its body
@@ -33,6 +33,7 @@
 
 mod activity;
 mod auto_open;
+mod branch_approvals;
 mod branch_deletes;
 mod checks;
 pub mod conformance;
@@ -100,7 +101,8 @@ use tokio::task::JoinHandle;
 /// deletes it with the row. A `source_checks` row asks lorehub whether a branch exists (`take_head`: take its head
 /// too); an event that queues it again clears its `claim`. A `deleted_branches` row marks a source branch
 /// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
-/// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. `backfills` names the one-time work done on this
+/// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. In a
+/// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. `backfills` names the one-time work done on this
 /// database. `revision_statuses` keeps the last report of a context on a revision, and no token.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
@@ -281,6 +283,15 @@ CREATE TABLE IF NOT EXISTS review.branch_cleanup (
     revision   bigint NOT NULL,
     updated_by text NOT NULL,
     updated_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.branch_approvals (
+    repository text PRIMARY KEY,
+    branches   text[] NOT NULL,
+    approvals  bigint[] NOT NULL,
+    revision   bigint NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT branch_approvals_pairs_check CHECK (cardinality(branches) = cardinality(approvals))
 );
 CREATE TABLE IF NOT EXISTS review.backfills (
     name    text PRIMARY KEY,

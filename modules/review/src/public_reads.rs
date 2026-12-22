@@ -178,6 +178,7 @@ impl Service {
             review_blocked: blockers.review,
             required_checks: rules.required_checks.contexts,
             statuses,
+            approvals_required: blockers.approvals_required,
         })
     }
 

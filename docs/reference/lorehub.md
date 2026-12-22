@@ -410,6 +410,17 @@ the current head lifts both. On an open request each required check (below) that
 one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is
 among the blockers, since `merge_blockers` is text for people. The gate is advisory: the merge is a Lore push that review only observes.
 
+**Approvals per target branch.** `review.setBranchApprovals` (`POST /review/repositories/{id}/branch-approvals`, lorehub
+`admin` or `owner`) saves the whole list of up to 50 branches with 0 to 10 approvals each (`review.branch_approvals`),
+compare-and-set on its own revision; `review.rules` answers it as `branch_approvals` and `review.setRules` never changes
+it. A branch's number replaces `approvals_required` for requests into it, also when it is lower. The branch is its id: a
+new branch of an old name does not inherit the number. An added branch must exist: review asks lorehub's `branch_head`
+about the added ids only, before its transaction, and answers 503 when lorehub cannot say. A branch on the list may
+stay after its deletion. The number changes nothing else: no approvals are asked while `review_required` is off, an
+override passes them, and at the round limit the gate stops waiting for them, so a branch that asks for 2 can be merged into
+with one or none. `review.get` and `review.publicGet` answer the number in force as `approvals_required`, a field that is
+absent while `review_required` is off.
+
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 
 ## Build checks from CI

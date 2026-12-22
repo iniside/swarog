@@ -19,15 +19,17 @@ pub const MAX_APPROVALS_REQUIRED: i64 = 10;
 /// The merge rules of one repository. A repository without stored rules answers
 /// [`RepositoryRules::default`]: review required, [`DEFAULT_ROUND_LIMIT`],
 /// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`, no required check,
-/// branch cleanup off.
+/// branch cleanup off, no number of a branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryRules {
-    /// Whether a merge needs `approvals_required` approvals at the current head.
+    /// Whether a merge needs approvals at the current head: `approvals_required`, or the number
+    /// `branch_approvals` has for the target branch.
     pub review_required: bool,
     /// The verdicts one reviewer may give before the gate stops waiting for approvals: once the
     /// [`crate::Reviewer::rounds`] of any reviewer holding `write` reach it, missing approvals no longer
     /// block. Changes requested at the current head still block at any round.
     pub round_limit: i64,
+    /// The approvals a merge into a branch without a number in `branch_approvals` needs.
     pub approvals_required: i64,
     /// Whether the author may merge despite changes requested.
     pub override_allowed: bool,
@@ -41,6 +43,10 @@ pub struct RepositoryRules {
     /// it: only [`crate::User::set_branch_cleanup`] changes it.
     #[serde(default)]
     pub branch_cleanup: BranchCleanup,
+    /// The approvals per target branch, with a revision of their own. [`crate::User::set_rules`] ignores them:
+    /// only [`crate::User::set_branch_approvals`] changes them. Empty from a server without them.
+    #[serde(default)]
+    pub branch_approvals: BranchApprovals,
 }
 
 impl Default for RepositoryRules {
@@ -53,8 +59,31 @@ impl Default for RepositoryRules {
             revision: 0,
             required_checks: RequiredChecks::default(),
             branch_cleanup: BranchCleanup::default(),
+            branch_approvals: BranchApprovals::default(),
         }
     }
+}
+
+/// Most branches one repository has a number of approvals for.
+pub const MAX_BRANCH_APPROVALS: usize = 50;
+
+/// The approvals a merge request into `branch` needs, in place of [`RepositoryRules::approvals_required`],
+/// also when it is lower.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchApproval {
+    /// The branch id: a new branch of the same name does not inherit the number.
+    pub branch: String,
+    /// `0` to [`MAX_APPROVALS_REQUIRED`].
+    pub approvals: i64,
+}
+
+/// The branches of one repository that have a number of approvals of their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchApprovals {
+    /// In the order they were set, each branch once. A branch deleted since stays until it is taken out.
+    pub branches: Vec<BranchApproval>,
+    /// Raised by every [`crate::User::set_branch_approvals`]; `0` while the repository never had a list.
+    pub revision: i64,
 }
 
 /// Most contexts one repository requires.

@@ -8,12 +8,12 @@ use bus::Bus;
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    BranchCleanup, MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, MergedSource, RepositoryCount,
-    RepositoryRules, RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage,
-    RevisionStatus, SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES,
-    MAX_FILE_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED,
-    TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE,
-    VERDICT_REQUEST_CHANGES,
+    BranchApproval, BranchApprovals, BranchCleanup, MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef,
+    MergedSource, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer,
+    RevisionComment, RevisionCommentPage, RevisionStatus, SourceBranchDeletion, TimelinePage, User, ViewedFilePage,
+    MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
+    REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
+    TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
@@ -920,6 +920,18 @@ impl User for Service {
     ) -> Result<BranchCleanup, Error> {
         let caller = Self::caller(&identity)?;
         self.set_repository_cleanup(&caller, &repository, enabled, revision)
+            .await
+    }
+
+    async fn set_branch_approvals(
+        &self,
+        identity: Identity,
+        repository: String,
+        branches: Vec<BranchApproval>,
+        revision: i64,
+    ) -> Result<BranchApprovals, Error> {
+        let caller = Self::caller(&identity)?;
+        self.set_repository_approvals(&caller, &repository, &branches, revision)
             .await
     }
 

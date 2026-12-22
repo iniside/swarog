@@ -58,6 +58,7 @@ mod oidc_device_checks;
 mod oidc_discovery_checks;
 mod party_checks;
 mod pushws;
+mod review_approvals_checks;
 mod review_branch_checks;
 mod review_checks;
 mod review_schema_checks;
