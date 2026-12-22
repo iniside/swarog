@@ -6,6 +6,8 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
+use crate::delivery::tests::forget;
+use crate::order_delivery::tests::{request, shop, PRICE, UNIT};
 use crate::order_tests::{cleanup, fed_product, line, paid_order, user, wired};
 use crate::secret_tests::{kek, KEK_A};
 use crate::tests::{unique, DB_LOCK};
@@ -446,4 +448,65 @@ async fn stripe_registers_once_both_sealed_keys_are_set() {
         .await
         .unwrap_err();
     assert_eq!(err.status, Status::Unavailable);
+}
+
+async fn pending_by_number(a: &StoreAdmin, number: &str) -> WorkQueue {
+    let found = a.panel(query(ORDERS, Some(number), Some("pending"))).await.unwrap();
+    let Primitive::WorkQueue(queue) = found.primitive else {
+        panic!("expected a work queue");
+    };
+    queue
+}
+
+fn cells_by_column(queue: &WorkQueue) -> BTreeMap<&str, &Cell> {
+    let cells = &queue.items[0].cells;
+    assert_eq!(queue.columns.len(), cells.len());
+    queue.columns.iter().map(|c| c.key.as_str()).zip(cells).collect()
+}
+
+fn more(cell: &Cell) -> Vec<&str> {
+    cell.more.iter().map(|c| c.value.as_str()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_orders_queue_shows_number_delivery_and_total_and_finds_an_order_by_number() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let s = shop(&pool).await;
+    let a = admin(s.svc(), &pool, None);
+    let r = request(&s.product, 1, Some(&s.courier), None);
+    let o = s.svc().checkout(user(), r).await.unwrap();
+    let number = o.number.clone().unwrap();
+    let lapsed = request(&s.product, 1, Some(&s.courier), None);
+    let lapsed = s.svc().checkout(user(), lapsed).await.unwrap();
+    sqlx::query("UPDATE store.orders SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(&lapsed.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let queue = pending_by_number(&a, &number.to_lowercase()).await;
+    assert_eq!(queue.items.len(), 1);
+    assert_eq!(queue.items[0].id, o.id);
+    let shown = cells_by_column(&queue);
+    assert_eq!(shown["number"].value, number);
+    assert_eq!(
+        shown["delivery"].value,
+        format!("Courier, {}", money(PRICE, &o.currency))
+    );
+    assert_eq!(shown["total"].value, money(o.total, &o.currency));
+    assert_eq!(more(shown["total"]), [format!("lines {}", money(UNIT, &o.currency))]);
+    let until: String = sqlx::query_scalar(
+        "SELECT to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.orders WHERE id = $1",
+    )
+    .bind(&o.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(more(shown["created"]), [format!("payable until {until}")]);
+
+    let queue = pending_by_number(&a, lapsed.number.as_deref().unwrap()).await;
+    assert_eq!(queue.items[0].id, lapsed.id);
+    assert!(more(cells_by_column(&queue)["created"]).is_empty());
+    forget(&pool).await;
 }

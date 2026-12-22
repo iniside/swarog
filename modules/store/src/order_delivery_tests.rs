@@ -13,19 +13,19 @@ use crate::orders::CheckoutRequest;
 use crate::tests::{decl, id_of, unique, DB_LOCK};
 use crate::{FakeProvider, PaidOutcome, Service, VerifiedPayment};
 
-const UNIT: i64 = 5_000;
-const PRICE: i64 = 1_900;
+pub(crate) const UNIT: i64 = 5_000;
+pub(crate) const PRICE: i64 = 1_900;
 
-struct Shop {
+pub(crate) struct Shop {
     w: Wired,
     pool: PgPool,
-    product: String,
+    pub(crate) product: String,
     /// On, `PRICE`, free from four units.
-    courier: String,
+    pub(crate) courier: String,
 }
 
 impl Shop {
-    fn svc(&self) -> &Arc<Service> {
+    pub(crate) fn svc(&self) -> &Arc<Service> {
         &self.w.svc
     }
 
@@ -35,7 +35,7 @@ impl Shop {
         key
     }
 
-    async fn save(&self, key: &str, expected: Option<u64>, settings: &MethodSettings) {
+    pub(crate) async fn save(&self, key: &str, expected: Option<u64>, settings: &MethodSettings) {
         let saved = self.svc().save_delivery_method(key, expected, settings, "tester").await;
         assert_eq!(saved.unwrap(), MethodSaved::Saved);
     }
@@ -61,7 +61,7 @@ async fn product_in(svc: &Service, pool: &PgPool, currency: &str) -> String {
 }
 
 /// A product in the test currency, with ten in stock, and a courier for it.
-async fn shop(pool: &PgPool) -> Shop {
+pub(crate) async fn shop(pool: &PgPool) -> Shop {
     let w = wired(pool).await;
     forget(pool).await;
     let product = product_in(&w.svc, pool, CURRENCY).await;
@@ -75,7 +75,7 @@ async fn shop(pool: &PgPool) -> Shop {
     shop
 }
 
-fn request(product: &str, quantity: i64, method: Option<&str>, shown_total: Option<i64>) -> CheckoutRequest {
+pub(crate) fn request(product: &str, quantity: i64, method: Option<&str>, shown_total: Option<i64>) -> CheckoutRequest {
     CheckoutRequest {
         lines: vec![line(product, quantity)],
         key: unique("k-"),

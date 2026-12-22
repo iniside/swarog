@@ -27,6 +27,8 @@ mod media_lists;
 mod media_route;
 mod media_types;
 mod order_delivery;
+mod order_number;
+mod order_read;
 mod orders;
 mod payments;
 mod prices;
@@ -411,6 +413,7 @@ impl Module for StoreModule {
             .sql(delivery::DELIVERY_TABLES_DDL)
             .sql(delivery::DELIVERY_FUNCTIONS_DDL)
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
+            .sql(order_number::ORDER_NUMBER_TABLES_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)

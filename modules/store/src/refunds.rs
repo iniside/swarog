@@ -6,7 +6,8 @@ use sqlx::PgConnection;
 use storeapi::AttentionReason;
 use storeevents::RefundReason;
 
-use crate::orders::{event_lines_on, flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
+use crate::order_read::event_lines_on;
+use crate::orders::{flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
 use crate::service::{internal, Service};
 

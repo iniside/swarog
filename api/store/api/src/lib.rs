@@ -140,8 +140,12 @@ pub struct OrderLine {
     pub unit_price: i64,
 }
 
-/// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the sum of
-/// the lines plus the price of the delivery.
+/// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the amount
+/// due: the sum of the lines plus the price of the delivery.
+///
+/// `number` is a short readable name of the order for people; an order without one is named by `id`.
+/// `lines_total` is the sum of the lines. `delivery` is absent for an order made without a method.
+/// `payable_until` (RFC 3339) is set only while the order can still be paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub id: String,
@@ -150,11 +154,19 @@ pub struct Order {
     pub state: OrderState,
     pub currency: String,
     pub total: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_total: Option<i64>,
     pub lines: Vec<OrderLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<OrderDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
     /// The set of reasons the order needs the operator for: at most one entry per reason, in
     /// reason order; empty when none.
     pub attention: Vec<Attention>,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payable_until: Option<String>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which

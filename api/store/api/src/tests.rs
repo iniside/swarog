@@ -132,6 +132,19 @@ fn a_checkout_without_a_delivery_method_or_a_shown_total_still_decodes() {
 }
 
 #[test]
+fn an_order_without_the_fields_added_later_still_decodes() {
+    let old: Order = serde_json::from_value(json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "pending", "currency": "PLN",
+        "total": 100, "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z",
+    }))
+    .unwrap();
+    assert_eq!(
+        (old.lines_total, old.delivery, old.number, old.payable_until),
+        (None, None, None, None)
+    );
+}
+
+#[test]
 fn a_family_listing_without_a_question_still_decodes() {
     let old: storefront_rpc::ListFamiliesRequest = serde_json::from_value(json!({"cursor": "", "limit": 0})).unwrap();
     assert_eq!((old.filter, old.sort), (None, None));
@@ -348,6 +361,16 @@ fn wire_types_round_trip() {
         state: OrderState::Paid,
         currency: "PLN".into(),
         total: 9_998,
+        lines_total: Some(9_998),
+        delivery: Some(OrderDelivery {
+            key: "courier".into(),
+            names: LocalText {
+                pl: Some("Kurier".into()),
+                en: Some("Courier".into()),
+            },
+            price: 0,
+        }),
+        number: Some("7K3M9QXA".into()),
         lines: vec![OrderLine {
             index: 0,
             product_id: "p1".into(),
@@ -368,6 +391,7 @@ fn wire_types_round_trip() {
             },
         ],
         created_at: "2026-12-20T00:00:00Z".into(),
+        payable_until: Some("2026-12-20T00:35:00Z".into()),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),

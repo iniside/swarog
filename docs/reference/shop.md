@@ -50,8 +50,12 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
    order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
    of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
-   returns where to send the customer. `CHECKOUT_TTL` (35 min, `modules/store/src/orders.rs:18`) is both the
+   returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
    reservation expiry and the provider session expiry.
+   An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,
+   price) when it was made with a method, `created_at`, and `payable_until` only while it can still be paid. `number` is
+   8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
+   order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
 2. **Payment.** The provider calls `POST /store/webhooks/{provider}`. The order moves only on a verified provider event
    (or a `status()` answer during reconciliation), never on the customer's return. The inbox is unique on
    `(provider, event_id)`, so a redelivery changes nothing. A paid event moves the order to `paid` and emits

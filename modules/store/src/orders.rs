@@ -5,14 +5,16 @@ use bus::AnyTx;
 use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, CartLine, Order, OrderLine, OrderPage, OrderState, ProductKind, StockLevel,
-    MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
+    AttentionReason, CartLine, Order, StockLevel, MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES,
+    MAX_LINE_QUANTITY, SOURCE_OWN,
 };
 use storeevents::RefundReason;
 
-use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
+use crate::catalog::LOCK_EXISTING_SQL;
 use crate::delivery::check_key;
 use crate::order_delivery;
+use crate::order_number;
+use crate::order_read::event_lines_on;
 use crate::payments::VerifiedReversal;
 use crate::service::{caller, internal, Service};
 use crate::stock::check_levels;
@@ -45,38 +47,6 @@ pub enum PaidOutcome {
     Mismatch,
     Unchanged,
 }
-
-macro_rules! ts {
-    ($col:literal) => {
-        concat!(
-            "to_char(",
-            $col,
-            " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
-        )
-    };
-}
-
-const ORDER_SQL: &str = concat!(
-    "SELECT id, user_id, source, state, currency, total, ",
-    ts!("created_at"),
-    " FROM store.orders WHERE id = $1"
-);
-
-const MY_ORDERS_SQL: &str = "\
-SELECT o.id FROM store.orders o \
- WHERE o.user_id = $1 \
-   AND ($2::text IS NULL OR (o.created_at, o.id) < \
-        (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $2 AND c.user_id = $1)) \
- ORDER BY o.created_at DESC, o.id DESC LIMIT $3";
-
-const ATTENTION_SQL: &str = concat!(
-    "SELECT reason, ",
-    ts!("since"),
-    " FROM store.order_attention WHERE order_id = $1"
-);
-
-const LINES_SQL: &str = "SELECT idx, product_id, kind, external_ref, title, quantity, unit_price \
-     FROM store.order_lines WHERE order_id = $1 ORDER BY idx";
 
 const LOCK_CART_SQL: &str = "\
 SELECT p.id, p.source, p.kind, p.external_ref, p.title, p.retired_at IS NOT NULL, o.price, o.currency, \
@@ -179,42 +149,9 @@ WITH due AS ( \
 ) \
 SELECT count(*)::bigint FROM cancelled";
 
-type OrderRow = (String, String, String, String, String, i64, String);
-
 type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
-type LineRow = (i32, String, String, String, String, i64, i64);
-
 type CartRow = (String, String, String, String, String, bool, i64, String, bool);
-
-fn parse_state(s: &str) -> Result<OrderState, Error> {
-    Ok(match s {
-        "pending" => OrderState::Pending,
-        "paid" => OrderState::Paid,
-        "fulfilled" => OrderState::Fulfilled,
-        "refunded" => OrderState::Refunded,
-        "chargeback" => OrderState::Chargeback,
-        "cancelled" => OrderState::Cancelled,
-        other => return Err(internal(format!("unknown order state {other:?}"))),
-    })
-}
-
-fn parse_reason(s: &str) -> Result<AttentionReason, Error> {
-    Ok(match s {
-        "out_of_stock" => AttentionReason::OutOfStock,
-        "paid_after_cancel" => AttentionReason::PaidAfterCancel,
-        "refund_failed" => AttentionReason::RefundFailed,
-        "payment_mismatch" => AttentionReason::PaymentMismatch,
-        other => return Err(internal(format!("unknown attention reason {other:?}"))),
-    })
-}
-
-fn parse_kind(s: &str) -> Result<ProductKind, Error> {
-    match s {
-        "physical" => Ok(ProductKind::Physical),
-        other => Err(internal(format!("unknown product kind {other:?}"))),
-    }
-}
 
 fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
     let CheckoutRequest {
@@ -261,32 +198,6 @@ pub(crate) async fn flag_on(conn: &mut PgConnection, order_id: &str, reason: Att
         .await
         .map_err(internal)?;
     Ok(())
-}
-
-pub(crate) async fn event_lines_on(
-    conn: &mut PgConnection,
-    order_id: &str,
-    source: &str,
-) -> Result<Vec<storeevents::Line>, Error> {
-    let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
-        .bind(order_id)
-        .fetch_all(conn)
-        .await
-        .map_err(internal)?;
-    Ok(lines
-        .into_iter()
-        .map(
-            |(idx, product_id, kind, external_ref, _, quantity, unit_price)| storeevents::Line {
-                index: idx as u32,
-                product_id,
-                kind,
-                source: source.to_owned(),
-                external_ref,
-                quantity,
-                unit_price,
-            },
-        )
-        .collect())
 }
 
 async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Option<&str>) -> Result<(), Error> {
@@ -350,49 +261,6 @@ impl Service {
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)
-    }
-
-    pub(crate) async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {
-        let user = caller(&identity, "list my orders")?;
-        let after = decode_cursor(&cursor)?;
-        let limit = resolve_limit(limit)?;
-        let mut conn = self.pool.acquire().await.map_err(internal)?;
-        let ids: Vec<String> = sqlx::query_scalar(MY_ORDERS_SQL)
-            .bind(&user)
-            .bind(after)
-            .bind(limit + 1)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(internal)?;
-        let more = ids.len() as i64 > limit;
-        let mut items = Vec::with_capacity(ids.len().min(limit as usize));
-        for id in ids.iter().take(limit as usize) {
-            let order = load_order_on(&mut conn, id)
-                .await?
-                .ok_or_else(|| internal(format!("order {id} vanished while paging")))?;
-            items.push(order);
-        }
-        let next_cursor = match (more, items.last()) {
-            (true, Some(last)) => last.id.clone(),
-            _ => String::new(),
-        };
-        Ok(OrderPage { items, next_cursor })
-    }
-
-    pub(crate) async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
-        let user = caller(&identity, "get my order")?;
-        if !is_uuid_text(&order_id) {
-            return Err(Error::not_found("no such order"));
-        }
-        match self.load_order(&order_id).await? {
-            Some(order) if order.user_id == user => Ok(order),
-            _ => Err(Error::not_found("no such order")),
-        }
-    }
-
-    pub(crate) async fn load_order(&self, order_id: &str) -> Result<Option<Order>, Error> {
-        let mut conn = self.pool.acquire().await.map_err(internal)?;
-        load_order_on(&mut conn, order_id).await
     }
 
     #[cfg(test)]
@@ -649,6 +517,7 @@ impl Service {
         let Some(id) = id else {
             return Ok(None);
         };
+        order_number::assign_on(conn, &id, order_number::random_number).await?;
         self.reserve_on(conn, &id, lines, CHECKOUT_TTL).await?;
         let line_rows: Vec<&CartRow> = lines.iter().map(|l| by_id[l.product_id.as_str()]).collect();
         sqlx::query(INSERT_LINES_SQL)
@@ -668,60 +537,4 @@ impl Service {
         }
         Ok(Some(id))
     }
-}
-
-pub(crate) async fn load_order_on(conn: &mut PgConnection, order_id: &str) -> Result<Option<Order>, Error> {
-    let row: Option<OrderRow> = sqlx::query_as(ORDER_SQL)
-        .bind(order_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(internal)?;
-    let Some((id, user_id, source, state, currency, total, created_at)) = row else {
-        return Ok(None);
-    };
-    let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
-        .bind(order_id)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(internal)?;
-    let lines = lines
-        .into_iter()
-        .map(|(idx, product_id, kind, external_ref, title, quantity, unit_price)| {
-            Ok(OrderLine {
-                index: idx as u32,
-                product_id,
-                kind: parse_kind(&kind)?,
-                external_ref,
-                title,
-                quantity,
-                unit_price,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let flags: Vec<(String, String)> = sqlx::query_as(ATTENTION_SQL)
-        .bind(order_id)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(internal)?;
-    let mut attention = flags
-        .into_iter()
-        .map(|(reason, since)| {
-            Ok(Attention {
-                reason: parse_reason(&reason)?,
-                since,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    attention.sort_by_key(|a| a.reason);
-    Ok(Some(Order {
-        id,
-        user_id,
-        source,
-        state: parse_state(&state)?,
-        currency,
-        total,
-        lines,
-        attention,
-        created_at,
-    }))
 }

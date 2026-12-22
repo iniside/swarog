@@ -111,12 +111,18 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider, o.payment
        ARRAY(SELECT a.reason FROM store.order_attention a WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
        ARRAY(SELECT to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.order_attention a \
               WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
-       EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id) \
+       EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id), \
+       n.number, d.name_en, d.price, \
+       (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id), \
+       CASE WHEN o.state = 'pending' AND o.expires_at > now() \
+            THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END \
   FROM store.orders o \
+  LEFT JOIN store.order_numbers n ON n.order_id = o.id \
+  LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
  WHERE CASE $1 WHEN 'attention' THEN EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = o.id) \
                WHEN 'closed' THEN o.state IN ('refunded', 'chargeback', 'cancelled') \
                ELSE o.state = $1 END \
-   AND ($2::text IS NULL OR o.id ILIKE $2 OR o.user_id ILIKE $2 OR o.payment_ref ILIKE $2 \
+   AND ($2::text IS NULL OR o.id ILIKE $2 OR n.number ILIKE $2 OR o.user_id ILIKE $2 OR o.payment_ref ILIKE $2 \
         OR EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id AND m.payment_ref ILIKE $2)) \
    AND ($3::text IS NULL OR (o.created_at, o.id) < \
         (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
@@ -134,6 +140,11 @@ type OrderRow = (
     Vec<String>,
     Vec<String>,
     bool,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
 );
 
 const MISMATCHES_SQL: &str = "\
@@ -226,9 +237,11 @@ impl StoreAdmin {
             item_label: "Order".to_string(),
             item_noun: Noun::new("order", "orders"),
             columns: vec![
+                column("number", "Number", CellKind::Mono, Align::Left),
                 column("user", "User", CellKind::User, Align::Left),
                 column("state", "State", CellKind::Badge, Align::Left),
                 column("attention", "Needs attention", CellKind::Badge, Align::Left),
+                column("delivery", "Delivery", CellKind::Text, Align::Left),
                 column("total", "Total", CellKind::Mono, Align::Right),
                 column("payment", "Payment", CellKind::Ref, Align::Left),
                 column("created", "Created", CellKind::Time, Align::Left),
@@ -239,7 +252,7 @@ impl StoreAdmin {
                 total: needle.is_none().then(|| counts[selected].max(0) as u64),
             },
             filters: Vec::new(),
-            search_placeholder: Some("Order id, user or payment ref".to_string()),
+            search_placeholder: Some("Order id or number, user or payment ref".to_string()),
             selectable: false,
         };
         let mut body = PanelBody::new(Primitive::WorkQueue(queue));
@@ -481,7 +494,37 @@ impl StoreAdmin {
 }
 
 fn order_item_row(r: OrderRow) -> QueueItem {
-    let (id, user_id, state, total, currency, provider, payment_ref, created, reasons, sinces, has_mismatch) = r;
+    let (
+        id,
+        user_id,
+        state,
+        total,
+        currency,
+        provider,
+        payment_ref,
+        created,
+        reasons,
+        sinces,
+        has_mismatch,
+        number,
+        delivery_name,
+        delivery_price,
+        lines_total,
+        payable_until,
+    ) = r;
+    let mut total_cell = text(CellKind::Mono, money(total, &currency));
+    total_cell
+        .more
+        .extend(lines_total.map(|sum| text(CellKind::Mono, format!("lines {}", money(sum, &currency)))));
+    let mut created_cell = text(CellKind::Time, created);
+    created_cell
+        .more
+        .extend(payable_until.map(|until| text(CellKind::Time, format!("payable until {until}"))));
+    let number = number.map_or_else(dash, |n| text(CellKind::Mono, n));
+    let delivery = match (delivery_name, delivery_price) {
+        (Some(name), Some(price)) => text(CellKind::Text, format!("{name}, {}", money(price, &currency))),
+        _ => dash(),
+    };
     let attention = if reasons.is_empty() {
         dash()
     } else {
@@ -518,6 +561,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
             Vec::new()
         },
         cells: vec![
+            number,
             Cell {
                 link: Some(Link::Entity(EntityRef {
                     kind: "user".to_string(),
@@ -527,9 +571,10 @@ fn order_item_row(r: OrderRow) -> QueueItem {
             },
             toned(CellKind::Badge, state.clone(), order_tone(&state)),
             attention,
-            text(CellKind::Mono, money(total, &currency)),
+            delivery,
+            total_cell,
             payment,
-            text(CellKind::Time, created),
+            created_cell,
         ],
     }
 }

@@ -27,6 +27,15 @@ pub struct DeliveryMethod {
     pub estimated_days: u32,
 }
 
+/// The delivery an order was made with, as it was then: the method's key and names and what the order
+/// pays for it, in minor units of the order's currency, 0 when it is free.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderDelivery {
+    pub key: String,
+    pub names: LocalText,
+    pub price: i64,
+}
+
 impl DeliveryMethod {
     /// What delivery costs an order whose lines, in the method's currency, sum to `lines_total`:
     /// nothing from `free_from` on, `price` below it.

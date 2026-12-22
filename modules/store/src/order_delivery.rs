@@ -138,4 +138,4 @@ pub(crate) async fn paid_part_on(
 
 #[cfg(test)]
 #[path = "order_delivery_tests.rs"]
-mod tests;
+pub(crate) mod tests;
