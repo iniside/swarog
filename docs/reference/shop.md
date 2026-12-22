@@ -36,7 +36,7 @@ Each of the three is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`) | the three admin pages; `cmd/admin-svc/src/main.rs:47-49` |
-| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`; `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks` and `/store/pay`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`; `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.
@@ -149,6 +149,27 @@ A reversal can arrive before its paid event. If the provider's event names the o
 `store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:403-415`,
 `modules/store/src/orders.rs:461-478`). If it names only the payment and no order holds that payment yet, the webhook
 answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:56-71`).
+
+### Media files
+
+`GET` or `HEAD /store/media/{sha256}` answers one file a feeder uploaded (`modules/store/src/media_route.rs`). It needs no
+API key, serves any accepted file whether or not a product links it, and names no product. In the split gateway-svc
+forwards `/store/media` to `STORE_HTTP_ADDR`.
+
+- **Address.** 64 lowercase hex digits, not percent-encoded. Any other spelling is a 404 without a database read; an
+  unknown hash is a 404 too. Answers that are not the file carry `Cache-Control: no-store`.
+- **Headers.** The type the store recognised at upload, `X-Content-Type-Options: nosniff`, a content policy that loads and
+  runs nothing (the shop shares its origin with the admin), `ETag: "<sha256>"` and a year of immutable caching.
+  `If-None-Match` answers 304. There are no range requests.
+- **Memory.** One store process holds at most 48 MiB of models and 16 MiB of pictures for answers, so models never take the
+  pictures' share. A file takes its stored size, read before its bytes; the driver briefly holds a second copy.
+- **Database.** The route uses at most 4 connections at once and leaves one of the pool free: with the split fleet's
+  pool of 2 it reads one file at a time. Only a pool of 1 has none to spare. The exception is brief: a client that
+  disconnects during a read frees its place while the driver still drains that connection.
+- **Waiting.** A request that has waited 5 s for a read or for memory gets a 503 with `Retry-After`. A client that has not
+  taken a file after 120 s is cut off. `HEAD` and 304 read no bytes.
+- **Gateway.** It streams the answer. Its 1 MiB cap is for request bodies, its 30 s limits are for the response head and for
+  a gap between chunks, and a file counts as one request of the 20 a second per address.
 
 ## Price history and reductions
 

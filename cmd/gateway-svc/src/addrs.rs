@@ -313,7 +313,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         env_key: "STORE_HTTP_ADDR",
         provider: "store",
         class: AddrClass::Passthrough {
-            prefixes: &["/store/webhooks", "/store/pay"],
+            prefixes: &["/store/webhooks", "/store/pay", "/store/media"],
         },
         env_default: "",
     },

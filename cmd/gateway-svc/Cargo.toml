@@ -53,4 +53,12 @@ registry = { workspace = true }
 # hand-written literal, so a new provider cannot be forgotten out of the assertion.
 opscatalog = { workspace = true }
 rcgen = { workspace = true }
+# `store_media.rs` puts the binary in front of the store module's own HTTP routes.
+store = { workspace = true }
+storeapi = { workspace = true }
+testdb = { workspace = true }
+asyncevents = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true }
+base64 = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

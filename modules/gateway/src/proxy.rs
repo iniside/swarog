@@ -165,8 +165,11 @@ impl ProxyTable {
     /// The route serving `path`: the longest matching prefix across the HTTP and gRPC
     /// routes. A prefix matches the exact path or a subtree (`/admin` and `/admin/…`)
     /// but NOT a longer sibling word (`/administrator`) — the same semantics as Go
-    /// registering both `prefix` and `prefix+"/"`.
+    /// registering both `prefix` and `prefix+"/"`. A path with a dot segment has no route.
     fn route_for(&self, path: &str) -> Option<(&str, &str, RouteKind)> {
+        if has_dot_segment(path) {
+            return None;
+        }
         let http = self.routes.iter().map(|(p, o)| (p, o, RouteKind::Http));
         let grpc = self.grpc_routes.iter().map(|(p, o)| (p, o, RouteKind::Grpc));
         http.chain(grpc)
@@ -551,6 +554,14 @@ fn prefix_matches(prefix: &str, path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// Whether a URL parser would resolve a segment of `path` away (`.`, `..`, percent-encoded or
+/// between backslashes). reqwest parses the target URL, so `/admin/../metrics` matched by its
+/// prefix would reach the origin as `/metrics`.
+fn has_dot_segment(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|segment| matches!(segment.to_ascii_lowercase().replace("%2e", ".").as_str(), "." | ".."))
+}
+
 /// Prepends `http://` to a bare `host:port` origin; leaves a full URL (with scheme)
 /// untouched. Trailing slashes are trimmed so `origin + path` never doubles up.
 fn normalize_origin(addr: &str) -> String {
@@ -562,6 +573,9 @@ fn normalize_origin(addr: &str) -> String {
     base.trim_end_matches('/').to_string()
 }
 
+#[cfg(test)]
+#[path = "proxy_path_tests.rs"]
+mod path_tests;
 #[cfg(test)]
 #[path = "proxy_tests.rs"]
 mod tests;

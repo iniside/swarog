@@ -18,6 +18,7 @@ mod families;
 mod family_reads;
 mod fulfillment;
 mod media;
+mod media_route;
 mod media_types;
 mod orders;
 mod payments;
@@ -470,6 +471,7 @@ impl Module for StoreModule {
         ));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         ctx.mount(webhooks::router(svc.clone(), Some(fake)));
+        ctx.mount(media_route::router(svc.clone()));
         for op in storeapi::storefront_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
