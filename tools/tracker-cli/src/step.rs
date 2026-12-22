@@ -28,6 +28,7 @@ pub const EXIT_WAITING: i32 = 120;
 pub const EXIT_CHANGES_REQUESTED: i32 = 121;
 pub const EXIT_HEAD_MOVED: i32 = 122;
 pub const EXIT_NOT_OPEN: i32 = 123;
+pub const EXIT_WAITING_CHECKS: i32 = 124;
 pub const EXIT_CONFLICT: i32 = 130;
 pub const EXIT_PUSH_REFUSED: i32 = 132;
 pub const EXIT_COPY_BLOCKED: i32 = 140;
@@ -98,6 +99,7 @@ pub enum StepState {
     Closed,
     WaitingForReview,
     ChangesRequested,
+    WaitingForChecks,
     MergeAllowed,
     Merged,
     NotCopied,
@@ -115,6 +117,7 @@ impl StepState {
             StepState::Closed => "closed",
             StepState::WaitingForReview => "waiting-for-review",
             StepState::ChangesRequested => "changes-requested",
+            StepState::WaitingForChecks => "waiting-for-checks",
             StepState::MergeAllowed => "merge-allowed",
             StepState::Merged => "merged",
             StepState::NotCopied => "not-copied",
@@ -128,6 +131,7 @@ impl StepState {
             StepState::ClaimedByOther => EXIT_CLAIMED,
             StepState::WaitingForReview => EXIT_WAITING,
             StepState::ChangesRequested => EXIT_CHANGES_REQUESTED,
+            StepState::WaitingForChecks => EXIT_WAITING_CHECKS,
             StepState::Draft | StepState::Closed => EXIT_NOT_OPEN,
             _ => 0,
         }
@@ -144,6 +148,7 @@ impl StepState {
             StepState::ClaimedByOther
             | StepState::Closed
             | StepState::WaitingForReview
+            | StepState::WaitingForChecks
             | StepState::Done
             | StepState::TaskClosed => return None,
         };
@@ -181,6 +186,13 @@ impl Step {
             ),
             StepState::WaitingForReview => format!("merge request !{number} has no verdict at its head"),
             StepState::ChangesRequested => format!("changes requested on merge request !{number}"),
+            StepState::WaitingForChecks => format!(
+                "merge request !{number} waits for required checks: {}",
+                self.view
+                    .as_ref()
+                    .and_then(|view| mr::checks_advice(view, &self.key))
+                    .unwrap_or_default()
+            ),
             StepState::MergeAllowed => format!("merge request !{number} may merge"),
             StepState::Merged => format!("merge request !{number} is merged, the task is not done yet"),
             StepState::NotCopied => {
@@ -325,6 +337,8 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
             StepState::Draft
         } else if view["merge_allowed"].as_bool().unwrap_or(false) {
             StepState::MergeAllowed
+        } else if !view["review_blocked"].as_bool().unwrap_or(false) && mr::blocking_checks(view).is_some() {
+            StepState::WaitingForChecks
         } else if reviewers.iter().any(|reviewer| {
             text(reviewer, "state") == "changes_requested" && reviewer["current"].as_bool().unwrap_or(false)
         }) {

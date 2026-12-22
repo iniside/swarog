@@ -726,6 +726,51 @@ fn a_blocked_request_merges_only_with_override() {
     assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
 }
 
+/// The blocked request with the required check `build` never reported.
+fn view_waiting(review_blocked: bool) -> &'static str {
+    let mut view: Value = serde_json::from_str(view("open", false)).unwrap();
+    view["review_blocked"] = json!(review_blocked);
+    view["required_checks"] = json!(["build"]);
+    view["statuses"] = json!([]);
+    leak(view)
+}
+
+#[test]
+fn override_against_a_blocking_check_is_refused_before_any_write() {
+    for (flags, review_blocked, code) in [
+        (&["--co-author", CO][..], false, 124),
+        (&["--co-author", CO, "--override", "nits"][..], false, 124),
+        // Without --override the review comes first.
+        (&["--co-author", CO][..], true, 120),
+        (&["--co-author", CO, "--override", "nits"][..], true, 124),
+    ] {
+        let dir = caller();
+        let http = vec![
+            (200, item("in-progress")),
+            (200, view_waiting(review_blocked)),
+            (200, claims(true)),
+        ];
+        let ran = run(
+            &dir,
+            flags,
+            http,
+            vec![info("swg-74", SOURCE, HEAD)],
+            &FakeGit::new(vec![]),
+        );
+        assert_eq!(ran.code, code, "{}", ran.out);
+        assert_eq!(ran.seen.len(), 3, "the reads of the state and nothing else");
+        assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
+        assert_eq!(ran.document()["next"], Value::Null, "{}", ran.out);
+        if flags.contains(&"--override") {
+            assert!(
+                ran.out.contains("does not lift a required check: build (missing)"),
+                "{}",
+                ran.out
+            );
+        }
+    }
+}
+
 #[test]
 fn finish_needs_a_co_author() {
     let dir = caller();

@@ -449,3 +449,21 @@ fn a_task_claimed_by_someone_else_asks_for_the_model_flag() {
     let theirs = r#"{"items":[{"key":"TRK-7","claim_model":"sonnet"}],"next_cursor":""}"#;
     assert_eq!(claim_refusal(theirs), "you hold no claim on task TRK-5; pass --model");
 }
+
+#[test]
+fn override_against_a_blocking_check_posts_nothing() {
+    const WAITING: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0},"reviewers":[],"approvals":0,"comments":[],"next_cursor":"","merge_allowed":false,"merge_blockers":["1 approval required, 0 given","check build is missing"],"review_blocked":true,"required_checks":["build"],"statuses":[]}"#;
+    let (base, seen) = stub(vec![(200, ITEM), (200, WAITING), (200, OVERRIDDEN), (200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "nits"], &runner);
+    let message = refusal(result);
+    assert!(
+        message.contains("does not lift a required check: build (missing)"),
+        "{message}"
+    );
+    assert!(runner.commands().is_empty());
+    seen.recv().unwrap();
+    seen.recv().unwrap();
+    assert!(seen.try_recv().is_err(), "no override is posted");
+}

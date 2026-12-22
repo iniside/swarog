@@ -1,5 +1,5 @@
 //! Merge requests over the `review.*` ops: the reads `mr list`, `mr show` and `mr rules`, and the writes
-//! `mr set-rules`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
+//! `mr set-rules`, `set-checks`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
 //! `request-changes`, `close`, `reopen` and `merge`; every write refuses a profile whose key
 //! was inherited. `merge` checks review's gate, then merges and pushes through the Lore CLI. A repository is `--repo <id>`, else the repository the selected project links (`tracker.get`).
 
@@ -225,8 +225,9 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         .flatten()
         .filter_map(Value::as_str)
     {
-        lines.push(format!("  blocker: {blocker}"));
+        lines.push(format!("  blocker: {}", printable(blocker)));
     }
+    lines.extend(mr_checks::show_lines(&view));
     if !text(&view, "override_head").is_empty() {
         lines.push(format!(
             "override  at {}: {}",
@@ -245,14 +246,19 @@ fn rules_text(repository: &str, rules: &Value) -> String {
             "off"
         }
     };
-    format!(
+    let mut rendered = format!(
         "repository  {repository}\nreview  {}\nround limit  {}\napprovals  {}\noverride  {}\nrevision  {}",
         on("review_required"),
         rules["round_limit"].as_i64().unwrap_or(0),
         rules["approvals_required"].as_i64().unwrap_or(0),
         on("override_allowed"),
         rules["revision"].as_i64().unwrap_or(0)
-    )
+    );
+    if let Some(line) = mr_checks::rules_line(rules) {
+        rendered.push('\n');
+        rendered.push_str(&line);
+    }
+    rendered
 }
 
 fn read_rules(session: &Session, repository: &str) -> Result<Value, Fail> {
@@ -794,10 +800,15 @@ fn repository_line(output: &str) -> Option<String> {
         .filter(|value| is_lore_id(value))
 }
 
+#[path = "mr_checks.rs"]
+mod mr_checks;
+pub use mr_checks::set_checks;
+pub(crate) use mr_checks::{advice as checks_advice, blocking as blocking_checks, printable};
+
 #[path = "mr_merge.rs"]
 mod mr_merge;
 pub use mr_merge::merge;
-pub(crate) use mr_merge::{allowed, merge_view, MergeStop, Merged, Signature};
+pub(crate) use mr_merge::{allowed, merge_view, override_refused, MergeStop, Merged, Signature};
 
 #[cfg(test)]
 #[path = "mr_fixtures.rs"]

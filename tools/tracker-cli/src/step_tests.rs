@@ -822,3 +822,78 @@ fn step_show_of_an_ordinary_item_is_a_usage_error_naming_show_and_reads_no_scope
     assert_eq!(code, EXIT_USAGE, "{out}{err}");
     assert!(err.contains("tracker show SWG-7"), "{err}");
 }
+
+/// The open request of SWG-7 as a server with checks answers it, not allowed to merge.
+fn checked(review_blocked: bool, reviewer: Option<(&str, bool)>, build: Option<&str>) -> &'static str {
+    let mut view: Value = serde_json::from_str(view("open", 0, false, reviewer)).unwrap();
+    view["review_blocked"] = json!(review_blocked);
+    view["required_checks"] = json!(["build"]);
+    view["statuses"] = json!(build
+        .map(|state| json!({ "context": "build", "state": state }))
+        .into_iter()
+        .collect::<Vec<_>>());
+    leak(view)
+}
+
+#[test]
+fn status_waits_for_checks_only_when_the_review_does_not_block() {
+    let requested = Some(("changes_requested", true));
+    for (view, code, state, next) in [
+        (checked(false, None, None), 124, "waiting-for-checks", None),
+        (checked(false, None, Some("pending")), 124, "waiting-for-checks", None),
+        (checked(false, None, Some("failure")), 124, "waiting-for-checks", None),
+        (checked(false, None, Some("error")), 124, "waiting-for-checks", None),
+        // An override lifted the changes requested: only the check is left.
+        (checked(false, requested, None), 124, "waiting-for-checks", None),
+        (checked(true, None, None), 120, "waiting-for-review", None),
+        (
+            checked(true, requested, None),
+            121,
+            "changes-requested",
+            Some("tracker step comments SWG-7"),
+        ),
+        (checked(true, None, Some("success")), 120, "waiting-for-review", None),
+    ] {
+        let answers = vec![(200, item("in-progress", "", "", true)), (200, view)];
+        expect(answers, &NoGit, code, state, next);
+    }
+}
+
+/// The request with the required checks `a`, `b`, ... in the states given, none for one never reported.
+fn required(states: &[Option<&str>]) -> &'static str {
+    let names = ["a", "b", "c"];
+    let mut view: Value = serde_json::from_str(checked(false, None, None)).unwrap();
+    view["required_checks"] = json!(names[..states.len()]);
+    view["statuses"] = json!(names
+        .iter()
+        .zip(states)
+        .filter_map(|(context, state)| state.map(|state| json!({ "context": context, "state": state })))
+        .collect::<Vec<_>>());
+    leak(view)
+}
+
+#[test]
+fn a_step_waiting_for_checks_names_them_and_what_to_do_about_each() {
+    let fix = |named: &str| format!("{named}: fix the cause, then `tracker step submit SWG-7`");
+    let report = |named: &str| format!("{named}: stop and report that the build has not finished");
+    for (states, expected, absent) in [
+        (&[None][..], vec![report("a (missing)")], "step submit"),
+        (&[Some("pending")][..], vec![report("a (pending)")], "step submit"),
+        (&[Some("failure")][..], vec![fix("a (failure)")], "stop and report"),
+        (
+            &[Some("error"), None, Some("pending")][..],
+            vec![fix("a (error)"), report("b (missing), c (pending)")],
+            "step status",
+        ),
+    ] {
+        let answers = vec![(200, item("in-progress", "", "", true)), (200, required(states))];
+        let (code, out, err) = status(answers, &NoGit, false);
+        assert_eq!(code, 124, "{out}{err}");
+        assert!(err.contains("waits for required checks: "), "{err}");
+        for expected in expected {
+            assert!(err.contains(&expected), "{expected} in {err}");
+        }
+        assert!(!err.contains(absent), "{err}");
+        assert!(!err.contains("next:"), "{err}");
+    }
+}

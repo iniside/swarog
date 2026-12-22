@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 
-use super::{get, head_conflict, own_session, text};
+use super::{blocking_checks, get, head_conflict, own_session, printable, text};
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::lore::{self, Runner};
@@ -14,7 +14,7 @@ use crate::routes::route;
 use crate::{emit, Ctx, Fail};
 
 /// `tracker mr merge <id> [--override <reason>]`: merges when review's gate allows it (`merge_allowed`, with
-/// `merge_blockers` printed when not). `--override` records the author's override at the shown source head only
+/// `merge_blockers` printed when not). While a required check blocks, `--override` is refused before any write. Else `--override` records the author's override at the shown source head only
 /// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target synced to its latest; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
 /// revision's message is [`merge_message`] of the source branch's name, the merge request's title and description
@@ -66,10 +66,14 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
 }
 
 /// The `review.get` view of request `id` once it may merge: with `reason`, a blocked view is overridden at the head
-/// it shows and read again; a view still blocked is refused with its blockers.
+/// it shows and read again; a view still blocked is refused with its blockers. A blocked view with a required check
+/// that is not `success` is not overridden: an override lifts only the review.
 pub(crate) fn allowed(session: &Session, id: &str, mut view: Value, reason: Option<&str>) -> Result<Value, Fail> {
     let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
     if let (Some(reason), true) = (reason, blocked) {
+        if let Some(checks) = blocking_checks(&view) {
+            return Err(Fail::failed(override_refused(&checks)));
+        }
         let head = text(&view["merge_request"], "source_head");
         let request = json!({ "head": head, "reason": reason });
         session
@@ -84,9 +88,17 @@ pub(crate) fn allowed(session: &Session, id: &str, mut view: Value, reason: Opti
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        return Err(Fail::failed(format!("merge not allowed: {}", blockers.join("; "))));
+        return Err(Fail::failed(format!(
+            "merge not allowed: {}",
+            printable(&blockers.join("; "))
+        )));
     }
     Ok(view)
+}
+
+/// Why `--override` is refused while `checks` block.
+pub(crate) fn override_refused(checks: &str) -> String {
+    format!("`--override` does not lift a required check: {checks}. Nothing was written: the checks must pass, or an admin takes them off the list")
 }
 
 /// A merge committed on the target and pushed.

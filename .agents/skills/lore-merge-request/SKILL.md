@@ -40,6 +40,9 @@ session sends one `core-reviewer`; the implementer, resumed, fixes and resubmits
    <comment-id>`, and `step submit` again with the same subject line.
 6. **PASS:** from `G:/Projects/swarog`, `step finish SWG-<n> --co-author "<your model identity>"`.
    Report the merge revision and the git sha.
+   124 `waiting-for-checks` has no `next`: a required build has not passed. `missing` or `pending`: stop and report that
+   the build has not finished, without polling. `failure` or `error`: fix the cause and `step submit`. `--override` does
+   not lift a check.
 
 A fresh agent taking over an open request uses the same `--model`, runs `step start` again and
 passes `--agent` to `submit` and `finish`. A step that truly cannot be finished in this session

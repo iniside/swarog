@@ -273,6 +273,7 @@ mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
 mr show <id>
 mr rules [--repo <id> | --project <key>]
 mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
+mr set-checks [--repo <id> | --project <key>] <context>... | --none
 mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
        [--draft] [--reviewer <handle>]...   (a branch: an id, or a name resolved in a working copy of the repository)
 mr ready|close|reopen <id>
@@ -288,9 +289,16 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 - `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
 - `show` prints the id, number, branches, state, source head, approvals at the current head, each reviewer with their
   verdict, round and whether it is `current`, `older revision` or `no verdict`, the open thread count, `merge allowed`
-  with its blockers, and an override when one is recorded. A verdict is given at the source head `show` prints.
+  with its blockers, the checks of the source head, and an override when one is recorded. A verdict is given at the source head `show` prints.
 - `set-rules` reads the rules and writes them back at the revision it read, so a change made in between is a Conflict. It
   needs lorehub `admin` or `owner` on the repository; no agent role's key allows it.
+- Checks: `show` lists under `checks` the required ones in their order (`missing` when never reported) and then the other
+  statuses of the head, each with its state, description and URL; `rules` adds the `required checks` line with the list's
+  revision. Control, invisible and text-direction characters in them are printed escaped. A server without checks answers
+  none of these fields and the output has no such lines.
+- `set-checks` replaces the whole list with the contexts given (`--none` requires none), at the list revision it reads
+  just before, so a change made in between is a Conflict and nothing is written. It needs what `set-rules` needs, with
+  `review.setRequiredChecks` in the key's policy.
 - `create` adopts the open draft of the same source and target (the first push of a branch opens one) instead of opening
   a second: it sets the draft's title and description, replaces its reviewers when any `--reviewer` is given, and makes it
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
@@ -302,7 +310,8 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
 - `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
 - `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).
-  When `merge allowed` is no it stops with the blockers. Otherwise, in the current directory's Lore working copy and as
+  When `merge allowed` is no it stops with the blockers. An override lifts only the review: while a required check is not
+  `success`, `--override` is refused before any write. Otherwise, in the current directory's Lore working copy and as
   the profile's agent, it runs `lore branch info <source>` and refuses unless its Latest revision is the reviewed head
   (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source> --message <m>`, and `push`.
   The merge revision's message is the subject "Merge <source name>: <title>" (the whole title, its whitespace runs folded
@@ -363,6 +372,7 @@ state with an exit code is printed as that failure.
 | `closed`: a person closed the request | 123 | none, report to the owner; never reopen or resubmit |
 | `draft` | 123 | `step submit` (makes it ready) |
 | `merge-allowed` | 0 | `step finish` |
+| `waiting-for-checks`: the review does not block, a required check is not `success` at the head | 124 | none; a `missing` or `pending` one: stop and report that the build has not finished; a `failure` or `error`: fix the cause and `step submit` |
 | `changes-requested`: a reviewer's current verdict | 121 | `step comments` |
 | `waiting-for-review`: no verdict at the head | 120 | none, wait |
 | `unclaimed`: no merge request, task open or unclaimed | 0 | `step start` |
@@ -408,7 +418,8 @@ task is a usage error. It needs no claim and writes nothing.
 - `finish` needs `--co-author`, the `Co-Authored-By` line of the git copy (the agent's own model identity). A
   request already merged skips the merge; otherwise it needs the state `merge-allowed`, or with `--override
   <reason>` the blocked states `waiting-for-review` and `changes-requested` when the repository rules allow an
-  override as `mr merge --override` does (`mr rules`). It merges as `mr merge` does, signed with the model of the
+  override as `mr merge --override` does (`mr rules`). While a required check is not `success` at the head,
+  `--override` is 124 `waiting-for-checks`, also when the review blocks too, and nothing is written. It merges as `mr merge` does, signed with the model of the
   caller's own claim (114 when it holds none) and `--agent` (else the baseline's), then copies the merge into git: the files are those the merge
   revision changes against its first parent (`lore --json revision diff`), the message is the merge revision's with the
   `Co-Authored-By` line, committed as `git add -- <paths>` and `git commit --cleanup=verbatim -m <message> -- <paths>`
@@ -558,13 +569,13 @@ Runbook for an implementer and a reviewer agent on one repository:
    reviewer the two reads; neither holds the milestone writes (create, edit, close, reopen, delete).
    Of the roadmap ops both hold `tracker.listRoadmaps` and `tracker.getRoadmap` only; neither holds the roadmap writes (create,
    edit, archive or reopen, delete).
-   Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
+   Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode`, `review.setRules` or `review.setRequiredChecks`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
    `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
    writes and `tracker lore` refuse the profile.
 5. `mr set-rules` is run by a human holding lorehub `admin` or `owner` on the repository, with a key whose role allows
-   `review.setRules`.
+   `review.setRules`; `mr set-checks` the same way, with `review.setRequiredChecks`.
 
 The two roles are used by the existing implementer agents and `core-reviewer`, following the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`).
 
@@ -613,6 +624,7 @@ Human text by default, one JSON document with `--json`.
 | 121 | `step status`, `step finish`: changes requested |
 | 122 | `review pass` and `review reject`: the source head moved since `review start` |
 | 123 | merge request draft or closed (`step status`, `step finish`; `submit` refuses a closed one) |
+| 124 | `step status`, `step finish`: waiting for required checks (a `timeout` wrapper exits 124 too: read `state`) |
 | 130 | `step finish`: the merge has conflicts |
 | 132 | `step finish`, `main commit`: the push was refused because the target moved |
 | 140 | `step finish`: the git copy is blocked by staged changes outside the merge, or (`main-folder-dirty`) the main folder has local edits to files the merge changes; `main commit` (`staged-outside`): staged changes outside the paths file |

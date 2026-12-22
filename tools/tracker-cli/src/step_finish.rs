@@ -20,7 +20,9 @@ use crate::lore_steps::{stopped, LoreSteps};
 use crate::mr::{self, MergeStop, Merged, Signature};
 use crate::routes::route;
 use crate::slots::{self, MainFolder};
-use crate::step::{self, StepState, EXIT_CONFLICT, EXIT_COPY_BLOCKED, EXIT_PUSH_REFUSED, EXIT_WRONG_BRANCH};
+use crate::step::{
+    self, StepState, EXIT_CONFLICT, EXIT_COPY_BLOCKED, EXIT_PUSH_REFUSED, EXIT_WAITING_CHECKS, EXIT_WRONG_BRANCH,
+};
 use crate::step_submit::{one_line, own_claim_model, saved_baseline, signing_agent, StepBranches};
 use crate::{emit, Ctx, Fail};
 
@@ -381,6 +383,25 @@ pub(crate) fn finish_with(
     let view = step.view.clone().unwrap_or(Value::Null);
     let merge_request = &view["merge_request"];
     let already_merged = text(merge_request, "state") == "merged";
+    // Refused here, before the lock and any write, also when the review blocks too.
+    let reviewable = matches!(
+        step.state,
+        StepState::WaitingForReview | StepState::ChangesRequested | StepState::WaitingForChecks
+    );
+    if reason.is_some() && reviewable {
+        if let Some(checks) = mr::blocking_checks(&view) {
+            return Err(Fail::Step {
+                code: EXIT_WAITING_CHECKS,
+                state: StepState::WaitingForChecks.name().to_string(),
+                next: StepState::WaitingForChecks.next(&key),
+                message: format!(
+                    "{key}: {}. {}",
+                    mr::override_refused(&checks),
+                    mr::checks_advice(&view, &key).unwrap_or_default()
+                ),
+            });
+        }
+    }
     let mergeable = match step.state {
         StepState::MergeAllowed => true,
         StepState::WaitingForReview | StepState::ChangesRequested => reason.is_some(),
