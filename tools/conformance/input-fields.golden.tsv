@@ -1,4 +1,6 @@
 wire_method	wire_field_name	exposure
+accounts.checkReportToken	resource_id	wire
+accounts.checkReportToken	token	wire
 accounts.createAgent	displayName	external
 accounts.createGuest	clientId	external
 accounts.createPat	access	external
@@ -199,6 +201,7 @@ lorehub.list	cursor	external
 lorehub.locks	branch	external
 lorehub.locks	cursor	external
 lorehub.locks	repository	external
+lorehub.marks	repository	external
 lorehub.members	repository	external
 lorehub.mergedHeads	candidates	wire
 lorehub.mergedHeads	head	wire
@@ -221,7 +224,9 @@ lorehub.publicUsers	repository	external
 lorehub.removeMember	repository	external
 lorehub.removeMember	shown_role	external
 lorehub.removeMember	user	external
+lorehub.setStar	repository	external
 lorehub.setVisibility	repository	external
+lorehub.setWatch	repository	external
 lorehub.unpin	repository	external
 lorehub.updateDetails	description	external
 lorehub.updateDetails	repository	external
@@ -347,8 +352,10 @@ storage.put	value	external
 store.beginPayment	order_id	external
 store.beginPayment	provider	external
 store.beginPayment	return_url	external
+store.getFamily	family_id	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external
+store.listFamilies	cursor	external
 store.listProducts	cursor	external
 store.myOrders	cursor	external
 store.orderOwner	order_id	wire

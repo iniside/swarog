@@ -229,7 +229,7 @@ pub struct OrderPage {
     pub next_cursor: String,
 }
 
-/// The customer's store. The two catalogue reads are public and answer every caller the same;
+/// The customer's store. The catalogue reads are public and answer every caller the same;
 /// the other methods take the caller's identity as the leading `Identity`.
 ///
 /// A paged read starts at an empty `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a
@@ -254,6 +254,25 @@ pub trait Storefront: Send + Sync {
     )]
     #[retry_safe]
     async fn get_product(&self, product_id: String) -> Result<ProductView, Error>;
+
+    /// The families with a variant on sale, one page in family id order; the cursor and `limit`
+    /// count families. A product in no group is a family of one. A variant is on sale while its
+    /// offer is active and the database clock is inside its window.
+    #[http(verb = "POST", path = "/store/families/list", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn list_families(&self, cursor: String, limit: i64) -> Result<FamilyPage, Error>;
+
+    /// One family by its id or by the id of any of its products. A known family with nothing on
+    /// sale is answered without variants; an unknown or malformed id is `Status::NotFound`.
+    #[http(
+        verb = "GET",
+        path = "/store/families/{id}",
+        auth = "none",
+        success = 200,
+        path_args(family_id = "id")
+    )]
+    #[retry_safe]
+    async fn get_family(&self, family_id: String) -> Result<FamilyView, Error>;
 
     /// Reserves the lines and creates the caller's pending order. All lines must be products
     /// of one source (one shipment, one fulfiller per order) whose offers share one currency

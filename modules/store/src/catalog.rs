@@ -11,23 +11,46 @@ use crate::families;
 use crate::rfc3339::is_rfc3339;
 use crate::service::{db_code, internal, Service};
 
+/// The columns of [`ProductRow`], over `store.products p` and `store.offers o`.
+macro_rules! product_columns {
+    ($description:literal) => {
+        concat!(
+            "p.id AS product_id, p.source, p.external_ref, p.kind, p.title, ",
+            $description,
+            " AS description, o.price, o.price_source, o.currency, \
+              to_char(o.available_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS available_from, \
+              to_char(o.available_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS available_until, \
+              o.active AND p.retired_at IS NULL AS active, GREATEST(store.available(p.id), 0) AS available "
+        )
+    };
+}
+
+/// Whether `store.products p` with `store.offers o` is on sale now.
+macro_rules! on_sale {
+    () => {
+        "(p.retired_at IS NULL AND o.active \
+          AND (o.available_from IS NULL OR o.available_from <= now()) \
+          AND (o.available_until IS NULL OR o.available_until > now()))"
+    };
+}
+
+pub(crate) use {on_sale, product_columns};
+
 macro_rules! product_select {
     () => {
-        "SELECT p.id, p.source, p.external_ref, p.kind, p.title, p.description, \
-                o.price, o.price_source, o.currency, \
-                to_char(o.available_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
-                to_char(o.available_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
-                o.active AND p.retired_at IS NULL, GREATEST(store.available(p.id), 0) \
-           FROM store.products p JOIN store.offers o ON o.product_id = p.id "
+        concat!(
+            "SELECT ",
+            product_columns!("p.description"),
+            "FROM store.products p JOIN store.offers o ON o.product_id = p.id "
+        )
     };
 }
 
 const LIST_SQL: &str = concat!(
     product_select!(),
-    "WHERE p.retired_at IS NULL AND o.active \
-       AND (o.available_from IS NULL OR o.available_from <= now()) \
-       AND (o.available_until IS NULL OR o.available_until > now()) \
-       AND ($1::text IS NULL OR p.id > $1) \
+    "WHERE ",
+    on_sale!(),
+    " AND ($1::text IS NULL OR p.id > $1) \
      ORDER BY p.id LIMIT $2"
 );
 
@@ -62,7 +85,7 @@ ON CONFLICT (product_id) DO UPDATE \
        available_from = EXCLUDED.available_from, available_until = EXCLUDED.available_until, \
        active = EXCLUDED.active, updated_at = now()";
 
-type ProductRow = (
+pub(crate) type ProductRow = (
     String,
     String,
     String,
@@ -90,7 +113,7 @@ fn price_source_str(source: PriceSource) -> &'static str {
     }
 }
 
-fn view(row: ProductRow) -> Result<ProductView, Error> {
+pub(crate) fn view(row: ProductRow) -> Result<ProductView, Error> {
     let (
         id,
         source,

@@ -15,6 +15,7 @@ mod catalog;
 pub mod conformance;
 mod fake;
 mod families;
+mod family_reads;
 mod fulfillment;
 mod media;
 mod media_types;
@@ -573,6 +574,8 @@ pub(crate) async fn arm_stripe(svc: &Service, stripe: &Arc<StripeProvider>, kek:
 mod capability_tests;
 #[cfg(test)]
 mod families_tests;
+#[cfg(test)]
+mod family_reads_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

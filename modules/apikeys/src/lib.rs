@@ -155,7 +155,7 @@ webhooks.create,webhooks.update,webhooks.delete,webhooks.list,webhooks.sources,w
 webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 
 // The key a storefront page ships to every browser: anyone can read it, so its role is the limit.
-const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct";
+const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

@@ -20,8 +20,16 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 
 #[test]
 fn method_names_are_distinct_across_the_four_traits() {
+    // The two family reads are asserted here and left out of the count below.
+    let wire_modes = || {
+        let mut modes = wire_modes();
+        for read in ["store.listFamilies", "store.getFamily"] {
+            assert!(modes.remove(read).is_some(), "{read}");
+        }
+        modes
+    };
     let count: usize = [
-        storefront_rpc::wire_ops().len(),
+        storefront_rpc::wire_ops().len() - 2,
         catalog_feed_rpc::wire_ops().len(),
         orders_rpc::wire_ops().len(),
         fulfillment_rpc::wire_ops().len(),
@@ -66,6 +74,8 @@ fn only_the_catalogue_reads_are_public() {
     let expected: BTreeMap<String, (String, String, AuthReq)> = [
         ("store.listProducts", "POST", "/store/products/list", AuthReq::None),
         ("store.getProduct", "GET", "/store/products/{id}", AuthReq::None),
+        ("store.listFamilies", "POST", "/store/families/list", AuthReq::None),
+        ("store.getFamily", "GET", "/store/families/{id}", AuthReq::None),
         ("store.startCheckout", "POST", "/store/checkout", AuthReq::User),
         ("store.beginPayment", "POST", "/store/orders/{id}/pay", AuthReq::User),
         ("store.myOrders", "POST", "/store/orders/list", AuthReq::User),
@@ -364,7 +374,7 @@ fn page_caps_are_pinned() {
 
 #[test]
 fn paged_reads_take_cursor_and_limit_from_the_body() {
-    for method in ["store.listProducts", "store.myOrders"] {
+    for method in ["store.listProducts", "store.listFamilies", "store.myOrders"] {
         let op = storefront_rpc::describe()
             .ops
             .into_iter()

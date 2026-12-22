@@ -113,6 +113,30 @@ Across calls the incoming product wins: a stored product that holds the same axi
 declared again. A family that grows past 100 drops products the call does not name, retired ones first, then the longest
 undeclared. When products of one call name a group or a category differently, the last one counts.
 
+Two public reads show them (`modules/store/src/family_reads.rs`), each one statement:
+
+- `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own
+  id). A card has no long text: name, tagline, badge, category, and each variant's axis values, price, stock and VAT rate.
+- `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
+  product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
+
+The store decides what is on sale: an active offer whose window holds the database clock, on a product not retired. A
+variant off sale is not in `variants`; a sold-out one is, with stock 0. A family with nothing on sale is not listed.
+
+A caller that opened a product link tells the cases apart so:
+
+- 404: the id is unknown or malformed.
+- The id is in `variants`: that variant is on sale.
+- The id is neither the answer's `id` nor in `variants`: the product exists and is not on sale; the family's others are.
+- `variants` is empty: nothing of the family is on sale. The name is still answered, so an old order's link can say so.
+
+Neither answer gives anything of a group's variant that is off sale (id, axis values, texts, category, VAT rate): the
+browser key is public, and `GET /store/products/{id}` shows an unreleased product to whoever holds its id.
+
+`name` has no stated language. `names` and `description` per language come from the feed only for a product standing alone:
+a group's variants carry their own `texts`, and none of them speaks for the group. A family's category is that of its first
+variant on sale that has one, in product id order.
+
 ### Refunds and chargebacks
 
 A refund request goes to a store refund queue and a worker; the order becomes `refunded` only on a verified provider
@@ -185,9 +209,10 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 - **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
-- **Public catalogue reads.** `POST /store/products/list` and `GET /store/products/{id}` are `auth = "none"`: they need an
-  `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
-  the key `dev-key-storefront`, whose role `dev-storefront` allows only these two ops, for a key that sits in a browser; a
+- **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list` and
+  `GET /store/families/{id}` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  the key `dev-key-storefront`, whose role `dev-storefront` allows only these four ops, for a key that sits in a browser.
+  `dev-key-client` does not reach the two family reads: its role's policy is at the 4096-byte cap. A
   real host makes its own role and key on the API keys admin page.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its

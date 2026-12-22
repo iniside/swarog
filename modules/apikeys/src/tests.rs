@@ -58,9 +58,9 @@ fn dev_seed_role_and_key_contract() {
     );
 }
 
-/// The storefront key is public, so its role holds the two public catalogue reads and nothing else.
+/// The storefront key is public, so its role holds the public catalogue reads and nothing else.
 #[test]
-fn the_storefront_role_holds_exactly_the_two_catalogue_reads() {
+fn the_storefront_role_holds_exactly_the_catalogue_reads() {
     let policy = DEV_SEED_ROLES
         .iter()
         .find(|(name, _)| *name == "dev-storefront")
@@ -68,7 +68,12 @@ fn the_storefront_role_holds_exactly_the_two_catalogue_reads() {
         .1;
     assert_eq!(
         policy.split(',').collect::<Vec<_>>(),
-        ["store.listProducts", "store.getProduct"]
+        [
+            "store.listProducts",
+            "store.getProduct",
+            "store.listFamilies",
+            "store.getFamily"
+        ]
     );
     for method in policy.split(',') {
         let op = opscatalog::OPERATIONS
@@ -142,7 +147,11 @@ const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal'
 #[test]
 fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
     let policy: std::collections::BTreeSet<&str> = DEV_CLIENT_POLICY.split(',').collect();
-    let excluded: std::collections::BTreeSet<&str> = DEV_CLIENT_EXCLUDED.iter().map(|(m, _)| *m).collect();
+    let excluded: std::collections::BTreeSet<&str> = DEV_CLIENT_EXCLUDED
+        .iter()
+        .chain(FAMILY_READS_EXCLUDED)
+        .map(|(m, _)| *m)
+        .collect();
     for op in opscatalog::OPERATIONS {
         assert!(
             matches!(op.auth, "none" | "user"),
@@ -167,7 +176,7 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
         );
     }
     let catalog: std::collections::BTreeSet<&str> = opscatalog::OPERATIONS.iter().map(|op| op.method).collect();
-    for (method, _) in DEV_CLIENT_EXCLUDED {
+    for (method, _) in DEV_CLIENT_EXCLUDED.iter().chain(FAMILY_READS_EXCLUDED) {
         assert!(
             catalog.contains(method),
             "DEV_CLIENT_EXCLUDED names {method:?}, which is no longer a served operation — \
@@ -175,6 +184,13 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
         );
     }
 }
+
+/// The store's part of [`DEV_CLIENT_EXCLUDED`]: with these two the policy is over
+/// `store::MAX_POLICY_BYTES`, which a CHECK on the live `apikeys.roles` repeats.
+const FAMILY_READS_EXCLUDED: &[(&str, &str)] = &[
+    ("store.listFamilies", "dev-key-storefront reaches it"),
+    ("store.getFamily", "dev-key-storefront reaches it"),
+];
 
 // ---- Integration: the Keys capability over the live store ------------------
 

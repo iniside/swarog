@@ -12,7 +12,7 @@ use crate::catalog::check_decls;
 use crate::families::declare;
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 
-fn both(text: &str) -> LocalText {
+pub(crate) fn both(text: &str) -> LocalText {
     LocalText {
         pl: Some(text.into()),
         en: Some(text.into()),
@@ -28,7 +28,7 @@ fn axis(axis: &str, value: &str) -> AxisValue {
     }
 }
 
-fn in_group(external_ref: &str, group: &str, size: &str) -> ProductDecl {
+pub(crate) fn in_group(external_ref: &str, group: &str, size: &str) -> ProductDecl {
     ProductDecl {
         group: Some(ProductGroup {
             reference: group.into(),
@@ -60,7 +60,7 @@ fn want(rows: &[(&str, &str, &str)]) -> BTreeMap<String, (String, String)> {
         .collect()
 }
 
-async fn family_id(pool: &PgPool, source: &str, group: &str) -> String {
+pub(crate) async fn family_id(pool: &PgPool, source: &str, group: &str) -> String {
     sqlx::query_scalar("SELECT id FROM store.families WHERE source = $1 AND reference = $2")
         .bind(source)
         .bind(group)
