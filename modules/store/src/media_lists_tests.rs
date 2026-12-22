@@ -8,7 +8,7 @@ use testdb::test_pool;
 
 use super::*;
 use crate::families_tests::both;
-use crate::media::tests::{b64, fire, fresh_file, idle_for, stored, sweep};
+use crate::media::tests::{b64, fire, fresh_file, idle_for, stored, sweep, sweep_all};
 use crate::media_types::tests::{glb_with, jpeg_file, png_with, webp_file};
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 
@@ -372,7 +372,7 @@ async fn a_file_two_products_share_goes_a_grace_period_after_the_last_unlink() {
     sweep(&pool).await;
     assert!(stored(&pool, &f[0]).await, "the grace period starts at the unlink");
     idle_for(&pool, &f[0], "24 hours 1 minute").await;
-    sweep(&pool).await;
+    sweep_all(&pool).await;
     assert!(!stored(&pool, &f[0]).await);
 }
 

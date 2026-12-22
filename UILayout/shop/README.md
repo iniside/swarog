@@ -46,6 +46,11 @@ To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute p
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 
+## Demo media of the fake ERP
+
+`node tools/demo-media/render.mjs` renders the demo products from the design system's procedural 3D models into
+`modules/erp/demo-media/` (WebP pictures and one GLB). It needs Chrome (`CHROME` overrides its path) and `npm install`.
+
 ## The demo bar
 
 The slim bar at the top of every shop page:

@@ -90,6 +90,15 @@ pub(crate) struct ErpDetails {
     pub(crate) notes: Vec<String>,
 }
 
+/// One file of a product's media list as the ERP names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ErpMedia {
+    /// Names this version of the file, so a changed file has another key. Opaque: not the hash of
+    /// the bytes for every ERP.
+    pub(crate) key: String,
+    pub(crate) alt: LocalText,
+}
+
 /// A done outgoing picking of the sales order whose reference is `reference`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DonePicking {
@@ -128,6 +137,17 @@ pub(crate) trait ErpAdapter: Send + Sync {
     /// details the list itself carries.
     async fn product_details(&self, products: &[ErpProduct]) -> Result<BTreeMap<String, ErpDetails>, ErpError> {
         Ok(products.iter().map(|p| (p.id.clone(), p.details.clone())).collect())
+    }
+
+    /// The media list of each product the ERP keeps media for, by `external_ref`: an empty list
+    /// clears the store's, a product left out is not touched. By default the ERP keeps none.
+    async fn product_media(&self) -> Result<BTreeMap<String, Vec<ErpMedia>>, ErpError> {
+        Ok(BTreeMap::new())
+    }
+
+    /// The bytes of the file `product_media` listed under `key`.
+    async fn media_file(&self, key: &str) -> Result<Vec<u8>, ErpError> {
+        Err(ErpError::Rejected(format!("the ERP has no media file {key}")))
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;

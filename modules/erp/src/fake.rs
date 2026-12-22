@@ -1,11 +1,16 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use sqlx::PgPool;
+use storeapi::LocalText;
 
 use shippingapi::Address;
 
 use crate::adapter::{
-    DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState, ANONYMIZED_NAME,
+    DonePicking, ErpAdapter, ErpError, ErpMedia, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState,
+    ANONYMIZED_NAME,
 };
+use crate::demo_media::DemoMedia;
 
 pub(crate) struct FakeErp {
     pool: PgPool,
@@ -100,9 +105,51 @@ impl FakeErp {
         Ok(added)
     }
 
+    /// Gives each product of `media` the fake ERP holds, and keeps no media for, its files, and
+    /// answers how many products that was.
+    pub(crate) async fn load_media(&self, media: &[DemoMedia]) -> Result<u64, ErpError> {
+        let mut given = 0;
+        for product in media {
+            let keys: Vec<String> = product
+                .files
+                .iter()
+                .map(|f| crate::media::sha256_hex(f.bytes))
+                .collect();
+            let data: Vec<Vec<u8>> = product.files.iter().map(|f| f.bytes.to_vec()).collect();
+            let pl: Vec<Option<&str>> = product.files.iter().map(|f| f.alt.pl.as_deref()).collect();
+            let en: Vec<Option<&str>> = product.files.iter().map(|f| f.alt.en.as_deref()).collect();
+            let rows = sqlx::query(
+                "WITH target AS ( \
+                   SELECT external_ref FROM erp.fake_products p WHERE p.external_ref = $1 \
+                      AND NOT EXISTS (SELECT 1 FROM erp.fake_product_media m WHERE m.external_ref = $1) \
+                 ), files AS ( \
+                   INSERT INTO erp.fake_media_files (key, data) \
+                   SELECT f.key, f.data FROM target, unnest($2::text[], $3::bytea[]) AS f(key, data) \
+                   ON CONFLICT (key) DO NOTHING \
+                 ) \
+                 INSERT INTO erp.fake_product_media (external_ref, position, key, alt_pl, alt_en) \
+                 SELECT target.external_ref, f.place - 1, f.key, f.pl, f.en \
+                   FROM target, unnest($2::text[], $4::text[], $5::text[]) WITH ORDINALITY AS f(key, pl, en, place) \
+                 ON CONFLICT (external_ref, position) DO NOTHING",
+            )
+            .bind(&product.external_ref)
+            .bind(&keys)
+            .bind(&data)
+            .bind(&pl)
+            .bind(&en)
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?
+            .rows_affected();
+            given += u64::from(rows > 0);
+        }
+        Ok(given)
+    }
+
     pub(crate) async fn remove_product(&self, external_ref: &str) -> Result<(), ErpError> {
         sqlx::query(
-            "WITH forgotten AS (DELETE FROM erp.fake_product_details WHERE external_ref = $1) \
+            "WITH forgotten AS (DELETE FROM erp.fake_product_details WHERE external_ref = $1), \
+             unshown AS (DELETE FROM erp.fake_product_media WHERE external_ref = $1) \
              DELETE FROM erp.fake_products WHERE external_ref = $1",
         )
         .bind(external_ref)
@@ -269,6 +316,37 @@ impl ErpAdapter for FakeErp {
                 },
             )
             .collect()
+    }
+
+    async fn product_media(&self) -> Result<BTreeMap<String, Vec<ErpMedia>>, ErpError> {
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT p.external_ref, m.key, m.alt_pl, m.alt_en FROM erp.fake_products p \
+               LEFT JOIN erp.fake_product_media m USING (external_ref) ORDER BY p.external_ref, m.position",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unavailable)?;
+        let mut lists: BTreeMap<String, Vec<ErpMedia>> = BTreeMap::new();
+        for (external_ref, key, pl, en) in rows {
+            let list = lists.entry(external_ref).or_default();
+            if let Some(key) = key {
+                list.push(ErpMedia {
+                    key,
+                    alt: LocalText { pl, en },
+                });
+            }
+        }
+        Ok(lists)
+    }
+
+    async fn media_file(&self, key: &str) -> Result<Vec<u8>, ErpError> {
+        sqlx::query_scalar("SELECT data FROM erp.fake_media_files WHERE key = $1")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(|| ErpError::Rejected(format!("fake erp: no media file {key}")))
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {

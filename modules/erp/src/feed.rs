@@ -378,7 +378,7 @@ fn axes(axes: &[AxisValue], notes: &mut Vec<String>) -> Vec<AxisValue> {
 }
 
 /// A one-line text in both languages.
-fn line(text: &LocalText, cap: usize, what: &str, notes: &mut Vec<String>) -> LocalText {
+pub(crate) fn line(text: &LocalText, cap: usize, what: &str, notes: &mut Vec<String>) -> LocalText {
     local(text, cap, char::is_control, what, notes)
 }
 

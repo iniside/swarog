@@ -233,7 +233,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 - **Fake ERP.** `ERP_PROVIDER=fake` keeps the ERP's state in schema `erp`. The Shop → ERP admin page has "Fake ERP:
   products" (add, edit, remove, set stock level, "Load demo catalogue") and "Fake ERP: sales orders" (complete
   picking); "Sync now" runs a pass at once. The demo button adds KOVAN products with their families, categories, VAT
-  and Polish and English texts; it leaves a reference the fake ERP already holds as it is.
+  and Polish and English texts, and two pictures per product and one 3D model; it leaves a reference the fake ERP already
+  holds as it is, and gives it the demo media when the fake ERP keeps none for it. The files are renders of the design
+  system's own models (`modules/erp/demo-media/`, written by `UILayout/shop/tools/demo-media/render.mjs`).
+- **Media in the sync.** A pass of its own, marked due by each sync pass and claimed apart from it, sends the lists that
+  changed (`modules/erp/src/media.rs`): a hung or failed media call delays no product or stock. It uploads only files the
+  store does not have yet. A product the store answers `NotFound` for is tried again. A file the store refuses is left
+  out of its list and not sent again until the ERP gives it another key; the ERP page shows "Last media error" and "Media
+  files refused". The Odoo adapter lists no media.
 - **What a sync leaves out.** A product with a bad reference, title or currency, or a price that is missing or out of range, is listed under "Skipped invalid
   products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
   says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later

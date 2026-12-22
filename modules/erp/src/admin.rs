@@ -18,6 +18,7 @@ use sealing::Kek;
 
 use crate::adapter::{ErpDetails, ErpError, ErpProduct};
 use crate::config::{ProviderKind, FAKE_PROVIDER, ODOO_PROVIDER, PROVIDER_ENV, SECRETS_KEK_ENV};
+use crate::demo_media::DemoMedia;
 use crate::fake::FakeErp;
 use crate::odoo::OdooErp;
 use crate::secrets::{self, ODOO_API_KEY};
@@ -90,13 +91,21 @@ pub(crate) struct ErpAdmin {
     fake: FakeErp,
     /// What "Load demo catalogue" adds.
     demo: Vec<ErpProduct>,
+    demo_media: Vec<DemoMedia>,
 }
 
 impl ErpAdmin {
     pub(crate) fn new(svc: Arc<Service>, setup: Arc<OnceLock<Setup>>) -> ErpAdmin {
         let fake = FakeErp::new(svc.pool.clone());
         let demo = crate::demo::catalogue();
-        ErpAdmin { svc, setup, fake, demo }
+        let demo_media = crate::demo_media::media();
+        ErpAdmin {
+            svc,
+            setup,
+            fake,
+            demo,
+            demo_media,
+        }
     }
 
     fn setup(&self) -> Result<&Setup, Error> {
@@ -400,6 +409,10 @@ SELECT to_char(s.last_finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), s.l
        (SELECT count(*) FROM erp.synced_products WHERE retired_at IS NULL) \
   FROM erp.sync_state s WHERE s.source = 'erp'";
 
+const MEDIA_SQL: &str = "\
+SELECT (SELECT last_error FROM erp.sync_state WHERE source = 'erp-media'), \
+       (SELECT count(*) FROM erp.media_files WHERE refused IS NOT NULL)";
+
 const OPEN_ATTENTION_SQL: &str = "SELECT count(*) FROM erp.attention WHERE cleared_at IS NULL";
 
 const JOB_COUNTS_SQL: &str = "SELECT state, count(*) FROM erp.order_jobs GROUP BY state ORDER BY state";
@@ -517,6 +530,10 @@ impl ErpAdmin {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
+        let (media_error, refused): (Option<String>, i64) = sqlx::query_as(MEDIA_SQL)
+            .fetch_one(&self.svc.pool)
+            .await
+            .map_err(internal)?;
         let tag = match (&last, &error) {
             (_, Some(e)) if !e.is_empty() => "failed",
             (None, _) => "never",
@@ -536,6 +553,11 @@ impl ErpAdmin {
                     text(CellKind::Text, if due { "yes" } else { "no" }),
                 ),
                 ("Order jobs".to_string(), text(CellKind::Text, jobs)),
+                ("Last media error".to_string(), opt(CellKind::Mono, media_error)),
+                (
+                    "Media files refused".to_string(),
+                    text(CellKind::Number, refused.to_string()),
+                ),
             ],
             columns: 1,
             item: None,

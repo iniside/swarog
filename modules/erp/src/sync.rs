@@ -31,7 +31,7 @@ pub(crate) const SYNC_SCHEDULE_NAME: &str = schedulerevents::schedule_names::ERP
 /// it, and a call that timed out holds the claim for another `SYNC_LEASE` from release, since its
 /// handler may still run; that hold is long enough to cover any store handler that finishes.
 pub(crate) const SYNC_LEASE: Duration = Duration::from_secs(600);
-const SYNC_TICK: Duration = Duration::from_secs(5);
+pub(crate) const SYNC_TICK: Duration = Duration::from_secs(5);
 
 const _: () = assert!(CALL_TIMEOUT.as_secs() * 4 < SYNC_LEASE.as_secs());
 
@@ -150,6 +150,14 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub(crate) fn timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::Relaxed)
+    }
+
     fn guard(&self) -> Result<(), Error> {
         if self.started.elapsed() + CALL_TIMEOUT >= SYNC_LEASE {
             return Err(Error::unavailable("erp: the sync pass ran out of its claim"));
@@ -157,7 +165,7 @@ impl Lease {
         Ok(())
     }
 
-    async fn call<T>(&self, what: &str, fut: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    pub(crate) async fn call<T>(&self, what: &str, fut: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
         self.guard()?;
         match tokio::time::timeout(CALL_TIMEOUT, fut).await {
             Err(_) => {
@@ -169,7 +177,7 @@ impl Lease {
     }
 }
 
-fn erp_error(e: ErpError) -> Error {
+pub(crate) fn erp_error(e: ErpError) -> Error {
     match e {
         ErpError::Unavailable(m) | ErpError::Rejected(m) => Error::unavailable(format!("erp: {m}")),
     }
@@ -241,26 +249,31 @@ impl Service {
     /// `SyncRun::Skipped` otherwise, leaving the due mark for the next tick.
     pub(crate) async fn run_sync(&self) -> Result<SyncRun, Error> {
         let started = Instant::now();
-        let Some(lease) = self.claim_sync(started).await? else {
+        let Some(lease) = self.claim(SOURCE, started).await? else {
             return Ok(SyncRun::Skipped);
         };
         let result = self.sync_pass(&lease).await;
         let error = result.as_ref().err().map(|e| e.msg.clone());
+        self.release(SOURCE, &lease, error).await?;
+        result.map(SyncRun::Ran)
+    }
+
+    pub(crate) async fn release(&self, claim: &str, lease: &Lease, error: Option<String>) -> Result<(), Error> {
         sqlx::query(RELEASE_SYNC_SQL)
-            .bind(SOURCE)
+            .bind(claim)
             .bind(lease.generation)
             .bind(error)
-            .bind(lease.timed_out.load(Ordering::Relaxed))
+            .bind(lease.timed_out())
             .bind(SYNC_LEASE.as_secs_f64())
             .execute(&self.pool)
             .await
             .map_err(internal)?;
-        result.map(SyncRun::Ran)
+        Ok(())
     }
 
-    pub(crate) async fn claim_sync(&self, started: Instant) -> Result<Option<Lease>, Error> {
+    pub(crate) async fn claim(&self, claim: &str, started: Instant) -> Result<Option<Lease>, Error> {
         let row: Option<(i32, i64)> = sqlx::query_as(CLAIM_SYNC_SQL)
-            .bind(SOURCE)
+            .bind(claim)
             .bind(SYNC_LEASE.as_secs_f64())
             .fetch_optional(&self.pool)
             .await
@@ -277,6 +290,10 @@ impl Service {
         let mut report = SyncReport::default();
         let catalog = self.sync_catalog(lease, &mut report).await;
         let shipped = self.report_pickings(lease).await;
+        // Media follow in a pass of their own, which nothing here waits for.
+        if let Err(e) = self.mark_media_due().await {
+            tracing::warn!(error = %e.msg, "erp: the media pass was not marked due");
+        }
         match (catalog, shipped) {
             (Ok(()), Ok(n)) => {
                 report.shipped = n;

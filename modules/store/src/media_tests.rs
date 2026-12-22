@@ -60,6 +60,26 @@ pub(crate) async fn fire(conn: &mut PgConnection) {
     ReservationSweep.call(delivery, payload).await.unwrap();
 }
 
+/// Sweeps until no file is past its grace period: one sweep deletes only the oldest batch, and the
+/// shared test database may hold a backlog of older ones.
+pub(crate) async fn sweep_all(pool: &PgPool) {
+    let due =
+        "SELECT EXISTS (SELECT 1 FROM store.media_files f WHERE f.idle_since < now() - make_interval(secs => $1) \
+               AND NOT EXISTS (SELECT 1 FROM store.product_media m WHERE m.sha256 = f.sha256))";
+    for _ in 0..10_000 {
+        sweep(pool).await;
+        let left: bool = sqlx::query_scalar(due)
+            .bind(MEDIA_GRACE.as_secs_f64())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if !left {
+            return;
+        }
+    }
+    panic!("files stay past their grace period");
+}
+
 pub(crate) async fn sweep(pool: &PgPool) {
     let mut tx = pool.begin().await.unwrap();
     fire(&mut tx).await;
@@ -189,7 +209,7 @@ async fn an_unlinked_file_goes_after_the_grace_period_and_a_linked_one_stays() {
     idle_for(&pool, &old, "24 hours 1 minute").await;
     idle_for(&pool, &linked, "1 year").await;
 
-    sweep(&pool).await;
+    sweep_all(&pool).await;
     assert!(stored(&pool, &young).await);
     assert!(!stored(&pool, &old).await);
     assert!(stored(&pool, &linked).await);

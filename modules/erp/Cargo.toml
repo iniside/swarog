@@ -22,7 +22,9 @@ shippingapi = { workspace = true }
 storeapi = { workspace = true }
 # The `erp-sync` schedule that makes a sync pass due.
 schedulerevents = { workspace = true }
-# The stable idempotency key of a shipped report.
+# A media file goes to the store as base64.
+base64 = { workspace = true }
+# The stable idempotency key of a shipped report, and the hashes of the media.
 sha2 = { workspace = true }
 # The paid and refunded facts erp subscribes to.
 storeevents = { workspace = true }

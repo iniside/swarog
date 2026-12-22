@@ -425,9 +425,12 @@ impl ErpAdmin {
 
     pub(super) async fn load_demo(&self) -> Result<InvokeOutcome, Error> {
         let added = self.fake.load(&self.demo).await.map_err(erp_error)?;
-        Ok(done(match added {
-            0 => "The demo catalogue is already in the fake ERP".to_string(),
-            n => format!("Demo catalogue: {n} added to the fake ERP; the next sync applies it"),
+        // A catalogue loaded before it had media gets them here.
+        let pictured = self.fake.load_media(&self.demo_media).await.map_err(erp_error)?;
+        Ok(done(match (added, pictured) {
+            (0, 0) => "The demo catalogue is already in the fake ERP".to_string(),
+            (0, n) => format!("Demo media added to {n} products; the next sync applies them"),
+            (n, _) => format!("Demo catalogue: {n} added to the fake ERP; the next sync applies it"),
         }))
     }
 }

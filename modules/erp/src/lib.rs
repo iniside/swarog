@@ -6,6 +6,7 @@
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
 //! customers. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
 //! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
+//! A media worker of its own then sends the pictures and 3D models that changed.
 //! One adapter per process, chosen by `ERP_PROVIDER`: `fake` or `odoo` (JSON-2).
 
 mod adapter;
@@ -14,8 +15,10 @@ mod anonymize;
 mod config;
 pub mod conformance;
 mod demo;
+mod demo_media;
 mod fake;
 mod feed;
+mod media;
 mod odoo;
 mod projection;
 mod secrets;
@@ -112,6 +115,39 @@ CREATE TABLE IF NOT EXISTS erp.sync_state (
 	last_error       text
 );
 INSERT INTO erp.sync_state (source) VALUES ('erp') ON CONFLICT (source) DO NOTHING;
+
+INSERT INTO erp.sync_state (source) VALUES ('erp-media') ON CONFLICT (source) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS erp.media_files (
+	source  text NOT NULL,
+	key     text NOT NULL,
+	sha256  text,
+	kind    text,
+	refused text,
+	CONSTRAINT media_files_pkey PRIMARY KEY (source, key)
+);
+
+CREATE TABLE IF NOT EXISTS erp.media_sent (
+	source       text        NOT NULL,
+	external_ref text        NOT NULL,
+	fingerprint  text,
+	tried_at     timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT media_sent_pkey PRIMARY KEY (source, external_ref)
+);
+
+CREATE TABLE IF NOT EXISTS erp.fake_media_files (
+	key  text  CONSTRAINT fake_media_files_pkey PRIMARY KEY,
+	data bytea NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS erp.fake_product_media (
+	external_ref text    NOT NULL,
+	position     integer NOT NULL,
+	key          text    NOT NULL,
+	alt_pl       text,
+	alt_en       text,
+	CONSTRAINT fake_product_media_pkey PRIMARY KEY (external_ref, position)
+);
 
 CREATE TABLE IF NOT EXISTS erp.synced_products (
 	external_ref text        CONSTRAINT synced_products_pkey PRIMARY KEY,
@@ -374,6 +410,7 @@ impl Module for ErpModule {
         let mut tasks = vec![
             worker::spawn_worker(self.svc(), stop_rx.clone()),
             sync::spawn_sync_worker(self.svc(), stop_rx.clone()),
+            media::spawn_media_worker(self.svc(), stop_rx.clone()),
         ];
         if self.anonymize.get() == Some(&true) {
             tasks.push(anonymize::spawn_anonymize_worker(self.svc(), stop_rx));

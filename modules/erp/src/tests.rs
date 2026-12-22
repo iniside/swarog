@@ -760,6 +760,7 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
 pub(crate) mod catalogue;
 pub(crate) mod details;
 pub(crate) mod families;
+mod media;
 pub(crate) mod odoo;
 pub(crate) mod shop;
 pub(crate) mod sync;
