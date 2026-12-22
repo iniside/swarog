@@ -112,7 +112,8 @@ through `list_families` is checked once SWG-670 is merged, in step 4 at the late
 
 ### Step 4 (SWG-672): Live app on families [core-implementer, sonnet, medium]
 
-The live listing shows one card per family with "from" the lowest price, and the product page picks a variant by its axes,
+The live listing shows one card per family with "from" the lowest price among its variants in stock (among all on sale when
+none is in stock), and the product page picks a variant by its axes,
 with its price, stock and address. Category, specs, care, badge and VAT rate are drawn when present; specs, care and badge appear once step 5 lets an operator
 write them.
 

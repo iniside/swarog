@@ -1,5 +1,5 @@
 # Shop listing: filters, sorting and text search
-Version: 1
+Version: 2
 
 Priority: next
 Area: store
@@ -49,8 +49,9 @@ descriptions, and Polish word forms ("noże" does not find "nóż"; "nóż" and 
   Values of one axis are alternatives; different axes add up. Category is that of the card,
   named by its source and reference together, since a reference is unique only within a source.
 - **D4 Price needs a currency.** A price bound without a currency is refused. A currency filter applies to the variant too. In
-  either price order a family has one place: its first currency by code among the matching variants, then its lowest matching
-  price in that currency, ascending or descending, then id. Currencies always go in ascending order.
+  either price order a family has one place: its first currency by code among the matching variants, then its lowest
+  matching price in that currency, ascending or descending, then id. The lowest price counts variants in stock, and sold-out
+  ones only when no matching variant is in stock; the card's "from" price is that same number. Currencies always go in ascending order.
 - **D5 The cursor names its question.** It carries the sort, the full key of the last family (currency, price and id, or rank and
   id) and a digest of the filters and the query; a cursor from another question is refused. Asking for facets is not part
   of the question: with no filter, sort or query the cursor stays the plain family id, with or without facets. When a price changes between two pages a
