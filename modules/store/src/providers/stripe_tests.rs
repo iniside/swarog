@@ -28,11 +28,11 @@ fn key(secret: &str) -> hmac::Key {
     hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes())
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-fn signed(body: &[u8], at: u64) -> Vec<(String, String)> {
+pub(super) fn signed(body: &[u8], at: u64) -> Vec<(String, String)> {
     let mut msg = at.to_string().into_bytes();
     msg.push(b'.');
     msg.extend_from_slice(body);
@@ -225,7 +225,7 @@ fn verify_webhook_checks_the_signature_before_the_body() {
     assert!(p.verify_webhook(&[], &body).is_err());
 }
 
-async fn double() -> (HttpsReceiver, StripeProvider) {
+pub(super) async fn double() -> (HttpsReceiver, StripeProvider) {
     let rx = HttpsReceiver::start().await;
     let p = StripeProvider::with_endpoint(
         Url::parse(&rx.url("/")).unwrap(),
@@ -237,17 +237,17 @@ async fn double() -> (HttpsReceiver, StripeProvider) {
     (rx, p)
 }
 
-fn ok(body: Value) -> Reply {
+pub(super) fn ok(body: Value) -> Reply {
     Reply::status(200)
         .header("content-type", "application/json")
         .body(body.to_string())
 }
 
-fn pairs(body: &[u8]) -> Vec<String> {
+pub(super) fn pairs(body: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(body).split('&').map(str::to_owned).collect()
 }
 
-fn pair(k: &str, v: &str) -> String {
+pub(super) fn pair(k: &str, v: &str) -> String {
     form(&[(k, v.to_owned())])
 }
 

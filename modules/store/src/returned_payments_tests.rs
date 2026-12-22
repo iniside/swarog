@@ -22,7 +22,7 @@ async fn refunded_events(pool: &PgPool, order_id: &str) -> i64 {
 }
 
 /// The lookup of the order's payment: its state and the money returned outside the store.
-async fn returned(pool: &PgPool, order_id: &str) -> Option<(String, i64)> {
+pub(crate) async fn returned(pool: &PgPool, order_id: &str) -> Option<(String, i64)> {
     sqlx::query_as("SELECT state, outside_amount FROM store.returned_payments WHERE order_id = $1")
         .bind(order_id)
         .fetch_optional(pool)
@@ -30,7 +30,7 @@ async fn returned(pool: &PgPool, order_id: &str) -> Option<(String, i64)> {
         .unwrap()
 }
 
-async fn look(s: &Shop, pool: &PgPool, order_id: &str) {
+pub(crate) async fn look(s: &Shop, pool: &PgPool, order_id: &str) {
     sqlx::query("UPDATE store.returned_payments SET next_attempt_at = now() - interval '1 hour' WHERE order_id = $1")
         .bind(order_id)
         .execute(pool)
@@ -50,7 +50,7 @@ async fn reversed(f: &crate::FakeProvider, fact: &VerifiedPayment) -> VerifiedRe
     r
 }
 
-async fn still_paid(s: &Shop, pool: &PgPool, order_id: &str) {
+pub(crate) async fn still_paid(s: &Shop, pool: &PgPool, order_id: &str) {
     assert_eq!(order(s.svc(), order_id).await.state, OrderState::Paid);
     assert_eq!(refunded_events(pool, order_id).await, 0);
     assert_eq!(job_state(pool, "refund", order_id).await, None);

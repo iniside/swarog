@@ -1,7 +1,8 @@
 //! The Stripe test-mode provider: hosted Checkout Sessions over the Stripe REST API, webhooks
-//! signed in the `Stripe-Signature` header, refunds keyed by the store's idempotency key. Every
-//! call validates `api.stripe.com` through the outbound guard and connects to the validated address.
+//! signed in the `Stripe-Signature` header, refunds keyed by the store's idempotency key; a partial
+//! one also carries the store's id in its metadata, by which it is found again. Every call validates `api.stripe.com` through the outbound guard and connects to the validated address.
 
+use std::collections::BTreeSet;
 use std::sync::RwLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,8 +16,8 @@ use storeevents::RefundReason;
 
 use crate::orders::VerifiedPayment;
 use crate::payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
-    StatusQuery, VerifiedEvent, VerifiedReversal,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
+    ProviderSession, RefundQuery, RefundRequest, RefundStanding, StatusQuery, VerifiedEvent, VerifiedReversal,
 };
 
 pub const STRIPE: &str = "stripe";
@@ -28,6 +29,9 @@ pub(crate) const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 const API_BASE: &str = "https://api.stripe.com/";
 
 const ORDER_KEY: &str = "order_id";
+
+/// The metadata key of the store's id of a partial refund; a refund of a whole payment has none.
+const REFUND_KEY: &str = "refund_id";
 
 const MAX_BODY_BYTES: usize = 8 << 20;
 
@@ -100,6 +104,26 @@ fn retryable(status: StatusCode) -> bool {
         )
 }
 
+/// Whether a failed `POST` surely did nothing: Stripe refused it as invalid. An `idempotency_error` tells of an
+/// earlier request with the key, and a lock or a rate limit may pass, so they are not refusals.
+fn surely_refused(status: StatusCode, body: &[u8]) -> bool {
+    if !matches!(
+        status,
+        StatusCode::BAD_REQUEST | StatusCode::PAYMENT_REQUIRED | StatusCode::NOT_FOUND
+    ) {
+        return false;
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let e = &v["error"];
+    str_at(e, "type") == Some("invalid_request_error")
+        && !matches!(
+            str_at(e, "code"),
+            Some("idempotency_key_in_use" | "lock_timeout" | "rate_limit")
+        )
+}
+
 /// The error's type, code and message, cut short.
 fn error_text(body: &[u8]) -> String {
     let Ok(v) = serde_json::from_slice::<Value>(body) else {
@@ -126,6 +150,12 @@ fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 fn order_of(v: &Value) -> Option<&str> {
     v.get("metadata")
         .and_then(|m| str_at(m, ORDER_KEY))
+        .filter(|s| !s.is_empty())
+}
+
+fn refund_id_of(v: &Value) -> Option<&str> {
+    v.get("metadata")
+        .and_then(|m| str_at(m, REFUND_KEY))
         .filter(|s| !s.is_empty())
 }
 
@@ -192,6 +222,59 @@ fn session_payment(session: &Value) -> Result<VerifiedPayment, ProviderError> {
     })
 }
 
+fn standing(refund: &Value) -> Result<RefundStanding, ProviderError> {
+    match str_at(refund, "status") {
+        Some("succeeded") => Ok(RefundStanding::Made),
+        Some("pending" | "requires_action") => Ok(RefundStanding::Pending),
+        Some(status @ ("failed" | "canceled")) => Ok(RefundStanding::Failed(match str_at(refund, "failure_reason") {
+            Some(why) => format!("stripe: the refund is {status}: {why}"),
+            None => format!("stripe: the refund is {status}"),
+        })),
+        other => Err(ProviderError::Unavailable(format!(
+            "stripe: a refund with the unknown status {other:?}"
+        ))),
+    }
+}
+
+fn held_refund(refund: &Value) -> Result<ProviderRefund, ProviderError> {
+    Ok(ProviderRefund {
+        refund_id: refund_id_of(refund).map(str::to_owned),
+        provider_ref: str_at(refund, "id")
+            .ok_or_else(|| malformed("refund: no id"))?
+            .to_owned(),
+        payment_ref: refund
+            .get("payment_intent")
+            .and_then(id_of)
+            .ok_or_else(|| malformed("refund: no payment intent"))?
+            .to_owned(),
+        amount: refund
+            .get("amount")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| malformed("refund: no amount"))?,
+        currency: currency(refund)?,
+        standing: standing(refund)?,
+    })
+}
+
+fn stands(refund: &ProviderRefund) -> bool {
+    !matches!(refund.standing, RefundStanding::Failed(_))
+}
+
+/// An error when two standing refunds carry one id of the store: the money moved twice, which an operator must see.
+fn made_once(refunds: &[ProviderRefund]) -> Result<(), ProviderError> {
+    let mut seen = BTreeSet::new();
+    for refund in refunds.iter().filter(|r| stands(r)) {
+        if let Some(id) = &refund.refund_id {
+            if !seen.insert(id) {
+                return Err(ProviderError::Unavailable(format!(
+                    "stripe holds more than one refund under {id}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The store fact of one verified Stripe event; `None` for an event the store does not act on.
 /// A reversal whose object carries no order id has an empty `order_id`: the ingress finds the
 /// order by its payment.
@@ -219,6 +302,13 @@ pub(crate) fn event_fact(event: &Value) -> Result<Option<ProviderFact>, Provider
                     .to_owned(),
                 reason: RefundReason::Refund,
             }))
+        }
+        // Without the store's id it is a refund of a whole payment or one made outside the store: `charge.refunded`
+        // tells of those.
+        "refund.created" | "refund.updated" | "refund.failed" | "charge.refund.updated"
+            if refund_id_of(object).is_some() =>
+        {
+            Some(ProviderFact::Refund(held_refund(object)?))
         }
         "charge.dispute.created" => {
             let Some(payment_ref) = object.get("payment_intent").and_then(id_of) else {
@@ -335,14 +425,15 @@ impl StripeProvider {
         self.webhook.read().ok().and_then(|k| k.clone())
     }
 
-    async fn call(
+    /// Sends one request and reads its answer, whatever its status.
+    async fn exchange(
         &self,
+        what: &str,
         method: Method,
         path: &str,
         params: &[(&str, String)],
         idempotency_key: Option<&str>,
-    ) -> Result<Value, ProviderError> {
-        let what = format!("stripe {method} {path}");
+    ) -> Result<(StatusCode, Vec<u8>), ProviderError> {
         let Some(key) = self.api_key.read().ok().and_then(|k| k.clone()) else {
             return Err(ProviderError::Unavailable("stripe: no secret key is set".into()));
         };
@@ -396,6 +487,18 @@ impl StripeProvider {
         let body = read_capped(&mut response, MAX_BODY_BYTES)
             .await
             .map_err(|e| ProviderError::Unavailable(format!("{what}: {e}")))?;
+        Ok((status, body))
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        params: &[(&str, String)],
+        idempotency_key: Option<&str>,
+    ) -> Result<Value, ProviderError> {
+        let what = format!("stripe {method} {path}");
+        let (status, body) = self.exchange(&what, method, path, params, idempotency_key).await?;
         if status.is_success() {
             return serde_json::from_slice(&body)
                 .map_err(|_| ProviderError::Unavailable(format!("{what}: the answer is not JSON")));
@@ -437,6 +540,49 @@ impl StripeProvider {
         }
         Err(ProviderError::Unavailable(format!(
             "stripe: more than {} sessions in the listing window",
+            PAGE_LIMIT * MAX_PAGES
+        )))
+    }
+
+    /// Every refund of the payment as Stripe lists it, whoever made it; an error unless the list is surely whole.
+    async fn refunds_of(&self, payment_ref: &str) -> Result<Vec<Value>, ProviderError> {
+        let mut found: Vec<Value> = Vec::new();
+        for _ in 0..MAX_PAGES {
+            let mut params = vec![
+                ("payment_intent", payment_ref.to_owned()),
+                ("limit", PAGE_LIMIT.to_string()),
+            ];
+            if let Some(last) = found.last() {
+                let after = str_at(last, "id").ok_or_else(|| malformed("refund: no id"))?;
+                params.push(("starting_after", after.to_owned()));
+            }
+            let page = self.call(Method::GET, "v1/refunds", &params, None).await?;
+            let data = page["data"].as_array().ok_or_else(|| malformed("refund list"))?;
+            // Without its metadata a refund cannot be told from the store's own.
+            if data
+                .iter()
+                .any(|r| !matches!(r.get("metadata"), Some(Value::Object(_) | Value::Null)))
+            {
+                return Err(malformed("refund: no metadata"));
+            }
+            found.extend(data.iter().cloned());
+            match page.get("has_more").and_then(Value::as_bool) {
+                Some(false) if found.is_empty() => {
+                    // An empty list says nothing when the key is of an account without this payment.
+                    let path = format!("v1/payment_intents/{}", encode(payment_ref));
+                    let intent = self.call(Method::GET, &path, &[], None).await?;
+                    if str_at(&intent, "id") != Some(payment_ref) {
+                        return Err(malformed("payment intent: another id"));
+                    }
+                    return Ok(found);
+                }
+                Some(false) => return Ok(found),
+                Some(true) if !data.is_empty() => {}
+                _ => return Err(malformed("refund list: no word on more")),
+            }
+        }
+        Err(ProviderError::Unavailable(format!(
+            "stripe: more than {} refunds of {payment_ref}",
             PAGE_LIMIT * MAX_PAGES
         )))
     }
@@ -595,6 +741,77 @@ impl PaymentProvider for StripeProvider {
         }
     }
 
+    /// Stripe forgets an idempotency key after a day, so a repeat is safe only after `find_refund` found none.
+    async fn refund_part(&self, request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        let path = format!("v1/payment_intents/{}", encode(&request.payment_ref));
+        let intent = match self.call(Method::GET, &path, &[], None).await {
+            Ok(intent) => intent,
+            // No refund was sent yet.
+            Err(ProviderError::Rejected(m)) => return Err(PartRefusal::Refused(m)),
+            Err(ProviderError::Unavailable(m)) => return Err(PartRefusal::Unclear(m)),
+        };
+        let unclear = |e: ProviderError| PartRefusal::Unclear(e.to_string());
+        if currency(&intent).map_err(unclear)? != request.currency {
+            return Err(PartRefusal::Refused(format!(
+                "the payment {} is not in {}",
+                request.payment_ref, request.currency
+            )));
+        }
+        let params = [
+            ("payment_intent", request.payment_ref.clone()),
+            ("amount", request.amount.to_string()),
+            ("metadata[order_id]", request.order_id.clone()),
+            ("metadata[refund_id]", request.idempotency_key.clone()),
+        ];
+        let what = "stripe POST v1/refunds";
+        let (status, body) = self
+            .exchange(
+                what,
+                Method::POST,
+                "v1/refunds",
+                &params,
+                Some(&request.idempotency_key),
+            )
+            .await
+            .map_err(unclear)?;
+        if !status.is_success() {
+            let text = format!("{what}: HTTP {}{}", status.as_u16(), error_text(&body));
+            return Err(if surely_refused(status, &body) {
+                PartRefusal::Refused(text)
+            } else {
+                PartRefusal::Unclear(text)
+            });
+        }
+        let refund: Value = serde_json::from_slice(&body)
+            .map_err(|_| PartRefusal::Unclear(format!("{what}: the answer is not JSON")))?;
+        let held = held_refund(&refund).map_err(unclear)?;
+        if held.refund_id.as_ref() != Some(&request.idempotency_key) {
+            return Err(PartRefusal::Unclear(format!(
+                "{what}: the answer is about another refund"
+            )));
+        }
+        Ok(held)
+    }
+
+    async fn find_refund(&self, query: &RefundQuery) -> Result<Option<ProviderRefund>, ProviderError> {
+        let mut ours = Vec::new();
+        for refund in self.refunds_of(&query.payment_ref).await? {
+            if refund_id_of(&refund) == Some(&query.refund_id) {
+                ours.push(held_refund(&refund)?);
+            }
+        }
+        made_once(&ours)?;
+        let at = ours.iter().position(stands).unwrap_or(0);
+        Ok(ours.into_iter().nth(at))
+    }
+
+    async fn list_refunds(&self, payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
+        let refunds = self.refunds_of(payment_ref).await?;
+        let held: Vec<ProviderRefund> = refunds.iter().map(held_refund).collect::<Result<_, _>>()?;
+        made_once(&held)?;
+        Ok(held)
+    }
+
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
         if let Some(payment_ref) = &query.payment_ref {
             let path = format!("v1/payment_intents/{}", encode(payment_ref));
@@ -645,3 +862,7 @@ impl PaymentProvider for StripeProvider {
 #[cfg(test)]
 #[path = "stripe_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stripe_refund_tests.rs"]
+mod refund_tests;

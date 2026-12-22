@@ -401,8 +401,8 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
 While an order has a partial refund that has not failed, a report that its whole payment was returned does not refund
 the order, because parts can add up to the whole. The report is kept in `store.returned_payments`
 (`modules/store/src/returned_payments.rs`), the worker reads every refund of the payment, and money returned outside the
-store's refunds sets `refund_failed` with its amount in `outside_amount`. The `fake` provider makes partial refunds;
-`stripe` refuses them.
+store's refunds sets `refund_failed` with its amount in `outside_amount`. The `fake` and `stripe` providers make partial
+refunds ([store-stripe](store-stripe.md), Partial refunds).
 
 **Upgrade order.** A store process from before partial refunds queues a whole refund without looking for a partial one.
 All store processes are upgraded before anything can ask for a partial refund.

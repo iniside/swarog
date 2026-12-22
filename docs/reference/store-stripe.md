@@ -50,11 +50,18 @@ within 300 s. The checks run before the body is parsed. These events are acted o
 | `checkout.session.completed`, unpaid | none (an async payment is still running) |
 | `checkout.session.async_payment_succeeded` | paid |
 | `checkout.session.async_payment_failed`, `checkout.session.expired` | none (the expiry job and reconciliation ask `status()`) |
-| `charge.refunded`, full refund only | refund (reversal ref: the charge id) |
+| `charge.refunded` with `refunded` true | refund of the whole payment (reversal ref: the charge id); for an order with partial refunds only a lookup of them |
+| `charge.refunded` for a part | none |
+| `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated` with `metadata.refund_id` | how that partial refund stands |
+| the same four without `metadata.refund_id` | none: a refund of a whole payment, or one made outside the store |
 | `charge.dispute.created` | chargeback (reversal ref: the dispute id) |
 
-Partial refunds are not supported yet: the adapter refuses one before it calls Stripe, and the refund becomes
-`failed` ([shop](shop.md), Refunds and chargebacks).
+**Subscribe a live endpoint to the four refund events before anything can ask for a partial refund** (step 5b of the
+returns plan, SWG-807). A failure that comes after a refund was made is learned only from an event: the store looks up
+only refunds that are not finished. The adapter sends no `Stripe-Version`, so events have the shape of the endpoint's API
+version, or of the account's default. Before `2024-10-28.acacia` Stripe sent the three `refund.*` events only for refunds
+without a charge, so use that version or a newer one for the endpoint. `charge.refund.updated` is deprecated and sent only
+for some payment methods; it is taken too, and the same news twice changes nothing.
 
 A charge or a dispute without `metadata.order_id` is matched to its order by the payment
 intent id, which the paid order holds as its payment ref.
@@ -67,7 +74,7 @@ CLI:
 ```sh
 stripe login
 stripe listen \
-  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,charge.refunded,charge.dispute.created \
+  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,charge.refunded,refund.created,refund.updated,refund.failed,charge.refund.updated,charge.dispute.created \
   --forward-to http://localhost:<store http port>/store/webhooks/stripe
 ```
 
@@ -75,6 +82,36 @@ stripe listen \
 on the admin page. The secret stays the same across restarts of `stripe listen` for the
 same device and account. `stripe trigger checkout.session.completed` sends a test event.
 The store ignores that event, because its session has no store order id.
+
+## Partial refunds
+
+What the store does with the answers is in [shop](shop.md), Refunds and chargebacks. The adapter's part:
+
+- **Request.** `POST /v1/refunds` with the store's refund id as the `Idempotency-Key` and in `metadata[refund_id]`, after
+  the payment's currency was read and compared.
+- **Status.** `succeeded` is made, `pending` and `requires_action` are pending, `failed` and `canceled` are failed with
+  Stripe's `failure_reason`. Any other status is unclear.
+- **Refused** is only an `invalid_request_error` with HTTP 400, 402 or 404, such as an already refunded charge or an amount
+  above what is left, or a payment that is unknown or in another currency, for which no refund is sent. An
+  `idempotency_error`, a lock, HTTP 401, 403, 409, 429 and 5xx, a timeout and an unreadable answer are unclear.
+- **Lookup.** The payment's refunds are listed to the last page (at most 1000) and matched by `metadata.refund_id`. An empty
+  list counts only when the payment itself can be read. A page that fails or does not say whether more follow, a
+  refund without metadata, and two standing refunds under one id are unclear.
+- **Repeat.** Stripe may forget an idempotency key after 24 hours, and then a repeat is a new refund. The store sends again
+  only after a lookup found none. Within that time Stripe answers a repeat with the stored first answer, a 500 too, so such
+  a refund ends `parked` and an operator has it looked up.
+
+### Checked against documentation only
+
+No call to Stripe was made for partial refunds; the tests use shapes written from Stripe's API reference and guides (read
+2026-12-22). Check these in test mode before real sales:
+
+- the four events and their payload at the endpoint's API version, with the test cards `4000000000005126` (succeeds, then
+  fails) and `4000000000007726` (pending, then succeeds);
+- the HTTP status and type of the errors for a refunded charge, an amount above what is left, a reused key with other
+  parameters and a request in progress;
+- what listing the refunds of an unknown payment answers;
+- how `charge.refunded` and `amount_refunded` read after a refund failed, which the documentation does not say.
 
 ## status()
 

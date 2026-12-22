@@ -22,10 +22,7 @@ use crate::payments::{
 use crate::refunds::{JobOutcome, MAX_JOB_ATTEMPTS};
 use crate::tests::DB_LOCK;
 use crate::webhooks::InProcessSink;
-use crate::{
-    FakeAction, FakeProvider, PaidOutcome, RefundAnswers, ReversalOutcome, StripeProvider, VerifiedPayment,
-    VerifiedReversal,
-};
+use crate::{FakeAction, FakeProvider, PaidOutcome, RefundAnswers, ReversalOutcome, VerifiedPayment, VerifiedReversal};
 
 /// Keeps the provider's events for a later delivery.
 #[derive(Default)]
@@ -106,7 +103,7 @@ async fn held(pool: &PgPool, order_id: &str) -> Vec<String> {
     .unwrap()
 }
 
-async fn last_error(pool: &PgPool, refund: &PartialRefund) -> String {
+pub(crate) async fn last_error(pool: &PgPool, refund: &PartialRefund) -> String {
     sqlx::query_scalar::<_, Option<String>>("SELECT last_error FROM store.partial_refunds WHERE id = $1")
         .bind(&refund.id)
         .fetch_one(pool)
@@ -130,7 +127,7 @@ fn chargeback(fact: &VerifiedPayment) -> VerifiedReversal {
 }
 
 /// Puts the refund's last request so far back that it can no longer arrive.
-async fn age(pool: &PgPool, refund: &PartialRefund) {
+pub(crate) async fn age(pool: &PgPool, refund: &PartialRefund) {
     let sql = "UPDATE store.partial_refund_sends SET last_sent_at = now() - interval '10 minutes' WHERE refund_id = $1";
     let done = sqlx::query(sql).bind(&refund.id).execute(pool).await.unwrap();
     assert_eq!(done.rows_affected(), 1);
@@ -508,7 +505,7 @@ impl PaymentProvider for Scripted {
 }
 
 /// An order paid at `provider`, without a session of its own.
-async fn paid_by(s: &Shop, provider: &str) -> (Order, VerifiedPayment) {
+pub(crate) async fn paid_by(s: &Shop, provider: &str) -> (Order, VerifiedPayment) {
     let r = request(&s.product, 1, Some(&s.courier), Some(UNIT + PRICE));
     let o = s.svc().checkout(user(), r).await.unwrap();
     let fact = VerifiedPayment {
@@ -678,31 +675,6 @@ async fn a_refund_taken_as_never_made_counts_again_when_the_provider_holds_it() 
     assert!(flagged(&s, &o.id).await);
     let more = s.svc().request_partial_refund(&ask(&o, &[(0, 1)], UNIT, 0)).await;
     assert_eq!(status(more), Status::Conflict);
-    done_with(&pool, &o.id).await;
-    forget(&pool).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn stripe_refuses_a_partial_refund_before_anything_goes_out() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
-    let s = shop(&pool).await;
-    // Without a key every call to Stripe would answer `Unavailable`, which is unclear and not a refusal.
-    s.svc().add_provider(Arc::new(StripeProvider::new())).unwrap();
-    let (o, _) = paid_by(&s, "stripe").await;
-    let refund = asked(&s, &ask(&o, &[(0, 1)], UNIT, 0)).await;
-    run(&s, &pool, &o.id).await;
-    assert_eq!(state_of(&pool, &refund).await, "failed");
-    assert_eq!(
-        last_error(&pool, &refund).await,
-        "stripe: partial refunds are not supported yet"
-    );
-    let query = RefundQuery {
-        refund_id: refund.id.clone(),
-        payment_ref: "pi_1".into(),
-    };
-    let looked = StripeProvider::new().find_refund(&query).await;
-    assert!(matches!(looked, Err(ProviderError::Rejected(m)) if m.contains("not supported yet")));
     done_with(&pool, &o.id).await;
     forget(&pool).await;
 }
