@@ -1,9 +1,19 @@
-//! What a caller may ask of the family listing beside a page: the filters and the order.
+//! What a caller may ask of the family listing beside a page: the filters, the order, words and facets.
 
 use serde::{Deserialize, Serialize};
 
+use crate::LocalText;
+
 /// Most values one `FamilyFilter` names: its categories and the values of all its axes together.
 pub const MAX_FILTER_VALUES: usize = 100;
+/// Longest text a listing is searched for.
+pub const MAX_QUERY_BYTES: usize = 200;
+/// Most words of that text.
+pub const MAX_QUERY_WORDS: usize = 10;
+/// Most entries in each list of a `FamilyFacets`: categories, values of all axes together, currencies.
+pub const MAX_FACET_VALUES: usize = 200;
+/// Most different words of the shop a suggestion is chosen from.
+pub const MAX_SUGGESTION_CANDIDATES: usize = 20_000;
 
 /// Which families a listing shows. Every field is optional and the default filter lets all through.
 ///
@@ -55,4 +65,56 @@ pub struct AxisFilter {
 pub enum FamilySort {
     PriceAsc,
     PriceDesc,
+}
+
+/// How many families each filter would leave, as if chosen in place of what is chosen of its own kind
+/// now: a facet ignores its own filter and respects the others and the query. Counts are families,
+/// never variants, and only of variants on sale; what no family has is left out. A list over
+/// `MAX_FACET_VALUES` keeps the entries the filter names, then those of the most families.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyFacets {
+    /// The families the whole listing holds.
+    pub total: i64,
+    /// Most families first.
+    pub categories: Vec<CategoryFacet>,
+    /// By axis. Each ignores the filter of its own axis only.
+    pub axes: Vec<AxisFacet>,
+    /// By currency code. Ignores the currency and both price bounds of the filter.
+    pub prices: Vec<PriceFacet>,
+    /// The families with a matching variant in stock.
+    pub in_stock: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryFacet {
+    pub source: String,
+    pub reference: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub name: LocalText,
+    pub families: i64,
+}
+
+/// An axis with its values, most families first. The labels are those of the first family by id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AxisFacet {
+    pub axis: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub label: LocalText,
+    pub values: Vec<AxisValueFacet>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AxisValueFacet {
+    pub value: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub label: LocalText,
+    pub families: i64,
+}
+
+/// The lowest and the highest price in one currency, in its minor units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceFacet {
+    pub currency: String,
+    pub min: i64,
+    pub max: i64,
 }

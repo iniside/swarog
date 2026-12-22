@@ -114,11 +114,27 @@ fn begin_payment_without_a_return_url_still_decodes() {
 fn a_family_listing_without_a_question_still_decodes() {
     let old: storefront_rpc::ListFamiliesRequest = serde_json::from_value(json!({"cursor": "", "limit": 0})).unwrap();
     assert_eq!((old.filter, old.sort), (None, None));
+    assert_eq!((old.query, old.facets), (None, None));
+    let page = FamilyPage {
+        items: Vec::new(),
+        next_cursor: String::new(),
+        facets: None,
+        suggestion: None,
+    };
+    let plain = json!({"items": [], "next_cursor": ""});
+    assert_eq!(
+        serde_json::to_value(&page).unwrap(),
+        plain,
+        "nothing new is told unasked"
+    );
+    assert_eq!(serde_json::from_value::<FamilyPage>(plain).unwrap(), page);
 
     let asked = json!({
         "cursor": "",
         "limit": 0,
         "sort": "price_desc",
+        "query": "dąb",
+        "facets": true,
         "filter": {
             "categories": [{"source": "erp", "reference": "knives"}],
             "currency": "PLN",
@@ -129,6 +145,7 @@ fn a_family_listing_without_a_question_still_decodes() {
     });
     let asked: storefront_rpc::ListFamiliesRequest = serde_json::from_value(asked).unwrap();
     assert_eq!(asked.sort, Some(FamilySort::PriceDesc));
+    assert_eq!((asked.query.as_deref(), asked.facets), (Some("dąb"), Some(true)));
     let filter = FamilyFilter {
         categories: vec![CategoryKey {
             source: "erp".into(),
@@ -480,7 +497,7 @@ fn page_caps_are_pinned() {
 fn paged_reads_take_cursor_and_limit_from_the_body() {
     for (method, own) in [
         ("store.listProducts", &[][..]),
-        ("store.listFamilies", &["filter", "sort"][..]),
+        ("store.listFamilies", &["filter", "sort", "query", "facets"][..]),
         ("store.myOrders", &[][..]),
     ] {
         let op = storefront_rpc::describe()

@@ -21,7 +21,9 @@ pub(crate) async fn retire_everything(pool: &PgPool) {
 pub(crate) async fn walk(svc: &Service, limit: i64) -> Vec<FamilyCard> {
     let (mut out, mut cursor) = (Vec::new(), String::new());
     loop {
-        let page = Storefront::list_families(svc, cursor, limit, None, None).await.unwrap();
+        let page = Storefront::list_families(svc, cursor, limit, None, None, None, None)
+            .await
+            .unwrap();
         assert!(page.items.len() as i64 <= limit);
         out.extend(page.items);
         if page.next_cursor.is_empty() {
@@ -116,6 +118,7 @@ async fn a_family_offers_only_its_variants_on_sale() {
         available: 4,
         vat_rate_bp: Some(2300),
         reduction: None,
+        filtered_out: false,
     };
     assert_eq!(small, &want);
     let other = card.variants.iter().find(|v| v.product_id != stocked).unwrap();
@@ -469,14 +472,23 @@ async fn a_paged_walk_returns_each_family_once_and_whole() {
             .collect();
         assert_eq!(seen, want, "limit {limit}");
     }
-    let exact = svc.list_families(String::new(), 8, None, None).await.unwrap();
+    let exact = svc
+        .list_families(String::new(), 8, None, None, None, None)
+        .await
+        .unwrap();
     assert_eq!(exact.next_cursor, "", "exactly a page is the last page");
 
     let past_end = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-    let page = svc.list_families(past_end.into(), 2, None, None).await.unwrap();
+    let page = svc
+        .list_families(past_end.into(), 2, None, None, None, None)
+        .await
+        .unwrap();
     assert!(page.items.is_empty() && page.next_cursor.is_empty());
     for (cursor, limit) in [("garbage", 2), ("", -1)] {
-        let e = svc.list_families(cursor.into(), limit, None, None).await.unwrap_err();
+        let e = svc
+            .list_families(cursor.into(), limit, None, None, None, None)
+            .await
+            .unwrap_err();
         assert_eq!(e.status, Status::Invalid);
     }
 }
@@ -502,6 +514,7 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
             lowest_price: MAX_PRICE,
             starts_at: "2026-12-22T00:00:00.000000Z".into(),
         }),
+        filtered_out: true,
     };
     let card = FamilyCard {
         id: id.clone(),
@@ -521,10 +534,39 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
         }),
         variants: vec![variant; MAX_FAMILY_VARIANTS],
     };
+    let facets = FamilyFacets {
+        total: i64::MAX,
+        categories: vec![
+            CategoryFacet {
+                source: "\u{1}".repeat(MAX_SOURCE_BYTES),
+                reference: two(MAX_CATEGORY_REF_BYTES),
+                name: both(&two(MAX_CATEGORY_NAME_BYTES)),
+                families: i64::MAX,
+            };
+            MAX_FACET_VALUES
+        ],
+        axes: vec![
+            AxisFacet {
+                axis: two(MAX_AXIS_BYTES),
+                label: both(&two(MAX_AXIS_LABEL_BYTES)),
+                values: vec![AxisValueFacet {
+                    value: two(MAX_AXIS_VALUE_BYTES),
+                    label: both(&two(MAX_AXIS_LABEL_BYTES)),
+                    families: i64::MAX,
+                }],
+            };
+            MAX_FACET_VALUES
+        ],
+        prices: Vec::new(),
+        in_stock: i64::MAX,
+    };
     let page = FamilyPage {
         items: vec![card; MAX_PAGE_LIMIT as usize],
         next_cursor: id,
+        facets: Some(facets),
+        suggestion: Some(two(MAX_QUERY_BYTES)),
     };
     let bytes = serde_json::to_vec(&page).unwrap().len();
-    assert!(bytes < edge::MAX_FRAME / 2, "{bytes} bytes");
+    // The shop texts of a page have a quarter of the frame, tested beside them.
+    assert!(bytes < edge::MAX_FRAME / 8 * 5, "{bytes} bytes");
 }

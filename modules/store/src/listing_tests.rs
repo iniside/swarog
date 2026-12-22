@@ -9,26 +9,27 @@ use testdb::test_pool;
 use crate::families_tests::{family_id, in_group};
 use crate::family_reads_tests::{retire_everything, walk};
 use crate::listing::{Question, MAX_READS};
+use crate::listing_read::Ask;
 use crate::media_route::tests::pool_of;
 use crate::order_tests::level;
 use crate::service::share_of;
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 use crate::Service;
 
-const SORTS: [Option<FamilySort>; 3] = [None, Some(FamilySort::PriceAsc), Some(FamilySort::PriceDesc)];
+pub(crate) const SORTS: [Option<FamilySort>; 3] = [None, Some(FamilySort::PriceAsc), Some(FamilySort::PriceDesc)];
 
-fn variant(external_ref: &str, group: &str, size: &str, price: i64) -> ProductDecl {
+pub(crate) fn variant(external_ref: &str, group: &str, size: &str, price: i64) -> ProductDecl {
     let mut d = in_group(external_ref, group, size);
     d.offer.price = price;
     d
 }
 
-fn in_euro(mut d: ProductDecl) -> ProductDecl {
+pub(crate) fn in_euro(mut d: ProductDecl) -> ProductDecl {
     d.offer.currency = "EUR".into();
     d
 }
 
-fn with_axis(mut d: ProductDecl, axis: &str, value: &str) -> ProductDecl {
+pub(crate) fn with_axis(mut d: ProductDecl, axis: &str, value: &str) -> ProductDecl {
     d.axes.push(AxisValue {
         axis: axis.into(),
         value: value.into(),
@@ -38,7 +39,7 @@ fn with_axis(mut d: ProductDecl, axis: &str, value: &str) -> ProductDecl {
     d
 }
 
-fn in_category(mut d: ProductDecl, reference: &str) -> ProductDecl {
+pub(crate) fn in_category(mut d: ProductDecl, reference: &str) -> ProductDecl {
     d.category = Some(Category {
         reference: reference.into(),
         name: LocalText::default(),
@@ -46,21 +47,21 @@ fn in_category(mut d: ProductDecl, reference: &str) -> ProductDecl {
     d
 }
 
-fn axis(axis: &str, values: &[&str]) -> AxisFilter {
+pub(crate) fn axis(axis: &str, values: &[&str]) -> AxisFilter {
     AxisFilter {
         axis: axis.into(),
         values: values.iter().map(|v| v.to_string()).collect(),
     }
 }
 
-fn by_axes(axes: Vec<AxisFilter>) -> FamilyFilter {
+pub(crate) fn by_axes(axes: Vec<AxisFilter>) -> FamilyFilter {
     FamilyFilter {
         axes,
         ..FamilyFilter::default()
     }
 }
 
-fn priced(min: Option<i64>, max: Option<i64>) -> FamilyFilter {
+pub(crate) fn priced(min: Option<i64>, max: Option<i64>) -> FamilyFilter {
     FamilyFilter {
         currency: Some("PLN".into()),
         price_min: min,
@@ -74,7 +75,7 @@ async fn names(svc: &Service, filter: &FamilyFilter, sort: Option<FamilySort>, l
     let (mut out, mut cursor) = (Vec::new(), String::new());
     loop {
         let page = svc
-            .list_families(cursor, limit, Some(filter.clone()), sort)
+            .list_families(cursor, limit, Some(filter.clone()), sort, None, None)
             .await
             .unwrap();
         assert!(page.items.len() as i64 <= limit);
@@ -93,13 +94,13 @@ async fn sorted_names(svc: &Service, filter: &FamilyFilter) -> Vec<String> {
     found
 }
 
-async fn feed(svc: &Service, source: &str, decls: Vec<ProductDecl>, in_stock: &[&str]) {
+pub(crate) async fn feed(svc: &Service, source: &str, decls: Vec<ProductDecl>, in_stock: &[&str]) {
     svc.upsert_products(source.into(), decls).await.unwrap();
     let levels = in_stock.iter().map(|r| level(r, 5, 1)).collect();
     svc.set_stock(source.into(), levels, Vec::new()).await.unwrap();
 }
 
-fn refused<T>(answer: Result<T, Error>) -> Status {
+pub(crate) fn refused<T>(answer: Result<T, Error>) -> Status {
     answer.err().expect("a refusal").status
 }
 
@@ -172,7 +173,11 @@ async fn the_bulk_stock_is_that_of_the_function_for_every_product() {
     assert!(different.is_empty(), "{different:?}");
 
     for sort in SORTS {
-        let cards = svc.list_families(String::new(), 100, None, sort).await.unwrap().items;
+        let cards = svc
+            .list_families(String::new(), 100, None, sort, None, None)
+            .await
+            .unwrap()
+            .items;
         let shown: Vec<i64> = ids
             .iter()
             .map(|id| cards.iter().find(|c| c.id == *id).unwrap().variants[0].available)
@@ -236,7 +241,10 @@ async fn one_variant_must_satisfy_every_variant_filter() {
         "bounds are included"
     );
 
-    let page = svc.list_families(String::new(), 100, Some(costly), None).await.unwrap();
+    let page = svc
+        .list_families(String::new(), 100, Some(costly), None, None, None)
+        .await
+        .unwrap();
     assert_eq!(page.items[0].variants.len(), 2, "a card keeps all its variants on sale");
 }
 
@@ -449,7 +457,7 @@ async fn a_cursor_of_another_question_is_refused() {
     let mut cursors = Vec::new();
     for (filter, sort) in questions.iter().take(7) {
         let page = svc
-            .list_families(String::new(), 1, filter.clone(), *sort)
+            .list_families(String::new(), 1, filter.clone(), *sort, None, None)
             .await
             .unwrap();
         assert!(!page.next_cursor.is_empty());
@@ -457,7 +465,9 @@ async fn a_cursor_of_another_question_is_refused() {
     }
     for (asked, cursor) in cursors.iter().enumerate() {
         for (n, (filter, sort)) in questions.iter().enumerate() {
-            let answer = svc.list_families(cursor.clone(), 1, filter.clone(), *sort).await;
+            let answer = svc
+                .list_families(cursor.clone(), 1, filter.clone(), *sort, None, None)
+                .await;
             if n == asked {
                 assert_eq!(answer.unwrap().items.len(), 1);
             } else {
@@ -467,7 +477,10 @@ async fn a_cursor_of_another_question_is_refused() {
     }
 
     let respelled = sizes(&["m", "s", "m"]);
-    assert!(svc.list_families(cursors[3].clone(), 1, respelled, None).await.is_ok());
+    assert!(svc
+        .list_families(cursors[3].clone(), 1, respelled, None, None, None)
+        .await
+        .is_ok());
     let digest = cursors[1].split('.').next().unwrap();
     let id = "00000000-0000-4000-8000-000000000000";
     for forged in [
@@ -478,7 +491,7 @@ async fn a_cursor_of_another_question_is_refused() {
         format!("{digest}.id.{id}"),
         "x".repeat(MAX_CURSOR_BYTES + 1),
     ] {
-        let answer = svc.list_families(forged.clone(), 1, None, SORTS[1]).await;
+        let answer = svc.list_families(forged.clone(), 1, None, SORTS[1], None, None).await;
         assert_eq!(refused(answer), Status::Invalid, "{forged}");
     }
 }
@@ -490,20 +503,36 @@ async fn an_empty_filter_is_the_plain_listing() {
     let svc = service(&pool).await;
     retire_everything(&pool).await;
     price_shop(&svc).await;
-    let plain = svc.list_families(String::new(), 2, None, None).await.unwrap();
+    let plain = svc
+        .list_families(String::new(), 2, None, None, None, None)
+        .await
+        .unwrap();
     assert_eq!(plain.next_cursor, plain.items[1].id, "the cursor stays the family's id");
     let empty = Some(FamilyFilter::default());
-    let asked = svc.list_families(String::new(), 2, empty, None).await.unwrap();
+    let asked = svc
+        .list_families(String::new(), 2, empty, None, None, None)
+        .await
+        .unwrap();
     assert_eq!(asked, plain);
 
     let whole = walk(&svc, 100).await;
     let mut by_price = svc
-        .list_families(String::new(), 100, None, SORTS[1])
+        .list_families(String::new(), 100, None, SORTS[1], None, None)
         .await
         .unwrap()
         .items;
     by_price.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(by_price, whole, "both statements answer the same cards");
+}
+
+fn ask(limit: usize) -> Ask {
+    Ask {
+        question: Question::new(None, SORTS[1], None).unwrap(),
+        query: None,
+        after: None,
+        limit,
+        facets: false,
+    }
 }
 
 #[tokio::test]
@@ -519,21 +548,23 @@ async fn a_family_withdrawn_between_the_two_reads_leaves_the_page_and_the_walk_g
     decls.push(decl("alone", 5));
     decls.push(decl("last", 6));
     svc.upsert_products(source.clone(), decls).await.unwrap();
-    let question = Question::new(None, SORTS[1]).unwrap();
 
-    let found = svc.find_families(&question, None, 2).await.unwrap();
-    assert_eq!(found.ids.len(), 2);
+    let (found, _turn) = svc.find_families(ask(2)).await.unwrap();
+    assert_eq!(found.families.len(), 2);
     svc.retire(source.clone(), "v2".into()).await.unwrap();
     let page = svc.found_page(found).await.unwrap();
     let shown: Vec<&str> = page.items.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(shown, ["Group f1"]);
-    let next = svc.list_families(page.next_cursor, 100, None, SORTS[1]).await.unwrap();
+    let next = svc
+        .list_families(page.next_cursor, 100, None, SORTS[1], None, None)
+        .await
+        .unwrap();
     let shown: Vec<&str> = next.items.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(shown, ["Group f3", "Group f4", "Product alone", "Product last"]);
 
-    let found = svc.find_families(&question, None, 100).await.unwrap();
+    let (found, _turn) = svc.find_families(ask(100)).await.unwrap();
     let alone = id_of(&pool, &source, "alone").await;
-    assert!(found.ids.contains(&alone));
+    assert!(found.families.iter().any(|f| f.id == alone));
     svc.upsert_products(source.clone(), vec![variant("alone", "f1", "m", 5)])
         .await
         .unwrap();
@@ -543,7 +574,59 @@ async fn a_family_withdrawn_between_the_two_reads_leaves_the_page_and_the_walk_g
         "a product that joined a family is no card"
     );
     let f1 = family_id(&pool, &source, "f1").await;
-    assert_eq!(page.items.iter().find(|c| c.id == f1).unwrap().variants.len(), 2);
+    let variants = |page: &FamilyPage| page.items.iter().find(|c| c.id == f1).unwrap().variants.len();
+    assert_eq!(variants(&page), 1, "the variants are those of the first read");
+    let next = svc
+        .list_families(String::new(), 100, None, SORTS[1], None, None)
+        .await
+        .unwrap();
+    assert_eq!(variants(&next), 2, "the next request shows the one that joined");
+}
+
+#[tokio::test]
+async fn a_card_shows_price_stock_and_reduction_of_one_moment() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    retire_everything(&pool).await;
+    let source = unique("l");
+    feed(
+        &svc,
+        &source,
+        vec![variant("v", "f", "s", 500), variant("w", "f", "m", 900)],
+        &["v"],
+    )
+    .await;
+    let before = walk(&svc, 100).await;
+
+    let (found, _turn) = svc.find_families(ask(100)).await.unwrap();
+    svc.upsert_products(source.clone(), vec![variant("v", "f", "s", 100)])
+        .await
+        .unwrap();
+    svc.set_stock(source.clone(), vec![level("v", 1, 2)], Vec::new())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO store.price_claims (product_id, lowest_price, starts_at, ends_at) \
+         VALUES ($1, 500, now() - interval '1 hour', now() + interval '1 hour') \
+         ON CONFLICT (product_id) DO UPDATE SET lowest_price = 500, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at",
+    )
+    .bind(id_of(&pool, &source, "v").await)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(svc.found_page(found).await.unwrap().items, before);
+    let after = walk(&svc, 100).await;
+    assert_ne!(after, before);
+
+    svc.retire(source.clone(), "w".into()).await.unwrap();
+    let (found, _turn) = svc.find_families(ask(100)).await.unwrap();
+    let cards = svc.found_page(found).await.unwrap().items;
+    assert_eq!(
+        cards[0].variants.len(),
+        1,
+        "one withdrawn before the first read is gone"
+    );
 }
 
 #[tokio::test]
@@ -572,7 +655,7 @@ async fn stuck_questions(pool: &PgPool, connections: u32, reads: usize) {
     let asked: Vec<_> = (0..6)
         .map(|_| {
             let svc = svc.clone();
-            tokio::spawn(async move { svc.list_families(String::new(), 1, None, SORTS[1]).await })
+            tokio::spawn(async move { svc.list_families(String::new(), 1, None, SORTS[1], None, None).await })
         })
         .collect();
     let waiting = || async {
@@ -603,7 +686,7 @@ async fn stuck_questions(pool: &PgPool, connections: u32, reads: usize) {
         }
     }
     assert_eq!(busy, 6 - reads);
-    let after = svc.list_families(String::new(), 1, None, SORTS[1]).await;
+    let after = svc.list_families(String::new(), 1, None, SORTS[1], None, None).await;
     assert!(after.is_ok(), "a turn comes back");
 }
 
@@ -656,7 +739,11 @@ fn a_filter_outside_the_contract_is_refused() {
         ("too many values together", over),
         ("too many axes", by_axes(vec![axis("size", &[]); MAX_FILTER_VALUES + 1])),
     ] {
-        assert_eq!(refused(Question::new(Some(filter), None)), Status::Invalid, "{what}");
+        assert_eq!(
+            refused(Question::new(Some(filter), None, None)),
+            Status::Invalid,
+            "{what}"
+        );
     }
     for ok in [
         spread,
@@ -664,19 +751,20 @@ fn a_filter_outside_the_contract_is_refused() {
         priced(Some(0), Some(MAX_PRICE)),
         currency("EUR"),
     ] {
-        assert!(Question::new(Some(ok), None).is_ok());
+        assert!(Question::new(Some(ok), None, None).is_ok());
     }
 }
 
 #[test]
-fn every_filter_text_is_refused_right_above_its_cap() {
+fn every_text_is_refused_right_above_its_cap() {
     for (field, cap) in [
         ("filter.categories.source", MAX_SOURCE_BYTES),
         ("filter.categories.reference", MAX_CATEGORY_REF_BYTES),
         ("filter.axes.axis", MAX_AXIS_BYTES),
         ("filter.axes.values", MAX_AXIS_VALUE_BYTES),
+        ("query", MAX_QUERY_BYTES),
     ] {
-        let refused = |len| crate::conformance::conformance_list_families_filter_rejected(field, len);
+        let refused = |len| crate::conformance::conformance_list_families_rejected(field, len);
         assert!(!refused(cap) && refused(cap + 1), "{field}");
     }
 }

@@ -138,7 +138,8 @@ stated language shows only while both languages are empty; the form's empty name
 - Two operators at once: the save names the revision its form was opened at. The second one is refused, its form stays on
   screen with what was typed, and nothing of the first is lost.
 
-Two public reads show them (`modules/store/src/family_reads.rs`), each one statement:
+Two public reads show them, `modules/store/src/family_cards.rs` and `modules/store/src/family_reads.rs`. The first is one statement
+while nothing is asked beside a page and two otherwise (**Listing: filters, order, search**), the second always one:
 
 - `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own
   id). A card has no long text: name, tagline, badge, category, and each variant's axis values, price, stock, VAT rate and
@@ -163,6 +164,45 @@ browser key is public, and `GET /store/products/{id}` shows an unreleased produc
 a group's variants carry their own `texts`, and none of them speaks for the group. A family's category is that of its first
 variant on sale that has one, in product id order. Its card's `image` is the first picture of the first such variant that has
 one; `GET /store/families/{id}` gives every variant's whole `media` list.
+
+### Listing: filters, order, search
+
+`POST /store/families/list` takes four optional fields beside `cursor` and `limit`; a request without them is the plain listing
+in id order. The contract is `api/store/api/src/listing.rs`, the caps are its constants.
+
+- **`filter`**: `categories` (source and reference), `currency`, `price_min` and `price_max` (they need the currency),
+  `in_stock`, `axes`. One variant must satisfy all but the category, which is the card's. Values of one axis are
+  alternatives, axes add up; at most 100 values in all.
+- **`sort`**: `price_asc` or `price_desc`. Currencies always go by code. A family stands once, by the lowest price among its
+  matching variants in stock, or among the sold-out ones when none is in stock.
+- **`query`**: at most 200 bytes and 10 words. Each word must start a word of the family: a name it shows or the feed gave it,
+  its category, or a variant's title, axis or value, in either language. Words only a variant has must meet on one variant that also
+  passes the filter. Case and accents do not matter (`noz` finds "Nóż"), and any character that is no letter or digit only parts
+  words. Without a `sort` the families whose name holds every word come first. Word forms are not known: "noże" does not find "nóż".
+- **`facets`**: `true` adds the total and, for the whole listing, the number of families per category and axis value, those in
+  stock, and the price range per currency. A facet ignores its own filter and respects the others and the query. Each list
+  holds at most 200 entries: the ones the filter names, then those of the most families.
+
+The answer marks a card's variants that do not match with `filtered_out`. When the query finds nothing even without the
+filter, `suggestion` may hold a close query that does find something. Nothing of a variant that is off sale enters a match, a
+count, a price range or a suggestion.
+
+The cursor of the plain listing is the last family's id, with or without `facets`. Any other holds a digest of the filter, sort and
+query and the last family's place, so a cursor from another question is `Invalid`. While nothing changes, a walk gives each family once.
+
+How it works (`modules/store/src/listing_read.rs`): one statement reads every variant on sale, plain code filters, sorts, counts and
+matches off the async threads, and a second statement adds the names, picture and category of the page's families. A card's
+price, stock and reduction are therefore of one moment. A variant that joins a family between the two shows on the next request; a
+family with nothing left on sale is dropped from the page. Words are split and folded in `modules/store/src/search.rs`, for the
+query and the texts alike. At most three such requests are read at once in a process, one with a pool of two; one that waits
+over a second is `Unavailable`. The design is for up to 10,000 variants on sale; above that the store logs a warning.
+
+**Its time grows with committed order lines.** Stock is the level minus live reservations minus the committed lines, summed
+in every listing over the index `order_lines_committed_quantity_idx`. Those are paid orders the ERP has not counted yet, not
+the order history: `set_stock` releases a line when it reports the order as reflected, a refund releases it, and an `own`
+product never has one. If the ERP stops reflecting orders, they pile up: with 300,000 committed lines the statement
+over the variants alone went from about 17 to 70 ms for 3,000 products, and from about 60 to 125-200 ms for 9,000. The cure is the ERP sync. If so many must ever be normal, the way out is a
+table of committed totals per product, kept in the transactions that set and release the lines; it needs a one-time fill.
 
 ### Refunds and chargebacks
 

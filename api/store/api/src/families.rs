@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CardImage, PriceReduction, ProductMedia, ProductView};
+use crate::{CardImage, FamilyFacets, PriceReduction, ProductMedia, ProductView};
 
 /// Byte cap on a group reference.
 pub const MAX_GROUP_REF_BYTES: usize = 128;
@@ -168,6 +168,9 @@ pub struct CardVariant {
     pub vat_rate_bp: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduction: Option<PriceReduction>,
+    /// The variant does not match the filter or the query its family was found by. Absent when it does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filtered_out: bool,
 }
 
 /// A family as a listing shows it, without its long texts. `variants` are the ones on sale, at
@@ -198,4 +201,11 @@ pub struct FamilyCard {
 pub struct FamilyPage {
     pub items: Vec<FamilyCard>,
     pub next_cursor: String,
+    /// Present when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facets: Option<FamilyFacets>,
+    /// Another query close to the one asked, which finds something. Present only when the one asked
+    /// finds nothing even without the filter, and something close exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
 }

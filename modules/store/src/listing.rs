@@ -1,5 +1,5 @@
-//! The family listing under a question: filters and a price order. One statement reads every variant
-//! on sale, plain code picks the families of the page, a second statement reads their cards.
+//! The family listing under a question: filters, a price order and a query, with facets. `listing_read`
+//! answers it over every variant on sale; a second statement reads the rest of the page's cards.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,15 +8,16 @@ use std::time::Duration;
 use opsapi::Error;
 use serde::Serialize;
 use storeapi::{
-    CardAxis, FamilyFilter, FamilyPage, FamilySort, CURRENCY_CODE_BYTES, MAX_AXIS_BYTES, MAX_AXIS_VALUE_BYTES,
+    FamilyFilter, FamilyPage, FamilySort, CURRENCY_CODE_BYTES, MAX_AXIS_BYTES, MAX_AXIS_VALUE_BYTES,
     MAX_CATEGORY_REF_BYTES, MAX_CURSOR_BYTES, MAX_FILTER_VALUES, MAX_PRICE, MAX_SOURCE_BYTES,
 };
-use tokio::sync::SemaphorePermit;
+use tokio::sync::OwnedSemaphorePermit;
 
-use crate::catalog::{is_uuid_text, on_sale};
+use crate::catalog::{decode_cursor, is_uuid_text};
 use crate::families::check_line;
+use crate::listing_read::{select, Ask, Found, Slim, READ_NAMED_SQL, READ_SQL};
+use crate::search;
 use crate::service::{internal, Service};
-use crate::{bulk_available, bulk_stock_join};
 
 /// Most questions answered at once, whatever the size of the database pool.
 pub(crate) const MAX_READS: u32 = 3;
@@ -26,65 +27,6 @@ const WAIT: Duration = Duration::from_secs(1);
 
 /// The most variants on sale this read is meant for; past it the listing needs a stored index.
 const DESIGNED_FOR_VARIANTS: usize = 10_000;
-
-/// `$1` is whether the axes are wanted, `$2` the categories. `OFFSET 0` is there for the reason it is in `card_select`.
-const SLIM_SQL: &str = concat!(
-    "SELECT s.family_id, s.id, s.source, s.reference, s.axes, s.price, s.currency, s.in_stock \
-       FROM (SELECT COALESCE(m.family_id, p.id) AS family_id, p.id, p.source, c.reference, \
-                    CASE WHEN $1 THEN m.axes::text END AS axes, o.price, o.currency, ",
-    bulk_available!(),
-    " > 0 AS in_stock, ",
-    on_sale!(),
-    " AS on_sale \
-               FROM store.products p JOIN store.offers o ON o.product_id = p.id \
-               LEFT JOIN store.family_members m ON m.product_id = p.id \
-               LEFT JOIN store.product_details d ON $2 AND d.product_id = p.id \
-               LEFT JOIN store.categories c ON c.id = d.category_id ",
-    bulk_stock_join!(),
-    "OFFSET 0) s \
-      WHERE s.on_sale"
-);
-
-type SlimRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    i64,
-    String,
-    bool,
-);
-
-struct Slim {
-    family: String,
-    product: String,
-    source: String,
-    category: Option<String>,
-    axes: Vec<CardAxis>,
-    price: i64,
-    currency: String,
-    in_stock: bool,
-}
-
-impl Slim {
-    fn new(row: SlimRow) -> Result<Slim, Error> {
-        let (family, product, source, category, axes, price, currency, in_stock) = row;
-        Ok(Slim {
-            family,
-            product,
-            source,
-            category,
-            axes: match axes {
-                Some(json) => serde_json::from_str(&json).map_err(internal)?,
-                None => Vec::new(),
-            },
-            price,
-            currency,
-            in_stock,
-        })
-    }
-}
 
 /// What a listing is asked for beside a page, in one spelling: two requests that ask the same are equal.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -97,19 +39,31 @@ pub(crate) struct Question {
     price_max: Option<i64>,
     in_stock: bool,
     axes: BTreeMap<String, BTreeSet<String>>,
+    /// The folded words of the query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<BTreeSet<String>>,
 }
 
-/// Where a family stands in a listing. `price` is there only in a price order.
+/// What a variant that holds the words of the query lacks to match the filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fit<'q> {
+    Full,
+    /// The currency or a price bound, and nothing else.
+    ButPrice,
+    ButStock,
+    /// The values of this axis only.
+    ButAxis(&'q str),
+    /// More than one, or the words.
+    No,
+}
+
+/// Where a family stands in a listing. `price` is there only in a price order, `rank` only for a
+/// query without one: 0 when a name holds every word, 1 otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
     price: Option<(String, i64)>,
+    rank: Option<u8>,
     id: String,
-}
-
-/// The families of one page, in order, and the cursor behind the last of them.
-pub(crate) struct Found {
-    pub(crate) ids: Vec<String>,
-    pub(crate) next_cursor: String,
 }
 
 fn check_currency(code: &str) -> Result<(), Error> {
@@ -124,7 +78,11 @@ fn malformed() -> Error {
 }
 
 impl Question {
-    pub(crate) fn new(filter: Option<FamilyFilter>, sort: Option<FamilySort>) -> Result<Question, Error> {
+    pub(crate) fn new(
+        filter: Option<FamilyFilter>,
+        sort: Option<FamilySort>,
+        query: Option<&str>,
+    ) -> Result<Question, Error> {
         let filter = filter.unwrap_or_default();
         let values = filter.categories.len() + filter.axes.iter().map(|a| a.values.len()).sum::<usize>();
         // An axis without values is refused below, so this bounds the axes too.
@@ -136,6 +94,7 @@ impl Question {
         let mut question = Question {
             sort,
             in_stock: filter.in_stock,
+            query: query.map(search::parse).transpose()?.flatten(),
             ..Question::default()
         };
         for c in filter.categories {
@@ -186,9 +145,28 @@ impl Question {
         Ok(hash.as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect())
     }
 
-    fn encode(&self, place: &Place) -> Result<String, Error> {
-        let digest = self.digest()?;
+    pub(crate) fn words(&self) -> Option<&BTreeSet<String>> {
+        self.query.as_ref()
+    }
+
+    pub(crate) fn names_category(&self, source: &str, reference: &str) -> bool {
+        self.categories.iter().any(|(s, r)| s == source && r == reference)
+    }
+
+    pub(crate) fn names_value(&self, axis: &str, value: &str) -> bool {
+        self.axes.get(axis).is_some_and(|values| values.contains(value))
+    }
+
+    /// The cursor behind `place`; that of the plain listing is the family's id.
+    pub(crate) fn encode(&self, place: &Place) -> Result<String, Error> {
         let id = &place.id;
+        if self.is_plain() {
+            return Ok(id.clone());
+        }
+        let digest = self.digest()?;
+        if let Some(rank) = place.rank {
+            return Ok(format!("{digest}.rank.{rank}.{id}"));
+        }
         Ok(match (self.sort, &place.price) {
             (Some(FamilySort::PriceAsc), Some((currency, price))) => format!("{digest}.asc.{currency}.{price}.{id}"),
             (Some(FamilySort::PriceDesc), Some((currency, price))) => format!("{digest}.desc.{currency}.{price}.{id}"),
@@ -198,20 +176,27 @@ impl Question {
 
     /// The place a cursor of this very question names; none for the first page.
     pub(crate) fn decode(&self, cursor: &str) -> Result<Option<Place>, Error> {
-        if cursor.is_empty() {
-            return Ok(None);
+        if self.is_plain() || cursor.is_empty() {
+            return Ok(decode_cursor(cursor)?.map(|id| Place {
+                price: None,
+                rank: None,
+                id: id.to_string(),
+            }));
         }
         if cursor.len() > MAX_CURSOR_BYTES {
             return Err(malformed());
         }
         let parts: Vec<&str> = cursor.split('.').collect();
-        let (digest, price, id) = match (self.sort, parts.as_slice()) {
-            (None, [digest, "id", id]) => (digest, None, id),
+        let (digest, price, rank, id) = match (self.sort, parts.as_slice()) {
+            (None, [digest, "id", id]) if self.query.is_none() => (digest, None, None, id),
+            (None, [digest, "rank", rank @ ("0" | "1"), id]) if self.query.is_some() => {
+                (digest, None, Some(u8::from(*rank == "1")), id)
+            }
             (Some(FamilySort::PriceAsc), [digest, "asc", currency, price, id])
             | (Some(FamilySort::PriceDesc), [digest, "desc", currency, price, id]) => {
                 check_currency(currency).map_err(|_| malformed())?;
                 let price = price.parse().map_err(|_| malformed())?;
-                (digest, Some((currency.to_string(), price)), id)
+                (digest, Some((currency.to_string(), price)), None, id)
             }
             _ => return Err(malformed()),
         };
@@ -220,46 +205,59 @@ impl Question {
         }
         Ok(Some(Place {
             price,
+            rank,
             id: id.to_string(),
         }))
     }
 
-    fn admits(&self, v: &Slim) -> bool {
-        self.currency.as_ref().is_none_or(|c| *c == v.currency)
+    /// What `v`, which holds the words of the query, lacks to match the filter.
+    pub(crate) fn fit(&self, v: &Slim) -> Fit<'_> {
+        let priced = self.currency.as_ref().is_none_or(|c| *c == v.currency)
             && self.price_min.is_none_or(|min| v.price >= min)
-            && self.price_max.is_none_or(|max| v.price <= max)
-            && (v.in_stock || !self.in_stock)
-            && self
-                .axes
-                .iter()
-                .all(|(axis, values)| v.axes.iter().any(|a| a.axis == *axis && values.contains(&a.value)))
+            && self.price_max.is_none_or(|max| v.price <= max);
+        let missed_axes = self
+            .axes
+            .iter()
+            .filter(|(axis, values)| {
+                !v.axes
+                    .iter()
+                    .any(|a| a.axis == axis.as_str() && values.contains(a.value.as_ref()))
+            })
+            .map(|(axis, _)| Fit::ButAxis(axis));
+        let mut missed = (!priced)
+            .then_some(Fit::ButPrice)
+            .into_iter()
+            .chain((self.in_stock && v.available <= 0).then_some(Fit::ButStock))
+            .chain(missed_axes);
+        match (missed.next(), missed.next()) {
+            (None, _) => Fit::Full,
+            (Some(only), None) => only,
+            _ => Fit::No,
+        }
     }
 
-    /// Where the family of `variants`, all it has on sale in product id order, stands; none when the question leaves it out.
-    fn place(&self, variants: &[Slim]) -> Option<Place> {
-        if !self.categories.is_empty() {
-            // A card shows the category of its first variant that has one.
-            let shown = variants
-                .iter()
-                .find_map(|v| Some((v.source.clone(), v.category.clone()?)))?;
-            if !self.categories.contains(&shown) {
-                return None;
-            }
-        }
-        let matching = || variants.iter().filter(|v| self.admits(v));
-        let first = matching().next()?;
-        let any_in_stock = matching().any(|v| v.in_stock);
-        let lowest = matching()
-            .filter(|v| v.in_stock || !any_in_stock)
-            .map(|v| (&v.currency, v.price))
-            .min()?;
+    /// Whether the filter lets through a family that shows this category, by source and reference.
+    pub(crate) fn lets_category(&self, shown: Option<(&str, &str)>) -> bool {
+        self.categories.is_empty() || shown.is_some_and(|(source, reference)| self.names_category(source, reference))
+    }
+
+    /// Where the family `id` stands by its matching `offers`, each whether it is in stock, its
+    /// currency and its price; none without one.
+    pub(crate) fn place<'v>(
+        &self,
+        id: &str,
+        rank: Option<u8>,
+        offers: impl Iterator<Item = (bool, &'v str, i64)>,
+    ) -> Option<Place> {
+        let (_, currency, price) = offers.min_by_key(|(in_stock, currency, price)| (!in_stock, *currency, *price))?;
         Some(Place {
-            price: self.sort.map(|_| (lowest.0.clone(), lowest.1)),
-            id: first.family.clone(),
+            price: self.sort.map(|_| (currency.to_string(), price)),
+            rank: rank.filter(|_| self.sort.is_none()),
+            id: id.to_string(),
         })
     }
 
-    fn compare(&self, a: &Place, b: &Place) -> Ordering {
+    pub(crate) fn compare(&self, a: &Place, b: &Place) -> Ordering {
         let by_price = match (&a.price, &b.price) {
             (Some((a_currency, a_price)), Some((b_currency, b_price))) => {
                 let amounts = match self.sort {
@@ -270,30 +268,29 @@ impl Question {
             }
             _ => Ordering::Equal,
         };
-        by_price.then_with(|| a.id.cmp(&b.id))
+        by_price.then(a.rank.cmp(&b.rank)).then_with(|| a.id.cmp(&b.id))
     }
 }
 
 impl Service {
-    async fn listing_turn(&self) -> Result<SemaphorePermit<'_>, Error> {
-        match tokio::time::timeout(WAIT, self.listing_reads.acquire()).await {
+    async fn listing_turn(&self) -> Result<OwnedSemaphorePermit, Error> {
+        match tokio::time::timeout(WAIT, self.listing_reads.clone().acquire_owned()).await {
             Ok(turn) => turn.map_err(internal),
             Err(_) => Err(Error::unavailable("the listing is busy, try again")),
         }
     }
 
-    /// The families that answer the question behind `after`, at most `limit`.
-    pub(crate) async fn find_families(
-        &self,
-        question: &Question,
-        after: Option<&Place>,
-        limit: usize,
-    ) -> Result<Found, Error> {
-        // Planned with its values, the statement leaves out a join it is not asked for.
-        let rows: Vec<SlimRow> = sqlx::query_as(SLIM_SQL)
+    /// The families that answer `ask`, with the turn they were read in, to be held for as long as the
+    /// request reads.
+    pub(crate) async fn find_families(&self, ask: Ask) -> Result<(Found, OwnedSemaphorePermit), Error> {
+        let turn = self.listing_turn().await?;
+        let sql = if ask.question.words().is_some() {
+            READ_NAMED_SQL
+        } else {
+            READ_SQL
+        };
+        let rows = sqlx::query(sql)
             .persistent(false)
-            .bind(!question.axes.is_empty())
-            .bind(!question.categories.is_empty())
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
@@ -306,31 +303,15 @@ impl Service {
                 );
             });
         }
-        let mut variants = rows.into_iter().map(Slim::new).collect::<Result<Vec<_>, _>>()?;
-        variants.sort_unstable_by(|a, b| (&a.family, &a.product).cmp(&(&b.family, &b.product)));
-        let mut places: Vec<Place> = variants
-            .chunk_by(|a, b| a.family == b.family)
-            .filter_map(|family| question.place(family))
-            .filter(|place| after.is_none_or(|after| question.compare(place, after).is_gt()))
-            .collect();
-        places.sort_unstable_by(|a, b| question.compare(a, b));
-        let more = places.len() > limit;
-        places.truncate(limit);
-        let next_cursor = match (more, places.last()) {
-            (true, Some(last)) => question.encode(last)?,
-            _ => String::new(),
-        };
-        Ok(Found {
-            ids: places.into_iter().map(|p| p.id).collect(),
-            next_cursor,
-        })
+        // The turn goes along: a caller that gives up does not stop the work.
+        let work = move || select(&rows, &ask).map(|found| (found, turn));
+        tokio::task::spawn_blocking(work).await.map_err(internal)?
     }
 
-    /// `Storefront::list_families` with a filter or an order. The turn covers both statements.
-    pub(crate) async fn answer(&self, question: &Question, cursor: &str, limit: i64) -> Result<FamilyPage, Error> {
-        let after = question.decode(cursor)?;
-        let _turn = self.listing_turn().await?;
-        let found = self.find_families(question, after.as_ref(), limit as usize).await?;
+    /// `Storefront::list_families` with a filter, an order, a query or facets. The turn covers both
+    /// statements.
+    pub(crate) async fn answer(&self, ask: Ask) -> Result<FamilyPage, Error> {
+        let (found, _turn) = self.find_families(ask).await?;
         self.found_page(found).await
     }
 }

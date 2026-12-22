@@ -1,5 +1,7 @@
-//! The cards of a listing: one statement for the plain listing in id order, one for the families a
-//! question found. Both answer a row per family, its variants on sale as arrays in product id order.
+//! The cards of a listing. The plain one, in id order, is one statement with a row per family, its
+//! variants on sale as arrays in product id order. For a question `listing_read` brings the families
+//! and their variants, and one statement here adds the rest. What a card shows of a variant and of its
+//! family has one definition for both.
 
 use std::collections::HashMap;
 
@@ -12,7 +14,8 @@ use storeapi::{
 
 use crate::catalog::{decode_cursor, on_sale, resolve_limit};
 use crate::family_reads::local;
-use crate::listing::{Found, Question};
+use crate::listing::Question;
+use crate::listing_read::{Ask, Found, FoundFamily};
 use crate::media_route::path_of;
 use crate::prices::current_claim_join;
 use crate::service::{internal, Service};
@@ -27,62 +30,46 @@ macro_rules! per_variant {
     };
 }
 
-/// The cards of the ids in the CTE `page (id, whole)`. An id with nothing on sale is no row, and
-/// neither is a product that is in a family.
+/// One row per product of `$from`, which names `store.products p`, with what its variant shows on a
+/// card and whether it is on sale. Every listing takes its variants from here.
 ///
-/// `OFFSET 0` keeps `on_sale` out of the joins of `s`: after a large import Postgres expects almost
-/// no product to be on sale until the tables are analyzed, and would join them row by row.
-macro_rules! card_select {
-    () => {
+/// `OFFSET 0` keeps `on_sale` out of the joins: after a large import Postgres expects almost no
+/// product to be on sale until the tables are analyzed, and would join them row by row.
+macro_rules! variant_rows {
+    ($family:literal, $axes:literal, $from:literal, $more:literal, $joins:literal) => {
         concat!(
-            ", member AS ( \
-               SELECT k.id, m.product_id, m.axes FROM page k JOIN store.family_members m ON m.family_id = k.id \
-               UNION ALL \
-               SELECT k.id, k.id, NULL FROM page k \
-                WHERE NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = k.id) \
-             ), v AS ( \
-               SELECT s.id, min(s.source) AS source, min(s.title) AS title, ",
-            per_variant!("product_id"),
-            " AS product_ids, ",
-            per_variant!("axes"),
-            " AS axes, ",
-            per_variant!("price"),
-            " AS prices, ",
-            per_variant!("currency"),
-            " AS currencies, ",
-            per_variant!("available"),
-            " AS available, ",
-            per_variant!("vat_rate_bp"),
-            " AS vat_rates_bp, ",
-            per_variant!("lowest_price"),
-            " AS lowest_prices, ",
-            per_variant!("reduced_at"),
-            " AS reduced_at, (",
-            per_variant!("category_id"),
-            " FILTER (WHERE s.category_id IS NOT NULL))[1] AS category_id, (",
-            per_variant!("product_id"),
-            " FILTER (WHERE s.pictured))[1] AS pictured \
-                 FROM (SELECT x.id, p.id AS product_id, p.source, p.title, x.axes::text AS axes, o.price, \
-                              o.currency, GREATEST(",
+            "SELECT ",
+            $family,
+            " AS id, p.id AS product_id, p.source, p.title, ",
+            $axes,
+            "::text AS axes, o.price, o.currency, GREATEST(",
             bulk_available!(),
             ", 0) AS available, pd.vat_rate_bp, pd.category_id, pc.lowest_price, \
-                              to_char(pc.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-                                AS reduced_at, \
-                              g.product_id IS NOT NULL AS pictured, ",
+             to_char(pc.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS reduced_at, \
+             g.product_id IS NOT NULL AS pictured, ",
+            $more,
             on_sale!(),
-            " AS on_sale \
-                         FROM member x \
-                         JOIN store.products p ON p.id = x.product_id \
-                         JOIN store.offers o ON o.product_id = p.id ",
+            " AS on_sale FROM ",
+            $from,
+            " JOIN store.offers o ON o.product_id = p.id ",
             current_claim_join!(),
             "LEFT JOIN store.product_details pd ON pd.product_id = p.id \
              LEFT JOIN (SELECT DISTINCT product_id FROM store.product_media WHERE kind = 'image') g \
                ON g.product_id = p.id ",
+            $joins,
             bulk_stock_join!(),
-            "OFFSET 0) s \
-                WHERE s.on_sale GROUP BY s.id \
-             ) \
-             SELECT k.id AS family_id, COALESCE(f.source, v.source) AS family_source, \
+            "OFFSET 0"
+        )
+    };
+}
+pub(crate) use variant_rows;
+
+/// What a card shows beside its variants, for the ids in `page k (id, whole)` that have a row in
+/// `v (id, source, title, category_id, pictured)`; `$variants` are further columns of `v`.
+macro_rules! family_select {
+    ($variants:literal) => {
+        concat!(
+            "SELECT k.id AS family_id, COALESCE(f.source, v.source) AS family_source, \
                     COALESCE(f.name, v.title) AS family_name, ",
             shown_name!("pl"),
             " AS shown_name_pl, ",
@@ -90,9 +77,9 @@ macro_rules! card_select {
             " AS shown_name_en, ",
             shop_texts_columns!(),
             ", c.reference AS category, c.name_pl AS category_pl, c.name_en AS category_en, \
-               i.sha256, i.alt_pl, i.alt_en, v.product_ids, v.axes, v.prices, v.currencies, v.available, \
-               v.vat_rates_bp, v.lowest_prices, v.reduced_at \
-               FROM page k \
+               i.sha256, i.alt_pl, i.alt_en",
+            $variants,
+            " FROM page k \
                JOIN v ON v.id = k.id \
                LEFT JOIN store.families f ON f.id = k.id \
                LEFT JOIN store.product_details d ON d.product_id = k.id \
@@ -101,41 +88,144 @@ macro_rules! card_select {
             "LEFT JOIN LATERAL ( \
                SELECT pm.sha256, pm.alt_pl, pm.alt_en FROM store.product_media pm \
                 WHERE pm.product_id = v.pictured AND pm.kind = 'image' ORDER BY pm.position LIMIT 1 \
-             ) i ON true \
-             ORDER BY k.id"
+             ) i ON true "
         )
     };
 }
 
+/// Whether the family `$id` has a member on sale.
+macro_rules! group_sells {
+    ($id:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM store.family_members gm \
+                       JOIN store.products p ON p.id = gm.product_id \
+                       JOIN store.offers o ON o.product_id = p.id \
+                      WHERE gm.family_id = ",
+            $id,
+            " AND ",
+            on_sale!(),
+            ")"
+        )
+    };
+}
+
+/// Whether the product `p` with the offer `o` is on sale and in no family.
+macro_rules! sells_alone {
+    () => {
+        concat!(
+            on_sale!(),
+            " AND NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = p.id)"
+        )
+    };
+}
+
+/// The plain listing. An id with nothing on sale is no row, and neither is a product that is in a family.
 const LIST_SQL: &str = concat!(
     "WITH page AS ( \
        SELECT id, false AS whole FROM ( \
          (SELECT g.id FROM store.families g \
-           WHERE ($1::text IS NULL OR g.id > $1) \
-             AND EXISTS (SELECT 1 FROM store.family_members gm \
-                           JOIN store.products p ON p.id = gm.product_id \
-                           JOIN store.offers o ON o.product_id = p.id \
-                          WHERE gm.family_id = g.id AND ",
-    on_sale!(),
-    ") ORDER BY g.id LIMIT $2) \
+           WHERE ($1::text IS NULL OR g.id > $1) AND ",
+    group_sells!("g.id"),
+    " ORDER BY g.id LIMIT $2) \
          UNION ALL \
          (SELECT p.id FROM store.products p JOIN store.offers o ON o.product_id = p.id \
            WHERE ($1::text IS NULL OR p.id > $1) AND ",
-    on_sale!(),
-    " AND NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = p.id) \
-           ORDER BY p.id LIMIT $2) \
+    sells_alone!(),
+    " ORDER BY p.id LIMIT $2) \
        ) u ORDER BY id LIMIT $2 \
-     )",
-    card_select!()
+     ), member AS ( \
+       SELECT k.id, m.product_id, m.axes FROM page k JOIN store.family_members m ON m.family_id = k.id \
+       UNION ALL \
+       SELECT k.id, k.id, NULL FROM page k \
+        WHERE NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = k.id) \
+     ), v AS ( \
+       SELECT s.id, min(s.source) AS source, min(s.title) AS title, ",
+    per_variant!("product_id"),
+    " AS product_ids, ",
+    per_variant!("axes"),
+    " AS axes, ",
+    per_variant!("price"),
+    " AS prices, ",
+    per_variant!("currency"),
+    " AS currencies, ",
+    per_variant!("available"),
+    " AS available, ",
+    per_variant!("vat_rate_bp"),
+    " AS vat_rates_bp, ",
+    per_variant!("lowest_price"),
+    " AS lowest_prices, ",
+    per_variant!("reduced_at"),
+    " AS reduced_at, (",
+    per_variant!("category_id"),
+    " FILTER (WHERE s.category_id IS NOT NULL))[1] AS category_id, (",
+    per_variant!("product_id"),
+    " FILTER (WHERE s.pictured))[1] AS pictured FROM (",
+    variant_rows!(
+        "x.id",
+        "x.axes",
+        "member x JOIN store.products p ON p.id = x.product_id",
+        "",
+        ""
+    ),
+    ") s WHERE s.on_sale GROUP BY s.id \
+     ) ",
+    family_select!(
+        ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, v.reduced_at"
+    ),
+    "ORDER BY k.id"
 );
 
-const CARDS_SQL: &str = concat!(
-    "WITH page AS (SELECT u.id, false AS whole FROM unnest($1::text[]) AS u(id))",
-    card_select!()
+/// The families a question found, over what the first read says of them. One with nothing on sale any
+/// more, or a product that has joined a family, is no row.
+const FOUND_SQL: &str = concat!(
+    "WITH v AS ( \
+       SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) \
+                  AS u(id, source, title, category_id, pictured) \
+     ), page AS (SELECT v.id, false AS whole FROM v) ",
+    family_select!(""),
+    "WHERE ",
+    group_sells!("k.id"),
+    " OR EXISTS (SELECT 1 FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+                  WHERE p.id = k.id AND ",
+    sells_alone!(),
+    ")"
 );
 
 fn card_axes(json: Option<String>) -> Result<Vec<CardAxis>, Error> {
     json.map_or(Ok(Vec::new()), |json| serde_json::from_str(&json).map_err(internal))
+}
+
+/// What a listing reads of one variant.
+pub(crate) struct VariantRow {
+    pub(crate) product_id: String,
+    pub(crate) axes: Option<String>,
+    pub(crate) price: i64,
+    pub(crate) currency: String,
+    pub(crate) available: i64,
+    pub(crate) vat_rate_bp: Option<i32>,
+    pub(crate) lowest_price: Option<i64>,
+    pub(crate) reduced_at: Option<String>,
+}
+
+impl VariantRow {
+    pub(crate) fn into_variant(self) -> Result<CardVariant, Error> {
+        Ok(CardVariant {
+            product_id: self.product_id,
+            axes: card_axes(self.axes)?,
+            price: self.price,
+            currency: self.currency,
+            available: self.available,
+            vat_rate_bp: self.vat_rate_bp.map(u32::try_from).transpose().map_err(internal)?,
+            reduction: match (self.lowest_price, self.reduced_at) {
+                (Some(lowest_price), Some(starts_at)) => Some(PriceReduction {
+                    lowest_price,
+                    starts_at,
+                }),
+                _ => None,
+            },
+            filtered_out: false,
+        })
+    }
 }
 
 fn variants(row: &PgRow) -> Result<Vec<CardVariant>, Error> {
@@ -167,30 +257,28 @@ fn variants(row: &PgRow) -> Result<Vec<CardVariant>, Error> {
         .zip(axes)
         .zip(prices.into_iter().zip(currencies).zip(available))
         .zip(vat_rates.into_iter().zip(lowest_prices.into_iter().zip(reduced_at)));
-    let variant = |(((product_id, axes), ((price, currency), available)), (vat_rate_bp, reduced))| {
-        let vat_rate_bp: Option<i32> = vat_rate_bp;
-        Ok(CardVariant {
-            product_id,
-            axes: card_axes(axes)?,
-            price,
-            currency,
-            available,
-            vat_rate_bp: vat_rate_bp.map(u32::try_from).transpose().map_err(internal)?,
-            reduction: match reduced {
-                (Some(lowest_price), Some(starts_at)) => Some(PriceReduction {
+    columns
+        .map(
+            |(((product_id, axes), ((price, currency), available)), (vat_rate_bp, reduced))| {
+                let (lowest_price, reduced_at) = reduced;
+                let row = VariantRow {
+                    product_id,
+                    axes,
+                    price,
+                    currency,
+                    available,
+                    vat_rate_bp,
                     lowest_price,
-                    starts_at,
-                }),
-                _ => None,
+                    reduced_at,
+                };
+                row.into_variant()
             },
-        })
-    };
-    columns.map(variant).collect()
+        )
+        .collect()
 }
 
-fn card(row: &PgRow) -> Result<FamilyCard, Error> {
+fn card(row: &PgRow, variants: Vec<CardVariant>) -> Result<FamilyCard, Error> {
     let shop = shop_texts::from_row(row, "shown_name_pl", "shown_name_en")?;
-    let variants = variants(row)?;
     let get = || -> Result<FamilyCard, sqlx::Error> {
         let category = match row.try_get("category")? {
             Some(reference) => Some(Category {
@@ -230,14 +318,24 @@ impl Service {
         limit: i64,
         filter: Option<FamilyFilter>,
         sort: Option<FamilySort>,
+        query: Option<String>,
+        facets: Option<bool>,
     ) -> Result<FamilyPage, Error> {
         let limit = resolve_limit(limit)?;
-        let question = Question::new(filter, sort)?;
-        if question.is_plain() {
-            self.plain_page(&cursor, limit).await
-        } else {
-            self.answer(&question, &cursor, limit).await
+        let facets = facets.unwrap_or(false);
+        let question = Question::new(filter, sort, query.as_deref())?;
+        if question.is_plain() && !facets {
+            return self.plain_page(&cursor, limit).await;
         }
+        let after = question.decode(&cursor)?;
+        self.answer(Ask {
+            question,
+            query,
+            after,
+            limit: limit as usize,
+            facets,
+        })
+        .await
     }
 
     async fn plain_page(&self, cursor: &str, limit: i64) -> Result<FamilyPage, Error> {
@@ -254,32 +352,51 @@ impl Service {
         let items = rows
             .iter()
             .take(limit as usize)
-            .map(card)
+            .map(|row| card(row, variants(row)?))
             .collect::<Result<Vec<_>, _>>()?;
         let next_cursor = match (more, items.last()) {
             (true, Some(last)) => last.id.clone(),
             _ => String::new(),
         };
-        Ok(FamilyPage { items, next_cursor })
+        Ok(FamilyPage {
+            items,
+            next_cursor,
+            facets: None,
+            suggestion: None,
+        })
     }
 
-    /// The cards of the families found, in their order; one with nothing left on sale is left out.
+    /// The answer with the cards of the families found, in their order.
     pub(crate) async fn found_page(&self, found: Found) -> Result<FamilyPage, Error> {
-        let mut items = Vec::new();
-        if !found.ids.is_empty() {
-            let rows = sqlx::query(CARDS_SQL)
+        let mut items = Vec::with_capacity(found.families.len());
+        if !found.families.is_empty() {
+            let column =
+                |of: fn(&FoundFamily) -> Option<&str>| -> Vec<Option<&str>> { found.families.iter().map(of).collect() };
+            let rows = sqlx::query(FOUND_SQL)
                 .persistent(false)
-                .bind(&found.ids)
+                .bind(column(|f| Some(&f.id)))
+                .bind(column(|f| Some(&f.source)))
+                .bind(column(|f| Some(&f.title)))
+                .bind(column(|f| f.category_id.as_deref()))
+                .bind(column(|f| f.pictured.as_deref()))
                 .fetch_all(&self.pool)
                 .await
                 .map_err(internal)?;
-            items = rows.iter().map(card).collect::<Result<Vec<_>, _>>()?;
+            let mut by_id = HashMap::with_capacity(rows.len());
+            for row in &rows {
+                by_id.insert(row.try_get::<&str, _>("family_id").map_err(internal)?, row);
+            }
+            for family in found.families {
+                if let Some(row) = by_id.get(family.id.as_str()) {
+                    items.push(card(row, family.variants)?);
+                }
+            }
         }
-        let order: HashMap<&str, usize> = found.ids.iter().enumerate().map(|(n, id)| (id.as_str(), n)).collect();
-        items.sort_by_key(|card| order.get(card.id.as_str()).copied());
         Ok(FamilyPage {
             items,
             next_cursor: found.next_cursor,
+            facets: found.facets,
+            suggestion: found.suggestion,
         })
     }
 }

@@ -276,11 +276,22 @@ pub trait Storefront: Send + Sync {
     /// With a `filter` only the families it lets through are listed, each card still with all its
     /// variants on sale. A filter outside its caps, one that names no value for an axis, a price
     /// bound without a currency, outside `0..=MAX_PRICE` or above the other one is
-    /// `Status::Invalid`. So is a cursor that comes from another `filter` or `sort`.
+    /// `Status::Invalid`. So is a cursor that comes from another `filter`, `sort` or `query`.
+    ///
+    /// With a `query` a family is listed when each of its words starts a word of the family: of a name
+    /// it shows or the feed gave it, of its category, or of the title, an axis or a value of a variant.
+    /// The words only a variant has must all be on one variant, which also passes the filter. Case and
+    /// accents do not matter, and a character that is no letter or digit only parts words: a query of
+    /// nothing else finds nothing, and a blank one is none. Without a `sort` the families whose name
+    /// holds every word come first. Over `MAX_QUERY_BYTES` or `MAX_QUERY_WORDS` it is
+    /// `Status::Invalid`.
+    ///
+    /// `facets` asks for `FamilyPage::facets`. They describe the whole listing, not the page, so one
+    /// page of a walk is enough; a cursor is good with and without them.
     ///
     /// A page may be short, or empty, before the last one. A family whose price changes between two
-    /// pages can be on both or on neither. When too many filtered or sorted listings are read at
-    /// once the answer is `Status::Unavailable`, and the call may be repeated.
+    /// pages can be on both or on neither. When too many listings with a filter, a sort, a query or
+    /// facets are read at once the answer is `Status::Unavailable`, and the call may be repeated.
     #[http(verb = "POST", path = "/store/families/list", auth = "none", success = 200)]
     #[retry_safe]
     async fn list_families(
@@ -289,6 +300,8 @@ pub trait Storefront: Send + Sync {
         limit: i64,
         filter: Option<FamilyFilter>,
         sort: Option<FamilySort>,
+        query: Option<String>,
+        facets: Option<bool>,
     ) -> Result<FamilyPage, Error>;
 
     /// One family by its id or by the id of any of its products. A known family with nothing on

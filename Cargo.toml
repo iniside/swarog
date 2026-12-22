@@ -349,6 +349,8 @@ url = "2"
 # The OIDC signing keys: ES256 generation and AES-256-GCM sealing. ring is already in the
 # tree through rustls; aws-lc-rs must stay out.
 ring = "0.17"
+# The letters under the accents of a shop query and the names it is matched with.
+unicode-normalization = "0.1"
 
 # gRPC for Lore's services (`vendor/lore-wire`). tonic without its defaults: `codegen`
 # and `channel` are what the generated stubs use; `router` and TLS stay off:

@@ -13,12 +13,14 @@ mod admin;
 mod capabilities;
 mod catalog;
 pub mod conformance;
+mod facets;
 mod fake;
 mod families;
 mod family_cards;
 mod family_reads;
 mod fulfillment;
 mod listing;
+mod listing_read;
 mod media;
 mod media_lists;
 mod media_route;
@@ -31,6 +33,7 @@ mod reconcile;
 mod refunds;
 mod return_url;
 mod rfc3339;
+mod search;
 mod secrets;
 mod service;
 mod shop_texts;
@@ -441,6 +444,11 @@ impl Module for StoreModule {
                 "CREATE INDEX order_lines_committed_idx ON store.order_lines (product_id) WHERE committed",
             )
             .index(
+                "store.order_lines_committed_quantity_idx",
+                "CREATE INDEX order_lines_committed_quantity_idx ON store.order_lines (product_id) \
+                 INCLUDE (quantity) WHERE committed",
+            )
+            .index(
                 "store.orders_pending_expiry_idx",
                 "CREATE INDEX orders_pending_expiry_idx ON store.orders (expires_at) WHERE state = 'pending'",
             )
@@ -612,6 +620,8 @@ mod families_tests;
 mod family_reads_tests;
 #[cfg(test)]
 mod listing_measure_tests;
+#[cfg(test)]
+mod listing_search_tests;
 #[cfg(test)]
 mod listing_tests;
 #[cfg(test)]

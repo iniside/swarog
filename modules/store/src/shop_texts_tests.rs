@@ -21,7 +21,7 @@ fn words(name: &str) -> ShopTexts {
 async fn card(svc: &Service, id: &str) -> FamilyCard {
     let mut cursor = String::new();
     loop {
-        let page = svc.list_families(cursor, 100, None, None).await.unwrap();
+        let page = svc.list_families(cursor, 100, None, None, None, None).await.unwrap();
         if let Some(card) = page.items.into_iter().find(|c| c.id == id) {
             return card;
         }

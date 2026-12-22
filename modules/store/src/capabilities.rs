@@ -23,8 +23,10 @@ impl Storefront for Service {
         limit: i64,
         filter: Option<FamilyFilter>,
         sort: Option<FamilySort>,
+        query: Option<String>,
+        facets: Option<bool>,
     ) -> Result<FamilyPage, Error> {
-        Service::list_families(self, cursor, limit, filter, sort).await
+        Service::list_families(self, cursor, limit, filter, sort, query, facets).await
     }
 
     async fn get_family(&self, family_id: String) -> Result<FamilyView, Error> {

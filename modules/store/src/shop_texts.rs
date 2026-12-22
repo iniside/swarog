@@ -109,32 +109,33 @@ $fn$;
 
 const SAVE_SQL: &str = "SELECT outcome, current_revision FROM store.save_shop_texts($1, $2, $3::text::jsonb, $4)";
 
-/// The texts `t`, with the offers `o`, of the members of the family `f` that it could show: none while
-/// it has its own, and none an operator turned down.
+/// The texts `t`, with the offers `o`, of the members `tm` of every family that it could show: none
+/// while it has its own, and none an operator turned down.
 macro_rules! member_texts {
     () => {
         "store.family_members tm JOIN store.shop_texts t ON t.subject_id = tm.product_id \
            JOIN store.offers o ON o.product_id = tm.product_id \
-          WHERE tm.family_id = f.id AND t.filled \
-            AND NOT EXISTS (SELECT 1 FROM store.shop_texts own WHERE own.subject_id = f.id \
+          WHERE t.filled \
+            AND NOT EXISTS (SELECT 1 FROM store.shop_texts own WHERE own.subject_id = tm.family_id \
                   AND (own.filled OR t.subject_id || ':' || t.revision = ANY (own.declined))) "
     };
 }
 
-/// Joins, as `w`, the shop texts the family `k (id)` shows, with `f` its row of `store.families` or
-/// null: its own, else those of the member with the lowest product id that has some and lends them.
+/// Joins, as `w`, the shop texts the family `k (id)` shows: its own, else those of the member with
+/// the lowest product id that has some and lends them. The texts are read once for the statement: a
+/// read per family would go through all of them again for each.
 macro_rules! shop_texts_join {
     () => {
         concat!(
-            "LEFT JOIN LATERAL ( \
-               (SELECT t.* FROM store.shop_texts t WHERE t.subject_id = k.id AND t.filled) \
+            "LEFT JOIN ( \
+               SELECT t.subject_id AS shown_for, t.* FROM store.shop_texts t WHERE t.filled \
                UNION ALL \
-               (SELECT t.* FROM ",
+               (SELECT DISTINCT ON (tm.family_id) tm.family_id, t.* FROM ",
             $crate::shop_texts::member_texts!(),
             "AND ",
             $crate::shop_texts::lends_texts!(),
-            " ORDER BY t.subject_id LIMIT 1) \
-             ) w ON true "
+            " ORDER BY tm.family_id, t.subject_id) \
+             ) w ON w.shown_for = k.id "
         )
     };
 }
@@ -147,7 +148,7 @@ macro_rules! held_texts_join {
             "LEFT JOIN LATERAL ( \
                SELECT t.subject_id, o.active, o.available_from, count(*) OVER () AS members FROM ",
             $crate::shop_texts::member_texts!(),
-            "AND NOT ",
+            "AND tm.family_id = f.id AND NOT ",
             $crate::shop_texts::lends_texts!(),
             " AND (w.subject_id IS NULL OR t.subject_id < w.subject_id) \
                ORDER BY t.subject_id LIMIT 1 \

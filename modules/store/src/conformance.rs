@@ -163,9 +163,9 @@ pub fn conformance_upsert_family_field_rejected(field: &str, len: usize) -> bool
     upsert_rejected(FEED.into(), d)
 }
 
-/// Drives one text of the filter of `list_families`, named by its path on the wire.
+/// Drives one text of `list_families`, named by its path on the wire.
 #[doc(hidden)]
-pub fn conformance_list_families_filter_rejected(field: &str, len: usize) -> bool {
+pub fn conformance_list_families_rejected(field: &str, len: usize) -> bool {
     let mut category = CategoryKey {
         source: FEED.into(),
         reference: "c".into(),
@@ -174,11 +174,13 @@ pub fn conformance_list_families_filter_rejected(field: &str, len: usize) -> boo
         axis: "a".into(),
         values: vec!["v".into()],
     };
+    let mut query = None;
     match field {
         "filter.categories.source" => category.source = text(len),
         "filter.categories.reference" => category.reference = text(len),
         "filter.axes.axis" => axis.axis = text(len),
         "filter.axes.values" => axis.values = vec![text(len)],
+        "query" => query = Some(text(len)),
         other => panic!("no list_families field {other:?}"),
     }
     let filter = FamilyFilter {
@@ -186,7 +188,10 @@ pub fn conformance_list_families_filter_rejected(field: &str, len: usize) -> boo
         axes: vec![axis],
         ..FamilyFilter::default()
     };
-    rejected(|svc| async move { svc.list_families(String::new(), 1, Some(filter), None).await })
+    rejected(|svc| async move {
+        svc.list_families(String::new(), 1, Some(filter), None, query, None)
+            .await
+    })
 }
 
 #[doc(hidden)]

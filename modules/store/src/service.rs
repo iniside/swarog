@@ -17,13 +17,13 @@ pub(crate) struct Service {
     pub(crate) providers: RwLock<Providers>,
     pub(crate) auto_refund_after: Option<Duration>,
     pub(crate) return_origins: RwLock<ReturnOrigins>,
-    pub(crate) listing_reads: Semaphore,
+    pub(crate) listing_reads: Arc<Semaphore>,
 }
 
 impl Service {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, auto_refund_after: Option<Duration>) -> Service {
         Service {
-            listing_reads: Semaphore::new(share_of(&pool, listing::MAX_READS)),
+            listing_reads: Arc::new(Semaphore::new(share_of(&pool, listing::MAX_READS))),
             pool,
             bus,
             providers: RwLock::new(Providers::default()),
