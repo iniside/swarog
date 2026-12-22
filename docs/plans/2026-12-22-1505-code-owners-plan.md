@@ -1,5 +1,5 @@
 # Code owners per path
-Version: 2
+Version: 3
 
 Priority: next
 Area: lore
@@ -31,7 +31,7 @@ Excluded: a file with the owners in the repository, teams, owners per target bra
   Consequence of the round limit (2 verdicts of one reviewer by default): an agent reviewer's second verdict lifts every owner rule although no owner has looked. The owner accepted this for owner rules too (2026-12-22, approval of this plan).
 - **D7 Which rules a request touches** is answered by lorehub: a new method of its `Revisions` capability takes the two heads and the patterns, and answers for each pattern whether a changed path matches, with a count and one example path. It matches while it reads, so no list of paths crosses the processes and nothing is cut at a limit.
   With a merge base in the first header it drops that stream and reads base -> source; a second header with a base again is an error. Without one the first diff is the answer. For a source that is already merged this can ask too much until review records the merge, never too little; revision numbers do not prove which head is the older one, so they decide nothing.
-  Both paths of a move count. A renamed or deleted folder touches every pattern that could match something below it, also `**/*.umap`. A link is recognised by its node type: its mount path counts, links and entries below it do not.
+  Both paths of a move count. A renamed or deleted folder touches every pattern that could match something below it, also `**/*.umap`. A link is recognised by its node type: its mount path counts, and as a folder does it touches every pattern that could match below it, so that a rule for the linked folder is not passed over (added 2026-12-22, step 3); links and entries below it do not count by themselves.
   One deadline of its own covers both diffs, below the 60 seconds review waits; the 10 seconds of the other calls do not apply. The method is safe to repeat and uses lorehub's service token.
 - **D8 Read by a worker, never by a page.** A task of its own in review, leased as the merge checks but without their end after 7 days, picks open and draft requests of repositories with rules whose stored answer is missing or belongs to another source head or another revision of the list. It stores the answer for exactly that head and revision, or nothing when either has moved. A repository that keeps failing pauses as a whole.
   A push to the target branch and a reopen make the answer due again, because the merge base may have moved (part of the source merged by another request, a rewritten target). Either one during a read voids the worker's claim, so that read stores nothing and the request is read again, as the source checks do.
