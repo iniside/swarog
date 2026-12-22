@@ -11,8 +11,8 @@ export interface Me {
   guest: boolean;
 }
 
-export async function loadMe(): Promise<Me> {
-  const { identities = [] } = (await send('GET', '/accounts/me')) as { identities?: { provider: string; subject: string }[] };
+export async function loadMe(as?: string): Promise<Me> {
+  const { identities = [] } = (await send('GET', '/accounts/me', undefined, as)) as { identities?: { provider: string; subject: string }[] };
   return {
     email: identities.find((identity) => identity.provider === 'password')?.subject,
     guest: identities.every((identity) => identity.provider === 'guest'),

@@ -15,8 +15,10 @@ import { SignIn } from './account/SignIn';
 import { CartPage } from './CartPage';
 import { AddressStep } from './checkout/AddressStep';
 import { DeliveryStep } from './checkout/DeliveryStep';
+import { ReviewStep } from './checkout/ReviewStep';
 import { StartPage } from './checkout/StartPage';
 import { Listing } from './Listing';
+import { OrderPage } from './OrderPage';
 import { Product } from './Product';
 import { Shell } from './Shell';
 
@@ -31,6 +33,8 @@ export const routes: RouteObject[] = [
       { path: '/checkout', element: <StartPage /> },
       { path: '/checkout/address', element: <AddressStep /> },
       { path: '/checkout/delivery', element: <DeliveryStep /> },
+      { path: '/checkout/review', element: <ReviewStep /> },
+      { path: '/orders/:id', element: <OrderPage /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },
       { path: '/forgot', element: <ForgotPage /> },

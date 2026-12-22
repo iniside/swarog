@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Radio } from '@kovan/ds/components/Choice';
@@ -41,15 +41,20 @@ export function DeliveryStep() {
           <Link to="/checkout/address" className={buttonClass({ variant: 'ghost' })}>
             {x.back}
           </Link>
-          {/* Step 7 makes this the way to the review page. */}
-          <div className="flex flex-col items-end gap-2">
-            <Button size="lg" disabled aria-describedby="review-soon">
+          {delivery !== undefined ? (
+            <Link to="/checkout/review" className={buttonClass({ variant: 'primary', size: 'lg' })}>
               {x.review}
-            </Button>
-            <p id="review-soon" className="max-w-prose type-small text-muted">
-              {x.reviewSoon}
-            </p>
-          </div>
+            </Link>
+          ) : (
+            <div className="flex flex-col items-end gap-2">
+              <Button size="lg" disabled aria-describedby="review-needs">
+                {x.review}
+              </Button>
+              <p id="review-needs" className="max-w-prose type-small text-muted">
+                {x.reviewNeeds}
+              </p>
+            </div>
+          )}
         </div>
       </CheckoutLayout>
     </Gate>
@@ -62,28 +67,47 @@ function Methods({ offered, sum, confirmed }: { offered: DeliveryMethod[]; sum: 
   const { method } = useDraft();
   // Kept while it is still offered; a single method needs no picking.
   const next = offered.length === 0 ? null : offered.some((m) => m.key === method) ? method : offered.length === 1 ? offered[0]!.key : undefined;
+  const [gone, setGone] = useState(false);
   useEffect(() => {
-    if (confirmed && next !== method) setDraft({ method: next });
+    if (!confirmed || next === method) return;
+    if (method !== undefined) setGone(true);
+    setDraft({ method: next });
   }, [confirmed, next, method]);
+  const notice = gone && (
+    <div role="alert">
+      <Banner tone="warning" title={x.methodGone}>
+        {x.methodGoneBody}
+      </Banner>
+    </div>
+  );
 
-  if (offered.length === 0) return <p>{x.noCharge}</p>;
+  if (offered.length === 0)
+    return (
+      <>
+        {notice}
+        <p>{x.noCharge}</p>
+      </>
+    );
   return (
-    <fieldset className="flex flex-col gap-3">
-      <legend className="mb-2 type-title">{x.methods}</legend>
-      {offered.map((m) => {
-        const price = priceFor(m, sum);
-        const free = m.freeFrom === undefined || m.price === 0 ? '' : price === 0 ? x.reached : `${x.freeFrom(moneyIn(m.freeFrom, m.currency))} ${x.missing(moneyIn(m.freeFrom - sum, m.currency))}`;
-        return (
-          <Radio
-            key={m.key}
-            name="checkout-delivery"
-            checked={method === m.key}
-            onChange={() => setDraft({ method: m.key })}
-            label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : moneyIn(price, m.currency)}`}
-            hint={[x.days(m.estimatedDays), free].filter(Boolean).join(' ')}
-          />
-        );
-      })}
-    </fieldset>
+    <>
+      {notice}
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 type-title">{x.methods}</legend>
+        {offered.map((m) => {
+          const price = priceFor(m, sum);
+          const free = m.freeFrom === undefined || m.price === 0 ? '' : price === 0 ? x.reached : `${x.freeFrom(moneyIn(m.freeFrom, m.currency))} ${x.missing(moneyIn(m.freeFrom - sum, m.currency))}`;
+          return (
+            <Radio
+              key={m.key}
+              name="checkout-delivery"
+              checked={method === m.key}
+              onChange={() => setDraft({ method: m.key })}
+              label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : moneyIn(price, m.currency)}`}
+              hint={[x.days(m.estimatedDays), free].filter(Boolean).join(' ')}
+            />
+          );
+        })}
+      </fieldset>
+    </>
   );
 }

@@ -310,13 +310,14 @@ export function createSession() {
       }
     },
 
-    /** An operation as the signed-in user: a 401 refreshes once and repeats once. */
-    async authorized(url: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {
+    /** An operation as the signed-in user: a 401 refreshes once and repeats once. With `as` it is never sent as anyone else. */
+    async authorized(url: string, init: RequestInit & { headers?: Record<string, string> } = {}, as?: string): Promise<Response> {
       if (!token) {
         const status = await refresh();
         if (!token) throw new SessionError(status);
       }
       const owner = state.getState().userId;
+      if (as !== undefined && owner !== as) throw new SessionError(401);
       const send = async (access: string) => {
         try {
           return await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${access}` }, credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS) });

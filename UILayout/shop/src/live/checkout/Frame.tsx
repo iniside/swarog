@@ -11,13 +11,14 @@ import { useI18n, useText } from '../../i18n/core';
 import { isOrderEmail } from '../account/rules';
 import { session, useAccount } from '../account/session';
 import { cartText } from '../cartText';
-import { localized } from '../family';
-import { lineDetail, priceChanged } from '../useCartRows';
+import { linesOf, lineName, priceChanged } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
+import { sameOrder, useAttempt } from './attempt';
 import { useDraft } from './draft';
 import { checkoutText } from './text';
 
-export type Step = 'address' | 'delivery';
+const STEPS = ['address', 'delivery', 'review'] as const;
+export type Step = (typeof STEPS)[number];
 
 const HEADING = 'checkout-heading';
 
@@ -61,17 +62,28 @@ export function Known({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** The order of exactly this cart and method that this user has sent and that already holds its address. */
+export function useResumed(cart: CartRows) {
+  const { attempt } = useAttempt();
+  const { userId } = useAccount();
+  const { method } = useDraft();
+  return attempt?.addressed && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method) ? attempt : undefined;
+}
+
 /** Opened without what comes before it, a step leads back to the first missing thing. */
 export function Gate({ step, cart, children }: { step: Step; cart: CartRows; children: ReactNode }) {
   const { status } = useAccount();
-  const { guest, email, address } = useDraft();
+  const { guest, email, address, method } = useDraft();
+  const resumed = useResumed(cart);
   if (cart.rows.length === 0 || (cart.check.status === 'done' && cart.blocked)) return <Navigate to="/cart" replace />;
   return (
     <Known>
       {status === 'signedOut' && !guest ? (
         <Navigate to="/checkout" replace />
-      ) : step === 'delivery' && !(address && email && isOrderEmail(email)) ? (
+      ) : step !== 'address' && !(address && email && isOrderEmail(email)) && !(step === 'review' && resumed) ? (
         <Navigate to="/checkout/address" replace />
+      ) : step === 'review' && method === undefined ? (
+        <Navigate to="/checkout/delivery" replace />
       ) : (
         children
       )}
@@ -89,29 +101,23 @@ export function CheckoutLayout({ step, title, cart, delivery, children }: { step
   const changes = cart.rows.flatMap((row) => {
     const lowered = cart.check.lowered[row.line.productId];
     const notes = [priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
-    const name = [localized(row.line.names, lang, row.line.name), lineDetail(row.line, lang)].filter(Boolean).join(', ');
-    return notes.length ? [{ id: row.line.productId, text: `${name}: ${notes.join(' ')}` }] : [];
+    return notes.length ? [{ id: row.line.productId, text: `${lineName(row.line, lang)}: ${notes.join(' ')}` }] : [];
   });
-  const steps: CheckoutStep[] = [
-    {
-      id: 'address',
-      label: x.addressStep,
-      state: step === 'address' ? 'current' : 'done',
-      node:
-        step === 'address' ? undefined : (
-          <Link to="/checkout/address" className="focus-ring inline-flex min-h-11 items-center rounded-sm underline">
-            {x.addressStep}
-          </Link>
-        ),
-    },
-    { id: 'delivery', label: x.deliveryStep, state: step === 'delivery' ? 'current' : 'coming' },
-    { id: 'review', label: x.reviewStep, state: 'coming' },
-  ];
+  const labels = { address: x.addressStep, delivery: x.deliveryStep, review: x.reviewStep };
+  const steps = STEPS.map((id, at): CheckoutStep => {
+    const state = at === STEPS.indexOf(step) ? 'current' : at < STEPS.indexOf(step) ? 'done' : 'coming';
+    const link = (
+      <Link to={`/checkout/${id}`} className="focus-ring inline-flex min-h-11 items-center rounded-sm underline">
+        {labels[id]}
+      </Link>
+    );
+    return { id, label: labels[id], state, node: state === 'done' ? link : undefined };
+  });
   const rows = [
-    ...cart.counted.map(({ line, price }) => ({
-      label: `${[localized(line.names, lang, line.name), lineDetail(line, lang)].filter(Boolean).join(', ')} × ${line.quantity}`,
-      value: money(price * line.quantity),
-    })),
+    // The review page lists the products itself.
+    ...(step === 'review'
+      ? [{ label: x.sum, value: money(cart.sum) }]
+      : cart.counted.map(({ line, price }) => ({ label: `${lineName(line, lang)} × ${line.quantity}`, value: money(price * line.quantity) }))),
     {
       label: x.delivery,
       value: delivery === undefined ? x.deliveryLater : delivery === null ? x.noChargeShort : delivery === 0 ? x.free : money(delivery),

@@ -1,8 +1,8 @@
 /**
  * What the checkout holds before the order is made: kept in this tab only (session storage), since it
  * is personal data on a possibly shared computer, and cleared on sign-out and when the user changes.
- * Nothing of it is sent from these pages. "Order and pay" (step 7 of the cart and checkout plan) reads
- * `email`, `address`, `save` and `method` from here; the guest it makes takes a visitor's draft over.
+ * The review page sends it (`placeOrder.ts`): the guest made there takes a visitor's draft over, and the
+ * personal part goes once the order holds the address.
  */
 import { create } from 'zustand';
 import type { Address } from '../account/addresses';
@@ -80,6 +80,11 @@ function replace(draft: Draft) {
 
 export const setDraft = (part: Partial<Draft>) => replace({ ...useDraft.getState(), ...part });
 export const clearDraft = (owner = '') => replace({ owner });
+/** The address and the email go; who orders and the delivery method stay. */
+export function clearPersonal() {
+  const { owner, guest, method } = useDraft.getState();
+  replace({ owner, guest, method });
+}
 
 /** What a visitor typed goes with them into their account; what a user typed stays with that user. */
 function follow({ status, userId }: AccountState) {

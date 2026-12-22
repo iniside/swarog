@@ -20,6 +20,9 @@ export interface CartRow {
 export const lineDetail = (line: CartLine, lang: 'en' | 'pl') =>
   [...line.axes.map((a) => `${localized(a.axisLabel, lang, a.axis)}: ${localized(a.valueLabel, lang, a.value)}`), line.variant].filter(Boolean).join(' · ');
 
+/** A line as one name, which tells the variants of a product apart. */
+export const lineName = (line: CartLine, lang: 'en' | 'pl') => [localized(line.names, lang, line.name), lineDetail(line, lang)].filter(Boolean).join(', ');
+
 export const priceChanged = (row: CartRow) => row.was !== undefined && (row.was.price !== row.price || row.was.currency !== row.currency);
 
 /** The cart as the server sees it now, and what of it one order can take: the cart page and the checkout show the same. */
@@ -67,3 +70,6 @@ export function useCartRows() {
 }
 
 export type CartRows = ReturnType<typeof useCartRows>;
+
+/** The cart's lines as an order names them. */
+export const linesOf = (cart: CartRows) => cart.rows.map(({ line }) => ({ product_id: line.productId, quantity: line.quantity }));

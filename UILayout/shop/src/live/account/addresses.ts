@@ -26,7 +26,7 @@ export interface SavedAddress extends Entry {
 }
 
 /** The default first, then the oldest first. */
-export const listAddresses = async () => (await send('GET', PATH)) as SavedAddress[];
-export const addAddress = (entry: Entry) => send('POST', PATH, { entry });
+export const listAddresses = async (as?: string) => (await send('GET', PATH, undefined, as)) as SavedAddress[];
+export const addAddress = (entry: Entry, as?: string) => send('POST', PATH, { entry }, as);
 export const updateAddress = (id: string, entry: Entry) => send('PUT', `${PATH}/${encodeURIComponent(id)}`, { entry });
 export const deleteAddress = (id: string) => send('DELETE', `${PATH}/${encodeURIComponent(id)}`);

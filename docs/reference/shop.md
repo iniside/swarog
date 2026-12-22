@@ -264,6 +264,22 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - An order carries `payable_until` only while it can be paid: a page needs no other call to know that. While a session is open at one
   provider, `begin_payment` at another one is still a 409.
 
+### Ordering in the storefront app
+
+"Order and pay" on `/checkout/review` (`UILayout/shop/src/live/checkout/placeOrder.ts`) makes a guest when nobody is signed in, then starts the
+checkout with the total shown, sets the address with the email and begins the payment. It returns to `#/orders/<id>` of the app.
+
+- **One order per press, however often it is repeated.** The checkout's key is kept in the browser's local storage with the user id, the lines and
+  the method, before it is sent (`checkout/attempt.ts`), and one tab at a time runs the sequence. The same cart, method and user go on with the same
+  order while its answer is unknown or it can still be paid.
+- **A new key** comes with another cart or method, or when the order was cancelled, expired or paid. An unpaid order that is replaced is cancelled first, so its
+  stock is free. An earlier order that turns out to be paid is shown before anything new is ordered.
+- **The stock its own order holds.** `POST /store/products/check` counts it as gone for everyone, so the page adds the lines of this browser's
+  order back for the same user (`useCartCheck.ts`) until the order ends, 35 minutes at the longest.
+- **Another user** never gets the earlier order sent under their name. While it may hold stock the page says so.
+- **After a refusal** the page reads the products and delivery methods again and shows what changed; the customer presses again.
+- The address and email leave the browser's storage once the order holds them.
+
 ### The delivery in the ERP order
 
 - `erp` keeps the delivery of a paid order in `erp.order_job_deliveries`, beside the job. When its price is above zero the sales
@@ -419,9 +435,20 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
   `GET /store/families/{id}`, `GET /store/delivery-methods`, `POST /store/products/check` and `GET /store/payment-providers` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
-  the key `dev-key-storefront`, whose role `dev-storefront` allows only these ops, save for the payment providers, and the customer's own account and address book, for a key that sits in a browser.
-  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap. A
-  real host makes its own role and key on the API keys admin page, and adds `store.listDeliveryMethods` and `store.checkProducts` to it for the cart and checkout pages.
+  the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
+  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
+- **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
+
+  | For | Operations |
+  |---|---|
+  | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.checkProducts` |
+  | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.getMyOrder`, `store.cancelOrder` |
+  | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
+  | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
+
+  Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
+  **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
+  A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

@@ -59,9 +59,9 @@ fn dev_seed_role_and_key_contract() {
 }
 
 /// The storefront key is public, so its role holds the public catalogue reads and the operations a
-/// signed-in customer runs on their own account, each of which needs a user, and nothing else.
+/// customer runs on their own account and orders, each of which needs a user, and nothing else.
 #[test]
-fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops() {
+fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_ops() {
     let policy = DEV_SEED_ROLES
         .iter()
         .find(|(name, _)| *name == "dev-storefront")
@@ -74,6 +74,11 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops
         ("store.getFamily", "none"),
         ("store.listDeliveryMethods", "none"),
         ("store.checkProducts", "none"),
+        ("store.listPaymentProviders", "none"),
+        ("store.startCheckout", "user"),
+        ("store.beginPayment", "user"),
+        ("store.getMyOrder", "user"),
+        ("store.cancelOrder", "user"),
         ("accounts.me", "user"),
         ("accounts.customerProfile", "user"),
         ("accounts.updateCustomerProfile", "user"),
@@ -85,6 +90,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops
         ("shipping.addAddress", "user"),
         ("shipping.updateAddress", "user"),
         ("shipping.deleteAddress", "user"),
+        ("shipping.setAddress", "user"),
     ];
     assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
     for (method, auth) in pinned {
@@ -94,7 +100,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops
             .unwrap_or_else(|| panic!("{method} is not a served operation"));
         assert_eq!(
             op.auth, auth,
-            "{method}: the catalogue answers a visitor who is not signed in, an account operation only a user"
+            "{method}: the catalogue answers a visitor who is not signed in, a customer's own operation only a user"
         );
     }
 }
@@ -163,9 +169,6 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
 
-const CHECKOUT_PAGES: &str =
-    "the dev role's policy is at its size cap; the storefront role takes it with the page that pays";
-
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 
 /// The converse of the containment above, and the drift this module could not otherwise
@@ -222,8 +225,8 @@ const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.getFamily", STOREFRONT_ONLY),
     ("store.listDeliveryMethods", STOREFRONT_ONLY),
     ("store.checkProducts", STOREFRONT_ONLY),
-    ("store.listPaymentProviders", CHECKOUT_PAGES),
-    ("store.cancelOrder", CHECKOUT_PAGES),
+    ("store.listPaymentProviders", STOREFRONT_ONLY),
+    ("store.cancelOrder", STOREFRONT_ONLY),
 ];
 
 // ---- Integration: the Keys capability over the live store ------------------

@@ -25,13 +25,18 @@ use crate::{pass_nonce, Ctx, Proof};
 pub(super) const STOREFRONT_KEY: &str = "dev-key-storefront";
 
 /// What the storefront key may call; [SF3] expects a 403 for every other operation.
-const STOREFRONT_OPS: [&str; 17] = [
+const STOREFRONT_OPS: [&str; 23] = [
     "store.listProducts",
     "store.getProduct",
     "store.listFamilies",
     "store.getFamily",
     "store.listDeliveryMethods",
     "store.checkProducts",
+    "store.listPaymentProviders",
+    "store.startCheckout",
+    "store.beginPayment",
+    "store.getMyOrder",
+    "store.cancelOrder",
     "accounts.me",
     "accounts.customerProfile",
     "accounts.updateCustomerProfile",
@@ -43,6 +48,7 @@ const STOREFRONT_OPS: [&str; 17] = [
     "shipping.addAddress",
     "shipping.updateAddress",
     "shipping.deleteAddress",
+    "shipping.setAddress",
 ];
 
 const CURRENCY: &str = "EUR";
@@ -370,7 +376,7 @@ fn filled(path: &str) -> String {
 }
 
 /// [SF3] every operation the gateway serves, called with the storefront key and no bearer. The key
-/// is judged before the bearer and the body, so nothing runs behind a refusal; an own-account
+/// is judged before the bearer and the body, so nothing runs behind a refusal; a customer's own
 /// operation gets past the key and stops at the missing bearer.
 async fn key_policy(ctx: &Ctx, cat: &Catalogue, p: &mut Proof) -> Result<()> {
     let mut wrong = Vec::new();
@@ -395,7 +401,7 @@ async fn key_policy(ctx: &Ctx, cat: &Catalogue, p: &mut Proof) -> Result<()> {
         .filter(|m| !opscatalog::OPERATIONS.iter().any(|op| op.method == *m))
         .collect();
     p.check(
-        "[SF3] the storefront key is refused with 403 on every operation but the catalogue reads and the own-account ones",
+        "[SF3] the storefront key is refused with 403 on every operation but the public reads and the customer's own ones",
         wrong.is_empty() && unserved.is_empty() && refused > 0,
         format!("refused={refused} wrong={wrong:?} unserved={unserved:?}"),
     );
