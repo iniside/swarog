@@ -46,7 +46,9 @@ To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute p
 
 Sign-in and registration (`src/live/account/`) use the server's shop session routes
 (`docs/reference/accounts-oidc.md`); a server without them shows no sign-in link. A signed-in customer has pages for
-the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion.
+the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion. `/forgot`
+asks for a password reset; `/reset` and `/verify` are where the mailed links lead, and take the token out of the address
+before anything else runs.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.

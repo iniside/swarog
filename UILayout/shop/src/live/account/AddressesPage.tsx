@@ -60,8 +60,8 @@ export function AddressesPage() {
     setRemoving((now) => (now?.turn === turn ? undefined : now));
   }
 
-  const add = (
-    <Button onClick={() => open('new')} className="self-start">
+  const add = (className?: string) => (
+    <Button onClick={() => open('new')} className={className}>
       {text.addAddress}
     </Button>
   );
@@ -80,10 +80,10 @@ export function AddressesPage() {
       <StateView state={state} reload={retry} skeleton={<Skeleton className="h-40 w-full" label={text.loading} />}>
         {(addresses) =>
           addresses.length === 0 ? (
-            <Empty title={text.emptyTitle} body={text.emptyBody} action={add} />
+            <Empty title={text.emptyTitle} body={text.emptyBody} action={add()} />
           ) : (
             <>
-              {addresses.length < MAX_ADDRESSES ? add : <p className="text-muted">{text.full}</p>}
+              {addresses.length < MAX_ADDRESSES ? add('self-start') : <p className="text-muted">{text.full}</p>}
               <ul aria-label={text.listLabel} className="grid gap-4 md:grid-cols-2">
                 {addresses.map((saved) => (
                   <li key={saved.id} className={`flex flex-col gap-4 rounded-skin border-skin bg-surface p-5 ${saved.is_default ? 'border-accent' : 'border-line'}`}>

@@ -47,6 +47,7 @@ function shop({ book = [] as SavedAddress[], readOnly = true } = {}) {
     }
     const entry = (body as { entry?: SavedAddress } | undefined)?.entry;
     if (method === 'POST' && entry) server.book = [...server.book, { ...entry, id: `new-${server.writes.length}` }];
+    if (method === 'PUT' && entry) server.book = server.book.map((a) => (url.endsWith(a.id) ? { ...entry, id: a.id, is_default: a.is_default || entry.is_default } : a));
     if (server.lost > 0) {
       server.lost -= 1;
       throw new TypeError('timed out');
@@ -204,6 +205,56 @@ describe('what arrives late', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(server.writes.map((w) => w.method)).toEqual(['POST', 'PUT']);
     expect(server.writes[1]).toMatchObject({ url: '/shipping/addresses/new-1', body: { entry: { address: { line1: 'Krzywa 9' } } } });
+  });
+
+  const box = () => screen.getByLabelText('Use as my default address') as HTMLInputElement;
+  const lostTitle = () => screen.findByText('We could not confirm the save');
+
+  it('a value typed back after a lost update is written again, not taken as saved', async () => {
+    const server = shop({ book: [saved('a', true)] });
+    await open('/account/addresses');
+    await screen.findByText('Label a');
+    press('Add address');
+    fillAddress();
+    server.lost = 1;
+    server.down = true;
+    press('Save');
+    await lostTitle();
+    server.down = false;
+    // Found in the book, and the change to it goes unanswered.
+    fill('City', 'Gdansk');
+    server.lost = 1;
+    press('Save');
+    await waitFor(() => expect(server.book[1]!.address.city).toBe('Gdansk'));
+    await lostTitle();
+    fill('City', 'Lodz');
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.book[1]!.address.city).toBe('Lodz');
+  });
+
+  it.each(['add', 'update'])('a default unticked after a lost %s is not reported as saved', async (how) => {
+    const server = shop({ book: [saved('a', true), saved('b')] });
+    await open('/account/addresses');
+    await screen.findByText('Label b');
+    if (how === 'add') {
+      press('Add address');
+      fillAddress();
+      server.down = true;
+    } else press('Edit the address Label b');
+    fireEvent.click(box());
+    server.lost = 1;
+    press('Save');
+    await lostTitle();
+    server.down = false;
+    fireEvent.click(box());
+    press('Save');
+    expect((await screen.findByText(/stays the default/)).textContent).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    // It shows what the book holds, and saving that closes.
+    expect(box().checked).toBe(true);
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('a saved profile keeps what was typed while it was on its way', async () => {

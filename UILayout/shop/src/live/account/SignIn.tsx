@@ -5,6 +5,7 @@ import { Banner } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
 import { useText } from '../../i18n/core';
 import { SignedOutOnly, useAuthForm } from './Form';
+import { mailText } from './mailText';
 import { AuthFrame, PasswordInput } from './Frame';
 import { isAddress } from './rules';
 import { securityText } from './securityText';
@@ -14,6 +15,7 @@ import { accountText } from './text';
 export function SignIn() {
   const text = useText(accountText);
   const security = useText(securityText);
+  const mail = useText(mailText);
   const { note } = useAccount();
   const { state } = useLocation();
   const [email, setEmail] = useState('');
@@ -46,6 +48,9 @@ export function SignIn() {
           {form.alert}
           <Input id="email" name="email" type="email" autoComplete="username" required label={text.email} value={email} error={form.errors.email} onChange={(e) => setEmail(e.target.value)} />
           <PasswordInput id="password" name="password" autoComplete="current-password" required label={text.password} value={password} error={form.errors.password} onChange={(e) => setPassword(e.target.value)} />
+          <Link to="/forgot" className="focus-ring inline-flex min-h-11 items-center self-start rounded-sm type-small font-semibold underline">
+            {mail.forgot}
+          </Link>
           <Button type="submit" loading={form.busy}>
             {text.signIn}
           </Button>

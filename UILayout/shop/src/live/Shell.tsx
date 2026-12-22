@@ -7,6 +7,7 @@ import { useI18n, useText } from '../i18n/core';
 import { applySettings, useSettings } from '../state/settings';
 import type { Mode } from '../state/settings';
 import { HeaderAccount } from './account/HeaderAccount';
+import { RegisteredNotice } from './account/RegisteredNotice';
 import { liveText } from './text';
 
 export function Shell() {
@@ -48,6 +49,7 @@ export function Shell() {
         </div>
       </header>
       <main id="main" className="mx-auto w-full max-w-screen-2xl px-4 py-8">
+        <RegisteredNotice />
         {/* One key for every product address, and one for the account: moving within either must not remount the page and drop focus. */}
         <PageBoundary key={pathname.startsWith('/product/') ? '/product' : pathname.startsWith('/account') ? '/account' : pathname}>
           <Outlet />

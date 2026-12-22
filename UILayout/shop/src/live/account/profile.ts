@@ -15,14 +15,16 @@ export interface Profile {
   details: Details;
   /** The contact email is the sign-in email. */
   emailReadOnly: boolean;
+  /** The contact email was proven by a mailed link. */
+  verified: boolean;
 }
 
 const EMPTY: Details = { contact_email: '', first_name: '', last_name: '', phone: '', language: '' };
 
 function read(view: unknown): Profile {
   // Whatever else the server holds goes back with the next save.
-  const { contact_email_read_only: readOnly, contact_email_verified_at: _, ...details } = view as Record<string, unknown>;
-  return { details: { ...EMPTY, ...(details as Partial<Details>) }, emailReadOnly: readOnly === true };
+  const { contact_email_read_only: readOnly, contact_email_verified_at: verifiedAt, ...details } = view as Record<string, unknown>;
+  return { details: { ...EMPTY, ...(details as Partial<Details>) }, emailReadOnly: readOnly === true, verified: Boolean(verifiedAt) };
 }
 
 export const loadProfile = async () => read(await send('GET', PATH));

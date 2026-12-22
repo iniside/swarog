@@ -1,15 +1,17 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Input, Select } from '@kovan/ds/components/Field';
 import { StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
+import { EmailStatus } from './EmailStatus';
 import { useSaveForm } from './Form';
 import { pagesText, refusalBody, tooLong } from './pagesText';
 import { loadProfile, saveProfile } from './profile';
 import type { Details, Profile } from './profile';
 import { clean, isAddress } from './rules';
+import { useAccount } from './session';
 
 export function ProfilePage() {
   const text = useText(pagesText);
@@ -31,6 +33,27 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
   const text = useText(pagesText);
   const [details, setDetails] = useState(loaded.details);
   const [done, setDone] = useState(false);
+  // What the server holds about the address, which may differ from what is typed.
+  const [email, setEmail] = useState({ address: loaded.details.contact_email, verified: loaded.verified });
+  const newest = useRef(0);
+  const take = (turn: number, held: Profile) => {
+    if (turn === newest.current) setEmail({ address: held.details.contact_email, verified: held.verified });
+  };
+  /** A failed read leaves what is shown. */
+  const reread = () => {
+    const turn = ++newest.current;
+    void loadProfile().then(
+      (held) => take(turn, held),
+      () => {},
+    );
+  };
+  const { verified } = useAccount();
+  const seen = useRef(verified);
+  useEffect(() => {
+    if (seen.current === verified) return;
+    seen.current = verified;
+    reread();
+  }, [verified]);
   // Whether anything was typed since the save that is on its way.
   const typed = useRef(false);
   const change = (key: keyof Details) => (event: { target: { value: string } }) => {
@@ -61,7 +84,10 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
     save: async () => {
       const sent = details;
       typed.current = false;
-      const held = (await saveProfile(cleaned())).details;
+      const turn = ++newest.current;
+      const profile = await saveProfile(cleaned());
+      take(turn, profile);
+      const held = profile.details;
       // What was typed meanwhile stays; every other field shows what the server holds.
       setDetails((now) => Object.fromEntries(Object.entries(held).map(([key, value]) => [key, now[key as keyof Details] === sent[key as keyof Details] ? value : now[key as keyof Details]])) as unknown as Details);
     },
@@ -101,6 +127,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
         error={form.errors.contact_email}
         onChange={change('contact_email')}
       />
+      {email.address && <EmailStatus key={email.address} email={email.address} verified={email.verified} reread={reread} />}
       <Input id="phone" type="tel" autoComplete="tel" label={text.phone} hint={text.phoneHint} value={details.phone} error={form.errors.phone} onChange={change('phone')} />
       <Select
         id="language"

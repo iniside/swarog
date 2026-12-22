@@ -106,6 +106,7 @@ function accounts({ provider = 'password' } = {}) {
 }
 
 const PASSWORD = '/accounts/session/password';
+const DOUBT = 'kovan-delete-unanswered';
 const tabs: Session[] = [];
 async function tab() {
   vi.resetModules();
@@ -439,12 +440,26 @@ describe('deleting the account', () => {
     const { server } = await page();
     await loseEverything(server);
     await screen.findByRole('alert');
-    expect({ ...sessionStorage }).toEqual({ 'kovan-delete-unanswered': '1' });
+    expect(localStorage.getItem(DOUBT)).toBe('1');
     cleanup();
     server.fail[REFRESH] = undefined;
     await open('/account/delete');
     await heading('You are signed out');
-    expect({ ...sessionStorage }).toEqual({});
+    expect(localStorage.getItem(DOUBT)).toBeNull();
+  });
+
+  it('claims nothing in a second tab either, which was not the one that tried', async () => {
+    const { server } = await page();
+    const second = await tab();
+    second.start();
+    await waitFor(() => expect(state(second).status).toBe('signedIn'));
+    await loseEverything(server);
+    await screen.findByRole('alert');
+    server.down = true;
+    // jsdom gives both tabs one sessionStorage; a browser does not.
+    sessionStorage.clear();
+    expect(await second.deleteAccount(503)).toBe('unknown');
+    expect(await second.deleteAccount({ key: 'browser-key', ticket: 'ticket-1' })).toBe('unknown');
   });
 
   it('drops the doubt once a refresh shows the account is there', async () => {
@@ -452,7 +467,7 @@ describe('deleting the account', () => {
     server.fail['/accounts/delete'] = 0;
     await confirm();
     await screen.findByRole('alert');
-    expect({ ...sessionStorage }).toEqual({});
+    expect(localStorage.getItem(DOUBT)).toBeNull();
   });
 
   it('moves the focus to the confirmation and holds Cancel while the deletion runs', async () => {

@@ -30,5 +30,5 @@ export const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v
 export function returnPath(state: unknown): string {
   const from = (state as { from?: unknown } | null)?.from;
   if (typeof from !== 'string' || !from.startsWith('/') || from.startsWith('//') || from.includes('\\')) return '/account';
-  return /^\/(signin|register)([/?#]|$)/.test(from) ? '/account' : from;
+  return /^\/(signin|register|forgot|reset|verify)([/?#]|$)/.test(from) ? '/account' : from;
 }

@@ -13,6 +13,9 @@ const CHANNEL = 'kovan-session';
 // A flag only, nothing about the user: a deletion may have happened and this tab was not told.
 const DOUBT = 'kovan-delete-unanswered';
 
+/** No answer, or one that leaves open whether the server carried the request out. 503 is said before anything changes. */
+export const answerLost = (status: number) => status === 0 || status === 500 || status === 502 || status === 504;
+
 /** `off`: this server has no accounts. `unreachable`: it did not say who the visitor is. */
 export type Status = 'checking' | 'signedOut' | 'signedIn' | 'off' | 'unreachable';
 
@@ -27,6 +30,10 @@ export interface AccountState {
   /** The session this tab is signed in with, as `listSessions` names it. */
   sid?: string;
   note?: Note;
+  /** This tab has just registered: the customer is told about the mail. */
+  registered?: boolean;
+  /** Grows when an email was verified, here or in another tab: a page showing that reads again. */
+  verified?: number;
 }
 
 /** An answer of 0 is a request nobody answered. */
@@ -37,7 +44,7 @@ export class SessionError extends Error {
   }
 }
 
-type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout' | 'password';
+type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout' | 'password' | 'password/reset-request' | 'password/reset' | 'email/verification';
 
 /** The access token is a JWT; its `sid` claim names the session. */
 function sidOf(access: string): string | undefined {
@@ -73,17 +80,17 @@ export function createSession() {
   let started = false;
   const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CHANNEL);
 
-  // Kept in the tab's storage too, so it outlives a reload.
+  // Kept in the browser's storage, so it outlives a reload and every tab knows of it.
   let doubted = false;
   function doubt(now?: boolean): boolean {
+    if (now !== undefined) doubted = now;
     try {
-      if (now === true) sessionStorage.setItem(DOUBT, '1');
-      else if (now === false) sessionStorage.removeItem(DOUBT);
-      else doubted ||= sessionStorage.getItem(DOUBT) !== null;
+      if (now === true) localStorage.setItem(DOUBT, '1');
+      else if (now === false) localStorage.removeItem(DOUBT);
+      else return localStorage.getItem(DOUBT) !== null;
     } catch {
       // Memory alone then.
     }
-    if (now !== undefined) doubted = now;
     return doubted;
   }
 
@@ -94,7 +101,7 @@ export function createSession() {
       doubt(false);
     }
     token = '';
-    state.setState({ status, userId: '', sid: undefined, ...(note && { note }) });
+    state.setState({ status, userId: '', sid: undefined, registered: undefined, ...(note && { note }) });
   }
 
   /** The status an answer stands for: a 200 without a session is a failed answer. */
@@ -105,7 +112,7 @@ export function createSession() {
     token = access;
     // A live session: the account was not deleted.
     doubt(false);
-    state.setState({ status: 'signedIn', userId, sid: sidOf(access), note: undefined });
+    state.setState({ status: 'signedIn', userId, sid: sidOf(access), note: undefined, ...(state.getState().userId !== userId && { registered: undefined }) });
     return 200;
   }
 
@@ -149,9 +156,12 @@ export function createSession() {
     return inFlight;
   }
 
+  const noteVerified = () => state.setState((now) => ({ verified: (now.verified ?? 0) + 1 }));
+
   // Another tab signed in or out. The message carries no token: the cookie says who is signed in now.
   if (channel) {
     channel.onmessage = ({ data }) => {
+      if (data === 'verified') return noteVerified();
       if (data !== 'in' && data !== 'out') return;
       if (data === 'out' && state.getState().status === 'signedIn') drop('signedOut');
       void rotate();
@@ -176,7 +186,10 @@ export function createSession() {
         const answer = await call(route, body);
         const status = adopt(answer);
         if (status !== 200) refused?.(String((answer.data as { err?: unknown } | null | undefined)?.err ?? ''));
-        if (status === 200) channel?.postMessage('in');
+        if (status === 200) {
+          state.setState({ registered: route === 'register' || undefined });
+          channel?.postMessage('in');
+        }
         // A closed registration is a 404 of its own; on the other routes it means there are no accounts.
         else if (status === 404 && route !== 'register') drop('off');
         return status;
@@ -205,8 +218,7 @@ export function createSession() {
         const answer = await call('password', { current_password: current, new_password: next }, TIMEOUT_MS, token);
         const status = adopt(answer);
         if (status === 200) channel?.postMessage('in');
-        // 503 is said before anything changes.
-        else if (status === 0 || status === 500 || status === 502 || status === 504) {
+        else if (answerLost(status)) {
           await call('logout', {});
           drop('signedOut', 'passwordUnanswered');
           channel?.postMessage('out');
@@ -254,6 +266,48 @@ export function createSession() {
     },
 
     clearNote: () => state.setState({ note: undefined }),
+
+    dismissRegistered: () => state.setState({ registered: undefined }),
+
+    /** Answers the route's status; 202 is taken, whoever the address belongs to. */
+    requestReset: async (email: string) => (await call('password/reset-request', { email })).status,
+
+    /**
+     * Answers the route's status; 204 is a new password. It signs nobody in and ends every session of
+     * that account, so the browser asks who it is still signed in as, also when the answer was lost.
+     */
+    resetPassword(link: string, next: string): Promise<number> {
+      return browserLock(async () => {
+        const { status } = await call('password/reset', { token: link, new_password: next });
+        if (status === 204 || answerLost(status)) {
+          await renew();
+          // The other tabs ask too.
+          channel?.postMessage('in');
+        }
+        return status;
+      });
+    },
+
+    /** Answers the route's status; 204 is verified. It needs no session. */
+    async verifyEmail(link: string): Promise<number> {
+      const { status } = await call('email/verification', { token: link });
+      if (status === 204) {
+        noteVerified();
+        channel?.postMessage('verified');
+      }
+      return status;
+    },
+
+    /** Asks for the signed-in customer's verification mail; answers the route's status, 202 is taken. */
+    async requestVerification(): Promise<number> {
+      try {
+        const headers = { 'Content-Type': 'application/json', 'X-Swarog-Session': '1' };
+        return (await this.authorized('/accounts/session/email/verification-request', { method: 'POST', headers, body: '{}' })).status;
+      } catch (error) {
+        if (error instanceof SessionError) return error.status;
+        throw error;
+      }
+    },
 
     /** An operation as the signed-in user: a 401 refreshes once and repeats once. */
     async authorized(url: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {

@@ -3,7 +3,7 @@ import { Check, Circle } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
 import { Input } from '@kovan/ds/components/Field';
-import { useText } from '../../i18n/core';
+import { useI18n, useText } from '../../i18n/core';
 import { SignedOutOnly, useAuthForm } from './Form';
 import type { Refusal } from './Form';
 import { AuthFrame, PasswordInput } from './Frame';
@@ -14,6 +14,7 @@ import { accountText } from './text';
 export function Register() {
   const text = useText(accountText);
   const { state } = useLocation();
+  const { lang } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -23,7 +24,7 @@ export function Register() {
       email: !email.trim() ? text.emailRequired : !isEmail(email) ? text.emailInvalid : undefined,
       password: password ? undefined : text.passwordRequired,
     }),
-    send: () => session.signIn('register', { email: email.trim(), password, display_name: name.trim() }, (said) => (reason.current = said)),
+    send: () => session.signIn('register', { email: email.trim(), password, display_name: name.trim(), language: lang }, (said) => (reason.current = said)),
     refusal: (status): Refusal => {
       // accounts answers 409 for a taken email and for a public name with no free handle.
       if (status === 409 && reason.current.includes('free handle')) return { title: text.nameTaken, body: text.nameTakenBody };

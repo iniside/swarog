@@ -36,6 +36,9 @@ const lost = (error: unknown) => statusOf(error) === 0 || statusOf(error) >= 500
 /** Whether `saved` holds what `sent` holds. */
 const holds = (saved: SavedAddress, sent: Entry) => saved.label === sent.label && KEYS.every((key) => key === 'label' || saved.address[key] === sent.address[key]);
 
+/** The customer unticked the default, but the book already holds this address as it: a save never takes that away. */
+const DEFAULT_STAYS = -1;
+
 /** `existing` is absent for a new address; `known` are the ids listed when it opened; `first` when the book is empty. */
 export function AddressDialog({ existing, known, first, onClose, onSaved, onRefused }: { existing?: SavedAddress; known: string[]; first: boolean; onClose: () => void; onSaved: () => void; onRefused: (status: number) => void }) {
   const text = useText(pagesText);
@@ -71,24 +74,38 @@ export function AddressDialog({ existing, known, first, onClose, onSaved, onRefu
     unanswered.current = undefined;
     return landed.current;
   };
-  /** Nothing is reported saved until the book holds what the form says. */
-  const bringUpToDate = async (saved: SavedAddress) => {
+  // A save without an answer may have made the address the default.
+  const askedDefault = useRef(false);
+  const update = async (id: string, sent: Entry) => {
+    try {
+      await updateAddress(id, sent);
+    } catch (error) {
+      if (lost(error)) askedDefault.current ||= sent.is_default;
+      throw error;
+    }
+  };
+  /** Nothing is reported saved until the book holds what the form says: after a lost answer only the book knows. */
+  const bringUpToDate = async (id: string) => {
+    const held = (await listAddresses()).find((saved) => saved.id === id);
+    if (!held) throw new Refused(404);
     const now = current.current();
-    if (!holds(saved, now) || (now.is_default && !saved.is_default)) await updateAddress(saved.id, now);
+    if (!holds(held, now) || (now.is_default && !held.is_default)) await update(id, now);
+    if (askedDefault.current && held.is_default && !now.is_default) throw new Refused(DEFAULT_STAYS);
   };
   const add = async () => {
     // A failed read leaves the add in doubt and unsent.
     if (unanswered.current) await arrived().catch(() => Promise.reject(new Refused(0)));
-    if (landed.current) return bringUpToDate(landed.current);
+    if (landed.current) return bringUpToDate(landed.current.id);
     const sent = { entry: entry(), known };
     try {
       await addAddress(sent.entry);
     } catch (error) {
       if (!lost(error)) throw error;
       unanswered.current = sent;
+      askedDefault.current ||= sent.entry.is_default;
       const found = await arrived().catch(() => undefined);
       if (!found) throw error;
-      await bringUpToDate(found);
+      await bringUpToDate(found.id);
     }
   };
 
@@ -103,9 +120,18 @@ export function AddressDialog({ existing, known, first, onClose, onSaved, onRefu
           return [`address-${key}`, tooLong(value, bytes) ? text.tooLong : undefined];
         }),
       ),
-    save: () => (existing ? updateAddress(existing.id, entry()) : add()),
+    save: () => {
+      if (!existing) return add();
+      // A default asked for in a lost save may have been taken: unticking it then needs the book's word.
+      return askedDefault.current && !asDefault ? bringUpToDate(existing.id) : update(existing.id, entry());
+    },
     saved: onSaved,
-    refused: (status) => onRefused(status),
+    refused: (status) => {
+      if (status !== DEFAULT_STAYS) return onRefused(status);
+      setAsDefault(true);
+      // The list is read again, as after a save that may have happened.
+      onRefused(0);
+    },
   });
 
   return (
@@ -128,8 +154,8 @@ export function AddressDialog({ existing, known, first, onClose, onSaved, onRefu
       <form id="address-form" noValidate onSubmit={(event) => void form.submit(event)} className="grid gap-4 sm:grid-cols-2">
         {form.status !== undefined && (
           <div ref={form.alert} tabIndex={-1} className="focus-ring rounded-skin sm:col-span-2">
-            <Banner tone="danger" title={text.addressFailed}>
-              {form.status === 409 ? text.full : refusalBody(text, form.status)}
+            <Banner tone="danger" title={form.status === DEFAULT_STAYS ? text.defaultStaysTitle : form.status === 0 || form.status >= 500 ? text.addressUnsure : text.addressFailed}>
+              {form.status === 409 ? text.full : form.status === DEFAULT_STAYS ? text.defaultStays : refusalBody(text, form.status)}
             </Banner>
           </div>
         )}
