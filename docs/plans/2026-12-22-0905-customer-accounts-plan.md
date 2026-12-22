@@ -1,5 +1,5 @@
 # Customer accounts in the shop: sign-in, profile, addresses and password reset
-Version: 2
+Version: 4
 
 Priority: next
 Area: store
@@ -82,7 +82,9 @@ mail in Polish or English by the profile's language; registration still says tha
 
 ### Waits for the owner
 
-- Step 7 adds `mail` to `profile-shop`; steps 7 to 9 do not start before the owner agrees. Until then the pages offer no reset link.
+- Decided 2026-12-22, "tak, mozesz ten modul zrobic nawet ogolny i tak bedzie potrzebny przy innych systemach": `mail` joins
+  `profile-shop`, and it stays general. The sender writes subject and body in the reader's language; `mail` learns nothing about the
+  shop, accounts or tokens. What a second sender would need too belongs in `mail`, what only one needs stays with the sender.
 - Whether guests may buy, and whether an order needs a verified email, is decided before Shop 3; nothing here depends on it.
 - On the live host: open registration, the shop client and the settings of D1a, the new storefront policy, the mail settings, an SMTP
   account and DNS records.
@@ -171,12 +173,3 @@ A `splitproof` check: register, refresh by cookie, save an address and delete th
 plan. The proof fleet sets D1a on `accounts-svc`. Part of the owner's shared test run at the end.
 
 Done when splitproof and the full verify are green.
-
-## Waits for the owner
-
-- Decided 2026-12-22, "tak, mozesz ten modul zrobic nawet ogolny i tak bedzie potrzebny przy innych systemach": `mail` joins
-  `profile-shop`, and it stays general. The sender writes subject and body in the reader's language; `mail` learns nothing about the
-  shop, accounts or tokens. What a second sender would need too belongs in `mail`, what only one needs stays with the sender.
-- Whether guests may buy, and whether an order needs a verified email, is decided before Shop 3; nothing here depends on it.
-- On the live host: open registration, the shop client and the settings of D1a, the new storefront policy, the mail settings, an SMTP
-  account and DNS records.
