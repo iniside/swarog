@@ -1,5 +1,5 @@
 # Code owners per path
-Version: 1
+Version: 2
 
 Priority: next
 Area: lore
@@ -28,7 +28,7 @@ Excluded: a file with the owners in the repository, teams, owners per target bra
   Rights of owners who are not reviewers are read only by `rules` and by a signed-in `get` for its unmet rules, a few at a time; `list` and `publicGet` never read them.
 - **D5 What a rule waits for:** an approval at the current head by an owner who may still review. The same approval counts toward the number of approvals. A rule is also met when the author is one of its owners: the owner knows of the change. An owner's agent is not the owner.
 - **D6 What lifts it:** the same as the approvals: the author's override, the round limit, and "Review required" switched off. Changes requested still block as today.
-  Consequence of the round limit (2 verdicts of one reviewer by default): an agent reviewer's second verdict lifts every owner rule although no owner has looked. This follows the owner's ruling of 2026-12-22 for approvals; **to be confirmed for owners.**
+  Consequence of the round limit (2 verdicts of one reviewer by default): an agent reviewer's second verdict lifts every owner rule although no owner has looked. The owner accepted this for owner rules too (2026-12-22, approval of this plan).
 - **D7 Which rules a request touches** is answered by lorehub: a new method of its `Revisions` capability takes the two heads and the patterns, and answers for each pattern whether a changed path matches, with a count and one example path. It matches while it reads, so no list of paths crosses the processes and nothing is cut at a limit.
   With a merge base in the first header it drops that stream and reads base -> source; a second header with a base again is an error. Without one the first diff is the answer. For a source that is already merged this can ask too much until review records the merge, never too little; revision numbers do not prove which head is the older one, so they decide nothing.
   Both paths of a move count. A renamed or deleted folder touches every pattern that could match something below it, also `**/*.umap`. A link is recognised by its node type: its mount path counts, links and entries below it do not.
