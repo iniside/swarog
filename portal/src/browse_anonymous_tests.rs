@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
+use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use lore_wire::lore::model::v1::{Address, Branch, Fragment};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
@@ -24,6 +24,7 @@ use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, Faults, REPO_TOKEN_PREFIX};
 use crate::limiter::LOGIN_BURST;
 use crate::lore::fake_lore::FakeLore;
+use crate::session::SESSION_COOKIE;
 
 /// Private: only in the signed-in user's list.
 const PRIVATE: &str = "fedcba9876543210fedcba9876543210";
@@ -724,6 +725,48 @@ async fn the_my_locks_page_and_both_lock_writes_still_redirect_a_visitor_to_logi
             "{path}"
         );
     }
+}
+
+#[tokio::test]
+async fn delete_merged_leads_to_sign_in_and_the_branches_page_stays_public() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, portal, session, _) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}/branches"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let next = format!("login?next=%2Fr%2F{SHARED}");
+    let post = |cookie: Option<String>| {
+        let mut request = Request::post(format!("/r/{SHARED}/branches/delete-merged"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"));
+        }
+        app.clone().oneshot(request.body(Body::from("csrf=x")).unwrap())
+    };
+    // No cookie, and the cookie of a session the portal no longer holds.
+    for cookie in [None, Some("gone".to_string())] {
+        let response = post(cookie).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], format!("/{next}"));
+    }
+
+    // An expired login the issuer cannot refresh for now: "Try again" leads to a page, not to the form's address.
+    {
+        let held = portal.sessions.get(&session, Instant::now()).unwrap();
+        let mut login = held.login.lock().await;
+        login.expires = Instant::now();
+        login.refresh_token = Some("refresh".to_string());
+    }
+    issuer.set_faults(Faults {
+        token_status: Some((StatusCode::SERVICE_UNAVAILABLE, None)),
+        ..Faults::default()
+    });
+    let response = post(Some(session.clone())).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let page = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    assert!(page.contains(&format!(r#"{next}""#)), "{page}");
 }
 
 #[tokio::test]

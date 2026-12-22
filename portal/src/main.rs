@@ -396,6 +396,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
                 auth::routes::require_session,
             )),
         )
+        .merge(
+            counted(history_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::require_session,
+            )),
+        )
         .merge(merge_request_public)
         .merge(review_public)
         .merge(

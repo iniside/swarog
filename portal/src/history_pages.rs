@@ -1,4 +1,4 @@
-//! The signed-in history routes: a branch's revision list, one revision with its diff and the
+//! The history routes: a branch's revision list, one revision with its diff and the
 //! branch list. Each reads through [`Repo`], builds a model in [`crate::pages_history`] and renders it; a
 //! Lore failure becomes the D6 page.
 
@@ -71,13 +71,17 @@ pub(crate) async fn gather<T>(reads: Vec<impl Future<Output = T>>, deadline: tok
     }
 }
 
-/// The routes, merged into the signed-in router.
-pub(crate) fn routes() -> Router<Arc<Portal>> {
+/// The pages, mounted with the browse routes, so a visitor may read them when an anonymous client is configured.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/r/{id}/history", get(history))
         .route("/r/{id}/rev/{signature}", get(revision))
         .route("/r/{id}/branches", get(branches))
-        .route("/r/{id}/branches/delete-merged", post(delete_merged))
+}
+
+/// The writes, mounted behind `require_session`.
+pub(crate) fn routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/branches/delete-merged", post(delete_merged))
 }
 
 #[derive(Deserialize)]
@@ -555,7 +559,7 @@ async fn branches(
 /// form carries the merge request, name and id of each, in that order; only the id of the request is sent to review.
 async fn delete_merged(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     params: Result<Query<BranchesParams>, QueryRejection>,
     Form(form): Form<Vec<(String, String)>>,
@@ -567,12 +571,9 @@ async fn delete_merged(
             .collect()
     };
     let csrf = values("csrf");
-    let Some(session) = session.as_deref() else {
-        return StatusCode::FORBIDDEN.into_response();
-    };
     if let Some(refusal) = checked(
         &portal,
-        session,
+        &session,
         csrf.first().map(String::as_str),
         &id,
         "delete merged branches",
@@ -602,13 +603,13 @@ async fn delete_merged(
                 OpError::Unavailable(_) | OpError::Failed(_) => Notice::new("warn", UNCONFIRMED),
                 OpError::Forbidden(_) => Notice::new("err", "Deleting a branch needs write access to this repository."),
                 OpError::Invalid(reason) => Notice::new("err", sentence(reason)),
-                _ => return failed(&portal, Some(session), &BrowseError::from(error)).await,
+                _ => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
             });
         }
     }
     let mut params = params.map(|Query(params)| params).unwrap_or_default();
     params.confirm = None;
-    branches_page(&portal, Some(session), &id, params, deleted).await
+    branches_page(&portal, Some(&session), &id, params, deleted).await
 }
 
 /// A row per branch asked, in order; a request the answer leaves out may have been deleted.

@@ -57,7 +57,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}", get(root))
         .route("/r/{id}/tree/{*path}", get(folder))
         .route("/r/{id}/blob/{*path}", get(file))
-        .merge(history_pages::routes())
+        .merge(history_pages::public_routes())
         .merge(home_pages::routes())
         .merge(crate::explore_pages::routes())
 }
