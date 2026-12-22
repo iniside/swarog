@@ -13,7 +13,7 @@ fn method_names_are_distinct_and_counted() {
         .collect();
     let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
     assert_eq!(names.len(), ops.len());
-    assert_eq!(ops.len(), 8);
+    assert_eq!(ops.len(), 9);
 }
 
 #[test]
@@ -47,6 +47,7 @@ fn delivery_routes_are_user_authenticated() {
         .collect();
     let expected: BTreeMap<String, (String, String)> = [
         ("shipping.setAddress", "PUT", "/shipping/orders/{id}/address"),
+        ("shipping.getMyShipment", "GET", "/shipping/orders/{id}/shipment"),
         ("shipping.myShipments", "POST", "/shipping/shipments/list"),
         ("shipping.myAddresses", "GET", "/shipping/addresses"),
         ("shipping.addAddress", "POST", "/shipping/addresses"),
@@ -69,6 +70,22 @@ fn set_address_takes_the_order_from_the_path() {
     let sources: BTreeMap<String, ArgSource> = op.args.into_iter().map(|a| (a.param, a.source)).collect();
     assert_eq!(sources["order_id"], ArgSource::Path { wildcard: "id".into() });
     assert!(!matches!(sources["address"], ArgSource::Path { .. }));
+}
+
+#[test]
+fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
+    let shipment = OrderShipment {
+        order_id: "o1".into(),
+        status: ShipmentStatus::Shipped,
+        tracking: "T-1".into(),
+        shipped_at: Some("2026-01-02T03:04:05.000006Z".into()),
+        delivered_at: None,
+        cancelled_at: None,
+        address: Address::default(),
+    };
+    let wire = serde_json::to_value(&shipment).unwrap();
+    assert!(wire.get("delivered_at").is_none() && wire.get("cancelled_at").is_none());
+    assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), shipment);
 }
 
 #[test]

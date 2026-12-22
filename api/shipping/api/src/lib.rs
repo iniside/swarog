@@ -128,6 +128,24 @@ pub struct ShipmentPage {
     pub next_cursor: String,
 }
 
+/// One order's shipment as its owner reads it: it never carries the order's email. `tracking` is
+/// empty until a tracking number is recorded. Each time is RFC 3339 in UTC, the first time the
+/// shipment took that status, absent when it never did; the time of a cancel by a refund is that of
+/// the refund.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderShipment {
+    pub order_id: String,
+    pub status: ShipmentStatus,
+    pub tracking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipped_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled_at: Option<String>,
+    pub address: Address,
+}
+
 /// What the fulfilling side (`erp`, the admin page) tells shipping and reads back.
 #[rpc(prefix = "shipping")]
 #[async_trait]
@@ -193,6 +211,18 @@ pub trait Delivery: Send + Sync {
         address: Address,
         email: Option<String>,
     ) -> Result<Shipment, Error>;
+
+    /// The shipment of one of the caller's orders, paid or not. An order without an address,
+    /// another user's and an unknown one are the same `Status::NotFound`.
+    #[http(
+        verb = "GET",
+        path = "/shipping/orders/{id}/shipment",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn get_my_shipment(&self, identity: Identity, order_id: String) -> Result<OrderShipment, Error>;
 
     /// The caller's shipments, one page, newest first. A paged read starts at an empty
     /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above

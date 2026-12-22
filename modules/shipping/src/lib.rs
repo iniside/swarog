@@ -16,6 +16,7 @@ pub mod conformance;
 mod fulfil;
 mod projection;
 mod service;
+mod shipment;
 mod status;
 
 pub use fulfil::FULFILLER;
@@ -274,6 +275,8 @@ impl Module for ShippingModule {
 mod address_book_tests;
 #[cfg(test)]
 mod email_tests;
+#[cfg(test)]
+mod shipment_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

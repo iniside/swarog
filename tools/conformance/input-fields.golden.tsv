@@ -236,6 +236,10 @@ lorehub.reviewerCandidates	repository	external
 lorehub.setStar	repository	external
 lorehub.setVisibility	repository	external
 lorehub.setWatch	repository	external
+lorehub.touchedPatterns	patterns	wire
+lorehub.touchedPatterns	repository	wire
+lorehub.touchedPatterns	source_head	wire
+lorehub.touchedPatterns	target_head	wire
 lorehub.unpin	repository	external
 lorehub.updateDetails	description	external
 lorehub.updateDetails	repository	external
@@ -376,6 +380,7 @@ shipping.addAddress	entry.address.recipient	external
 shipping.addAddress	entry.label	external
 shipping.addressFor	order_id	wire
 shipping.deleteAddress	address_id	external
+shipping.getMyShipment	order_id	external
 shipping.myShipments	cursor	external
 shipping.recordStatus	idempotency_key	wire
 shipping.recordStatus	order_id	wire
@@ -416,6 +421,7 @@ store.beginPayment	provider	external
 store.beginPayment	return_url	external
 store.cancelOrder	order_id	external
 store.checkProducts	product_ids	external
+store.findOrder	order_id	wire
 store.getFamily	family_id	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external

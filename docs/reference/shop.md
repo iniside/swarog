@@ -80,6 +80,13 @@ Order states (`api/store/api/src/lib.rs:82-89`): `pending`, `paid`, `fulfilled`,
 `cancelled`. An order also carries a set of attention reasons (`:95-100`): `out_of_stock`, `paid_after_cancel`,
 `refund_failed`, `payment_mismatch`.
 
+### The shipment of one order
+
+`GET /shipping/orders/{id}/shipment` (`shipping.getMyShipment`) answers the order's owner, paid or not: status, tracking
+number, address, and when it was shipped, delivered or cancelled. A time is the first one the shipment took that status,
+so a corrected tracking number moves nothing; a cancel by a refund has the refund's time. It never answers the email. An
+order without an address, another user's and an unknown one are the same `NotFound` (`modules/shipping/src/shipment.rs`).
+
 ### Stock
 
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
@@ -462,11 +469,13 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
+  | Following an order | `shipping.getMyShipment` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
+  Add `shipping.getMyShipment` only once every gateway, store and shipping process runs the release that has it.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
