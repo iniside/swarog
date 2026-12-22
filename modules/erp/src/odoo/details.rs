@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde_json::{json, Value};
-use storeapi::{AxisValue, LocalText, ProductGroup, MAX_PRODUCT_AXES};
+use serde_json::Value;
+use storeapi::{AxisValue, Category, LocalText, ProductGroup, MAX_PRODUCT_AXES};
 
-use super::{int, many2one, record_id, text, unexpected, Call, Row};
+use super::words::{known, missing, readable, Languages, Words};
+use super::{many2one, record_id, taxes, text, Call, Row};
 use crate::adapter::{ErpDetails, ErpError, ErpProduct};
 
 /// One value of a template's attribute line, as a variant holds it.
@@ -12,21 +13,26 @@ struct VariantValue {
     line: i64,
     /// The shared attribute value, the same on every template that uses it.
     value: i64,
-    name: String,
+    name: Words,
 }
 
 struct Attribute {
-    name: String,
+    name: Words,
     creates_variants: bool,
 }
 
 struct Variant<'a> {
     product: &'a ErpProduct,
     template: i64,
+    /// Odoo gives a variant its template's name and sales description.
+    name: Words,
+    description: Words,
     /// Every value of the variant, the ones that are alone on their line included.
     all: Vec<i64>,
     /// The values on lines with more than one, in Odoo's order of the lines.
     choices: Vec<i64>,
+    category: Option<i64>,
+    taxes: Vec<i64>,
 }
 
 /// A many2many field, a list of record ids; anything else is an unknown, not an empty list.
@@ -37,112 +43,100 @@ fn many2many(row: &Row, key: &str, model: &str) -> Result<Vec<i64>, ErpError> {
         .ok_or_else(|| missing(model, key))
 }
 
-fn missing(model: &str, key: &str) -> ErpError {
-    unexpected(&format!("{model}.search_read ({key})"))
-}
-
-fn label(name: &str) -> LocalText {
-    LocalText {
-        pl: Some(name.to_owned()),
-        en: None,
-    }
-}
-
 impl Call<'_> {
-    /// The records `ids` names, archived ones included; an error when Odoo leaves one out.
-    async fn records(&self, model: &str, ids: &BTreeSet<i64>, fields: &[&str]) -> Result<HashMap<i64, Row>, ErpError> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let found = self
-            .search_read(
-                model,
-                json!({
-                    "domain": [["id", "in", ids]],
-                    "fields": fields,
-                    "context": {"active_test": false},
-                }),
-            )
-            .await?;
-        let found: HashMap<i64, Row> = found
-            .into_iter()
-            .filter_map(|row| Some((int(&row, "id")?, row)))
-            .collect();
-        match ids.iter().find(|id| !found.contains_key(id)) {
-            Some(id) => Err(ErpError::Unavailable(format!(
-                "odoo {model}.search_read: record {id} is not in the answer"
-            ))),
-            None => Ok(found),
-        }
-    }
-
-    async fn variants<'a>(&self, products: &'a [ErpProduct]) -> Result<Vec<Variant<'a>>, ErpError> {
+    async fn variants<'a>(
+        &self,
+        products: &'a [ErpProduct],
+        languages: &Languages,
+    ) -> Result<Vec<Variant<'a>>, ErpError> {
         const MODEL: &str = "product.product";
         const TEMPLATE: &str = "product_tmpl_id";
         const ALL: &str = "product_template_attribute_value_ids";
         const CHOICES: &str = "product_template_variant_value_ids";
+        const CATEGORY: &str = "categ_id";
+        const TAXES: &str = "taxes_id";
         let ids = products
             .iter()
             .map(|p| record_id(&p.id))
             .collect::<Result<Vec<i64>, _>>()?;
-        let rows = self
-            .records(MODEL, &ids.iter().copied().collect(), &[TEMPLATE, ALL, CHOICES])
+        let found = self
+            .translated(
+                MODEL,
+                &ids.iter().copied().collect(),
+                &["name", "description_sale"],
+                &[TEMPLATE, ALL, CHOICES, CATEGORY, TAXES],
+                languages,
+            )
             .await?;
         products
             .iter()
             .zip(ids)
             .map(|(product, id)| {
-                let row = &rows[&id];
+                let record = &found[&id];
+                let row = &record.row;
+                let category = match known(row, CATEGORY, MODEL)? {
+                    Value::Bool(false) | Value::Null => None,
+                    _ => Some(many2one(row, CATEGORY).ok_or_else(|| missing(MODEL, CATEGORY))?),
+                };
                 Ok(Variant {
                     product,
                     template: many2one(row, TEMPLATE).ok_or_else(|| missing(MODEL, TEMPLATE))?,
+                    name: record.words("name", MODEL, languages)?,
+                    description: record.words("description_sale", MODEL, languages)?,
                     all: many2many(row, ALL, MODEL)?,
                     choices: many2many(row, CHOICES, MODEL)?,
+                    category,
+                    taxes: many2many(row, TAXES, MODEL)?,
                 })
             })
             .collect()
     }
 
-    async fn variant_values(&self, ids: &BTreeSet<i64>) -> Result<HashMap<i64, VariantValue>, ErpError> {
+    async fn variant_values(
+        &self,
+        ids: &BTreeSet<i64>,
+        languages: &Languages,
+    ) -> Result<HashMap<i64, VariantValue>, ErpError> {
         const MODEL: &str = "product.template.attribute.value";
         let record = |row: &Row, key: &str| many2one(row, key).ok_or_else(|| missing(MODEL, key));
-        self.records(
+        self.translated(
             MODEL,
             ids,
-            &[
-                "name",
-                "attribute_id",
-                "attribute_line_id",
-                "product_attribute_value_id",
-            ],
+            &["name"],
+            &["attribute_id", "attribute_line_id", "product_attribute_value_id"],
+            languages,
         )
         .await?
         .into_iter()
-        .map(|(id, row)| {
+        .map(|(id, value)| {
             Ok((
                 id,
                 VariantValue {
-                    attribute: record(&row, "attribute_id")?,
-                    line: record(&row, "attribute_line_id")?,
-                    value: record(&row, "product_attribute_value_id")?,
-                    name: text(&row, "name").ok_or_else(|| missing(MODEL, "name"))?,
+                    attribute: record(&value.row, "attribute_id")?,
+                    line: record(&value.row, "attribute_line_id")?,
+                    value: record(&value.row, "product_attribute_value_id")?,
+                    name: value.words("name", MODEL, languages)?,
                 },
             ))
         })
         .collect()
     }
 
-    async fn attributes(&self, ids: &BTreeSet<i64>) -> Result<HashMap<i64, Attribute>, ErpError> {
+    async fn attributes(
+        &self,
+        ids: &BTreeSet<i64>,
+        languages: &Languages,
+    ) -> Result<HashMap<i64, Attribute>, ErpError> {
         const MODEL: &str = "product.attribute";
-        self.records(MODEL, ids, &["name", "create_variant"])
+        self.translated(MODEL, ids, &["name"], &["create_variant"], languages)
             .await?
             .into_iter()
-            .map(|(id, row)| {
-                let mode = text(&row, "create_variant").ok_or_else(|| missing(MODEL, "create_variant"))?;
+            .map(|(id, attribute)| {
+                let mode = text(&attribute.row, "create_variant").ok_or_else(|| missing(MODEL, "create_variant"))?;
                 Ok((
                     id,
                     Attribute {
-                        name: text(&row, "name").ok_or_else(|| missing(MODEL, "name"))?,
+                        name: attribute.words("name", MODEL, languages)?,
                         creates_variants: mode != "no_variant",
                     },
                 ))
@@ -150,86 +144,182 @@ impl Call<'_> {
             .collect()
     }
 
-    /// The family of each product: its template, with the template's attributes that create
-    /// variants and have more than one value as the axes.
+    /// Each category's own name, which Odoo does not translate.
+    async fn categories(&self, ids: &BTreeSet<i64>) -> Result<HashMap<i64, Option<String>>, ErpError> {
+        const MODEL: &str = "product.category";
+        self.records(MODEL, ids, &["name"], None)
+            .await?
+            .into_iter()
+            .map(|(id, row)| Ok((id, readable(&row, "name", MODEL)?)))
+            .collect()
+    }
+
+    /// What Odoo knows of each product beyond price and stock, in at most nine calls whatever the
+    /// number of products.
     pub(super) async fn product_details(
         &self,
         products: &[ErpProduct],
     ) -> Result<BTreeMap<String, ErpDetails>, ErpError> {
-        let variants = self.variants(products).await?;
-        let values = self
-            .variant_values(
-                &variants
-                    .iter()
-                    .flat_map(|v| v.all.iter().chain(&v.choices))
-                    .copied()
-                    .collect(),
-            )
-            .await?;
-        let attributes = self.attributes(&values.values().map(|v| v.attribute).collect()).await?;
-        let creating = |ids: &[i64]| -> Vec<&VariantValue> {
-            ids.iter()
-                .map(|id| &values[id])
-                .filter(|v| attributes[&v.attribute].creates_variants)
-                .collect()
-        };
-
-        let mut lines: HashMap<i64, BTreeMap<i64, BTreeSet<i64>>> = HashMap::new();
-        let mut axes: HashMap<i64, BTreeSet<i64>> = HashMap::new();
-        for v in &variants {
-            for value in creating(&v.all) {
-                let of_template = lines.entry(v.template).or_default();
-                of_template.entry(value.attribute).or_default().insert(value.line);
-            }
-            let of_template = axes.entry(v.template).or_default();
-            of_template.extend(creating(&v.choices).iter().map(|value| value.attribute));
+        if products.is_empty() {
+            return Ok(BTreeMap::new());
         }
-        // Decided per template, so its variants stay together or all go alone.
-        let ungroupable = |template: i64| -> Option<String> {
-            let repeated = lines
-                .get(&template)
-                .and_then(|of| of.iter().find(|(_, lines)| lines.len() > 1));
-            if let Some((attribute, _)) = repeated {
-                let name = &attributes[attribute].name;
-                return Some(format!("the product lists attribute {name} more than once"));
-            }
-            let count = axes[&template].len();
-            (count > MAX_PRODUCT_AXES)
-                .then(|| format!("the product has {count} axes, and a group holds at most {MAX_PRODUCT_AXES}"))
-        };
+        let languages = self.languages().await?;
+        let variants = self.variants(products, &languages).await?;
+        let value_ids = variants
+            .iter()
+            .flat_map(|v| v.all.iter().chain(&v.choices))
+            .copied()
+            .collect();
+        let values = self.variant_values(&value_ids, &languages).await?;
+        let attributes = self
+            .attributes(&values.values().map(|v| v.attribute).collect(), &languages)
+            .await?;
+        let categories = self
+            .categories(&variants.iter().filter_map(|v| v.category).collect())
+            .await?;
+        let taxes = self
+            .taxes(&variants.iter().flat_map(|v| &v.taxes).copied().collect())
+            .await?;
 
+        let families = Families::of(&variants, &values, &attributes);
         Ok(variants
             .iter()
             .map(|v| {
-                let choices = creating(&v.choices);
                 let mut details = ErpDetails {
-                    title_values: choices.iter().map(|c| c.name.clone()).collect(),
+                    name: v.name.plain.clone(),
+                    description: v.description.plain.clone(),
                     ..ErpDetails::default()
                 };
-                if choices.is_empty() {
-                    return (v.product.id.clone(), details);
-                }
-                match ungroupable(v.template) {
-                    Some(why) => details.notes.push(format!("{why}: listed on its own")),
-                    None => {
-                        details.group = Some(ProductGroup {
-                            reference: v.template.to_string(),
-                            // Odoo gives a variant its template's name.
-                            name: v.product.title.clone(),
-                        });
-                        details.axes = choices
-                            .iter()
-                            .map(|c| AxisValue {
-                                axis: c.attribute.to_string(),
-                                value: c.value.to_string(),
-                                axis_label: label(&attributes[&c.attribute].name),
-                                value_label: label(&c.name),
+                details.texts.title = v.name.local.clone();
+                details.texts.description = v.description.local.clone();
+                families.place(v, &mut details);
+                if let Some(id) = v.category {
+                    match &categories[&id] {
+                        Some(name) => {
+                            details.category = Some(Category {
+                                reference: id.to_string(),
+                                name: LocalText {
+                                    pl: Some(name.clone()),
+                                    en: None,
+                                },
                             })
-                            .collect();
+                        }
+                        None => details
+                            .notes
+                            .push(format!("category left out: category {id} has no name")),
                     }
                 }
+                taxes::apply(&v.taxes.iter().map(|id| &taxes[id]).collect::<Vec<_>>(), &mut details);
                 (v.product.id.clone(), details)
             })
             .collect())
+    }
+}
+
+/// The families the listed variants make: a template each, with the template's attributes that
+/// create variants and have more than one value as the axes.
+struct Families<'a> {
+    values: &'a HashMap<i64, VariantValue>,
+    attributes: &'a HashMap<i64, Attribute>,
+    /// Why a template's variants cannot be grouped. Decided per template, so they stay together or
+    /// all go alone.
+    ungroupable: HashMap<i64, String>,
+}
+
+impl<'a> Families<'a> {
+    fn of(
+        variants: &[Variant],
+        values: &'a HashMap<i64, VariantValue>,
+        attributes: &'a HashMap<i64, Attribute>,
+    ) -> Families<'a> {
+        let mut families = Families {
+            values,
+            attributes,
+            ungroupable: HashMap::new(),
+        };
+        let mut lines: BTreeMap<(i64, i64), BTreeSet<i64>> = BTreeMap::new();
+        let mut axes: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+        for v in variants {
+            for value in families.creating(&v.all) {
+                lines
+                    .entry((v.template, value.attribute))
+                    .or_default()
+                    .insert(value.line);
+            }
+            for value in families.creating(&v.choices) {
+                axes.entry(v.template).or_default().insert(value.attribute);
+                let attribute = families.attribute_name(value.attribute);
+                let nameless = if attributes[&value.attribute].name.plain.is_none() {
+                    format!("{attribute} has no name")
+                } else if value.name.plain.is_none() {
+                    format!("a value of {attribute} has no name")
+                } else {
+                    continue;
+                };
+                families.ungroupable.insert(v.template, nameless);
+            }
+        }
+        for (template, axes) in axes.iter().filter(|(_, axes)| axes.len() > MAX_PRODUCT_AXES) {
+            let why = format!(
+                "the product has {} axes, and a group holds at most {MAX_PRODUCT_AXES}",
+                axes.len()
+            );
+            families.ungroupable.insert(*template, why);
+        }
+        for ((template, attribute), _) in lines.iter().filter(|(_, lines)| lines.len() > 1) {
+            let why = format!(
+                "the product lists {} more than once",
+                families.attribute_name(*attribute)
+            );
+            families.ungroupable.insert(*template, why);
+        }
+        families
+    }
+
+    fn creating(&self, ids: &[i64]) -> Vec<&'a VariantValue> {
+        ids.iter()
+            .map(|id| &self.values[id])
+            .filter(|v| self.attributes[&v.attribute].creates_variants)
+            .collect()
+    }
+
+    fn attribute_name(&self, id: i64) -> String {
+        match &self.attributes[&id].name.plain {
+            Some(name) => format!("attribute {name}"),
+            None => format!("attribute {id}"),
+        }
+    }
+
+    /// Puts a variant with a choice in its template's group, or notes why it goes alone; its values
+    /// go into its title either way.
+    fn place(&self, v: &Variant, details: &mut ErpDetails) {
+        let choices = self.creating(&v.choices);
+        if choices.is_empty() {
+            return;
+        }
+        for name in choices.iter().map(|c| &c.name) {
+            let Some(plain) = &name.plain else { continue };
+            details.title_values.push(plain.clone());
+            if !name.local.is_empty() {
+                details.title_value_texts.push(name.local.clone());
+            }
+        }
+        if let Some(why) = self.ungroupable.get(&v.template) {
+            details.notes.push(format!("{why}: listed on its own"));
+            return;
+        }
+        details.group = Some(ProductGroup {
+            reference: v.template.to_string(),
+            name: v.name.plain.clone().unwrap_or_default(),
+        });
+        details.axes = choices
+            .iter()
+            .map(|c| AxisValue {
+                axis: c.attribute.to_string(),
+                value: c.value.to_string(),
+                axis_label: self.attributes[&c.attribute].name.label(),
+                value_label: c.name.label(),
+            })
+            .collect();
     }
 }

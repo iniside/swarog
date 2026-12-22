@@ -1,225 +1,15 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use storeapi::{LocalText, MAX_FAMILY_VARIANTS, MAX_TITLE_BYTES};
+use storeapi::{Category, MAX_FAMILY_VARIANTS, MAX_TITLE_BYTES};
 
-use super::families::{plain, store_refusal, variant};
+use super::families::{plain, variant};
+use super::shop::{kept, pl, sent, service, shirts, unique, words, Fault, Shop, Variant};
 use super::sync::SYNC_SERIAL;
 use super::*;
 use crate::adapter::ErpDetails;
-use crate::feed::feed;
 use crate::odoo::double::OdooDouble;
-
-const PRODUCT: &str = "product.product";
-const VALUE: &str = "product.template.attribute.value";
-const ATTRIBUTE: &str = "product.attribute";
-const DETAIL_CALLS: [&str; 3] = [PRODUCT, VALUE, ATTRIBUTE];
-
-#[derive(Clone)]
-struct Variant {
-    id: i64,
-    code: String,
-    template: i64,
-    name: String,
-    price: f64,
-    on_sale: bool,
-    stock: i64,
-    /// Values alone on their line, then the ones on lines with more.
-    single: Vec<i64>,
-    choices: Vec<i64>,
-}
-
-/// An Odoo catalogue as its JSON-2 answers tell it.
-#[derive(Clone, Default)]
-struct Shop {
-    variants: Vec<Variant>,
-    /// Id, attribute, line and name; the shared attribute value is the id plus 1000.
-    values: Vec<(i64, i64, i64, String)>,
-    /// Id, name and `create_variant`.
-    attributes: Vec<(i64, String, &'static str)>,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Fault {
-    Down,
-    /// The last record is missing from the answer.
-    NoRecord,
-    /// The last record comes without this field.
-    NoField(&'static str),
-}
-
-impl Shop {
-    fn variant(mut self, id: i64, template: i64, name: &str, single: &[i64], choices: &[i64]) -> Shop {
-        self.variants.push(Variant {
-            id,
-            code: format!("P{id}"),
-            template,
-            name: name.into(),
-            price: 10.0,
-            on_sale: true,
-            stock: 3,
-            single: single.to_vec(),
-            choices: choices.to_vec(),
-        });
-        self
-    }
-
-    fn attribute(mut self, id: i64, name: &str, create_variant: &'static str) -> Shop {
-        self.attributes.push((id, name.into(), create_variant));
-        self
-    }
-
-    fn value(mut self, id: i64, attribute: i64, line: i64, name: &str) -> Shop {
-        self.values.push((id, attribute, line, name.into()));
-        self
-    }
-
-    /// The same shop with references no other test uses.
-    fn tagged(mut self, tag: &str) -> Shop {
-        for v in &mut self.variants {
-            v.code = format!("{tag}-{}", v.id);
-        }
-        self
-    }
-
-    fn at(&mut self, id: i64) -> &mut Variant {
-        self.variants.iter_mut().find(|v| v.id == id).unwrap()
-    }
-
-    fn reply_list(&self, odoo: &OdooDouble) {
-        let rows: Vec<Value> = self
-            .variants
-            .iter()
-            .map(|v| {
-                json!({"id": v.id, "default_code": v.code, "name": v.name, "lst_price": v.price, "free_qty": v.stock,
-                       "virtual_available": v.stock, "currency_id": [1, "PLN"], "sale_ok": v.on_sale})
-            })
-            .collect();
-        odoo.reply(PRODUCT, "search_read", 200, json!(rows));
-        odoo.reply(
-            "res.currency",
-            "search_read",
-            200,
-            json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
-        );
-    }
-
-    /// Queues the answers of the detail read, the last of them the one `fault` spoils.
-    fn reply_details(&self, odoo: &OdooDouble, fault: Option<(usize, Fault)>) {
-        let held: HashSet<i64> = self
-            .variants
-            .iter()
-            .flat_map(|v| v.single.iter().chain(&v.choices))
-            .copied()
-            .collect();
-        let answers: [Vec<Value>; 3] = [
-            self.variants
-                .iter()
-                .map(|v| {
-                    let all: Vec<i64> = v.single.iter().chain(&v.choices).copied().collect();
-                    json!({"id": v.id, "product_tmpl_id": [v.template, v.name],
-                           "product_template_attribute_value_ids": all,
-                           "product_template_variant_value_ids": v.choices})
-                })
-                .collect(),
-            self.values
-                .iter()
-                .filter(|(id, ..)| held.contains(id))
-                .map(|(id, attribute, line, name)| {
-                    json!({"id": id, "name": name, "attribute_id": [attribute, "A"], "attribute_line_id": [line, "L"],
-                           "product_attribute_value_id": [id + 1000, name]})
-                })
-                .collect(),
-            self.attributes
-                .iter()
-                .map(|(id, name, mode)| json!({"id": id, "name": name, "create_variant": mode}))
-                .collect(),
-        ];
-        for (n, (model, mut rows)) in DETAIL_CALLS.into_iter().zip(answers).enumerate() {
-            let fault = fault.filter(|(call, _)| *call == n).map(|(_, fault)| fault);
-            match fault {
-                None => {}
-                Some(Fault::Down) => {
-                    odoo.reply(model, "search_read", 503, json!({"name": "down"}));
-                    return;
-                }
-                Some(Fault::NoRecord) => {
-                    rows.pop();
-                }
-                Some(Fault::NoField(field)) => {
-                    let last = rows.last_mut().unwrap().as_object_mut().unwrap();
-                    assert!(last.remove(field).is_some(), "{field} is not in the answer");
-                }
-            }
-            odoo.reply(model, "search_read", 200, json!(rows));
-            if fault.is_some() {
-                return;
-            }
-        }
-    }
-
-    /// The products with their details, read over HTTP.
-    async fn read(&self) -> Vec<ErpProduct> {
-        let odoo = OdooDouble::start().await;
-        self.reply_list(&odoo);
-        self.reply_details(&odoo, None);
-        let adapter = odoo.odoo();
-        let mut products = adapter.list_products().await.unwrap();
-        let mut details = adapter.product_details(&products).await.unwrap();
-        for p in &mut products {
-            p.details = details.remove(&p.id).unwrap();
-        }
-        products
-    }
-}
-
-/// Template 10 in two sizes and one material, and template 20 on its own.
-fn shirts() -> Shop {
-    Shop::default()
-        .attribute(1, "Size", "always")
-        .attribute(2, "Material", "always")
-        .value(101, 1, 11, "M")
-        .value(102, 1, 11, "L")
-        .value(103, 1, 11, "XL")
-        .value(201, 2, 12, "Cotton")
-        .variant(1, 10, "Shirt", &[201], &[101])
-        .variant(2, 10, "Shirt", &[201], &[102])
-        .variant(3, 20, "Mug", &[], &[])
-}
-
-fn pl(value: &str) -> LocalText {
-    LocalText {
-        pl: Some(value.into()),
-        en: None,
-    }
-}
-
-fn sent(products: &[ErpProduct]) -> (BTreeMap<String, ProductDecl>, BTreeMap<String, String>) {
-    let feed = feed(products);
-    assert!(feed.skipped.is_empty(), "{:?}", feed.skipped);
-    assert_eq!(store_refusal(&feed.decls), None);
-    let decls = feed.decls.into_iter().map(|d| (d.external_ref.clone(), d)).collect();
-    (decls, feed.notes)
-}
-
-fn service(k: &Kit, adapter: Arc<dyn ErpAdapter>) -> Service {
-    let service = Service::new(k.pool.clone());
-    let _ = service.adapter.set(adapter);
-    let _ = service.shipments.set(k.shipments.clone());
-    let _ = service.catalog.set(k.store.clone());
-    service
-}
-
-async fn kept(pool: &PgPool, id: &str) -> Option<ErpDetails> {
-    sqlx::query_scalar::<_, String>("SELECT details::text FROM erp.product_details WHERE source = $1 AND erp_id = $2")
-        .bind(projection::SOURCE)
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .unwrap()
-        .map(|d| serde_json::from_str(&d).unwrap())
-}
 
 #[tokio::test]
 async fn variants_of_a_template_are_one_family_and_their_titles_name_their_values() {
@@ -251,9 +41,22 @@ async fn variants_of_a_template_are_one_family_and_their_titles_name_their_value
     }
 }
 
+/// `shirts` in both languages, with a category and a tax: every call the detail read can make.
+fn full_shop() -> Shop {
+    let mut shop = shirts()
+        .category(7, "Tops")
+        .tax(9, "percent", json!(23.0), true)
+        .speaking(&["en_US", "pl_PL"], &[]);
+    for v in &mut shop.variants {
+        v.category = Some(7);
+        v.taxes = vec![9];
+    }
+    shop
+}
+
 #[tokio::test]
-async fn the_detail_read_asks_for_the_listed_ids_in_three_calls() {
-    let shop = shirts();
+async fn the_detail_read_asks_for_the_listed_ids_in_nine_calls() {
+    let shop = full_shop();
     let odoo = OdooDouble::start().await;
     shop.reply_list(&odoo);
     shop.reply_details(&odoo, None);
@@ -261,13 +64,23 @@ async fn the_detail_read_asks_for_the_listed_ids_in_three_calls() {
     let products = adapter.list_products().await.unwrap();
     let before = odoo.seen().len();
     adapter.product_details(&products).await.unwrap();
-    let asked: Vec<Value> = odoo.seen()[before..].iter().map(|r| r.body["domain"].clone()).collect();
+    let asked: Vec<(Value, Value)> = odoo.seen()[before..]
+        .iter()
+        .map(|r| (r.body["domain"][0][2].clone(), r.body["context"]["lang"].clone()))
+        .collect();
+    let (pl, en) = (json!("pl_PL"), json!("en_US"));
     assert_eq!(
         asked,
         [
-            json!([["id", "in", [1, 2, 3]]]),
-            json!([["id", "in", [101, 102, 201]]]),
-            json!([["id", "in", [1, 2]]]),
+            (json!(true), Value::Null),
+            (json!([1, 2, 3]), pl.clone()),
+            (json!([1, 2, 3]), en.clone()),
+            (json!([101, 102, 201]), pl.clone()),
+            (json!([101, 102, 201]), en.clone()),
+            (json!([1, 2]), pl),
+            (json!([1, 2]), en),
+            (json!([7]), Value::Null),
+            (json!([9]), Value::Null),
         ]
     );
     let seen = odoo.seen().len();
@@ -321,7 +134,7 @@ async fn a_repeated_attribute_or_a_fourth_axis_leaves_every_variant_alone_with_a
 
 #[tokio::test]
 async fn of_a_family_over_the_limit_the_lowest_odoo_ids_stay_grouped() {
-    let mut shop = Shop::default().attribute(1, "Size", "always");
+    let mut shop = Shop::new().attribute(1, "Size", "always");
     for n in 0..=MAX_FAMILY_VARIANTS as i64 {
         shop = shop
             .value(1000 + n, 1, 11, &format!("no {n}"))
@@ -356,6 +169,10 @@ fn a_title_over_the_cap_loses_the_end_of_the_name_and_keeps_the_values() {
         assert!(title.ends_with("ż, XL, Red"), "{title}");
         assert!(note.contains("title shortened"), "{note}");
     }
+    // Values the store refuses whole leave the name alone, cut like any other.
+    let (title, note) = titled("ż".repeat(MAX_TITLE_BYTES), &["\u{1}", "\u{2}"]);
+    assert_eq!(title, "ż".repeat(MAX_TITLE_BYTES / 2));
+    assert!(note.contains("title shortened"), "{note}");
     let long = "v".repeat(MAX_TITLE_BYTES);
     let (title, note) = titled("Winter coat".into(), &[&long]);
     assert!(
@@ -383,25 +200,45 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
         erp.run_sync().await
     };
 
-    let faults = [
-        (0, Fault::Down),
-        (0, Fault::NoRecord),
-        (0, Fault::NoField("product_tmpl_id")),
-        (0, Fault::NoField("product_template_variant_value_ids")),
-        (0, Fault::NoField("product_template_attribute_value_ids")),
-        (1, Fault::Down),
-        (1, Fault::NoRecord),
-        (1, Fault::NoField("name")),
-        (1, Fault::NoField("attribute_id")),
-        (1, Fault::NoField("attribute_line_id")),
-        (1, Fault::NoField("product_attribute_value_id")),
-        (2, Fault::Down),
-        (2, Fault::NoRecord),
-        (2, Fault::NoField("name")),
-        (2, Fault::NoField("create_variant")),
+    let mut good = full_shop();
+    let calls: Vec<&str> = good.detail_answers().iter().map(|(model, _)| *model).collect();
+    assert_eq!(calls.len(), 9);
+    // Per call, the fields whose absence leaves something unknown; the second call of a model is
+    // its English one.
+    let fields: [&[&'static str]; 9] = [
+        &["code"],
+        &[
+            "name",
+            "description_sale",
+            "product_tmpl_id",
+            "product_template_variant_value_ids",
+            "product_template_attribute_value_ids",
+            "categ_id",
+            "taxes_id",
+        ],
+        &["name", "description_sale"],
+        &[
+            "name",
+            "attribute_id",
+            "attribute_line_id",
+            "product_attribute_value_id",
+        ],
+        &["name"],
+        &["name", "create_variant"],
+        &["name"],
+        &["name"],
+        &["active", "amount_type", "amount", "price_include"],
     ];
+    let mut faults: Vec<(usize, Fault)> = Vec::new();
+    for (call, fields) in fields.into_iter().enumerate() {
+        faults.push((call, Fault::Down));
+        // A language missing from the list is one that is not installed.
+        if call > 0 {
+            faults.push((call, Fault::NoRecord));
+        }
+        faults.extend(fields.iter().map(|field| (call, Fault::NoField(field))));
+    }
     // One product vanishes and one is new in each failing pass.
-    let mut good = shirts();
     for n in 0..faults.len() as i64 {
         good = good.variant(100 + n, 10, "Shirt", &[201], &[103]);
     }
@@ -410,6 +247,10 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
     assert_eq!(k.sent(&code(1)).title, "Shirt, M");
     let family = k.sent(&code(1)).group;
     assert!(family.is_some());
+    let category = Some(Category {
+        reference: "7".into(),
+        name: pl("Tops"),
+    });
 
     for (n, fault) in faults.into_iter().enumerate() {
         let n = n as i64;
@@ -426,7 +267,7 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
         };
 
         let err = pass(&shop, Some(fault)).await.expect_err(&at);
-        assert!(err.msg.contains(DETAIL_CALLS[fault.0]), "{at}: {}", err.msg);
+        assert!(err.msg.contains(calls[fault.0]), "{at}: {}", err.msg);
         let shown: Option<String> = sqlx::query_scalar("SELECT last_error FROM erp.sync_state WHERE source = $1")
             .bind(projection::SOURCE)
             .fetch_one(&pool)
@@ -440,6 +281,8 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
         assert_eq!(k.store.level(&code(1)).map(|(level, _)| level), Some(10 + n), "{at}");
         assert_eq!((first.title.as_str(), &first.group), ("Shirt, M", &family), "{at}");
         assert_eq!(first.axes[0].value, "1101", "{at}");
+        assert_eq!((&first.category, first.vat_rate_bp), (&category, Some(2_300)), "{at}");
+        assert_eq!(first.texts.title, words(None, Some("Shirt, M")), "{at}");
         assert_eq!(k.sent(&code(2)).group, family, "{at}");
         let new = k.sent(&code(200 + n));
         assert_eq!(
@@ -471,7 +314,7 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
         (first.axes[0].axis.as_str(), first.axes[0].value.as_str()),
         ("1", "1101")
     );
-    assert_eq!(first.axes[0].axis_label, pl("Fit"));
+    assert_eq!(first.axes[0].axis_label, words(None, Some("Fit")));
     // Read whole and without a choice, it is out of the family, and a later failure keeps it out.
     for fault in [None, Some((0, Fault::Down))] {
         assert_eq!(pass(&shop, fault).await.is_ok(), fault.is_none());
@@ -480,11 +323,6 @@ async fn a_detail_read_failing_at_any_call_keeps_the_families_and_sends_everythi
         assert!(second.axes.is_empty());
     }
     k.restore_synced(before).await;
-}
-
-/// A reference no other test uses.
-fn unique() -> String {
-    format!("T-{}", uuid())
 }
 
 enum Answer {

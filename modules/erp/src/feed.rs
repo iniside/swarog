@@ -172,10 +172,11 @@ fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
         return Err("external_ref must not contain a NUL byte".into());
     }
     // A name with axis values after it is shortened to make room for them.
-    if p.title.is_empty() || (p.title.len() > MAX_TITLE_BYTES && p.details.title_values.is_empty()) {
+    let name = name(p);
+    if name.is_empty() || (name.len() > MAX_TITLE_BYTES && p.details.title_values.is_empty()) {
         return Err(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
     }
-    if p.title.contains('\0') {
+    if name.contains('\0') {
         return Err("title must not contain a NUL byte".into());
     }
     let Some(price) = p.price else {
@@ -194,7 +195,7 @@ fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
     let d = &p.details;
     let title = title(p, notes);
     let description = fit(
-        &p.description,
+        d.description.as_deref().unwrap_or(&p.description),
         MAX_DESCRIPTION_BYTES,
         |c| c == '\0',
         "description",
@@ -236,7 +237,7 @@ fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
         fits
     });
     let texts = ProductTexts {
-        title: line(&d.texts.title, MAX_LOCAL_TITLE_BYTES, "title", notes),
+        title: local_titles(d, notes),
         description: local(
             &d.texts.description,
             MAX_LOCAL_DESCRIPTION_BYTES,
@@ -266,17 +267,63 @@ fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
     }
 }
 
-/// The product's name with its `title_values` after it; over the cap the name is shortened, so the
-/// values still tell the variants apart.
+/// The product's name of no stated language.
+fn name(p: &ErpProduct) -> &str {
+    p.details.name.as_deref().unwrap_or(&p.title)
+}
+
 fn title(p: &ErpProduct, notes: &mut Vec<String>) -> String {
-    let values = p.details.title_values.join(", ");
-    let room = MAX_TITLE_BYTES - MIN_NAME_BYTES - ", ".len();
-    match fit(&values, room, char::is_control, "title values", notes) {
-        None => p.title.clone(),
+    let values: Vec<&str> = p.details.title_values.iter().map(String::as_str).collect();
+    if values.is_empty() {
+        return name(p).to_owned();
+    }
+    titled(name(p), &values, MAX_TITLE_BYTES, |c| c == '\0', "title", notes).unwrap_or_default()
+}
+
+/// The title per language. A part in one language only is the same in both or missing in the other,
+/// so it stands in for the other too.
+fn local_titles(d: &ErpDetails, notes: &mut Vec<String>) -> LocalText {
+    let parts = || std::iter::once(&d.texts.title).chain(&d.title_value_texts);
+    let mut one = |own: fn(&LocalText) -> &Option<String>, other: fn(&LocalText) -> &Option<String>, what: &str| {
+        if parts().all(|part| own(part).is_none()) {
+            return None;
+        }
+        let word = |part| own(part).as_deref().or(other(part).as_deref());
+        let name = word(&d.texts.title)?;
+        let values: Vec<&str> = d.title_value_texts.iter().filter_map(word).collect();
+        titled(name, &values, MAX_LOCAL_TITLE_BYTES, char::is_control, what, notes)
+    };
+    LocalText {
+        pl: one(|t| &t.pl, |t| &t.en, "title (pl)"),
+        en: one(|t| &t.en, |t| &t.pl, "title (en)"),
+    }
+}
+
+/// `name` with `values` after it; over the cap the name is shortened, so the values still tell the
+/// variants apart.
+fn titled(
+    name: &str,
+    values: &[&str],
+    cap: usize,
+    refused: fn(char) -> bool,
+    what: &str,
+    notes: &mut Vec<String>,
+) -> Option<String> {
+    let what_values = format!("{what} values");
+    let readable: Vec<&str> = values
+        .iter()
+        .copied()
+        .filter(|v| !v.chars().all(char::is_control))
+        .collect();
+    if readable.len() < values.len() {
+        notes.push(format!("{what_values}: one with nothing to read was left out"));
+    }
+    let room = cap - MIN_NAME_BYTES - ", ".len();
+    match fit(&readable.join(", "), room, char::is_control, &what_values, notes) {
+        None => fit(name, cap, refused, what, notes),
         Some(values) => {
-            let room = MAX_TITLE_BYTES - values.len() - ", ".len();
-            let name = fit(&p.title, room, |c| c == '\0', "title", notes).unwrap_or_default();
-            format!("{}, {values}", name.trim_end())
+            let name = fit(name, cap - values.len() - ", ".len(), refused, what, notes)?;
+            Some(format!("{}, {values}", name.trim_end()))
         }
     }
 }

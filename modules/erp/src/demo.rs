@@ -156,7 +156,6 @@ fn product(family: &Family, variant: &Variant) -> ErpProduct {
                     value_label: words(*label),
                 })
                 .collect(),
-            title_values: Vec::new(),
             category: Some(Category {
                 reference: family.category.0.into(),
                 name: words(family.category.1),
@@ -169,7 +168,7 @@ fn product(family: &Family, variant: &Variant) -> ErpProduct {
                 },
                 description: words(family.description),
             },
-            notes: Vec::new(),
+            ..ErpDetails::default()
         },
     }
 }

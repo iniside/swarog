@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shippingapi::Address;
-use storeapi::{AxisValue, Category, ProductGroup, ProductTexts};
+use storeapi::{AxisValue, Category, LocalText, ProductGroup, ProductTexts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ErpError {
@@ -76,6 +76,12 @@ pub(crate) struct ErpDetails {
     /// The values that tell the product from its siblings, for an ERP that gives them all one name;
     /// the store's title is that name with these after it.
     pub(crate) title_values: Vec<String>,
+    /// The same values per language, for `texts.title`.
+    pub(crate) title_value_texts: Vec<LocalText>,
+    /// The name and description to send instead of the list's, from an ERP whose list is not in the
+    /// shop's language.
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
     pub(crate) category: Option<Category>,
     /// Basis points.
     pub(crate) vat_rate_bp: Option<u32>,

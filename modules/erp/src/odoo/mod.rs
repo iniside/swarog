@@ -3,6 +3,8 @@
 
 mod client;
 mod details;
+mod taxes;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

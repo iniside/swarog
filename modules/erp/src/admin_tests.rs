@@ -531,11 +531,14 @@ async fn the_notes_are_listed_apart_from_the_skipped_products() {
         .unwrap();
 }
 
-type SyncStateRow = (bool, i32, Option<String>, bool);
+/// `due`, `generation`, `last_error`, whether a pass ever finished and whether the claim is free, of
+/// one moment: a claimed pass still shows the error of the one before it.
+type SyncStateRow = (bool, i32, Option<String>, bool, bool);
 
 async fn sync_state(pool: &PgPool) -> SyncStateRow {
     sqlx::query_as(
-        "SELECT due, generation, last_error, last_finished_at IS NOT NULL FROM erp.sync_state WHERE source = 'erp'",
+        "SELECT due, generation, last_error, last_finished_at IS NOT NULL, lease_until <= now() \
+           FROM erp.sync_state WHERE source = 'erp'",
     )
     .fetch_one(pool)
     .await
@@ -596,13 +599,6 @@ impl Drop for FreeSyncOnDrop {
     }
 }
 
-async fn lease_free(pool: &PgPool) -> bool {
-    sqlx::query_scalar("SELECT lease_until <= now() FROM erp.sync_state WHERE source = 'erp'")
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the_pass() {
     let Some(pool) = test_pool().await else { return };
@@ -612,7 +608,7 @@ async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the
     let _free = FreeSyncOnDrop(pool.clone());
     let (gated, entered, release) = k.gated_service();
     let a = ErpAdmin::new(gated.clone(), setup(ProviderKind::Fake, None));
-    let (_, before, _, _) = sync_state(&pool).await;
+    let (_, before, ..) = sync_state(&pool).await;
 
     let out = tokio::time::timeout(std::time::Duration::from_secs(2), a.invoke(call(SYNC_NOW, None, &[])))
         .await
@@ -622,7 +618,7 @@ async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the
         InvokeOutcome::Ok { message, .. } => assert!(message.starts_with("Sync requested"), "{message}"),
         other => panic!("expected a requested outcome, got {other:?}"),
     }
-    let (due, generation, _, _) = sync_state(&pool).await;
+    let (due, generation, ..) = sync_state(&pool).await;
     assert!(due, "the request marks the sync due");
     assert_eq!(generation, before, "the request runs no pass itself");
 
@@ -634,8 +630,8 @@ async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the
     release.add_permits(1);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let (due, generation, error, finished) = sync_state(&pool).await;
-        if generation == before + 1 && finished && lease_free(&pool).await {
+        let (due, generation, error, finished, free) = sync_state(&pool).await;
+        if generation == before + 1 && finished && free {
             assert!(!due, "the pass consumed the due mark");
             assert_eq!(error, None);
             break;
@@ -648,7 +644,7 @@ async fn sync_now_marks_the_sync_due_and_answers_at_once_and_the_worker_runs_the
     }
     stop.send(true).unwrap();
     worker.await.unwrap();
-    let (_, generation, _, _) = sync_state(&pool).await;
+    let (_, generation, ..) = sync_state(&pool).await;
     assert_eq!(generation, before + 1, "exactly one pass ran");
 }
 
@@ -659,11 +655,11 @@ async fn sync_now_is_refused_before_migrate_resolves_the_setup() {
     let k = kit(&pool).await;
     free_sync(&pool).await;
     let a = ErpAdmin::new(k.svc.clone(), Arc::new(OnceLock::new()));
-    let (_, before, _, _) = sync_state(&pool).await;
+    let (_, before, ..) = sync_state(&pool).await;
 
     let e = a.invoke(call(SYNC_NOW, None, &[])).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
-    let (due, generation, _, _) = sync_state(&pool).await;
+    let (due, generation, ..) = sync_state(&pool).await;
     assert!(!due, "a refused request marks nothing due");
     assert_eq!(generation, before);
 }
