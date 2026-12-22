@@ -232,6 +232,7 @@ fn wire_types_round_trip() {
         product: product.clone(),
         offer: offer(),
         stock: StockView { available: 3 },
+        reduction: Some(reduction()),
     });
     round_trip(&CartLine {
         product_id: "p1".into(),
@@ -294,6 +295,7 @@ fn wire_types_round_trip() {
             product: product.clone(),
             offer: offer(),
             stock: StockView { available: 3 },
+            reduction: None,
         }],
         next_cursor: "c1".into(),
     });
@@ -301,6 +303,38 @@ fn wire_types_round_trip() {
         items: Vec::new(),
         next_cursor: String::new(),
     });
+}
+
+fn reduction() -> PriceReduction {
+    PriceReduction {
+        lowest_price: 5_999,
+        starts_at: "2026-12-20T00:00:00.000000Z".into(),
+    }
+}
+
+#[test]
+fn a_reduction_is_additive_on_the_wire() {
+    let product = json!({
+        "product": {
+            "id": "p1", "source": "erp", "external_ref": "SKU-1", "kind": "physical", "title": "Mug", "description": ""
+        },
+        "offer": offer(),
+        "stock": {"available": 3},
+    });
+    let card = json!({"product_id": "p1", "price": 4_999, "currency": "PLN", "available": 3});
+    let wire = json!({"lowest_price": 5_999, "starts_at": "2026-12-20T00:00:00.000000Z"});
+
+    let mut view: ProductView = serde_json::from_value(product.clone()).unwrap();
+    assert_eq!(view.reduction, None);
+    assert_eq!(serde_json::to_value(&view).unwrap(), product);
+    view.reduction = Some(reduction());
+    assert_eq!(serde_json::to_value(&view).unwrap()["reduction"], wire);
+
+    let mut variant: CardVariant = serde_json::from_value(card.clone()).unwrap();
+    assert_eq!(variant.reduction, None);
+    assert_eq!(serde_json::to_value(&variant).unwrap(), card);
+    variant.reduction = Some(reduction());
+    assert_eq!(serde_json::to_value(&variant).unwrap()["reduction"], wire);
 }
 
 fn both(pl: &str, en: &str) -> LocalText {

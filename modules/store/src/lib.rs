@@ -390,6 +390,10 @@ impl Module for StoreModule {
                 "CREATE UNIQUE INDEX price_history_open_key ON store.price_history (product_id) WHERE ended_at IS NULL",
             )
             .index(
+                "store.price_history_ended_idx",
+                "CREATE INDEX price_history_ended_idx ON store.price_history (ended_at) WHERE ended_at IS NOT NULL",
+            )
+            .index(
                 "store.media_files_idle_idx",
                 "CREATE INDEX media_files_idle_idx ON store.media_files (idle_since)",
             )

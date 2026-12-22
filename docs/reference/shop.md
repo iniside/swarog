@@ -140,7 +140,8 @@ stated language shows only while both languages are empty; the form's empty name
 Two public reads show them (`modules/store/src/family_reads.rs`), each one statement:
 
 - `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own
-  id). A card has no long text: name, tagline, badge, category, and each variant's axis values, price, stock and VAT rate.
+  id). A card has no long text: name, tagline, badge, category, and each variant's axis values, price, stock, VAT rate and
+  reduction.
 - `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
   product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
 
@@ -219,6 +220,11 @@ forwards `/store/media` to `STORE_HTTP_ADDR`.
 - A claim needs a complete record: every day of the 30, or every day since the recorder saw the product being created.
   A product older than the recorder has none until 30 full days are recorded. A price in another currency inside
   the 30 days, or no price on sale in them, also leaves no claim.
+- The product reads and the family reads answer the claim as `reduction`: `{lowest_price, starts_at}`, beside `offer` in a
+  product and beside `price` in a card's variant. The field is absent before `starts_at`, after 30 days and without a claim; the
+  database clock decides. `GET /store/products/{id}` also answers it for a product off sale, whose offer still states the price.
+- The store's sweep deletes periods that ended more than 400 days ago, at most 1000 per fire of `store-reservations` (every
+  60 s). A claim looks back at most 31 days from its start and shows for 30, so neither it nor the next one needs them.
 - Not recorded: a price written by direct SQL, a retirement made by a release older than the recorder, and any price
   written after such a release boots.
 

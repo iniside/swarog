@@ -11,14 +11,14 @@ use crate::order_tests::level;
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 use crate::Service;
 
-async fn retire_everything(pool: &PgPool) {
+pub(crate) async fn retire_everything(pool: &PgPool) {
     sqlx::query("UPDATE store.products SET retired_at = now() WHERE retired_at IS NULL")
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn walk(svc: &Service, limit: i64) -> Vec<FamilyCard> {
+pub(crate) async fn walk(svc: &Service, limit: i64) -> Vec<FamilyCard> {
     let (mut out, mut cursor) = (Vec::new(), String::new());
     loop {
         let page = Storefront::list_families(svc, cursor, limit).await.unwrap();
@@ -115,6 +115,7 @@ async fn a_family_offers_only_its_variants_on_sale() {
         currency: "PLN".into(),
         available: 4,
         vat_rate_bp: Some(2300),
+        reduction: None,
     };
     assert_eq!(small, &want);
     let other = card.variants.iter().find(|v| v.product_id != stocked).unwrap();
@@ -497,6 +498,10 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
         currency: "PLN".into(),
         available: i64::MAX,
         vat_rate_bp: Some(MAX_VAT_RATE_BP),
+        reduction: Some(PriceReduction {
+            lowest_price: MAX_PRICE,
+            starts_at: "2026-12-22T00:00:00.000000Z".into(),
+        }),
     };
     let card = FamilyCard {
         id: id.clone(),

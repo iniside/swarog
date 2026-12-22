@@ -7,16 +7,16 @@ use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 
 /// What an offer says and when it was written.
 #[derive(Clone, Copy)]
-struct Write<'a> {
-    at: &'a str,
-    price: i64,
-    currency: &'a str,
-    from: Option<&'a str>,
-    until: Option<&'a str>,
-    active: bool,
+pub(super) struct Write<'a> {
+    pub(super) at: &'a str,
+    pub(super) price: i64,
+    pub(super) currency: &'a str,
+    pub(super) from: Option<&'a str>,
+    pub(super) until: Option<&'a str>,
+    pub(super) active: bool,
 }
 
-fn price(at: &str, price: i64) -> Write<'_> {
+pub(super) fn price(at: &str, price: i64) -> Write<'_> {
     Write {
         at,
         price,
@@ -27,13 +27,13 @@ fn price(at: &str, price: i64) -> Write<'_> {
     }
 }
 
-type Claim = (i64, String);
+pub(super) type Claim = (i64, String);
 
 /// One product whose offer is written by SQL, so that the recorder runs at a chosen time.
-struct Subject {
+pub(super) struct Subject {
     pool: PgPool,
     source: String,
-    id: String,
+    pub(super) id: String,
 }
 
 impl Subject {
@@ -60,7 +60,7 @@ impl Subject {
         }
     }
 
-    async fn created(pool: &PgPool, first: Write<'_>) -> Subject {
+    pub(super) async fn created(pool: &PgPool, first: Write<'_>) -> Subject {
         Subject::new(pool, first, true).await
     }
 
@@ -71,7 +71,7 @@ impl Subject {
         s
     }
 
-    async fn write(&self, w: Write<'_>) {
+    pub(super) async fn write(&self, w: Write<'_>) {
         let mut tx = self.pool.begin().await.unwrap();
         put(&mut tx, &self.id, w).await;
         record(&mut tx, &self.id, w.at).await;
@@ -88,7 +88,7 @@ impl Subject {
     }
 
     /// The stored claim: its lowest price and its start.
-    async fn claim(&self) -> Option<Claim> {
+    pub(super) async fn claim(&self) -> Option<Claim> {
         sqlx::query_as(
             "SELECT lowest_price, to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                FROM store.price_claims WHERE product_id = $1 AND ends_at = starts_at + interval '720 hours'",
@@ -99,7 +99,7 @@ impl Subject {
         .unwrap()
     }
 
-    async fn rows(&self) -> i64 {
+    pub(super) async fn rows(&self) -> i64 {
         rows(&self.pool, &self.id).await
     }
 }

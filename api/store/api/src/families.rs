@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CardImage, ProductMedia, ProductView};
+use crate::{CardImage, PriceReduction, ProductMedia, ProductView};
 
 /// Byte cap on a group reference.
 pub const MAX_GROUP_REF_BYTES: usize = 128;
@@ -155,7 +155,7 @@ pub struct CardAxis {
 }
 
 /// One product of a family in a listing. `price` is gross, in minor units of `currency`;
-/// `available` is 0 for a sold-out one.
+/// `available` is 0 for a sold-out one, and `reduction` is that of its `ProductView`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardVariant {
     pub product_id: String,
@@ -166,6 +166,8 @@ pub struct CardVariant {
     pub available: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vat_rate_bp: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduction: Option<PriceReduction>,
 }
 
 /// A family as a listing shows it, without its long texts. `variants` are the ones on sale, at

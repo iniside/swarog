@@ -66,12 +66,24 @@ pub struct StockView {
     pub available: i64,
 }
 
-/// A product as the storefront shows it.
+/// A price reduction the store can prove. `lowest_price` is the lowest price of the 30 days before
+/// the reduction, in minor units of the offer's currency and above the offer's price; a percentage is
+/// counted from it. `starts_at` is when the reduction began, an RFC 3339 timestamp.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceReduction {
+    pub lowest_price: i64,
+    pub starts_at: String,
+}
+
+/// A product as the storefront shows it. `reduction` is absent when there is none to announce; it
+/// speaks of the offer's price, on sale or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProductView {
     pub product: Product,
     pub offer: Offer,
     pub stock: StockView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduction: Option<PriceReduction>,
 }
 
 /// One requested cart line.

@@ -1,3 +1,23 @@
+use sqlx::PgConnection;
+
+/// How long a price is kept after it stopped applying. A claim looks back at most 31 days from its
+/// start and shows for 30, and what follows a deleted period began before it ended, so the record
+/// of those days stays complete.
+pub(crate) const HISTORY_RETENTION_DAYS: i32 = 400;
+
+/// Most periods one sweep deletes.
+pub(crate) const HISTORY_SWEEP_BATCH: i64 = 1000;
+
+/// Joins the claim `store.products p` may show now, at most one row, as `pc`.
+macro_rules! current_claim_join {
+    () => {
+        "LEFT JOIN store.price_claims pc \
+           ON pc.product_id = p.id AND pc.starts_at <= now() AND pc.ends_at > now() "
+    };
+}
+
+pub(crate) use current_claim_join;
+
 /// `price_history` holds one unbroken chain of periods per product, the last one open.
 /// `price_claims` holds the reduction a product may announce between `starts_at` and `ends_at`.
 pub(crate) const PRICE_TABLES_DDL: &str = r#"
@@ -116,6 +136,26 @@ END
 $fn$;
 "#;
 
+/// Deletes one batch of the periods that ended longest ago, past `HISTORY_RETENTION_DAYS`.
+pub(crate) async fn sweep_history_on(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH old AS ( \
+           SELECT ctid FROM store.price_history \
+            WHERE ended_at < now() - make_interval(days => $1) \
+            ORDER BY ended_at LIMIT $2 FOR UPDATE SKIP LOCKED \
+         ) \
+         DELETE FROM store.price_history h USING old WHERE h.ctid = old.ctid",
+    )
+    .bind(HISTORY_RETENTION_DAYS)
+    .bind(HISTORY_SWEEP_BATCH)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "price_reads_tests.rs"]
+mod reads_tests;
 #[cfg(test)]
 #[path = "price_tests.rs"]
 mod tests;

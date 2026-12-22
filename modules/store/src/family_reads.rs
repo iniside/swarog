@@ -8,6 +8,7 @@ use storeapi::{
 
 use crate::catalog::{decode_cursor, is_uuid_text, on_sale, product_columns, resolve_limit, view};
 use crate::media_route::path_of;
+use crate::prices::current_claim_join;
 use crate::service::{internal, Service};
 use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name, ShopTexts};
 
@@ -39,8 +40,9 @@ macro_rules! family_select {
             shop_texts_join!(),
             "LEFT JOIN store.family_members m ON m.family_id = f.id \
              LEFT JOIN store.products p ON p.id = COALESCE(m.product_id, CASE WHEN f.id IS NULL THEN k.id END) \
-             LEFT JOIN store.offers o ON o.product_id = p.id \
-             LEFT JOIN store.product_details d ON d.product_id = p.id \
+             LEFT JOIN store.offers o ON o.product_id = p.id ",
+            current_claim_join!(),
+            "LEFT JOIN store.product_details d ON d.product_id = p.id \
              LEFT JOIN store.categories c ON c.id = d.category_id "
         )
     };
@@ -220,6 +222,7 @@ fn card_variant(v: Variant) -> CardVariant {
         currency: v.product.offer.currency,
         available: v.product.stock.available,
         vat_rate_bp: v.vat_rate_bp,
+        reduction: v.product.reduction,
     }
 }
 
@@ -271,6 +274,8 @@ fn variant(row: &PgRow) -> Result<Variant, Error> {
             row.try_get("available_until")?,
             row.try_get("active")?,
             row.try_get("available")?,
+            row.try_get("lowest_price")?,
+            row.try_get("reduced_at")?,
         );
         let name = local(row, "category_pl", "category_en")?;
         let category: Option<String> = row.try_get("category")?;

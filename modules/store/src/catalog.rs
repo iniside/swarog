@@ -2,16 +2,18 @@ use std::collections::HashSet;
 
 use opsapi::Error;
 use storeapi::{
-    Offer, PriceSource, Product, ProductDecl, ProductKind, ProductPage, ProductView, StockView, CURRENCY_CODE_BYTES,
-    DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH,
-    MAX_PAGE_LIMIT, MAX_PRICE, MAX_SOURCE_BYTES, MAX_TITLE_BYTES, SOURCE_OWN, SOURCE_VIRTUAL,
+    Offer, PriceReduction, PriceSource, Product, ProductDecl, ProductKind, ProductPage, ProductView, StockView,
+    CURRENCY_CODE_BYTES, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_EXTERNAL_REF_BYTES,
+    MAX_FEED_BATCH, MAX_PAGE_LIMIT, MAX_PRICE, MAX_SOURCE_BYTES, MAX_TITLE_BYTES, SOURCE_OWN, SOURCE_VIRTUAL,
 };
 
 use crate::families;
+use crate::prices::current_claim_join;
 use crate::rfc3339::is_rfc3339;
 use crate::service::{db_code, internal, Service};
 
-/// The columns of [`ProductRow`], over `store.products p` and `store.offers o`.
+/// The columns of [`ProductRow`], over `store.products p`, `store.offers o` and
+/// [`current_claim_join`].
 macro_rules! product_columns {
     ($description:literal) => {
         concat!(
@@ -20,7 +22,9 @@ macro_rules! product_columns {
             " AS description, o.price, o.price_source, o.currency, \
               to_char(o.available_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS available_from, \
               to_char(o.available_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS available_until, \
-              o.active AND p.retired_at IS NULL AS active, GREATEST(store.available(p.id), 0) AS available "
+              o.active AND p.retired_at IS NULL AS active, GREATEST(store.available(p.id), 0) AS available, \
+              pc.lowest_price, \
+              to_char(pc.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS reduced_at "
         )
     };
 }
@@ -41,7 +45,8 @@ macro_rules! product_select {
         concat!(
             "SELECT ",
             product_columns!("p.description"),
-            "FROM store.products p JOIN store.offers o ON o.product_id = p.id "
+            "FROM store.products p JOIN store.offers o ON o.product_id = p.id ",
+            current_claim_join!()
         )
     };
 }
@@ -99,6 +104,8 @@ pub(crate) type ProductRow = (
     Option<String>,
     bool,
     i64,
+    Option<i64>,
+    Option<String>,
 );
 
 fn kind_str(kind: ProductKind) -> &'static str {
@@ -128,6 +135,8 @@ pub(crate) fn view(row: ProductRow) -> Result<ProductView, Error> {
         until,
         active,
         available,
+        lowest_price,
+        reduced_at,
     ) = row;
     let kind = match kind.as_str() {
         "physical" => ProductKind::Physical,
@@ -155,6 +164,12 @@ pub(crate) fn view(row: ProductRow) -> Result<ProductView, Error> {
             active,
         },
         stock: StockView { available },
+        reduction: lowest_price
+            .zip(reduced_at)
+            .map(|(lowest_price, starts_at)| PriceReduction {
+                lowest_price,
+                starts_at,
+            }),
     })
 }
 
