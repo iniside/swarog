@@ -364,6 +364,7 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         "store.setStock",
         "store.retire",
         "store.orderOwner",
+        "store.findOrder",
         "store.reportFulfilled",
     ]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");

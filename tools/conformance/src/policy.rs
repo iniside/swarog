@@ -530,6 +530,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("store.beginPayment", "provider", External), Opaque { rationale: "a closed vocabulary, not free text: store::Service::begin_payment resolves the name in the provider registry first and answers Invalid(\"unknown payment provider\") for any name no provider registered, before the transaction opens, so only a registered name is ever stored" }),
         (key("store.cancelOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.checkProducts", "product_ids", External), Opaque { rationale: "opaque uuids, at most storeapi::MAX_CART_LINES per call: store::product_check refuses a longer list as Invalid before any statement, drops every id store::catalog::is_uuid_text does not admit, and binds the rest only as lookup parameters (= ANY); an answer carries the matched product row's own id, never the caller's bytes" }),
+        (key("store.findOrder", "order_id", Wire), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
         (key("store.getFamily", "family_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.getMyOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.getProduct", "product_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),

@@ -21,16 +21,32 @@ macro_rules! ts {
     };
 }
 
-// `expires_at` is told only while `begin_payment` would take the order.
+// `payable_until` is told only while `begin_payment` would take the order. The refund job is matched by
+// the payment that paid the order: the refund of a mismatched payment is a job of the same order.
 const ORDERS_SQL: &str = concat!(
     "SELECT o.id, o.user_id, o.source, o.state, o.currency, o.total, ",
     ts!("o.created_at"),
-    ", CASE WHEN o.state = 'pending' AND o.expires_at > now() THEN ",
+    " AS created_at, CASE WHEN o.state = 'pending' AND o.expires_at > now() THEN ",
     ts!("o.expires_at"),
-    " END, n.number, d.method_key, d.name_pl, d.name_en, d.price \
+    " END AS payable_until, n.number, \
+       d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, ",
+    ts!("o.paid_at"),
+    " AS paid_at, o.paid_provider, ",
+    ts!("o.cancelled_at"),
+    " AS cancelled_at, CASE WHEN j.state = 'pending' OR rf.order_id IS NOT NULL THEN ",
+    ts!("j.created_at"),
+    " END AS refund_requested_at, ",
+    ts!("rf.created_at"),
+    " AS refunded_at, ",
+    ts!("cb.created_at"),
+    " AS charged_back_at \
        FROM store.orders o \
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
+       LEFT JOIN store.payment_jobs j ON j.kind = 'refund' AND j.provider = o.paid_provider \
+                                     AND j.ref = o.payment_ref AND j.order_id = o.id \
+       LEFT JOIN store.order_reversals rf ON rf.order_id = o.id AND rf.reason = 'refund' \
+       LEFT JOIN store.order_reversals cb ON cb.order_id = o.id AND cb.reason = 'chargeback' \
       WHERE o.id = ANY ($1)"
 );
 
@@ -51,21 +67,28 @@ const LINES_SQL: &str = "\
 SELECT order_id, idx, product_id, kind, external_ref, title, quantity, unit_price \
   FROM store.order_lines WHERE order_id = ANY ($1) ORDER BY order_id, idx";
 
-type OrderRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-);
+#[derive(sqlx::FromRow)]
+struct OrderRow {
+    id: String,
+    user_id: String,
+    source: String,
+    state: String,
+    currency: String,
+    total: i64,
+    created_at: String,
+    payable_until: Option<String>,
+    number: Option<String>,
+    delivery_key: Option<String>,
+    delivery_pl: Option<String>,
+    delivery_en: Option<String>,
+    delivery_price: Option<i64>,
+    paid_at: Option<String>,
+    paid_provider: Option<String>,
+    cancelled_at: Option<String>,
+    refund_requested_at: Option<String>,
+    refunded_at: Option<String>,
+    charged_back_at: Option<String>,
+}
 
 type LineRow = (String, i32, String, String, String, String, i64, i64);
 
@@ -163,29 +186,41 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
     }
     let mut orders = HashMap::with_capacity(rows.len());
     for row in rows {
-        let (id, user_id, source, state, currency, total, created_at, payable_until, number, key, pl, en, price) = row;
-        let lines = lines.remove(&id).unwrap_or_default();
-        let mut attention = attention.remove(&id).unwrap_or_default();
+        let lines = lines.remove(&row.id).unwrap_or_default();
+        let mut attention = attention.remove(&row.id).unwrap_or_default();
         attention.sort_by_key(|a| a.reason);
-        let delivery = key.zip(price).map(|(key, price)| OrderDelivery {
-            key,
-            names: LocalText { pl, en },
-            price,
-        });
+        let delivery = row
+            .delivery_key
+            .zip(row.delivery_price)
+            .map(|(key, price)| OrderDelivery {
+                key,
+                names: LocalText {
+                    pl: row.delivery_pl,
+                    en: row.delivery_en,
+                },
+                price,
+            });
+        let id = row.id.clone();
         let order = Order {
-            id: id.clone(),
-            user_id,
-            source,
-            state: parse_state(&state)?,
-            currency,
-            total,
+            id: row.id,
+            user_id: row.user_id,
+            source: row.source,
+            state: parse_state(&row.state)?,
+            currency: row.currency,
+            total: row.total,
             lines_total: Some(lines.iter().map(|l| l.unit_price * l.quantity).sum()),
             lines,
             delivery,
-            number,
+            number: row.number,
             attention,
-            created_at,
-            payable_until,
+            created_at: row.created_at,
+            payable_until: row.payable_until,
+            paid_at: row.paid_at,
+            paid_provider: row.paid_provider,
+            cancelled_at: row.cancelled_at,
+            refund_requested_at: row.refund_requested_at,
+            refunded_at: row.refunded_at,
+            charged_back_at: row.charged_back_at,
         };
         orders.insert(id, order);
     }

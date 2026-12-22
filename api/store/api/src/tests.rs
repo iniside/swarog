@@ -45,7 +45,7 @@ fn method_names_are_distinct_across_the_four_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 13);
+    assert_eq!(count, 14);
 }
 
 #[test]
@@ -58,6 +58,7 @@ fn every_wire_only_method_is_retry_safe() {
         "store.uploadMedia",
         "store.replaceMedia",
         "store.orderOwner",
+        "store.findOrder",
         "store.reportFulfilled",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
@@ -409,6 +410,12 @@ fn wire_types_round_trip() {
         ],
         created_at: "2026-12-20T00:00:00Z".into(),
         payable_until: Some("2026-12-20T00:35:00Z".into()),
+        paid_at: Some("2026-12-20T00:05:00Z".into()),
+        paid_provider: Some("fake".into()),
+        cancelled_at: Some("2026-12-20T00:04:00Z".into()),
+        refund_requested_at: Some("2026-12-20T00:06:00Z".into()),
+        refunded_at: Some("2026-12-20T00:07:00Z".into()),
+        charged_back_at: Some("2026-12-20T00:08:00Z".into()),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),
@@ -454,6 +461,24 @@ fn reduction() -> PriceReduction {
         lowest_price: 5_999,
         starts_at: "2026-12-20T00:00:00.000000Z".into(),
     }
+}
+
+#[test]
+fn an_order_of_an_older_store_reads_without_the_later_fields() {
+    let wire = json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "refunded", "currency": "PLN", "total": 100,
+        "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z",
+    });
+    let order: Order = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(order.state, OrderState::Refunded);
+    assert_eq!((&order.paid_at, &order.paid_provider), (&None, &None));
+    assert_eq!((&order.cancelled_at, &order.refund_requested_at), (&None, &None));
+    assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
+    assert_eq!(
+        serde_json::to_value(order).unwrap(),
+        wire,
+        "an absent field is not sent"
+    );
 }
 
 #[test]

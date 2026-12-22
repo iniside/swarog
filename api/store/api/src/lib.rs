@@ -148,6 +148,10 @@ pub struct OrderLine {
 /// `number` is a short readable name of the order for people; an order without one is named by `id`.
 /// `lines_total` is the sum of the lines. `delivery` is absent for an order made without a method.
 /// `payable_until` (RFC 3339) is set only while the order can still be paid.
+///
+/// The times of what happened to the order are RFC 3339 and absent while it did not happen. They are
+/// facts beside `state`: an order paid after its cancel has both times, one refunded and then charged
+/// back has both of those. An older store sends none of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub id: String,
@@ -169,6 +173,22 @@ pub struct Order {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payable_until: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_at: Option<String>,
+    /// The name of the provider whose payment paid the order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled_at: Option<String>,
+    /// When a refund of the payment that paid the order was first asked for. Without `refunded_at` the
+    /// refund is in progress: a request that failed and waits for the operator is not told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_requested_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refunded_at: Option<String>,
+    /// When the customer's bank took the payment back; never set by a refund.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charged_back_at: Option<String>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
@@ -522,6 +542,11 @@ pub trait Orders: Send + Sync {
     /// The user who owns the order; `Ok(None)` for an unknown order.
     #[retry_safe]
     async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error>;
+
+    /// The order as its owner reads it; `Ok(None)` for an unknown order. The caller answers for who
+    /// sees it.
+    #[retry_safe]
+    async fn find_order(&self, order_id: String) -> Result<Option<Order>, Error>;
 }
 
 /// How the fulfiller of an order reports it done.

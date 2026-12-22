@@ -56,6 +56,10 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    price) when it was made with a method, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
    order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
+   `paid_at`, `paid_provider`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
+   and are absent while it did not; an order paid after its cancel has both times. `refund_requested_at` is the first request
+   for the payment that paid the order: without `refunded_at` the refund is in progress, and a parked request is not told.
+   The wire-only `Orders::find_order` answers the same order to another module, and nothing for an unknown one.
 2. **Payment.** The provider calls `POST /store/webhooks/{provider}`. The order moves only on a verified provider event
    (or a `status()` answer during reconciliation), never on the customer's return. The inbox is unique on
    `(provider, event_id)`, so a redelivery changes nothing. A paid event moves the order to `paid` and emits
@@ -455,12 +459,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | For | Operations |
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.checkProducts` |
-  | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.getMyOrder`, `store.cancelOrder` |
+  | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
+  Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
+  first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

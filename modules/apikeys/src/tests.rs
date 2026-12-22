@@ -77,6 +77,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("store.listPaymentProviders", "none"),
         ("store.startCheckout", "user"),
         ("store.beginPayment", "user"),
+        ("store.myOrders", "user"),
         ("store.getMyOrder", "user"),
         ("store.cancelOrder", "user"),
         ("accounts.me", "user"),

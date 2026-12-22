@@ -25,6 +25,10 @@ impl Orders for FakeOrders {
     async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
         Ok(self.0.lock().unwrap().get(&order_id).cloned())
     }
+
+    async fn find_order(&self, _order_id: String) -> Result<Option<storeapi::Order>, Error> {
+        unimplemented!("shipping reads no order")
+    }
 }
 
 #[derive(Default)]

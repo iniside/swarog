@@ -52,6 +52,10 @@ impl Orders for UnavailableOrders {
     async fn order_owner(&self, _order_id: String) -> Result<Option<String>, Error> {
         Err(Error::new(Status::Unavailable, "orders offline"))
     }
+
+    async fn find_order(&self, _order_id: String) -> Result<Option<storeapi::Order>, Error> {
+        Err(Error::new(Status::Unavailable, "orders offline"))
+    }
 }
 
 fn text(len: usize) -> String {

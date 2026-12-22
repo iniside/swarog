@@ -126,6 +126,10 @@ impl Orders for Service {
     async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
         Service::order_owner(self, order_id).await
     }
+
+    async fn find_order(&self, order_id: String) -> Result<Option<Order>, Error> {
+        self.load_order(&order_id).await
+    }
 }
 
 #[async_trait]
