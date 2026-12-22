@@ -1,5 +1,5 @@
 # Opening a merge request and approvals per target branch
-Version: 1
+Version: 2
 
 Priority: next
 Area: lore
@@ -33,7 +33,7 @@ Excluded: SWG-639 (comments sent as one review) and SWG-415 (code owners), plans
   The number of a branch replaces the repository's for requests into it, also when it is lower.
 - **D5 By branch id.** A new branch of an old name does not inherit the number. A save goes in this order: the caller's right, the stored list, `branch_head` for the added ids only and a few at a time, then the transaction with the compare-and-set. A branch that is added must exist; one already on the list may stay after its deletion, so that an unrelated save is not refused, and Settings shows it as deleted. The portal reads
   the listed ids by id and goes by Lore's `deleted` flag, never by absence from the cut listing; a failed read shows the id as unknown, not deleted.
-- **D6 The rest of the gate stays**: no approvals are asked while "Review required" is off, the author's override passes them, and the round limit lifts them, per branch as well: once one reviewer has given that many verdicts (2 by default), "main needs 2 approvals" can pass with one. The pages say so beside the number and promise no more.
+- **D6 The rest of the gate stays**: no approvals are asked while "Review required" is off, the author's override passes them, and the round limit lifts them, per branch as well: once one reviewer has given that many verdicts (2 by default), the gate stops waiting for approvals, so "main needs 2 approvals" can pass with one or none (wording corrected 2026-12-22, review of !270). The pages say so beside the number and promise no more.
   The view of a request answers the number in force for its target in an optional field: absent from an older server and while "Review required" is off, 0 only when it is 0. The blocker text uses the same number.
 - **D7 CLI.** `tracker mr rules` prints the branches; `tracker mr set-approvals <branch> <n>` and `--clear` change one, over the list just read. Both take a branch id, and a name inside a working copy of the repository as the other `mr` commands do; `mr rules` prints ids, since a deleted branch can only be cleared by id.
 
