@@ -436,6 +436,100 @@ async fn reads_show_skipped_products_attention_rows_and_jobs() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_alone() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    // The demo catalogue under references of this run, so one loaded by hand stays untouched.
+    let tag = format!("T-{}-", uuid());
+    let mut demo = crate::demo::catalogue();
+    for p in &mut demo {
+        p.external_ref.insert_str(0, &tag);
+        if let Some(group) = &mut p.details.group {
+            group.reference.insert_str(0, &tag);
+        }
+    }
+    let refs: Vec<String> = demo.iter().map(|p| p.external_ref.clone()).collect();
+    let k = kit(&pool).await;
+    let mut a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    a.demo = demo.clone();
+    let by_hand = &refs[0];
+    let input = product_input(by_hand, "Mine");
+    a.invoke(call(ADD_PRODUCT, None, &pairs(&input))).await.unwrap();
+
+    for _ in 0..2 {
+        let out = a.invoke(call(LOAD_DEMO, None, &[])).await.unwrap();
+        assert!(matches!(out, InvokeOutcome::Ok { .. }), "{out:?}");
+    }
+    let held = || async {
+        let listed = FakeErp::new(pool.clone()).list_products().await.unwrap();
+        listed
+            .into_iter()
+            .filter(|p| refs.contains(&p.external_ref))
+            .collect::<Vec<_>>()
+    };
+    let loaded = held().await;
+    assert_eq!(loaded.len(), demo.len());
+    for p in &loaded {
+        if &p.external_ref == by_hand {
+            assert_eq!((p.title.as_str(), p.price), ("Mine", 4999));
+            assert_eq!(p.details, ErpDetails::default(), "no family is attached to it");
+        } else {
+            assert_eq!(Some(p), demo.iter().find(|d| d.external_ref == p.external_ref));
+        }
+    }
+
+    k.sync().await;
+    assert_eq!(k.sent_group(&refs[1]), Some(format!("{tag}KOVAN-CHEF-210")));
+
+    let mut edit = product_input(&refs[1], "New title");
+    edit.retain(|(key, _)| *key != FIELD_REFERENCE && *key != FIELD_DESCRIPTION);
+    edit.push((FIELD_DESCRIPTION, demo[1].description.clone()));
+    a.invoke(call(EDIT_PRODUCT, Some(&refs[1]), &pairs(&edit)))
+        .await
+        .unwrap();
+    let edited = held().await.into_iter().find(|p| p.external_ref == refs[1]).unwrap();
+    assert!(edited.details.texts.title.is_empty(), "no old title beside the new one");
+    assert_eq!(edited.details.texts.description, demo[1].details.texts.description);
+    assert_eq!(edited.details.group, demo[1].details.group);
+
+    a.invoke(call(REMOVE_PRODUCT, Some(&refs[1]), &[])).await.unwrap();
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM erp.fake_product_details WHERE external_ref = $1")
+        .bind(&refs[1])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "a removed product leaves no details behind");
+
+    for reference in &refs {
+        FakeErp::new(pool.clone()).remove_product(reference).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_notes_are_listed_apart_from_the_skipped_products() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    let noted = format!("NOTE-{}", uuid());
+    sqlx::query("INSERT INTO erp.product_notes (source, external_ref, note) VALUES ('admin-test', $1, 'cut')")
+        .bind(&noted)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let listed = rows(&a, NOTES).await;
+    assert_eq!(find(&listed, &noted).expect("the note is listed").cells[1].value, "cut");
+    assert!(find(&rows(&a, SKIPPED).await, &noted).is_none());
+
+    sqlx::query("DELETE FROM erp.product_notes WHERE source = 'admin-test' AND external_ref = $1")
+        .bind(&noted)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 type SyncStateRow = (bool, i32, Option<String>, bool);
 
 async fn sync_state(pool: &PgPool) -> SyncStateRow {

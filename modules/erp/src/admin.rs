@@ -1,6 +1,7 @@
 //! The erp control-plane provider: the Shop section's ERP page, with the connection settings,
 //! the write-only Odoo API key, the last sync, the attention rows, the order jobs, the products
-//! the sync skipped as invalid and, with the fake provider, controls over the fake ERP's tables.
+//! the sync skipped as invalid or sent with something left out and, with the fake provider,
+//! controls over the fake ERP's tables.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -15,13 +16,17 @@ use controlplane::{
 use opsapi::Error;
 use sealing::Kek;
 
-use crate::adapter::{ErpError, ErpProduct};
+use crate::adapter::{ErpDetails, ErpError, ErpProduct};
 use crate::config::{ProviderKind, FAKE_PROVIDER, ODOO_PROVIDER, PROVIDER_ENV, SECRETS_KEK_ENV};
 use crate::fake::FakeErp;
 use crate::odoo::OdooErp;
 use crate::secrets::{self, ODOO_API_KEY};
 use crate::service::{internal, Service};
 use crate::sync::mark_due_on;
+
+#[path = "admin_fake.rs"]
+mod fake_controls;
+use fake_controls::{fake_actions, product_fields, remove_confirm};
 
 pub(crate) const MODULE: &str = "erp";
 const SECTION: &str = "shop";
@@ -35,6 +40,7 @@ pub(crate) const API_KEY: &str = "erp.api_key";
 pub(crate) const SYNC: &str = "erp.sync";
 pub(crate) const ATTENTION: &str = "erp.attention";
 pub(crate) const SKIPPED: &str = "erp.skipped";
+pub(crate) const NOTES: &str = "erp.notes";
 pub(crate) const JOBS: &str = "erp.jobs";
 pub(crate) const FAKE_PRODUCTS: &str = "erp.fake.products";
 pub(crate) const FAKE_ORDERS: &str = "erp.fake.orders";
@@ -42,6 +48,7 @@ pub(crate) const NAV_ATTENTION: &str = "nav.attention";
 
 pub(crate) const SET_KEY: &str = "set-api-key";
 pub(crate) const SYNC_NOW: &str = "sync-now";
+pub(crate) const LOAD_DEMO: &str = "fake-load-demo";
 pub(crate) const ADD_PRODUCT: &str = "fake-add-product";
 pub(crate) const EDIT_PRODUCT: &str = "fake-edit-product";
 pub(crate) const SET_LEVEL: &str = "fake-set-level";
@@ -81,12 +88,15 @@ pub(crate) struct ErpAdmin {
     svc: Arc<Service>,
     setup: Arc<OnceLock<Setup>>,
     fake: FakeErp,
+    /// What "Load demo catalogue" adds.
+    demo: Vec<ErpProduct>,
 }
 
 impl ErpAdmin {
     pub(crate) fn new(svc: Arc<Service>, setup: Arc<OnceLock<Setup>>) -> ErpAdmin {
         let fake = FakeErp::new(svc.pool.clone());
-        ErpAdmin { svc, setup, fake }
+        let demo = crate::demo::catalogue();
+        ErpAdmin { svc, setup, fake, demo }
     }
 
     fn setup(&self) -> Result<&Setup, Error> {
@@ -292,81 +302,6 @@ fn key_field(set: bool) -> Field {
     }
 }
 
-fn product_fields(current: Option<&ErpProduct>) -> Vec<Field> {
-    let default = |v: String| current.map(|_| v);
-    let mut fields = Vec::new();
-    if current.is_none() {
-        fields.push(Field {
-            mono: true,
-            ..field(FIELD_REFERENCE, "Reference", FieldKind::String)
-        });
-    }
-    fields.extend([
-        Field {
-            default: default(current.map(|p| p.title.clone()).unwrap_or_default()),
-            ..field(FIELD_TITLE, "Title", FieldKind::String)
-        },
-        Field {
-            required: false,
-            default: default(current.map(|p| p.description.clone()).unwrap_or_default()),
-            ..field(FIELD_DESCRIPTION, "Description", FieldKind::Text)
-        },
-        Field {
-            help: Some("In minor units: 4999 is 49.99.".to_string()),
-            default: default(current.map_or(0, |p| p.price).to_string()),
-            ..field(FIELD_PRICE, "Price", FieldKind::Int)
-        },
-        Field {
-            mono: true,
-            default: Some(current.map_or_else(|| "PLN".to_string(), |p| p.currency.clone())),
-            ..field(FIELD_CURRENCY, "Currency", FieldKind::String)
-        },
-        Field {
-            required: false,
-            default: Some(current.is_none_or(|p| p.active).to_string()),
-            ..field(FIELD_ACTIVE, "Active", FieldKind::Bool)
-        },
-        Field {
-            default: Some(current.map_or(0, |p| p.level).to_string()),
-            ..field(FIELD_LEVEL, "Stock level", FieldKind::Int)
-        },
-    ]);
-    fields
-}
-
-fn level_form() -> FormSpec {
-    form(
-        vec![field(FIELD_LEVEL, "Stock level", FieldKind::Int)],
-        "Set level",
-        "Set stock level",
-    )
-}
-
-fn picking_form() -> FormSpec {
-    form(
-        vec![Field {
-            mono: true,
-            help: Some("The next sync reports the picking shipped with this tracking number.".to_string()),
-            ..field(FIELD_TRACKING, "Tracking number", FieldKind::String)
-        }],
-        "Complete picking",
-        "Complete picking",
-    )
-}
-
-fn remove_confirm(reference: &str) -> ConfirmSpec {
-    ConfirmSpec {
-        title: format!("Remove {reference} from the fake ERP?"),
-        body: "The next sync finds it gone and retires it in the store.".to_string(),
-        tone: ConfirmTone::Danger,
-        impact: vec![("Reference".to_string(), text(CellKind::Mono, reference))],
-        reason: ReasonReq::None,
-        reason_hint: None,
-        type_to_confirm: None,
-        confirm_label: "Remove".to_string(),
-    }
-}
-
 pub(crate) fn manifest() -> Manifest {
     Manifest {
         module: MODULE.to_string(),
@@ -397,6 +332,7 @@ pub(crate) fn manifest() -> Manifest {
                 ATTENTION.to_string(),
                 JOBS.to_string(),
                 SKIPPED.to_string(),
+                NOTES.to_string(),
                 FAKE_PRODUCTS.to_string(),
                 FAKE_ORDERS.to_string(),
             ]),
@@ -417,6 +353,7 @@ pub(crate) fn manifest() -> Manifest {
             contribution(ATTENTION, 20, "Attention"),
             contribution(JOBS, 30, "Order jobs needing attention"),
             contribution(SKIPPED, 40, "Skipped invalid products"),
+            contribution(NOTES, 45, "Products with notes"),
             ContributionDecl {
                 cache_ttl_s: None,
                 ..contribution(FAKE_PRODUCTS, 50, "Fake ERP: products")
@@ -426,7 +363,7 @@ pub(crate) fn manifest() -> Manifest {
                 ..contribution(FAKE_ORDERS, 60, "Fake ERP: sales orders")
             },
         ],
-        actions: vec![
+        actions: [
             action(
                 SYNC_NOW,
                 ActionPoint::PanelTool(SYNC.to_string()),
@@ -446,58 +383,10 @@ pub(crate) fn manifest() -> Manifest {
                     Then::Invoke,
                 )
             },
-            ActionDecl {
-                emphasis: Emphasis::Primary,
-                when_empty: true,
-                ..action(
-                    ADD_PRODUCT,
-                    ActionPoint::PanelTool(FAKE_PRODUCTS.to_string()),
-                    "Add product",
-                    "plus",
-                    10,
-                    Then::Form(form(product_fields(None), "Add product", "Add product")),
-                )
-            },
-            ActionDecl {
-                prepare: true,
-                ..action(
-                    EDIT_PRODUCT,
-                    ActionPoint::TableRow(FAKE_PRODUCTS.to_string()),
-                    "Edit product…",
-                    "edit",
-                    10,
-                    Then::Form(form(Vec::new(), "Save", "Edit product")),
-                )
-            },
-            action(
-                SET_LEVEL,
-                ActionPoint::TableRow(FAKE_PRODUCTS.to_string()),
-                "Set stock level…",
-                "box",
-                20,
-                Then::Form(level_form()),
-            ),
-            ActionDecl {
-                danger: true,
-                prepare: true,
-                ..action(
-                    REMOVE_PRODUCT,
-                    ActionPoint::TableRow(FAKE_PRODUCTS.to_string()),
-                    "Remove product…",
-                    "ban",
-                    30,
-                    Then::Confirm(remove_confirm("this product")),
-                )
-            },
-            action(
-                COMPLETE_PICKING,
-                ActionPoint::TableRow(FAKE_ORDERS.to_string()),
-                "Complete picking",
-                "check",
-                10,
-                Then::Form(picking_form()),
-            ),
-        ],
+        ]
+        .into_iter()
+        .chain(fake_actions())
+        .collect(),
         search: Vec::new(),
         writes: true,
     }
@@ -530,84 +419,11 @@ const SKIPPED_SQL: &str = "\
 SELECT external_ref, reason, to_char(seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
   FROM erp.skipped_products ORDER BY seen_at DESC, external_ref LIMIT $1";
 
-const FAKE_PRODUCTS_SQL: &str = "\
-SELECT external_ref, title, description, price, currency, active, level \
-  FROM erp.fake_products ORDER BY external_ref LIMIT $1";
+const NOTES_SQL: &str = "\
+SELECT external_ref, note, to_char(seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
+  FROM erp.product_notes ORDER BY seen_at DESC, external_ref LIMIT $1";
 
-const FAKE_PRODUCT_SQL: &str = "\
-SELECT external_ref, title, description, price, currency, active, level \
-  FROM erp.fake_products WHERE external_ref = $1";
-
-const FAKE_ORDERS_SQL: &str = "\
-SELECT id, reference, customer, state, picking_done, tracking \
-  FROM erp.fake_sales_orders ORDER BY created_at DESC LIMIT $1";
-
-type ProductRow = (String, String, String, i64, String, bool, i64);
 type SyncRow = (Option<String>, Option<String>, i64, bool, i64);
-type SalesOrderRow = (String, String, String, String, bool, String);
-
-fn product(r: ProductRow) -> ErpProduct {
-    let (external_ref, title, description, price, currency, active, level) = r;
-    ErpProduct {
-        external_ref,
-        title,
-        description,
-        price,
-        currency,
-        active,
-        level,
-    }
-}
-
-fn int(input: &BTreeMap<String, String>, key: &str, label: &str, errors: &mut BTreeMap<String, String>) -> i64 {
-    match input.get(key).map(|s| s.trim()).unwrap_or("").parse::<i64>() {
-        Ok(n) if n >= 0 => n,
-        _ => {
-            errors.insert(key.to_string(), format!("{label} must be a whole number, 0 or more"));
-            0
-        }
-    }
-}
-
-fn required(input: &BTreeMap<String, String>, key: &str, label: &str, errors: &mut BTreeMap<String, String>) -> String {
-    let value = input.get(key).map(|s| s.trim()).unwrap_or("");
-    if value.is_empty() {
-        errors.insert(key.to_string(), format!("Enter the {label}"));
-    }
-    value.to_string()
-}
-
-fn product_input(reference: String, input: &BTreeMap<String, String>) -> Result<ErpProduct, BTreeMap<String, String>> {
-    let mut errors = BTreeMap::new();
-    let title = required(input, FIELD_TITLE, "title", &mut errors);
-    let currency = required(input, FIELD_CURRENCY, "currency", &mut errors);
-    let price = int(input, FIELD_PRICE, "The price", &mut errors);
-    let level = int(input, FIELD_LEVEL, "The stock level", &mut errors);
-    let active = match input.get(FIELD_ACTIVE).map(|s| s.trim()) {
-        None | Some("" | "true") => true,
-        Some("false") => false,
-        Some(_) => {
-            errors.insert(FIELD_ACTIVE.to_string(), "Active is true or false".to_string());
-            true
-        }
-    };
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-    Ok(ErpProduct {
-        external_ref: reference,
-        title,
-        description: input
-            .get(FIELD_DESCRIPTION)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default(),
-        price,
-        currency,
-        active,
-        level,
-    })
-}
-
 impl ErpAdmin {
     async fn key_updated(&self) -> Result<Option<String>, Error> {
         sqlx::query_scalar(KEY_SQL)
@@ -836,24 +652,45 @@ impl ErpAdmin {
     }
 
     async fn skipped(&self) -> Result<PanelBody, Error> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(SKIPPED_SQL)
+        self.product_remarks(
+            SKIPPED_SQL,
+            ("reason", "Reason"),
+            ("No skipped products", "Every ERP product passed the store's checks."),
+        )
+        .await
+    }
+
+    async fn notes(&self) -> Result<PanelBody, Error> {
+        self.product_remarks(
+            NOTES_SQL,
+            ("note", "Note"),
+            ("No notes", "No synced product had anything left out."),
+        )
+        .await
+    }
+
+    /// One row per product a sync had something to say about: reference, what, when.
+    async fn product_remarks(
+        &self,
+        sql: &'static str,
+        (key, label): (&str, &str),
+        (none, detail): (&str, &str),
+    ) -> Result<PanelBody, Error> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(sql)
             .bind(LIST_CAP)
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
         if rows.is_empty() {
-            return Ok(empty(
-                "No skipped products",
-                "Every ERP product passed the store's checks.",
-            ));
+            return Ok(empty(none, detail));
         }
         let rows = rows
             .into_iter()
-            .map(|(reference, reason, seen)| {
+            .map(|(reference, remark, seen)| {
                 row(
                     vec![
                         text(CellKind::Mono, reference),
-                        text(CellKind::Text, reason),
+                        text(CellKind::Text, remark),
                         text(CellKind::Time, seen),
                     ],
                     None,
@@ -866,7 +703,7 @@ impl ErpAdmin {
                 column("reference", "Reference", CellKind::Mono, Align::Left),
                 Column {
                     wrap: true,
-                    ..column("reason", "Reason", CellKind::Text, Align::Left)
+                    ..column(key, label, CellKind::Text, Align::Left)
                 },
                 column("seen", "Seen", CellKind::Time, Align::Left),
             ],
@@ -875,126 +712,6 @@ impl ErpAdmin {
         ))
     }
 
-    fn fake_banner(&self) -> Result<Option<PanelBody>, Error> {
-        Ok(match self.setup()?.kind {
-            ProviderKind::Fake => None,
-            ProviderKind::Odoo => Some(empty("No fake ERP", FAKE_ONLY)),
-        })
-    }
-
-    async fn fake_products(&self) -> Result<PanelBody, Error> {
-        if let Some(body) = self.fake_banner()? {
-            return Ok(body);
-        }
-        let rows: Vec<ProductRow> = sqlx::query_as(FAKE_PRODUCTS_SQL)
-            .bind(LIST_CAP)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let rows = rows
-            .into_iter()
-            .map(product)
-            .map(|p| {
-                row(
-                    vec![
-                        text(CellKind::Mono, p.external_ref.clone()),
-                        text(CellKind::Text, p.title.clone()),
-                        text(CellKind::Text, money(p.price, &p.currency)),
-                        if p.active {
-                            toned(CellKind::Badge, "active", Some(Tone::Ok))
-                        } else {
-                            toned(CellKind::Badge, "inactive", Some(Tone::Warn))
-                        },
-                        text(CellKind::Number, p.level.to_string()),
-                    ],
-                    Some(p.external_ref),
-                    vec![
-                        EDIT_PRODUCT.to_string(),
-                        SET_LEVEL.to_string(),
-                        REMOVE_PRODUCT.to_string(),
-                    ],
-                )
-            })
-            .collect();
-        Ok(table(
-            vec![
-                column("reference", "Reference", CellKind::Mono, Align::Left),
-                column("title", "Title", CellKind::Text, Align::Left),
-                column("price", "Price", CellKind::Text, Align::Right),
-                column("active", "Active", CellKind::Badge, Align::Left),
-                column("level", "Stock level", CellKind::Number, Align::Right),
-            ],
-            rows,
-            Noun::new("product", "products"),
-        ))
-    }
-
-    async fn fake_orders(&self) -> Result<PanelBody, Error> {
-        if let Some(body) = self.fake_banner()? {
-            return Ok(body);
-        }
-        let rows: Vec<SalesOrderRow> = sqlx::query_as(FAKE_ORDERS_SQL)
-            .bind(LIST_CAP)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        let rows = rows
-            .into_iter()
-            .map(|(id, reference, customer, state, picking_done, tracking)| {
-                let open = state == "sale" && !picking_done;
-                let tone = match state.as_str() {
-                    "sale" => Some(Tone::Ok),
-                    "cancel" => Some(Tone::Err),
-                    _ => None,
-                };
-                row(
-                    vec![
-                        text(CellKind::Mono, id),
-                        text(CellKind::Mono, reference.clone()),
-                        text(CellKind::Mono, customer),
-                        toned(CellKind::Badge, state, tone),
-                        if picking_done {
-                            toned(CellKind::Badge, "done", Some(Tone::Ok))
-                        } else {
-                            toned(CellKind::Badge, "open", None)
-                        },
-                        opt(CellKind::Mono, Some(tracking)),
-                    ],
-                    Some(reference),
-                    if open {
-                        vec![COMPLETE_PICKING.to_string()]
-                    } else {
-                        Vec::new()
-                    },
-                )
-            })
-            .collect();
-        Ok(table(
-            vec![
-                column("id", "Sales order", CellKind::Mono, Align::Left),
-                column("reference", "Reference", CellKind::Mono, Align::Left),
-                column("customer", "Customer", CellKind::Mono, Align::Left),
-                column("state", "State", CellKind::Badge, Align::Left),
-                column("picking", "Picking", CellKind::Badge, Align::Left),
-                column("tracking", "Tracking", CellKind::Mono, Align::Left),
-            ],
-            rows,
-            Noun::new("sales order", "sales orders"),
-        ))
-    }
-
-    async fn fake_product(&self, reference: &str) -> Result<ErpProduct, Error> {
-        let r: Option<ProductRow> = sqlx::query_as(FAKE_PRODUCT_SQL)
-            .bind(reference)
-            .fetch_optional(&self.svc.pool)
-            .await
-            .map_err(internal)?;
-        r.map(product)
-            .ok_or_else(|| Error::not_found(format!("erp: no fake product {reference}")))
-    }
-
-    /// Marks the sync due and returns; the sync worker's next tick runs the pass under the sync
-    /// lease. A pass outlives the portal's invoke deadline, so the request never owns one.
     async fn sync_now(&self) -> Result<InvokeOutcome, Error> {
         self.setup()?;
         let mut conn = self.svc.pool.acquire().await.map_err(internal)?;
@@ -1036,80 +753,6 @@ impl ErpAdmin {
             if replaced { "replaced" } else { "set" }
         )))
     }
-
-    async fn add_product(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let reference = req.input.get(FIELD_REFERENCE).map(|s| s.trim()).unwrap_or("");
-        if reference.is_empty() {
-            return Ok(field_error(FIELD_REFERENCE, "Enter the reference"));
-        }
-        if self.fake_product(reference).await.is_ok() {
-            return Ok(field_error(FIELD_REFERENCE, "The fake ERP already has this reference"));
-        }
-        let p = match product_input(reference.to_string(), &req.input) {
-            Ok(p) => p,
-            Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
-        };
-        self.fake.put_product(&p).await.map_err(erp_error)?;
-        Ok(done(format!(
-            "{reference} added to the fake ERP; the next sync applies it"
-        )))
-    }
-
-    async fn edit_product(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let reference = item(req.item.as_deref())?;
-        self.fake_product(reference).await?;
-        let p = match product_input(reference.to_string(), &req.input) {
-            Ok(p) => p,
-            Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
-        };
-        self.fake.put_product(&p).await.map_err(erp_error)?;
-        Ok(done(format!(
-            "{reference} saved in the fake ERP; the next sync applies it"
-        )))
-    }
-
-    async fn set_level(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let reference = item(req.item.as_deref())?;
-        let mut errors = BTreeMap::new();
-        let level = int(&req.input, FIELD_LEVEL, "The stock level", &mut errors);
-        if !errors.is_empty() {
-            return Ok(InvokeOutcome::FieldErrors(errors));
-        }
-        if !self.fake.set_level(reference, level).await.map_err(erp_error)? {
-            return Err(Error::not_found(format!("erp: no fake product {reference}")));
-        }
-        Ok(done(format!(
-            "{reference} stock level set to {level}; the next sync applies it"
-        )))
-    }
-
-    async fn remove_product(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let reference = item(req.item.as_deref())?;
-        self.fake_product(reference).await?;
-        self.fake.remove_product(reference).await.map_err(erp_error)?;
-        Ok(done(format!("{reference} removed from the fake ERP")))
-    }
-
-    async fn complete_picking(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let reference = item(req.item.as_deref())?;
-        let tracking = req.input.get(FIELD_TRACKING).map(|s| s.trim()).unwrap_or("");
-        if tracking.is_empty() {
-            return Ok(field_error(FIELD_TRACKING, "Enter the tracking number"));
-        }
-        if !self
-            .fake
-            .complete_picking(reference, tracking)
-            .await
-            .map_err(erp_error)?
-        {
-            return Err(Error::conflict(format!(
-                "erp: the fake ERP has no confirmed sales order {reference}"
-            )));
-        }
-        Ok(done(format!(
-            "Picking of {reference} done; the next sync reports it shipped"
-        )))
-    }
 }
 
 #[async_trait]
@@ -1127,6 +770,7 @@ impl Provider for ErpAdmin {
             ATTENTION => self.attention().await,
             JOBS => self.jobs().await,
             SKIPPED => self.skipped().await,
+            NOTES => self.notes().await,
             FAKE_PRODUCTS => self.fake_products().await,
             FAKE_ORDERS => self.fake_orders().await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
@@ -1147,6 +791,10 @@ impl Provider for ErpAdmin {
         match req.action.as_str() {
             SET_KEY => self.set_key(&req).await,
             SYNC_NOW => self.sync_now().await,
+            LOAD_DEMO => {
+                self.fake_only()?;
+                self.load_demo().await
+            }
             ADD_PRODUCT => {
                 self.fake_only()?;
                 self.add_product(&req).await

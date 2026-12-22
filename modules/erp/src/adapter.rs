@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shippingapi::Address;
+use storeapi::{AxisValue, Category, ProductGroup, ProductTexts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ErpError {
@@ -56,6 +57,22 @@ pub(crate) struct ErpProduct {
     pub(crate) currency: String,
     pub(crate) active: bool,
     pub(crate) level: i64,
+    pub(crate) details: ErpDetails,
+}
+
+/// What the ERP knows about a product beyond what sells it, as it states it: the sync fits it to
+/// the store's limits. Each absent part clears the store's copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ErpDetails {
+    pub(crate) group: Option<ProductGroup>,
+    pub(crate) axes: Vec<AxisValue>,
+    pub(crate) category: Option<Category>,
+    /// Basis points.
+    pub(crate) vat_rate_bp: Option<u32>,
+    pub(crate) texts: ProductTexts,
+    /// The adapter's own remarks on what it left out, listed with the sync's.
+    pub(crate) notes: Vec<String>,
 }
 
 /// A done outgoing picking of the sales order whose reference is `reference`.
@@ -87,7 +104,8 @@ pub(crate) trait ErpAdapter: Send + Sync {
 
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError>;
 
-    /// Every product the ERP sells now; one missing from the answer has vanished.
+    /// Every product the ERP sells now; one missing from the answer has vanished. The order is the
+    /// same from call to call: of a group, the products listed first keep their place.
     async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError>;
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;

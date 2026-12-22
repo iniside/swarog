@@ -65,6 +65,10 @@ skipped: [
   { ref: "KVN-DUP-TONGS", reason: "external_ref appears more than once in the ERP list", seen: "2026-12-20 18:30" },
   { ref: "KVN-OLD-ANVIL", reason: "currency must be an ISO 4217 code such as PLN", seen: "2026-12-20 18:30" },
 ],
+notes: [
+  { ref: "KOVAN-CHEF-210-WALNUT-SATIN", note: "same axis values as KOVAN-CHEF-210-OAK-SATIN: listed on its own", seen: "2026-12-20 18:30" },
+  { ref: "KOVAN-PAN-CARBON-32", note: "description (pl) shortened to 600 bytes", seen: "2026-12-20 18:30" },
+],
 fakeProducts: [
   { ref: "KVN-CHEF-200", title: "Chef knife 200 mm", price: 48900, currency: CUR, active: true, level: 14 },
   { ref: "KVN-PAN-26", title: "Forged pan 26 cm", price: 31900, currency: CUR, active: true, level: 3 },

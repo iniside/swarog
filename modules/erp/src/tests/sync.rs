@@ -13,6 +13,7 @@ fn product(external_ref: &str, level: i64) -> ErpProduct {
         currency: "PLN".into(),
         active: true,
         level,
+        details: Default::default(),
     }
 }
 
@@ -38,7 +39,7 @@ impl Kit {
         self.store.commit(order_id, external_ref, quantity);
     }
 
-    pub(super) async fn sync(&self) -> SyncRun {
+    pub(crate) async fn sync(&self) -> SyncRun {
         self.make_sync_due().await;
         self.svc.run_sync().await.unwrap()
     }

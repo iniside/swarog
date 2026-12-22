@@ -13,7 +13,9 @@ mod admin;
 mod anonymize;
 mod config;
 pub mod conformance;
+mod demo;
 mod fake;
+mod feed;
 mod odoo;
 mod projection;
 mod secrets;
@@ -95,6 +97,11 @@ CREATE TABLE IF NOT EXISTS erp.fake_products (
 	level        bigint      NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS erp.fake_product_details (
+	external_ref text        CONSTRAINT fake_product_details_pkey PRIMARY KEY,
+	details      jsonb       NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS erp.sync_state (
 	source           text        CONSTRAINT sync_state_pkey PRIMARY KEY,
 	due              boolean     NOT NULL DEFAULT true,
@@ -127,6 +134,14 @@ CREATE TABLE IF NOT EXISTS erp.skipped_products (
 	reason       text        NOT NULL,
 	seen_at      timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT skipped_products_pkey PRIMARY KEY (source, external_ref)
+);
+
+CREATE TABLE IF NOT EXISTS erp.product_notes (
+	source       text        NOT NULL,
+	external_ref text        NOT NULL,
+	note         text        NOT NULL,
+	seen_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT product_notes_pkey PRIMARY KEY (source, external_ref)
 );
 
 CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (

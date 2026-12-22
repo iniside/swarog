@@ -179,9 +179,12 @@ render: () => {
   const skip = panel({ c: pg("erp", "DataTable"), flush: true, title: "Skipped invalid products", meta: String(e.skipped.length), tools: `<span class="muted" style="font-size:12px">erp.skipped_products</span>`,
     body: e.skipped.length ? table({ pager: false, cols: [{ label: "Reference" }, { label: "Reason", wrap: true }, { label: "Seen" }],
       rows: e.skipped.map(s => [mono(s.ref), esc(s.reason), dim(s.seen)]) }) : UI.stateBlock("empty", { title: "No skipped products", detail: "Every product of the last sync was valid.", icon: "check", actions: "" }) });
+  const notes = panel({ c: pg("erp", "DataTable"), flush: true, title: "Products with notes", meta: String(e.notes.length), tools: `<span class="muted" style="font-size:12px">erp.product_notes</span>`,
+    body: e.notes.length ? table({ pager: false, cols: [{ label: "Reference" }, { label: "Note", wrap: true }, { label: "Seen" }],
+      rows: e.notes.map(n => [mono(n.ref), esc(n.note), dim(n.seen)]) }) : UI.stateBlock("empty", { title: "No notes", detail: "No synced product had anything left out.", icon: "check", actions: "" }) });
   let fakePanels = "";
   if (fake) {
-    const fp = panel({ c: pg("erp", "DataTable"), flush: true, title: "Fake ERP: products", meta: String(e.fakeProducts.length), tools: `<button class="btn sm">${icon("plus")} Add product</button>`,
+    const fp = panel({ c: pg("erp", "DataTable"), flush: true, title: "Fake ERP: products", meta: String(e.fakeProducts.length), tools: `<button class="btn sm primary">${icon("plus")} Add product</button> <button class="btn sm" onclick="UI.toast('Demo catalogue added; the next sync applies it')">${icon("box")} Load demo catalogue</button>`,
       body: table({ pager: false, cols: [{ label: "Reference" }, { label: "Title" }, { label: "Price", num: true }, { label: "Active" }, { label: "Stock level", num: true }, { label: "" }],
         rows: e.fakeProducts.map(p => [mono(p.ref), esc(p.title), `<span class="mono">${m(p.price, p.currency)}</span>`, `<span class="toggle ${p.active ? "on" : ""}" role="switch" onclick="this.classList.toggle('on')"></span>`, `<input class="input" style="width:70px;text-align:right" value="${p.level}">`, `<button class="btn sm" onclick="UI.toast('Saved in the fake ERP')">Save</button>`]) }) });
     const fo = panel({ c: pg("erp", "DataTable"), flush: true, title: "Fake ERP: sales orders", meta: String(e.fakeOrders.length),
@@ -190,7 +193,7 @@ render: () => {
           o.state === "sale" && !o.picking ? `<button class="btn sm primary" onclick="UI.toast('Picking reported shipped')">${icon("send")} Complete picking</button>` : ""]) }) });
     fakePanels = fp + fo;
   } else fakePanels = `<div class="banner info">${icon("info")} The fake ERP controls appear only when the provider is <span class="tag">fake</span>.</div>`;
-  return P.head("ERP", "Product sync and order forwarding to the ERP, plus what needs an operator.", "") + `<div class="grid g-2" style="margin-bottom:12px">${conn}${sync}</div><div class="stack">${att}${skip}${fakePanels}</div>`;
+  return P.head("ERP", "Product sync and order forwarding to the ERP, plus what needs an operator.", "") + `<div class="grid g-2" style="margin-bottom:12px">${conn}${sync}</div><div class="stack">${att}${skip}${notes}${fakePanels}</div>`;
 },
   };
 })();

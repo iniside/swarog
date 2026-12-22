@@ -18,7 +18,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
-`api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:225`.
+`api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:240-242`.
 
 The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `store`, `store` calls nothing. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
@@ -130,7 +130,7 @@ answers an unavailable error so the provider redelivers (`modules/store/src/webh
 
 | Variable | Process | Default | Meaning |
 |---|---|---|---|
-| `ERP_PROVIDER` | erp | none; **required** when erp is composed | `fake` or `odoo`. Another value fails `register` (`modules/erp/src/lib.rs:234-236`); unset or empty fails `migrate` (`modules/erp/src/lib.rs:245`). |
+| `ERP_PROVIDER` | erp | none; **required** when erp is composed | `fake` or `odoo`. Another value fails `register` (`modules/erp/src/lib.rs:249-251`); unset or empty fails `migrate` (`modules/erp/src/lib.rs:260`). |
 | `ERP_ODOO_URL` | erp | none; required with `odoo` | Odoo base URL: `http` or `https` with a host, no user, password, query or fragment. Plain `http` is accepted only for an address `ERP_OUTBOUND_ALLOWLIST` names. |
 | `ERP_ODOO_DATABASE` | erp | none; required with `odoo` | The Odoo database name, sent as `X-Odoo-Database`. Visible ASCII only. |
 | `ERP_OUTBOUND_ALLOWLIST` | erp | empty | Comma- or whitespace-separated addresses and CIDR networks the Odoo host may resolve to although they are loopback, private, link-local or shared. Needed for a LAN or local Odoo. |
@@ -149,8 +149,13 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 ## Local run: the fake provider and the fake ERP
 
 - **Fake ERP.** `ERP_PROVIDER=fake` keeps the ERP's state in schema `erp`. The Shop → ERP admin page has "Fake ERP:
-  products" (add, edit, remove, set stock level) and "Fake ERP: sales orders" (complete picking); "Sync now" runs a
-  pass at once.
+  products" (add, edit, remove, set stock level, "Load demo catalogue") and "Fake ERP: sales orders" (complete
+  picking); "Sync now" runs a pass at once. The demo button adds KOVAN products with their families, categories, VAT
+  and Polish and English texts; it leaves a reference the fake ERP already holds as it is.
+- **What a sync leaves out.** A product with a bad reference, title, price or currency is listed under "Skipped invalid
+  products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
+  says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later
+  are sent alone (`modules/erp/src/feed.rs`).
 - **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
@@ -187,7 +192,7 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
    `printf '%s' "$ODOO_KEY" | erpctl set-odoo-key` (`tools/erpctl`). It reads stdin, drops one trailing newline and never
    prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:46-55`).
 7. To replace the key later use Shop → ERP → Odoo API key (admin role): it takes effect at once in the erp process
-   that handled the form (`modules/erp/src/admin.rs:1013-1030`); other erp replicas keep the old key until restart. `erpctl` does not reach a running process; it applies at the next start.
+   that handled the form (`modules/erp/src/admin.rs:722-752`); other erp replicas keep the old key until restart. `erpctl` does not reach a running process; it applies at the next start.
 
 Also in Odoo:
 

@@ -10,14 +10,12 @@ use opsapi::{Error, Status};
 use sha2::{Digest, Sha256};
 use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
-use storeapi::{
-    Offer, PriceSource, ProductDecl, ProductKind, ProductTexts, StockLevel, CURRENCY_CODE_BYTES, MAX_DESCRIPTION_BYTES,
-    MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH, MAX_PRICE, MAX_TITLE_BYTES,
-};
+use storeapi::{StockLevel, MAX_FEED_BATCH};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::adapter::{DonePicking, ErpError, ErpProduct, OrderLine};
+use crate::adapter::{DonePicking, ErpError, OrderLine};
+use crate::feed::{feed, Feed};
 use crate::projection::SOURCE;
 use crate::service::{internal, Service};
 use crate::worker::CALL_TIMEOUT;
@@ -76,6 +74,13 @@ ON CONFLICT (source, external_ref) DO UPDATE SET reason = EXCLUDED.reason, seen_
 
 const UNSKIPPED_SQL: &str = "\
 DELETE FROM erp.skipped_products WHERE source = $1 AND NOT (external_ref = ANY($2::text[]))";
+
+const NOTED_SQL: &str = "\
+INSERT INTO erp.product_notes (source, external_ref, note) SELECT $1, * FROM unnest($2::text[], $3::text[]) \
+ON CONFLICT (source, external_ref) DO UPDATE SET note = EXCLUDED.note, seen_at = now()";
+
+const UNNOTED_SQL: &str = "\
+DELETE FROM erp.product_notes WHERE source = $1 AND NOT (external_ref = ANY($2::text[]))";
 
 const PICKING_KNOWN_SQL: &str = "\
 SELECT EXISTS (SELECT 1 FROM erp.picking_reports WHERE picking_id = $1 AND tracking = $2), \
@@ -165,47 +170,6 @@ fn order_refs(lines: Option<&str>) -> BTreeSet<String> {
         .into_iter()
         .map(|l| l.external_ref)
         .collect()
-}
-
-fn decl(p: &ErpProduct) -> ProductDecl {
-    ProductDecl {
-        external_ref: p.external_ref.clone(),
-        kind: ProductKind::Physical,
-        title: p.title.clone(),
-        description: p.description.clone(),
-        offer: Offer {
-            price: p.price,
-            price_source: PriceSource::Fiat,
-            currency: p.currency.clone(),
-            available_from: None,
-            available_until: None,
-            active: p.active,
-        },
-        group: None,
-        axes: Vec::new(),
-        category: None,
-        vat_rate_bp: None,
-        texts: ProductTexts::default(),
-    }
-}
-
-fn invalid_reason(p: &ErpProduct) -> Option<String> {
-    if p.external_ref.is_empty() || p.external_ref.len() > MAX_EXTERNAL_REF_BYTES {
-        return Some(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
-    }
-    if p.title.is_empty() || p.title.len() > MAX_TITLE_BYTES {
-        return Some(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
-    }
-    if p.description.len() > MAX_DESCRIPTION_BYTES {
-        return Some(format!("description must be at most {MAX_DESCRIPTION_BYTES} bytes"));
-    }
-    if !(0..=MAX_PRICE).contains(&p.price) {
-        return Some(format!("price must be 0..={MAX_PRICE}"));
-    }
-    if p.currency.len() != CURRENCY_CODE_BYTES || !p.currency.bytes().all(|c| c.is_ascii_uppercase()) {
-        return Some("currency must be an ISO 4217 code such as PLN".into());
-    }
-    None
 }
 
 /// Stable per (picking, status, tracking), so a replay of the same report reuses its key.
@@ -324,42 +288,16 @@ impl Service {
             .await?;
         let held = self.held_refs(&counted).await?;
 
-        let mut times: BTreeMap<&str, usize> = BTreeMap::new();
-        for p in &products {
-            *times.entry(p.external_ref.as_str()).or_default() += 1;
-        }
-        let mut skipped: BTreeMap<String, String> = BTreeMap::new();
-        for p in &products {
-            let reason = if times[p.external_ref.as_str()] > 1 {
-                Some("external_ref appears more than once in the ERP list".to_string())
-            } else {
-                invalid_reason(p)
-            };
-            if let Some(reason) = reason {
-                skipped.insert(p.external_ref.clone(), reason);
-            }
-        }
-        let (skipped_refs, reasons): (Vec<String>, Vec<String>) = skipped.clone().into_iter().unzip();
-        sqlx::query(SKIPPED_SQL)
-            .bind(SOURCE)
-            .bind(&skipped_refs)
-            .bind(&reasons)
-            .execute(&self.pool)
-            .await
-            .map_err(internal)?;
-        sqlx::query(UNSKIPPED_SQL)
-            .bind(SOURCE)
-            .bind(&skipped_refs)
-            .execute(&self.pool)
-            .await
-            .map_err(internal)?;
-        let listed: Vec<String> = products.iter().map(|p| p.external_ref.clone()).collect();
-        let products: Vec<&ErpProduct> = products
-            .iter()
-            .filter(|p| !skipped.contains_key(&p.external_ref))
-            .collect();
+        let Feed {
+            listed,
+            products,
+            decls,
+            skipped,
+            notes,
+        } = feed(&products);
+        self.record(SKIPPED_SQL, UNSKIPPED_SQL, skipped).await?;
+        self.record(NOTED_SQL, UNNOTED_SQL, notes).await?;
 
-        let decls: Vec<ProductDecl> = products.iter().map(|p| decl(p)).collect();
         for chunk in decls.chunks(MAX_FEED_BATCH) {
             lease
                 .call(
@@ -446,6 +384,30 @@ impl Service {
                 .map_err(internal)?;
             report.retired += 1;
         }
+        Ok(())
+    }
+
+    /// Makes a per-product table of this source hold exactly `rows` (reference, text).
+    async fn record(
+        &self,
+        upsert: &'static str,
+        forget: &'static str,
+        rows: BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let (refs, texts): (Vec<String>, Vec<String>) = rows.into_iter().unzip();
+        sqlx::query(upsert)
+            .bind(SOURCE)
+            .bind(&refs)
+            .bind(&texts)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        sqlx::query(forget)
+            .bind(SOURCE)
+            .bind(&refs)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
         Ok(())
     }
 

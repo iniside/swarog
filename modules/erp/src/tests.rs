@@ -70,6 +70,7 @@ struct FakeStoreState {
     committed: Vec<(String, String, i64)>,
     retired: Vec<String>,
     stock_calls: Vec<(Vec<StockLevel>, Vec<String>)>,
+    refuse_upserts: bool,
 }
 
 #[derive(Default)]
@@ -105,13 +106,13 @@ impl FakeCatalog {
 impl CatalogFeed for FakeCatalog {
     async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error> {
         assert_eq!(source, projection::SOURCE);
-        if decls
-            .iter()
-            .any(|d| d.title.is_empty() || d.title.len() > MAX_TITLE_BYTES)
-        {
-            return Err(Error::invalid(format!("title must be 1..={MAX_TITLE_BYTES} bytes")));
+        if let Some(why) = families::store_refusal(&decls) {
+            return Err(Error::invalid(why));
         }
         let mut s = self.0.lock().unwrap();
+        if s.refuse_upserts {
+            return Err(Error::unavailable("store is down"));
+        }
         for d in decls {
             s.retired.retain(|r| r != &d.external_ref);
             s.products.insert(d.external_ref.clone(), d);
@@ -752,5 +753,6 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
     assert!(!k.run(&order).await, "a parked job is not claimed again");
 }
 
+pub(crate) mod families;
 pub(crate) mod odoo;
 pub(crate) mod sync;

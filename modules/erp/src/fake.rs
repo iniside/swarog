@@ -38,8 +38,17 @@ impl FakeErp {
     }
 
     pub(crate) async fn put_product(&self, p: &ErpProduct) -> Result<(), ErpError> {
+        // A rewritten title or description drops its Polish and English texts, which would otherwise
+        // be shown beside the new words.
         sqlx::query(
-            "INSERT INTO erp.fake_products (external_ref, title, description, price, currency, active, level) \
+            "WITH stale AS ( \
+               UPDATE erp.fake_product_details d \
+                  SET details = d.details \
+                      #- CASE WHEN p.title <> $2 THEN '{texts,title}'::text[] ELSE '{}'::text[] END \
+                      #- CASE WHEN p.description <> $3 THEN '{texts,description}'::text[] ELSE '{}'::text[] END \
+                 FROM erp.fake_products p WHERE p.external_ref = $1 AND d.external_ref = $1 \
+             ) \
+             INSERT INTO erp.fake_products (external_ref, title, description, price, currency, active, level) \
              VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (external_ref) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, \
                     price = EXCLUDED.price, currency = EXCLUDED.currency, active = EXCLUDED.active, level = EXCLUDED.level",
@@ -57,12 +66,49 @@ impl FakeErp {
         Ok(())
     }
 
+    /// Adds the products whose reference the fake ERP does not hold, with their details, and
+    /// answers how many; a product already there is left as it is.
+    pub(crate) async fn load(&self, products: &[ErpProduct]) -> Result<u64, ErpError> {
+        let rows: Vec<serde_json::Value> = products
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "external_ref": p.external_ref, "title": p.title, "description": p.description,
+                    "price": p.price, "currency": p.currency, "active": p.active, "level": p.level,
+                    "details": p.details,
+                })
+            })
+            .collect();
+        let added = sqlx::query(
+            "WITH input AS ( \
+               SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(external_ref text, title text, description text, \
+                      price bigint, currency text, active boolean, level bigint, details jsonb) \
+             ), added AS ( \
+               INSERT INTO erp.fake_products (external_ref, title, description, price, currency, active, level) \
+               SELECT external_ref, title, description, price, currency, active, level FROM input \
+               ON CONFLICT (external_ref) DO NOTHING RETURNING external_ref \
+             ) \
+             INSERT INTO erp.fake_product_details (external_ref, details) \
+             SELECT i.external_ref, i.details FROM added a JOIN input i USING (external_ref) \
+             ON CONFLICT (external_ref) DO UPDATE SET details = EXCLUDED.details",
+        )
+        .bind(json(&rows)?)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?
+        .rows_affected();
+        Ok(added)
+    }
+
     pub(crate) async fn remove_product(&self, external_ref: &str) -> Result<(), ErpError> {
-        sqlx::query("DELETE FROM erp.fake_products WHERE external_ref = $1")
-            .bind(external_ref)
-            .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
+        sqlx::query(
+            "WITH forgotten AS (DELETE FROM erp.fake_product_details WHERE external_ref = $1) \
+             DELETE FROM erp.fake_products WHERE external_ref = $1",
+        )
+        .bind(external_ref)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?;
         Ok(())
     }
 
@@ -192,28 +238,36 @@ impl ErpAdapter for FakeErp {
     }
 
     async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError> {
-        type Row = (String, String, String, i64, String, bool, i64);
+        type Row = (String, String, String, i64, String, bool, i64, Option<String>);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT external_ref, title, description, price, currency, active, level \
-               FROM erp.fake_products ORDER BY external_ref",
+            "SELECT p.external_ref, p.title, p.description, p.price, p.currency, p.active, p.level, d.details::text \
+               FROM erp.fake_products p LEFT JOIN erp.fake_product_details d USING (external_ref) \
+              ORDER BY p.external_ref",
         )
         .fetch_all(&self.pool)
         .await
         .map_err(unavailable)?;
-        Ok(rows
-            .into_iter()
+        rows.into_iter()
             .map(
-                |(external_ref, title, description, price, currency, active, level)| ErpProduct {
-                    external_ref,
-                    title,
-                    description,
-                    price,
-                    currency,
-                    active,
-                    level,
+                |(external_ref, title, description, price, currency, active, level, details)| {
+                    let details = details
+                        .map(|d| serde_json::from_str(&d))
+                        .transpose()
+                        .map_err(unavailable)?
+                        .unwrap_or_default();
+                    Ok(ErpProduct {
+                        external_ref,
+                        title,
+                        description,
+                        price,
+                        currency,
+                        active,
+                        level,
+                        details,
+                    })
                 },
             )
-            .collect())
+            .collect()
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {

@@ -13,8 +13,8 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::adapter::{
-    wrong_currency, DonePicking, ErpAdapter, ErpError, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState,
-    ANONYMIZED_NAME,
+    wrong_currency, DonePicking, ErpAdapter, ErpDetails, ErpError, ErpProduct, NewSalesOrder, SalesOrder,
+    SalesOrderState, ANONYMIZED_NAME,
 };
 use crate::config::{OdooSettings, ODOO_PROVIDER, ODOO_URL_ENV, PROVIDER_ENV, SECRETS_KEK_ENV};
 use crate::secrets::{load_secret, ODOO_API_KEY};
@@ -526,6 +526,7 @@ impl ErpAdapter for OdooErp {
                     currency,
                     active: row.get("sale_ok").and_then(Value::as_bool).unwrap_or(false),
                     level: level(num(row, "free_qty"), num(row, "virtual_available")),
+                    details: ErpDetails::default(),
                 })
             })
             .collect()
