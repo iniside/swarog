@@ -17,7 +17,8 @@ description: Research, plan, present, then edit - for a feature, a new module, e
 3. **Write it short**: goal, decisions, invariants, steps. No "TBD" on a decision.
 4. **Steps.** One step is one merge request (`.agents/shared/planning-dispatch.md`
    **Implementation Mode**): a coherent piece of usually 200-600 changed lines with
-   its tests, and one line saying when it is done. Few steps; order them by
+   its tests, and one line saying when it is done. Cut a piece that will clearly run
+   past 600 lines into two steps here, in the plan. Otherwise few steps; order them by
    dependency. A user-visible feature is deployed for the
    owner's live test first; goldens, splitproof and the full verify run once, after it.
 

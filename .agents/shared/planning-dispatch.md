@@ -21,14 +21,17 @@ Plan file commands and format: `docs/reference/tracker-cli.md` **Plan files**.
 ## Implementation Mode
 
 - **A step is one merge request**: a coherent piece one reviewer can read in one
-  go, usually 200-600 changed lines. A feature is a few such steps, not a dozen.
+  go, usually 200-600 changed lines with its tests. The plan makes that cut: a
+  piece that will clearly run past it is two steps in the plan, not a split left
+  to the implementer.
   Contract, code, tests and docs of the piece go together in it.
 - **Sonnet at `medium` is the default implementer.** Opus implements migrations,
   concurrency, security, new contracts and cross-module seams. When Sonnet fails
   a review on the substance, Opus takes the step over; no repeated fix rounds.
-- **One agent carries related steps in a row.** Resume it (SendMessage) for the
-  next step and for review fixes instead of starting a fresh one that reads the
-  same code again. Steps with different models need different agents.
+- **A fresh agent per step.** Resume the same one (SendMessage) only for its
+  review fixes and its `step finish`. An agent carried over several steps drags its
+  whole context through every call and pays for it again after each review pause.
+  What the next step needs to know goes into its brief in a few lines.
 - The main session may implement anything itself when that is simpler than
   briefing an agent.
 - A brief names the task key (or the goal), what the step text does not say, and
@@ -87,6 +90,11 @@ outcome while the flawed authority survives is banned.
 
 ## Verification Scope
 
+- **While working, run only the tests of the code being changed** (a test name or
+  module filter). The whole crate runs once, right before `step submit`, and once
+  after review fixes that change code.
+- **Reviewers do not repeat the implementer's test run.** They read the code and the
+  reported result, and run a named test only to settle a concrete doubt.
 - Size verification to what the step must prove: state it in one line and run
   the smallest check that proves it. A step that only adapts callers is
   verified by a build; crate-level tests per step while a feature is

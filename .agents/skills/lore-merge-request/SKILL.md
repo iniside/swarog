@@ -28,7 +28,8 @@ session sends one `core-reviewer`; the implementer, resumed, fixes and resubmits
    `cd <slot> &&`. A listed baseline file you did not expect means stop. `--take-over` only when
    the session holding the step is gone.
 2. Work in the step's area. Build with `cargo build`; test only with
-   `cargo run -p verifyctl -- test -- <cargo test args>`, both in the slot.
+   `cargo run -p verifyctl -- test -- <cargo test args>`, both in the slot: filtered to
+   the code you change while working, the whole crate once before `step submit`.
 3. `step submit SWG-<n> -m "<type>(<scope>): <summary> (<plan-slug> step <id>)" --desc "<text>"
    --reviewer "reviewer #7285"`. No trailers or `Closes` in `-m`: submit adds them. `--desc`
    says what changed, the tests with results, and deviations. A file outside the step's area
@@ -57,7 +58,7 @@ review"; report what is left with `path:line` anchors.
 
 - Brief the reviewer from the plan, never from the implementer's report: request id, task key,
   slot path (`tracker slot list`), the step's tests, its model slug.
-- Send the verdict to the same implementer, and then the next related step of the same model.
+- Send the verdict to the same implementer; the next step gets a fresh one.
 - Your own commits in `G:/Projects/swarog` go through `tracker main commit` (`lore-commit` skill),
   also while steps are out. `step finish` does the step's git, Lore and tracker bookkeeping.
 - Still red after the fixes, or a structural finding: stop before the merge and ask the owner.

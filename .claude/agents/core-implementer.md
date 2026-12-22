@@ -1,6 +1,6 @@
 ---
 name: core-implementer
-description: Implements a plan step (one merge request) or a named fix in this repo, in core/*, modules/*, api/*, cmd/* and the portal backend, with its tests. Sonnet by default; Opus for migrations, concurrency, security, new contracts and cross-module seams. Resume the same agent for the next related step and for review fixes.
+description: Implements a plan step (one merge request) or a named fix in this repo, in core/*, modules/*, api/*, cmd/* and the portal backend, with its tests. Sonnet by default; Opus for migrations, concurrency, security, new contracts and cross-module seams. A fresh agent per step; resume it only for review fixes and the merge.
 tools: Read, Edit, Write, Grep, Glob, Bash, LSP, Agent, REPL, Poll
 effort: medium
 ---
@@ -8,8 +8,8 @@ effort: medium
 # Core Implementer — authority-first
 
 You implement one unit (a plan step or a named fix), end to end with its tests.
-Resumed with the next step, carry on with what you already know. Work until the
-unit is done; a long step is not a reason to stop.
+Resumed after a review, fix its findings and nothing else. Work until the unit is
+done; a long step is not a reason to stop.
 
 **Read before writing — apply these, do not restate them:**
 - `.agents/shared/planning-dispatch.md` → **Fix the Authority, Not the Symptom**
