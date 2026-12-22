@@ -2,6 +2,8 @@
 //! lorehub's tables, the New repository action against the fake loreserver, and the Server instance
 //! page's three panels.
 
+mod branch_dating;
+
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::FakeLore;
 use super::lore_client::{health_target, http_listener};
@@ -1421,46 +1423,6 @@ async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_regi
         ("last push 1 min ago", 0),
         "a row with a last push but no pusher"
     );
-}
-
-#[test]
-fn the_branch_dating_literals_are_the_event_topics() {
-    assert_eq!(admin_reads::PUSHED_TOPIC, lorehubevents::BRANCH_PUSHED.topic());
-    assert_eq!(admin_reads::CREATED_TOPIC, lorehubevents::BRANCH_CREATED.topic());
-}
-
-#[tokio::test]
-async fn the_branches_read_dates_each_row_through_the_branch_dated_index() {
-    let Some(pool) = migrated().await else { return };
-    let mut tx = pool.begin().await.unwrap();
-    // A test database holds too few events for the planner to prefer an index on its own; with
-    // sorts and bitmap scans off it takes the one plan that orders each branch's events itself.
-    // A generic plan, as a reused prepared statement gets, proves the topics are in the text.
-    for off in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!("SET LOCAL {off} = off")))
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-    }
-    sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {}", admin_reads::BRANCHES_SQL)))
-        .bind(vec![0u8; 16])
-        .bind(None::<&str>)
-        .bind(None::<&str>)
-        .bind(None::<&[u8]>)
-        .bind(10i64)
-        .fetch_all(&mut *tx)
-        .await
-        .unwrap();
-    let plan = plan.join("\n");
-    assert!(
-        plan.contains("Index Scan Backward using events_branch_dated_idx on events e"),
-        "{plan}"
-    );
-    tx.rollback().await.unwrap();
 }
 
 /// Commits `id` as `name` with `branches` (id byte, name), deleted when `rows` drops.
