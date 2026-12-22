@@ -117,6 +117,21 @@ fn begin_payment_without_a_return_url_still_decodes() {
 }
 
 #[test]
+fn a_checkout_without_a_delivery_method_or_a_shown_total_still_decodes() {
+    let mut wire = json!({"lines": [{"product_id": "p1", "quantity": 2}], "idempotency_key": "k"});
+    let old: storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!((old.lines.len(), old.idempotency_key.as_str()), (1, "k"));
+    assert_eq!((old.delivery_method, old.shown_total), (None, None));
+    wire["delivery_method"] = json!("courier");
+    wire["shown_total"] = json!(11_898);
+    let new: storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        (new.delivery_method.as_deref(), new.shown_total),
+        (Some("courier"), Some(11_898))
+    );
+}
+
+#[test]
 fn a_family_listing_without_a_question_still_decodes() {
     let old: storefront_rpc::ListFamiliesRequest = serde_json::from_value(json!({"cursor": "", "limit": 0})).unwrap();
     assert_eq!((old.filter, old.sort), (None, None));

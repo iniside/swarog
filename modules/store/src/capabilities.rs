@@ -6,6 +6,7 @@ use storeapi::{
     StockLevel, Storefront,
 };
 
+use crate::orders::CheckoutRequest;
 use crate::service::Service;
 
 #[async_trait]
@@ -43,8 +44,16 @@ impl Storefront for Service {
         identity: Identity,
         lines: Vec<CartLine>,
         idempotency_key: String,
+        delivery_method: Option<String>,
+        shown_total: Option<i64>,
     ) -> Result<Order, Error> {
-        Service::start_checkout(self, identity, lines, idempotency_key).await
+        let request = CheckoutRequest {
+            lines,
+            key: idempotency_key,
+            delivery_method,
+            shown_total,
+        };
+        Service::checkout(self, identity, request).await
     }
 
     async fn begin_payment(

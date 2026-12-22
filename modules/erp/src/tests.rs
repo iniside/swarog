@@ -364,6 +364,7 @@ impl Kit {
             currency: "PLN".into(),
             total: 9_998,
             lines: lines(source),
+            delivery: None,
         };
         projection::on_order_paid(&mut conn, &e).await.unwrap();
     }

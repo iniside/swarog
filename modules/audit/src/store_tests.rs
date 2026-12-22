@@ -631,6 +631,7 @@ async fn derives_every_logged_topic() {
                 currency: "EUR".into(),
                 total: 4200,
                 lines: Vec::new(),
+                delivery: None,
             }),
             [
                 SYSTEM_ACTOR.into(),

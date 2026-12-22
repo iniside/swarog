@@ -24,8 +24,21 @@ pub struct Line {
     pub unit_price: i64,
 }
 
+/// The delivery a paid order was placed with. `title` is the method's Polish name; `price`, in minor
+/// units, is what the order paid for it, 0 when it was free. `erp_ref` is the reference of the ERP
+/// product it is sold as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivery {
+    pub key: String,
+    pub title: String,
+    pub price: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erp_ref: Option<String>,
+}
+
 /// An order was paid (a verified provider event or `status()` answer). Every line is priced
-/// in `currency`; `total` is in minor units of `currency`.
+/// in `currency`; `total`, in minor units of `currency`, is the sum of the lines plus the price of
+/// `delivery`, which is absent when the order has none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderPaid {
     pub order_id: String,
@@ -33,6 +46,8 @@ pub struct OrderPaid {
     pub currency: String,
     pub total: i64,
     pub lines: Vec<Line>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
 }
 
 /// Why a paid order was reversed. On the wire as `"refund"` or `"chargeback"`.
@@ -81,8 +96,14 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 order_id: "order-1".to_string(),
                 user_id: "user-1".to_string(),
                 currency: "PLN".to_string(),
-                total: 9_998,
+                total: 11_898,
                 lines: sample_lines(),
+                delivery: Some(Delivery {
+                    key: "courier".to_string(),
+                    title: "Kurier".to_string(),
+                    price: 1_900,
+                    erp_ref: Some("DELIVERY".to_string()),
+                }),
             })
             .expect("OrderPaid serializes to json"),
         ),

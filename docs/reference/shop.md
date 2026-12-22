@@ -47,7 +47,7 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
 ## The order loop
 
 1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
-   product source and one currency. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
+   product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
    order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
    of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
    returns where to send the customer. `CHECKOUT_TTL` (35 min, `modules/store/src/orders.rs:18`) is both the
@@ -222,6 +222,17 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
   order** (step 4 of [the cart and checkout plan](../plans/2026-12-22-1605-cart-checkout-plan.md)). An older process would send the ERP
   an order without the delivery the customer paid for.
+- From the first method that is on in a currency, a checkout in it must name one. A caller that sends none, such as the embedded page
+  `GET /shop`, is refused from then on.
+- **Checkout.** `POST /store/checkout` takes the method's key as `delivery_method` and the total the page showed as `shown_total`, both
+  optional. The method is read in the transaction that makes the order; its key, names, price for this order and ERP product are kept in
+  `store.order_deliveries` (`modules/store/src/order_delivery.rs`), so a later edit changes no order. `orders.total` is the lines plus
+  that price: what the provider charges, a payment must match and a refund returns.
+- **Refusals.** Nothing is reserved when `shown_total` differs from the order's total (409), or the method is missing or in another
+  currency (400), unknown (404) or off (409). The same key with other lines or another method is a 409; the same request again answers
+  its order, whatever `shown_total` it carries and whatever changed since.
+- `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is absent
+  for an order without a method.
 - A method is switched off, never deleted, and the store holds at most 50.
 - `DeliveryMethod::price_for` in `storeapi` is the one rule of free delivery: a sum of the lines equal to the amount or above it
   makes the price 0. The amount is in the method's currency.

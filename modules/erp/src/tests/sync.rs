@@ -35,6 +35,7 @@ impl Kit {
                 quantity,
                 unit_price: 4_999,
             }],
+            delivery: None,
         };
         projection::on_order_paid(&mut conn, &e).await.unwrap();
         self.store.commit(order_id, external_ref, quantity);

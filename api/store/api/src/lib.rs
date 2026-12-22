@@ -140,7 +140,8 @@ pub struct OrderLine {
     pub unit_price: i64,
 }
 
-/// An order. Every line has the order's `source`; `total` is in minor units of `currency`.
+/// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the sum of
+/// the lines plus the price of the delivery.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub id: String,
@@ -329,8 +330,18 @@ pub trait Storefront: Send + Sync {
     /// (the order's `currency` and `total`); mixed sources or currencies are
     /// `Status::Invalid`. Not enough available stock is `Status::Conflict`.
     ///
-    /// `idempotency_key` is required and scoped to the caller: a replay with the same lines
-    /// returns the original order; the same key with other lines is `Status::Conflict`.
+    /// `delivery_method` is the key of a method that is on and in the order's currency; what it costs
+    /// (`DeliveryMethod::price_for` the sum of the lines) is part of `total` and stays as it was when the
+    /// order was made. It may be left out only while no method is on in that currency, else it is
+    /// `Status::Invalid`, as a method in another currency is. An unknown one is `Status::NotFound`, one
+    /// that is off `Status::Conflict`.
+    ///
+    /// `shown_total`, when given, is the total the customer was shown: if the order would cost anything
+    /// else it is `Status::Conflict`. A refused checkout makes no order and holds no stock.
+    ///
+    /// `idempotency_key` is required and scoped to the caller: a replay with the same lines and
+    /// delivery method returns the original order, whatever its `shown_total` and whatever changed
+    /// since; the same key with other lines or another method is `Status::Conflict`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]
     async fn start_checkout(
@@ -338,6 +349,8 @@ pub trait Storefront: Send + Sync {
         identity: Identity,
         lines: Vec<CartLine>,
         idempotency_key: String,
+        delivery_method: Option<String>,
+        shown_total: Option<i64>,
     ) -> Result<Order, Error>;
 
     /// Opens a hosted checkout at the named provider for the caller's pending order and

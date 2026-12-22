@@ -1,7 +1,7 @@
 use bus::HistoryPolicy;
 use serde_json::json;
 
-use crate::{Line, OrderPaid, OrderRefunded, RefundReason, ORDER_PAID, ORDER_REFUNDED};
+use crate::{Delivery, Line, OrderPaid, OrderRefunded, RefundReason, ORDER_PAID, ORDER_REFUNDED};
 
 #[test]
 fn both_topics_are_version_1_retained_30_days() {
@@ -36,7 +36,7 @@ fn golden_samples_cover_every_topic_and_round_trip() {
 
 #[test]
 fn order_paid_wire_shape() {
-    let paid = OrderPaid {
+    let mut paid = OrderPaid {
         order_id: "o".into(),
         user_id: "u".into(),
         currency: "PLN".into(),
@@ -50,25 +50,39 @@ fn order_paid_wire_shape() {
             quantity: 2,
             unit_price: 5,
         }],
+        delivery: None,
     };
-    assert_eq!(
-        serde_json::to_value(&paid).expect("serializes"),
-        json!({
-            "order_id": "o",
-            "user_id": "u",
-            "currency": "PLN",
-            "total": 10,
-            "lines": [{
-                "index": 1,
-                "product_id": "p",
-                "kind": "physical",
-                "source": "own",
-                "external_ref": "r",
-                "quantity": 2,
-                "unit_price": 5
-            }]
-        })
-    );
+    let mut wire = json!({
+        "order_id": "o",
+        "user_id": "u",
+        "currency": "PLN",
+        "total": 10,
+        "lines": [{
+            "index": 1,
+            "product_id": "p",
+            "kind": "physical",
+            "source": "own",
+            "external_ref": "r",
+            "quantity": 2,
+            "unit_price": 5
+        }]
+    });
+    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an event without a delivery parses");
+    assert_eq!(stored, paid);
+
+    paid.total = 13;
+    paid.delivery = Some(Delivery {
+        key: "courier".into(),
+        title: "Kurier".into(),
+        price: 3,
+        erp_ref: None,
+    });
+    wire["total"] = json!(13);
+    wire["delivery"] = json!({"key": "courier", "title": "Kurier", "price": 3});
+    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
+    let stored: OrderPaid = serde_json::from_value(wire).expect("an event with a delivery parses");
+    assert_eq!(stored, paid);
 }
 
 #[test]

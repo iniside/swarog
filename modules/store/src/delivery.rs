@@ -85,7 +85,21 @@ const ACTIVE_SQL: &str = "\
 SELECT key, name_pl, name_en, price, currency, free_from, estimated_days FROM store.delivery_methods \
  WHERE active ORDER BY currency, price, key";
 
-type MethodRow = (String, String, String, i64, String, Option<i64>, i32);
+pub(crate) type MethodRow = (String, String, String, i64, String, Option<i64>, i32);
+
+pub(crate) fn method_of((key, name_pl, name_en, price, currency, free_from, days): MethodRow) -> DeliveryMethod {
+    DeliveryMethod {
+        key,
+        names: LocalText {
+            pl: Some(name_pl),
+            en: Some(name_en),
+        },
+        price,
+        currency,
+        free_from,
+        estimated_days: days.max(0) as u32,
+    }
+}
 
 /// All an operator sets on a method beside its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,22 +225,7 @@ impl Service {
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(key, name_pl, name_en, price, currency, free_from, days)| DeliveryMethod {
-                    key,
-                    names: LocalText {
-                        pl: Some(name_pl),
-                        en: Some(name_en),
-                    },
-                    price,
-                    currency,
-                    free_from,
-                    estimated_days: days.max(0) as u32,
-                },
-            )
-            .collect())
+        Ok(rows.into_iter().map(method_of).collect())
     }
 }
 

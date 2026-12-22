@@ -11,6 +11,8 @@ use storeapi::{
 use storeevents::RefundReason;
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
+use crate::delivery::check_key;
+use crate::order_delivery;
 use crate::payments::VerifiedReversal;
 use crate::service::{caller, internal, Service};
 use crate::stock::check_levels;
@@ -24,6 +26,16 @@ pub struct VerifiedPayment {
     pub payment_ref: String,
     pub amount: i64,
     pub currency: String,
+}
+
+/// What a checkout asks for. The caller, `key`, `lines` and `delivery_method` identify the request;
+/// `shown_total` only guards the creation of the order.
+#[derive(Clone, Debug)]
+pub(crate) struct CheckoutRequest {
+    pub(crate) lines: Vec<CartLine>,
+    pub(crate) key: String,
+    pub(crate) delivery_method: Option<String>,
+    pub(crate) shown_total: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +84,12 @@ SELECT p.id, p.source, p.kind, p.external_ref, p.title, p.retired_at IS NOT NULL
                 AND (o.available_until IS NULL OR o.available_until > now()) \
   FROM store.products p JOIN store.offers o ON o.product_id = p.id \
  WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p";
+
+const REPLAY_SQL: &str = "\
+SELECT o.id, d.method_key FROM store.orders o LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
+ WHERE o.user_id = $1 AND o.idempotency_key = $2";
+
+const KEY_USED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM store.orders WHERE user_id = $1 AND idempotency_key = $2)";
 
 const INSERT_ORDER_SQL: &str = "\
 INSERT INTO store.orders (id, user_id, idempotency_key, source, state, currency, total, expires_at) \
@@ -198,7 +216,13 @@ fn parse_kind(s: &str) -> Result<ProductKind, Error> {
     }
 }
 
-fn check_cart(lines: &[CartLine], idempotency_key: &str) -> Result<(), Error> {
+fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
+    let CheckoutRequest {
+        lines,
+        key: idempotency_key,
+        delivery_method,
+        ..
+    } = request;
     if idempotency_key.is_empty() || idempotency_key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(Error::invalid(format!(
             "idempotency_key must be 1..={MAX_IDEMPOTENCY_KEY_BYTES} bytes"
@@ -213,7 +237,7 @@ fn check_cart(lines: &[CartLine], idempotency_key: &str) -> Result<(), Error> {
             l.quantity
         )));
     }
-    Ok(())
+    delivery_method.as_deref().map_or(Ok(()), check_key)
 }
 
 pub(crate) async fn cancel_expired_on(conn: &mut PgConnection, batch: i64) -> Result<i64, sqlx::Error> {
@@ -276,19 +300,31 @@ async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Optio
 }
 
 impl Service {
+    /// A checkout that names no delivery method and no shown total.
+    #[cfg(test)]
     pub(crate) async fn start_checkout(
         &self,
         identity: Identity,
         lines: Vec<CartLine>,
         idempotency_key: String,
     ) -> Result<Order, Error> {
+        let request = CheckoutRequest {
+            lines,
+            key: idempotency_key,
+            delivery_method: None,
+            shown_total: None,
+        };
+        self.checkout(identity, request).await
+    }
+
+    pub(crate) async fn checkout(&self, identity: Identity, request: CheckoutRequest) -> Result<Order, Error> {
         let user = caller(&identity, "start checkout")?;
-        check_cart(&lines, &idempotency_key)?;
-        if let Some(order) = self.replay(&user, &idempotency_key, &lines).await? {
+        check_request(&request)?;
+        if let Some(order) = self.replay(&user, &request).await? {
             return Ok(order);
         }
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        match self.create_pending_on(&mut tx, &user, &idempotency_key, &lines).await {
+        match self.create_pending_on(&mut tx, &user, &request).await {
             Ok(Some(id)) => {
                 tx.commit().await.map_err(internal)?;
                 self.load_order(&id)
@@ -297,7 +333,7 @@ impl Service {
             }
             Ok(None) => {
                 tx.rollback().await.map_err(internal)?;
-                self.replay(&user, &idempotency_key, &lines)
+                self.replay(&user, &request)
                     .await?
                     .ok_or_else(|| internal("an idempotency key conflicted with no order"))
             }
@@ -447,6 +483,7 @@ impl Service {
             currency,
             total,
             lines: event_lines_on(conn, &fact.order_id, &source).await?,
+            delivery: order_delivery::paid_part_on(conn, &fact.order_id).await?,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_PAID, &paid)
@@ -517,41 +554,44 @@ impl Service {
         tx.commit().await.map_err(internal)
     }
 
-    async fn replay(&self, user: &str, key: &str, lines: &[CartLine]) -> Result<Option<Order>, Error> {
-        let id: Option<String> =
-            sqlx::query_scalar("SELECT id FROM store.orders WHERE user_id = $1 AND idempotency_key = $2")
-                .bind(user)
-                .bind(key)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(internal)?;
-        let Some(id) = id else {
+    async fn replay(&self, user: &str, request: &CheckoutRequest) -> Result<Option<Order>, Error> {
+        let placed: Option<(String, Option<String>)> = sqlx::query_as(REPLAY_SQL)
+            .bind(user)
+            .bind(&request.key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        let Some((id, delivery_method)) = placed else {
             return Ok(None);
         };
         let order = self
             .load_order(&id)
             .await?
             .ok_or_else(|| internal(format!("order {id} vanished")))?;
-        let same = order.lines.len() == lines.len()
+        let same = delivery_method == request.delivery_method
+            && order.lines.len() == request.lines.len()
             && order
                 .lines
                 .iter()
-                .zip(lines)
+                .zip(&request.lines)
                 .all(|(o, l)| o.product_id == l.product_id && o.quantity == l.quantity);
         if same {
             Ok(Some(order))
         } else {
-            Err(Error::conflict("the idempotency key was used for another cart"))
+            Err(Error::conflict(
+                "the idempotency key was used for another cart or delivery method",
+            ))
         }
     }
 
-    async fn create_pending_on(
+    /// `None` when the caller's key already has an order.
+    pub(crate) async fn create_pending_on(
         &self,
         conn: &mut PgConnection,
         user: &str,
-        key: &str,
-        lines: &[CartLine],
+        request: &CheckoutRequest,
     ) -> Result<Option<String>, Error> {
+        let lines = &request.lines;
         let ids: Vec<String> = lines
             .iter()
             .map(|l| l.product_id.clone())
@@ -563,6 +603,17 @@ impl Service {
             .fetch_all(&mut *conn)
             .await
             .map_err(internal)?;
+        // The same request may have committed while this one waited for the products: its order answers, not
+        // a refusal from what changed since.
+        let used: bool = sqlx::query_scalar(KEY_USED_SQL)
+            .bind(user)
+            .bind(&request.key)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(internal)?;
+        if used {
+            return Ok(None);
+        }
         let by_id: HashMap<&str, &CartRow> = rows.iter().map(|r| (r.0.as_str(), r)).collect();
         if let Some(l) = lines.iter().find(|l| !by_id.contains_key(l.product_id.as_str())) {
             return Err(Error::not_found(format!("no such product {}", l.product_id)));
@@ -578,10 +629,16 @@ impl Service {
         }
         let source = &rows[0].1;
         let currency = &rows[0].7;
-        let total: i64 = lines.iter().map(|l| by_id[l.product_id.as_str()].6 * l.quantity).sum();
+        let lines_total: i64 = lines.iter().map(|l| by_id[l.product_id.as_str()].6 * l.quantity).sum();
+        let method = request.delivery_method.as_deref();
+        let delivery = order_delivery::choose_on(conn, method, currency, lines_total).await?;
+        let total = lines_total + delivery.as_ref().map_or(0, |d| d.price);
+        if request.shown_total.is_some_and(|shown| shown != total) {
+            return Err(Error::conflict("the total is not the one the customer was shown"));
+        }
         let id: Option<String> = sqlx::query_scalar(INSERT_ORDER_SQL)
             .bind(user)
-            .bind(key)
+            .bind(&request.key)
             .bind(source)
             .bind(currency)
             .bind(total)
@@ -606,6 +663,9 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
+        if let Some(delivery) = &delivery {
+            order_delivery::store_on(conn, &id, delivery).await?;
+        }
         Ok(Some(id))
     }
 }

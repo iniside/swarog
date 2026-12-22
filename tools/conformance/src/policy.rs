@@ -537,7 +537,8 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("store.setStock", "levels.external_ref", Wire), Validated { cap: storeapi::MAX_EXTERNAL_REF_BYTES, basis: "store::stock::check_levels runs check_external_ref over every level as the first statement of Service::set_stock, before the transaction opens. The \"store set stock external ref\" CapCase drives Service::set_stock ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("store.setStock", "reflected_orders", Wire), Opaque { rationale: "order ids matched only by equality against store.order_lines.order_id (= ANY), at most storeapi::MAX_FEED_BATCH of them per call; they are never stored or echoed" }),
         (key("store.setStock", "source", Wire), Validated { cap: storeapi::MAX_SOURCE_BYTES, basis: "store::stock::check_levels runs check_feed_source as the first statement of Service::set_stock, before the transaction opens. The \"store set stock source\" CapCase drives Service::set_stock ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
-        (key("store.startCheckout", "idempotency_key", External), Validated { cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "store::orders::check_cart checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes right after the caller identity in Service::start_checkout, before the replay lookup. The \"store start checkout idempotency key\" CapCase drives start_checkout ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.startCheckout", "delivery_method", External), Validated { cap: storeapi::MAX_DELIVERY_KEY_BYTES, basis: "store::orders::check_request runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method right after the caller identity in Service::checkout, before the replay lookup. The \"store start checkout delivery method\" CapCase drives checkout ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("store.startCheckout", "idempotency_key", External), Validated { cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "store::orders::check_request checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes right after the caller identity in Service::checkout, before the replay lookup. The \"store start checkout idempotency key\" CapCase drives checkout ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("store.startCheckout", "lines.product_id", External), Opaque { rationale: "a product id matched only by equality against store.products.id (= ANY) under FOR NO KEY UPDATE; a line naming no product fails the checkout, and the stored order line carries the matched product row's own id, never the caller's bytes" }),
         (key("store.upsertProducts", "decls.description", Wire), Validated { cap: storeapi::MAX_DESCRIPTION_BYTES, basis: "store::catalog::check_decls runs in Service::upsert before the transaction opens. The \"store upsert products description\" CapCase drives Service::upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("store.upsertProducts", "decls.external_ref", Wire), Validated { cap: storeapi::MAX_EXTERNAL_REF_BYTES, basis: "store::catalog::check_decls runs check_external_ref over every decl in Service::upsert before the transaction opens. The \"store upsert products external ref\" CapCase drives Service::upsert_products ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
@@ -3455,11 +3456,6 @@ fn mail() -> Entry {
                 // and two shape checks driven through admin::MailAdmin::invoke against a
                 // store that cannot connect, so an admitted length answers Internal and only
                 // the guard's own Invalid counts as a rejection.
-                //
-                // The recipient case is the one that needed a non-ASCII fixture: lettre
-                // applies its length limits to the PUNYCODE form while the cap counts raw
-                // UTF-8, so an ASCII probe would be decided by the parser (319 bytes is the
-                // longest ASCII address it accepts) rather than by the cap.
                 Stance::Applies(Fixture::InputByteCaps(vec![
                     CapCase {
                         name: "mail request idempotency key",
@@ -5096,6 +5092,15 @@ fn store() -> Entry {
                         credential: None,
                         proves: &[("store.startCheckout", "idempotency_key")],
                         probe: Arc::new(store::conformance::conformance_checkout_idempotency_key_rejected),
+                    },
+                    CapCase {
+                        name: "store start checkout delivery method",
+                        cap: storeapi::MAX_DELIVERY_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("store.startCheckout", "delivery_method")],
+                        probe: Arc::new(store::conformance::conformance_checkout_delivery_method_rejected),
                     },
                     CapCase {
                         name: "store begin payment return url",

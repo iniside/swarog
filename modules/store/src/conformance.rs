@@ -12,6 +12,7 @@ use storeapi::{
 
 use crate::admin::{StoreAdmin, REFUND};
 use crate::fake::{FakeProvider, FAKE};
+use crate::orders::CheckoutRequest;
 use crate::providers::stripe::StripeProvider;
 use crate::return_url::ReturnOrigins;
 use crate::service::Service;
@@ -265,11 +266,25 @@ pub fn conformance_replace_media_field_rejected(field: &str, len: usize) -> bool
 
 #[doc(hidden)]
 pub fn conformance_checkout_idempotency_key_rejected(len: usize) -> bool {
-    let lines = vec![CartLine {
-        product_id: PROBE_ID.into(),
-        quantity: 1,
-    }];
-    rejected(|svc| async move { svc.start_checkout(Identity::user(PROBE_USER), lines, text(len)).await })
+    checkout_rejected(text(len), None)
+}
+
+#[doc(hidden)]
+pub fn conformance_checkout_delivery_method_rejected(len: usize) -> bool {
+    checkout_rejected("k".into(), Some(text(len)))
+}
+
+fn checkout_rejected(key: String, delivery_method: Option<String>) -> bool {
+    let request = CheckoutRequest {
+        lines: vec![CartLine {
+            product_id: PROBE_ID.into(),
+            quantity: 1,
+        }],
+        key,
+        delivery_method,
+        shown_total: None,
+    };
+    rejected(|svc| async move { svc.checkout(Identity::user(PROBE_USER), request).await })
 }
 
 #[doc(hidden)]

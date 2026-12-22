@@ -186,6 +186,7 @@ pub(crate) async fn mark_paid(k: &Kit, order_id: &str, owner: &Identity) {
         currency: "PLN".into(),
         total: 100,
         lines: Vec::new(),
+        delivery: None,
     };
     projection::on_order_paid(&mut tx, &e).await.unwrap();
     tx.commit().await.unwrap();
