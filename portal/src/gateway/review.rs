@@ -262,6 +262,38 @@ pub(crate) struct RepositoryRules {
     /// Read only, as `required_checks`. None from a gateway without the numbers.
     #[serde(default)]
     pub(crate) branch_approvals: Option<BranchApprovals>,
+    /// Read only, as `required_checks`. None from a gateway without code owners.
+    #[serde(default)]
+    pub(crate) path_owners: Option<PathOwners>,
+}
+
+/// One owner of one rule (`reviewapi::RuleOwner`); `may_review` is answered to a rule editor only.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct RuleOwner {
+    pub(crate) handle: String,
+    #[serde(default)]
+    pub(crate) may_review: Option<bool>,
+}
+
+/// One stored rule (`reviewapi::OwnerRule`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct OwnerRule {
+    pub(crate) pattern: String,
+    pub(crate) owners: Vec<RuleOwner>,
+}
+
+/// The code owners of a repository (`reviewapi::PathOwners`); `revision` is `0` while it never had a list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct PathOwners {
+    pub(crate) rules: Vec<OwnerRule>,
+    pub(crate) revision: i64,
+}
+
+/// One rule as `review.setPathOwners` takes it (`reviewapi::SetOwnerRule`).
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct SetOwnerRule {
+    pub(crate) pattern: String,
+    pub(crate) owners: Vec<String>,
 }
 
 /// The rule "delete the source branch after a merge" (`reviewapi::BranchCleanup`); `revision` is `0` while it was never
@@ -702,6 +734,19 @@ impl Review<'_> {
             &serde_json::json!({ "branches": branches, "revision": revision }),
         )
         .await
+    }
+
+    /// Replaces the code owners of `repository` by `rules` when the stored list is still at `revision`; Conflict
+    /// otherwise (`review.setPathOwners`, lorehub admin or owner).
+    pub(crate) async fn set_path_owners(
+        &self,
+        repository: &str,
+        rules: &[SetOwnerRule],
+        revision: i64,
+    ) -> Result<PathOwners, OpError> {
+        let path = format!("review/repositories/{}/path-owners", super::encode_segment(repository)?);
+        self.call(&path, &serde_json::json!({ "rules": rules, "revision": revision }))
+            .await
     }
 
     /// Deletes the source branch of each of `ids` and answers one result each (`review.deleteSourceBranches`).

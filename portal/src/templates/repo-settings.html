@@ -177,6 +177,40 @@
             <div class="panel-foot"><span class="dim small">A branch's number replaces "Approvals required" for requests into it, also when it is lower (0 to {{ approvals.max_approvals }}). Once one reviewer has given as many verdicts as the round limit (2 by default), the merge stops waiting for approvals; changes requested still block. Nothing is asked while "Review required" is off. Only lore admin or owner may save.</span></div>
           </div>
           {%- endif %}
+          {%- if owners %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Code owners</div>{% if owners.count is not none %}<div class="panel-meta">{{ owners.count }} of {{ owners.max }}</div>{% endif %}</div>
+            <div class="panel-body">
+              {%- if owners.banner %}
+              <div class="banner {{ owners.banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ owners.banner.lead }}{% if owners.banner.name %}<span class="mono">{{ owners.banner.name }}</span>{% endif %}{{ owners.banner.tail }}</div></div>
+              {%- endif %}
+              {%- if not owners.unreadable %}
+              <form class="stack" method="post" action="{{ repo.href }}/code-owners" style="gap: 8px; margin: 0">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_revision" value="{{ owners.revision }}">
+                <div>
+                  {%- for row in owners.rows %}
+                  <div class="row" style="gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: flex-start"><span style="flex: 1 1 180px; min-width: 0"><input class="input mono{% if row.bad_pattern %} invalid{% endif %}" style="width: 100%" name="pattern-{{ row.n }}" value="{{ row.pattern }}" aria-label="Path pattern of rule {{ row.n }}"{% if row.bad_pattern %} aria-invalid="true" aria-describedby="co-e{{ row.n }}"{% elif row.one_file %} aria-describedby="co-f{{ row.n }}"{% endif %}>{% if row.one_file %}<span class="small dim" id="co-f{{ row.n }}" style="display: block; margin-top: 4px">This names one file. To cover everything in a folder, end it with /.</span>{% endif %}</span><span style="flex: 3 1 260px; min-width: 0"><input class="input mono{% if row.bad_owners %} invalid{% endif %}" style="width: 100%" name="owners-{{ row.n }}" value="{{ row.owners }}" aria-label="Owners of rule {{ row.n }}"{% if row.bad_owners %} aria-invalid="true"{% endif %}{% if row.note or (row.bad_owners and row.error) %} aria-describedby="{% if row.note %}co-n{{ row.n }}{% endif %}{% if row.bad_owners and row.error %} co-e{{ row.n }}{% endif %}"{% endif %}>{% if row.note %}<span class="small" id="co-n{{ row.n }}" style="display: block; color: var(--warn); margin-top: 4px">{{ row.note }}</span>{% endif %}</span><label class="row" style="gap: 6px; height: var(--control-h, 28px)"><input type="checkbox" name="remove" value="{{ row.n }}" aria-label="Remove rule {{ row.n }}"{% if row.remove %} checked{% endif %}> Remove</label>{% if row.error %}<div class="small" id="co-e{{ row.n }}" style="flex-basis: 100%; color: var(--err)">{{ row.error }}</div>{% endif %}</div>
+                  {%- else %}
+                  <div class="dim small" style="padding-bottom: 4px">No path has owners.</div>
+                  {%- endfor %}
+                </div>
+                {%- set add = owners.add %}
+                <div class="row" style="gap: 10px; flex-wrap: wrap; align-items: flex-start"><span style="flex: 1 1 180px; min-width: 0"><input class="input mono{% if add.bad_pattern %} invalid{% endif %}" style="width: 100%" name="add_pattern" value="{{ add.pattern }}" placeholder="New path, e.g. Content/Maps/" aria-label="Path pattern to add"{% if add.bad_pattern %} aria-invalid="true" aria-describedby="co-pe"{% elif add.one_file %} aria-describedby="co-fa"{% endif %}>{% if add.one_file %}<span class="small dim" id="co-fa" style="display: block; margin-top: 4px">This names one file. To cover everything in a folder, end it with /.</span>{% endif %}</span><input class="input mono{% if add.bad_owners %} invalid{% endif %}" style="flex: 3 1 260px; min-width: 0" name="add_owners" value="{{ add.owners }}" placeholder="Its owners, e.g. Elena Ruiz#3307" aria-label="Owners of the added rule"{% if add.bad_owners %} aria-invalid="true"{% if add.error %} aria-describedby="co-pe"{% endif %}{% endif %}></div>
+                <div class="dim small">Owners are handles, separated by commas.</div>
+                {%- if add.error %}
+                <div class="small" id="co-pe" style="color: var(--err)">{{ add.error }}</div>
+                {%- endif %}
+                {%- if owners.stored is not none %}
+                <div class="dim small" style="overflow-wrap: anywhere">Stored now: {% for rule in owners.stored %}{% if not loop.first %}; {% endif %}<span class="mono">{{ rule.pattern }}</span> {{ rule.owners or "(no owner)" }}{% else %}no rules{% endfor %}</div>
+                {%- endif %}
+                <div class="row" style="justify-content: flex-end"><button class="btn primary" type="submit">Save code owners</button></div>
+              </form>
+              {%- endif %}
+            </div>
+            <div class="panel-foot"><span class="dim small">A merge request that changes a matching path waits for an approval at its current head from an owner who may still review. Every matching rule needs one of its own owners. A rule is also met when the author is one of its owners. Upper and lower case do not matter. A pattern is a path from the repository root with /: * stays within one folder, ** crosses folders, a trailing / means everything below. The author's override, the round limit and "Review required" switched off lift these rules; changes requested still block. The rules are advisory, as the other merge rules: the portal shows the result and does not refuse a push. Up to {{ owners.max }} rules, 10 owners in a rule and 50 different owners in all. An owner must be able to review this repository. Only lore admin or owner may save.</span></div>
+          </div>
+          {%- endif %}
           {%- if checks %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Required checks</div>{% if checks.required is not none %}<div class="panel-meta">{{ checks.required }} of {{ checks.max }}</div>{% endif %}</div>

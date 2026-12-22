@@ -287,6 +287,7 @@ pub(super) async fn set_rules(
         required_checks: None,
         branch_cleanup: None,
         branch_approvals: None,
+        path_owners: None,
     };
     let token = session.login.lock().await.access_token.clone();
     let error = match portal

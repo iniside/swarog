@@ -99,6 +99,7 @@ const PATHS: &[(&str, &str)] = &[
     ("review/source-branches/delete", "review.deleteSourceBranches"),
     ("review/repositories/{}/branch-cleanup", "review.setBranchCleanup"),
     ("review/repositories/{}/branch-approvals", "review.setBranchApprovals"),
+    ("review/repositories/{}/path-owners", "review.setPathOwners"),
     ("review/repositories/{}/merged-sources", "review.mergedBySource"),
     (
         "review/public/repositories/{}/merged-sources",

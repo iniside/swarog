@@ -25,23 +25,7 @@ fn check_patterns(patterns: &[String]) -> Result<(), String> {
         return Err("patterns: at most 64".to_string());
     }
     for (i, pattern) in patterns.iter().enumerate() {
-        if pattern.is_empty() || pattern.len() > 256 {
-            return Err(format!("patterns[{i}]: 1 to 256 bytes"));
-        }
-        let bytes = pattern.as_bytes();
-        let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-        if pattern.starts_with(['/', '\\']) || drive {
-            return Err(format!("patterns[{i}]: a repository-relative path"));
-        }
-        if pattern.contains('\\') {
-            return Err(format!("patterns[{i}]: a backslash; paths are /-separated"));
-        }
-        if pattern.split('/').any(|segment| segment == "..") {
-            return Err(format!("patterns[{i}]: a .. segment"));
-        }
-        if pattern.chars().any(char::is_control) {
-            return Err(format!("patterns[{i}]: a control character"));
-        }
+        pathpatterns::check_syntax(pattern).map_err(|e| format!("patterns[{i}]: {e}"))?;
         if patterns[..i].contains(pattern) {
             return Err(format!("patterns[{i}]: a repeat"));
         }

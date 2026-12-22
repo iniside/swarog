@@ -393,7 +393,7 @@ dialog.modal .modal-head h2 { margin: 0; }
 .form label.fl { color: var(--text-2); padding-top: 7px; font-weight: 500; }
 .form .help { font-size: 12px; color: var(--text-3); margin-top: 4px; }
 .form .err-msg { font-size: 12px; color: var(--err); margin-top: 4px; }
-.form .input.invalid { border-color: var(--err); }
+.input.invalid { border-color: var(--err); }
 .form .type { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); display: block; font-weight: 400; }
 .form-actions { display: flex; gap: 8px; justify-content: flex-end; padding-top: 4px; grid-column: 1 / -1; border-top: 1px solid var(--border); margin-top: 4px; padding-top: 16px; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-top: 6px; }

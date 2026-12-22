@@ -31,10 +31,15 @@ mod rules_ops;
 #[path = "review_writes.rs"]
 mod writes;
 
-use rules_ops::{default_rules, rules, set_branch_approvals, set_branch_cleanup, set_required_checks, set_rules};
+use rules_ops::{
+    default_rules, rules, set_branch_approvals, set_branch_cleanup, set_path_owners, set_required_checks, set_rules,
+};
 
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
+
+/// One rule of the code owners as `(pattern, (handle, may review)s)`.
+pub(crate) type FakeRule = (String, Vec<(String, bool)>);
 
 /// The fake's merge requests, oldest first, each a `reviewapi::MergeRequest` object.
 pub(crate) struct Reviews {
@@ -98,6 +103,12 @@ pub(crate) struct Reviews {
     pub(crate) approvals_refusal: Option<(StatusCode, &'static str)>,
     /// Answer as a gateway without the numbers: no list in the rules, no number in a view, not the op.
     pub(crate) without_approvals: bool,
+    /// The code owners and their revision.
+    pub(crate) owners: (Vec<FakeRule>, i64),
+    /// The answer `review.setPathOwners` gives instead of writing, when set.
+    pub(crate) owners_refusal: Option<(StatusCode, &'static str)>,
+    /// Answer as a gateway without code owners: no list in the rules, not the op.
+    pub(crate) without_owners: bool,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -139,6 +150,9 @@ impl Default for Reviews {
             approvals: (Vec::new(), 0),
             approvals_refusal: None,
             without_approvals: false,
+            owners: (Vec::new(), 0),
+            owners_refusal: None,
+            without_owners: false,
             next_id: 0,
             last_number: 0,
         }
@@ -562,6 +576,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/repositories/{id}/branch-approvals", post(set_branch_approvals))
+        .route("/review/repositories/{id}/path-owners", post(set_path_owners))
         .route("/review/repositories/{id}/required-checks", post(set_required_checks))
         .route("/review/source-branches/delete", post(delete_source_branches))
         .route("/review/repositories/{id}/branch-cleanup", post(set_branch_cleanup))

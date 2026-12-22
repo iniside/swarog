@@ -33,6 +33,8 @@ lore-wire = { workspace = true }
 lorefragment = { workspace = true }
 # The fake gateway's plan edit renders with the module's own plan layout; a plan page lists its sections by it.
 planmarkdown = { workspace = true }
+# The syntax of a path pattern, for the fake gateway.
+pathpatterns = { workspace = true }
 # A file lock's resource hash, as Lore's CLI builds it (`lore::locks`).
 blake3 = { workspace = true }
 minijinja = { workspace = true }

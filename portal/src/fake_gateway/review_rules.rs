@@ -1,5 +1,5 @@
-//! The settings ops of the fake gateway's review: the merge rules, required checks, branch cleanup and approvals per
-//! branch.
+//! The settings ops of the fake gateway's review: the merge rules, required checks, branch cleanup, approvals per
+//! branch and code owners.
 
 use axum::extract::State as Extract;
 use axum::http::{StatusCode, Uri};
@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-use super::{read_fault, texts};
+use super::{read_fault, texts, FakeRule};
 use crate::fake_gateway::{record, FakeGateway, Head};
 
 /// review's defaults: review required, round limit 2, one approval, override allowed, revision 0.
@@ -36,6 +36,9 @@ pub(super) async fn rules(
     }
     if !state.reviews.without_approvals {
         rules["branch_approvals"] = approvals_json(&state.reviews.approvals);
+    }
+    if !state.reviews.without_owners {
+        rules["path_owners"] = owners_json(&state.reviews.owners);
     }
     Json(rules).into_response()
 }
@@ -125,6 +128,64 @@ pub(super) async fn set_rules(
     next["revision"] = json!(revision + 1);
     state.reviews.rules = Some(next.clone());
     Json(next).into_response()
+}
+
+fn owners_json((rules, revision): &(Vec<FakeRule>, i64)) -> Value {
+    let rules: Vec<Value> = rules
+        .iter()
+        .map(|(pattern, owners)| {
+            let owners: Vec<Value> = owners
+                .iter()
+                .map(|(handle, may_review)| json!({ "handle": handle, "may_review": may_review }))
+                .collect();
+            json!({ "pattern": pattern, "owners": owners })
+        })
+        .collect();
+    json!({ "rules": rules, "revision": revision })
+}
+
+/// `review.setPathOwners`: any refusal comes from the `owners_refusal` knob and the `revision` must be the stored one
+/// (Conflict). An owner keeps the right the stored list gave their handle; a new one may review.
+pub(super) async fn set_path_owners(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
+        return status.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    if let Some(refusal) = state.reviews.owners_refusal {
+        return refusal.into_response();
+    }
+    if body["revision"].as_i64() != Some(state.reviews.owners.1) {
+        return (StatusCode::CONFLICT, "the code owners changed; reload them").into_response();
+    }
+    let lost: Vec<String> = state
+        .reviews
+        .owners
+        .0
+        .iter()
+        .flat_map(|(_, owners)| owners.iter().filter(|(_, may)| !may).map(|(handle, _)| handle.clone()))
+        .collect();
+    let rules = body["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|rule| {
+            let owners = texts(rule, "owners")
+                .into_iter()
+                .map(|handle| {
+                    let may = !lost.contains(&handle);
+                    (handle, may)
+                })
+                .collect();
+            (rule["pattern"].as_str().unwrap_or_default().to_string(), owners)
+        })
+        .collect();
+    state.reviews.owners = (rules, state.reviews.owners.1 + 1);
+    Json(owners_json(&state.reviews.owners)).into_response()
 }
 
 fn approvals_json((branches, revision): &(Vec<(String, i64)>, i64)) -> Value {

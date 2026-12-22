@@ -23,7 +23,7 @@ modules it names). The plan it landed under:
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
-  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility`, `/r/{id}/required-checks`, `/r/{id}/branch-cleanup`
+  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility`, `/r/{id}/code-owners`, `/r/{id}/required-checks`, `/r/{id}/branch-cleanup`
   and `/r/{id}/delete`,
   each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
   `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); the review screens: `/merge-requests`,
@@ -281,6 +281,17 @@ an open request says "given of required approvals for target" from the view's `a
 limit lifted the number when review asks for more than given and no longer blocks, or blocks on changes requested
 without the sentence about missing approvals; an override shows no number. From a gateway without the fields none of
 this is drawn.
+
+**Code owners** (`portal/src/manage_pages/path_owners.rs`). Settings has a **Code owners** form (`POST
+/r/{id}/code-owners`, `review.setPathOwners`, lorehub admin or owner): a pattern, its owners as handles separated by
+commas and a remove box for each rule, and one rule to add. A comma ends a handle only after its `#1234`, since a
+display name may hold one. A save sends the whole list with the revision the page showed; review checks patterns and
+owners, and its "rule <n>: " refusal is shown at that rule, numbered as the form numbers it. A refused save keeps what
+was typed. On a Conflict nothing is written: the form takes the stored revision and shows the stored list under the
+entries, so a second save replaces it. A pattern with no wildcard and no trailing `/` carries a hint that it names one
+file. An owner who lost the right to review, and a rule nobody can meet, are marked from `may_review` and kept by a
+save. When the rules cannot be read there is no form, so that an empty list is never saved over the rules; from a
+gateway without the field there is no panel.
 
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
 for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not

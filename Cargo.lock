@@ -4014,6 +4014,7 @@ dependencies = [
  "lorefragment",
  "lz4_flex",
  "minijinja",
+ "pathpatterns",
  "planmarkdown",
  "pulldown-cmark",
  "rand 0.8.6",

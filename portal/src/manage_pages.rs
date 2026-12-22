@@ -20,6 +20,7 @@ mod branch_approvals;
 mod details;
 mod merge_settings;
 mod merged;
+mod path_owners;
 
 use branch_approvals::{approvals_form, set_branch_approvals, ApprovalsForm, RefusedApprovals};
 use details::{set_details, DetailsForm};
@@ -27,6 +28,7 @@ use merge_settings::{
     checks_form, cleanup_form, set_branch_cleanup, set_required_checks, set_rules, ChecksForm, CleanupForm,
     RefusedChecks, RefusedCleanup,
 };
+use path_owners::{owners_form, set_path_owners, OwnersForm, RefusedOwners};
 
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, signed_in};
@@ -49,8 +51,8 @@ use crate::Portal;
 
 /// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/details`, `POST /r/{id}/members`, `POST
 /// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
-/// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/branch-approvals`, `POST /r/{id}/required-checks`, `POST
-/// /r/{id}/branch-cleanup`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
+/// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/branch-approvals`, `POST /r/{id}/code-owners`, `POST
+/// /r/{id}/required-checks`, `POST /r/{id}/branch-cleanup`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
@@ -63,6 +65,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/rules", axum::routing::post(set_rules))
         .route("/r/{id}/branch-approvals", axum::routing::post(set_branch_approvals))
+        .route("/r/{id}/code-owners", axum::routing::post(set_path_owners))
         .route("/r/{id}/required-checks", axum::routing::post(set_required_checks))
         .route("/r/{id}/branch-cleanup", axum::routing::post(set_branch_cleanup))
         .route("/r/{id}/settings/tracker/create", axum::routing::post(create_tracker))
@@ -154,6 +157,8 @@ struct SettingsPage {
     rules_banner: Option<Banner>,
     /// The Approvals per branch panel; none from a gateway without the numbers.
     approvals: Option<ApprovalsForm>,
+    /// The Code owners panel; none from a gateway without code owners.
+    owners: Option<OwnersForm>,
     /// The Required checks panel; none from a gateway without checks.
     checks: Option<ChecksForm>,
     /// The Branch cleanup panel; none from a gateway without the rule.
@@ -210,6 +215,7 @@ struct Forms {
     details_changed: bool,
     rules_banner: Option<Banner>,
     approvals: Option<RefusedApprovals>,
+    owners: Option<RefusedOwners>,
     checks: Option<RefusedChecks>,
     cleanup: Option<RefusedCleanup>,
     tracker_banner: Option<Banner>,
@@ -509,6 +515,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         confirm: forms.confirm,
         rules_default: rules.as_ref().is_some_and(|rules| rules.revision == 0),
         approvals,
+        owners: owners_form(rules.as_ref(), forms.owners),
         checks: checks_form(rules.as_ref(), forms.checks),
         cleanup: cleanup_form(rules.as_ref(), forms.cleanup),
         rules,
