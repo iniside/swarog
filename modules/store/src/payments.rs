@@ -183,6 +183,10 @@ const RECORD_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirect_url = COALESCE(redirect_url, $4) \
  WHERE order_id = $1 AND provider = $2 RETURNING session_id, redirect_url";
 
+const EXPIRE_SESSION_SQL: &str = "\
+INSERT INTO store.payment_jobs (kind, order_id, provider, ref) VALUES ('expire_checkout', $1, $2, $3) \
+ON CONFLICT DO NOTHING";
+
 const TAKE_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
 
@@ -304,27 +308,50 @@ impl Service {
             )
             .await
             .map_err(provider_error)?;
-        let recorded: Option<(Option<String>, Option<String>)> = sqlx::query_as(RECORD_SESSION_SQL)
-            .bind(&order_id)
-            .bind(&provider)
-            .bind(&made.session_id)
-            .bind(&made.redirect_url)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(internal)?;
-        let redirect_url = match recorded {
-            Some((_, Some(url))) => url,
-            _ => {
-                return Err(Error::conflict(format!(
-                    "the order's checkout is no longer at {provider}"
-                )))
-            }
-        };
+        let redirect_url = self.record_session(&order_id, &provider, &made).await?;
         Ok(CheckoutSession {
             order_id,
             provider,
             redirect_url,
             expires_at,
         })
+    }
+
+    /// Records the session a provider opened and returns where to send the customer. When the order
+    /// stopped being pending during the provider's call, the session is queued for expiry instead.
+    async fn record_session(&self, order_id: &str, provider: &str, made: &ProviderSession) -> Result<String, Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let state: String = sqlx::query_scalar("SELECT state FROM store.orders WHERE id = $1 FOR UPDATE")
+            .bind(order_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let recorded: Option<(Option<String>, Option<String>)> = sqlx::query_as(RECORD_SESSION_SQL)
+            .bind(order_id)
+            .bind(provider)
+            .bind(&made.session_id)
+            .bind(&made.redirect_url)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let pending = state == "pending";
+        if !pending {
+            // The session just made, not the recorded one: a repeat of the call can open a second one.
+            sqlx::query(EXPIRE_SESSION_SQL)
+                .bind(order_id)
+                .bind(provider)
+                .bind(&made.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+        }
+        tx.commit().await.map_err(internal)?;
+        match recorded {
+            _ if !pending => Err(Error::conflict("the order is not pending")),
+            Some((_, Some(url))) => Ok(url),
+            _ => Err(Error::conflict(format!(
+                "the order's checkout is no longer at {provider}"
+            ))),
+        }
     }
 }

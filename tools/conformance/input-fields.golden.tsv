@@ -414,6 +414,8 @@ storage.put	value	external
 store.beginPayment	order_id	external
 store.beginPayment	provider	external
 store.beginPayment	return_url	external
+store.cancelOrder	order_id	external
+store.checkProducts	product_ids	external
 store.getFamily	family_id	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external

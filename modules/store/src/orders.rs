@@ -10,11 +10,11 @@ use storeapi::{
 };
 use storeevents::RefundReason;
 
-use crate::catalog::LOCK_EXISTING_SQL;
+use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
 use crate::delivery::check_key;
 use crate::order_delivery;
 use crate::order_number;
-use crate::order_read::event_lines_on;
+use crate::order_read::{event_lines_on, load_order_on};
 use crate::payments::VerifiedReversal;
 use crate::service::{caller, internal, Service};
 use crate::stock::check_levels;
@@ -133,21 +133,39 @@ UPDATE store.order_lines l SET committed = false \
  WHERE o.id = l.order_id AND o.source = $1 AND l.order_id = ANY ($2) AND l.product_id = ANY ($3) \
    AND l.committed";
 
-const CANCEL_EXPIRED_SQL: &str = "\
+/// Queues the expiry of the recorded sessions of the orders in `cancelled (id)`.
+macro_rules! expire_cancelled_sessions {
+    () => {
+        "INSERT INTO store.payment_jobs (kind, order_id, provider, ref) \
+         SELECT 'expire_checkout', s.order_id, s.provider, s.session_id \
+           FROM store.payment_sessions s JOIN cancelled c ON c.id = s.order_id \
+          WHERE s.session_id IS NOT NULL \
+         ON CONFLICT DO NOTHING"
+    };
+}
+
+const CANCEL_ORDER_SQL: &str = concat!(
+    "WITH cancelled AS ( \
+       UPDATE store.orders SET state = 'cancelled', cancelled_at = now(), updated_at = now() \
+        WHERE id = $1 RETURNING id \
+     ), freed AS ( \
+       DELETE FROM store.reservations r USING cancelled c WHERE r.hold_id = c.id \
+     ) ",
+    expire_cancelled_sessions!()
+);
+
+const CANCEL_EXPIRED_SQL: &str = concat!(
+    "\
 WITH due AS ( \
   SELECT id FROM store.orders WHERE state = 'pending' AND expires_at <= now() \
    ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED \
 ), cancelled AS ( \
   UPDATE store.orders o SET state = 'cancelled', cancelled_at = now(), updated_at = now() \
     FROM due WHERE o.id = due.id RETURNING o.id \
-), expiring AS ( \
-  INSERT INTO store.payment_jobs (kind, order_id, provider, ref) \
-  SELECT 'expire_checkout', s.order_id, s.provider, s.session_id \
-    FROM store.payment_sessions s JOIN cancelled c ON c.id = s.order_id \
-   WHERE s.session_id IS NOT NULL \
-  ON CONFLICT DO NOTHING \
-) \
-SELECT count(*)::bigint FROM cancelled";
+), expiring AS ( ",
+    expire_cancelled_sessions!(),
+    ") SELECT count(*)::bigint FROM cancelled"
+);
 
 type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
@@ -253,6 +271,50 @@ impl Service {
                 Err(e)
             }
         }
+    }
+
+    pub(crate) async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        let user = caller(&identity, "cancel an order")?;
+        if !is_uuid_text(&order_id) {
+            return Err(Error::not_found("no such order"));
+        }
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let order = self.cancel_order_on(&mut tx, &user, &order_id).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(order)
+    }
+
+    pub(crate) async fn cancel_order_on(
+        &self,
+        conn: &mut PgConnection,
+        user: &str,
+        order_id: &str,
+    ) -> Result<Order, Error> {
+        // The lock is a statement of its own: the next one then sees a session recorded while this one waited.
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT user_id, state FROM store.orders WHERE id = $1 FOR UPDATE")
+                .bind(order_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(internal)?;
+        let state = match row {
+            Some((owner, state)) if owner == user => state,
+            _ => return Err(Error::not_found("no such order")),
+        };
+        match state.as_str() {
+            "pending" => {
+                sqlx::query(CANCEL_ORDER_SQL)
+                    .bind(order_id)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(internal)?;
+            }
+            "cancelled" => {}
+            _ => return Err(Error::conflict("the order is not pending")),
+        }
+        load_order_on(conn, order_id)
+            .await?
+            .ok_or_else(|| internal(format!("order {order_id} vanished under its lock")))
     }
 
     pub(crate) async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {

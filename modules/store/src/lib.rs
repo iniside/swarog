@@ -32,6 +32,7 @@ mod order_read;
 mod orders;
 mod payments;
 mod prices;
+mod product_check;
 mod providers;
 mod reconcile;
 mod refunds;
@@ -632,6 +633,8 @@ mod listing_measure_tests;
 mod listing_search_tests;
 #[cfg(test)]
 mod listing_tests;
+#[cfg(test)]
+mod order_cancel_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

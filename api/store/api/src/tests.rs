@@ -20,16 +20,24 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 
 #[test]
 fn method_names_are_distinct_across_the_four_traits() {
-    // These reads are asserted here and left out of the count below.
+    // These methods are asserted here and left out of the count below.
+    const UNCOUNTED: [&str; 6] = [
+        "store.listFamilies",
+        "store.getFamily",
+        "store.listDeliveryMethods",
+        "store.checkProducts",
+        "store.listPaymentProviders",
+        "store.cancelOrder",
+    ];
     let wire_modes = || {
         let mut modes = wire_modes();
-        for read in ["store.listFamilies", "store.getFamily", "store.listDeliveryMethods"] {
-            assert!(modes.remove(read).is_some(), "{read}");
+        for method in UNCOUNTED {
+            assert!(modes.remove(method).is_some(), "{method}");
         }
         modes
     };
     let count: usize = [
-        storefront_rpc::wire_ops().len() - 3,
+        storefront_rpc::wire_ops().len() - UNCOUNTED.len(),
         catalog_feed_rpc::wire_ops().len(),
         orders_rpc::wire_ops().len(),
         fulfillment_rpc::wire_ops().len(),
@@ -56,6 +64,7 @@ fn every_wire_only_method_is_retry_safe() {
     }
     assert_eq!(modes["store.startCheckout"], RetryMode::OnceAfterReconnect);
     assert_eq!(modes["store.beginPayment"], RetryMode::OnceAfterReconnect);
+    assert_eq!(modes["store.cancelOrder"], RetryMode::OnceAfterReconnect);
 }
 
 #[test]
@@ -66,7 +75,7 @@ fn wire_only_traits_have_no_routes() {
 }
 
 #[test]
-fn only_the_catalogue_reads_are_public() {
+fn only_the_reads_before_an_order_are_public() {
     let ops: BTreeMap<String, (String, String, AuthReq)> = storefront_rpc::describe()
         .ops
         .into_iter()
@@ -83,10 +92,18 @@ fn only_the_catalogue_reads_are_public() {
             "/store/delivery-methods",
             AuthReq::None,
         ),
+        ("store.checkProducts", "POST", "/store/products/check", AuthReq::None),
+        (
+            "store.listPaymentProviders",
+            "GET",
+            "/store/payment-providers",
+            AuthReq::None,
+        ),
         ("store.startCheckout", "POST", "/store/checkout", AuthReq::User),
         ("store.beginPayment", "POST", "/store/orders/{id}/pay", AuthReq::User),
         ("store.myOrders", "POST", "/store/orders/list", AuthReq::User),
         ("store.getMyOrder", "GET", "/store/orders/{id}", AuthReq::User),
+        ("store.cancelOrder", "POST", "/store/orders/{id}/cancel", AuthReq::User),
     ]
     .into_iter()
     .map(|(m, v, p, a)| (m.to_string(), (v.to_string(), p.to_string(), a)))

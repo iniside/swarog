@@ -11,11 +11,13 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod cart;
 mod delivery;
 mod families;
 mod listing;
 mod media;
 
+pub use cart::*;
 pub use delivery::*;
 pub use families::*;
 pub use listing::*;
@@ -98,7 +100,7 @@ pub struct CartLine {
 }
 
 /// An order's state: `pending → paid → fulfilled`, `refunded`, `chargeback`, and
-/// `cancelled` for a pending order whose checkout expired.
+/// `cancelled` for a pending order whose checkout expired or whose customer cancelled it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderState {
@@ -337,6 +339,19 @@ pub trait Storefront: Send + Sync {
     #[retry_safe]
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error>;
 
+    /// The price, stock and sale state of the named products, for a cart kept by the page: each known
+    /// product once, in product id order. An id that names no product, a malformed one included, is
+    /// left out. More than `MAX_CART_LINES` ids are `Status::Invalid`. Nothing is held.
+    #[http(verb = "POST", path = "/store/products/check", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error>;
+
+    /// The payment providers `begin_payment` takes now, by name; empty when nothing can be paid. A
+    /// provider that is not set up is left out, without a reason.
+    #[http(verb = "GET", path = "/store/payment-providers", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error>;
+
     /// Reserves the lines and creates the caller's pending order. All lines must be products
     /// of one source (one shipment, one fulfiller per order) whose offers share one currency
     /// (the order's `currency` and `total`); mixed sources or currencies are
@@ -370,7 +385,8 @@ pub trait Storefront: Send + Sync {
     ///
     /// Retry-safe because the order holds at most one open session: while one is open at
     /// `provider`, a repeat returns it; while one is open at another provider, or for an order
-    /// that is not `pending`, it is `Status::Conflict`.
+    /// that is not `pending`, it is `Status::Conflict`. So it is for an order that stopped being
+    /// `pending` while the provider opened the session, which the store then expires.
     ///
     /// `return_url`, when given, is where the provider sends the customer back after paying or
     /// cancelling: it must be at one of the store's configured storefront origins (scheme, host
@@ -407,6 +423,22 @@ pub trait Storefront: Send + Sync {
     )]
     #[retry_safe]
     async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
+
+    /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open
+    /// checkout session is expired at the provider soon after. A payment that still arrives makes the
+    /// order `paid` with the reason `paid_after_cancel`, as for an order whose checkout expired.
+    ///
+    /// Retry-safe because a cancelled order is returned as it is. In any other state it is
+    /// `Status::Conflict`; another user's or an unknown order is `Status::NotFound`.
+    #[http(
+        verb = "POST",
+        path = "/store/orders/{id}/cancel",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
 }
 
 /// How a feeder (`erp`) keeps its products and stock in the store. `source` is the

@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
     CartLine, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView,
-    Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, ProductDecl, ProductPage, ProductView,
-    StockLevel, Storefront,
+    Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductDecl,
+    ProductPage, ProductView, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -39,6 +39,15 @@ impl Storefront for Service {
         Service::list_delivery_methods(self).await
     }
 
+    async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        Service::check_products(self, product_ids).await
+    }
+
+    async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
+        let named = |provider| PaymentOption { provider };
+        Ok(self.provider_names().into_iter().map(named).collect())
+    }
+
     async fn start_checkout(
         &self,
         identity: Identity,
@@ -72,6 +81,10 @@ impl Storefront for Service {
 
     async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
         Service::get_my_order(self, identity, order_id).await
+    }
+
+    async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        Service::cancel_order(self, identity, order_id).await
     }
 }
 

@@ -92,13 +92,13 @@ impl WebhookSink for Captured {
     }
 }
 
-fn fake(svc: &Service, pool: &PgPool) -> Arc<FakeProvider> {
+pub(crate) fn fake(svc: &Service, pool: &PgPool) -> Arc<FakeProvider> {
     let f = Arc::new(FakeProvider::new(pool.clone(), b"test-secret", "http://shop.test"));
     svc.add_provider(f.clone()).unwrap();
     f
 }
 
-fn session_id(redirect_url: &str) -> String {
+pub(crate) fn session_id(redirect_url: &str) -> String {
     redirect_url.rsplit('/').next().unwrap().to_owned()
 }
 
@@ -108,7 +108,7 @@ async fn refunded_events(pool: &PgPool, order_id: &str) -> i64 {
         .unwrap()
 }
 
-async fn fake_state(pool: &PgPool, order_id: &str) -> String {
+pub(crate) async fn fake_state(pool: &PgPool, order_id: &str) -> String {
     sqlx::query_scalar("SELECT state FROM store.fake_sessions WHERE order_id = $1")
         .bind(order_id)
         .fetch_one(pool)
@@ -116,7 +116,7 @@ async fn fake_state(pool: &PgPool, order_id: &str) -> String {
         .unwrap()
 }
 
-async fn job_state(pool: &PgPool, kind: &str, order_id: &str) -> Option<String> {
+pub(crate) async fn job_state(pool: &PgPool, kind: &str, order_id: &str) -> Option<String> {
     sqlx::query_scalar("SELECT state FROM store.payment_jobs WHERE kind = $1 AND order_id = $2")
         .bind(kind)
         .bind(order_id)

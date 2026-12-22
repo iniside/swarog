@@ -245,6 +245,25 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - `GET /store/delivery-methods` (`store.listDeliveryMethods`) answers the methods that are on, by currency, price and key: key,
   `names` in both languages, `price`, `currency`, `free_from` when there is one, and `estimated_days`.
 
+### Before and after the order: product check, payment providers, cancel
+
+- `POST /store/products/check` (`store.checkProducts`, no user) takes up to 50 `product_ids` and answers, in one query, `product_id`,
+  `title`, `source`, `price`, `currency`, `on_sale` and `available` of each product it knows, once each and in id order
+  (`modules/store/src/product_check.rs`). An unknown or malformed id is left out; a retired product is there with `on_sale` false. It
+  holds no stock, so the checkout can still refuse.
+- `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
+  `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
+  customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).
+- `POST /store/orders/{id}/cancel` (`store.cancelOrder`, a user) cancels the caller's `pending` order and answers it. In one
+  transaction under the order's lock the order becomes `cancelled`, its reservations are deleted and its recorded provider session is
+  queued for expiry (`modules/store/src/orders.rs`). A repeat answers the cancelled order; any other state is a 409, another user's order a 404.
+- **A payment and a cancel at once** take turns on the order's lock. After a payment the cancel is a 409. A payment after the cancel
+  makes the order `paid` with `paid_after_cancel`, as after an expired checkout.
+- **A session opened during the cancel.** `begin_payment` holds no lock while the provider answers. When it records the session and the
+  order is no longer `pending`, it queues that session for expiry in the same transaction and answers a 409.
+- An order carries `payable_until` only while it can be paid: a page needs no other call to know that. While a session is open at one
+  provider, `begin_payment` at another one is still a 409.
+
 ### The delivery in the ERP order
 
 - `erp` keeps the delivery of a paid order in `erp.order_job_deliveries`, beside the job. When its price is above zero the sales
@@ -399,10 +418,10 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}` and `GET /store/delivery-methods` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
-  the key `dev-key-storefront`, whose role `dev-storefront` allows only these five ops and the customer's own account and address book, for a key that sits in a browser.
-  `dev-key-client` does not reach the family reads and the delivery methods: its role's policy is at the 4096-byte cap. A
-  real host makes its own role and key on the API keys admin page, and adds `store.listDeliveryMethods` to it for the checkout pages.
+  `GET /store/families/{id}`, `GET /store/delivery-methods`, `POST /store/products/check` and `GET /store/payment-providers` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  the key `dev-key-storefront`, whose role `dev-storefront` allows only these ops, save for the payment providers, and the customer's own account and address book, for a key that sits in a browser.
+  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap. A
+  real host makes its own role and key on the API keys admin page, and adds `store.listDeliveryMethods` and `store.checkProducts` to it for the cart and checkout pages.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

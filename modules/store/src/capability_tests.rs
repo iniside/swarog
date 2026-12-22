@@ -56,6 +56,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;
     let c = caps(&pool).await;
+    assert_eq!(c.front.list_payment_providers().await.unwrap(), [], "none is set up");
     c.svc
         .add_provider(Arc::new(FakeProvider::new(
             pool.clone(),
@@ -89,6 +90,14 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
     }
     assert!(listed);
     c.front.list_delivery_methods().await.unwrap();
+    let checked = c.front.check_products(vec![id.clone()]).await.unwrap();
+    assert_eq!(checked.iter().map(|p| &p.product_id).collect::<Vec<_>>(), [&id]);
+    let payable = c.front.list_payment_providers().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(payable).unwrap(),
+        serde_json::json!([{"provider": "fake"}]),
+        "a name and nothing else"
+    );
 
     let o = c
         .front
@@ -122,6 +131,9 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
     assert_eq!(ids, [shipped.id.as_str(), o.id.as_str()]);
     assert_eq!(mine.items[0].state, OrderState::Fulfilled);
     assert_eq!(mine.next_cursor, "");
+
+    let cancelled = c.front.cancel_order(who, o.id.clone()).await.unwrap();
+    assert_eq!((cancelled.id, cancelled.state), (o.id, OrderState::Cancelled));
 
     c.feed.retire(source, r).await.unwrap();
     assert!(!c.front.get_product(id).await.unwrap().offer.active);
@@ -226,6 +238,7 @@ async fn an_order_call_without_an_identity_is_refused() {
             .map(|_| ()),
         c.front.my_orders(none(), String::new(), 0).await.map(|_| ()),
         c.front.get_my_order(none(), o.id.clone()).await.map(|_| ()),
+        c.front.cancel_order(none(), o.id.clone()).await.map(|_| ()),
     ];
     for r in refused {
         assert_eq!(r.unwrap_err().status, Status::Invalid);
