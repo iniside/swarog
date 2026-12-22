@@ -391,6 +391,24 @@ pub fn conformance_pin_repository_rejected(len: usize) -> bool {
     user_rejected(|p| async move { p.pin(as_user(), hex(len)).await })
 }
 
+/// A `len`-digit repository id; at [`ID_HEX_BYTES`] `set_star` reaches the unreachable authz.
+#[doc(hidden)]
+pub fn conformance_set_star_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.set_star(as_user(), hex(len), true).await })
+}
+
+/// The `set_star` probe for `set_watch`.
+#[doc(hidden)]
+pub fn conformance_set_watch_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.set_watch(as_user(), hex(len), true).await })
+}
+
+/// The `set_star` probe for `marks`.
+#[doc(hidden)]
+pub fn conformance_marks_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.marks(as_user(), hex(len)).await })
+}
+
 /// A `len`-digit repository id; at [`ID_HEX_BYTES`] `unpin` reaches the unreachable database.
 #[doc(hidden)]
 pub fn conformance_unpin_repository_rejected(len: usize) -> bool {

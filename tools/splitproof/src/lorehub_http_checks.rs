@@ -1,4 +1,4 @@
-//! `[LP1]`-`[LP10]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
+//! `[LP1]`-`[LP11]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lorehub's `#[http]` routes from
@@ -58,6 +58,10 @@
 //!   bearer, for a part of the description in another case and the topic only this pass's R and Q
 //!   have -> 200 with exactly R, its description and topics as edited, no actions and no
 //!   `last_push_by`: a search that skipped the anonymous client's read (authz-svc in the split) finds Q too.
+//! - [LP11] R public since [LP6]; `lorehub.setStar` with [LP9]'s key as B, who holds nothing on R -> 204,
+//!   and `lorehub.marks` as B -> 200 starred and not watching: the read is the configured anonymous
+//!   client's (authz-svc in the split). On Q, which only the decoy client and A read, both -> 404
+//!   [`UNKNOWN_REPOSITORY`]. `lorehub.list` as A then shows R with 1 star and no watcher.
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
 //! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
@@ -95,7 +99,7 @@ const API_KEY: &str = "dev-key-client";
 /// (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
 const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-/// `[LP1{tag}]`-`[LP10{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
+/// `[LP1{tag}]`-`[LP11{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
 /// A transport or setup error is ONE named failing check, `[LP0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
@@ -614,6 +618,39 @@ async fn checks(
                     && r.get("last_push_by").is_none_or(Value::is_null)
             }),
         format!("b={denied_code} {denied} r={edit_code} {edited} q={q_edit_code} {q_edited} stale={stale_code} {stale} search={search_code} {found}"),
+    );
+
+    // ---- [LP11] setStar and marks: B, no member of R, over the anonymous client's read ----------
+    let star_of = |on: &str| format!("/lorehub/repositories/{on}/star");
+    let marks_of = |on: &str| format!("/lorehub/repositories/{on}/marks");
+    let (key, b_token) = (Some(secret.as_str()), Some(b.token.as_str()));
+    let star = json!({"starred": true});
+    let (star_code, starred) = post_as(ctx, front, key, b_token, &star_of(&repo), star.clone()).await?;
+    let (marks_code, marks) = post_as(ctx, front, key, b_token, &marks_of(&repo), json!({})).await?;
+    let (q_star_code, q_star) = post_as(ctx, front, key, b_token, &star_of(&q_repo), star).await?;
+    let (q_marks_code, q_marks) = post_as(ctx, front, key, b_token, &marks_of(&q_repo), json!({})).await?;
+    let (counted_code, counted) = post(
+        ctx,
+        front,
+        true,
+        Some(&a.token),
+        "/lorehub/repositories/list",
+        json!({"cursor": "", "limit": 100}),
+    )
+    .await?;
+    let counts = row(&counted, &repo).map(|r| (r.get("stars").cloned(), r.get("watchers").cloned()));
+    p.check(
+        &format!("[LP11{tag}] lorehub.setStar through {front} as B, no member of the public R -> 204 and lorehub.marks -> 200 starred, not watching; on Q (only the decoy client and A read it) both -> 404 {UNKNOWN_REPOSITORY:?}; lorehub.list as A shows R with 1 star and 0 watchers"),
+        star_code == 204
+            && marks_code == 200
+            && marks == json!({"starred": true, "watching": false})
+            && q_star_code == 404
+            && is_reason(&q_star, UNKNOWN_REPOSITORY)
+            && q_marks_code == 404
+            && is_reason(&q_marks, UNKNOWN_REPOSITORY)
+            && counted_code == 200
+            && counts == Some((Some(json!(1)), Some(json!(0)))),
+        format!("star={star_code} {starred} marks={marks_code} {marks} q_star={q_star_code} {q_star} q_marks={q_marks_code} {q_marks} list={counted_code} counts={counts:?}"),
     );
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------

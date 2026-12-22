@@ -120,7 +120,7 @@ impl LorehubUser {
     }
 }
 
-/// Deletes `user`'s pins and plants its tombstone on the delivery connection.
+/// Deletes `user`'s pins, stars and watches and plants its tombstone on the delivery connection.
 pub(crate) async fn purge_user_tx(conn: &mut PgConnection, user: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT lorehub.purge_pins($1)")
         .bind(user)

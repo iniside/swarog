@@ -124,6 +124,8 @@ async fn a_row_carries_the_listed_fields_with_no_action_and_no_user_id() {
         locks: None,
         topics: vec!["rpg".into()],
         registered_at: registered_at(&t.pool, &id).await,
+        stars: 0,
+        watchers: 0,
     };
     assert_eq!(
         page,

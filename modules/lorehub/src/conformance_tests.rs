@@ -29,6 +29,9 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_update_details_repository_rejected, ID_HEX_BYTES);
     exact(conformance_pin_repository_rejected, ID_HEX_BYTES);
     exact(conformance_unpin_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_set_star_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_set_watch_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_marks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_users_repository_rejected, ID_HEX_BYTES);

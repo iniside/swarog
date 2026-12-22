@@ -104,6 +104,7 @@ mod event_log;
 mod grpc;
 mod leader;
 mod locks;
+mod marks;
 mod members;
 mod metadata;
 mod pins;
@@ -216,12 +217,26 @@ CREATE TABLE IF NOT EXISTS lorehub.pinned_repositories (
 	CONSTRAINT pinned_repositories_pkey PRIMARY KEY (user_id, repository)
 );
 
--- Never deleted: an access token issued before the deletion can still call pin after the purge.
+CREATE TABLE IF NOT EXISTS lorehub.repository_stars (
+	repository bytea       NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
+	user_id    text        NOT NULL,
+	starred_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT repository_stars_pkey PRIMARY KEY (repository, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS lorehub.repository_watches (
+	repository bytea       NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
+	user_id    text        NOT NULL,
+	watched_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT repository_watches_pkey PRIMARY KEY (repository, user_id)
+);
+
+-- Never deleted: an access token issued before the deletion can still call pin or mark after the purge.
 CREATE TABLE IF NOT EXISTS lorehub.purged_users (
 	user_id text CONSTRAINT purged_users_pkey PRIMARY KEY
 );
 
--- One key per user id, taken by pin and by the user.deleted purge.
+-- One key per user id, taken by pin, mark and the user.deleted purge.
 CREATE OR REPLACE FUNCTION lorehub.lock_pins(p_user text) RETURNS void
 LANGUAGE sql VOLATILE AS $$
     SELECT pg_advisory_xact_lock(hashtextextended('lorehub.pins/' || p_user, 0))
@@ -250,12 +265,38 @@ BEGIN
 END;
 $$;
 
+-- Stars the repository, or watches it when p_watch; false for a purged user or no granted row.
+CREATE OR REPLACE FUNCTION lorehub.mark(p_user text, p_repository bytea, p_watch boolean)
+RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    PERFORM lorehub.lock_pins(p_user);
+    IF EXISTS (SELECT 1 FROM lorehub.purged_users WHERE user_id = p_user) THEN
+        RETURN false;
+    END IF;
+    PERFORM 1 FROM lorehub.repositories WHERE id = p_repository AND granted FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+    IF p_watch THEN
+        INSERT INTO lorehub.repository_watches (repository, user_id) VALUES (p_repository, p_user)
+        ON CONFLICT DO NOTHING;
+    ELSE
+        INSERT INTO lorehub.repository_stars (repository, user_id) VALUES (p_repository, p_user)
+        ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN true;
+END;
+$$;
+
+-- Everything lorehub keeps for a user: the pins, stars and watches.
 CREATE OR REPLACE FUNCTION lorehub.purge_pins(p_user text) RETURNS void
 LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
     PERFORM lorehub.lock_pins(p_user);
     INSERT INTO lorehub.purged_users (user_id) VALUES (p_user) ON CONFLICT DO NOTHING;
     DELETE FROM lorehub.pinned_repositories WHERE user_id = p_user;
+    DELETE FROM lorehub.repository_stars WHERE user_id = p_user;
+    DELETE FROM lorehub.repository_watches WHERE user_id = p_user;
 END;
 $$;"#;
 
@@ -375,6 +416,14 @@ impl Module for Lorehub {
             .index(
                 "lorehub.locks_owner_idx",
                 "CREATE INDEX locks_owner_idx ON lorehub.locks (owner)",
+            )
+            .index(
+                "lorehub.repository_stars_user_idx",
+                "CREATE INDEX repository_stars_user_idx ON lorehub.repository_stars (user_id)",
+            )
+            .index(
+                "lorehub.repository_watches_user_idx",
+                "CREATE INDEX repository_watches_user_idx ON lorehub.repository_watches (user_id)",
             )
             .run()
             .await?;

@@ -161,6 +161,19 @@ pub struct Repository {
     /// the field.
     #[serde(default)]
     pub registered_at: Option<String>,
+    /// How many users starred the repository ([`User::set_star`]), one who lost `read` since included.
+    #[serde(default)]
+    pub stars: u32,
+    /// How many users watch the repository ([`User::set_watch`]), counted as `stars`.
+    #[serde(default)]
+    pub watchers: u32,
+}
+
+/// The answer of [`User::marks`]: the caller's own marks on one repository.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    pub starred: bool,
+    pub watching: bool,
 }
 
 /// One page of [`User::list`]. `next` is opaque and EMPTY when the page is the last one.
@@ -736,6 +749,44 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error>;
 
+    /// Stars (`starred`) `repository` for the caller or takes the star back; Ok when it already is as
+    /// asked. Starring needs `read` there, the caller's own or that of lorehub's anonymous client
+    /// (a public repository), else NotFound, as for a deleted user; taking it back never does.
+    /// Needs no loreserver.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/star",
+        auth = "user",
+        success = 204,
+        path_args(repository = "id")
+    )]
+    #[retry_safe]
+    async fn set_star(&self, identity: Identity, repository: String, starred: bool) -> Result<(), Error>;
+
+    /// Watches (`watching`) `repository` for the caller or stops, under the rules of
+    /// [`User::set_star`].
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/watch",
+        auth = "user",
+        success = 204,
+        path_args(repository = "id")
+    )]
+    #[retry_safe]
+    async fn set_watch(&self, identity: Identity, repository: String, watching: bool) -> Result<(), Error>;
+
+    /// Whether the caller starred and watches `repository`, which the caller must read as for
+    /// [`User::set_star`], else NotFound. Needs no loreserver.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/marks",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    #[retry_safe]
+    async fn marks(&self, identity: Identity, repository: String) -> Result<Marks, Error>;
+
     /// The branch events (pushes, created and deleted branches) of the registered repositories the
     /// caller reads now, newest first, from `cursor` (empty for the first page). `limit` 0 is
     /// Invalid, over [`MAX_ACTIVITY_LIMIT`] is clamped; a malformed cursor is Invalid. Each actor
@@ -784,7 +835,7 @@ mod tests {
         assert!(reasons::PIN_LIMIT.contains(&MAX_PINS.to_string()));
     }
 
-    /// A peer older than `topics` and `registered_at` sends a row without them.
+    /// A peer older than `topics`, `registered_at`, `stars` and `watchers` sends a row without them.
     #[test]
     fn a_repository_row_parses_without_the_added_fields() {
         let old = serde_json::json!({
@@ -793,6 +844,7 @@ mod tests {
         });
         let row: Repository = serde_json::from_value(old).unwrap();
         assert_eq!((row.topics, row.registered_at), (Vec::<String>::new(), None));
+        assert_eq!((row.stars, row.watchers), (0, 0));
         assert_eq!((row.name.as_str(), row.locks), ("games/old", Some(1)));
     }
 

@@ -60,6 +60,8 @@ pub(crate) struct Listing {
     pub(crate) topics: Vec<String>,
     /// RFC3339 in UTC.
     pub(crate) registered_at: String,
+    pub(crate) stars: i64,
+    pub(crate) watchers: i64,
 }
 
 /// The columns of [`Listing`], read from `lorehub.repositories r` by [`listing_of`].
@@ -68,7 +70,9 @@ macro_rules! listing_columns {
         "r.id, r.name, r.description, r.default_branch, r.last_push_by, COALESCE(r.topics, '{}') AS topics,
          to_char(r.last_push_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS last_push_at,
          to_char(r.registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS registered_at,
-         (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id) AS locks"
+         (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id) AS locks,
+         (SELECT count(*) FROM lorehub.repository_stars s WHERE s.repository = r.id) AS stars,
+         (SELECT count(*) FROM lorehub.repository_watches w WHERE w.repository = r.id) AS watchers"
     };
 }
 
@@ -83,6 +87,8 @@ fn listing_of(row: &PgRow) -> Result<Listing, sqlx::Error> {
         locks: row.try_get("locks")?,
         topics: row.try_get("topics")?,
         registered_at: row.try_get("registered_at")?,
+        stars: row.try_get("stars")?,
+        watchers: row.try_get("watchers")?,
     })
 }
 

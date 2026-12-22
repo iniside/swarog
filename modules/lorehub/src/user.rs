@@ -13,8 +13,8 @@ use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use lorehubapi::{
-    ActivityPage, Created, LockPage, Member, Members, PublicUserHandles, Repository, RepositoryPage, UserProfiles,
-    Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
+    ActivityPage, Created, LockPage, Marks, Member, Members, PublicUserHandles, Repository, RepositoryPage,
+    UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
@@ -27,6 +27,7 @@ use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
 use crate::details::Given;
+use crate::marks::Mark;
 use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Listed, Page, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID,
     MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, READ, SET_PROTECTED, UNKNOWN_REPOSITORY, ZERO_LIMIT,
@@ -221,6 +222,8 @@ impl LorehubUser {
                     locks: bridged.then(|| u32::try_from(row.locks).unwrap_or(u32::MAX)),
                     topics: row.topics,
                     registered_at: Some(row.registered_at),
+                    stars: u32::try_from(row.stars).unwrap_or(u32::MAX),
+                    watchers: u32::try_from(row.watchers).unwrap_or(u32::MAX),
                 }
             })
             .collect();
@@ -584,6 +587,18 @@ impl lorehubapi::User for LorehubUser {
 
     async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error> {
         self.pinned_for(user(&identity)?).await
+    }
+
+    async fn set_star(&self, identity: Identity, repository: String, starred: bool) -> Result<(), Error> {
+        self.set_mark(user(&identity)?, repository, Mark::Star, starred).await
+    }
+
+    async fn set_watch(&self, identity: Identity, repository: String, watching: bool) -> Result<(), Error> {
+        self.set_mark(user(&identity)?, repository, Mark::Watch, watching).await
+    }
+
+    async fn marks(&self, identity: Identity, repository: String) -> Result<Marks, Error> {
+        self.marks_of(user(&identity)?, repository).await
     }
 
     async fn activity(&self, identity: Identity, cursor: String, limit: u32) -> Result<ActivityPage, Error> {

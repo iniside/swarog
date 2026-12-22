@@ -128,7 +128,7 @@ review.byMergeRevisions,review.timeline,review.revisionComments,review.commentRe
 review.publicList,review.publicGet,review.publicTimeline,review.activity,\
 lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lorehub.addMember,lorehub.changeMember,\
 lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,lorehub.publicUsers,\
-lorehub.pin,lorehub.unpin,lorehub.pinned,lorehub.activity,lorehub.updateDetails,lorehub.publicSearch,\
+lorehub.pin,lorehub.unpin,lorehub.pinned,lorehub.activity,lorehub.updateDetails,lorehub.publicSearch,lorehub.setStar,lorehub.setWatch,lorehub.marks,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
 accounts.deleteAgent,accounts.issueAgentSession,\
 accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\

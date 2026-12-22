@@ -239,7 +239,7 @@ the record.
 
 The other user ops (`lorehubapi::User`, `api/lorehub/api/src/lib.rs`) take a user token: `lorehub.list`, `lorehub.create`
 and `lorehub.delete` (the last two each write a `lorehub.repository_intents` row first), the member ops, `lorehub.protect` (needs
-`set-protected`) `lorehub.updateDetails` and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the twenty-five review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
+`set-protected`), `lorehub.updateDetails` (needs `admin` or `owner`) and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the twenty-five review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
 
 The user op `lorehub.publicList` (`POST /lorehub/public/repositories/list`, `auth = "none"`: no user token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
@@ -330,7 +330,7 @@ the current head lifts both. The gate is advisory: the merge is a Lore push that
 
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 
-## Activity and pins
+## Activity, pins, stars and watches
 
 `lorehub.activity` (`POST /lorehub/activity`, `lorehubapi::User::activity`) pages the `lorehub.events` rows of
 `lorehub.branch_pushed`, `lorehub.branch_created` and `lorehub.branch_deleted` as `pushed`, `branch_created` and
@@ -354,8 +354,15 @@ lookups answered, and a failed lookup never fails the page.
 (else NotFound) and is Ok when already pinned; a user holds at most `MAX_PINS` (20), counted under a per-user advisory
 transaction lock, and a pin on a repository the caller can no longer read is dropped when the limit is reached instead of counting.
 `pinned` answers the pins the caller still reads, newest pin first, with the `list` fields and empty `actions`. On
-`user.deleted` (`lorehub.user-deleted.v1`) the delivery transaction deletes the user's pins and writes a permanent
-`lorehub.purged_users` row, after which `pin` for that id is NotFound.
+`user.deleted` (`lorehub.user-deleted.v1`) the delivery transaction deletes the user's pins, stars and watches and writes a permanent
+`lorehub.purged_users` row, after which `pin`, `setStar` and `setWatch` for that id are NotFound.
+
+`setStar`, `setWatch` and `marks` (`POST /lorehub/repositories/{id}/star`, `.../watch`, `.../marks`,
+`modules/lorehub/src/marks.rs`) keep `lorehub.repository_stars` and `lorehub.repository_watches`, each one row per
+repository and user that cascades with the repository row, with no cap. Setting a mark and reading `marks` (the caller's own two) need `read`, the
+caller's own or the anonymous client's, so any signed-in user stars a public repository; else NotFound. Both writes take the
+wanted state, a repeat is Ok, and undoing never needs `read`. Every `Repository` row carries the counts `stars` and
+`watchers`; a user who lost `read` since is still counted, and no answer names who starred or watches.
 
 ## Webhooks
 

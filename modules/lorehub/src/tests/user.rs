@@ -522,6 +522,8 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
         locks: None,
         topics: Vec::new(),
         registered_at: registered_at(&t.pool, &mine).await,
+        stars: 0,
+        watchers: 0,
     };
     let page_want = RepositoryPage {
         repositories: vec![want],
@@ -596,6 +598,8 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
         locks: Some(3),
         topics: Vec::new(),
         registered_at: registered_at(&t.pool, &pushed).await,
+        stars: 0,
+        watchers: 0,
     };
     assert_eq!(row(&pushed), want);
     let deleted = row(&gone);
@@ -692,6 +696,8 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
         locks: Some(2),
         topics: Vec::new(),
         registered_at: registered_at(&t.pool, &public).await,
+        stars: 0,
+        watchers: 0,
     };
     assert_eq!(
         page,
