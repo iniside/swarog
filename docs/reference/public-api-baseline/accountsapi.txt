@@ -586,6 +586,77 @@ pub fn accountsapi::client_directory_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::client_directory_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::ClientDirectory + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::client_directory_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn accountsapi::client_directory_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod accountsapi::customer_profile_rpc
+pub struct accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::default::Default for accountsapi::customer_profile_rpc::CustomerProfileRequest
+pub fn accountsapi::customer_profile_rpc::CustomerProfileRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::customer_profile_rpc::CustomerProfileRequest
+pub fn accountsapi::customer_profile_rpc::CustomerProfileRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::customer_profile_rpc::CustomerProfileRequest where accountsapi::customer_profile_rpc::CustomerProfileRequest: core::default::Default
+pub fn accountsapi::customer_profile_rpc::CustomerProfileRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::marker::Freeze for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::marker::Send for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::marker::Sync for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::marker::Unpin for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::marker::UnsafeUnpin for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::customer_profile_rpc::CustomerProfileRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::customer_profile_rpc::CustomerProfileRequest
+pub struct accountsapi::customer_profile_rpc::CustomerProfileResponse
+pub accountsapi::customer_profile_rpc::CustomerProfileResponse::err: alloc::string::String
+pub accountsapi::customer_profile_rpc::CustomerProfileResponse::status: opsapi::Status
+pub accountsapi::customer_profile_rpc::CustomerProfileResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::customer_profile_rpc::CustomerProfileResponse
+pub fn accountsapi::customer_profile_rpc::CustomerProfileResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::customer_profile_rpc::CustomerProfileResponse
+pub fn accountsapi::customer_profile_rpc::CustomerProfileResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::marker::Freeze for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::marker::Send for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::marker::Sync for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::marker::Unpin for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::marker::UnsafeUnpin for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::customer_profile_rpc::CustomerProfileResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::customer_profile_rpc::CustomerProfileResponse
+pub struct accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+pub accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest::details: core::option::Option<accountsapi::CustomerDetails>
+impl core::default::Default for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+pub fn accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+pub fn accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest where accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest: core::default::Default
+pub fn accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::marker::Freeze for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::marker::Send for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::marker::Sync for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::marker::Unpin for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::marker::UnsafeUnpin for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::customer_profile_rpc::UpdateCustomerProfileRequest
+pub struct accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+pub accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse::err: alloc::string::String
+pub accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse::status: opsapi::Status
+pub accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+pub fn accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+pub fn accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::marker::Freeze for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::marker::Send for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::marker::Sync for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::marker::Unpin for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::marker::UnsafeUnpin for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::customer_profile_rpc::UpdateCustomerProfileResponse
+pub const accountsapi::customer_profile_rpc::METHOD_CUSTOMER_PROFILE: &str
+pub const accountsapi::customer_profile_rpc::METHOD_UPDATE_CUSTOMER_PROFILE: &str
+pub const accountsapi::customer_profile_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::customer_profile_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::customer_profile_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::CustomerProfile + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::customer_profile_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::customer_profile_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod accountsapi::directory_rpc
 pub struct accountsapi::directory_rpc::FindByHandleRequest
 pub accountsapi::directory_rpc::FindByHandleRequest::handle: alloc::string::String
@@ -668,6 +739,7 @@ pub struct accountsapi::profile_rpc::CreatePatRequest
 pub accountsapi::profile_rpc::CreatePatRequest::access: alloc::string::String
 pub accountsapi::profile_rpc::CreatePatRequest::expires_in_days: u32
 pub accountsapi::profile_rpc::CreatePatRequest::name: alloc::string::String
+pub accountsapi::profile_rpc::CreatePatRequest::report: bool
 pub accountsapi::profile_rpc::CreatePatRequest::resource: core::option::Option<alloc::string::String>
 impl core::default::Default for accountsapi::profile_rpc::CreatePatRequest
 pub fn accountsapi::profile_rpc::CreatePatRequest::default() -> Self
@@ -869,6 +941,44 @@ pub fn accountsapi::profile_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::profile_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::Profile + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::profile_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn accountsapi::profile_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod accountsapi::report_tokens_rpc
+pub struct accountsapi::report_tokens_rpc::CheckReportTokenRequest
+pub accountsapi::report_tokens_rpc::CheckReportTokenRequest::resource_id: alloc::string::String
+pub accountsapi::report_tokens_rpc::CheckReportTokenRequest::token: alloc::string::String
+impl serde_core::ser::Serialize for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+pub fn accountsapi::report_tokens_rpc::CheckReportTokenRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+pub fn accountsapi::report_tokens_rpc::CheckReportTokenRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::marker::Freeze for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::marker::Send for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::marker::Sync for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::marker::Unpin for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::marker::UnsafeUnpin for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::report_tokens_rpc::CheckReportTokenRequest
+pub struct accountsapi::report_tokens_rpc::CheckReportTokenResponse
+pub accountsapi::report_tokens_rpc::CheckReportTokenResponse::err: alloc::string::String
+pub accountsapi::report_tokens_rpc::CheckReportTokenResponse::status: opsapi::Status
+pub accountsapi::report_tokens_rpc::CheckReportTokenResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+pub fn accountsapi::report_tokens_rpc::CheckReportTokenResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+pub fn accountsapi::report_tokens_rpc::CheckReportTokenResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::marker::Freeze for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::marker::Send for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::marker::Sync for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::marker::Unpin for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::marker::UnsafeUnpin for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::report_tokens_rpc::CheckReportTokenResponse
+pub const accountsapi::report_tokens_rpc::METHOD_CHECK_REPORT_TOKEN: &str
+pub const accountsapi::report_tokens_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::report_tokens_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::report_tokens_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::ReportTokens + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::report_tokens_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::report_tokens_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod accountsapi::scopes
 pub const accountsapi::scopes::ALL: [&str; 3]
 pub const accountsapi::scopes::OFFLINE_ACCESS: &str
@@ -1185,6 +1295,60 @@ impl core::marker::Unpin for accountsapi::CreatedPat
 impl core::marker::UnsafeUnpin for accountsapi::CreatedPat
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::CreatedPat
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::CreatedPat
+pub struct accountsapi::CustomerDetails
+pub accountsapi::CustomerDetails::contact_email: alloc::string::String
+pub accountsapi::CustomerDetails::first_name: alloc::string::String
+pub accountsapi::CustomerDetails::language: alloc::string::String
+pub accountsapi::CustomerDetails::last_name: alloc::string::String
+pub accountsapi::CustomerDetails::phone: alloc::string::String
+impl core::clone::Clone for accountsapi::CustomerDetails
+pub fn accountsapi::CustomerDetails::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::CustomerDetails
+impl core::cmp::PartialEq for accountsapi::CustomerDetails
+pub fn accountsapi::CustomerDetails::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::CustomerDetails
+pub fn accountsapi::CustomerDetails::default() -> Self
+impl core::marker::StructuralPartialEq for accountsapi::CustomerDetails
+impl serde_core::ser::Serialize for accountsapi::CustomerDetails
+pub fn accountsapi::CustomerDetails::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::CustomerDetails where accountsapi::CustomerDetails: core::default::Default
+pub fn accountsapi::CustomerDetails::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::CustomerDetails
+impl core::marker::Freeze for accountsapi::CustomerDetails
+impl core::marker::Send for accountsapi::CustomerDetails
+impl core::marker::Sync for accountsapi::CustomerDetails
+impl core::marker::Unpin for accountsapi::CustomerDetails
+impl core::marker::UnsafeUnpin for accountsapi::CustomerDetails
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::CustomerDetails
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::CustomerDetails
+pub struct accountsapi::CustomerProfileView
+pub accountsapi::CustomerProfileView::contact_email: alloc::string::String
+pub accountsapi::CustomerProfileView::contact_email_read_only: bool
+pub accountsapi::CustomerProfileView::contact_email_verified_at: core::option::Option<alloc::string::String>
+pub accountsapi::CustomerProfileView::first_name: alloc::string::String
+pub accountsapi::CustomerProfileView::language: alloc::string::String
+pub accountsapi::CustomerProfileView::last_name: alloc::string::String
+pub accountsapi::CustomerProfileView::phone: alloc::string::String
+impl core::clone::Clone for accountsapi::CustomerProfileView
+pub fn accountsapi::CustomerProfileView::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::CustomerProfileView
+impl core::cmp::PartialEq for accountsapi::CustomerProfileView
+pub fn accountsapi::CustomerProfileView::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::CustomerProfileView
+pub fn accountsapi::CustomerProfileView::default() -> Self
+impl core::marker::StructuralPartialEq for accountsapi::CustomerProfileView
+impl serde_core::ser::Serialize for accountsapi::CustomerProfileView
+pub fn accountsapi::CustomerProfileView::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::CustomerProfileView
+pub fn accountsapi::CustomerProfileView::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::CustomerProfileView
+impl core::marker::Freeze for accountsapi::CustomerProfileView
+impl core::marker::Send for accountsapi::CustomerProfileView
+impl core::marker::Sync for accountsapi::CustomerProfileView
+impl core::marker::Unpin for accountsapi::CustomerProfileView
+impl core::marker::UnsafeUnpin for accountsapi::CustomerProfileView
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::CustomerProfileView
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::CustomerProfileView
 pub struct accountsapi::DeleteReceipt
 pub accountsapi::DeleteReceipt::deleted_at: alloc::string::String
 pub accountsapi::DeleteReceipt::handle: alloc::string::String
@@ -1326,6 +1490,7 @@ pub accountsapi::PatSummary::id: alloc::string::String
 pub accountsapi::PatSummary::last_used_at: core::option::Option<alloc::string::String>
 pub accountsapi::PatSummary::name: alloc::string::String
 pub accountsapi::PatSummary::prefix: alloc::string::String
+pub accountsapi::PatSummary::report: bool
 pub accountsapi::PatSummary::resource: core::option::Option<alloc::string::String>
 impl core::clone::Clone for accountsapi::PatSummary
 pub fn accountsapi::PatSummary::clone(&self) -> Self
@@ -1595,6 +1760,7 @@ pub const accountsapi::ACCESS_TOKEN_TYP: &str
 pub const accountsapi::ACCESS_TTL_MINUTES: u64
 pub const accountsapi::ACCOUNT_SUSPENDED: &str
 pub const accountsapi::CLIENT_ACTOR_PREFIX: &str
+pub const accountsapi::CUSTOMER_LANGUAGES: [&str; 2]
 pub const accountsapi::DEFAULT_OIDC_ISSUER: &str
 pub const accountsapi::DEV_GAME_CLIENT_ID: &str
 pub const accountsapi::EPIC_ENV_KEYS: &[&str]
@@ -1606,6 +1772,7 @@ pub const accountsapi::MAX_AGENTS_PER_PARENT: usize
 pub const accountsapi::MAX_CLIENT_ID_BYTES: usize
 pub const accountsapi::MAX_CLIENT_SECRET_BYTES: usize
 pub const accountsapi::MAX_DISPLAY_NAME_BYTES: usize
+pub const accountsapi::MAX_EMAIL_BYTES: usize
 pub const accountsapi::MAX_HANDLE_BYTES: usize
 pub const accountsapi::MAX_LOOKUP_IDS: usize
 pub const accountsapi::MAX_OPAQUE_TOKEN_BYTES: usize
@@ -1613,12 +1780,15 @@ pub const accountsapi::MAX_PATS_PER_USER: usize
 pub const accountsapi::MAX_PAT_NAME_BYTES: usize
 pub const accountsapi::MAX_PAT_RESOURCE_BYTES: usize
 pub const accountsapi::MAX_PAT_TTL_DAYS: u32
+pub const accountsapi::MAX_PERSON_NAME_BYTES: usize
+pub const accountsapi::MAX_PHONE_BYTES: usize
 pub const accountsapi::MAX_PROFILE_NAME_BYTES: usize
 pub const accountsapi::MAX_VERIFY_AUDIENCES: usize
 pub const accountsapi::MIN_PAT_TTL_DAYS: u32
 pub const accountsapi::PAT_ACCESS_READ: &str
 pub const accountsapi::PAT_ACCESS_WRITE: &str
 pub const accountsapi::PAT_PREFIX: &str
+pub const accountsapi::REPORT_TOKEN_REFUSED: &str
 pub const accountsapi::REVOCATION_SKEW_MARGIN: core::time::Duration
 pub const accountsapi::SWAROG_AUDIENCE: &str
 pub const accountsapi::TOKEN_STATE_MAX_AGE: core::time::Duration
@@ -1645,16 +1815,21 @@ pub fn accountsapi::Auth::refresh<'life0, 'async_trait>(&'life0 self, alloc::str
 pub fn accountsapi::Auth::register<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::Session, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::ClientDirectory: core::marker::Send + core::marker::Sync
 pub fn accountsapi::ClientDirectory::find_client<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::ClientSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait accountsapi::CustomerProfile: core::marker::Send + core::marker::Sync
+pub fn accountsapi::CustomerProfile::customer_profile<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::CustomerProfileView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::CustomerProfile::update_customer_profile<'life0, 'async_trait>(&'life0 self, opsapi::Identity, core::option::Option<accountsapi::CustomerDetails>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::CustomerProfileView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::Directory: core::marker::Send + core::marker::Sync
 pub fn accountsapi::Directory::find_by_handle<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::UserSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Directory::users_by_id<'life0, 'async_trait>(&'life0 self, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::UserSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::Profile: core::marker::Send + core::marker::Sync
-pub fn accountsapi::Profile::create_pat<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::CreatedPat, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::create_pat<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::CreatedPat, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Profile::list_pats<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::PatSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Profile::list_sessions<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::SessionSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Profile::revoke_pat<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::RevokeResult, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Profile::revoke_session<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::RevokeResult, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Profile::update_profile<'life0, 'async_trait>(&'life0 self, opsapi::Identity, core::option::Option<alloc::string::String>, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::MeView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait accountsapi::ReportTokens: core::marker::Send + core::marker::Sync
+pub fn accountsapi::ReportTokens::check_report_token<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::string::String, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::ServiceTokens: core::marker::Send + core::marker::Sync
 pub fn accountsapi::ServiceTokens::mint_service_token<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::ServiceToken, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::TokenState: core::marker::Send + core::marker::Sync

@@ -217,7 +217,7 @@ fn a_resync_of_a_file_rewritten_under_the_title_is_accepted() {
     let dir = caller(&base);
     let file = plan_file(&dir, TWO_NEW);
     assert_eq!(run(&dir.env(), &["doc", "sync", &file]).0, 0);
-    assert_eq!(seen.recv().unwrap().line.contains("documents"), true);
+    assert!(seen.recv().unwrap().line.contains("documents"));
     assert_eq!(run(&dir.env(), &["doc", "sync", &file]).0, 0);
     let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
     assert_eq!(body["expected_version"], 1);

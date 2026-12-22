@@ -752,6 +752,13 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("MAIL_SMTP_USERNAME", "MAIL_PROVIDER=log"),
     ("MAIL_SMTP_PASSWORD", "MAIL_PROVIDER=log"),
     ("MAIL_SMTP_TLS", "MAIL_PROVIDER=log"),
+    ("ERP_ODOO_URL", "ERP_PROVIDER=fake"),
+    ("ERP_ODOO_DATABASE", "ERP_PROVIDER=fake"),
+    ("ERP_OUTBOUND_ALLOWLIST", "ERP_PROVIDER=fake"),
+    ("ERP_SECRETS_KEK", "ERP_PROVIDER=fake: no Odoo secret to store"),
+    ("ERP_ANONYMIZE_ON_DELETE", "ERP_PROVIDER=fake"),
+    ("STORE_SECRETS_KEK", "the load run registers no payment provider"),
+    ("STORE_AUTO_REFUND_AFTER", "off in the dev profile"),
 ];
 
 /// The run-specific values of the native server env.

@@ -107,6 +107,17 @@ pub(crate) fn mailable(email: &str) -> bool {
             .all(|c| c.is_alphanumeric() || ".!#$%&'*+-/=?^_`{|}~".contains(c))
         && domain.len() <= 253
         && domain.split('.').all(|label| label.len() <= 63)
+        && (domain.is_ascii() || maps_to_host_name(domain))
+}
+
+/// Whether an internationalised `domain` maps to an ASCII host name: some characters map to a space, a comma
+/// or the digits of an IP address, which `mail` refuses.
+fn maps_to_host_name(domain: &str) -> bool {
+    let Ok(url::Host::Domain(ascii)) = url::Host::parse(domain) else {
+        return false;
+    };
+    ascii.split('.').all(|label| label.len() <= 63)
+        && ascii.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
 /// Mails written while no module subscribes to the command: nothing will send them.

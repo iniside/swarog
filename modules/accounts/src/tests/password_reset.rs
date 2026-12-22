@@ -199,6 +199,8 @@ fn every_mailable_address_parses_as_a_recipient() {
         "a b@x.io",
         "a\n@x.io",
         "€@x.io",
+        "a@xͺy.io",
+        "a@１.２.３.４",
         &format!("l{local}@x.io"),
         &format!("a@d{label}.io"),
         &format!("a@{}io", format!("{label}.").repeat(4)),

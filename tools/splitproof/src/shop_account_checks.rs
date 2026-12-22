@@ -211,7 +211,8 @@ async fn save_address(ctx: &Ctx, g: &str, customer: &Customer, p: &mut Proof) ->
         "is_default": false,
     });
     let bearer = Some(customer.token.as_str());
-    let (saved_code, saved) = call_as(ctx, Some(STOREFRONT_KEY), Method::POST, &url, bearer, Some(&entry)).await?;
+    let body = json!({ "entry": entry });
+    let (saved_code, saved) = call_as(ctx, Some(STOREFRONT_KEY), Method::POST, &url, bearer, Some(&body)).await?;
     let (code, book) = call_as(ctx, Some(STOREFRONT_KEY), Method::GET, &url, bearer, None).await?;
     p.check(
         "[SU3] an address saved with the storefront key is the one entry of the customer's book, as typed and the default",

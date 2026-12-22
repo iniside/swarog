@@ -168,13 +168,48 @@ impl core::marker::Unpin for lorehubevents::RepositoryChanged
 impl core::marker::UnsafeUnpin for lorehubevents::RepositoryChanged
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::RepositoryChanged
 impl core::panic::unwind_safe::UnwindSafe for lorehubevents::RepositoryChanged
+pub struct lorehubevents::WatchNotified
+pub lorehubevents::WatchNotified::actor_handle: alloc::string::String
+pub lorehubevents::WatchNotified::branch_name: alloc::string::String
+pub lorehubevents::WatchNotified::kind: alloc::string::String
+pub lorehubevents::WatchNotified::notice_id: alloc::string::String
+pub lorehubevents::WatchNotified::number: i64
+pub lorehubevents::WatchNotified::recipient_ids: alloc::vec::Vec<alloc::string::String>
+pub lorehubevents::WatchNotified::repository: alloc::string::String
+pub lorehubevents::WatchNotified::repository_name: alloc::string::String
+pub lorehubevents::WatchNotified::subject: alloc::string::String
+pub lorehubevents::WatchNotified::title: alloc::string::String
+impl core::clone::Clone for lorehubevents::WatchNotified
+pub fn lorehubevents::WatchNotified::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::WatchNotified
+impl core::cmp::PartialEq for lorehubevents::WatchNotified
+pub fn lorehubevents::WatchNotified::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::WatchNotified
+pub fn lorehubevents::WatchNotified::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::WatchNotified
+impl serde_core::ser::Serialize for lorehubevents::WatchNotified
+pub fn lorehubevents::WatchNotified::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::WatchNotified
+pub fn lorehubevents::WatchNotified::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::WatchNotified
+impl core::marker::Freeze for lorehubevents::WatchNotified
+impl core::marker::Send for lorehubevents::WatchNotified
+impl core::marker::Sync for lorehubevents::WatchNotified
+impl core::marker::Unpin for lorehubevents::WatchNotified
+impl core::marker::UnsafeUnpin for lorehubevents::WatchNotified
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::WatchNotified
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::WatchNotified
 pub const lorehubevents::CHANGE_REGISTERED: &str
 pub const lorehubevents::CHANGE_RENAMED: &str
 pub const lorehubevents::CHANGE_UNREGISTERED: &str
 pub const lorehubevents::MAX_MESSAGE_BYTES: usize
 pub const lorehubevents::MAX_PUSHED_REVISIONS: usize
+pub const lorehubevents::MAX_WATCH_RECIPIENTS: usize
+pub const lorehubevents::WATCH_MERGE_REQUEST_OPENED: &str
+pub const lorehubevents::WATCH_PUSHED: &str
 pub static lorehubevents::BRANCH_CREATED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchCreated>>
 pub static lorehubevents::BRANCH_DELETED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchDeleted>>
 pub static lorehubevents::BRANCH_PUSHED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchPushed>>
 pub static lorehubevents::LOCK_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::LockChanged>>
 pub static lorehubevents::REPOSITORY_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::RepositoryChanged>>
+pub static lorehubevents::WATCH_NOTIFIED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::WatchNotified>>

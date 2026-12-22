@@ -1,6 +1,38 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod storeapi
 pub mod storeapi::catalog_feed_rpc
+pub struct storeapi::catalog_feed_rpc::ReplaceMediaRequest
+pub storeapi::catalog_feed_rpc::ReplaceMediaRequest::external_ref: alloc::string::String
+pub storeapi::catalog_feed_rpc::ReplaceMediaRequest::media: alloc::vec::Vec<storeapi::MediaDecl>
+pub storeapi::catalog_feed_rpc::ReplaceMediaRequest::source: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+pub fn storeapi::catalog_feed_rpc::ReplaceMediaRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+pub fn storeapi::catalog_feed_rpc::ReplaceMediaRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::marker::Send for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::marker::Sync for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::ReplaceMediaRequest
+pub struct storeapi::catalog_feed_rpc::ReplaceMediaResponse
+pub storeapi::catalog_feed_rpc::ReplaceMediaResponse::err: alloc::string::String
+pub storeapi::catalog_feed_rpc::ReplaceMediaResponse::status: opsapi::Status
+pub storeapi::catalog_feed_rpc::ReplaceMediaResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+pub fn storeapi::catalog_feed_rpc::ReplaceMediaResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+pub fn storeapi::catalog_feed_rpc::ReplaceMediaResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::marker::Send for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::marker::Sync for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::ReplaceMediaResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::ReplaceMediaResponse
 pub struct storeapi::catalog_feed_rpc::RetireRequest
 pub storeapi::catalog_feed_rpc::RetireRequest::external_ref: alloc::string::String
 pub storeapi::catalog_feed_rpc::RetireRequest::source: alloc::string::String
@@ -62,6 +94,36 @@ impl core::marker::Unpin for storeapi::catalog_feed_rpc::SetStockResponse
 impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::SetStockResponse
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::SetStockResponse
 impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::SetStockResponse
+pub struct storeapi::catalog_feed_rpc::UploadMediaRequest
+pub storeapi::catalog_feed_rpc::UploadMediaRequest::data: alloc::string::String
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::UploadMediaRequest
+pub fn storeapi::catalog_feed_rpc::UploadMediaRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::UploadMediaRequest
+pub fn storeapi::catalog_feed_rpc::UploadMediaRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::marker::Send for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::marker::Sync for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::UploadMediaRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::UploadMediaRequest
+pub struct storeapi::catalog_feed_rpc::UploadMediaResponse
+pub storeapi::catalog_feed_rpc::UploadMediaResponse::err: alloc::string::String
+pub storeapi::catalog_feed_rpc::UploadMediaResponse::status: opsapi::Status
+pub storeapi::catalog_feed_rpc::UploadMediaResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::catalog_feed_rpc::UploadMediaResponse
+pub fn storeapi::catalog_feed_rpc::UploadMediaResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::catalog_feed_rpc::UploadMediaResponse
+pub fn storeapi::catalog_feed_rpc::UploadMediaResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::marker::Freeze for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::marker::Send for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::marker::Sync for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::marker::Unpin for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::UploadMediaResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::UploadMediaResponse
 pub struct storeapi::catalog_feed_rpc::UpsertProductsRequest
 pub storeapi::catalog_feed_rpc::UpsertProductsRequest::decls: alloc::vec::Vec<storeapi::ProductDecl>
 pub storeapi::catalog_feed_rpc::UpsertProductsRequest::source: alloc::string::String
@@ -92,8 +154,10 @@ impl core::marker::Unpin for storeapi::catalog_feed_rpc::UpsertProductsResponse
 impl core::marker::UnsafeUnpin for storeapi::catalog_feed_rpc::UpsertProductsResponse
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsResponse
 impl core::panic::unwind_safe::UnwindSafe for storeapi::catalog_feed_rpc::UpsertProductsResponse
+pub const storeapi::catalog_feed_rpc::METHOD_REPLACE_MEDIA: &str
 pub const storeapi::catalog_feed_rpc::METHOD_RETIRE: &str
 pub const storeapi::catalog_feed_rpc::METHOD_SET_STOCK: &str
+pub const storeapi::catalog_feed_rpc::METHOD_UPLOAD_MEDIA: &str
 pub const storeapi::catalog_feed_rpc::METHOD_UPSERT_PRODUCTS: &str
 pub const storeapi::catalog_feed_rpc::REGISTRY_KEY: &str
 pub fn storeapi::catalog_feed_rpc::describe() -> opsapi::DescribeManifest
@@ -210,6 +274,38 @@ impl core::marker::Unpin for storeapi::storefront_rpc::BeginPaymentResponse
 impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::BeginPaymentResponse
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::BeginPaymentResponse
 impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::BeginPaymentResponse
+pub struct storeapi::storefront_rpc::GetFamilyRequest
+pub storeapi::storefront_rpc::GetFamilyRequest::family_id: alloc::string::String
+impl core::default::Default for storeapi::storefront_rpc::GetFamilyRequest
+pub fn storeapi::storefront_rpc::GetFamilyRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetFamilyRequest
+pub fn storeapi::storefront_rpc::GetFamilyRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetFamilyRequest where storeapi::storefront_rpc::GetFamilyRequest: core::default::Default
+pub fn storeapi::storefront_rpc::GetFamilyRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetFamilyRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::GetFamilyRequest
+impl core::marker::Send for storeapi::storefront_rpc::GetFamilyRequest
+impl core::marker::Sync for storeapi::storefront_rpc::GetFamilyRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::GetFamilyRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetFamilyRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetFamilyRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetFamilyRequest
+pub struct storeapi::storefront_rpc::GetFamilyResponse
+pub storeapi::storefront_rpc::GetFamilyResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::GetFamilyResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::GetFamilyResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::GetFamilyResponse
+pub fn storeapi::storefront_rpc::GetFamilyResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::GetFamilyResponse
+pub fn storeapi::storefront_rpc::GetFamilyResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::GetFamilyResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::GetFamilyResponse
+impl core::marker::Send for storeapi::storefront_rpc::GetFamilyResponse
+impl core::marker::Sync for storeapi::storefront_rpc::GetFamilyResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::GetFamilyResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetFamilyResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetFamilyResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetFamilyResponse
 pub struct storeapi::storefront_rpc::GetMyOrderRequest
 pub storeapi::storefront_rpc::GetMyOrderRequest::order_id: alloc::string::String
 impl core::default::Default for storeapi::storefront_rpc::GetMyOrderRequest
@@ -274,6 +370,43 @@ impl core::marker::Unpin for storeapi::storefront_rpc::GetProductResponse
 impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::GetProductResponse
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::GetProductResponse
 impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::GetProductResponse
+pub struct storeapi::storefront_rpc::ListFamiliesRequest
+pub storeapi::storefront_rpc::ListFamiliesRequest::cursor: alloc::string::String
+pub storeapi::storefront_rpc::ListFamiliesRequest::facets: core::option::Option<bool>
+pub storeapi::storefront_rpc::ListFamiliesRequest::filter: core::option::Option<storeapi::FamilyFilter>
+pub storeapi::storefront_rpc::ListFamiliesRequest::limit: i64
+pub storeapi::storefront_rpc::ListFamiliesRequest::query: core::option::Option<alloc::string::String>
+pub storeapi::storefront_rpc::ListFamiliesRequest::sort: core::option::Option<storeapi::FamilySort>
+impl core::default::Default for storeapi::storefront_rpc::ListFamiliesRequest
+pub fn storeapi::storefront_rpc::ListFamiliesRequest::default() -> Self
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::ListFamiliesRequest
+pub fn storeapi::storefront_rpc::ListFamiliesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::ListFamiliesRequest where storeapi::storefront_rpc::ListFamiliesRequest: core::default::Default
+pub fn storeapi::storefront_rpc::ListFamiliesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::marker::Freeze for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::marker::Send for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::marker::Sync for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::marker::Unpin for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::ListFamiliesRequest
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::ListFamiliesRequest
+pub struct storeapi::storefront_rpc::ListFamiliesResponse
+pub storeapi::storefront_rpc::ListFamiliesResponse::err: alloc::string::String
+pub storeapi::storefront_rpc::ListFamiliesResponse::status: opsapi::Status
+pub storeapi::storefront_rpc::ListFamiliesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for storeapi::storefront_rpc::ListFamiliesResponse
+pub fn storeapi::storefront_rpc::ListFamiliesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::storefront_rpc::ListFamiliesResponse
+pub fn storeapi::storefront_rpc::ListFamiliesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::marker::Freeze for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::marker::Send for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::marker::Sync for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::marker::Unpin for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::ListFamiliesResponse
+impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::ListFamiliesResponse
 pub struct storeapi::storefront_rpc::ListProductsRequest
 pub storeapi::storefront_rpc::ListProductsRequest::cursor: alloc::string::String
 pub storeapi::storefront_rpc::ListProductsRequest::limit: i64
@@ -374,8 +507,10 @@ impl core::marker::UnsafeUnpin for storeapi::storefront_rpc::StartCheckoutRespon
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::storefront_rpc::StartCheckoutResponse
 impl core::panic::unwind_safe::UnwindSafe for storeapi::storefront_rpc::StartCheckoutResponse
 pub const storeapi::storefront_rpc::METHOD_BEGIN_PAYMENT: &str
+pub const storeapi::storefront_rpc::METHOD_GET_FAMILY: &str
 pub const storeapi::storefront_rpc::METHOD_GET_MY_ORDER: &str
 pub const storeapi::storefront_rpc::METHOD_GET_PRODUCT: &str
+pub const storeapi::storefront_rpc::METHOD_LIST_FAMILIES: &str
 pub const storeapi::storefront_rpc::METHOD_LIST_PRODUCTS: &str
 pub const storeapi::storefront_rpc::METHOD_MY_ORDERS: &str
 pub const storeapi::storefront_rpc::METHOD_START_CHECKOUT: &str
@@ -414,6 +549,106 @@ impl core::marker::Unpin for storeapi::AttentionReason
 impl core::marker::UnsafeUnpin for storeapi::AttentionReason
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AttentionReason
 impl core::panic::unwind_safe::UnwindSafe for storeapi::AttentionReason
+pub enum storeapi::FamilySort
+pub storeapi::FamilySort::PriceAsc
+pub storeapi::FamilySort::PriceDesc
+impl core::clone::Clone for storeapi::FamilySort
+pub fn storeapi::FamilySort::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilySort
+impl core::cmp::PartialEq for storeapi::FamilySort
+pub fn storeapi::FamilySort::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::FamilySort
+pub fn storeapi::FamilySort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::FamilySort
+impl core::marker::StructuralPartialEq for storeapi::FamilySort
+impl serde_core::ser::Serialize for storeapi::FamilySort
+pub fn storeapi::FamilySort::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilySort
+pub fn storeapi::FamilySort::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilySort
+impl core::marker::Freeze for storeapi::FamilySort
+impl core::marker::Send for storeapi::FamilySort
+impl core::marker::Sync for storeapi::FamilySort
+impl core::marker::Unpin for storeapi::FamilySort
+impl core::marker::UnsafeUnpin for storeapi::FamilySort
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilySort
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilySort
+pub enum storeapi::MediaKind
+pub storeapi::MediaKind::Image
+pub storeapi::MediaKind::Model
+impl core::clone::Clone for storeapi::MediaKind
+pub fn storeapi::MediaKind::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::MediaKind
+impl core::cmp::PartialEq for storeapi::MediaKind
+pub fn storeapi::MediaKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::MediaKind
+pub fn storeapi::MediaKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::MediaKind
+impl core::marker::StructuralPartialEq for storeapi::MediaKind
+impl serde_core::ser::Serialize for storeapi::MediaKind
+pub fn storeapi::MediaKind::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::MediaKind
+pub fn storeapi::MediaKind::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::MediaKind
+impl core::marker::Freeze for storeapi::MediaKind
+impl core::marker::Send for storeapi::MediaKind
+impl core::marker::Sync for storeapi::MediaKind
+impl core::marker::Unpin for storeapi::MediaKind
+impl core::marker::UnsafeUnpin for storeapi::MediaKind
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::MediaKind
+impl core::panic::unwind_safe::UnwindSafe for storeapi::MediaKind
+pub enum storeapi::MediaListOutcome
+pub storeapi::MediaListOutcome::Missing(alloc::vec::Vec<alloc::string::String>)
+pub storeapi::MediaListOutcome::Replaced
+impl core::clone::Clone for storeapi::MediaListOutcome
+pub fn storeapi::MediaListOutcome::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::MediaListOutcome
+impl core::cmp::PartialEq for storeapi::MediaListOutcome
+pub fn storeapi::MediaListOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::MediaListOutcome
+pub fn storeapi::MediaListOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::MediaListOutcome
+impl serde_core::ser::Serialize for storeapi::MediaListOutcome
+pub fn storeapi::MediaListOutcome::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::MediaListOutcome
+pub fn storeapi::MediaListOutcome::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::MediaListOutcome
+impl core::marker::Freeze for storeapi::MediaListOutcome
+impl core::marker::Send for storeapi::MediaListOutcome
+impl core::marker::Sync for storeapi::MediaListOutcome
+impl core::marker::Unpin for storeapi::MediaListOutcome
+impl core::marker::UnsafeUnpin for storeapi::MediaListOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::MediaListOutcome
+impl core::panic::unwind_safe::UnwindSafe for storeapi::MediaListOutcome
+pub enum storeapi::MediaType
+pub storeapi::MediaType::Glb
+pub storeapi::MediaType::Jpeg
+pub storeapi::MediaType::Png
+pub storeapi::MediaType::Webp
+impl storeapi::MediaType
+pub fn storeapi::MediaType::max_bytes(self) -> usize
+pub fn storeapi::MediaType::mime(self) -> &'static str
+impl core::clone::Clone for storeapi::MediaType
+pub fn storeapi::MediaType::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::MediaType
+impl core::cmp::PartialEq for storeapi::MediaType
+pub fn storeapi::MediaType::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::MediaType
+pub fn storeapi::MediaType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for storeapi::MediaType
+impl core::marker::StructuralPartialEq for storeapi::MediaType
+impl serde_core::ser::Serialize for storeapi::MediaType
+pub fn storeapi::MediaType::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::MediaType
+pub fn storeapi::MediaType::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::MediaType
+impl core::marker::Freeze for storeapi::MediaType
+impl core::marker::Send for storeapi::MediaType
+impl core::marker::Sync for storeapi::MediaType
+impl core::marker::Unpin for storeapi::MediaType
+impl core::marker::UnsafeUnpin for storeapi::MediaType
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::MediaType
+impl core::panic::unwind_safe::UnwindSafe for storeapi::MediaType
 pub enum storeapi::OrderState
 pub storeapi::OrderState::Cancelled
 pub storeapi::OrderState::Chargeback
@@ -511,6 +746,177 @@ impl core::marker::Unpin for storeapi::Attention
 impl core::marker::UnsafeUnpin for storeapi::Attention
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Attention
 impl core::panic::unwind_safe::UnwindSafe for storeapi::Attention
+pub struct storeapi::AxisFacet
+pub storeapi::AxisFacet::axis: alloc::string::String
+pub storeapi::AxisFacet::label: storeapi::LocalText
+pub storeapi::AxisFacet::values: alloc::vec::Vec<storeapi::AxisValueFacet>
+impl core::clone::Clone for storeapi::AxisFacet
+pub fn storeapi::AxisFacet::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::AxisFacet
+impl core::cmp::PartialEq for storeapi::AxisFacet
+pub fn storeapi::AxisFacet::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::AxisFacet
+pub fn storeapi::AxisFacet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::AxisFacet
+impl serde_core::ser::Serialize for storeapi::AxisFacet
+pub fn storeapi::AxisFacet::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::AxisFacet
+pub fn storeapi::AxisFacet::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::AxisFacet
+impl core::marker::Freeze for storeapi::AxisFacet
+impl core::marker::Send for storeapi::AxisFacet
+impl core::marker::Sync for storeapi::AxisFacet
+impl core::marker::Unpin for storeapi::AxisFacet
+impl core::marker::UnsafeUnpin for storeapi::AxisFacet
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AxisFacet
+impl core::panic::unwind_safe::UnwindSafe for storeapi::AxisFacet
+pub struct storeapi::AxisFilter
+pub storeapi::AxisFilter::axis: alloc::string::String
+pub storeapi::AxisFilter::values: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for storeapi::AxisFilter
+pub fn storeapi::AxisFilter::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::AxisFilter
+impl core::cmp::PartialEq for storeapi::AxisFilter
+pub fn storeapi::AxisFilter::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::AxisFilter
+pub fn storeapi::AxisFilter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::AxisFilter
+impl serde_core::ser::Serialize for storeapi::AxisFilter
+pub fn storeapi::AxisFilter::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::AxisFilter
+pub fn storeapi::AxisFilter::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::AxisFilter
+impl core::marker::Freeze for storeapi::AxisFilter
+impl core::marker::Send for storeapi::AxisFilter
+impl core::marker::Sync for storeapi::AxisFilter
+impl core::marker::Unpin for storeapi::AxisFilter
+impl core::marker::UnsafeUnpin for storeapi::AxisFilter
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AxisFilter
+impl core::panic::unwind_safe::UnwindSafe for storeapi::AxisFilter
+pub struct storeapi::AxisValue
+pub storeapi::AxisValue::axis: alloc::string::String
+pub storeapi::AxisValue::axis_label: storeapi::LocalText
+pub storeapi::AxisValue::value: alloc::string::String
+pub storeapi::AxisValue::value_label: storeapi::LocalText
+impl core::clone::Clone for storeapi::AxisValue
+pub fn storeapi::AxisValue::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::AxisValue
+impl core::cmp::PartialEq for storeapi::AxisValue
+pub fn storeapi::AxisValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::AxisValue
+pub fn storeapi::AxisValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::AxisValue
+impl serde_core::ser::Serialize for storeapi::AxisValue
+pub fn storeapi::AxisValue::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::AxisValue
+pub fn storeapi::AxisValue::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::AxisValue
+impl core::marker::Freeze for storeapi::AxisValue
+impl core::marker::Send for storeapi::AxisValue
+impl core::marker::Sync for storeapi::AxisValue
+impl core::marker::Unpin for storeapi::AxisValue
+impl core::marker::UnsafeUnpin for storeapi::AxisValue
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AxisValue
+impl core::panic::unwind_safe::UnwindSafe for storeapi::AxisValue
+pub struct storeapi::AxisValueFacet
+pub storeapi::AxisValueFacet::families: i64
+pub storeapi::AxisValueFacet::label: storeapi::LocalText
+pub storeapi::AxisValueFacet::value: alloc::string::String
+impl core::clone::Clone for storeapi::AxisValueFacet
+pub fn storeapi::AxisValueFacet::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::AxisValueFacet
+impl core::cmp::PartialEq for storeapi::AxisValueFacet
+pub fn storeapi::AxisValueFacet::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::AxisValueFacet
+pub fn storeapi::AxisValueFacet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::AxisValueFacet
+impl serde_core::ser::Serialize for storeapi::AxisValueFacet
+pub fn storeapi::AxisValueFacet::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::AxisValueFacet
+pub fn storeapi::AxisValueFacet::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::AxisValueFacet
+impl core::marker::Freeze for storeapi::AxisValueFacet
+impl core::marker::Send for storeapi::AxisValueFacet
+impl core::marker::Sync for storeapi::AxisValueFacet
+impl core::marker::Unpin for storeapi::AxisValueFacet
+impl core::marker::UnsafeUnpin for storeapi::AxisValueFacet
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::AxisValueFacet
+impl core::panic::unwind_safe::UnwindSafe for storeapi::AxisValueFacet
+pub struct storeapi::CardAxis
+pub storeapi::CardAxis::axis: alloc::string::String
+pub storeapi::CardAxis::value: alloc::string::String
+impl core::clone::Clone for storeapi::CardAxis
+pub fn storeapi::CardAxis::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CardAxis
+impl core::cmp::PartialEq for storeapi::CardAxis
+pub fn storeapi::CardAxis::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CardAxis
+pub fn storeapi::CardAxis::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CardAxis
+impl serde_core::ser::Serialize for storeapi::CardAxis
+pub fn storeapi::CardAxis::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CardAxis
+pub fn storeapi::CardAxis::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CardAxis
+impl core::marker::Freeze for storeapi::CardAxis
+impl core::marker::Send for storeapi::CardAxis
+impl core::marker::Sync for storeapi::CardAxis
+impl core::marker::Unpin for storeapi::CardAxis
+impl core::marker::UnsafeUnpin for storeapi::CardAxis
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CardAxis
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CardAxis
+pub struct storeapi::CardImage
+pub storeapi::CardImage::alt: storeapi::LocalText
+pub storeapi::CardImage::path: alloc::string::String
+impl core::clone::Clone for storeapi::CardImage
+pub fn storeapi::CardImage::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CardImage
+impl core::cmp::PartialEq for storeapi::CardImage
+pub fn storeapi::CardImage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CardImage
+pub fn storeapi::CardImage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CardImage
+impl serde_core::ser::Serialize for storeapi::CardImage
+pub fn storeapi::CardImage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CardImage
+pub fn storeapi::CardImage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CardImage
+impl core::marker::Freeze for storeapi::CardImage
+impl core::marker::Send for storeapi::CardImage
+impl core::marker::Sync for storeapi::CardImage
+impl core::marker::Unpin for storeapi::CardImage
+impl core::marker::UnsafeUnpin for storeapi::CardImage
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CardImage
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CardImage
+pub struct storeapi::CardVariant
+pub storeapi::CardVariant::available: i64
+pub storeapi::CardVariant::axes: alloc::vec::Vec<storeapi::CardAxis>
+pub storeapi::CardVariant::currency: alloc::string::String
+pub storeapi::CardVariant::filtered_out: bool
+pub storeapi::CardVariant::price: i64
+pub storeapi::CardVariant::product_id: alloc::string::String
+pub storeapi::CardVariant::reduction: core::option::Option<storeapi::PriceReduction>
+pub storeapi::CardVariant::vat_rate_bp: core::option::Option<u32>
+impl core::clone::Clone for storeapi::CardVariant
+pub fn storeapi::CardVariant::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CardVariant
+impl core::cmp::PartialEq for storeapi::CardVariant
+pub fn storeapi::CardVariant::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CardVariant
+pub fn storeapi::CardVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CardVariant
+impl serde_core::ser::Serialize for storeapi::CardVariant
+pub fn storeapi::CardVariant::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CardVariant
+pub fn storeapi::CardVariant::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CardVariant
+impl core::marker::Freeze for storeapi::CardVariant
+impl core::marker::Send for storeapi::CardVariant
+impl core::marker::Sync for storeapi::CardVariant
+impl core::marker::Unpin for storeapi::CardVariant
+impl core::marker::UnsafeUnpin for storeapi::CardVariant
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CardVariant
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CardVariant
 pub struct storeapi::CartLine
 pub storeapi::CartLine::product_id: alloc::string::String
 pub storeapi::CartLine::quantity: i64
@@ -534,6 +940,77 @@ impl core::marker::Unpin for storeapi::CartLine
 impl core::marker::UnsafeUnpin for storeapi::CartLine
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CartLine
 impl core::panic::unwind_safe::UnwindSafe for storeapi::CartLine
+pub struct storeapi::Category
+pub storeapi::Category::name: storeapi::LocalText
+pub storeapi::Category::reference: alloc::string::String
+impl core::clone::Clone for storeapi::Category
+pub fn storeapi::Category::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Category
+impl core::cmp::PartialEq for storeapi::Category
+pub fn storeapi::Category::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Category
+pub fn storeapi::Category::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Category
+impl serde_core::ser::Serialize for storeapi::Category
+pub fn storeapi::Category::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Category
+pub fn storeapi::Category::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Category
+impl core::marker::Freeze for storeapi::Category
+impl core::marker::Send for storeapi::Category
+impl core::marker::Sync for storeapi::Category
+impl core::marker::Unpin for storeapi::Category
+impl core::marker::UnsafeUnpin for storeapi::Category
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Category
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Category
+pub struct storeapi::CategoryFacet
+pub storeapi::CategoryFacet::families: i64
+pub storeapi::CategoryFacet::name: storeapi::LocalText
+pub storeapi::CategoryFacet::reference: alloc::string::String
+pub storeapi::CategoryFacet::source: alloc::string::String
+impl core::clone::Clone for storeapi::CategoryFacet
+pub fn storeapi::CategoryFacet::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CategoryFacet
+impl core::cmp::PartialEq for storeapi::CategoryFacet
+pub fn storeapi::CategoryFacet::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CategoryFacet
+pub fn storeapi::CategoryFacet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CategoryFacet
+impl serde_core::ser::Serialize for storeapi::CategoryFacet
+pub fn storeapi::CategoryFacet::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CategoryFacet
+pub fn storeapi::CategoryFacet::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CategoryFacet
+impl core::marker::Freeze for storeapi::CategoryFacet
+impl core::marker::Send for storeapi::CategoryFacet
+impl core::marker::Sync for storeapi::CategoryFacet
+impl core::marker::Unpin for storeapi::CategoryFacet
+impl core::marker::UnsafeUnpin for storeapi::CategoryFacet
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CategoryFacet
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CategoryFacet
+pub struct storeapi::CategoryKey
+pub storeapi::CategoryKey::reference: alloc::string::String
+pub storeapi::CategoryKey::source: alloc::string::String
+impl core::clone::Clone for storeapi::CategoryKey
+pub fn storeapi::CategoryKey::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::CategoryKey
+impl core::cmp::PartialEq for storeapi::CategoryKey
+pub fn storeapi::CategoryKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::CategoryKey
+pub fn storeapi::CategoryKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::CategoryKey
+impl serde_core::ser::Serialize for storeapi::CategoryKey
+pub fn storeapi::CategoryKey::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::CategoryKey
+pub fn storeapi::CategoryKey::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::CategoryKey
+impl core::marker::Freeze for storeapi::CategoryKey
+impl core::marker::Send for storeapi::CategoryKey
+impl core::marker::Sync for storeapi::CategoryKey
+impl core::marker::Unpin for storeapi::CategoryKey
+impl core::marker::UnsafeUnpin for storeapi::CategoryKey
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CategoryKey
+impl core::panic::unwind_safe::UnwindSafe for storeapi::CategoryKey
 pub struct storeapi::CheckoutSession
 pub storeapi::CheckoutSession::expires_at: alloc::string::String
 pub storeapi::CheckoutSession::order_id: alloc::string::String
@@ -559,6 +1036,251 @@ impl core::marker::Unpin for storeapi::CheckoutSession
 impl core::marker::UnsafeUnpin for storeapi::CheckoutSession
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::CheckoutSession
 impl core::panic::unwind_safe::UnwindSafe for storeapi::CheckoutSession
+pub struct storeapi::FamilyCard
+pub storeapi::FamilyCard::badge: storeapi::LocalText
+pub storeapi::FamilyCard::category: core::option::Option<storeapi::Category>
+pub storeapi::FamilyCard::id: alloc::string::String
+pub storeapi::FamilyCard::image: core::option::Option<storeapi::CardImage>
+pub storeapi::FamilyCard::name: alloc::string::String
+pub storeapi::FamilyCard::names: storeapi::LocalText
+pub storeapi::FamilyCard::source: alloc::string::String
+pub storeapi::FamilyCard::tagline: storeapi::LocalText
+pub storeapi::FamilyCard::tags: alloc::vec::Vec<storeapi::LocalText>
+pub storeapi::FamilyCard::variants: alloc::vec::Vec<storeapi::CardVariant>
+impl core::clone::Clone for storeapi::FamilyCard
+pub fn storeapi::FamilyCard::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyCard
+impl core::cmp::PartialEq for storeapi::FamilyCard
+pub fn storeapi::FamilyCard::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::FamilyCard
+pub fn storeapi::FamilyCard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyCard
+impl serde_core::ser::Serialize for storeapi::FamilyCard
+pub fn storeapi::FamilyCard::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyCard
+pub fn storeapi::FamilyCard::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyCard
+impl core::marker::Freeze for storeapi::FamilyCard
+impl core::marker::Send for storeapi::FamilyCard
+impl core::marker::Sync for storeapi::FamilyCard
+impl core::marker::Unpin for storeapi::FamilyCard
+impl core::marker::UnsafeUnpin for storeapi::FamilyCard
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyCard
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyCard
+pub struct storeapi::FamilyFacets
+pub storeapi::FamilyFacets::axes: alloc::vec::Vec<storeapi::AxisFacet>
+pub storeapi::FamilyFacets::categories: alloc::vec::Vec<storeapi::CategoryFacet>
+pub storeapi::FamilyFacets::in_stock: i64
+pub storeapi::FamilyFacets::prices: alloc::vec::Vec<storeapi::PriceFacet>
+pub storeapi::FamilyFacets::total: i64
+impl core::clone::Clone for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyFacets
+impl core::cmp::PartialEq for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::eq(&self, &Self) -> bool
+impl core::default::Default for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::default() -> Self
+impl core::fmt::Debug for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyFacets
+impl serde_core::ser::Serialize for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyFacets
+pub fn storeapi::FamilyFacets::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyFacets
+impl core::marker::Freeze for storeapi::FamilyFacets
+impl core::marker::Send for storeapi::FamilyFacets
+impl core::marker::Sync for storeapi::FamilyFacets
+impl core::marker::Unpin for storeapi::FamilyFacets
+impl core::marker::UnsafeUnpin for storeapi::FamilyFacets
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyFacets
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyFacets
+pub struct storeapi::FamilyFilter
+pub storeapi::FamilyFilter::axes: alloc::vec::Vec<storeapi::AxisFilter>
+pub storeapi::FamilyFilter::categories: alloc::vec::Vec<storeapi::CategoryKey>
+pub storeapi::FamilyFilter::currency: core::option::Option<alloc::string::String>
+pub storeapi::FamilyFilter::in_stock: bool
+pub storeapi::FamilyFilter::price_max: core::option::Option<i64>
+pub storeapi::FamilyFilter::price_min: core::option::Option<i64>
+impl core::clone::Clone for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyFilter
+impl core::cmp::PartialEq for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::eq(&self, &Self) -> bool
+impl core::default::Default for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::default() -> Self
+impl core::fmt::Debug for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyFilter
+impl serde_core::ser::Serialize for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyFilter
+pub fn storeapi::FamilyFilter::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyFilter
+impl core::marker::Freeze for storeapi::FamilyFilter
+impl core::marker::Send for storeapi::FamilyFilter
+impl core::marker::Sync for storeapi::FamilyFilter
+impl core::marker::Unpin for storeapi::FamilyFilter
+impl core::marker::UnsafeUnpin for storeapi::FamilyFilter
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyFilter
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyFilter
+pub struct storeapi::FamilyPage
+pub storeapi::FamilyPage::facets: core::option::Option<storeapi::FamilyFacets>
+pub storeapi::FamilyPage::items: alloc::vec::Vec<storeapi::FamilyCard>
+pub storeapi::FamilyPage::next_cursor: alloc::string::String
+pub storeapi::FamilyPage::suggestion: core::option::Option<alloc::string::String>
+impl core::clone::Clone for storeapi::FamilyPage
+pub fn storeapi::FamilyPage::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyPage
+impl core::cmp::PartialEq for storeapi::FamilyPage
+pub fn storeapi::FamilyPage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::FamilyPage
+pub fn storeapi::FamilyPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyPage
+impl serde_core::ser::Serialize for storeapi::FamilyPage
+pub fn storeapi::FamilyPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyPage
+pub fn storeapi::FamilyPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyPage
+impl core::marker::Freeze for storeapi::FamilyPage
+impl core::marker::Send for storeapi::FamilyPage
+impl core::marker::Sync for storeapi::FamilyPage
+impl core::marker::Unpin for storeapi::FamilyPage
+impl core::marker::UnsafeUnpin for storeapi::FamilyPage
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyPage
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyPage
+pub struct storeapi::FamilyVariant
+pub storeapi::FamilyVariant::axes: alloc::vec::Vec<storeapi::AxisValue>
+pub storeapi::FamilyVariant::media: alloc::vec::Vec<storeapi::ProductMedia>
+pub storeapi::FamilyVariant::product: storeapi::ProductView
+pub storeapi::FamilyVariant::texts: storeapi::ProductTexts
+pub storeapi::FamilyVariant::vat_rate_bp: core::option::Option<u32>
+impl core::clone::Clone for storeapi::FamilyVariant
+pub fn storeapi::FamilyVariant::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyVariant
+impl core::cmp::PartialEq for storeapi::FamilyVariant
+pub fn storeapi::FamilyVariant::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::FamilyVariant
+pub fn storeapi::FamilyVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyVariant
+impl serde_core::ser::Serialize for storeapi::FamilyVariant
+pub fn storeapi::FamilyVariant::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyVariant
+pub fn storeapi::FamilyVariant::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyVariant
+impl core::marker::Freeze for storeapi::FamilyVariant
+impl core::marker::Send for storeapi::FamilyVariant
+impl core::marker::Sync for storeapi::FamilyVariant
+impl core::marker::Unpin for storeapi::FamilyVariant
+impl core::marker::UnsafeUnpin for storeapi::FamilyVariant
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyVariant
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyVariant
+pub struct storeapi::FamilyView
+pub storeapi::FamilyView::badge: storeapi::LocalText
+pub storeapi::FamilyView::care: storeapi::LocalText
+pub storeapi::FamilyView::category: core::option::Option<storeapi::Category>
+pub storeapi::FamilyView::description: storeapi::LocalText
+pub storeapi::FamilyView::id: alloc::string::String
+pub storeapi::FamilyView::name: alloc::string::String
+pub storeapi::FamilyView::names: storeapi::LocalText
+pub storeapi::FamilyView::source: alloc::string::String
+pub storeapi::FamilyView::specs: alloc::vec::Vec<storeapi::Spec>
+pub storeapi::FamilyView::tagline: storeapi::LocalText
+pub storeapi::FamilyView::tags: alloc::vec::Vec<storeapi::LocalText>
+pub storeapi::FamilyView::variants: alloc::vec::Vec<storeapi::FamilyVariant>
+impl core::clone::Clone for storeapi::FamilyView
+pub fn storeapi::FamilyView::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::FamilyView
+impl core::cmp::PartialEq for storeapi::FamilyView
+pub fn storeapi::FamilyView::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::FamilyView
+pub fn storeapi::FamilyView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::FamilyView
+impl serde_core::ser::Serialize for storeapi::FamilyView
+pub fn storeapi::FamilyView::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::FamilyView
+pub fn storeapi::FamilyView::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::FamilyView
+impl core::marker::Freeze for storeapi::FamilyView
+impl core::marker::Send for storeapi::FamilyView
+impl core::marker::Sync for storeapi::FamilyView
+impl core::marker::Unpin for storeapi::FamilyView
+impl core::marker::UnsafeUnpin for storeapi::FamilyView
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::FamilyView
+impl core::panic::unwind_safe::UnwindSafe for storeapi::FamilyView
+pub struct storeapi::LocalText
+pub storeapi::LocalText::en: core::option::Option<alloc::string::String>
+pub storeapi::LocalText::pl: core::option::Option<alloc::string::String>
+impl storeapi::LocalText
+pub fn storeapi::LocalText::is_empty(&self) -> bool
+impl core::clone::Clone for storeapi::LocalText
+pub fn storeapi::LocalText::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::LocalText
+impl core::cmp::PartialEq for storeapi::LocalText
+pub fn storeapi::LocalText::eq(&self, &Self) -> bool
+impl core::default::Default for storeapi::LocalText
+pub fn storeapi::LocalText::default() -> Self
+impl core::fmt::Debug for storeapi::LocalText
+pub fn storeapi::LocalText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::LocalText
+impl serde_core::ser::Serialize for storeapi::LocalText
+pub fn storeapi::LocalText::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::LocalText
+pub fn storeapi::LocalText::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::LocalText
+impl core::marker::Freeze for storeapi::LocalText
+impl core::marker::Send for storeapi::LocalText
+impl core::marker::Sync for storeapi::LocalText
+impl core::marker::Unpin for storeapi::LocalText
+impl core::marker::UnsafeUnpin for storeapi::LocalText
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::LocalText
+impl core::panic::unwind_safe::UnwindSafe for storeapi::LocalText
+pub struct storeapi::MediaDecl
+pub storeapi::MediaDecl::alt: storeapi::LocalText
+pub storeapi::MediaDecl::sha256: alloc::string::String
+impl core::clone::Clone for storeapi::MediaDecl
+pub fn storeapi::MediaDecl::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::MediaDecl
+impl core::cmp::PartialEq for storeapi::MediaDecl
+pub fn storeapi::MediaDecl::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::MediaDecl
+pub fn storeapi::MediaDecl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::MediaDecl
+impl serde_core::ser::Serialize for storeapi::MediaDecl
+pub fn storeapi::MediaDecl::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::MediaDecl
+pub fn storeapi::MediaDecl::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::MediaDecl
+impl core::marker::Freeze for storeapi::MediaDecl
+impl core::marker::Send for storeapi::MediaDecl
+impl core::marker::Sync for storeapi::MediaDecl
+impl core::marker::Unpin for storeapi::MediaDecl
+impl core::marker::UnsafeUnpin for storeapi::MediaDecl
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::MediaDecl
+impl core::panic::unwind_safe::UnwindSafe for storeapi::MediaDecl
+pub struct storeapi::MediaFile
+pub storeapi::MediaFile::media_type: storeapi::MediaType
+pub storeapi::MediaFile::sha256: alloc::string::String
+impl core::clone::Clone for storeapi::MediaFile
+pub fn storeapi::MediaFile::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::MediaFile
+impl core::cmp::PartialEq for storeapi::MediaFile
+pub fn storeapi::MediaFile::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::MediaFile
+pub fn storeapi::MediaFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::MediaFile
+impl serde_core::ser::Serialize for storeapi::MediaFile
+pub fn storeapi::MediaFile::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::MediaFile
+pub fn storeapi::MediaFile::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::MediaFile
+impl core::marker::Freeze for storeapi::MediaFile
+impl core::marker::Send for storeapi::MediaFile
+impl core::marker::Sync for storeapi::MediaFile
+impl core::marker::Unpin for storeapi::MediaFile
+impl core::marker::UnsafeUnpin for storeapi::MediaFile
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::MediaFile
+impl core::panic::unwind_safe::UnwindSafe for storeapi::MediaFile
 pub struct storeapi::Offer
 pub storeapi::Offer::active: bool
 pub storeapi::Offer::available_from: core::option::Option<alloc::string::String>
@@ -667,6 +1389,53 @@ impl core::marker::Unpin for storeapi::OrderPage
 impl core::marker::UnsafeUnpin for storeapi::OrderPage
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::OrderPage
 impl core::panic::unwind_safe::UnwindSafe for storeapi::OrderPage
+pub struct storeapi::PriceFacet
+pub storeapi::PriceFacet::currency: alloc::string::String
+pub storeapi::PriceFacet::max: i64
+pub storeapi::PriceFacet::min: i64
+impl core::clone::Clone for storeapi::PriceFacet
+pub fn storeapi::PriceFacet::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::PriceFacet
+impl core::cmp::PartialEq for storeapi::PriceFacet
+pub fn storeapi::PriceFacet::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::PriceFacet
+pub fn storeapi::PriceFacet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::PriceFacet
+impl serde_core::ser::Serialize for storeapi::PriceFacet
+pub fn storeapi::PriceFacet::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::PriceFacet
+pub fn storeapi::PriceFacet::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::PriceFacet
+impl core::marker::Freeze for storeapi::PriceFacet
+impl core::marker::Send for storeapi::PriceFacet
+impl core::marker::Sync for storeapi::PriceFacet
+impl core::marker::Unpin for storeapi::PriceFacet
+impl core::marker::UnsafeUnpin for storeapi::PriceFacet
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::PriceFacet
+impl core::panic::unwind_safe::UnwindSafe for storeapi::PriceFacet
+pub struct storeapi::PriceReduction
+pub storeapi::PriceReduction::lowest_price: i64
+pub storeapi::PriceReduction::starts_at: alloc::string::String
+impl core::clone::Clone for storeapi::PriceReduction
+pub fn storeapi::PriceReduction::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::PriceReduction
+impl core::cmp::PartialEq for storeapi::PriceReduction
+pub fn storeapi::PriceReduction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::PriceReduction
+pub fn storeapi::PriceReduction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::PriceReduction
+impl serde_core::ser::Serialize for storeapi::PriceReduction
+pub fn storeapi::PriceReduction::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::PriceReduction
+pub fn storeapi::PriceReduction::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::PriceReduction
+impl core::marker::Freeze for storeapi::PriceReduction
+impl core::marker::Send for storeapi::PriceReduction
+impl core::marker::Sync for storeapi::PriceReduction
+impl core::marker::Unpin for storeapi::PriceReduction
+impl core::marker::UnsafeUnpin for storeapi::PriceReduction
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::PriceReduction
+impl core::panic::unwind_safe::UnwindSafe for storeapi::PriceReduction
 pub struct storeapi::Product
 pub storeapi::Product::description: alloc::string::String
 pub storeapi::Product::external_ref: alloc::string::String
@@ -695,11 +1464,16 @@ impl core::marker::UnsafeUnpin for storeapi::Product
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Product
 impl core::panic::unwind_safe::UnwindSafe for storeapi::Product
 pub struct storeapi::ProductDecl
+pub storeapi::ProductDecl::axes: alloc::vec::Vec<storeapi::AxisValue>
+pub storeapi::ProductDecl::category: core::option::Option<storeapi::Category>
 pub storeapi::ProductDecl::description: alloc::string::String
 pub storeapi::ProductDecl::external_ref: alloc::string::String
+pub storeapi::ProductDecl::group: core::option::Option<storeapi::ProductGroup>
 pub storeapi::ProductDecl::kind: storeapi::ProductKind
 pub storeapi::ProductDecl::offer: storeapi::Offer
+pub storeapi::ProductDecl::texts: storeapi::ProductTexts
 pub storeapi::ProductDecl::title: alloc::string::String
+pub storeapi::ProductDecl::vat_rate_bp: core::option::Option<u32>
 impl core::clone::Clone for storeapi::ProductDecl
 pub fn storeapi::ProductDecl::clone(&self) -> Self
 impl core::cmp::Eq for storeapi::ProductDecl
@@ -720,6 +1494,53 @@ impl core::marker::Unpin for storeapi::ProductDecl
 impl core::marker::UnsafeUnpin for storeapi::ProductDecl
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductDecl
 impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductDecl
+pub struct storeapi::ProductGroup
+pub storeapi::ProductGroup::name: alloc::string::String
+pub storeapi::ProductGroup::reference: alloc::string::String
+impl core::clone::Clone for storeapi::ProductGroup
+pub fn storeapi::ProductGroup::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductGroup
+impl core::cmp::PartialEq for storeapi::ProductGroup
+pub fn storeapi::ProductGroup::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductGroup
+pub fn storeapi::ProductGroup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductGroup
+impl serde_core::ser::Serialize for storeapi::ProductGroup
+pub fn storeapi::ProductGroup::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductGroup
+pub fn storeapi::ProductGroup::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductGroup
+impl core::marker::Freeze for storeapi::ProductGroup
+impl core::marker::Send for storeapi::ProductGroup
+impl core::marker::Sync for storeapi::ProductGroup
+impl core::marker::Unpin for storeapi::ProductGroup
+impl core::marker::UnsafeUnpin for storeapi::ProductGroup
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductGroup
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductGroup
+pub struct storeapi::ProductMedia
+pub storeapi::ProductMedia::alt: storeapi::LocalText
+pub storeapi::ProductMedia::kind: storeapi::MediaKind
+pub storeapi::ProductMedia::path: alloc::string::String
+impl core::clone::Clone for storeapi::ProductMedia
+pub fn storeapi::ProductMedia::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductMedia
+impl core::cmp::PartialEq for storeapi::ProductMedia
+pub fn storeapi::ProductMedia::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::ProductMedia
+pub fn storeapi::ProductMedia::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductMedia
+impl serde_core::ser::Serialize for storeapi::ProductMedia
+pub fn storeapi::ProductMedia::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductMedia
+pub fn storeapi::ProductMedia::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductMedia
+impl core::marker::Freeze for storeapi::ProductMedia
+impl core::marker::Send for storeapi::ProductMedia
+impl core::marker::Sync for storeapi::ProductMedia
+impl core::marker::Unpin for storeapi::ProductMedia
+impl core::marker::UnsafeUnpin for storeapi::ProductMedia
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductMedia
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductMedia
 pub struct storeapi::ProductPage
 pub storeapi::ProductPage::items: alloc::vec::Vec<storeapi::ProductView>
 pub storeapi::ProductPage::next_cursor: alloc::string::String
@@ -743,9 +1564,37 @@ impl core::marker::Unpin for storeapi::ProductPage
 impl core::marker::UnsafeUnpin for storeapi::ProductPage
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductPage
 impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductPage
+pub struct storeapi::ProductTexts
+pub storeapi::ProductTexts::description: storeapi::LocalText
+pub storeapi::ProductTexts::title: storeapi::LocalText
+impl storeapi::ProductTexts
+pub fn storeapi::ProductTexts::is_empty(&self) -> bool
+impl core::clone::Clone for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::ProductTexts
+impl core::cmp::PartialEq for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::eq(&self, &Self) -> bool
+impl core::default::Default for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::default() -> Self
+impl core::fmt::Debug for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::ProductTexts
+impl serde_core::ser::Serialize for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::ProductTexts
+pub fn storeapi::ProductTexts::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::ProductTexts
+impl core::marker::Freeze for storeapi::ProductTexts
+impl core::marker::Send for storeapi::ProductTexts
+impl core::marker::Sync for storeapi::ProductTexts
+impl core::marker::Unpin for storeapi::ProductTexts
+impl core::marker::UnsafeUnpin for storeapi::ProductTexts
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductTexts
+impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductTexts
 pub struct storeapi::ProductView
 pub storeapi::ProductView::offer: storeapi::Offer
 pub storeapi::ProductView::product: storeapi::Product
+pub storeapi::ProductView::reduction: core::option::Option<storeapi::PriceReduction>
 pub storeapi::ProductView::stock: storeapi::StockView
 impl core::clone::Clone for storeapi::ProductView
 pub fn storeapi::ProductView::clone(&self) -> Self
@@ -767,6 +1616,29 @@ impl core::marker::Unpin for storeapi::ProductView
 impl core::marker::UnsafeUnpin for storeapi::ProductView
 impl core::panic::unwind_safe::RefUnwindSafe for storeapi::ProductView
 impl core::panic::unwind_safe::UnwindSafe for storeapi::ProductView
+pub struct storeapi::Spec
+pub storeapi::Spec::label: storeapi::LocalText
+pub storeapi::Spec::value: storeapi::LocalText
+impl core::clone::Clone for storeapi::Spec
+pub fn storeapi::Spec::clone(&self) -> Self
+impl core::cmp::Eq for storeapi::Spec
+impl core::cmp::PartialEq for storeapi::Spec
+pub fn storeapi::Spec::eq(&self, &Self) -> bool
+impl core::fmt::Debug for storeapi::Spec
+pub fn storeapi::Spec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for storeapi::Spec
+impl serde_core::ser::Serialize for storeapi::Spec
+pub fn storeapi::Spec::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for storeapi::Spec
+pub fn storeapi::Spec::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for storeapi::Spec
+impl core::marker::Freeze for storeapi::Spec
+impl core::marker::Send for storeapi::Spec
+impl core::marker::Sync for storeapi::Spec
+impl core::marker::Unpin for storeapi::Spec
+impl core::marker::UnsafeUnpin for storeapi::Spec
+impl core::panic::unwind_safe::RefUnwindSafe for storeapi::Spec
+impl core::panic::unwind_safe::UnwindSafe for storeapi::Spec
 pub struct storeapi::StockLevel
 pub storeapi::StockLevel::external_ref: alloc::string::String
 pub storeapi::StockLevel::level: i64
@@ -815,24 +1687,51 @@ impl core::panic::unwind_safe::RefUnwindSafe for storeapi::StockView
 impl core::panic::unwind_safe::UnwindSafe for storeapi::StockView
 pub const storeapi::CURRENCY_CODE_BYTES: usize
 pub const storeapi::DEFAULT_PAGE_LIMIT: i64
+pub const storeapi::MAX_AXIS_BYTES: usize
+pub const storeapi::MAX_AXIS_LABEL_BYTES: usize
+pub const storeapi::MAX_AXIS_VALUE_BYTES: usize
 pub const storeapi::MAX_CART_LINES: usize
+pub const storeapi::MAX_CATEGORY_NAME_BYTES: usize
+pub const storeapi::MAX_CATEGORY_REF_BYTES: usize
 pub const storeapi::MAX_CURSOR_BYTES: usize
 pub const storeapi::MAX_DESCRIPTION_BYTES: usize
 pub const storeapi::MAX_EXTERNAL_REF_BYTES: usize
+pub const storeapi::MAX_FACET_VALUES: usize
+pub const storeapi::MAX_FAMILY_VARIANTS: usize
 pub const storeapi::MAX_FEED_BATCH: usize
+pub const storeapi::MAX_FILTER_VALUES: usize
+pub const storeapi::MAX_GLB_JSON_BYTES: usize
+pub const storeapi::MAX_GROUP_NAME_BYTES: usize
+pub const storeapi::MAX_GROUP_REF_BYTES: usize
 pub const storeapi::MAX_IDEMPOTENCY_KEY_BYTES: usize
+pub const storeapi::MAX_IMAGE_BYTES: usize
 pub const storeapi::MAX_LINE_QUANTITY: i64
+pub const storeapi::MAX_LOCAL_DESCRIPTION_BYTES: usize
+pub const storeapi::MAX_LOCAL_TITLE_BYTES: usize
+pub const storeapi::MAX_MEDIA_ALT_BYTES: usize
+pub const storeapi::MAX_MEDIA_BASE64_BYTES: usize
+pub const storeapi::MAX_MODEL_BYTES: usize
 pub const storeapi::MAX_PAGE_LIMIT: i64
 pub const storeapi::MAX_PRICE: i64
+pub const storeapi::MAX_PRODUCT_AXES: usize
+pub const storeapi::MAX_PRODUCT_IMAGES: usize
+pub const storeapi::MAX_PRODUCT_MODELS: usize
 pub const storeapi::MAX_PROVIDER_NAME_BYTES: usize
+pub const storeapi::MAX_QUERY_BYTES: usize
+pub const storeapi::MAX_QUERY_WORDS: usize
 pub const storeapi::MAX_RETURN_URL_BYTES: usize
 pub const storeapi::MAX_SOURCE_BYTES: usize
+pub const storeapi::MAX_SUGGESTION_CANDIDATES: usize
 pub const storeapi::MAX_TITLE_BYTES: usize
+pub const storeapi::MAX_VAT_RATE_BP: u32
+pub const storeapi::MEDIA_SHA256_BYTES: usize
 pub const storeapi::SOURCE_OWN: &str
 pub const storeapi::SOURCE_VIRTUAL: &str
 pub trait storeapi::CatalogFeed: core::marker::Send + core::marker::Sync
+pub fn storeapi::CatalogFeed::replace_media<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::vec::Vec<storeapi::MediaDecl>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::MediaListOutcome, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::CatalogFeed::retire<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::CatalogFeed::set_stock<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<storeapi::StockLevel>, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::CatalogFeed::upload_media<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::MediaFile, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::CatalogFeed::upsert_products<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<storeapi::ProductDecl>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait storeapi::Fulfillment: core::marker::Send + core::marker::Sync
 pub fn storeapi::Fulfillment::report_fulfilled<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -840,8 +1739,10 @@ pub trait storeapi::Orders: core::marker::Send + core::marker::Sync
 pub fn storeapi::Orders::order_owner<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<alloc::string::String>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait storeapi::Storefront: core::marker::Send + core::marker::Sync
 pub fn storeapi::Storefront::begin_payment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::CheckoutSession, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::get_family<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::FamilyView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::Storefront::get_my_order<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::Order, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn storeapi::Storefront::get_product<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn storeapi::Storefront::list_products<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::get_product<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::list_families<'life0, 'async_trait>(&'life0 self, alloc::string::String, i64, core::option::Option<storeapi::FamilyFilter>, core::option::Option<storeapi::FamilySort>, core::option::Option<alloc::string::String>, core::option::Option<bool>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::FamilyPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn storeapi::Storefront::list_products<'life0, 'async_trait>(&'life0 self, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::ProductPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::Storefront::my_orders<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::OrderPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn storeapi::Storefront::start_checkout<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::vec::Vec<storeapi::CartLine>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<storeapi::Order, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

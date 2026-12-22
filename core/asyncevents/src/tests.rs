@@ -384,12 +384,22 @@ async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
         "controlled stop must not flag /readyz"
     );
     let backend = pid.load(Ordering::SeqCst);
-    let present: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)")
-        .bind(backend)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(!present, "delivery backend survived stop");
+    // Postgres drops a terminated backend's row after `stop` returned: poll, with a hang-guard.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let present: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)")
+                .bind(backend)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if !present {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("delivery backend survived stop");
     let effects: i64 = sqlx::query_scalar("SELECT count(*) FROM asyncevents_stop_test_effects WHERE tag = $1")
         .bind(tag)
         .fetch_one(&pool)

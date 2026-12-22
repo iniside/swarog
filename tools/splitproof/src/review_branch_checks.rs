@@ -27,6 +27,7 @@ use sqlx::PgPool;
 
 use crate::lorehub_bridge_checks::{hex, poll_events, FakeLore};
 use crate::review_checks::inbox_delivered;
+use crate::review_schema_checks::server_call;
 use crate::{friends_call, Ctx, FriendUser, Proof};
 
 /// How long the source checks the delivery queued may take.
@@ -57,7 +58,7 @@ pub(super) async fn assertions(
         let body = json!({ "merge_request_ids": ids });
         async move {
             let path = "/review/source-branches/delete";
-            friends_call(ctx, front, &pass.a.token, Method::POST, path, Some(body)).await
+            server_call(ctx, front, Some(pass.a.token.as_str()), path, body).await
         }
     };
     let deletes = || {
