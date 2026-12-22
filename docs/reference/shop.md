@@ -245,8 +245,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - **Refusals.** Nothing is reserved when `shown_total` differs from the order's total (409), or the method is missing or in another
   currency (400), unknown (404) or off (409). The same key with other lines or another method is a 409; the same request again answers
   its order, whatever `shown_total` it carries and whatever changed since.
-- `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is absent
-  for an order without a method.
+- `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is `null`
+  for an order without a method, as `erp_ref` is for a method without an ERP product.
 - A method is switched off, never deleted, and the store holds at most 50.
 - A product of the source `erp` that a method names, on or off, is not goods: no catalogue read or product check knows it and a checkout
   refuses it as off sale, until no method names it (`is_goods!` in `modules/store/src/delivery.rs`).

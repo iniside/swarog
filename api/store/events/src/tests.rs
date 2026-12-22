@@ -19,7 +19,15 @@ fn both_topics_are_version_1_retained_30_days() {
 fn golden_samples_cover_every_topic_and_round_trip() {
     let samples = crate::golden_samples();
     let topics: Vec<(&str, u32)> = samples.iter().map(|(t, v, _)| (*t, *v)).collect();
-    assert_eq!(topics, [("store.order_paid", 1), ("store.order_refunded", 1)]);
+    assert_eq!(
+        topics,
+        [
+            ("store.order_paid", 1),
+            ("store.order_paid", 1),
+            ("store.order_paid", 1),
+            ("store.order_refunded", 1)
+        ]
+    );
     for (topic, _, value) in samples {
         match topic {
             "store.order_paid" => {
@@ -67,9 +75,10 @@ fn order_paid_wire_shape() {
             "unit_price": 5
         }]
     });
-    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
-    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an event without a delivery parses");
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an event without the delivery key parses");
     assert_eq!(stored, paid);
+    wire["delivery"] = json!(null);
+    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
 
     paid.total = 13;
     paid.delivery = Some(Delivery {
@@ -80,6 +89,9 @@ fn order_paid_wire_shape() {
     });
     wire["total"] = json!(13);
     wire["delivery"] = json!({"key": "courier", "title": "Kurier", "price": 3});
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("a delivery without the erp_ref key parses");
+    assert_eq!(stored, paid);
+    wire["delivery"]["erp_ref"] = json!(null);
     assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
     let stored: OrderPaid = serde_json::from_value(wire).expect("an event with a delivery parses");
     assert_eq!(stored, paid);

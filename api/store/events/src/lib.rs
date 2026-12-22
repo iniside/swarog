@@ -32,13 +32,13 @@ pub struct Delivery {
     pub key: String,
     pub title: String,
     pub price: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub erp_ref: Option<String>,
 }
 
 /// An order was paid (a verified provider event or `status()` answer). Every line is priced
 /// in `currency`; `total`, in minor units of `currency`, is the sum of the lines plus the price of
-/// `delivery`, which is absent when the order has none.
+/// `delivery`, which is `null` when the order has none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderPaid {
     pub order_id: String,
@@ -46,7 +46,7 @@ pub struct OrderPaid {
     pub currency: String,
     pub total: i64,
     pub lines: Vec<Line>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub delivery: Option<Delivery>,
 }
 
@@ -86,27 +86,38 @@ fn sample_lines() -> Vec<Line> {
     }]
 }
 
+fn sample_paid(delivery: Option<Delivery>) -> serde_json::Value {
+    let total = 9_998 + delivery.as_ref().map_or(0, |d| d.price);
+    serde_json::to_value(OrderPaid {
+        order_id: "order-1".to_string(),
+        user_id: "user-1".to_string(),
+        currency: "PLN".to_string(),
+        total,
+        lines: sample_lines(),
+        delivery,
+    })
+    .expect("OrderPaid serializes to json")
+}
+
+fn sample_delivery(erp_ref: Option<String>) -> Delivery {
+    Delivery {
+        key: "courier".to_string(),
+        title: "Kurier".to_string(),
+        price: 1_900,
+        erp_ref,
+    }
+}
+
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
         (
             "store.order_paid",
             1,
-            serde_json::to_value(OrderPaid {
-                order_id: "order-1".to_string(),
-                user_id: "user-1".to_string(),
-                currency: "PLN".to_string(),
-                total: 11_898,
-                lines: sample_lines(),
-                delivery: Some(Delivery {
-                    key: "courier".to_string(),
-                    title: "Kurier".to_string(),
-                    price: 1_900,
-                    erp_ref: Some("DELIVERY".to_string()),
-                }),
-            })
-            .expect("OrderPaid serializes to json"),
+            sample_paid(Some(sample_delivery(Some("DELIVERY".to_string())))),
         ),
+        ("store.order_paid", 1, sample_paid(Some(sample_delivery(None)))),
+        ("store.order_paid", 1, sample_paid(None)),
         (
             "store.order_refunded",
             1,
