@@ -717,14 +717,19 @@ pub fn reviewers(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     )
 }
 
-/// `tracker mr comment <id> [--file f [--line l [--side old|new]]] <body>`: a line comment is on the new
-/// side unless `--side old`.
+/// `tracker mr comment <id> [--draft] [--file f [--line l [--side old|new]]] <body>`: a line comment is on the
+/// new side unless `--side old`; with `--draft` it is saved unsent.
 pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["file", "line", "side", "agent", "model"])?;
+    args.only(&["file", "line", "side", "agent", "model", "draft"])?;
     let [id, body] = rest else {
         return Err(Fail::usage("expected a merge request id and the comment body"));
     };
-    let (agent, model) = reviewer_identity(ctx, args)?;
+    let draft = args.has("draft");
+    if draft && (args.value("agent")?.is_some() || args.value("model")?.is_some()) {
+        return Err(Fail::usage(
+            "`--agent` and `--model` do not apply to `--draft`: the review that sends it declares them",
+        ));
+    }
     let file = args.value("file")?.unwrap_or_default();
     let line = args::int(args, "line")?.unwrap_or(0);
     if line != 0 && file.is_empty() {
@@ -737,6 +742,14 @@ pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         (false, None) => "",
         (false, Some(_)) => return Err(Fail::usage("`--side` needs a `--line` above 0")),
     };
+    if draft {
+        let session = own_session(ctx)?;
+        let request = json!({ "draft_id": "", "body": body, "file": file, "line": line, "side": side, "revision": "", "thread_root": "" });
+        let saved = session.call(route("review.saveDraft"), &[("id", id)], Some(&request))?;
+        let rendered = format!("draft {}  (unsent: only you see it)", text(&saved, "id"));
+        return emit(ctx, out, &rendered, &saved);
+    }
+    let (agent, model) = reviewer_identity(ctx, args)?;
     let session = own_session(ctx)?;
     let request = json!({ "body": body, "file": file, "line": line, "side": side, "revision": "", "thread_root": "", "model": model, "agent_type": agent });
     let written = session.call(route("review.comment"), &[("id", id)], Some(&request))?;
@@ -782,7 +795,7 @@ pub fn resolve(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     )
 }
 
-/// `tracker mr approve <id> --head <h> [body]`.
+/// `tracker mr approve <id> --head <h> [--with-drafts] [body]`.
 pub fn approve(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     let (id, body) = match rest {
         [id] => (*id, ""),
@@ -792,7 +805,7 @@ pub fn approve(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     verdict(ctx, args, id, "approve", body, out)
 }
 
-/// `tracker mr request-changes <id> --head <h> <body>`.
+/// `tracker mr request-changes <id> --head <h> [--with-drafts] <body>`.
 pub fn request_changes(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     let [id, body] = rest else {
         return Err(Fail::usage(
@@ -805,19 +818,25 @@ pub fn request_changes(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
 /// A verdict at the source head `mr show` printed (decision 5): a head that moved on is a Conflict and
 /// records nothing.
 fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["head", "agent", "model"])?;
+    args.only(&["head", "agent", "model", "with-drafts"])?;
     let head = args.require("head")?;
     let (agent, model) = reviewer_identity(ctx, args)?;
-    give_verdict(ctx, id, verdict, body, head, (&agent, &model), out)
+    let with_drafts = args.has("with-drafts");
+    give_verdict(ctx, id, verdict, body, head, (&agent, &model), with_drafts, out)
 }
+
+/// The `review.review` verdict that sends drafts and a body and gives no verdict.
+const COMMENT: &str = "comment";
 
 /// True for the Conflict `give_verdict` answers when the source head moved on.
 pub(crate) fn head_moved(fail: &Fail) -> bool {
     matches!(fail, Fail::Failed { status: Some(409), message } if message.contains(HEAD_MOVED))
 }
 
-/// The verdict (`approve` or `request_changes`) at `head`; `review pass|reject` calls it with the head its
-/// session saved.
+/// The review `verdict` at `head`; `review pass|reject` calls it with the head its session saved.
+/// `with_drafts` sends the caller's drafts, read just before; without it the drafts left unsent are counted
+/// once the verdict is recorded, and a failed count changes nothing but a note.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn give_verdict(
     ctx: &Ctx,
     id: &str,
@@ -825,22 +844,54 @@ pub(crate) fn give_verdict(
     body: &str,
     head: &str,
     (agent, model): (&str, &str),
+    with_drafts: bool,
     out: &mut dyn Write,
 ) -> Result<(), Fail> {
     let session = own_session(ctx)?;
-    let request = json!({ "verdict": verdict, "body": body, "head": head, "model": model, "agent_type": agent });
+    let mut request = json!({ "verdict": verdict, "body": body, "head": head, "model": model, "agent_type": agent });
+    let mut sent = None;
+    if with_drafts {
+        let ids = mr_drafts::ids_to_send(&session, id)?;
+        sent = Some(ids.len());
+        request["draft_ids"] = Value::from(ids);
+    }
     let reviewer = session
         .call(route("review.review"), &[("id", id)], Some(&request))
-        .map_err(|fail| head_conflict(fail, id))?;
+        .map_err(|fail| mr_drafts::drafts_conflict(head_conflict(fail, id)))?;
     let row = output::shown(&reviewer);
-    let rendered = format!(
-        "{}  {}  at {}  round {}",
-        text(&row, "handle"),
-        text(&row, "state"),
-        text(&row, "reviewed_head"),
-        row["rounds"].as_i64().unwrap_or(0)
-    );
-    emit(ctx, out, &rendered, &json!({ "id": id, "reviewer": reviewer }))
+    let mut lines = Vec::new();
+    let mut answer = json!({ "id": id, "reviewer": reviewer });
+    if verdict != COMMENT {
+        lines.push(format!(
+            "{}  {}  at {}  round {}",
+            text(&row, "handle"),
+            text(&row, "state"),
+            text(&row, "reviewed_head"),
+            row["rounds"].as_i64().unwrap_or(0)
+        ));
+    }
+    match sent {
+        Some(count) => {
+            lines.push(format!("sent {count} draft comment(s)"));
+            answer["sent_drafts"] = Value::from(count);
+        }
+        None => match mr_drafts::unsent(&session, id) {
+            Ok(count) => {
+                if count > 0 {
+                    lines.push(format!(
+                        "{count} draft comment(s) stay unsent: `tracker mr drafts {id}` lists them, `tracker mr send-drafts {id}` sends them"
+                    ));
+                }
+                answer["unsent_drafts"] = Value::from(count);
+            }
+            Err(why) => {
+                let note = format!("could not read your unsent drafts: {why}");
+                lines.push(format!("note: {}", output::line(&note)));
+                answer["drafts_note"] = Value::from(note);
+            }
+        },
+    }
+    emit(ctx, out, &lines.join("\n"), &answer)
 }
 
 /// The repository id of the `Repository <id>` line `lore status` prints first, its colour codes removed.
@@ -856,6 +907,10 @@ fn repository_line(output: &str) -> Option<String> {
         .filter(|value| is_lore_id(value))
 }
 
+#[path = "mr_drafts.rs"]
+mod mr_drafts;
+pub use mr_drafts::{drafts, send_drafts};
+
 #[path = "mr_approvals.rs"]
 mod mr_approvals;
 pub use mr_approvals::set_approvals;
@@ -870,6 +925,9 @@ mod mr_merge;
 pub use mr_merge::merge;
 pub(crate) use mr_merge::{allowed, merge_view, override_refused, MergeStop, Merged, Signature};
 
+#[cfg(test)]
+#[path = "mr_drafts_tests.rs"]
+mod mr_drafts_tests;
 #[cfg(test)]
 #[path = "mr_fixtures.rs"]
 mod mr_fixtures;

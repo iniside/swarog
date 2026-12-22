@@ -52,9 +52,11 @@ fn the_verdict_carries_the_head_review_start_saved() {
         (200, view()),
         (200, view()),
         (200, REVIEWER),
+        (200, "[]"),
         (200, view()),
         (200, view()),
         (200, REVIEWER),
+        (200, "[]"),
     ]);
     let (dir, env) = caller(&base);
     assert_eq!(
@@ -133,7 +135,13 @@ fn pass_without_start_is_a_usage_error_naming_review_start() {
 
 #[test]
 fn an_alias_id_resolves_to_the_saved_head_and_a_second_pass_is_a_usage_error() {
-    let (base, seen) = stub(vec![(200, view()), (200, view()), (200, REVIEWER), (200, view())]);
+    let (base, seen) = stub(vec![
+        (200, view()),
+        (200, view()),
+        (200, REVIEWER),
+        (200, "[]"),
+        (200, view()),
+    ]);
     let (_dir, env) = caller(&base);
     assert_eq!(
         run(

@@ -97,9 +97,9 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     )
 }
 
-/// `tracker review pass|reject <mr> [--body-file f]`; `wire` is the review module's verdict.
+/// `tracker review pass|reject <mr> [--body-file f] [--with-drafts]`; `wire` is the review module's verdict.
 pub fn verdict(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, wire: &str) -> Result<(), Fail> {
-    args.only(&["body-file"])?;
+    args.only(&["body-file", "with-drafts"])?;
     let id = args::one_word(rest, "a merge request id")?;
     let body = mr::file_arg(args, "body-file")?.unwrap_or_default();
     if wire == "request_changes" && body.trim().is_empty() {
@@ -122,7 +122,9 @@ pub fn verdict(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, wire:
             "{id}: this session saved no head for it: run `tracker review start {id}` first"
         )));
     };
-    let given = mr::give_verdict(ctx, id, wire, &body, &head, (&saved.agent, &saved.model), out).map_err(|fail| {
+    let identity = (saved.agent.as_str(), saved.model.as_str());
+    let with_drafts = args.has("with-drafts");
+    let given = mr::give_verdict(ctx, id, wire, &body, &head, identity, with_drafts, out).map_err(|fail| {
         if mr::head_moved(&fail) {
             Fail::Step {
                 code: EXIT_HEAD_MOVED,

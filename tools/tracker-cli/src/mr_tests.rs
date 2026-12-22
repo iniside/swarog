@@ -442,7 +442,7 @@ fn resolve_names_the_thread() {
 
 #[test]
 fn approve_and_request_changes_send_the_head() {
-    let (base, seen) = stub(vec![(200, APPROVED), (200, APPROVED)]);
+    let (base, seen) = stub(vec![(200, APPROVED), (200, "[]"), (200, APPROVED), (200, "[]")]);
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), &["mr", "approve", "mr-4", "--head", HEAD]);
     assert_eq!(code, 0, "{err}");
@@ -457,6 +457,8 @@ fn approve_and_request_changes_send_the_head() {
         run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD, "fix it"]).0,
         0
     );
+    let count = seen.recv().unwrap();
+    assert_eq!(count.line, post("/review/merge-requests/mr-4/drafts/list"));
     assert_eq!(
         body(&seen.recv().unwrap()),
         json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD, "model": "", "agent_type": "" })

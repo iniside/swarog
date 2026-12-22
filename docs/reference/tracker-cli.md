@@ -281,9 +281,12 @@ mr ready|close|reopen <id>
 mr edit <id> [--title <t>] [--description-file <path|->]
 mr reviewers <id> <handle>...
 mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
+mr comment <id> --draft [--file <f> [--line <l> [--side old|new]]] <body>
+mr drafts <id> [--delete <draft-id>]
+mr send-drafts <id> [--head <h>] [--agent <type>] [--model <m>] [<body>]
 mr resolve <id> <comment-id>
-mr approve <id> --head <h> [body]
-mr request-changes <id> --head <h> <body>
+mr approve <id> --head <h> [--with-drafts] [body]
+mr request-changes <id> --head <h> [--with-drafts] <body>
 mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 ```
 
@@ -316,6 +319,20 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   error "unknown branch <name>", any other non-zero exit "cannot resolve branch <name>" with the code.
   `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
 - `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
+- Draft comments ([lorehub](lorehub.md)) are comments only their author sees until they are sent. `comment --draft` saves
+  one (`draft <id>`; at most 50 per merge request, on an open one) and refuses `--agent` and `--model`: the review that
+  sends it declares them. `drafts` lists yours, oldest first (`id  file:line (old)  reply to <thread>  body`), or with
+  `--delete` removes one. Commands without these arguments keep posting at once.
+- `send-drafts` sends every draft and the optional body as a review with the verdict `comment`: no reviewer row, round or
+  gate changes, and the request's author may use it. It needs a draft or a body. A `--head` that moved is a Conflict.
+- `--with-drafts` on `approve`, `request-changes`, `review pass` and `review reject` sends your drafts with the verdict,
+  as they were read just before. `send-drafts` and `--with-drafts` stop before the review when the drafts cannot be read,
+  for any reason (an older server would take the verdict and ignore the list). A draft edited or deleted between the read
+  and the send is a Conflict that sends nothing; running the command again is safe, and the CLI does not retry itself.
+  The review's agent type and model are stored on every comment it sends. The output says how many were sent
+  (`--json`: `sent_drafts`).
+- A verdict without `--with-drafts` sends no draft. It then counts yours, waiting at most 3 seconds, and prints how many
+  stay unsent (`--json`: `unsent_drafts`). A failed count prints a note (`drafts_note`) and keeps the verdict's exit code.
 - `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).
   When `merge allowed` is no it stops with the blockers. An override lifts only the review: while a required check is not
   `success`, `--override` is refused before any write. Otherwise, in the current directory's Lore working copy and as
@@ -355,7 +372,7 @@ step show <item>
 step status <item>
 step comments <item>
 review start <mr> --agent <type> --model <m>
-review pass|reject <mr> [--body-file <path|->]
+review pass|reject <mr> [--body-file <path|->] [--with-drafts]
 ```
 
 `<item>` is the task key, `SWG-<n>`; its branch is `swg-<n>` (the key lowercased). The step's merge request is the
@@ -464,12 +481,12 @@ step unless `--include` names them.
 
 `review start <mr> --agent <type> --model <m>` (`--model` else `TRACKER_MODEL`; both required, one line each) saves the
 request's source head and the agent type and model in `reviews/<profile>/<session>.json` beside the claim files.
-`review pass|reject` and `mr comment` send the saved agent type and model (`mr comment`, `mr approve` and
-`mr request-changes` also take `--agent` and `--model`, which override them); a session file saved without them
+`review pass|reject`, `mr comment` (without `--draft`) and `mr send-drafts` send the saved agent type and model
+(`mr comment`, `mr send-drafts`, `mr approve` and `mr request-changes` also take `--agent` and `--model`, which override them); a session file saved without them
 makes `pass|reject` a usage error naming `review start`. `mr show` and `step comments` print them as
 `(<agent>, <model>)` after the handle.
 `review pass` (approve) and `review reject` (request changes; `--body-file` is required) give the verdict at the
-saved head and drop it from the file; a head that moved since `start` is 122 with `next` `review start <mr>`, and a
+saved head and drop it from the file (`--with-drafts`: see Merge requests); a head that moved since `start` is 122 with `next` `review start <mr>`, and a
 verdict without a saved head is a usage error.
 
 ## Slots

@@ -22,8 +22,12 @@ pub enum Method {
 }
 
 pub fn client() -> Result<reqwest::blocking::Client, Fail> {
+    client_within(TIMEOUT)
+}
+
+fn client_within(timeout: Duration) -> Result<reqwest::blocking::Client, Fail> {
     reqwest::blocking::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .build()
         .map_err(|err| Fail::failed(format!("http client: {err}")))
 }
@@ -61,9 +65,30 @@ impl Session {
     }
 
     pub fn call(&self, route: &Route, path_args: &[(&str, &str)], body: Option<&Value>) -> Result<Value, Fail> {
+        self.call_on(&self.http, route, path_args, body)
+    }
+
+    /// [`Session::call`] that gives up on the op after `timeout` instead of [`TIMEOUT`].
+    pub fn call_within(
+        &self,
+        timeout: Duration,
+        route: &Route,
+        path_args: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Value, Fail> {
+        self.call_on(&client_within(timeout)?, route, path_args, body)
+    }
+
+    fn call_on(
+        &self,
+        http: &reqwest::blocking::Client,
+        route: &Route,
+        path_args: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Value, Fail> {
         let bearer = auth::bearer(&self.store, &self.name, auth::Slot::Main, &self.profile, &self.http)?;
         send(
-            &self.http,
+            http,
             &self.profile,
             route.method,
             &fill_path(route.path, path_args),

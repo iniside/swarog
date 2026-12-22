@@ -32,14 +32,18 @@ impl Seen {
     }
 }
 
+pub const HANG: u16 = 1;
+
 /// Serves the canned (status, body) answers in order, one per connection, and sends back each
 /// request it read. A body starting with `{` goes out as JSON, any other as `text/plain`. Status
-/// 0 reads the request and closes the connection without an answer (a lost response).
+/// 0 reads the request and closes the connection without an answer (a lost response); [`HANG`] reads it and
+/// holds the connection unanswered until a later answer's request ends the stub.
 pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let (sent, received) = mpsc::channel();
     thread::spawn(move || {
+        let mut held = Vec::new();
         for (status, body) in answers {
             let Ok((stream, _)) = listener.accept() else { return };
             let mut reader = BufReader::new(stream);
@@ -74,6 +78,11 @@ pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>)
                 headers,
                 body: String::from_utf8(request_body).expect("utf-8"),
             };
+            if status == HANG {
+                held.push(stream);
+                let _ = sent.send(seen);
+                continue;
+            }
             if status == 0 {
                 drop(stream);
                 let _ = sent.send(seen);

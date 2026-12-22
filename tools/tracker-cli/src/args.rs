@@ -78,6 +78,7 @@ const VALUE_FLAGS: &[&str] = &[
     "store",
     "remote",
     "sweep",
+    "delete",
 ];
 const BOOL_FLAGS: &[&str] = &[
     "json",
@@ -88,6 +89,7 @@ const BOOL_FLAGS: &[&str] = &[
     "force",
     "take-over",
     "none",
+    "with-drafts",
 ];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "session", "config-dir", "json"];

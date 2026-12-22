@@ -158,13 +158,23 @@ commands:
   mr reviewers <id> <handle>...
   mr comment <id> [--file <f> [--line <l> [--side old|new]]] [--agent <type>] [--model <m>] <body>
          (agent and model default to the ones `review start` saved for this session)
+  mr comment <id> --draft [--file <f> [--line <l> [--side old|new]]] <body>
+         (saves the comment unsent: only you see it, at most 50 per merge request; --agent and --model are refused, the
+         review that sends it declares them)
+  mr drafts <id> [--delete <draft-id>]   (your unsent draft comments on the merge request, oldest first; or deletes one)
+  mr send-drafts <id> [--head <h>] [--agent <type>] [--model <m>] [<body>]
+         (sends your drafts and the body as a review with no verdict, also the way of the request's author; --head refuses
+         a source head that moved)
   mr resolve <id> <comment-id>
-  mr approve <id> --head <h> [--agent <type>] [--model <m>] [body]
-  mr request-changes <id> --head <h> [--agent <type>] [--model <m>] <body>
+  mr approve <id> --head <h> [--with-drafts] [--agent <type>] [--model <m>] [body]
+  mr request-changes <id> --head <h> [--with-drafts] [--agent <type>] [--model <m>] <body>
+         (--with-drafts sends your drafts with the verdict and sends nothing when they cannot be read; without it the
+         verdict prints how many stay unsent)
   mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   review start <mr> --agent <type> --model <m>   (the reviewer's first command: saves the merge request's source head, your
          agent type and model for this session; --model else TRACKER_MODEL)
-  review pass|reject <mr> [--body-file <path|->]   (the verdict at the saved head; 122 when the head moved; reject needs a body)
+  review pass|reject <mr> [--body-file <path|->] [--with-drafts]
+         (the verdict at the saved head; 122 when the head moved; reject needs a body; --with-drafts as on mr approve)
   step start <item> --agent <type> --model <m> [--take-over]   (the first command of a step: claims the task, creates and
          switches to branch swg-<n>; saves the files already modified or untracked as the session's baseline; refuses staged
          changes and a wrong branch; in slot mode another session's claim or step file on the task is 114 unless
@@ -362,6 +372,8 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "edit", rest @ ..] => mr::edit(ctx, args, rest, out),
         ["mr", "reviewers", rest @ ..] => mr::reviewers(ctx, args, rest, out),
         ["mr", "comment", rest @ ..] => mr::comment(ctx, args, rest, out),
+        ["mr", "drafts", rest @ ..] => mr::drafts(ctx, args, rest, out),
+        ["mr", "send-drafts", rest @ ..] => mr::send_drafts(ctx, args, rest, out),
         ["mr", "resolve", rest @ ..] => mr::resolve(ctx, args, rest, out),
         ["mr", "approve", rest @ ..] => mr::approve(ctx, args, rest, out),
         ["mr", "request-changes", rest @ ..] => mr::request_changes(ctx, args, rest, out),
