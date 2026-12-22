@@ -7,6 +7,8 @@ export interface CartLineProps {
   name: string;
   detail?: string;
   shape: SilhouetteShape;
+  /** The picture's address; without one the shape is drawn. */
+  image?: string;
   price: string;
   quantity: ReactNode;
   note?: ReactNode;
@@ -14,11 +16,11 @@ export interface CartLineProps {
   className?: string;
 }
 
-export function CartLine({ name, detail, shape, price, quantity, note, actions, className }: CartLineProps) {
+export function CartLine({ name, detail, shape, image, price, quantity, note, actions, className }: CartLineProps) {
   return (
     <li className={cx('flex gap-4 border-b border-line py-4', className)}>
       <div className="w-20 shrink-0 md:w-24">
-        <ImageSlot shape={shape} alt="" />
+        <ImageSlot shape={shape} image={image} alt="" />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">

@@ -1,0 +1,171 @@
+/**
+ * The live shop's cart: kept in this browser, shared between its tabs, one currency and one source.
+ * A line holds what is needed to draw it before the server answers; its price is what the customer
+ * last saw, never what an order will cost.
+ */
+import { create } from 'zustand';
+import type { LiveFamily, LiveLabelledAxis, LiveVariant, LocalText, ProductCheck } from './catalog';
+
+/** The server's limits of one order (`api/store`: MAX_CART_LINES, MAX_LINE_QUANTITY). */
+export const MAX_LINES = 50;
+export const MAX_QUANTITY = 1000;
+export const CART_KEY = 'kovan-cart';
+
+export interface CartLine {
+  productId: string;
+  familyId: string;
+  name: string;
+  names: LocalText;
+  /** The chosen options. */
+  axes: LiveLabelledAxis[];
+  /** The product's title, where no axis tells it from its siblings. */
+  variant?: string;
+  image?: string;
+  /** Minor units of `currency`. */
+  price: number;
+  currency: string;
+  source: string;
+  quantity: number;
+}
+
+const object = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {});
+const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
+const optional = (value: unknown) => value === undefined || typeof value === 'string';
+const localText = (value: unknown) => typeof value === 'object' && value !== null && optional(object(value).pl) && optional(object(value).en);
+const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+
+function isLine(value: unknown): value is CartLine {
+  const l = object(value);
+  return (
+    filled(l.productId) &&
+    filled(l.familyId) &&
+    typeof l.name === 'string' &&
+    localText(l.names) &&
+    Array.isArray(l.axes) &&
+    l.axes.every((item: unknown) => {
+      const a = object(item);
+      return filled(a.axis) && filled(a.value) && localText(a.axisLabel) && localText(a.valueLabel);
+    }) &&
+    optional(l.variant) &&
+    optional(l.image) &&
+    whole(l.price) &&
+    typeof l.currency === 'string' &&
+    /^[A-Z]{3}$/.test(l.currency) &&
+    filled(l.source) &&
+    whole(l.quantity) &&
+    l.quantity >= 1 &&
+    l.quantity <= MAX_QUANTITY
+  );
+}
+
+/** A stored value that is broken or of another shape is an empty cart. */
+export function parseCart(stored: string | null): CartLine[] {
+  try {
+    const { version, lines } = object(JSON.parse(stored ?? 'null'));
+    if (version !== 1 || !Array.isArray(lines) || lines.length > MAX_LINES || !lines.every(isLine)) return [];
+    return new Set(lines.map((line) => line.productId)).size === lines.length ? lines : [];
+  } catch {
+    return [];
+  }
+}
+
+// Storage can be refused (private mode, a full quota); the cart then lives in memory.
+function stored(): CartLine[] {
+  try {
+    return parseCart(localStorage.getItem(CART_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function keep(lines: CartLine[]) {
+  try {
+    localStorage.setItem(CART_KEY, JSON.stringify({ version: 1, lines }));
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+export const useCart = create<{ lines: CartLine[] }>()(() => ({ lines: stored() }));
+
+function save(lines: CartLine[]) {
+  useCart.setState({ lines });
+  keep(lines);
+}
+
+// Another tab wrote the cart. A null key is a cleared storage.
+window.addEventListener('storage', (event) => {
+  if (event.key === CART_KEY || event.key === null) useCart.setState({ lines: parseCart(event.newValue) });
+});
+
+export const countOf = (lines: CartLine[]) => lines.reduce((sum, line) => sum + line.quantity, 0);
+
+export function lineOf(family: LiveFamily, variant: LiveVariant): Omit<CartLine, 'quantity'> {
+  return {
+    productId: variant.id,
+    familyId: family.id,
+    name: family.name,
+    names: family.names,
+    axes: variant.axes,
+    ...(variant.axes.length === 0 && family.variants.length > 1 && { variant: variant.title }),
+    image: variant.media.find((item) => item.kind === 'image')?.path,
+    price: variant.price,
+    currency: variant.currency,
+    source: family.source,
+  };
+}
+
+export type Added =
+  /** `quantity` is what the line holds now; `capped` when not all that was asked went in. */
+  | { kind: 'added'; quantity: number; capped: boolean }
+  | { kind: 'full'; quantity: number }
+  | { kind: 'lines' }
+  | { kind: 'currency'; held: string }
+  | { kind: 'source' };
+
+/** Puts `quantity` more of a product in, up to what is in stock. A product that does not fit changes nothing. */
+export function addToCart(item: Omit<CartLine, 'quantity'>, quantity: number, available: number): Added {
+  const { lines } = useCart.getState();
+  const known = lines.find((line) => line.productId === item.productId);
+  const others = lines.filter((line) => line !== known);
+  if (others.some((line) => line.source !== item.source)) return { kind: 'source' };
+  const held = others.find((line) => line.currency !== item.currency)?.currency;
+  if (held) return { kind: 'currency', held };
+  if (!known && lines.length >= MAX_LINES) return { kind: 'lines' };
+  const before = known?.quantity ?? 0;
+  const next = Math.min(before + quantity, available, MAX_QUANTITY);
+  if (next <= before) return { kind: 'full', quantity: before };
+  const line = { ...item, quantity: next };
+  save(known ? lines.map((l) => (l === known ? line : l)) : [...lines, line]);
+  return { kind: 'added', quantity: next, capped: next < before + quantity };
+}
+
+export function setQuantity(productId: string, quantity: number) {
+  const next = Math.max(1, Math.min(quantity, MAX_QUANTITY));
+  save(useCart.getState().lines.map((line) => (line.productId === productId ? { ...line, quantity: next } : line)));
+}
+
+export function removeLine(productId: string) {
+  save(useCart.getState().lines.filter((line) => line.productId !== productId));
+}
+
+/**
+ * Takes over the server's price and lowers a quantity above the stock. A line that cannot be bought
+ * now is left as it is. Answers the lowered quantities by product id.
+ */
+export function applyCheck(checks: ProductCheck[]): Record<string, number> {
+  const answers = new Map(checks.map((check) => [check.productId, check]));
+  const lowered: Record<string, number> = {};
+  let changed = false;
+  const lines = useCart.getState().lines.map((line) => {
+    const check = answers.get(line.productId);
+    if (!check || !check.onSale || check.available <= 0) return line;
+    const quantity = Math.min(line.quantity, check.available);
+    if (quantity < line.quantity) lowered[line.productId] = quantity;
+    if (quantity === line.quantity && check.price === line.price && check.currency === line.currency) return line;
+    changed = true;
+    return { ...line, quantity, price: check.price, currency: check.currency };
+  });
+  if (changed) save(lines);
+  return lowered;
+}

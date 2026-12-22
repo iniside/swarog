@@ -12,6 +12,7 @@ import { SessionsPage } from './account/SessionsPage';
 import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
+import { CartPage } from './CartPage';
 import { Listing } from './Listing';
 import { Product } from './Product';
 import { Shell } from './Shell';
@@ -23,6 +24,7 @@ export const routes: RouteObject[] = [
       { path: '/', element: <Listing /> },
       { path: '/products', element: <Listing /> },
       { path: '/product/:id', element: <Product /> },
+      { path: '/cart', element: <CartPage /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },
       { path: '/forgot', element: <ForgotPage /> },

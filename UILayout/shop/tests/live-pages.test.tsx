@@ -141,7 +141,7 @@ describe('the product page', () => {
     await heading('Name a');
     expect(variantRadios()).toEqual([]);
     expect(screen.getByText(/<b>two<\/b>/).textContent).toBe('One\n<b>two</b>');
-    expect(screen.queryByRole('button', { name: /cart|buy/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /buy/i })).toBeNull();
     // Nothing absent leaves a heading behind.
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();

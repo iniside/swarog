@@ -53,6 +53,10 @@ before anything else runs.
 The live listing keeps its filters, sort and query in the address (`src/live/question.ts`); `store` answers them, so
 nothing is filtered in the browser.
 
+The live cart (`src/live/cart.ts`) lives in the browser's local storage, shared between tabs, and holds one currency and
+one source. The cart page asks `store` for the price and stock of its products (`POST /store/products/check`) and shows
+the server's; the storefront key needs `store.checkProducts`. A broken or older stored value is an empty cart.
+
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 

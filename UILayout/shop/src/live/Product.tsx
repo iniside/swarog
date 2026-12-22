@@ -10,6 +10,7 @@ import { Empty, StateView } from '../app/StateView';
 import { useStock } from '../features/stock';
 import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
+import { AddToCart } from './AddToCart';
 import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
@@ -139,6 +140,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           {family.variants.length === 0 && <StockIndicator tone="neutral" label={x.notOnSale} />}
         </div>
         {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
+        {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
         {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
         {specs.length > 0 && (
           <section className="flex flex-col gap-2">

@@ -7,6 +7,7 @@ import { useI18n, useText } from '../i18n/core';
 import { applySettings, useSettings } from '../state/settings';
 import type { Mode } from '../state/settings';
 import { HeaderAccount } from './account/HeaderAccount';
+import { HeaderCart } from './HeaderCart';
 import { RegisteredNotice } from './account/RegisteredNotice';
 import { liveText } from './text';
 
@@ -42,6 +43,7 @@ export function Shell() {
             </Link>
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-3">
+            <HeaderCart />
             <HeaderAccount />
             <Segmented label={x.language} size="sm" value={settings.lang} onChange={(lang) => settings.set({ lang })} options={[{ value: 'pl', label: 'PL' }, { value: 'en', label: 'EN' }]} />
             <Segmented<Mode> label={x.theme} size="sm" value={settings.mode} onChange={(mode) => settings.set({ mode })} options={[{ value: 'dark', label: x.dark }, { value: 'light', label: x.light }]} />

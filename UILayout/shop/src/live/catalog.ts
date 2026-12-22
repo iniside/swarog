@@ -89,6 +89,8 @@ export interface Page {
 }
 
 export interface LiveFamily extends LiveHead {
+  /** The shop's source of the products; one order takes one. */
+  source: string;
   description: LocalText;
   care: LocalText;
   tags: LocalText[];
@@ -207,6 +209,7 @@ export function toFamily(value: unknown): LiveFamily {
   if (!Array.isArray(view.variants)) throw malformed();
   return {
     ...head(view),
+    source: id(view.source),
     description: localText(view.description),
     care: localText(view.care),
     tags: list(view.tags).map(localText),
@@ -270,4 +273,27 @@ export async function listPage(asked: object, cursor: string): Promise<Page> {
     facets: body.facets === undefined ? undefined : toFacets(body.facets),
     suggestion: typeof body.suggestion === 'string' && body.suggestion !== '' ? body.suggestion : undefined,
   };
+}
+
+/** A product of a cart as it is now. */
+export interface ProductCheck {
+  productId: string;
+  /** Minor units of `currency`. */
+  price: number;
+  currency: string;
+  onSale: boolean;
+  available: number;
+}
+
+/** Price, stock and sale state of up to 50 products; an id the shop does not know is left out. */
+export async function checkProducts(productIds: string[]): Promise<ProductCheck[]> {
+  const { post } = await connect();
+  const body = await post('/store/products/check', { product_ids: productIds });
+  if (!Array.isArray(body)) throw malformed();
+  return body.map((item) => {
+    const v = fields(item);
+    if (typeof v.on_sale !== 'boolean') throw malformed();
+    const { price, currency, available } = amounts(v.price, v.currency, v.available, undefined);
+    return { productId: id(v.product_id), price, currency, onSale: v.on_sale, available };
+  });
 }
