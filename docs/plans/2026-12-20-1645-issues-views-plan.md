@@ -1,5 +1,5 @@
 # Issues list: plan filters, sort, columns and saved views
-Version: 4
+Version: 5
 
 Priority: next
 Area: tracker
@@ -127,7 +127,8 @@ Line numbers are from 2026-12-20; the `tracker-roadmaps` merges moved those of `
   `cols` field, so a form with every box unchecked sends `cols=` and shows Key and Title only, while no `cols` at all is the
   default set (works without JS). A name outside the D6 list (unknown, or a summary field such as `body`) is dropped by
   the portal, also when it comes from a stored view. The portal asks `list_items` for the fields of the shown columns plus
-  `title` and `state` (the row's tone), which every row needs.
+  `title` and `state` (the row's tone), which every row needs. It also always asks for
+  `owner` and `claimed_for`, whose filter chips take their options from the page's items (added 2026-12-22, step 9).
 - **D7 Saved view.** One table `tracker.saved_views`: id, project (FK, `ON DELETE CASCADE`), `owner_user_id` (NULL is
   a shared project view, set is that user's private view), name (1 to `MAX_VIEW_NAME_BYTES` = 64, no control
   characters), query (a valid query: `query::parse` syntax only, so a later-deleted milestone or plan surfaces as the
