@@ -63,13 +63,10 @@ pub fn conformance_idempotency_key_rejected(len: usize) -> bool {
     })
 }
 
-/// The recipient's cap, on the same authority. Both probe lengths are addresses
-/// `lettre::Address` accepts, so the cap is the only thing that can decide between them:
-/// the parser's limits (local part 64 bytes, domain 254) are applied to the PUNYCODE form,
-/// while `address::parse_address` counts raw UTF-8, and a repeated non-ASCII label
-/// compresses far enough that a 321-byte address is still routable. An ASCII-only fixture
-/// could not separate the two — the longest ASCII address that parses is 319 bytes, so
-/// every over-cap ASCII value is refused by the parser whether the cap exists or not.
+/// The recipient's cap, on the same authority. `lettre::Address` limits the local part to 64
+/// and the domain to 254 raw bytes, so the longest address it accepts is 319 bytes and it
+/// refuses both probe lengths itself. The probe therefore asks WHICH rule refused: only the
+/// cap's own refusal counts, and it exists only over the cap, before the parser runs.
 ///
 /// This is the field that most needs the case: it is the only mail input that is both
 /// producer- and operator-authored, it becomes an SMTP envelope, and its column CHECK is
@@ -77,19 +74,14 @@ pub fn conformance_idempotency_key_rejected(len: usize) -> bool {
 /// 23514, which pauses the ingress subscription.
 #[doc(hidden)]
 pub fn conformance_recipient_rejected(len: usize) -> bool {
-    write_rejected(&NewMail {
-        recipient: &address_of_len(len),
-        ..base()
-    })
-}
-
-/// A `len`-byte address whose only variable part is the ASCII local part, so the two probe
-/// lengths differ by one byte and by nothing else.
-fn address_of_len(len: usize) -> String {
-    let label = "\u{4e00}".repeat(30);
-    let domain = format!("{label}.{label}.{label}.com");
+    let domain = "example.com";
     let local = "a".repeat(len.saturating_sub(domain.len() + 1));
-    format!("{local}@{domain}")
+    let refused = validate_new(&NewMail {
+        recipient: &format!("{local}@{domain}"),
+        ..base()
+    });
+    let cap = format!("recipient exceeds {} bytes", mailevents::MAX_ADDRESS_BYTES);
+    refused.is_err_and(|e| e.to_string().contains(&cap))
 }
 
 #[doc(hidden)]
