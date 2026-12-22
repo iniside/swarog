@@ -7,30 +7,39 @@ use super::password_reset::{
     ask, clean, complete, counted, forget, hold_user, mails, shop, sign_in, suspend, tokens_of, until_counted,
     until_waiting,
 };
-use super::shop_session::{captured_logs, email, post, register, request, serve, Answer};
+use super::shop_session::{captured_logs, email, post, register, request, serve, test_quota, Answer};
 use super::*;
 use crate::account_mail::{shop_link, unread_mails, verification_mail};
 use crate::store::one_time::{Purpose, QUOTA};
 
 const NEW: &str = "Another-1-pass";
 
-fn token_in(mail: &mailevents::SendRequested) -> String {
+pub(super) fn token_in(mail: &mailevents::SendRequested) -> String {
     let (_, rest) = mail.body.split_once("https://shop.test/kovan/#/verify?token=").unwrap();
     rest.lines().next().unwrap().to_string()
 }
 
+/// One counted request of `user`, worked on to its end.
+async fn send_link(svc: &Service, user: &str) -> Result<(), opsapi::Error> {
+    let request = svc
+        .count_verification_request(user)
+        .await?
+        .expect("the account has requests left");
+    svc.mail_verification_link(&request, &shop(), &test_quota()).await
+}
+
 /// Asks for a mail as `user` and answers the token `email` gets.
 async fn mailed_token(svc: &Service, user: &str, email: &str) -> String {
-    svc.mail_verification_link(user, &shop()).await.unwrap();
+    send_link(svc, user).await.unwrap();
     token_in(mails(&svc.store.pool, email).await.last().expect("a mail was written"))
 }
 
-async fn request_mail(base: &str, bearer: &str) -> Answer {
+pub(super) async fn request_mail(base: &str, bearer: &str) -> Answer {
     let req = request(base, "email/verification-request", None, json!({})).bearer_auth(bearer);
     Answer::read(req.send().await.unwrap()).await
 }
 
-async fn verify(base: &str, token: &str) -> Answer {
+pub(super) async fn verify(base: &str, token: &str) -> Answer {
     post(base, "email/verification", None, json!({ "token": token })).await
 }
 
@@ -39,7 +48,7 @@ async fn verified(svc: &Service, user: &str) -> bool {
     profile.contact_email_verified_at.is_some()
 }
 
-async fn set_contact(svc: &Service, user: &str, email: &str) {
+pub(super) async fn set_contact(svc: &Service, user: &str, email: &str) {
     let details = CustomerDetails {
         contact_email: email.into(),
         language: "pl".into(),
@@ -133,7 +142,7 @@ async fn a_registration_without_a_mail_succeeds() {
         let answer = post(&base, "register", None, body).await;
         let user = answer.field("user_id");
         // Ends only when the work has, as the task's own run does.
-        let again = svc.mail_verification_link(&user, &shop()).await.is_ok();
+        let again = send_link(&svc, &user).await.is_ok();
         let written = (mails(&pool, &address).await.len(), tokens_of(&pool, &user).await);
         clean(&pool, &user, &address).await;
         seen.push((answer.status, again, written));
@@ -317,7 +326,7 @@ async fn an_address_changed_meanwhile_gets_no_mail() {
     let (mut gate, pid) = hold_user(&svc, &user).await;
     let mailing = tokio::spawn({
         let (svc, user) = (svc.clone(), user.clone());
-        async move { svc.mail_verification_link(&user, &shop()).await.is_ok() }
+        async move { send_link(&svc, &user).await.is_ok() }
     });
     until_waiting(&pool, pid, 1).await;
     let details = CustomerDetails {
@@ -354,7 +363,7 @@ async fn verifications_share_the_limit_and_leave_the_owner_a_reset() {
     }
     let asks = guests.iter().map(|g| g.field("user_id")).map(|user| {
         let svc = svc.clone();
-        async move { svc.mail_verification_link(&user, &shop()).await.is_ok() }
+        async move { send_link(&svc, &user).await.is_ok() }
     });
     let all_ran = futures::future::join_all(asks).await.into_iter().all(|ok| ok);
     let flooded = mails(&pool, &address).await.len();

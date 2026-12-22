@@ -103,6 +103,25 @@ impl Store {
         Ok(())
     }
 
+    /// Creates the profile of a user inserted in this transaction with the sign-in email `email`.
+    pub async fn insert_customer_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        email: &str,
+        language: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO accounts.customer_profiles (user_id, contact_email, language) VALUES ($1::uuid, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(email)
+        .bind(language)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     /// Saves `details` as the whole profile of a user whose row the caller has locked, answering when its
     /// contact email was verified: a changed one is not.
     pub async fn save_customer_tx(

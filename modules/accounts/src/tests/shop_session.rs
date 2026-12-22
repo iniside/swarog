@@ -6,10 +6,11 @@ use accountsapi::Profile as _;
 use serde_json::json;
 
 use super::hosted_login::{client, set_cookie};
-use super::password_reset::{forget, until_counted};
+use super::password_reset::{forget, forget_quota, until_counted};
 use super::refresh::set_used_at_offset;
 use super::*;
-use crate::web::shop::{self, ShopConfig, MARKER_HEADER, REFRESH_COOKIE};
+use crate::store::one_time::Quota;
+use crate::web::shop::{self, ShopConfig, DEFAULT_VERIFICATION_MAILS, MARKER_HEADER, REFRESH_COOKIE};
 
 const ORIGIN: &str = "https://shop.test";
 const AGENT: &str = "KovanBrowser/1.0";
@@ -26,14 +27,25 @@ const ROUTES: [&str; 10] = [
     "email/verification",
 ];
 
+/// A deployment's limit no test reaches, in a row of its own: the real one bounds a local shop on this database.
+pub(super) fn test_quota() -> Quota {
+    Quota {
+        key: b"test-deployment".to_vec(),
+        ..Quota::of_deployment(i32::MAX)
+    }
+}
+
 fn config(client_id: &str) -> ShopConfig {
-    ShopConfig::parse(
+    let parsed = ShopConfig::parse(
         client_id,
         "https://shop.test,http://localhost:5173",
         "https://shop.test/kovan/",
-    )
-    .unwrap()
-    .unwrap()
+        "",
+    );
+    ShopConfig {
+        verification_quota: test_quota(),
+        ..parsed.unwrap().unwrap()
+    }
 }
 
 fn bucket(burst: u32) -> Arc<httpmw::IpLimiter> {
@@ -57,6 +69,16 @@ async fn serve_router(app: axum::Router) -> String {
 pub(super) async fn serve_for(svc: &Arc<Service>, client_id: &str, burst: u32) -> String {
     let limiter = crate::web::LoginLimiter::new(bucket(burst), Vec::new());
     serve_router(shop::router(svc.clone(), true, limiter, config(client_id))).await
+}
+
+/// The routes in a deployment whose verification mails `quota` bounds.
+pub(super) async fn serve_bounded(svc: &Arc<Service>, quota: Quota) -> String {
+    let config = ShopConfig {
+        verification_quota: quota,
+        ..config(TEST_CLIENT_ID)
+    };
+    let limiter = crate::web::LoginLimiter::new(bucket(1000), Vec::new());
+    serve_router(shop::router(svc.clone(), true, limiter, config)).await
 }
 
 pub(super) async fn serve(svc: &Arc<Service>) -> String {
@@ -149,6 +171,7 @@ pub(super) async fn register(pool: &PgPool, base: &str, email: &str) -> Answer {
     assert_eq!(answer.status, 200, "{}", answer.text);
     until_counted(pool, email).await;
     forget(pool, email).await;
+    forget_quota(pool, &Quota::of_account(&answer.field("user_id"))).await;
     sqlx::query("DELETE FROM accounts.one_time_tokens WHERE user_id = $1::uuid")
         .bind(answer.field("user_id"))
         .execute(pool)
@@ -172,14 +195,26 @@ fn settings_are_all_or_nothing_and_malformed_ones_are_refused() {
         "https://shop.test,http://localhost:5173",
         "https://shop.test/kovan/",
     );
-    assert!(ShopConfig::parse("", "", "").unwrap().is_none(), "unset is off");
-    assert!(ShopConfig::parse(" ", "", "").unwrap().is_none(), "blank is unset");
-    let parsed = ShopConfig::parse(id, origins, base).unwrap().unwrap();
+    assert!(ShopConfig::parse("", "", "", "").unwrap().is_none(), "unset is off");
+    assert!(ShopConfig::parse(" ", "", "", "7").unwrap().is_none(), "blank is unset");
+    let parsed = ShopConfig::parse(id, origins, base, "").unwrap().unwrap();
+    assert_eq!(parsed.verification_quota.limit, DEFAULT_VERIFICATION_MAILS);
+    let chosen = ShopConfig::parse(id, origins, base, " 7 ").unwrap().unwrap();
+    assert_eq!(chosen.verification_quota.limit, 7);
+    for bad in ["0", "-1", "1.5", "many", "2147483648"] {
+        for id in ["", id] {
+            let Err(err) = ShopConfig::parse(id, origins, base, bad) else {
+                panic!("accepted {bad:?}");
+            };
+            let names = err.to_string().contains("ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR");
+            assert!(names, "{err}");
+        }
+    }
     assert_eq!(parsed.origins, ["https://shop.test", "http://localhost:5173"]);
 
     // What `devctl` gives a local monolith (`DEV_SHOP_SESSION_ENV` in tools/processctl).
     let dev = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173";
-    let parsed = ShopConfig::parse("dev-game", dev, "http://localhost:8080/kovan/")
+    let parsed = ShopConfig::parse("dev-game", dev, "http://localhost:8080/kovan/", "")
         .unwrap()
         .unwrap();
     assert_eq!(parsed.origins.len(), 4);
@@ -206,7 +241,7 @@ fn settings_are_all_or_nothing_and_malformed_ones_are_refused() {
         ),
         (id, origins, "https://other.test/", "ACCOUNTS_SHOP_BASE_URL"),
     ] {
-        let Err(err) = ShopConfig::parse(id, origins, base) else {
+        let Err(err) = ShopConfig::parse(id, origins, base, "") else {
             panic!("accepted {id:?} {origins:?} {base:?}");
         };
         assert!(err.to_string().contains(names), "{err}");
@@ -407,6 +442,7 @@ async fn an_unknown_email_and_a_wrong_password_answer_alike() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_email_never_becomes_the_public_name() {
+    const EMOJI_NAME: &str = "\u{1f469}\u{200d}\u{1f680} Ann \u{2764}\u{fe0f}";
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
@@ -420,6 +456,13 @@ async fn the_email_never_becomes_the_public_name() {
         "a\u{200b}b".into(),
         "\u{202e}nnA".into(),
         "\u{200d}".into(),
+        email.replace('@', "\u{fe0f}@"),
+        email.replace('.', "\u{3164}."),
+        email.replace('@', "\u{fe00}\u{200d}@"),
+        email.replace('@', "\u{e0101}@"),
+        "\u{3164}".into(),
+        "\u{3164} \u{fe0f}\u{ffa0}".into(),
+        "\u{2800}".into(),
     ] {
         let body = json!({ "email": email, "password": PW, "display_name": name });
         refused.push(post(&base, "register", None, body).await.status);
@@ -443,17 +486,14 @@ async fn the_email_never_becomes_the_public_name() {
     forget(&pool, &email).await;
     cleanup_user(&pool, &user).await;
     let other = self::email();
-    let body = json!({ "email": other, "password": PW, "display_name": "\u{1f469}\u{200d}\u{1f680} Ann" });
+    let body = json!({ "email": other, "password": PW, "display_name": EMOJI_NAME });
     let emoji = post(&base, "register", None, body).await;
     let emoji_handle = handle_of(&svc, &emoji.field("user_id")).await;
     until_counted(&pool, &other).await;
     forget(&pool, &other).await;
     cleanup_user(&pool, &emoji.field("user_id")).await;
-    assert_eq!(refused, [400; 7]);
-    assert!(
-        emoji_handle.starts_with("\u{1f469}\u{200d}\u{1f680} Ann"),
-        "{emoji_handle}"
-    );
+    assert_eq!(refused, [400; 14]);
+    assert!(emoji_handle.starts_with(EMOJI_NAME), "{emoji_handle}");
     assert_eq!(not_emails, [400, 400, 400]);
     assert!(handle.starts_with("customer:"), "{handle}");
     assert_eq!(taken.status, 409);

@@ -256,15 +256,16 @@ keeps it in memory; the refresh token is the cookie `swarog_shop_refresh` (`Http
 | `ACCOUNTS_SHOP_CLIENT_ID` | The public client the sessions are minted for, with the `password`, `guest` and `refresh_token` grants |
 | `ACCOUNTS_SHOP_ORIGINS` | The origins whose pages may call the routes, comma separated, as a browser sends them (`https://shop.example`) |
 | `ACCOUNTS_SHOP_BASE_URL` | The shop's address for links, ending in `/`; its origin must be in the list |
+| `ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR` | Optional: how many verification mails the whole deployment sends in an hour, a whole number from 1; 100 when unset |
 
-With none of them set the routes do not exist (404). Setting only some, or a malformed one, stops the start. A client that is
-missing or lacks a grant does not: sign-in answers 503 and logs the setting. `devctl up monolith` sets all three for the
+With none of the first three set the routes do not exist (404). Setting only some of them, or any setting malformed, stops the start. A client that is
+missing or lacks a grant does not: sign-in answers 503 and logs the setting. `devctl up monolith` sets the first three for the
 `dev-game` client, port 8080 and the Vite dev server's port 5173; a shell value replaces each one, in the split
 (`accounts-svc`) too, where nothing sets them by default.
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /accounts/session/register` | `email`, `password`, optional `display_name` | 200 and the cookie; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email. A verification mail follows on its own (below) |
+| `POST /accounts/session/register` | `email`, `password`, optional `display_name` and `language` (`pl` or `en`) | 200 and the cookie; 400 for any other `language`, `null` and an empty one included; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email. A verification mail follows on its own (below) |
 | `POST /accounts/session/login` | `email`, `password` | 200 and the cookie; one 401 for an unknown email and a wrong password |
 | `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
@@ -272,7 +273,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer or a suspended account, 403 for a wrong current password, 409 for an account without a password |
 | `POST /accounts/session/password/reset-request` | `email` | 202 with no body, whoever the address belongs to; 400 for what is not an email |
 | `POST /accounts/session/password/reset` | `token`, `new_password` | 204 and no session. 400 for a password the rule refuses, which leaves the token usable; 404 for a token that is used, replaced, expired or unknown |
-| `POST /accounts/session/email/verification-request` | `{}`, and the access token as the bearer | 202 with no body, also when the address has had its mails. 400 for a profile without a contact email or with one no mail can go to, 401 for the bearer or a suspended account, 403 for an agent, 409 when it is verified already |
+| `POST /accounts/session/email/verification-request` | `{}`, and the access token as the bearer | 202 with no body, also when the address has had its mails. 400 for a profile without a contact email or with one no mail can go to, 401 for the bearer or a suspended account, 403 for an agent, 409 when it is verified already, 429 without `Retry-After` when the account asked 5 times in a day |
 | `POST /accounts/session/email/verification` | `token` | 204; needs no bearer, so the link works in any browser. One 404 for every token that verifies nothing |
 
 - A 200 is `{user_id, token, access_expires_in_secs}`; an error is the operations' `{status, err}`.
@@ -287,8 +288,10 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 - A new sign-in ends the session the browser held. The page finds its own session in `listSessions` by the `sid` of its
   access token.
 - No answer of the password routes clears the cookie; after a reset `refresh` does, since the session is over.
-- Without a `display_name` the public name is `customer:<random>`; one that contains the email, or a control or invisible
-  character other than the emoji joiner (U+200D), is refused.
+- Without a `display_name` the public name is `customer:<random>`; one that contains the email, that shows as blank, or that has a
+  control or invisible character other than the emoji joiner (U+200D), is refused. Joiners, variation selectors, fillers and
+  tag characters inside a name do not hide the email or count as text.
+- A `language` is saved in the new account's customer profile and is the verification mail's; without one the profile has none.
 
 ### Reset by mail
 
@@ -302,7 +305,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
   transaction. Only an account that signs in with that email and a password, and is not suspended, gets a mail.
 - One address may be asked for 3 mails in 30 minutes, resets and verifications together, known or not
   (`accounts.address_quotas`, a digest of the address). A verification is sent only as one of the first 2, so the last place
-  is always a reset's and nobody can lock an owner out of theirs by asking for verifications. A request over that is answered alike and sends nothing. `accounts-sessions-prune` removes old tokens and counts.
+  is always a reset's and nobody can lock an owner out of theirs by asking for verifications. A request over that is answered alike and sends nothing. `accounts-sessions-prune` removes old tokens, and counts older than a day.
 - The mail is plain text in the profile's language, English when none is set.
 - The deployment needs the `mail` module (`profile-shop` has it, `mail-svc` in a split). When no module reads the command,
   the answer stays the same and nothing is sent: every counted request logs an error and adds to `accounts_mail_unread_total`. With `mail`
@@ -319,7 +322,15 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 - It verifies the address only while that is still the contact email of the profile, also when the profile has no row yet.
 - Any customer may verify the contact email of their profile, a guest included. It proves who reads the mailbox and nothing
   else: the address does not become a sign-in email, and another account that signs in with it is neither told nor changed.
-- The limit per address, the mail's language and a deployment without `mail` are as for a reset.
+- The limit per address, the mail's language and a deployment without `mail` are as for a reset. Two more limits bound only
+  verifications, so a reset is never blocked by them. Their counts are in `accounts.address_quotas` too, under digests of
+  their own kind.
+  - One account may ask 5 times in a day, its registration included, whatever the addresses. Every accepted request counts,
+    also one whose mail another limit stops, so the 429 (`too many verification mails for this account today`) says nothing
+    about the address.
+  - The deployment sends `ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR` in an hour. Over it the answer stays 202, nothing is sent,
+    the address is not counted and an older link keeps working; each such mail logs a warning and adds to
+    `accounts_verification_mail_limited_total`.
 
 ## Customer profile
 

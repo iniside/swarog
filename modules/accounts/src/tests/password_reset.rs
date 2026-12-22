@@ -9,7 +9,7 @@ use super::prune::deliver_prune;
 use super::shop_session::{captured_logs, email, post, register, serve, Answer};
 use super::*;
 use crate::account_mail::{mailable, reset_mail, shop_link};
-use crate::store::one_time::{address_digest, QUOTA, QUOTA_WINDOW_MINUTES};
+use crate::store::one_time::{address_digest, Quota, QUOTA, QUOTA_WINDOW_MINUTES};
 
 const NEW: &str = "Another-1-pass";
 const MAIL_TOPIC: &str = "mail.send_requested";
@@ -69,8 +69,17 @@ pub(super) async fn forget(pool: &PgPool, email: &str) {
     asyncevents::testing::cleanup_events(pool, "to", email).await.unwrap();
 }
 
+pub(super) async fn forget_quota(pool: &PgPool, quota: &Quota) {
+    sqlx::query("DELETE FROM accounts.address_quotas WHERE address_digest = $1")
+        .bind(&quota.key)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 pub(super) async fn clean(pool: &PgPool, user_id: &str, email: &str) {
     cleanup_user(pool, user_id).await;
+    forget_quota(pool, &Quota::of_account(user_id)).await;
     forget(pool, email).await;
 }
 

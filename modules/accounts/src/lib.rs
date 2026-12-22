@@ -1134,6 +1134,7 @@ impl Service {
         email: &str,
         display: &str,
         hash: &str,
+        language: Option<&str>,
         client: LoginClient<'_>,
     ) -> Result<accountsapi::Session, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
@@ -1148,6 +1149,12 @@ impl Service {
                 return Err(err);
             }
         };
+        if let Some(language) = language {
+            self.store
+                .insert_customer_tx(&mut tx, &p.id, email, language)
+                .await
+                .map_err(internal)?;
+        }
         let session = match self
             .issue_session_tx(
                 &mut tx,
@@ -1930,11 +1937,13 @@ impl accountsapi::TokenState for Service {
 
 /// The bodies of the login operations, shared with the shop's session routes (`web/shop.rs`).
 impl Service {
+    /// With a `language`, one of [`accountsapi::CUSTOMER_LANGUAGES`], the account starts with a customer profile in it.
     pub(crate) async fn register_for(
         &self,
         email: String,
         password: String,
         display_name: String,
+        language: Option<&str>,
         client: LoginClient<'_>,
     ) -> Result<accountsapi::Session, Error> {
         if !self.open_registration {
@@ -1961,7 +1970,7 @@ impl Service {
         check_chosen_password(&password, &[&email])?;
 
         let hash = self.hash_on_permit(password).await?;
-        self.register_hashed(&email, &display, &hash, client).await
+        self.register_hashed(&email, &display, &hash, language, client).await
     }
 
     pub(crate) async fn login_for(
@@ -2017,7 +2026,7 @@ impl accountsapi::Auth for Service {
         display_name: String,
         client_id: String,
     ) -> Result<accountsapi::Session, Error> {
-        self.register_for(email, password, display_name, LoginClient::op(&client_id))
+        self.register_for(email, password, display_name, None, LoginClient::op(&client_id))
             .await
     }
 

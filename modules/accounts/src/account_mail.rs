@@ -123,6 +123,20 @@ pub(crate) fn unread_mails() -> &'static IntCounter {
     })
 }
 
+/// Verification mails not sent because of the deployment's own limit.
+pub(crate) fn limited_verification_mails() -> &'static IntCounter {
+    static C: OnceLock<IntCounter> = OnceLock::new();
+    C.get_or_init(|| {
+        let c = IntCounter::new(
+            "accounts_verification_mail_limited_total",
+            "Verification mails not sent because the deployment's hourly limit was used up.",
+        )
+        .expect("valid accounts mail counter");
+        let _ = metrics::register(Box::new(c.clone()));
+        c
+    })
+}
+
 impl Admitted {
     /// Tells the operator when the shop's settings are on in a deployment without the `mail` module.
     pub(crate) fn report_if_unread(&self) {

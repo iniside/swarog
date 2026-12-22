@@ -70,6 +70,7 @@ pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
     "ACCOUNTS_SHOP_CLIENT_ID",
     "ACCOUNTS_SHOP_ORIGINS",
     "ACCOUNTS_SHOP_BASE_URL",
+    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
     "EPIC_CLIENT_ID",
     "EPIC_JWKS_URL",
     "EPIC_ISSUER_PREFIX",
@@ -107,7 +108,7 @@ const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// other than mail's — one process hosts accounts, so the provider keys are read from
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 32] = &[
+const MONOLITH_BASE_ENV: &[&str; 33] = &[
     "APIKEYS_DEV_SEED",
     "ACCOUNTS_DEV_SEED",
     "ACCOUNTS_OPEN_REGISTRATION",
@@ -117,6 +118,7 @@ const MONOLITH_BASE_ENV: &[&str; 32] = &[
     "ACCOUNTS_SHOP_CLIENT_ID",
     "ACCOUNTS_SHOP_ORIGINS",
     "ACCOUNTS_SHOP_BASE_URL",
+    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
     "INVENTORY_DEV_GRANT",
     "WALLET_DEV_SEED",
     "ADMIN_COOKIE_SECURE",
@@ -145,27 +147,27 @@ const MONOLITH_BASE_ENV: &[&str; 32] = &[
     "SHOP_APP_API_KEY",
 ];
 
-/// Concatenates [`MONOLITH_BASE_ENV`] (32 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// Concatenates [`MONOLITH_BASE_ENV`] (33 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
 /// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
 /// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
 /// is monomorphic to the two callers' concrete sizes rather than generic; a length
 /// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_32_10(a: &[&'static str; 32], b: &[&'static str; 10]) -> [&'static str; 42] {
-    let mut out = [""; 42];
+const fn concat_env_33_10(a: &[&'static str; 33], b: &[&'static str; 10]) -> [&'static str; 43] {
+    let mut out = [""; 43];
     let mut i = 0;
-    while i < 32 {
+    while i < 33 {
         out[i] = a[i];
         i += 1;
     }
     let mut j = 0;
     while j < 10 {
-        out[32 + j] = b[j];
+        out[33 + j] = b[j];
         j += 1;
     }
     out
 }
 
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 42] = concat_env_32_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 43] = concat_env_33_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
 pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
@@ -199,9 +201,7 @@ pub(crate) const DEV_SHOP_SESSION_ENV: [(&str, &str); 3] = [
 ];
 
 fn clear_shop_session_env(env: &mut BTreeMap<String, String>) {
-    for (key, _) in DEV_SHOP_SESSION_ENV {
-        env.remove(key);
-    }
+    env.retain(|key, _| !key.starts_with("ACCOUNTS_SHOP_"));
 }
 
 /// Drops every accounts provider key from a `Proof` service env, by prefix rather than by

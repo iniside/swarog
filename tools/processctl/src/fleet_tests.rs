@@ -945,8 +945,10 @@ fn shop_session_env_is_a_development_default_a_shell_may_override() {
     );
     assert_eq!(get(&dev.env, "ACCOUNTS_DEV_SEED").as_deref(), Some("1"));
 
-    let shell = ambient(&DEV_SHOP_SESSION_ENV.map(|(key, _)| key));
-    for (key, _) in DEV_SHOP_SESSION_ENV {
+    let [id, origins, base_url] = DEV_SHOP_SESSION_ENV.map(|(key, _)| key);
+    let keys = [id, origins, base_url, "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR"];
+    let shell = ambient(&keys);
+    for key in keys {
         for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
             let expected = (flavor == FleetFlavor::Development).then(|| shell.value(key).unwrap().to_string());
             let monolith = game_backend_monolith(&inputs(), flavor, &shell);

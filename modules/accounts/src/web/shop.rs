@@ -27,6 +27,8 @@ use super::{cookie_at, security_headers, well_formed_token, LoginLimiter};
 use crate::epic_oauth::bearer;
 use crate::service_customer::{is_email, is_hidden};
 use crate::service_reset::dead_link;
+use crate::service_verify::CountedRequest;
+use crate::store::one_time::Quota;
 use crate::{guest, normalize_email, oidc, store, LoginClient, RefreshPresenter, Service, INVALID_CLIENT};
 
 pub(crate) const PREFIX: &str = "/accounts/session";
@@ -44,6 +46,9 @@ const MAIL_BUDGET: Duration = Duration::from_secs(10);
 const CLIENT_ID_ENV: &str = "ACCOUNTS_SHOP_CLIENT_ID";
 const ORIGINS_ENV: &str = "ACCOUNTS_SHOP_ORIGINS";
 const BASE_URL_ENV: &str = "ACCOUNTS_SHOP_BASE_URL";
+const VERIFICATION_MAILS_ENV: &str = "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR";
+/// Above the registrations a small shop sees in an hour, and at most 2400 mails a day to strangers when abused.
+pub(crate) const DEFAULT_VERIFICATION_MAILS: i32 = 100;
 
 /// What turns the routes on: the client every session is minted for, the origins whose pages may
 /// call them and the shop's address for links. No request header stands in for any of them.
@@ -51,6 +56,8 @@ pub(crate) struct ShopConfig {
     pub(crate) client_id: String,
     pub(crate) origins: Vec<String>,
     pub(crate) base_url: url::Url,
+    /// The verification mails of the whole deployment.
+    pub(crate) verification_quota: Quota,
 }
 
 impl ShopConfig {
@@ -60,11 +67,31 @@ impl ShopConfig {
             Err(std::env::VarError::NotPresent) => Ok(String::new()),
             Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {key}: not UTF-8"),
         };
-        ShopConfig::parse(&read(CLIENT_ID_ENV)?, &read(ORIGINS_ENV)?, &read(BASE_URL_ENV)?)
+        ShopConfig::parse(
+            &read(CLIENT_ID_ENV)?,
+            &read(ORIGINS_ENV)?,
+            &read(BASE_URL_ENV)?,
+            &read(VERIFICATION_MAILS_ENV)?,
+        )
     }
 
-    /// `None` when all three are blank; an error when only some are, or when one is malformed.
-    pub(crate) fn parse(client_id: &str, origins: &str, base_url: &str) -> anyhow::Result<Option<ShopConfig>> {
+    /// `None` when the first three are blank; an error when only some are, or when any setting is malformed. A blank
+    /// `mails_per_hour` is [`DEFAULT_VERIFICATION_MAILS`].
+    pub(crate) fn parse(
+        client_id: &str,
+        origins: &str,
+        base_url: &str,
+        mails_per_hour: &str,
+    ) -> anyhow::Result<Option<ShopConfig>> {
+        let mails_per_hour = match mails_per_hour.trim() {
+            "" => DEFAULT_VERIFICATION_MAILS,
+            raw => raw.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "invalid {VERIFICATION_MAILS_ENV} {raw:?}: must be a whole number from 1 to {}",
+                    i32::MAX
+                )
+            })?,
+        };
         let settings = [
             (CLIENT_ID_ENV, client_id),
             (ORIGINS_ENV, origins),
@@ -108,6 +135,7 @@ impl ShopConfig {
             client_id: client_id.to_string(),
             origins,
             base_url,
+            verification_quota: Quota::of_deployment(mails_per_hour),
         }))
     }
 }
@@ -202,6 +230,15 @@ fn limited() -> Response {
     resp.headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
     resp
+}
+
+/// The caller's own limit of verification mails is used up. There is no `Retry-After`: a second does not help.
+fn own_mails_used_up() -> Response {
+    refusal(
+        StatusCode::TOO_MANY_REQUESTS,
+        Status::Unavailable,
+        "too many verification mails for this account today",
+    )
 }
 
 fn log_client_fault(what: &str) {
@@ -337,11 +374,10 @@ impl Shop {
         }
     }
 
-    fn mail_verification_later(self: &Arc<Self>, slot: OwnedSemaphorePermit, what: &'static str, user_id: String) {
-        let shop = self.clone();
-        mail_later(slot, what, async move {
-            shop.svc.mail_verification_link(&user_id, &shop.config.base_url).await
-        });
+    async fn mail_verification(&self, request: &CountedRequest) -> Result<(), Error> {
+        self.svc
+            .mail_verification_link(request, &self.config.base_url, &self.config.verification_quota)
+            .await
     }
 
     /// Mints through `mint` for the shop's client, recording the caller's browser and address.
@@ -369,6 +405,13 @@ struct RegisterBody {
     password: String,
     #[serde(default)]
     display_name: String,
+    #[serde(default, deserialize_with = "present")]
+    language: Option<String>,
+}
+
+/// A field that may be missing but, unlike a plain `Option`, not `null`.
+fn present<'de, D: serde::Deserializer<'de>>(field: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(field).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -402,8 +445,16 @@ struct VerifyBody {
 #[derive(Deserialize)]
 struct EmptyBody {}
 
-/// Part of many emoji, and the one invisible character a public name may hold.
+/// Part of many emoji, and the one character [`is_hidden`] tells that a public name may hold.
 const EMOJI_JOINER: char = '\u{200d}';
+
+/// Whether `c` shows nothing, or only a blank, in a name that may hold it: joiners, fillers, variation selectors and
+/// tags, which emoji and some scripts need.
+fn is_unseen(c: char) -> bool {
+    matches!(c, EMOJI_JOINER | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
 
 /// The public name of a new customer: the one given, else a neutral one. A name holding the email is
 /// refused, since other users see it.
@@ -417,11 +468,11 @@ fn public_name(given: &str, email: &str) -> Result<String, Error> {
             "display name cannot contain control or invisible characters",
         ));
     }
-    let seen = name.replace(EMOJI_JOINER, "");
+    let seen = name.replace(is_unseen, "");
     if seen.trim().is_empty() {
         return Err(Error::invalid("display name cannot be invisible"));
     }
-    if seen.to_ascii_lowercase().contains(email) {
+    if seen.to_ascii_lowercase().contains(&email.replace(is_unseen, "")) {
         return Err(Error::invalid("display name cannot contain the email"));
     }
     Ok(name.to_string())
@@ -447,15 +498,33 @@ async fn register(
     if !is_email(&email) {
         return refused("register", Error::invalid("not an email address"));
     }
+    if form
+        .language
+        .as_deref()
+        .is_some_and(|l| !accountsapi::CUSTOMER_LANGUAGES.contains(&l))
+    {
+        return refused("register", Error::invalid("unknown language"));
+    }
     let name = match public_name(&form.display_name, &email) {
         Ok(name) => name,
         Err(e) => return refused("register", e),
     };
     shop.mint("register", peer, &headers, &jar, async |client| {
-        let session = shop.svc.register_for(email, form.password, name, client).await?;
+        let session = shop
+            .svc
+            .register_for(email, form.password, name, form.language.as_deref(), client)
+            .await?;
         const MAIL: &str = "registration mail";
         match shop.verification_slots.clone().try_acquire_owned() {
-            Ok(slot) => shop.mail_verification_later(slot, MAIL, session.user_id.clone()),
+            Ok(slot) => {
+                let (shop, user_id) = (shop.clone(), session.user_id.clone());
+                mail_later(slot, MAIL, async move {
+                    match shop.svc.count_verification_request(&user_id).await? {
+                        Some(request) => shop.mail_verification(&request).await,
+                        None => Ok(()),
+                    }
+                });
+            }
             Err(_) => tracing::warn!("shop {MAIL}: too many at once, no mail was sent"),
         }
         Ok(session)
@@ -605,7 +674,8 @@ async fn request_reset(
 }
 
 /// Asks for a mail that verifies the bearer's contact email. A refusal is about the bearer's own profile. That the
-/// address has no quota left is not told: it would show that someone else, its owner perhaps, asked for mails.
+/// address has no quota left is not told: it would show that someone else, its owner perhaps, asked for mails. That
+/// the bearer's own is used up is, since only their requests spend it.
 async fn request_verification(
     State(shop): State<Arc<Shop>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -629,7 +699,12 @@ async fn request_verification(
     let Ok(slot) = shop.verification_slots.clone().try_acquire_owned() else {
         return refused(WHAT, Error::unavailable("too many verification requests"));
     };
-    shop.mail_verification_later(slot, WHAT, caller);
+    let request = match shop.svc.count_verification_request(&caller).await {
+        Ok(Some(request)) => request,
+        Ok(None) => return own_mails_used_up(),
+        Err(e) => return refused(WHAT, e),
+    };
+    mail_later(slot, WHAT, async move { shop.mail_verification(&request).await });
     StatusCode::ACCEPTED.into_response()
 }
 

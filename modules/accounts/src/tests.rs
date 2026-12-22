@@ -39,6 +39,7 @@ mod suspension;
 mod token;
 mod token_verifier;
 mod tokens;
+mod verification_bounds;
 use crate::oauth_flow::Intent;
 use crate::oidc::{IssuerMatch, OidcVerifier};
 use crate::password::verify_password;
@@ -1067,6 +1068,7 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
             &attempted_email,
             &attempted_display,
             "unused-test-hash",
+            None,
             LoginClient::op("no-such-client"),
         )
         .await;
