@@ -377,6 +377,13 @@ impl Gate {
         !self.allowed && !self.review_clear
     }
 
+    /// Whether missing approvals are among what holds the merge. The view has no field for it, only the sentence.
+    fn awaits_approvals(&self) -> bool {
+        self.blockers
+            .iter()
+            .any(|line| line.ends_with(" required approvals at the current head"))
+    }
+
     /// Whether a required check holds the merge.
     fn checks_block(&self) -> bool {
         self.required.iter().any(|(_, state)| *state != State::Passed)
@@ -933,8 +940,8 @@ pub(crate) fn merge_box(
                 class: "ok",
                 text: format!("No approvals needed for {target}"),
             };
-        } else if given < required && !gate.review() {
-            // Review asks for the number and does not block: only the round limit does that without an override.
+        } else if given < required && (!gate.review() || (changes_requested && !gate.awaits_approvals())) {
+            // Review asks for the number and does not wait for it: only the round limit does that without an override.
             shown.lifted = Some(approvals_of(required));
             shown.approvals = Check {
                 class: "ok",

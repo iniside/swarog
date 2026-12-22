@@ -1,6 +1,7 @@
 //! The Settings tab's panels over a repository's `review.rules`: the Merge rules (`review.setRules`), the Required
 //! checks (`review.setRequiredChecks`) and the Branch cleanup (`review.setBranchCleanup`), each form with its save.
 
+use super::merged::{merged, merged_banner, Merged};
 use super::*;
 
 /// The Branch cleanup panel as drawn.
@@ -64,12 +65,13 @@ pub(super) const CLEANUP_UNAVAILABLE: &str = "Branch cleanup is unavailable righ
 pub(super) struct ChecksForm {
     /// The box, one name per line: the stored list, or what a refused save sent.
     text: String,
-    /// The revision of the stored list, which the form sends back.
+    /// The list the box is typed over, one name per line, and its revision; the form sends both back.
+    shown: String,
     revision: i64,
     /// How many checks are required now, when the list was read.
     required: Option<usize>,
     max: usize,
-    /// The stored list, shown beside what was typed after a conflict.
+    /// The stored list, shown under the box after a conflict.
     stored: Option<Vec<String>>,
     /// What is wrong with a name in the box.
     error: Option<String>,
@@ -83,12 +85,47 @@ pub(super) struct ChecksForm {
 #[derive(Default)]
 pub(super) struct RefusedChecks {
     typed: String,
+    /// The names the box was typed over; none when the form did not send a list of names.
+    shown: Vec<String>,
     error: Option<String>,
     banner: Option<Banner>,
     /// The list changed since it was shown.
     conflict: bool,
     /// The revision the refused save was posted with.
     revision: i64,
+}
+
+/// Moves a save refused by a Conflict onto the `stored` list, keeping the names the user added and took out.
+fn merge_checks(refused: &mut RefusedChecks, stored: &RequiredChecks) {
+    let typed = check_names(&refused.typed).unwrap_or_default();
+    let (shown, now) = (&refused.shown, &stored.contexts);
+    let names: Vec<&str> = typed
+        .iter()
+        .chain(now.iter().filter(|name| !typed.contains(name)))
+        .filter(|name| {
+            let (typed, stored) = (typed.contains(name), now.contains(name));
+            match merged(&shown.contains(name), &typed, &stored) {
+                Merged::Stored => stored,
+                Merged::Typed { .. } => typed,
+            }
+        })
+        .map(String::as_str)
+        .collect();
+    let added = now.iter().filter(|name| !shown.contains(name));
+    let removed = shown.iter().filter(|name| !now.contains(name));
+    let changes: Vec<String> = added
+        .map(|name| format!("{name} added"))
+        .chain(removed.map(|name| format!("{name} removed")))
+        .collect();
+    refused.banner = Some(merged_banner(
+        "the required checks",
+        &changes,
+        "The box",
+        (names.len() > MAX_REQUIRED_CHECKS).then_some((names.len(), MAX_REQUIRED_CHECKS, "checks")),
+    ));
+    refused.typed = names.join("\n");
+    refused.shown = now.clone();
+    refused.revision = stored.revision;
 }
 
 /// The panel over the stored list in `rules` (none: the rules were not read) and a refused save.
@@ -104,28 +141,24 @@ pub(super) fn checks_form(rules: Option<&RepositoryRules>, refused: Option<Refus
     };
     if let Some(stored) = stored {
         form.text = stored.contexts.join("\n");
+        form.shown = form.text.clone();
         form.revision = stored.revision;
         form.required = Some(stored.contexts.len());
     }
     match refused {
-        Some(refused) => {
-            // The box holds what was typed, so it keeps the revision it was typed against: only a conflict, which
-            // shows the stored list, moves to the stored one.
-            if !(refused.conflict && stored.is_some()) {
-                form.revision = refused.revision;
+        Some(mut refused) => {
+            // Any other refusal keeps the list and the revision the box was typed over.
+            if let Some(stored) = stored.filter(|_| refused.conflict) {
+                merge_checks(&mut refused, stored);
             }
+            form.revision = refused.revision;
+            form.shown = refused.shown.join("\n");
             form.text = refused.typed;
             form.error = refused.error;
             form.banner = refused.banner;
             form.stored = stored
                 .filter(|_| refused.conflict)
                 .map(|stored| stored.contexts.clone());
-            if refused.conflict && stored.is_none() {
-                form.banner = Some(Banner::err(
-                    "Someone changed the required checks since you opened this page. Nothing was saved. The stored \
-                     list cannot be read right now: try again later.",
-                ));
-            }
         }
         None if stored.is_none() => {
             form.banner = Some(Banner::err(UNAVAILABLE));
@@ -186,12 +219,13 @@ pub(super) struct RulesForm {
     shown_revision: Option<i64>,
 }
 
-/// The Required checks form; `shown_revision` is the revision of the list the page showed.
+/// The Required checks form; `shown` is the list the page showed, one name per line, and `shown_revision` its revision.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct ChecksPost {
     csrf: Option<String>,
     contexts: String,
+    shown: String,
     shown_revision: Option<i64>,
 }
 
@@ -282,8 +316,8 @@ pub(super) async fn set_rules(
 }
 
 /// Saves the required checks the form names, one per line, against the revision of the list the page showed and goes
-/// back to the Settings tab; a refusal is the Settings tab again with what was typed, a Conflict with the stored list
-/// beside it.
+/// back to the Settings tab; a refusal is the Settings tab again with what was typed, a Conflict with the changes of
+/// the stored list merged into it.
 pub(super) async fn set_required_checks(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
@@ -301,6 +335,7 @@ pub(super) async fn set_required_checks(
     };
     let mut refused = RefusedChecks {
         typed: form.contexts.clone(),
+        shown: check_names(&form.shown).unwrap_or_default(),
         revision,
         ..RefusedChecks::default()
     };
@@ -321,10 +356,11 @@ pub(super) async fn set_required_checks(
                 Err(error) => error,
             };
             let (status, text) = match &error {
+                // Merging writes its own banner; this one stays when the stored list cannot be read.
                 OpError::Conflict(_) => (
                     StatusCode::CONFLICT,
-                    "Someone changed the required checks since you opened this page. Nothing was saved. What you \
-                     typed is still in the box, the stored list is under it: make your change again and save."
+                    "Someone changed the required checks since you opened this page. Nothing was saved. The stored \
+                     list cannot be read right now: try again later."
                         .to_string(),
                 ),
                 OpError::Forbidden(_) => (

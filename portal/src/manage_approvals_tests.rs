@@ -1,5 +1,5 @@
 //! The Approvals per branch panel of the Settings tab: the stored list by branch name, saving it, the refusals that
-//! keep what was typed, a list changed since it was shown, and a deleted or unread branch.
+//! keep what was typed, and a deleted or unread branch.
 
 use std::time::Duration;
 
@@ -169,28 +169,6 @@ async fn a_deleted_branch_is_marked_and_can_be_removed_and_an_unread_one_is_not_
 }
 
 #[tokio::test]
-async fn a_list_changed_since_it_was_shown_keeps_what_was_typed_and_shows_the_stored_one() {
-    let f = admin().await;
-    f.numbers(&[(MAIN, 3), (RELEASE, 1)], 7);
-    let response = f.save_numbers(&[(MAIN, "2")], &[], ("", ""), 6).await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let shown = panel(&body(response).await);
-    for text in [
-        "Someone changed these numbers since you opened this page. Nothing was saved. Stored now: main 3, \
-         release/0.9 1.",
-        number_input(MAIN, "2", "main").as_str(),
-        r#"name="shown_revision" value="7""#,
-    ] {
-        assert!(shown.contains(text), "{text} missing: {shown}");
-    }
-    assert_eq!(f.stored_numbers().1, 7, "nothing is written");
-
-    let response = f.save_numbers(&[(MAIN, "2")], &[], ("", ""), 7).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER, "saving again writes the form");
-    assert_eq!(f.stored_numbers(), (vec![(id(MAIN), 2)], 8));
-}
-
-#[tokio::test]
 async fn an_entry_that_cannot_be_saved_is_refused_on_the_form_and_nothing_is_written() {
     let f = admin().await;
     f.numbers(&[(MAIN, 2)], 2);
@@ -300,3 +278,6 @@ async fn a_gateway_without_the_numbers_draws_no_panel() {
     assert!(!page.contains("Approvals per branch"), "{page}");
     assert!(page.contains("Merge rules"), "{page}");
 }
+
+#[path = "manage_approvals_conflict_tests.rs"]
+mod conflict_tests;

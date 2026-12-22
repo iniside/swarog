@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 mod branch_approvals;
 mod details;
 mod merge_settings;
+mod merged;
 
 use branch_approvals::{approvals_form, set_branch_approvals, ApprovalsForm, RefusedApprovals};
 use details::{set_details, DetailsForm};
@@ -29,7 +30,7 @@ use merge_settings::{
 
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, signed_in};
-use crate::gateway::review::RepositoryRules;
+use crate::gateway::review::{RepositoryRules, RequiredChecks};
 use crate::gateway::{Members, OpError, Visibility};
 use crate::limits::{MAX_DESCRIPTION_BYTES, MAX_TOPICS, MAX_TOPIC_BYTES};
 use crate::lore::browse::BrowseError;

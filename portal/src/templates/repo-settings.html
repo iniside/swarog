@@ -159,7 +159,7 @@
                 {%- if approvals.rows %}
                 <div>
                   {%- for row in approvals.rows %}
-                  <div class="row" style="gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border)"><span class="grow" style="min-width: 0; overflow-wrap: anywhere">{% if row.name %}<span class="ref">{{ row.name }}</span>{% else %}<span class="mono small">{{ row.id }}</span> <span class="badge {{ "warn plain" if row.state == "deleted" else "plain" }}">{{ row.state }}</span>{% endif %}</span><input class="input mono{% if row.invalid %} invalid{% endif %}" type="number" min="0" max="{{ approvals.max_approvals }}" style="width: 72px" name="approvals-{{ row.id }}" value="{{ row.value }}" aria-label="Approvals for {{ row.what }}"><label class="row" style="gap: 6px"><input type="checkbox" name="remove" value="{{ row.id }}" aria-label="Remove {{ row.what }}"{% if row.remove %} checked{% endif %}> Remove</label></div>
+                  <div class="row" style="gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border)"><span class="grow" style="min-width: 0; overflow-wrap: anywhere">{% if row.name %}<span class="ref">{{ row.name }}</span>{% else %}<span class="mono small">{{ row.id }}</span> <span class="badge {{ "warn plain" if row.state == "deleted" else "plain" }}">{{ row.state }}</span>{% endif %}{% if row.note %}<span class="small" id="note-{{ row.id }}" style="display: block; color: var(--warn)">{{ row.note }}</span>{% endif %}</span><input type="hidden" name="shown-{{ row.id }}" value="{% if row.shown is not none %}{{ row.shown }}{% endif %}"><input class="input mono{% if row.invalid %} invalid{% endif %}" type="number" min="0" max="{{ approvals.max_approvals }}" style="width: 72px" name="approvals-{{ row.id }}" value="{{ row.value }}" aria-label="Approvals for {{ row.what }}"{% if row.note %} aria-describedby="note-{{ row.id }}"{% endif %}><label class="row" style="gap: 6px"><input type="checkbox" name="remove" value="{{ row.id }}" aria-label="Remove {{ row.what }}"{% if row.remove %} checked{% endif %}> Remove</label></div>
                   {%- endfor %}
                 </div>
                 {%- else %}
@@ -188,6 +188,7 @@
               <form class="form" method="post" action="{{ repo.href }}/required-checks" style="margin: 0">
                 <input type="hidden" name="csrf" value="{{ user.csrf }}">
                 <input type="hidden" name="shown_revision" value="{{ checks.revision }}">
+                <input type="hidden" name="shown" value="{{ checks.shown }}">
                 <label class="fl" for="rc">Check names</label>
                 <div><textarea id="rc" name="contexts" class="input mono{% if checks.error %} invalid{% endif %}" style="width: 100%; min-height: 76px" placeholder="build/win64"{% if checks.error %} aria-invalid="true" aria-describedby="rce"{% endif %}>
 {{ checks.text }}</textarea>

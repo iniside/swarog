@@ -210,8 +210,8 @@ that may write (signed out, or signed in with no grant on a public repository) s
 only. A status URL is a link only when it starts with `http://` or `https://`, opened with
 `rel="noopener noreferrer"` and `referrerpolicy="no-referrer"`. Settings has a **Required checks** form of its own
 (`POST /r/{id}/required-checks`, `review.setRequiredChecks`, lorehub admin or owner): one name per line, sent with the
-revision of the list it showed; a refused save keeps what was typed and that revision, and only a Conflict moves to the
-stored revision and lists the stored names under the box. The profile
+list it showed and its revision; a refused save keeps what was typed and both, and only a Conflict moves to the stored
+list, shown under the box, and merges as Approvals per branch does (`portal/src/manage_pages/merged.rs`). The profile
 page's Create token form has "Report build statuses", off by default, refused without one repository. From a gateway
 without checks (no new fields, no status op) the pages draw no panel; a "not found" of the revision page's status read
 counts as that only when the page reads publicly or review answered its comments read, and otherwise is "Checks are
@@ -238,11 +238,17 @@ the timeline line of the rule. From a gateway without these ops the pages draw n
 **Approvals per branch** (`portal/src/manage_pages/branch_approvals.rs`). Settings has an **Approvals per branch**
 form (`POST /r/{id}/branch-approvals`, `review.setBranchApprovals`, lorehub admin or owner): the listed branches with
 their number and a remove box, and one branch to add. A save sends the whole list the form holds with the revision it
-showed; a refused save keeps what was typed, and only a Conflict moves to the stored revision and shows the stored
-numbers. A listed branch is named from the listing or read by id, and is called deleted only on Lore's `deleted` flag:
-a read that fails shows the id as unknown. The merge box of an open request says "given of required approvals for
-target" from the view's `approvals_required`, and that the round limit lifted the number when review asks for more than
-given and no longer blocks; an override shows no number. From a gateway without the fields none of this is drawn.
+showed, and the form carries the number each row was drawn with (`shown-<id>`). A refused save keeps what was typed and
+those numbers. On a Conflict nothing is written and the form is drawn again at the stored revision with both changes: a
+row the user left alone takes the stored number or goes away, a stored row the form lacks is added, and a row the user
+changed, added or removed stays the user's, with a note when somebody else changed it too. The banner names what
+changed meanwhile and says when the merge holds more than 50 branches. A posted shown number that is no number of
+approvals makes the row count as typed, so no change is lost unseen. A listed branch is named from the listing or read
+by id, and is called deleted only on Lore's `deleted` flag: a read that fails shows the id as unknown. The merge box of
+an open request says "given of required approvals for target" from the view's `approvals_required`, and that the round
+limit lifted the number when review asks for more than given and no longer blocks, or blocks on changes requested
+without the sentence about missing approvals; an override shows no number. From a gateway without the fields none of
+this is drawn.
 
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
 for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not

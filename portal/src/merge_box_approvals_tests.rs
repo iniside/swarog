@@ -59,6 +59,35 @@ async fn the_round_limit_lifts_the_number_and_the_box_says_so() {
 }
 
 #[tokio::test]
+async fn beside_changes_requested_the_approvals_line_is_red_only_until_the_round_limit() {
+    for (round_limit, class, text) in [
+        (1, "ok", "0 of 2 approvals for main: round limit reached"),
+        (20, "err", "0 of 2 approvals for main"),
+    ] {
+        let f = fixture().await;
+        f.round_limit(round_limit);
+        f.asks_of_main(2);
+        let bob = json!({ "user_id": "bob-id", "handle": "Bob#5678", "state": "changes_requested", "current": true, "rounds": 1 });
+        f.gateway
+            .state
+            .lock()
+            .unwrap()
+            .reviews
+            .reviewers
+            .insert(f.mine.clone(), vec![bob]);
+        let shown = f.own_box().await;
+        assert!(shown.contains("Changes requested"), "{shown}");
+        let at = shown.find(text).unwrap_or_else(|| panic!("{text} missing: {shown}"));
+        let line = &shown[shown[..at].rfind(r#"<div class="mbox-check "#).unwrap()..];
+        assert!(
+            line.starts_with(&format!(r#"<div class="mbox-check {class}">"#)),
+            "{line}"
+        );
+        assert_eq!(shown.contains("round limit reached"), round_limit == 1, "{shown}");
+    }
+}
+
+#[tokio::test]
 async fn a_branch_that_asks_for_none_says_so() {
     let f = fixture().await;
     f.asks_of_main(0);

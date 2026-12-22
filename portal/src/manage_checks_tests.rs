@@ -8,8 +8,14 @@ use super::{body, fixture, location, Fixture, REPO};
 
 impl Fixture {
     async fn save_checks(&self, contexts: &str, shown_revision: i64) -> axum::response::Response {
+        self.save_checks_over("", contexts, shown_revision).await
+    }
+
+    /// Posts the box `contexts` typed over the list `shown`.
+    async fn save_checks_over(&self, shown: &str, contexts: &str, shown_revision: i64) -> axum::response::Response {
         let form = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("contexts", contexts)
+            .append_pair("shown", shown)
             .append_pair("shown_revision", &shown_revision.to_string())
             .finish();
         let path = format!("/r/{REPO}/required-checks");
@@ -87,26 +93,75 @@ async fn a_name_that_is_not_allowed_is_refused_with_its_line_and_nothing_is_writ
 }
 
 #[tokio::test]
-async fn a_list_changed_since_it_was_shown_keeps_what_was_typed_and_shows_the_stored_one() {
+async fn a_list_changed_since_it_was_shown_is_merged_with_what_was_typed() {
     let f = fixture(&["read", "admin"]).await;
-    f.gateway.state.lock().unwrap().reviews.required_checks = (names(&["tests/integration"]), 2);
-    let response = f.save_checks("build/win64", 1).await;
+    let store = |list: &[&str], revision| {
+        f.gateway.state.lock().unwrap().reviews.required_checks = (names(list), revision);
+    };
+    store(&["build", "lint", "docs"], 1);
+    let page = f.settings_page().await;
+    assert!(
+        panel(&page).contains("name=\"shown\" value=\"build\nlint\ndocs\""),
+        "{page}"
+    );
+
+    // The user takes docs out and adds unit; somebody else takes lint out and adds e2e.
+    store(&["build", "docs", "e2e"], 2);
+    let response = f
+        .save_checks_over("build\r\nlint\r\ndocs", "build\r\nlint\r\nunit", 1)
+        .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let page = body(response).await.replace("&#x2f;", "/");
+    let page = body(response).await;
     let shown = panel(&page);
     for text in [
-        "Someone changed the required checks since you opened this page. Nothing was saved.",
-        "build/win64</textarea>",
-        r#"Stored now: <span class="mono">tests/integration</span>"#,
+        "Someone changed the required checks since you opened this page. Nothing was saved. Changed meanwhile: e2e \
+         added, lint removed. The box now holds their changes and yours: check it and save again.",
+        "build\nunit\ne2e</textarea>",
+        r#"Stored now: <span class="mono">build</span>, <span class="mono">docs</span>, <span class="mono">e2e</span>"#,
+        "name=\"shown\" value=\"build\ndocs\ne2e\"",
         r#"name="shown_revision" value="2""#,
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert_eq!(
-        f.stored_checks(),
-        (names(&["tests/integration"]), 2),
-        "nothing is written"
+    assert_eq!(f.stored_checks().1, 2, "nothing is written");
+
+    // A second conflict merges again.
+    store(&["docs", "e2e"], 3);
+    let response = f.save_checks_over("build\ndocs\ne2e", "build\nunit\ne2e", 2).await;
+    let page = body(response).await;
+    assert!(panel(&page).contains("\nunit\ne2e</textarea>"), "{page}");
+    let response = f.save_checks_over("docs\ne2e", "unit\ne2e", 3).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(f.stored_checks(), (names(&["unit", "e2e"]), 4));
+}
+
+#[tokio::test]
+async fn a_merge_never_loses_a_name_over_a_shown_list_that_is_none_and_says_when_it_holds_too_many() {
+    let f = fixture(&["read", "admin"]).await;
+    let stored: Vec<String> = (0..20).map(|n| format!("check-{n}")).collect();
+    f.gateway.state.lock().unwrap().reviews.required_checks = (stored.clone(), 2);
+    let response = f.save_checks_over(" <b>", "mine", 1).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let page = body(response).await;
+    let shown = panel(&page);
+    assert!(
+        shown.contains(&format!("mine\n{}</textarea>", stored.join("\n"))),
+        "{shown}"
     );
+    assert!(
+        shown.contains("That makes 21 checks, at most 20 are allowed: remove some first."),
+        "{shown}"
+    );
+    assert!(!shown.contains("&lt;b"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_refused_save_keeps_the_shown_list() {
+    let f = fixture(&["read", "admin"]).await;
+    let response = f.save_checks_over("build\nlint", "build ", 1).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let page = body(response).await;
+    assert!(panel(&page).contains("name=\"shown\" value=\"build\nlint\""), "{page}");
 }
 
 #[tokio::test]

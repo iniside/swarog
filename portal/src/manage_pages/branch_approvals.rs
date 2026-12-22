@@ -1,12 +1,14 @@
 //! The Settings tab's Approvals per branch panel over the numbers `review.rules` answers, and its save
-//! (`review.setBranchApprovals`), which sends the whole list the form holds. The listed branches are read by id and
-//! called deleted only on Lore's own flag.
+//! (`review.setBranchApprovals`), which sends the whole list the form holds. A save refused because the list changed
+//! is answered with a form that holds both changes. The listed branches are read by id and called deleted only on
+//! Lore's own flag.
 
 use std::collections::HashMap;
 
 use axum::body::Bytes;
 use lore_wire::lore::model::v1::Branch;
 
+use super::merged::{merged, merged_banner, Merged};
 use super::*;
 use crate::branch_names::{branch_id, id_of, picker_names};
 use crate::browse_pages::{open_counting, Opened, COUNT_BUDGET};
@@ -23,6 +25,8 @@ const MAX_BRANCHES: usize = 50;
 const MAX_APPROVALS: i64 = 10;
 /// The prefix of a row's number field, before the branch id.
 const ROW: &str = "approvals-";
+/// The prefix of the hidden field with the number a row was drawn over, before the branch id.
+const SHOWN: &str = "shown-";
 
 const UNAVAILABLE: &str = "Approvals per branch are unavailable right now. Try again later.";
 
@@ -43,8 +47,12 @@ struct Row {
     /// What the row's labels call the branch.
     what: String,
     value: String,
+    /// The number of the list at the form's revision, which the form sends back; none when that list lacks the branch.
+    shown: Option<i64>,
     remove: bool,
     invalid: bool,
+    /// What somebody else did to a row the user changed too.
+    note: Option<String>,
 }
 
 /// The Approvals per branch panel as drawn.
@@ -73,7 +81,10 @@ pub(super) struct ApprovalsForm {
 struct Typed {
     branch: String,
     value: String,
+    /// As [`Row::shown`]; none also for a posted text that is no number of approvals.
+    shown: Option<i64>,
     remove: bool,
+    note: Option<String>,
 }
 
 /// What a refused save leaves for the panel.
@@ -83,6 +94,8 @@ pub(super) struct RefusedApprovals {
     add_branch: String,
     add_approvals: String,
     add_invalid: bool,
+    /// The id of the added branch, once it was found.
+    added: Option<String>,
     /// The ids of the rows whose number is out of range.
     invalid: Vec<String>,
     revision: i64,
@@ -137,38 +150,145 @@ async fn known(opened: &Opened<'_>, ids: &[&str]) -> HashMap<String, Known> {
     known
 }
 
-fn row(id: &str, known: Option<&Known>, value: String, remove: bool, invalid: bool) -> Row {
-    let (name, state, what) = match known {
-        Some(Known::Live(name)) => (Some(name.clone()), "", name.clone()),
-        Some(Known::Deleted) => (None, "deleted", format!("the deleted branch {id}")),
-        Some(Known::Unknown) | None => (None, "unknown", format!("the unread branch {id}")),
+fn row(typed: Typed, known: Option<&Known>, invalid: bool) -> Row {
+    let (name, state) = match known {
+        Some(Known::Live(name)) => (Some(name.clone()), ""),
+        Some(Known::Deleted) => (None, "deleted"),
+        Some(Known::Unknown) | None => (None, "unknown"),
     };
     Row {
-        id: id.to_string(),
         name,
         state,
-        what,
-        value,
-        remove,
+        what: what(&typed.branch, known),
+        id: typed.branch,
+        value: typed.value,
+        shown: typed.shown,
+        remove: typed.remove,
         invalid,
+        note: typed.note,
     }
 }
 
-/// The stored numbers as the conflict banner lists them.
-fn stored_line(stored: &BranchApprovals, known: &HashMap<String, Known>) -> String {
-    let named: Vec<String> = stored
+/// What a sentence calls branch `id`.
+fn what(id: &str, known: Option<&Known>) -> String {
+    match known {
+        Some(Known::Live(name)) => name.clone(),
+        Some(Known::Deleted) => format!("the deleted branch {id}"),
+        Some(Known::Unknown) | None => format!("the unread branch {id}"),
+    }
+}
+
+/// The row of a stored number.
+fn stored_row(stored: &BranchApproval) -> Typed {
+    Typed {
+        branch: stored.branch.clone(),
+        value: stored.approvals.to_string(),
+        shown: Some(stored.approvals),
+        remove: false,
+        note: None,
+    }
+}
+
+/// How somebody else changed the number of the branch called `what`; none when it is the shown one.
+fn change(what: &str, shown: Option<i64>, stored: Option<i64>) -> Option<String> {
+    match (shown, stored) {
+        (None, Some(now)) => Some(format!("{what} added with {now}")),
+        (Some(_), None) => Some(format!("{what} removed")),
+        (Some(was), Some(now)) if was != now => Some(format!("{what} from {was} to {now}")),
+        _ => None,
+    }
+}
+
+/// What a row the user changed says of the stored list: another number there, or none.
+fn note(typed: &Typed, stored: Option<i64>, known: Option<&Known>) -> String {
+    match stored {
+        Some(now) if typed.remove => format!("Someone else set this to {now}. Saving removes it."),
+        Some(now) => format!("Someone else set this to {now}. Saving writes your number."),
+        None => {
+            let gone = match typed.shown {
+                Some(_) => "Someone else removed this number.",
+                None => "This branch has no stored number.",
+            };
+            if matches!(known, Some(Known::Deleted)) {
+                format!("{gone} The branch is deleted, so it cannot be added again: tick Remove.")
+            } else {
+                format!("{gone} Saving adds yours.")
+            }
+        }
+    }
+}
+
+/// Moves a save refused by a Conflict onto the `stored` list, keeping what the user changed, and says in its banner what
+/// somebody else did.
+fn merge(refused: &mut RefusedApprovals, stored: &BranchApprovals, known: &HashMap<String, Known>) {
+    let mut numbers: HashMap<&str, i64> = stored
         .branches
         .iter()
-        .map(|b| match known.get(&b.branch) {
-            Some(Known::Live(name)) => format!("{name} {}", b.approvals),
-            _ => format!("{} {}", b.branch, b.approvals),
-        })
+        .map(|b| (b.branch.as_str(), b.approvals))
         .collect();
-    if named.is_empty() {
-        "no branch has its own number".to_string()
-    } else {
-        named.join(", ")
+    // An added branch the form or the stored list has too is that row, changed.
+    if let Some(added) = refused.added.take() {
+        let row = refused.rows.iter_mut().find(|row| row.branch == added);
+        if row.is_some() || numbers.contains_key(added.as_str()) {
+            refused.add_branch.clear();
+            let value = std::mem::take(&mut refused.add_approvals);
+            match row {
+                Some(row) => (row.value, row.remove) = (value, false),
+                None => refused.rows.push(Typed {
+                    branch: added,
+                    value,
+                    shown: None,
+                    remove: false,
+                    note: None,
+                }),
+            }
+        }
     }
+    let mut changes = Vec::new();
+    let mut rows = Vec::new();
+    for mut row in std::mem::take(&mut refused.rows) {
+        let known = known.get(&row.branch);
+        let now = numbers.remove(row.branch.as_str());
+        changes.extend(change(&what(&row.branch, known), row.shown, now));
+        let typed = number(&row.value);
+        match (merged(&row.shown, &typed.filter(|_| !row.remove), &now), now) {
+            (Merged::Stored, None) => continue,
+            (Merged::Typed { .. }, None) if row.remove => continue,
+            (Merged::Stored, Some(now)) => {
+                (row.value, row.remove, row.note) = (now.to_string(), false, None);
+            }
+            (Merged::Typed { clash }, _) => {
+                row.note = (clash || now.is_none()).then(|| note(&row, now, known));
+                // Under a ticked Remove, a number the user left alone still follows the stored one.
+                if let Some(now) = now.filter(|_| typed == row.shown) {
+                    row.value = now.to_string();
+                }
+            }
+        }
+        row.shown = now;
+        rows.push(row);
+    }
+    for added in stored
+        .branches
+        .iter()
+        .filter(|b| numbers.contains_key(b.branch.as_str()))
+    {
+        changes.extend(change(
+            &what(&added.branch, known.get(&added.branch)),
+            None,
+            Some(added.approvals),
+        ));
+        rows.push(stored_row(added));
+    }
+    let held = rows.iter().filter(|row| !row.remove).count() + usize::from(!refused.add_branch.is_empty());
+    refused.rows = rows;
+    refused.revision = stored.revision;
+    refused.banner = Some(merged_banner(
+        "these numbers",
+        &changes,
+        "The form",
+        (held > MAX_BRANCHES).then_some((held, MAX_BRANCHES, "branches")),
+    ));
 }
 
 /// The panel over the stored list in `rules` (none: the rules were not read) and a refused save; none from a gateway
@@ -176,7 +296,7 @@ fn stored_line(stored: &BranchApprovals, known: &HashMap<String, Known>) -> Stri
 pub(super) async fn approvals_form(
     opened: &Opened<'_>,
     rules: Option<&RepositoryRules>,
-    refused: Option<RefusedApprovals>,
+    mut refused: Option<RefusedApprovals>,
 ) -> Option<ApprovalsForm> {
     let stored = match rules {
         Some(rules) => Some(rules.branch_approvals.as_ref()?),
@@ -206,48 +326,31 @@ pub(super) async fn approvals_form(
     if let Some(stored) = stored {
         form.count = Some(stored.branches.len());
         form.revision = stored.revision;
-    }
-    match refused {
-        None => {
-            form.rows = stored
-                .iter()
-                .flat_map(|s| &s.branches)
-                .map(|b| row(&b.branch, known.get(&b.branch), b.approvals.to_string(), false, false))
-                .collect();
+        // Any other refusal keeps the revision and the numbers the entries were typed against.
+        if let Some(refused) = refused.as_mut().filter(|refused| refused.conflict) {
+            merge(refused, stored, &known);
         }
+    }
+    let mut invalid = Vec::new();
+    let rows: Vec<Typed> = match refused {
+        None => stored.iter().flat_map(|s| &s.branches).map(stored_row).collect(),
         Some(refused) => {
-            form.rows = refused
-                .rows
-                .into_iter()
-                .map(|typed| {
-                    let invalid = refused.invalid.contains(&typed.branch);
-                    row(
-                        &typed.branch,
-                        known.get(&typed.branch),
-                        typed.value,
-                        typed.remove,
-                        invalid,
-                    )
-                })
-                .collect();
             form.add_branch = refused.add_branch;
             form.add_approvals = refused.add_approvals;
             form.add_invalid = refused.add_invalid;
             form.banner = refused.banner;
-            // Only a conflict, which shows the stored list, moves to its revision: any other refusal keeps the one
-            // the entries were typed against.
-            match stored {
-                Some(stored) if refused.conflict => {
-                    form.banner = Some(Banner::err(format!(
-                        "Someone changed these numbers since you opened this page. Nothing was saved. Stored now: {}. \
-                         Your entries are still in the form: check them and save again.",
-                        stored_line(stored, &known)
-                    )));
-                }
-                _ => form.revision = refused.revision,
-            }
+            form.revision = refused.revision;
+            invalid = refused.invalid;
+            refused.rows
         }
-    }
+    };
+    form.rows = rows
+        .into_iter()
+        .map(|typed| {
+            let (known, invalid) = (known.get(&typed.branch), invalid.contains(&typed.branch));
+            row(typed, known, invalid)
+        })
+        .collect();
     let held: Vec<&str> = form.rows.iter().map(|r| r.id.as_str()).collect();
     let free = opened
         .branches
@@ -314,6 +417,11 @@ async fn wanted(
     if !typed.invalid.is_empty() || typed.add_invalid {
         return Err(Refusal::invalid(out_of_range()));
     }
+    if wanted.len() + usize::from(adds) > MAX_BRANCHES {
+        return Err(Refusal::invalid(format!(
+            "At most {MAX_BRANCHES} branches can have their own number. Nothing was saved. Remove one to add another."
+        )));
+    }
     let Some(approvals) = approvals.filter(|_| adds) else {
         return Ok(wanted);
     };
@@ -321,11 +429,6 @@ async fn wanted(
         return Err(Refusal::invalid(
             "Choose the branch the number is for. Nothing was saved.",
         ));
-    }
-    if wanted.len() >= MAX_BRANCHES {
-        return Err(Refusal::invalid(format!(
-            "At most {MAX_BRANCHES} branches can have their own number. Nothing was saved. Remove one to add another."
-        )));
     }
     let branch = match open_counting(portal, Some(session), id, false).await {
         Ok(opened) => branch_of(&opened, name).await,
@@ -344,6 +447,7 @@ async fn wanted(
             "{name} already has a number. Nothing was saved."
         )));
     }
+    typed.added = Some(branch.clone());
     wanted.push(BranchApproval { branch, approvals });
     Ok(wanted)
 }
@@ -363,11 +467,17 @@ pub(super) async fn set_branch_approvals(
             Err(response) => return *response,
         };
     let removed = fields.all("remove");
+    let shown: HashMap<&str, i64> = fields
+        .prefixed(SHOWN)
+        .filter_map(|(branch, value)| Some((branch, number(value)?)))
+        .collect();
     let rows: Vec<Typed> = fields
         .prefixed(ROW)
         .map(|(branch, value)| Typed {
             branch: branch.to_string(),
             value: value.to_string(),
+            shown: shown.get(branch).copied(),
+            note: None,
             remove: removed.iter().any(|r| r == branch),
         })
         .collect();
@@ -399,7 +509,7 @@ pub(super) async fn set_branch_approvals(
             tracing::warn!("set branch approvals on {id} refused: {error}");
             typed.conflict = matches!(error, OpError::Conflict(_));
             let (status, text) = match &error {
-                // The banner is written over the stored list; this one stays when it cannot be read.
+                // Merging writes its own banner; this one stays when the stored list cannot be read.
                 OpError::Conflict(_) => (
                     StatusCode::CONFLICT,
                     "Someone changed these numbers since you opened this page. Nothing was saved. The stored numbers \
