@@ -124,7 +124,7 @@ Tests:
 - Shares, the six and Other, unknown extensions, whole names such as `Dockerfile`, linked entries, a repository with no known file.
 - Ten requests at once make one scan; a second view reads the cache; a new revision scans again.
 - A slow scan leaves the page fast and shows later; one past the entry limit shows no bar and is not scanned again at once.
-- A failed scan is tried again after 60 seconds, a timed-out one is not; neither marks the page stale. A third scan at once is refused.
+- A failed scan is tried again after 60 seconds, a timed-out one after 10 minutes, and until then no revision of that repository is scanned; a pinned page starts no scan; neither marks the page stale. A third scan at once is refused.
 
 Done when `verifyctl test` is green for `portal` and the page matches the mockup.
 
