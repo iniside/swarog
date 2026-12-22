@@ -5,6 +5,8 @@
 //! listable, `store.order_refunded` cancels an unshipped shipment, and `user.deleted` plants a
 //! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows. The
 //! address book (`saved_addresses`) is the user's own list; an order keeps a copy of its address.
+//! An order's email (`order_emails`) is part of its address: written and deleted with it, and read
+//! only through the wire-only `Shipments::address_for`.
 
 mod address;
 mod address_book;
@@ -48,6 +50,11 @@ CREATE TABLE IF NOT EXISTS shipping.addresses (
 	country     text        NOT NULL,
 	phone       text        NOT NULL,
 	updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS shipping.order_emails (
+	order_id text CONSTRAINT order_emails_pkey PRIMARY KEY REFERENCES shipping.addresses (order_id) ON DELETE CASCADE,
+	email    text NOT NULL CHECK (octet_length(email) BETWEEN 1 AND 320)
 );
 
 CREATE TABLE IF NOT EXISTS shipping.saved_addresses (
@@ -265,6 +272,8 @@ impl Module for ShippingModule {
 
 #[cfg(test)]
 mod address_book_tests;
+#[cfg(test)]
+mod email_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

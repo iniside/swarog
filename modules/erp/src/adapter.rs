@@ -115,7 +115,10 @@ pub(crate) struct NewSalesOrder {
     pub(crate) reference: String,
     pub(crate) customer: String,
     pub(crate) address: Address,
+    /// Where the customer wants to hear about the order, for the customer record.
+    pub(crate) email: Option<String>,
     pub(crate) currency: String,
+    /// What the customer paid for, the delivery included.
     pub(crate) lines: Vec<OrderLine>,
 }
 

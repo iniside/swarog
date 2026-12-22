@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::projection;
-use crate::tests::{address, cleanup, fire, kit, order, uid, user, uuid, wait_parked, Kit, DB_LOCK};
+use crate::tests::{address, cleanup, fire, kit, order, to, uid, user, uuid, wait_parked, Kit, DB_LOCK};
 
 fn entry(label: &str, is_default: bool) -> AddressEntry {
     AddressEntry {
@@ -264,7 +264,7 @@ async fn an_order_keeps_its_address_when_the_book_changes() {
     let saved = add(&k, &me, "home", false).await;
     let id = order(&k, &me);
     k.delivery
-        .set_address(me.clone(), id.clone(), saved.address.clone())
+        .set_address(me.clone(), id.clone(), saved.address.clone(), None)
         .await
         .unwrap();
 
@@ -274,9 +274,12 @@ async fn an_order_keeps_its_address_when_the_book_changes() {
         .unwrap();
     assert_eq!(
         k.shipments.address_for(id.clone()).await.unwrap(),
-        Some(saved.address.clone())
+        Some(to(saved.address.clone()))
     );
     k.delivery.delete_address(me, saved.id).await.unwrap();
-    assert_eq!(k.shipments.address_for(id.clone()).await.unwrap(), Some(saved.address));
+    assert_eq!(
+        k.shipments.address_for(id.clone()).await.unwrap(),
+        Some(to(saved.address))
+    );
     cleanup(&pool, &id).await;
 }

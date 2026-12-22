@@ -412,6 +412,7 @@ impl ErpAdapter for OdooErp {
             "city": a.city,
             "country_id": country,
             "phone": or_false(&a.phone),
+            "email": or_false(order.email.as_deref().unwrap_or_default()),
             "ref": reference,
         });
         let found = rpc

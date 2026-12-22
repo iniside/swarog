@@ -49,6 +49,7 @@ pub(crate) const NAV_ATTENTION: &str = "nav.attention";
 
 pub(crate) const SET_KEY: &str = "set-api-key";
 pub(crate) const SYNC_NOW: &str = "sync-now";
+pub(crate) const RETRY_JOB: &str = "retry-job";
 pub(crate) const LOAD_DEMO: &str = "fake-load-demo";
 pub(crate) const ADD_PRODUCT: &str = "fake-add-product";
 pub(crate) const EDIT_PRODUCT: &str = "fake-edit-product";
@@ -381,6 +382,14 @@ pub(crate) fn manifest() -> Manifest {
                 10,
                 Then::Invoke,
             ),
+            action(
+                RETRY_JOB,
+                ActionPoint::TableRow(JOBS.to_string()),
+                "Try again",
+                "refresh",
+                10,
+                Then::Invoke,
+            ),
             ActionDecl {
                 min_role: Role::Admin,
                 ..action(
@@ -427,6 +436,10 @@ SELECT order_id, state, attempts, COALESCE(last_error, ''), \
        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
   FROM erp.order_jobs WHERE state IN ('attention', 'parked') OR (state = 'pending' AND attempts > 0) \
  ORDER BY updated_at DESC LIMIT $1";
+
+const RETRY_JOB_SQL: &str = "\
+UPDATE erp.order_jobs SET state = 'pending', next_attempt_at = now(), updated_at = now() \
+ WHERE order_id = $1 AND state = 'parked'";
 
 const SKIPPED_SQL: &str = "\
 SELECT external_ref, reason, to_char(seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
@@ -644,6 +657,11 @@ impl ErpAdmin {
             .into_iter()
             .map(|(order_id, state, attempts, error, updated)| {
                 let tone = if state == "pending" { Tone::Warn } else { Tone::Err };
+                let (item, actions) = if state == "parked" {
+                    (Some(order_id.clone()), vec![RETRY_JOB.to_string()])
+                } else {
+                    (None, Vec::new())
+                };
                 row(
                     vec![
                         text(CellKind::Mono, order_id),
@@ -652,8 +670,8 @@ impl ErpAdmin {
                         opt(CellKind::Mono, Some(error)),
                         text(CellKind::Time, updated),
                     ],
-                    None,
-                    Vec::new(),
+                    item,
+                    actions,
                 )
             })
             .collect();
@@ -744,6 +762,22 @@ impl ErpAdmin {
         ))
     }
 
+    async fn retry_job(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let order_id = item(req.item.as_deref())?;
+        let retried = sqlx::query(RETRY_JOB_SQL)
+            .bind(order_id)
+            .execute(&self.svc.pool)
+            .await
+            .map_err(internal)?
+            .rows_affected();
+        if retried == 0 {
+            return Err(Error::conflict("erp: this order job is not parked"));
+        }
+        Ok(done(format!(
+            "Order {order_id} is sent to the ERP again within a few seconds"
+        )))
+    }
+
     async fn set_key(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let setup = self.setup()?;
         let Some(kek) = &setup.kek else {
@@ -813,6 +847,7 @@ impl Provider for ErpAdmin {
         match req.action.as_str() {
             SET_KEY => self.set_key(&req).await,
             SYNC_NOW => self.sync_now().await,
+            RETRY_JOB => self.retry_job(&req).await,
             LOAD_DEMO => {
                 self.fake_only()?;
                 self.load_demo().await

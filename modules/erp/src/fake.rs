@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use storeapi::LocalText;
 
-use shippingapi::Address;
+use shippingapi::{Address, OrderAddress};
 
 use crate::adapter::{
     DonePicking, ErpAdapter, ErpError, ErpMedia, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState,
@@ -227,13 +227,17 @@ impl ErpAdapter for FakeErp {
     }
 
     async fn create_sales_order(&self, order: &NewSalesOrder) -> Result<String, ErpError> {
+        let customer = OrderAddress {
+            address: order.address.clone(),
+            email: order.email.clone(),
+        };
         sqlx::query_scalar(
             "INSERT INTO erp.fake_sales_orders (reference, customer, address, currency, lines) \
              VALUES ($1, $2, $3::jsonb, $4, $5::jsonb) RETURNING id",
         )
         .bind(&order.reference)
         .bind(&order.customer)
-        .bind(json(&order.address)?)
+        .bind(json(&customer)?)
         .bind(&order.currency)
         .bind(json(&order.lines)?)
         .fetch_one(&self.pool)

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use bus::TxHandler;
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
-use shippingapi::{Address, Delivery, ShipmentStatus, Shipments, SOURCE_ADMIN};
+use shippingapi::{Address, Delivery, OrderAddress, ShipmentStatus, Shipments, SOURCE_ADMIN};
 use sqlx::PgPool;
 use storeapi::{Fulfillment, Orders};
 use testdb::test_pool;
@@ -151,10 +151,15 @@ pub(crate) fn address(recipient: &str) -> Address {
     }
 }
 
+/// What the ERP reads for an order set to `address` without an email.
+pub(crate) fn to(address: Address) -> OrderAddress {
+    OrderAddress { address, email: None }
+}
+
 pub(crate) async fn shipment(k: &Kit, owner: &Identity) -> String {
     let id = order(k, owner);
     k.delivery
-        .set_address(owner.clone(), id.clone(), address("Jan"))
+        .set_address(owner.clone(), id.clone(), address("Jan"), None)
         .await
         .unwrap();
     id
@@ -272,12 +277,20 @@ async fn another_users_order_is_refused() {
         (owner.clone(), uuid()),
         (owner.clone(), "not-an-id".to_string()),
     ] {
-        let e = k.delivery.set_address(who, order_id, address("Eve")).await.unwrap_err();
+        let e = k
+            .delivery
+            .set_address(who, order_id, address("Eve"), None)
+            .await
+            .unwrap_err();
         assert_eq!(e.status, Status::NotFound);
     }
     assert_eq!(stored(&pool, &id).await, None);
 
-    let s = k.delivery.set_address(owner, id.clone(), address("Jan")).await.unwrap();
+    let s = k
+        .delivery
+        .set_address(owner, id.clone(), address("Jan"), None)
+        .await
+        .unwrap();
     assert_eq!(s.status, ShipmentStatus::Awaiting);
     assert_eq!(stored(&pool, &id).await, Some(("awaiting".into(), String::new())));
     assert_eq!(events(&pool, &id).await, 1);
@@ -319,12 +332,16 @@ async fn set_address_checks_the_address_and_the_caller() {
         },
     ];
     for a in bad {
-        let e = k.delivery.set_address(owner.clone(), id.clone(), a).await.unwrap_err();
+        let e = k
+            .delivery
+            .set_address(owner.clone(), id.clone(), a, None)
+            .await
+            .unwrap_err();
         assert_eq!(e.status, Status::Invalid);
     }
     let e = k
         .delivery
-        .set_address(Identity::none(), id.clone(), address("x"))
+        .set_address(Identity::none(), id.clone(), address("x"), None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
@@ -338,25 +355,25 @@ async fn set_address_replaces_the_address_until_the_shipment_moves() {
     let owner = user();
     let id = shipment(&k, &owner).await;
     k.delivery
-        .set_address(owner.clone(), id.clone(), address("Anna"))
+        .set_address(owner.clone(), id.clone(), address("Anna"), None)
         .await
         .unwrap();
     assert_eq!(
         k.shipments.address_for(id.clone()).await.unwrap(),
-        Some(address("Anna"))
+        Some(to(address("Anna")))
     );
     assert_eq!(events(&pool, &id).await, 1);
 
     record(&k, &id, ShipmentStatus::Shipped, "T-1", "k1").await.unwrap();
     let e = k
         .delivery
-        .set_address(owner, id.clone(), address("Late"))
+        .set_address(owner, id.clone(), address("Late"), None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
     assert_eq!(
         k.shipments.address_for(id.clone()).await.unwrap(),
-        Some(address("Anna"))
+        Some(to(address("Anna")))
     );
     assert_eq!(k.shipments.address_for(uuid()).await.unwrap(), None);
     cleanup(&pool, &id).await;
@@ -372,7 +389,7 @@ async fn a_refunded_order_gets_no_shipment() {
     mark_refunded(&k, &id).await;
     let e = k
         .delivery
-        .set_address(owner, id.clone(), address("Jan"))
+        .set_address(owner, id.clone(), address("Jan"), None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
@@ -394,7 +411,7 @@ async fn my_shipments_lists_only_paid_orders() {
     let late = order(&k, &owner);
     mark_paid(&k, &late, &owner).await;
     k.delivery
-        .set_address(owner.clone(), late.clone(), address("Jan"))
+        .set_address(owner.clone(), late.clone(), address("Jan"), None)
         .await
         .unwrap();
     paid.push(late);
@@ -473,7 +490,11 @@ async fn purge_removes_the_address_and_keeps_the_status_rows() {
     assert!(swept);
 
     let again = order(&k, &gone);
-    let e = k.delivery.set_address(gone, again, address("Jan")).await.unwrap_err();
+    let e = k
+        .delivery
+        .set_address(gone, again, address("Jan"), None)
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::NotFound);
     cleanup(&pool, &id).await;
     cleanup(&pool, &other).await;
@@ -491,7 +512,7 @@ async fn set_address_parked_behind_an_uncommitted_tombstone_sees_it() {
 
     let delivery = k.delivery.clone();
     let (who, order_id) = (doomed.clone(), id.clone());
-    let racer = tokio::spawn(async move { delivery.set_address(who, order_id, address("Jan")).await });
+    let racer = tokio::spawn(async move { delivery.set_address(who, order_id, address("Jan"), None).await });
     wait_parked(&pool, &doomed, 1, || racer.is_finished()).await;
     purge.commit().await.unwrap();
 

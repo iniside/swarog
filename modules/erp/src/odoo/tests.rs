@@ -28,6 +28,7 @@ fn order(currency: &str) -> NewSalesOrder {
         reference: "order-1".into(),
         customer: "user-1".into(),
         address: address(),
+        email: Some("jan@x.io".into()),
         currency: currency.into(),
         lines: vec![
             OrderLine {
@@ -264,6 +265,7 @@ async fn creating_a_sales_order_sends_the_order_id_the_lines_at_the_paid_price_a
     assert_eq!(partner["ref"], "swarog:user-1/order-1");
     assert_eq!(partner["country_id"], 166);
     assert_eq!(partner["street2"], false);
+    assert_eq!(partner["email"], "jan@x.io");
     assert_eq!(seen[7].body["domain"], json!([["id", "=", 42]]));
     assert_eq!(
         seen[6].body["vals_list"][0],
@@ -329,6 +331,7 @@ async fn a_retried_create_reuses_the_order_partner_and_writes_the_current_addres
     );
     let mut moved = order("PLN");
     moved.address.city = "Krakow".into();
+    moved.email = None;
     assert_eq!(adapter.create_sales_order(&moved).await.unwrap(), "42");
     let seen = odoo.seen();
     let creates = seen.iter().filter(|r| r.path == "/json/2/res.partner/create").count();
@@ -336,6 +339,7 @@ async fn a_retried_create_reuses_the_order_partner_and_writes_the_current_addres
     let write = seen.iter().find(|r| r.path == "/json/2/res.partner/write").unwrap();
     assert_eq!(write.body["ids"], json!([55]));
     assert_eq!(write.body["vals"]["city"], "Krakow");
+    assert_eq!(write.body["vals"]["email"], false, "an email taken back is cleared");
     assert_eq!(write.body["vals"]["ref"], "swarog:user-1/order-1");
     let create = seen.iter().rfind(|r| r.path == "/json/2/sale.order/create").unwrap();
     assert_eq!(create.body["vals_list"][0]["partner_id"], 55);

@@ -35,6 +35,8 @@ pub const MAX_CITY_BYTES: usize = 100;
 pub const COUNTRY_CODE_BYTES: usize = 2;
 /// Byte cap on `Address::phone`.
 pub const MAX_PHONE_BYTES: usize = 32;
+/// Byte cap on the email of `Delivery::set_address`, trimmed.
+pub const MAX_EMAIL_BYTES: usize = 320;
 /// Byte cap on a tracking number.
 pub const MAX_TRACKING_BYTES: usize = 128;
 /// Byte cap on an idempotency key.
@@ -75,6 +77,17 @@ pub struct Address {
     /// ISO 3166-1 alpha-2 country code, two ASCII uppercase letters.
     pub country: String,
     pub phone: String,
+}
+
+/// Where the fulfilling side sends an order and whom it writes to. `Shipments` answers it, no
+/// operation of `Delivery` does. On the wire the email stands beside the fields of `Address` and is
+/// left out when there is none, so a peer that knows only one of the two shapes decodes the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderAddress {
+    #[serde(flatten)]
+    pub address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// What a user saves in the address book, all of it at once: a body that leaves a field out is
@@ -143,9 +156,10 @@ pub trait Shipments: Send + Sync {
         idempotency_key: String,
     ) -> Result<(), Error>;
 
-    /// The delivery address of the order; `Ok(None)` when none is set (or it was purged).
+    /// The delivery address of the order with the email given for it; `Ok(None)` when no address is
+    /// set (or it was purged).
     #[retry_safe]
-    async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error>;
+    async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error>;
 }
 
 /// The customer's side of shipping. Each method takes the caller's identity as the leading
@@ -156,8 +170,14 @@ pub trait Delivery: Send + Sync {
     /// Sets the delivery address of the caller's own order and creates its `awaiting` shipment
     /// on the first call. Another user's or an unknown order is `Status::NotFound`; an order
     /// whose shipment is past `awaiting` is `Status::Conflict`. An `address` that breaks the
-    /// rules on `Address` is `Status::Invalid`. Retry-safe because it
-    /// replaces the address with the given value.
+    /// rules on `Address` is `Status::Invalid`.
+    ///
+    /// `email` is where the customer wants to hear about this order. It is trimmed and its ASCII letters
+    /// are lowered; one that is not a bare email address, or is longer than `MAX_EMAIL_BYTES`, is
+    /// `Status::Invalid`. No operation of this trait answers it.
+    ///
+    /// Retry-safe because each call replaces the address and the email together: without an `email`, or
+    /// with a blank one, the order keeps none.
     #[http(
         verb = "PUT",
         path = "/shipping/orders/{id}/address",
@@ -166,7 +186,13 @@ pub trait Delivery: Send + Sync {
         path_args(order_id = "id")
     )]
     #[retry_safe]
-    async fn set_address(&self, identity: Identity, order_id: String, address: Address) -> Result<Shipment, Error>;
+    async fn set_address(
+        &self,
+        identity: Identity,
+        order_id: String,
+        address: Address,
+        email: Option<String>,
+    ) -> Result<Shipment, Error>;
 
     /// The caller's shipments, one page, newest first. A paged read starts at an empty
     /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above

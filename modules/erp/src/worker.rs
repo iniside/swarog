@@ -30,8 +30,9 @@ WITH due AS ( \
 ) \
 UPDATE erp.order_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
        next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
-  FROM due WHERE j.order_id = due.order_id \
-RETURNING j.order_id, j.user_id, j.currency, j.lines::text, j.refunded_at IS NOT NULL, j.attempts, j.generation";
+  FROM due LEFT JOIN erp.order_job_deliveries d ON d.order_id = due.order_id WHERE j.order_id = due.order_id \
+RETURNING j.order_id, j.user_id, j.currency, j.total, j.lines::text, d.method_key, d.price, d.erp_ref, \
+          j.refunded_at IS NOT NULL, j.attempts, j.generation";
 
 const FINISH_JOB_SQL: &str = "\
 UPDATE erp.order_jobs SET \
@@ -67,14 +68,61 @@ UPDATE erp.order_jobs SET sent_at = COALESCE(sent_at, now()), updated_at = now()
  WHERE order_id = $1 AND generation = $2";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct JobDelivery {
+    pub(crate) method_key: String,
+    pub(crate) price: i64,
+    pub(crate) erp_ref: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedJob {
     pub(crate) order_id: String,
     pub(crate) user_id: String,
     pub(crate) currency: String,
+    pub(crate) total: i64,
     pub(crate) lines: Option<String>,
+    pub(crate) delivery: Option<JobDelivery>,
     pub(crate) refunded: bool,
     pub(crate) attempts: i32,
     pub(crate) generation: i32,
+}
+
+const BY_HAND: &str = "create the sales order in the ERP with the order id as its customer reference, then try again";
+
+impl ClaimedJob {
+    /// The lines of the sales order, the delivery among them when it cost anything; they add up to the
+    /// amount paid. Otherwise why the job parks: the ERP never gets a smaller order than was paid.
+    fn sales_lines(&self) -> Result<Vec<OrderLine>, String> {
+        let mut lines: Vec<OrderLine> = match self.lines.as_deref().map(serde_json::from_str) {
+            Some(Ok(lines)) => lines,
+            Some(Err(e)) => return Err(format!("unreadable order lines: {e}")),
+            None => return Err("the job has no paid order lines".into()),
+        };
+        if let Some(d) = self.delivery.as_ref().filter(|d| d.price > 0) {
+            let Some(erp_ref) = &d.erp_ref else {
+                return Err(format!(
+                    "delivery method {:?} was paid for and names no ERP product; {BY_HAND}",
+                    d.method_key
+                ));
+            };
+            lines.push(OrderLine {
+                external_ref: erp_ref.clone(),
+                quantity: 1,
+                unit_price: d.price,
+            });
+        }
+        let sum: i128 = lines
+            .iter()
+            .map(|l| i128::from(l.quantity) * i128::from(l.unit_price))
+            .sum();
+        if sum != i128::from(self.total) {
+            return Err(format!(
+                "the customer paid {}, but the lines and the delivery add up to {sum} (minor units of {}); {BY_HAND}",
+                self.total, self.currency
+            ));
+        }
+        Ok(lines)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,7 +185,19 @@ impl Service {
     }
 
     pub(crate) async fn claim_job(&self, only: Option<&str>) -> Result<Option<ClaimedJob>, Error> {
-        type Row = (String, String, String, Option<String>, bool, i32, i32);
+        type Row = (
+            String,
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            bool,
+            i32,
+            i32,
+        );
         let row: Option<Row> = sqlx::query_as(CLAIM_JOB_SQL)
             .bind(JOB_LEASE.as_secs_f64())
             .bind(only)
@@ -145,11 +205,29 @@ impl Service {
             .await
             .map_err(internal)?;
         Ok(row.map(
-            |(order_id, user_id, currency, lines, refunded, attempts, generation)| ClaimedJob {
+            |(
                 order_id,
                 user_id,
                 currency,
+                total,
                 lines,
+                method_key,
+                price,
+                erp_ref,
+                refunded,
+                attempts,
+                generation,
+            )| ClaimedJob {
+                order_id,
+                user_id,
+                currency,
+                total,
+                lines,
+                delivery: method_key.zip(price).map(|(method_key, price)| JobDelivery {
+                    method_key,
+                    price,
+                    erp_ref,
+                }),
                 refunded,
                 attempts,
                 generation,
@@ -198,10 +276,9 @@ impl Service {
             }
             Some(so) => confirm(adapter, so.id).await,
             None => {
-                let lines: Vec<OrderLine> = match job.lines.as_deref().map(serde_json::from_str) {
-                    Some(Ok(lines)) => lines,
-                    Some(Err(e)) => return Outcome::Park(format!("unreadable order lines: {e}")),
-                    None => return Outcome::Park("the job has no paid order lines".into()),
+                let lines = match job.sales_lines() {
+                    Ok(lines) => lines,
+                    Err(why) => return Outcome::Park(why),
                 };
                 match self.buyer_purged(&job.user_id).await {
                     Ok(true) => return Outcome::AddressPurged,
@@ -212,15 +289,16 @@ impl Service {
                     Ok(s) => s.clone(),
                     Err(e) => return Outcome::Retry(e.msg),
                 };
-                let address = match shipping_call(shipments.address_for(job.order_id.clone())).await {
-                    Ok(Some(address)) => address,
+                let to = match shipping_call(shipments.address_for(job.order_id.clone())).await {
+                    Ok(Some(to)) => to,
                     Ok(None) => return Outcome::WaitForAddress,
                     Err(o) => return o,
                 };
                 let order = NewSalesOrder {
                     reference: job.order_id.clone(),
                     customer: job.user_id.clone(),
-                    address,
+                    address: to.address,
+                    email: to.email,
                     currency: job.currency.clone(),
                     lines,
                 };

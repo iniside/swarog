@@ -116,7 +116,7 @@ pub const MAX_DELETE_TICKET_BYTES: usize = 128;
 /// The one spelling of a password identity's email: trimmed and ASCII-lowercased, so
 /// `A@x.io` and `a@x.io` are one account. Every password path calls it before the cap.
 pub(crate) fn normalize_email(email: &str) -> String {
-    email.trim().to_ascii_lowercase()
+    emailaddress::normalize(email)
 }
 
 /// Why a password account was not created.

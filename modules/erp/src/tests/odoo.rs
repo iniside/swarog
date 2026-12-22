@@ -84,7 +84,9 @@ fn retried_job() -> ClaimedJob {
         order_id: uuid(),
         user_id: uuid(),
         currency: "PLN".into(),
+        total: 4_500,
         lines: Some(r#"[{"external_ref":"FURN_0001","quantity":1,"unit_price":4500}]"#.into()),
+        delivery: None,
         refunded: false,
         attempts: 2,
         generation: 2,
@@ -288,6 +290,7 @@ async fn a_deleted_users_erp_customer_is_anonymized_once_and_a_failure_backs_off
             reference: order.clone(),
             customer: user.clone(),
             address: address(),
+            email: Some("jan@x.io".into()),
             currency: "PLN".into(),
             lines: Vec::new(),
         })
@@ -299,13 +302,14 @@ async fn a_deleted_users_erp_customer_is_anonymized_once_and_a_failure_backs_off
 
     k.svc.drain_anonymize(10_000).await.unwrap();
     assert!(anonymized(&pool, &user).await);
-    let recipient: String =
-        sqlx::query_scalar("SELECT address->>'recipient' FROM erp.fake_sales_orders WHERE reference = $1")
-            .bind(&order)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(recipient, crate::adapter::ANONYMIZED_NAME);
+    let (recipient, email): (String, Option<String>) = sqlx::query_as(
+        "SELECT address->>'recipient', address->>'email' FROM erp.fake_sales_orders WHERE reference = $1",
+    )
+    .bind(&order)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((recipient.as_str(), email), (crate::adapter::ANONYMIZED_NAME, None));
 
     let down = Service::new(pool.clone());
     let _ = down.adapter.set(Arc::new(AnonymizeDown));

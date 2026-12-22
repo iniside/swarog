@@ -128,6 +128,38 @@ fn wire_types_round_trip() {
 }
 
 #[test]
+fn an_address_set_without_an_email_still_decodes() {
+    let mut wire = json!({"address": Address::default()});
+    let old: delivery_rpc::SetAddressRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(old.email, None);
+    wire["email"] = json!("ann@x.io");
+    let new: delivery_rpc::SetAddressRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(new.email.as_deref(), Some("ann@x.io"));
+}
+
+#[test]
+fn the_wire_answer_decodes_on_a_peer_that_knows_no_email_and_from_one() {
+    let address = Address {
+        recipient: "Ann".into(),
+        city: "Warsaw".into(),
+        ..Address::default()
+    };
+    let old_answer = serde_json::to_value(&address).unwrap();
+    let mut answer = OrderAddress {
+        address: address.clone(),
+        email: None,
+    };
+    assert_eq!(serde_json::to_value(&answer).unwrap(), old_answer);
+    assert_eq!(serde_json::from_value::<OrderAddress>(old_answer).unwrap(), answer);
+
+    answer.email = Some("ann@x.io".into());
+    let wire = serde_json::to_value(&answer).unwrap();
+    assert_eq!(wire["email"], "ann@x.io");
+    assert_eq!(serde_json::from_value::<Address>(wire.clone()).unwrap(), address);
+    assert_eq!(serde_json::from_value::<OrderAddress>(wire).unwrap(), answer);
+}
+
+#[test]
 fn an_address_entry_names_every_field() {
     let entry = serde_json::to_value(AddressEntry::default()).unwrap();
     assert!(serde_json::from_value::<AddressEntry>(entry.clone()).is_ok());
@@ -157,6 +189,7 @@ fn caps_are_positive_and_pinned() {
         MAX_POSTAL_CODE_BYTES,
         MAX_CITY_BYTES,
         MAX_PHONE_BYTES,
+        MAX_EMAIL_BYTES,
         MAX_TRACKING_BYTES,
         MAX_IDEMPOTENCY_KEY_BYTES,
         MAX_SOURCE_BYTES,

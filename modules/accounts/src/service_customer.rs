@@ -11,20 +11,9 @@ pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control() || invisiblechars::is_invisible(c)
 }
 
-/// Whether `s`, already normalised, is one bare email address: no name, list, quoting or space.
+/// Whether `s`, already normalised, is one bare email address within the cap.
 pub(crate) fn is_email(s: &str) -> bool {
-    let Some((local, domain)) = s.split_once('@') else {
-        return false;
-    };
-    let refused = |c: char| c.is_whitespace() || is_hidden(c) || "@<>()[]\\,;:\"".contains(c);
-    email_within_cap(s)
-        && local.split('.').all(|part| !part.is_empty() && !part.contains(refused))
-        && domain.split('.').all(|label| {
-            !label.is_empty()
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
-        })
+    email_within_cap(s) && emailaddress::is_email(s)
 }
 
 fn text(field: &str, raw: &str, cap: usize) -> Result<String, Error> {

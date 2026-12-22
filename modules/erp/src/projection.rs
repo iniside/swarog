@@ -33,11 +33,17 @@ fn erp_lines(lines: &[Line]) -> Vec<OrderLine> {
         .collect()
 }
 
+// The delivery is kept apart from `lines`: the sync waits for the stock level of every product in `lines`.
 const PAID_SQL: &str = "\
-INSERT INTO erp.order_jobs (order_id, user_id, currency, total, lines) VALUES ($1, $2, $3, $4, $5::jsonb) \
-ON CONFLICT (order_id) DO UPDATE SET user_id = EXCLUDED.user_id, currency = EXCLUDED.currency, \
-       total = EXCLUDED.total, lines = EXCLUDED.lines, updated_at = now() \
- WHERE order_jobs.lines IS NULL";
+WITH job AS ( \
+  INSERT INTO erp.order_jobs (order_id, user_id, currency, total, lines) VALUES ($1, $2, $3, $4, $5::jsonb) \
+  ON CONFLICT (order_id) DO UPDATE SET user_id = EXCLUDED.user_id, currency = EXCLUDED.currency, \
+         total = EXCLUDED.total, lines = EXCLUDED.lines, updated_at = now() \
+   WHERE order_jobs.lines IS NULL \
+  RETURNING order_id \
+) \
+INSERT INTO erp.order_job_deliveries (order_id, method_key, price, erp_ref) \
+SELECT order_id, $6, $7, $8 FROM job WHERE $6::text IS NOT NULL";
 
 const REFUNDED_SQL: &str = "\
 INSERT INTO erp.order_jobs (order_id, refunded_at) VALUES ($1, now()) \
@@ -60,6 +66,9 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &storeevents::Orde
         .bind(&e.currency)
         .bind(e.total)
         .bind(lines)
+        .bind(e.delivery.as_ref().map(|d| &d.key))
+        .bind(e.delivery.as_ref().map(|d| d.price))
+        .bind(e.delivery.as_ref().and_then(|d| d.erp_ref.as_ref()))
         .execute(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;

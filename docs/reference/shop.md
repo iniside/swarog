@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
-| `shipping` (`modules/shipping`) | Delivery address, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
 
@@ -47,8 +47,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
 ## The order loop
 
 1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
-   product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
-   order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
+   product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**. `PUT /shipping/orders/{id}/address` sets the delivery address and the optional `email` (**The order's email**); `shipping`
+   checks the order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
    of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
    returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
    reservation expiry and the provider session expiry.
@@ -63,7 +63,7 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    not pay it: the order gets the `payment_mismatch` reason and the operator refunds.
 3. **ERP sales order.** `erp` writes an outbox row for the order in the delivery transaction. Its worker waits for the
    delivery address, searches the ERP for the order id, then creates and confirms the sales order, so a retry makes no
-   duplicate (`modules/erp/src/lib.rs:1-9`).
+   duplicate (`modules/erp/src/lib.rs:1-9`). What the sales order holds is under **The delivery in the ERP order**.
 4. **Picking, shipped.** On the `erp-sync` schedule `erp` reports a done outgoing picking to
    `Shipments::record_status` as `shipped`. Without an ERP the operator marks the shipment shipped, with a tracking
    number, on the Shop → Shipping admin page. `notifications` sends a `shipping.shipped` notice
@@ -220,7 +220,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 | Price, currency | minor units, tax included, 0 to 1,000,000,000; an ISO 4217 code |
 | Free from | optional, minor units, at least 1; empty is never free |
 | Estimated days | 0 to 90, counted from the payment |
-| ERP product | optional, 128 bytes: the reference of the ERP product the delivery is sold as. No public read answers it |
+| ERP product | 128 bytes: the reference of the ERP product the delivery is sold as. A method with a price above zero is not switched on without one. No public read answers it |
 | On | a new method starts switched off |
 
 - **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
@@ -244,6 +244,36 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   when; the audit log records each action and its operator, not the values.
 - `GET /store/delivery-methods` (`store.listDeliveryMethods`) answers the methods that are on, by currency, price and key: key,
   `names` in both languages, `price`, `currency`, `free_from` when there is one, and `estimated_days`.
+
+### The delivery in the ERP order
+
+- `erp` keeps the delivery of a paid order in `erp.order_job_deliveries`, beside the job. When its price is above zero the sales
+  order gets one more line: the method's ERP product, quantity 1, the price the order paid. A free delivery adds no line. This holds
+  for both adapters, and a retry finds the sales order by the order id, so it adds no second line.
+- **The sum is checked first.** Before it creates the sales order the job compares the amount paid with its lines plus the
+  delivery (`ClaimedJob::sales_lines` in `modules/erp/src/worker.rs`). When they differ, or a paid delivery names no ERP product, the job
+  parks and the ERP gets nothing.
+- **A reference the ERP does not know** parks the job with a message that names it. Create the product in Odoo with that internal
+  reference, then press "Try again" on the job in Shop → ERP, "Order jobs needing attention" (role operator or admin; only a parked job has the button).
+  The fake ERP takes any reference, as it does for products.
+- When the job says to create the sales order in the ERP, make it there with the order id as its customer reference and press
+  "Try again": the job finds it, confirms it if it is a draft in the order's currency, and adds nothing to it. The customer record you
+  make for it has no reference of ours, so `ERP_ANONYMIZE_ON_DELETE` never reaches it: when the user is deleted, clear it by hand.
+- In Odoo make the delivery product a service with a price-included tax (or none), like the products. The sync lists storable products only, so
+  a service does not appear in the shop.
+
+### The order's email
+
+- **No page may send an email with an address before every gateway and shipping process runs the release that added it.** An older
+  process drops the email, or replaces the address and leaves the earlier email in place.
+- `PUT /shipping/orders/{id}/address` takes `email` beside `address`. It is trimmed, its ASCII letters are lowered, and it must be one bare
+  address of at most 320 bytes: the rule of the account's contact email (`shared/email-address`).
+- **Each call replaces the address and the email together.** A call without `email`, or with a blank one, leaves the order without
+  one, so a page that lets the customer edit the address sends the email again.
+- It is kept in `shipping.order_emails`, written in the address's transaction. Only the wire-only `Shipments::address_for` answers it, as an
+  optional field beside those of the address, so an older `shipping` or `erp` process still decodes. No public operation, event, log or error text holds it.
+- Both adapters write it to the ERP's customer record of the order (Odoo: `email` of the `res.partner`). It is read when the
+  sales order is made; a later change does not reach the ERP.
 
 ### Refunds and chargebacks
 
@@ -449,11 +479,11 @@ masked (SWG-525).
 ## Personal data
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
-  user's addresses, those of the orders and those of the address book; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
+  user's addresses, those of the orders with their emails and those of the address book; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
-  worker anonymize the customer records it created in the ERP. The ERP keeps its sales documents.
+  worker anonymize the customer records it created in the ERP, the email included. The ERP keeps its sales documents.
 
 ## Proof
 

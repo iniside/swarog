@@ -154,7 +154,7 @@ fn method_form(current: Option<&StoredMethod>) -> FormSpec {
             required: false,
             mono: true,
             help: Some(
-                "Reference of the ERP product the delivery is sold as. Odoo needs one for a method with a price."
+                "Reference of the ERP product the delivery is sold as. A method with a price needs one to be on."
                     .to_string(),
             ),
             ..line("erp_ref", "ERP product", now.and_then(|m| m.erp_ref.clone()))

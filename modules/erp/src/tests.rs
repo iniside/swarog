@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::Error;
-use shippingapi::{Address, ShipmentStatus, Shipments};
+use shippingapi::{Address, OrderAddress, ShipmentStatus, Shipments};
 use sqlx::PgPool;
 use storeapi::{CatalogFeed, MediaDecl, MediaFile, MediaListOutcome, ProductDecl, StockLevel, MAX_TITLE_BYTES};
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
@@ -23,7 +23,7 @@ type Report = (String, ShipmentStatus, String, String, String);
 
 #[derive(Default)]
 struct FakeShipments {
-    addresses: Mutex<HashMap<String, Address>>,
+    addresses: Mutex<HashMap<String, OrderAddress>>,
     reports: Mutex<Vec<Report>>,
     unavailable_once_for: Mutex<Option<String>>,
 }
@@ -56,7 +56,7 @@ impl Shipments for FakeShipments {
         Ok(())
     }
 
-    async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error> {
+    async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
         Ok(self.addresses.lock().unwrap().get(&order_id).cloned())
     }
 }
@@ -384,11 +384,15 @@ impl Kit {
     }
 
     fn set_address(&self, order_id: &str) {
-        self.shipments
-            .addresses
-            .lock()
-            .unwrap()
-            .insert(order_id.into(), address());
+        self.set_contact(order_id, None);
+    }
+
+    fn set_contact(&self, order_id: &str, email: Option<&str>) {
+        let to = OrderAddress {
+            address: address(),
+            email: email.map(str::to_owned),
+        };
+        self.shipments.addresses.lock().unwrap().insert(order_id.into(), to);
     }
 
     async fn run_with(&self, adapter: &dyn ErpAdapter, order_id: &str) -> bool {
@@ -759,6 +763,7 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
 }
 
 pub(crate) mod catalogue;
+mod delivery;
 pub(crate) mod details;
 pub(crate) mod families;
 mod media;

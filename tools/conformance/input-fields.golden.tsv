@@ -389,6 +389,7 @@ shipping.setAddress	address.line2	external
 shipping.setAddress	address.phone	external
 shipping.setAddress	address.postal_code	external
 shipping.setAddress	address.recipient	external
+shipping.setAddress	email	external
 shipping.setAddress	order_id	external
 shipping.updateAddress	address_id	external
 shipping.updateAddress	entry.address.city	external

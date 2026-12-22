@@ -1,7 +1,8 @@
 use opsapi::{Error, Identity};
 use shippingapi::{
-    Address, Shipment, ShipmentPage, ShipmentStatus, COUNTRY_CODE_BYTES, DEFAULT_PAGE_LIMIT, MAX_ADDRESS_LINE_BYTES,
-    MAX_CITY_BYTES, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PHONE_BYTES, MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES,
+    Address, OrderAddress, Shipment, ShipmentPage, ShipmentStatus, COUNTRY_CODE_BYTES, DEFAULT_PAGE_LIMIT,
+    MAX_ADDRESS_LINE_BYTES, MAX_CITY_BYTES, MAX_CURSOR_BYTES, MAX_EMAIL_BYTES, MAX_PAGE_LIMIT, MAX_PHONE_BYTES,
+    MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES,
 };
 
 use crate::service::{caller, emit_status, internal, is_uuid_text, lock_live_user, parse_status, Service};
@@ -16,11 +17,18 @@ INSERT INTO shipping.shipments (order_id, user_id, status) VALUES ($1, $2, 'awai
 ON CONFLICT (order_id) DO NOTHING RETURNING tracking";
 
 const UPSERT_ADDRESS_SQL: &str = "\
+WITH kept AS ( \
 INSERT INTO shipping.addresses (order_id, recipient, line1, line2, postal_code, city, country, phone) \
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
 ON CONFLICT (order_id) DO UPDATE SET recipient = EXCLUDED.recipient, line1 = EXCLUDED.line1, \
        line2 = EXCLUDED.line2, postal_code = EXCLUDED.postal_code, city = EXCLUDED.city, \
-       country = EXCLUDED.country, phone = EXCLUDED.phone, updated_at = now()";
+       country = EXCLUDED.country, phone = EXCLUDED.phone, updated_at = now() \
+RETURNING order_id \
+), cleared AS ( \
+DELETE FROM shipping.order_emails WHERE order_id = $1 AND $9::text IS NULL \
+) \
+INSERT INTO shipping.order_emails (order_id, email) SELECT order_id, $9 FROM kept WHERE $9::text IS NOT NULL \
+ON CONFLICT (order_id) DO UPDATE SET email = EXCLUDED.email";
 
 const MY_SHIPMENTS_SQL: &str = "\
 SELECT s.order_id, s.status, s.tracking FROM shipping.shipments s \
@@ -70,6 +78,25 @@ pub(crate) fn check_address(a: &Address) -> Result<(), Error> {
     optional(&a.phone, "phone", MAX_PHONE_BYTES)
 }
 
+/// The email as it is stored; `None` for an absent or blank one. No refusal repeats the value.
+pub(crate) fn checked_email(email: Option<String>) -> Result<Option<String>, Error> {
+    let Some(raw) = email else {
+        return Ok(None);
+    };
+    visible(&raw, "email")?;
+    let email = emailaddress::normalize(&raw);
+    if email.is_empty() {
+        return Ok(None);
+    }
+    if email.len() > MAX_EMAIL_BYTES {
+        return Err(Error::invalid(format!("email must be at most {MAX_EMAIL_BYTES} bytes")));
+    }
+    if !emailaddress::is_email(&email) {
+        return Err(Error::invalid("email is not an email address"));
+    }
+    Ok(Some(email))
+}
+
 pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<&str>, Error> {
     if cursor.is_empty() {
         return Ok(None);
@@ -94,9 +121,11 @@ impl Service {
         identity: Identity,
         order_id: String,
         address: Address,
+        email: Option<String>,
     ) -> Result<Shipment, Error> {
         let user = caller(&identity, "set a delivery address")?;
         check_address(&address)?;
+        let email = checked_email(email)?;
         if !is_uuid_text(&order_id) {
             return Err(Error::not_found("no such order"));
         }
@@ -162,6 +191,7 @@ impl Service {
             .bind(&address.city)
             .bind(&address.country)
             .bind(&address.phone)
+            .bind(&email)
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
@@ -173,26 +203,30 @@ impl Service {
         })
     }
 
-    pub(crate) async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error> {
-        let row: Option<(String, String, String, String, String, String, String)> = sqlx::query_as(
-            "SELECT recipient, line1, line2, postal_code, city, country, phone \
-               FROM shipping.addresses WHERE order_id = $1",
+    pub(crate) async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
+        type Row = (String, String, String, String, String, String, String, Option<String>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, e.email \
+               FROM shipping.addresses a LEFT JOIN shipping.order_emails e USING (order_id) WHERE order_id = $1",
         )
         .bind(&order_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(internal)?;
-        Ok(
-            row.map(|(recipient, line1, line2, postal_code, city, country, phone)| Address {
-                recipient,
-                line1,
-                line2,
-                postal_code,
-                city,
-                country,
-                phone,
-            }),
-        )
+        Ok(row.map(
+            |(recipient, line1, line2, postal_code, city, country, phone, email)| OrderAddress {
+                address: Address {
+                    recipient,
+                    line1,
+                    line2,
+                    postal_code,
+                    city,
+                    country,
+                    phone,
+                },
+                email,
+            },
+        ))
     }
 
     pub(crate) async fn my_shipments(

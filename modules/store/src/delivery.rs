@@ -165,9 +165,13 @@ impl MethodSettings {
             ),
             (
                 "erp_ref",
-                self.erp_ref
-                    .as_ref()
-                    .map_or(Ok(()), |r| check_line("the ERP product", r, MAX_EXTERNAL_REF_BYTES)),
+                match &self.erp_ref {
+                    Some(r) => check_line("the ERP product", r, MAX_EXTERNAL_REF_BYTES),
+                    None if self.active && self.price > 0 => Err(Error::invalid(
+                        "a method with a price needs an ERP product before it is switched on",
+                    )),
+                    None => Ok(()),
+                },
             ),
         ];
         let broken = checks

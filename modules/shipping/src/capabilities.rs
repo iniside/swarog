@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
-use shippingapi::{Address, AddressEntry, Delivery, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments};
+use shippingapi::{
+    Address, AddressEntry, Delivery, OrderAddress, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments,
+};
 
 use crate::service::Service;
 
@@ -17,15 +19,21 @@ impl Shipments for Service {
         Service::record_status(self, order_id, status, tracking, source, idempotency_key).await
     }
 
-    async fn address_for(&self, order_id: String) -> Result<Option<Address>, Error> {
+    async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
         Service::address_for(self, order_id).await
     }
 }
 
 #[async_trait]
 impl Delivery for Service {
-    async fn set_address(&self, identity: Identity, order_id: String, address: Address) -> Result<Shipment, Error> {
-        Service::set_address(self, identity, order_id, address).await
+    async fn set_address(
+        &self,
+        identity: Identity,
+        order_id: String,
+        address: Address,
+        email: Option<String>,
+    ) -> Result<Shipment, Error> {
+        Service::set_address(self, identity, order_id, address, email).await
     }
 
     async fn my_shipments(&self, identity: Identity, cursor: String, limit: i64) -> Result<ShipmentPage, Error> {

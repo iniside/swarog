@@ -135,6 +135,18 @@ async fn an_operator_adds_a_method_and_edits_it_from_what_the_form_shows() {
     assert_eq!(form.revision, Some(1));
     let mut edited = values(&form);
     assert!(!edited.contains_key("key"), "the key never changes");
+    edited.insert("active".into(), "true".into());
+    let out = a.invoke(call(Some(&key), form.revision, &edited)).await.unwrap();
+    let InvokeOutcome::FieldErrors(refused) = out else {
+        panic!("a priced method was switched on without an ERP product: {out:?}");
+    };
+    assert_eq!(
+        refused,
+        input(&[(
+            "erp_ref",
+            "a method with a price needs an ERP product before it is switched on"
+        )])
+    );
     for (k, v) in [("free_from", "20000"), ("erp_ref", "DELIVERY"), ("active", "true")] {
         edited.insert(k.into(), v.into());
     }

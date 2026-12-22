@@ -1,7 +1,8 @@
 //! `erp` — hands paid store orders to the seller's ERP. `store.order_paid` and
 //! `store.order_refunded` write the order outbox in the delivery transaction; the worker, outside
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
-//! order (with the address from `shippingapi::Shipments`), cancels it on refund, and raises an
+//! order (with the address from `shippingapi::Shipments`), whose lines, the paid delivery among them,
+//! add up to the amount paid, cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
 //! customers. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
@@ -61,6 +62,13 @@ CREATE TABLE IF NOT EXISTS erp.order_jobs (
 	last_error      text,
 	created_at      timestamptz NOT NULL DEFAULT now(),
 	updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS erp.order_job_deliveries (
+	order_id   text   CONSTRAINT order_job_deliveries_pkey PRIMARY KEY REFERENCES erp.order_jobs (order_id),
+	method_key text   NOT NULL,
+	price      bigint NOT NULL,
+	erp_ref    text
 );
 
 CREATE TABLE IF NOT EXISTS erp.attention (

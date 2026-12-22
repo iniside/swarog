@@ -33,6 +33,8 @@ accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
 # The zero-width and direction characters an address may not hold.
 invisiblechars = { workspace = true }
+# What counts as one email address, the same as for accounts.
+emailaddress = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

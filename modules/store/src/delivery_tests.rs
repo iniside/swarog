@@ -55,7 +55,6 @@ async fn the_public_read_lists_the_methods_that_are_on_and_never_the_erp_product
     add(&svc, &dear, &settings(1_900)).await;
     let never_free = MethodSettings {
         free_from: None,
-        erp_ref: None,
         ..settings(900)
     };
     add(&svc, &cheap, &never_free).await;
@@ -193,6 +192,29 @@ async fn a_setting_outside_its_rule_is_refused_by_the_module() {
         let e = svc.save_delivery_method(&unique("t-"), None, &m, BY).await.unwrap_err();
         assert_eq!(e.status, Status::Invalid, "{m:?}");
     }
+    let unsold = |price, active| MethodSettings {
+        erp_ref: None,
+        active,
+        ..settings(price)
+    };
+    let nameless = unsold(100, true);
+    assert_eq!(nameless.problems().into_keys().collect::<Vec<_>>(), ["erp_ref"]);
+    let priced = unique("t-");
+    let e = svc
+        .save_delivery_method(&priced, None, &nameless, BY)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.status,
+        Status::Invalid,
+        "a priced method without an ERP product is not switched on"
+    );
+    add(&svc, &priced, &unsold(100, false)).await;
+    let e = svc
+        .save_delivery_method(&priced, Some(1), &nameless, BY)
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Invalid, "nor by an edit");
     for key in ["", "-a", "Courier", "a b", "a_b", "kurier-ż", &"a".repeat(33)] {
         let e = svc.save_delivery_method(key, None, &settings(1), BY).await.unwrap_err();
         assert_eq!(e.status, Status::Invalid, "{key:?}");
@@ -212,6 +234,7 @@ async fn a_setting_outside_its_rule_is_refused_by_the_module() {
     };
     add(&svc, &longest, &edge).await;
     let lowest = MethodSettings {
+        erp_ref: None,
         free_from: Some(1),
         estimated_days: 0,
         ..settings(0)
