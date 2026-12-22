@@ -124,7 +124,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the key `dev-key-storefront`, whose role `dev-storefront` allows only these two ops, for a key that sits in a browser; a
   real host makes its own role and key on the API keys admin page.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
-- **Built storefront app.** With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
+- **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
   `{"api_key": SHOP_APP_API_KEY}`, a key visible to the browser. These routes ask for no key. Without
   `SHOP_APP_DIR` they do not exist; with it, a missing directory or an unset or empty key fails startup. `devctl up
