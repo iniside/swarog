@@ -1,78 +1,12 @@
-//! Route-shape tests for the `shop` module: `GET /shop` serves the embedded page, and
-//! anything else 404s. The page's gateway calls are pinned against the op routes.
+//! Route-shape tests for the `shop` module: what it serves of the built app, and what it refuses.
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use tower::ServiceExt;
-
-use axum::http::header;
+use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use lifecycle::{Context, Module};
+use tower::ServiceExt;
 
-use crate::{test_router, Shop, INDEX_HTML};
-
-#[tokio::test]
-async fn shop_serves_the_storefront_page() {
-    let resp = test_router()
-        .oneshot(Request::builder().uri("/shop").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let content_type = resp
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    assert!(content_type.starts_with("text/html"));
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(bytes, INDEX_HTML.as_bytes());
-}
-
-#[tokio::test]
-async fn other_paths_are_not_found() {
-    for uri in ["/", "/shop/cart", "/nonexistent"] {
-        let resp = test_router()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
-    }
-}
-
-/// The page still mentions the buyer-op routes and wire keys it is written against. The
-/// strings are copied by hand (a demo imports no api crate), so this catches an edit of the
-/// page that drops one, not a rename in the contract crates.
-#[test]
-fn page_uses_the_buyer_op_routes() {
-    for needle in [
-        "/store/products/list",
-        "/store/products/",
-        "/store/checkout",
-        "/shipping/orders/",
-        "/address",
-        "/pay",
-        "/store/orders/list",
-        "/shipping/shipments/list",
-        "idempotency_key",
-        "product_id",
-        "postal_code",
-        "stock.available",
-        "redirect_url",
-        "return_url",
-        "/shop#/orders",
-    ] {
-        assert!(INDEX_HTML.contains(needle), "the page no longer mentions {needle}");
-    }
-}
-
-/// The buyer sees only `StockView.available`: no level, held or reserved count.
-#[test]
-fn page_shows_only_available_stock() {
-    for banned in ["held", "reserved_count", "stock.level", "stock.held"] {
-        assert!(!INDEX_HTML.contains(banned), "the page must not show {banned}");
-    }
-}
+use crate::Shop;
 
 /// The router the module mounts for this config, or `init`'s startup error.
 fn mounted(shop: Shop) -> anyhow::Result<Router> {
@@ -159,6 +93,14 @@ async fn app_paths_redirect_under_the_prefix() {
 }
 
 #[tokio::test]
+async fn paths_outside_the_prefix_are_not_found() {
+    let (_tmp, router) = built_app();
+    for uri in ["/", "/index.html", "/shop", "/nonexistent"] {
+        assert_eq!(fetch(&router, uri).await.0, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn unknown_and_climbing_paths_serve_nothing() {
     let (_tmp, router) = built_app();
     for uri in [
@@ -181,7 +123,6 @@ async fn without_an_app_dir_there_is_no_kovan_route() {
     for uri in ["/kovan", "/kovan/", "/kovan/config.json"] {
         assert_eq!(fetch(&router, uri).await.0, StatusCode::NOT_FOUND, "{uri}");
     }
-    assert_eq!(fetch(&router, "/shop").await.0, StatusCode::OK);
 }
 
 #[test]
@@ -203,16 +144,13 @@ fn a_missing_directory_or_key_fails_startup() {
 
 #[tokio::test]
 async fn every_answer_of_the_shop_refuses_framing_sniffing_and_referrers() {
-    let (_tmp, app) = built_app();
-    let page = mounted(Shop::new(None, None)).unwrap();
-    for (router, uri) in [
-        (&page, "/shop"),
-        (&app, "/shop"),
-        (&app, "/kovan"),
-        (&app, "/kovan/"),
-        (&app, "/kovan/config.json"),
-        (&app, "/kovan/assets/app.js"),
-        (&app, "/kovan/missing.js"),
+    let (_tmp, router) = built_app();
+    for uri in [
+        "/kovan",
+        "/kovan/",
+        "/kovan/config.json",
+        "/kovan/assets/app.js",
+        "/kovan/missing.js",
     ] {
         let resp = router
             .clone()

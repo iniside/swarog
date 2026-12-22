@@ -142,7 +142,7 @@ const MONOLITH_BASE_ENV: &[&str; 33] = &[
     "GOOGLE_TOKEN_URL",
     "ADMIN_DEPLOYMENT_NAME",
     // store registers the fake payment provider only when this is set, so `devctl up monolith`
-    // reaches `/shop` through the operator's shell exactly as the split `store-svc` does.
+    // reaches it through the operator's shell exactly as the split `store-svc` does.
     "STORE_SECRETS_KEK",
     // cmd/server hands these to `demos/shop`, which serves the built storefront app at `/kovan/`.
     "SHOP_APP_DIR",
@@ -316,7 +316,7 @@ impl ProofWebhooksTls {
 }
 
 /// The storefront origins a `begin_payment` return URL may point at: the fleet's public HTTP
-/// port, where the monolith serves `/shop`.
+/// port, where the monolith serves the app at `/kovan/`.
 pub const PROOF_STORE_RETURN_ORIGINS: &str = "http://127.0.0.1:8080,http://localhost:8080";
 
 /// The Lore resource server every fleet flavor declares, in both topologies: lorehub's

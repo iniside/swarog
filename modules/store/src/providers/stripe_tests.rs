@@ -267,7 +267,7 @@ async fn create_checkout_posts_the_session_with_the_order_and_its_expiry() {
         json!({"id": "cs_1", "url": "https://checkout.stripe.com/c/pay/cs_1"}),
     ));
     let expires = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-    let back = "https://shop.test/shop#/orders";
+    let back = "https://shop.test/kovan/#/orders";
     let s = p.create_checkout(&checkout_order(Some(back)), expires).await.unwrap();
     assert_eq!(
         (s.session_id.as_str(), s.redirect_url.as_str()),

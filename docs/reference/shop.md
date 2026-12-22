@@ -2,7 +2,7 @@
 
 The real-world shop sells physical goods. Three modules carry it: `store` (catalog, stock, orders, payments),
 `shipping` (delivery address and shipment status) and `erp` (a sync with the seller's ERP). A fourth, `shop`
-(`demos/shop`), is a demo storefront page. The plan is
+(`demos/shop`), serves the built storefront app. The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
 currency packs, inventory items) is not built. The Stripe provider has its own page:
@@ -15,7 +15,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
-| `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
+| `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
@@ -25,7 +25,7 @@ stock reach `store` through `CatalogFeed`; order facts leave it as the two durab
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
 `mail` (password reset), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
-(`demos/shop/src/lib.rs:1-7`).
+(`demos/shop/src/lib.rs:1-5`).
 
 ### The split
 
@@ -226,8 +226,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
   order** (step 4 of [the cart and checkout plan](../plans/2026-12-22-1605-cart-checkout-plan.md)). An older process would send the ERP
   an order without the delivery the customer paid for.
-- From the first method that is on in a currency, a checkout in it must name one. A caller that sends none, such as the embedded page
-  `GET /shop`, is refused from then on.
+- From the first method that is on in a currency, a checkout in it must name one. A caller that sends none is refused from then on.
 - **Checkout.** `POST /store/checkout` takes the method's key as `delivery_method` and the total the page showed as `shown_total`, both
   optional. The method is read in the transaction that makes the order; its key, names, price for this order and ERP product are kept in
   `store.order_deliveries` (`modules/store/src/order_delivery.rs`), so a later edit changes no order. `orders.total` is the lines plus
@@ -265,6 +264,14 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   provider, `begin_payment` at another one is still a 409.
 
 ### Ordering in the storefront app
+
+A customer buys in the live app at `/kovan/#/`: the cart (`#/cart`), then the checkout (`#/checkout`: sign in or go on without an
+account, then `#/checkout/address` with the email, `#/checkout/delivery` and `#/checkout/review` with the payment choice), then the
+provider's payment page and the order's page (`#/orders/<id>`).
+
+`POST /store/orders/{id}/pay` answers `redirect_url` in one of two forms. The `fake` provider answers a path on the app's own origin
+(`/store/pay/fake/{session}`); Stripe answers an absolute URL. The app follows an absolute http(s) URL, or a path that stays on its
+origin, and refuses anything else (`payPage` in `UILayout/shop/src/live/orders.ts`).
 
 "Order and pay" on `/checkout/review` (`UILayout/shop/src/live/checkout/placeOrder.ts`) makes a guest when nobody is signed in, then starts the
 checkout with the total shown, sets the address with the email and begins the payment. It returns to `#/orders/<id>` of the app.
@@ -455,12 +462,11 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
-- The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
   `{"api_key": SHOP_APP_API_KEY}`, a key visible to the browser. These routes ask for no key. Without
-  `SHOP_APP_DIR` they do not exist; with it, a missing directory or an unset or empty key fails startup. `/shop` and every
-  `/kovan` answer refuse framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), type sniffing and referrers; no
+  `SHOP_APP_DIR` they do not exist; with it, a missing directory or an unset or empty key fails startup. Every
+  `/kovan` answer refuses framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), type sniffing and referrers; no
   script policy is sent. `devctl up
   monolith` passes both variables through from the shell. The app is `UILayout/shop`'s live build
   (`npm run build:live` writes `dist-live/`; its README).
@@ -551,11 +557,6 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`).
-
-The `/shop` storefront walk passed on 2026-12-21 on a local `devctl` monolith with a dev `STORE_SECRETS_KEK`, the fake ERP
-and the fake provider: sync of a product, stock on `/shop`, buyer registration, cart, checkout with an address, the fake
-provider page, my orders paid, the fake sales order and the stock drop, complete picking with a tracking number, and
-admin Mark delivered showing fulfilled with the tracking number.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`

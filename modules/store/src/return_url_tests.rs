@@ -29,7 +29,7 @@ fn the_allowlist_parses_bare_origins_only() {
         "shop.test",
         "ftp://shop.test",
         "http://",
-        "http://shop.test/shop",
+        "http://shop.test/kovan/",
         "http://shop.test?x",
         "http://user@shop.test",
         "http://shop.test,javascript:alert(1)",
@@ -42,18 +42,18 @@ fn the_allowlist_parses_bare_origins_only() {
 #[test]
 fn a_return_url_passes_only_at_an_allowed_origin() {
     let o = origins();
-    assert_eq!(status(o.check("http://shop.test:8080/shop#/orders")), None);
-    assert_eq!(status(o.check("HTTP://Shop.Test:8080/shop")), None);
+    assert_eq!(status(o.check("http://shop.test:8080/kovan/#/orders")), None);
+    assert_eq!(status(o.check("HTTP://Shop.Test:8080/kovan/")), None);
     assert_eq!(status(o.check("https://other.test")), None);
     for foreign in [
-        "http://evil.test/shop",
-        "http://shop.test/shop",
-        "http://shop.test:8081/shop",
-        "https://shop.test:8080/shop",
+        "http://evil.test/kovan/",
+        "http://shop.test/kovan/",
+        "http://shop.test:8081/kovan/",
+        "https://shop.test:8080/kovan/",
         "http://shop.test:8080.evil.test/",
         "http://shop.test:8080@evil.test/",
-        "//evil.test/shop",
-        "/shop#/orders",
+        "//evil.test/kovan/",
+        "/kovan/#/orders",
         "javascript:alert(1)",
         "",
     ] {
@@ -113,7 +113,7 @@ async fn the_fake_page_sends_the_buyer_back_to_an_allowed_return_url() {
         .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
         .await
         .unwrap();
-    let back = format!("{SHOP}/shop#/orders?a=1&b=2");
+    let back = format!("{SHOP}/kovan/#/orders?a=1&b=2");
     let s = w
         .svc
         .begin_payment(who, o.id.clone(), "fake".into(), Some(back.clone()))
@@ -124,7 +124,7 @@ async fn the_fake_page_sends_the_buyer_back_to_an_allowed_return_url() {
         panic!("an open session renders its page");
     };
     assert!(
-        page.contains("<a href=\"http://shop.test:8080/shop#/orders?a=1&amp;b=2\">Cancel</a>"),
+        page.contains("<a href=\"http://shop.test:8080/kovan/#/orders?a=1&amp;b=2\">Cancel</a>"),
         "{page}"
     );
     let app = crate::webhooks::router(w.svc.clone(), Some(f.clone()));
@@ -161,7 +161,7 @@ async fn a_refused_return_url_opens_no_checkout() {
         .await
         .unwrap();
     let too_long = format!("{SHOP}/{}", "a".repeat(MAX_RETURN_URL_BYTES));
-    for url in ["http://evil.test/shop#/orders".to_owned(), too_long] {
+    for url in ["http://evil.test/kovan/#/orders".to_owned(), too_long] {
         let err = w
             .svc
             .begin_payment(who.clone(), o.id.clone(), "fake".into(), Some(url.clone()))

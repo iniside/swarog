@@ -177,7 +177,7 @@ contract are in [webhooks](webhooks.md).
 
 The real-world shop is a four-module set; setup, order loop and limits are in [shop](shop.md). Entry points:
 `StoreModule` `modules/store/src/lib.rs:328` (`requires` :333, `register` :337), `ShippingModule`
-`modules/shipping/src/lib.rs:107`, `ErpModule` `modules/erp/src/lib.rs:184`, the demo page `demos/shop/src/lib.rs:33`.
+`modules/shipping/src/lib.rs:107`, `ErpModule` `modules/erp/src/lib.rs:184`, the storefront app host `demos/shop/src/lib.rs:21`.
 Copy `PaymentProvider` (`modules/store/src/payments.rs:101`) to add a payment provider and `ErpAdapter`
 (`modules/erp/src/adapter.rs:113`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs:82`).
 

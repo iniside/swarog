@@ -189,8 +189,8 @@ the game modules is defined or tested today.
   never host it; they serve operations only over the internal mTLS edge.
 
 `demos/webui` is a development demo SPA for the accounts flow. It is not shipped
-and is registered only in the monolith. `demos/shop` is the buyer storefront demo
-(`GET /shop`), built and registered the same way.
+and is registered only in the monolith. `demos/shop` serves the built storefront app
+at `/kovan/`, built and registered the same way.
 
 Feature-level status and planned work are tracked in
 [docs/roadmap/feature-tracker.md](docs/roadmap/feature-tracker.md); item-level gaps

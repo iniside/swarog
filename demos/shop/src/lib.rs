@@ -1,17 +1,14 @@
-//! `shop` — a UI-ONLY dev demo module: the buyer's storefront (catalog, product, cart,
-//! checkout with a delivery address, my orders) as one embedded page at the EXACT path
-//! `GET /shop`, next to `webui` at `/`. The page calls only gateway ops of `store` and
-//! `shipping` plus the payment provider's hosted page. When the composition root names a
-//! built storefront app, the module also serves it at `/kovan/`, same origin as those ops,
-//! with its browser API key at `/kovan/config.json`. The module itself holds no state,
-//! no `Requires`, no schema, no events. Monolith-only like `webui`: registered in
-//! `cmd/server`'s own `main`, no `cmd/shop-svc`.
+//! `shop` — a UI-ONLY demo module that serves the built storefront app. When the composition
+//! root names a build directory, the module serves it at `/kovan/`, same origin as the gateway
+//! ops the app calls, with its browser API key at `/kovan/config.json`; otherwise it mounts
+//! nothing. The module itself holds no state, no `Requires`, no schema, no events.
+//! Monolith-only like `webui`: registered in `cmd/server`'s own `main`, no `cmd/shop-svc`.
 
 use std::path::PathBuf;
 
 use axum::http::{header, HeaderValue};
 use axum::middleware::map_response;
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use lifecycle::{Context, Module};
@@ -19,12 +16,6 @@ use tower_http::services::ServeDir;
 
 #[cfg(test)]
 mod tests;
-
-const INDEX_HTML: &str = include_str!("index.html");
-
-async fn index() -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX_HTML)
-}
 
 #[derive(Default)]
 pub struct Shop {
@@ -48,20 +39,18 @@ impl Module for Shop {
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
-        let mut routes = router();
         if let Some(dir) = &self.app_dir {
             anyhow::ensure!(dir.is_dir(), "SHOP_APP_DIR {} is not a directory", dir.display());
             let Some(api_key) = self.app_api_key.as_deref().filter(|key| !key.is_empty()) else {
                 anyhow::bail!("SHOP_APP_DIR is set, so SHOP_APP_API_KEY must be set too");
             };
-            routes = routes.merge(app_router(dir.clone(), api_key.to_string()));
+            ctx.mount(app_router(dir.clone(), api_key.to_string()));
         }
-        ctx.mount(routes);
         Ok(())
     }
 }
 
-/// The page holds a signed-in customer: it may not be framed, sniffed or named in a referrer.
+/// The app holds a signed-in customer: it may not be framed, sniffed or named in a referrer.
 /// `frame-ancestors` is the whole policy; a script policy would have to cover the 3D view.
 async fn protect(mut response: Response) -> Response {
     let headers = response.headers_mut();
@@ -76,10 +65,6 @@ async fn protect(mut response: Response) -> Response {
     response
 }
 
-fn router() -> Router {
-    Router::new().route("/shop", get(index)).layer(map_response(protect))
-}
-
 fn app_router(dir: PathBuf, api_key: String) -> Router {
     let config = serde_json::json!({ "api_key": api_key });
     Router::new()
@@ -88,9 +73,4 @@ fn app_router(dir: PathBuf, api_key: String) -> Router {
         // `ServeDir` sees the path below `/kovan/`, so its own directory redirect needs the prefix.
         .nest_service("/kovan/", ServeDir::new(dir).redirect_path_prefix("/kovan"))
         .layer(map_response(protect))
-}
-
-#[cfg(test)]
-pub(crate) fn test_router() -> Router {
-    router()
 }

@@ -102,8 +102,7 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "webui")]
     mods.push(Box::new(webui::WebUi::new())); // dev demo SPA at GET /; monolith-only (the one sanctioned fortress-svc exception)
     #[cfg(feature = "shop")]
-    // Storefront demo page at GET /shop, and with SHOP_APP_DIR the built app at /kovan/;
-    // monolith-only like webui.
+    // With SHOP_APP_DIR the built storefront app at /kovan/; monolith-only like webui.
     mods.push(Box::new(shop::Shop::new(
         std::env::var_os("SHOP_APP_DIR").map(Into::into),
         std::env::var("SHOP_APP_API_KEY").ok(),

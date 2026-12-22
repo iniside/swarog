@@ -129,8 +129,8 @@ fn begin_payment_without_a_return_url_still_decodes() {
     assert_eq!(old.provider, "fake");
     assert_eq!(old.return_url, None);
     let new: storefront_rpc::BeginPaymentRequest =
-        serde_json::from_value(json!({"provider": "fake", "return_url": "http://shop.test/shop#/orders"})).unwrap();
-    assert_eq!(new.return_url.as_deref(), Some("http://shop.test/shop#/orders"));
+        serde_json::from_value(json!({"provider": "fake", "return_url": "http://shop.test/kovan/#/orders"})).unwrap();
+    assert_eq!(new.return_url.as_deref(), Some("http://shop.test/kovan/#/orders"));
 }
 
 #[test]
