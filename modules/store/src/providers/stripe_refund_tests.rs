@@ -30,7 +30,7 @@ const STATUSES: [(&str, Option<RefundStanding>); 5] = [
 ];
 
 /// A refund as Stripe answers it; `ours` is the store's id in its metadata.
-fn refund(id: &str, ours: Option<&str>, payment: &str, amount: i64, status: &str) -> Value {
+pub(super) fn refund(id: &str, ours: Option<&str>, payment: &str, amount: i64, status: &str) -> Value {
     let metadata = match ours {
         Some(ours) => json!({"order_id": "o1", "refund_id": ours}),
         None => json!({}),
@@ -41,23 +41,23 @@ fn refund(id: &str, ours: Option<&str>, payment: &str, amount: i64, status: &str
     })
 }
 
-fn failed(mut refund: Value) -> Value {
+pub(super) fn failed(mut refund: Value) -> Value {
     refund["status"] = json!("failed");
     refund["failure_reason"] = json!("lost_or_stolen_card");
     refund
 }
 
-fn page(refunds: &[Value], has_more: bool) -> Reply {
+pub(super) fn page(refunds: &[Value], has_more: bool) -> Reply {
     ok(json!({"object": "list", "url": "/v1/refunds", "has_more": has_more, "data": refunds}))
 }
 
-fn intent(payment: &str) -> Reply {
+pub(super) fn intent(payment: &str) -> Reply {
     ok(
         json!({"id": payment, "object": "payment_intent", "currency": CURRENCY.to_ascii_lowercase(), "status": "succeeded"}),
     )
 }
 
-fn error(status: u16, kind: &str, code: Option<&str>) -> Reply {
+pub(super) fn error(status: u16, kind: &str, code: Option<&str>) -> Reply {
     Reply::status(status).body(json!({"error": {"type": kind, "code": code, "message": "no"}}).to_string())
 }
 
@@ -82,7 +82,7 @@ fn posts(rx: &HttpsReceiver) -> Vec<Received> {
     rx.received().into_iter().filter(|r| r.method == "POST").collect()
 }
 
-fn event(kind: &str, object: Value) -> Value {
+pub(super) fn event(kind: &str, object: Value) -> Value {
     json!({"id": unique("evt_"), "type": kind, "data": {"object": object}})
 }
 
@@ -282,14 +282,11 @@ async fn two_standing_refunds_under_one_id_are_unclear() {
     let (rx, p) = double().await;
     let first = refund("re_1", Some("r1"), "pi_1", 100, "succeeded");
     let second = refund("re_2", Some("r1"), "pi_1", 100, "pending");
-    for _ in 0..2 {
-        rx.reply(page(&[second.clone(), first.clone()], false));
-    }
+    rx.reply(page(&[second.clone(), first.clone()], false));
     assert!(matches!(
         p.find_refund(&query()).await,
         Err(ProviderError::Unavailable(_))
     ));
-    assert!(p.list_refunds("pi_1").await.is_err());
     rx.reply(page(&[failed(second), first], false));
     assert_eq!(p.find_refund(&query()).await.unwrap().unwrap().provider_ref, "re_1");
 }
@@ -316,6 +313,10 @@ fn a_refund_event_with_our_id_is_a_refund_fact() {
         );
         let unknown = refund("re_1", Some("r1"), "pi_1", 100, "reversed");
         assert!(event_fact(&event(kind, unknown)).is_err(), "{kind}");
+        // The store refunds by a payment, so a refund without one is foreign whatever its metadata says.
+        let mut no_payment = refund("re_1", Some("r1"), "pi_1", 100, "succeeded");
+        no_payment["payment_intent"] = Value::Null;
+        assert_eq!(event_fact(&event(kind, no_payment)), Ok(None), "{kind}");
         // The store's refund of a whole payment names its order only.
         let mut whole = refund("re_1", None, "pi_1", 100, "failed");
         whole["metadata"] = json!({"order_id": "o1"});
@@ -323,7 +324,7 @@ fn a_refund_event_with_our_id_is_a_refund_fact() {
     }
 }
 
-async fn stripe_shop(pool: &PgPool) -> (Shop, HttpsReceiver, Arc<StripeProvider>) {
+pub(super) async fn stripe_shop(pool: &PgPool) -> (Shop, HttpsReceiver, Arc<StripeProvider>) {
     let s = shop(pool).await;
     let (rx, p) = double().await;
     let p = Arc::new(p);
@@ -331,7 +332,7 @@ async fn stripe_shop(pool: &PgPool) -> (Shop, HttpsReceiver, Arc<StripeProvider>
     (s, rx, p)
 }
 
-async fn deliver(s: &Shop, event: &Value) -> WebhookOutcome {
+pub(super) async fn deliver(s: &Shop, event: &Value) -> WebhookOutcome {
     let body = serde_json::to_vec(event).unwrap();
     s.svc()
         .ingest_webhook(STRIPE, &signed(&body, now()), &body)

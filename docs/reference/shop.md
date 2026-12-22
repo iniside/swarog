@@ -398,11 +398,22 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
   `failed` and frees its part. `refund_failed` then stays until a later refund of the same lines was made.
 - It never changes the order's state and emits no `store.order_refunded`.
 
-While an order has a partial refund that has not failed, a report that its whole payment was returned does not refund
-the order, because parts can add up to the whole. The report is kept in `store.returned_payments`
-(`modules/store/src/returned_payments.rs`), the worker reads every refund of the payment, and money returned outside the
-store's refunds sets `refund_failed` with its amount in `outside_amount`. The `fake` and `stripe` providers make partial
-refunds ([store-stripe](store-stripe.md), Partial refunds).
+A report that the whole payment was returned does not refund the order by itself while the order has a partial refund that
+has not failed, or a failed one the provider had accepted (`provider_ref` is set): parts can add up to the whole, and the
+report can come after they failed. A failed refund without `provider_ref` was surely never made and does not count, so a whole
+refund made in the provider's dashboard then refunds the order at once. The report is kept in `store.returned_payments`
+(`modules/store/src/returned_payments.rs`) and the worker reads every refund of the payment. It ends in one of these:
+
+- Nothing was returned outside the store's refunds: the order stays as it was. A failed refund stays shown as before.
+- Money was returned outside them: `refund_failed` is set, with the amount in `outside_amount`. When it covers the whole
+  payment, the operator requests the whole refund; it sends nothing, and the order becomes `refunded` after one more lookup.
+- That money covers the whole payment, the whole refund was already requested and no partial refund stands: the order
+  becomes `refunded`, with its event and mail.
+- A refund that had failed stands at the provider after all: it is `parked` and its part counts as spent again.
+
+A whole refund requested after an accepted partial one failed goes the same way: its job stays open until the lookup
+shows the money returned, and parks with `refund_failed` when eight attempts did not show it. The `fake` and `stripe`
+providers make partial refunds ([store-stripe](store-stripe.md), Partial refunds).
 
 **Upgrade order.** A store process from before partial refunds queues a whole refund without looking for a partial one.
 All store processes are upgraded before anything can ask for a partial refund.

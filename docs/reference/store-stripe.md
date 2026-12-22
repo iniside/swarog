@@ -50,10 +50,10 @@ within 300 s. The checks run before the body is parsed. These events are acted o
 | `checkout.session.completed`, unpaid | none (an async payment is still running) |
 | `checkout.session.async_payment_succeeded` | paid |
 | `checkout.session.async_payment_failed`, `checkout.session.expired` | none (the expiry job and reconciliation ask `status()`) |
-| `charge.refunded` with `refunded` true | refund of the whole payment (reversal ref: the charge id); for an order with partial refunds only a lookup of them |
+| `charge.refunded` with `refunded` true | refund of the whole payment (reversal ref: the charge id); for an order with partial refunds Stripe had accepted, also failed ones, only a lookup of them |
 | `charge.refunded` for a part | none |
 | `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated` with `metadata.refund_id` | how that partial refund stands |
-| the same four without `metadata.refund_id` | none: a refund of a whole payment, or one made outside the store |
+| the same four without `metadata.refund_id`, with one the store did not give, or without a `payment_intent` | none: a refund of a whole payment, or one made outside the store |
 | `charge.dispute.created` | chargeback (reversal ref: the dispute id) |
 
 **Subscribe a live endpoint to the four refund events before anything can ask for a partial refund** (step 5b of the
@@ -96,7 +96,8 @@ What the store does with the answers is in [shop](shop.md), Refunds and chargeba
   `idempotency_error`, a lock, HTTP 401, 403, 409, 429 and 5xx, a timeout and an unreadable answer are unclear.
 - **Lookup.** The payment's refunds are listed to the last page (at most 1000) and matched by `metadata.refund_id`. An empty
   list counts only when the payment itself can be read. A page that fails or does not say whether more follow, a
-  refund without metadata, and two standing refunds under one id are unclear.
+  refund without metadata, and two standing refunds under one id of the store are unclear. Refunds made outside the store
+  may share a `refund_id`.
 - **Repeat.** Stripe may forget an idempotency key after 24 hours, and then a repeat is a new refund. The store sends again
   only after a lookup found none. Within that time Stripe answers a repeat with the stored first answer, a 500 too, so such
   a refund ends `parked` and an operator has it looked up.

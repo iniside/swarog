@@ -11,7 +11,7 @@ use crate::orders::{flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
 use crate::partial_refund_worker::lock_order_on;
 use crate::partial_refunds::{settle_attention_on, stop_for_chargeback_on};
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
-use crate::returned_payments::note_returned_on;
+use crate::returned_payments::in_parts_on;
 use crate::service::{internal, Service};
 
 /// Hours an `out_of_stock` paid order waits before the store requests its refund; unset or
@@ -47,7 +47,8 @@ pub enum ReversalOutcome {
     Unchanged,
     NotThisPayment,
     Deferred,
-    /// The order has partial refunds: the report was kept for a lookup of them and the order did not move.
+    /// The provider held partial refunds of the order: only a lookup of them says what was returned, and the order
+    /// did not move.
     InParts,
 }
 
@@ -384,10 +385,18 @@ impl Service {
             other => other,
         };
         let (state, error) = match &outcome {
-            JobOutcome::Verified(r) => {
-                self.apply_reversal_on(&mut tx, r).await?;
-                ("done", None)
-            }
+            JobOutcome::Verified(r) => match self.apply_reversal_on(&mut tx, r).await? {
+                // The lookup this started may find that the money did not go back, so the request stays open.
+                ReversalOutcome::InParts if job.kind == "refund" => (
+                    if job.attempts >= MAX_JOB_ATTEMPTS {
+                        "parked"
+                    } else {
+                        "pending"
+                    },
+                    Some("the provider reports the payment as returned; its refunds do not show it yet".to_owned()),
+                ),
+                _ => ("done", None),
+            },
             JobOutcome::Paid(p) => {
                 self.mark_paid_on(&mut tx, p).await?;
                 ("done", None)
@@ -431,12 +440,23 @@ impl Service {
         Ok(outcome)
     }
 
-    /// The one refund and chargeback transition of a whole payment: emits `store.order_refunded` at most once per
-    /// `(order, reason)` and releases the order's committed lines.
+    /// Applies a provider's report of a whole payment, from an event or a status answer.
     pub async fn apply_reversal_on(
         &self,
         conn: &mut PgConnection,
         fact: &VerifiedReversal,
+    ) -> Result<ReversalOutcome, Error> {
+        self.apply_looked_up_on(conn, fact, None).await
+    }
+
+    /// The one refund and chargeback transition of a whole payment: emits `store.order_refunded` at most once per
+    /// `(order, reason)` and releases the order's committed lines. `outside` is what a lookup of the payment's
+    /// refunds, recorded in this transaction, found returned outside the store's partial refunds.
+    pub(crate) async fn apply_looked_up_on(
+        &self,
+        conn: &mut PgConnection,
+        fact: &VerifiedReversal,
+        outside: Option<i64>,
     ) -> Result<ReversalOutcome, Error> {
         sqlx::query(LOCK_ORDER_PRODUCTS_SQL)
             .bind(&fact.order_id)
@@ -489,7 +509,10 @@ impl Service {
         {
             return Ok(ReversalOutcome::NotThisPayment);
         }
-        if matches!(fact.reason, RefundReason::Refund) && state != "refunded" && note_returned_on(conn, fact).await? {
+        if matches!(fact.reason, RefundReason::Refund)
+            && state != "refunded"
+            && in_parts_on(conn, fact, outside).await?
+        {
             return Ok(ReversalOutcome::InParts);
         }
         let inserted = sqlx::query(

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -90,6 +90,24 @@ pub struct ProviderRefund {
     pub amount: i64,
     pub currency: String,
     pub standing: RefundStanding,
+}
+
+impl ProviderRefund {
+    pub(crate) fn stands(&self) -> bool {
+        !matches!(self.standing, RefundStanding::Failed(_))
+    }
+}
+
+/// An error when two standing refunds carry one id of the store: the money moved twice, which an operator must see.
+/// The caller passes only refunds with ids of the store.
+pub(crate) fn made_once<'a>(ours: impl Iterator<Item = &'a ProviderRefund>) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for id in ours.filter(|r| r.stands()).filter_map(|r| r.refund_id.as_ref()) {
+        if !seen.insert(id) {
+            return Err(format!("the provider holds more than one refund under {id}"));
+        }
+    }
+    Ok(())
 }
 
 /// Why a partial refund has no answer. `Refused` says that this one request moved no money and never will, and

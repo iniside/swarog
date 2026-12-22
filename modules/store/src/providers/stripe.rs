@@ -2,7 +2,6 @@
 //! signed in the `Stripe-Signature` header, refunds keyed by the store's idempotency key; a partial
 //! one also carries the store's id in its metadata, by which it is found again. Every call validates `api.stripe.com` through the outbound guard and connects to the validated address.
 
-use std::collections::BTreeSet;
 use std::sync::RwLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +15,7 @@ use storeevents::RefundReason;
 
 use crate::orders::VerifiedPayment;
 use crate::payments::{
-    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
+    made_once, CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
     ProviderSession, RefundQuery, RefundRequest, RefundStanding, StatusQuery, VerifiedEvent, VerifiedReversal,
 };
 
@@ -256,25 +255,6 @@ fn held_refund(refund: &Value) -> Result<ProviderRefund, ProviderError> {
     })
 }
 
-fn stands(refund: &ProviderRefund) -> bool {
-    !matches!(refund.standing, RefundStanding::Failed(_))
-}
-
-/// An error when two standing refunds carry one id of the store: the money moved twice, which an operator must see.
-fn made_once(refunds: &[ProviderRefund]) -> Result<(), ProviderError> {
-    let mut seen = BTreeSet::new();
-    for refund in refunds.iter().filter(|r| stands(r)) {
-        if let Some(id) = &refund.refund_id {
-            if !seen.insert(id) {
-                return Err(ProviderError::Unavailable(format!(
-                    "stripe holds more than one refund under {id}"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The store fact of one verified Stripe event; `None` for an event the store does not act on.
 /// A reversal whose object carries no order id has an empty `order_id`: the ingress finds the
 /// order by its payment.
@@ -304,9 +284,9 @@ pub(crate) fn event_fact(event: &Value) -> Result<Option<ProviderFact>, Provider
             }))
         }
         // Without the store's id it is a refund of a whole payment or one made outside the store: `charge.refunded`
-        // tells of those.
+        // tells of those. The store asks for its own by a payment, so one without it is foreign too.
         "refund.created" | "refund.updated" | "refund.failed" | "charge.refund.updated"
-            if refund_id_of(object).is_some() =>
+            if refund_id_of(object).is_some() && object.get("payment_intent").and_then(id_of).is_some() =>
         {
             Some(ProviderFact::Refund(held_refund(object)?))
         }
@@ -800,16 +780,14 @@ impl PaymentProvider for StripeProvider {
                 ours.push(held_refund(&refund)?);
             }
         }
-        made_once(&ours)?;
-        let at = ours.iter().position(stands).unwrap_or(0);
+        made_once(ours.iter()).map_err(ProviderError::Unavailable)?;
+        let at = ours.iter().position(ProviderRefund::stands).unwrap_or(0);
         Ok(ours.into_iter().nth(at))
     }
 
     async fn list_refunds(&self, payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
         let refunds = self.refunds_of(payment_ref).await?;
-        let held: Vec<ProviderRefund> = refunds.iter().map(held_refund).collect::<Result<_, _>>()?;
-        made_once(&held)?;
-        Ok(held)
+        refunds.iter().map(held_refund).collect()
     }
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
@@ -866,3 +844,7 @@ mod tests;
 #[cfg(test)]
 #[path = "stripe_refund_tests.rs"]
 mod refund_tests;
+
+#[cfg(test)]
+#[path = "stripe_returned_tests.rs"]
+mod returned_tests;

@@ -15,7 +15,7 @@ use crate::refunds::MAX_JOB_ATTEMPTS;
 use crate::tests::DB_LOCK;
 use crate::{RefundAnswers, ReversalOutcome, VerifiedPayment, VerifiedReversal};
 
-async fn refunded_events(pool: &PgPool, order_id: &str) -> i64 {
+pub(crate) async fn refunded_events(pool: &PgPool, order_id: &str) -> i64 {
     asyncevents::testing::events_count(pool, "store.order_refunded", "order_id", order_id)
         .await
         .unwrap()
@@ -163,7 +163,7 @@ async fn a_lookup_that_keeps_failing_is_shown_and_goes_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_whole_refund_at_the_provider_beside_only_failed_parts_keeps_its_path() {
+async fn a_whole_refund_at_the_provider_beside_a_part_it_never_accepted_keeps_its_path() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;
     let s = shop(&pool).await;
@@ -171,12 +171,13 @@ async fn a_whole_refund_at_the_provider_beside_only_failed_parts_keeps_its_path(
     deliver_events(&s, &f);
     let (o, fact) = paid_at_fake(&s, &f).await;
     let part = asked(&s, &ask(&o, &[(0, 1)], UNIT, 0)).await;
-    run(&s, &pool, &o.id).await;
-    f.fail_refund(&part.id, "the account is closed").await.unwrap();
-    assert!(flagged(&s, &o.id).await);
-    f.refund_outside(&fact.payment_ref, TOTAL, &fact.currency)
+    f.refund_outside(&fact.payment_ref, TOTAL - 1, &fact.currency)
         .await
         .unwrap();
+    run(&s, &pool, &o.id).await;
+    assert_eq!(state_of(&pool, &part).await, "failed", "more than is left is refused");
+    assert!(flagged(&s, &o.id).await);
+    f.refund_outside(&fact.payment_ref, 1, &fact.currency).await.unwrap();
     assert_eq!(order(s.svc(), &o.id).await.state, OrderState::Refunded);
     assert_eq!(refunded_events(&pool, &o.id).await, 1);
     assert_eq!(returned(&pool, &o.id).await, None);

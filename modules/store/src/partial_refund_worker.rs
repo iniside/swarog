@@ -92,6 +92,11 @@ UPDATE store.partial_refunds SET state = $2, provider_ref = $3, last_error = $4,
        updated_at = now() \
  WHERE id = $1";
 
+const TAKE_BACK_SQL: &str = "\
+UPDATE store.partial_refunds SET state = 'parked', generation = generation + 1, updated_at = now(), \
+       last_error = 'the provider holds this refund, which had failed' \
+ WHERE id = ANY($1) AND state = 'failed'";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedRefund {
     pub(crate) id: String,
@@ -310,6 +315,21 @@ pub(crate) async fn record_standing_on(
         .await
         .map_err(internal)?;
     settle_attention_on(conn, order_id).await
+}
+
+/// Parks refunds that had failed before the provider was asked and that it says stand after all: their money counts
+/// as spent again and an operator sees them. Only a lookup may say so, an event can be older than the failure. The
+/// caller holds the order's lock and settles its attention.
+pub(crate) async fn take_back_on(conn: &mut PgConnection, refund_ids: &[String]) -> Result<(), Error> {
+    if refund_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(TAKE_BACK_SQL)
+        .bind(refund_ids)
+        .execute(conn)
+        .await
+        .map_err(internal)?;
+    Ok(())
 }
 
 impl Service {
