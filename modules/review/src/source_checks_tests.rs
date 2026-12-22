@@ -285,6 +285,7 @@ async fn a_restored_branch_takes_its_head_so_old_approvals_do_not_count() {
                 mr.source_head.clone(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

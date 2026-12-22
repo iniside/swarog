@@ -19,7 +19,7 @@ use webhooksevents::{DeclaredEventType, DispatchRequested, SourceDeclared, MAX_D
 
 pub(crate) const SOURCE: &str = "review";
 /// Bumped whenever [`declaration`] changes.
-pub(crate) const DECLARED_VERSION: u32 = 1;
+pub(crate) const DECLARED_VERSION: u32 = 2;
 /// The `/readyz` check that is red until a declaration commits, and while a re-declaration fails.
 pub(crate) const READY_CHECK: &str = "review-webhooks-source";
 pub(crate) const REDECLARE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -42,8 +42,14 @@ pub(crate) const TYPES: [(&str, &str); 7] = [
         UPDATED,
         "The author marked a draft ready, set the reviewers or edited the title or description.",
     ),
-    (COMMENTED, "A comment was added to a merge request."),
-    (REVIEWED, "A reviewer approved or requested changes."),
+    (
+        COMMENTED,
+        "A comment was added to a merge request, alone or as part of a review.",
+    ),
+    (
+        REVIEWED,
+        "A review was sent: an approval, a request for changes or comments without a verdict.",
+    ),
     (CLOSED, "A merge request was closed."),
     (REOPENED, "A closed merge request was reopened."),
     (
@@ -297,6 +303,7 @@ struct Commenting {
     line: i64,
     side: String,
     revision: String,
+    review_id: String,
 }
 
 #[derive(Serialize)]
@@ -311,6 +318,7 @@ struct Reviewing {
     body: String,
     body_truncated: bool,
     comment_id: String,
+    review_id: String,
 }
 
 /// `closed` and `reopened`: the actor only.
@@ -400,6 +408,7 @@ impl Fact for Commented {
             line: self.line,
             side: self.side.clone(),
             revision: self.revision.clone(),
+            review_id: self.review_id.clone(),
         };
         public(COMMENTED, &self.repository, payload, |p| {
             Some((&mut p.body, &mut p.body_truncated))
@@ -420,6 +429,7 @@ impl Fact for Reviewed {
             body: self.body.clone(),
             body_truncated: false,
             comment_id: self.comment_id.clone(),
+            review_id: self.review_id.clone(),
         };
         public(REVIEWED, &self.repository, payload, |p| {
             Some((&mut p.body, &mut p.body_truncated))

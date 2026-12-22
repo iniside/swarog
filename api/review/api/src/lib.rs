@@ -151,6 +151,9 @@ pub const VERDICT_APPROVE: &str = "approve";
 /// [`User::review`] verdict that requests changes.
 pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 
+/// [`User::review`] without a verdict: sends drafts and a body, and changes no reviewer and no merge gate.
+pub const VERDICT_COMMENT: &str = "comment";
+
 /// The client-facing review capability. Reads carry their cursor in the REQUEST BODY, so
 /// they are `POST`: the `#[http]` grammar has no query-parameter source. Reads are
 /// `#[retry_safe]`; no write is, since a replayed `edit` or `report_status` could undo a newer one.
@@ -386,17 +389,28 @@ pub trait User: Send + Sync {
     )]
     async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String) -> Result<(), Error>;
 
-    /// Records the caller's verdict ([`VERDICT_APPROVE`] or [`VERDICT_REQUEST_CHANGES`],
-    /// anything else Invalid), adding the caller as a reviewer when it is not one; the
+    /// Records the caller's verdict ([`VERDICT_APPROVE`] or [`VERDICT_REQUEST_CHANGES`]; anything else but
+    /// [`VERDICT_COMMENT`], below, is Invalid), adding the caller as a reviewer when it is not one; the
     /// author reviewing their own merge request is Invalid; a caller without `write` is Forbidden. A non-empty `body` is stored as
-    /// a top-level comment in the same transaction; the review then emits only
-    /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
+    /// a top-level comment in the same transaction; it rides `review.reviewed`, never a `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
     /// Mentions in `body` resolve as in [`User::comment`]. The verdict records the source head
     /// and the time, and adds one to the reviewer's `rounds`. A non-empty `head` is the source
     /// head the reviewer saw; when the merge request moved on since, the review is
     /// [`opsapi::Status::Conflict`] and records nothing. An empty `head` (absent from an HTTP
     /// body) reviews whatever the head is.
+    ///
+    /// `draft_ids` (empty when absent from an HTTP body) names the caller's drafts to send with the review. They
+    /// become comments in the order they were written, each with its own place and revision and this call's `model`
+    /// and `agent_type`, and stop being drafts, all in the review's transaction; drafts not named stay. One that is
+    /// not the caller's on this merge request, is gone or is edited meanwhile makes the review
+    /// [`opsapi::Status::Conflict`]; one given twice, or more than [`MAX_DRAFT_COMMENTS`], is Invalid. A refused
+    /// review sends nothing and keeps the drafts.
+    ///
+    /// [`VERDICT_COMMENT`] sends a body, drafts or both (neither is Invalid) and needs only `read`; the merge
+    /// request's author may send it too. It leaves the reviewers, their rounds, the timeline and the gate alone and
+    /// answers the caller's stored reviewer row, or for a caller without one a [`Reviewer`] with their id and handle,
+    /// an empty `state` and 0 `rounds`.
     #[http(
         verb = "POST",
         path = "/review/merge-requests/{id}/review",
@@ -413,6 +427,7 @@ pub trait User: Send + Sync {
         head: String,
         model: String,
         agent_type: String,
+        draft_ids: Vec<String>,
     ) -> Result<Reviewer, Error>;
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier

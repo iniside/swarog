@@ -25,6 +25,7 @@ async fn review_with(
             String::new(),
             model.to_string(),
             agent_type.to_string(),
+            Vec::new(),
         )
         .await
 }

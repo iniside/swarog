@@ -474,3 +474,12 @@ fn the_portal_open_counts_client_is_the_contract() {
         "the portal's RepositoryCount fields are the contract's"
     );
 }
+
+/// An HTTP body and an internal call written before drafts could be sent name none.
+#[test]
+fn a_review_without_draft_ids_names_none() {
+    let old: user_rpc::ReviewRequest = serde_json::from_slice(br#"{"verdict":"approve","body":"Fine"}"#).unwrap();
+    assert!(old.draft_ids.is_empty());
+    let new: user_rpc::ReviewRequest = serde_json::from_slice(br#"{"verdict":"comment","draft_ids":["a"]}"#).unwrap();
+    assert_eq!(new.draft_ids, ["a"]);
+}

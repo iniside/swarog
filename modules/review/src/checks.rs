@@ -7,9 +7,9 @@ use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
     DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_ACTIVITY_LIMIT, MAX_AGENT_TYPE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
-    MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS,
-    MAX_MODEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES,
-    MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW, SIDE_OLD,
+    MAX_DESCRIPTION_BYTES, MAX_DRAFT_COMMENTS, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES,
+    MAX_MERGE_REVISIONS, MAX_MODEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_REVISION_COMMENTS_LIMIT,
+    MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW, SIDE_OLD,
 };
 
 use crate::store::Position;
@@ -48,6 +48,19 @@ pub(crate) const NO_DRAFT: &str = "no draft with that id";
 
 /// What `save_draft` answers for a new draft past [`reviewapi::MAX_DRAFT_COMMENTS`] (Conflict).
 pub(crate) const DRAFTS_FULL: &str = "too many unsent draft comments on this merge request";
+
+/// What `review` answers when a draft it names is not the caller's on this merge request, is gone or was edited
+/// while the review was sent (Conflict): one answer, so another user's draft is like none.
+pub(crate) const DRAFTS_MOVED: &str = "a draft comment changed or is gone; reload your drafts";
+
+/// What `review` answers for a draft id given twice (Invalid).
+pub(crate) const DRAFT_NAMED_TWICE: &str = "a draft is named twice";
+
+/// What `review` answers for the verdict `comment` with neither a body nor a draft (Invalid).
+pub(crate) const NOTHING_TO_SEND: &str = "a review without a verdict needs a body or a draft";
+
+/// What `review` answers when the mentions could not be looked up in time (Unavailable).
+pub(crate) const MENTIONS_UNREAD: &str = "the mentioned users could not be looked up; nothing was sent";
 
 pub(crate) const NO_REVISION_THREAD: &str = "no comment with that id on this revision";
 
@@ -259,6 +272,26 @@ pub(crate) fn draft_id(id: &str) -> Result<String, Error> {
         return Err(Error::not_found(NO_DRAFT));
     }
     Ok(id.to_ascii_lowercase())
+}
+
+/// The canonical ids of the drafts a review sends. More than [`MAX_DRAFT_COMMENTS`], one over [`MAX_ID_BYTES`] or
+/// one given twice is Invalid; any other id that is not uuid text is [`DRAFTS_MOVED`].
+pub(crate) fn draft_ids(ids: &[String]) -> Result<Vec<String>, Error> {
+    if ids.len() > MAX_DRAFT_COMMENTS {
+        return Err(Error::invalid(format!("at most {MAX_DRAFT_COMMENTS} draft_ids")));
+    }
+    if ids.iter().any(|id| id.len() > MAX_ID_BYTES) {
+        return Err(Error::invalid(id_over_cap("draft_ids")));
+    }
+    let ids: Vec<String> = ids.iter().map(|id| id.to_ascii_lowercase()).collect();
+    let mut seen = HashSet::new();
+    if !ids.iter().all(|id| seen.insert(id.as_str())) {
+        return Err(Error::invalid(DRAFT_NAMED_TWICE));
+    }
+    if !ids.iter().all(|id| is_uuid_text(id)) {
+        return Err(Error::conflict(DRAFTS_MOVED));
+    }
+    Ok(ids)
 }
 
 /// The input checks of a merge request comment, sent at once or saved as a draft; answers its canonical

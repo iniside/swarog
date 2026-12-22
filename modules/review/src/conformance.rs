@@ -552,6 +552,7 @@ fn review_provenance_refused(model: String, agent_type: String) -> bool {
                 String::new(),
                 model,
                 agent_type,
+                Vec::new(),
             )
             .await
         },
@@ -588,6 +589,7 @@ pub fn conformance_review_merge_request_id_rejected(len: usize) -> bool {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
         },
@@ -607,6 +609,7 @@ pub fn conformance_review_body_rejected(len: usize) -> bool {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
         },
@@ -626,6 +629,7 @@ pub fn conformance_review_head_rejected(len: usize) -> bool {
                 hex(len),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
         },

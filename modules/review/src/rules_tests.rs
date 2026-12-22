@@ -49,6 +49,7 @@ async fn verdict(f: &Fixture, reviewer: &str, merge_request_id: &str, verdict: &
             String::new(),
             String::new(),
             String::new(),
+            Vec::new(),
         )
         .await
         .unwrap();

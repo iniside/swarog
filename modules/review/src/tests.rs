@@ -80,6 +80,8 @@ mod revision_comments;
 mod rules;
 #[path = "schema_tests.rs"]
 mod schema;
+#[path = "send_review_tests.rs"]
+mod send_review;
 #[path = "source_checks_tests.rs"]
 mod source_checks;
 #[path = "state_tests.rs"]
@@ -387,6 +389,8 @@ struct FakeDirectory {
     users: Mutex<HashMap<String, String>>,
     down: Mutex<bool>,
     handle_lookups_down: Mutex<bool>,
+    /// How many handles were looked up.
+    handle_lookups: AtomicUsize,
 }
 
 impl FakeDirectory {
@@ -419,6 +423,7 @@ impl Directory for FakeDirectory {
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
+        self.handle_lookups.fetch_add(1, Ordering::SeqCst);
         if *self.down.lock().unwrap() || *self.handle_lookups_down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }
@@ -519,6 +524,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
         users: Mutex::new(HashMap::new()),
         down: Mutex::new(false),
         handle_lookups_down: Mutex::new(false),
+        handle_lookups: AtomicUsize::new(0),
     });
     let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone()));
     svc.query.set(authz.clone()).ok().expect("authz set once");

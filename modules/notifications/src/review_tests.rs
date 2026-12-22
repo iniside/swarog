@@ -73,6 +73,7 @@ fn commented(actor: &str, draft: i64, reviewers: &[&str], mentioned: &[&str]) ->
         reviewer_ids: ids(reviewers),
         mentioned_ids: ids(mentioned),
         side: "new".into(),
+        review_id: String::new(),
     }
 }
 
@@ -89,6 +90,9 @@ fn reviewed(verdict: &str, mentioned: &[&str]) -> reviewevents::Reviewed {
         body: "see inline".into(),
         comment_id: "c-2".into(),
         mentioned_ids: ids(mentioned),
+        review_id: "rv-1".into(),
+        comment_count: 0,
+        reviewer_ids: Vec::new(),
     }
 }
 

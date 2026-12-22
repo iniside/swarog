@@ -131,6 +131,7 @@ async fn an_agents_approval_names_the_agent_and_its_owner() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -173,6 +174,7 @@ async fn accounts_down_labels_every_actor_unknown() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

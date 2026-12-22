@@ -125,6 +125,7 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

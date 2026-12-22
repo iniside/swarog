@@ -94,7 +94,7 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
         let object = value.as_object_mut().expect("payload is an object");
         match topic {
             "review.commented" => {
-                for key in ["draft", "reviewer_ids", "mentioned_ids", "side"] {
+                for key in ["draft", "reviewer_ids", "mentioned_ids", "side", "review_id"] {
                     object.remove(key).expect("sampled");
                 }
                 let parsed: crate::Commented = serde_json::from_value(value).expect("old commented parses");
@@ -102,7 +102,7 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
                     (parsed.draft, parsed.reviewer_ids.len(), parsed.mentioned_ids.len()),
                     (0, 0, 0)
                 );
-                assert_eq!(parsed.side, "");
+                assert_eq!((parsed.side.as_str(), parsed.review_id.as_str()), ("", ""));
             }
             "review.merged" => {
                 for key in [
@@ -138,9 +138,12 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
                 }
             }
             "review.reviewed" => {
-                object.remove("mentioned_ids").expect("sampled");
+                for key in ["mentioned_ids", "review_id", "comment_count", "reviewer_ids"] {
+                    object.remove(key).expect("sampled");
+                }
                 let parsed: crate::Reviewed = serde_json::from_value(value).expect("old reviewed parses");
-                assert!(parsed.mentioned_ids.is_empty());
+                assert!(parsed.mentioned_ids.is_empty() && parsed.reviewer_ids.is_empty());
+                assert_eq!((parsed.review_id.as_str(), parsed.comment_count), ("", 0));
             }
             _ => {}
         }

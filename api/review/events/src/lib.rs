@@ -87,7 +87,8 @@ pub struct Updated {
 /// signature the comment was written against, empty for none. A review's body is not a comment event: it rides
 /// [`Reviewed`]. `draft` and `reviewer_ids` are the merge request's at the comment's commit;
 /// `mentioned_ids` are the users the body mentions by handle who may read the repository,
-/// never the actor.
+/// never the actor. `review_id` is that of the [`Reviewed`] the comment was sent with, in the same
+/// transaction; it is empty for a comment sent alone (and on an event written before it existed).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
     pub merge_request_id: String,
@@ -112,13 +113,19 @@ pub struct Commented {
     pub mentioned_ids: Vec<String>,
     #[serde(default)]
     pub side: String,
+    #[serde(default)]
+    pub review_id: String,
 }
 
-/// A reviewer gave a verdict, `reviewapi::VERDICT_APPROVE` or
-/// `reviewapi::VERDICT_REQUEST_CHANGES`.
+/// A review was sent: a reviewer's verdict, `reviewapi::VERDICT_APPROVE` or
+/// `reviewapi::VERDICT_REQUEST_CHANGES`, or `reviewapi::VERDICT_COMMENT`, which any reader gives, the author too.
 /// `body` is the review's body and `comment_id` the comment storing it, both empty when it
-/// had none. A review with a body emits only this event, never `review.commented`.
-/// `mentioned_ids` are as in [`Commented`], taken from `body`.
+/// had none; the body is no `review.commented`. Each draft sent with the review is one, before this event in
+/// the same transaction: `comment_count` of them, carrying this `review_id`.
+/// `mentioned_ids` are as in [`Commented`], taken from `body` and every comment sent with it.
+/// `reviewer_ids` are the merge request's reviewers, the actor among them when they are one, filled only when
+/// comments were sent with the review or it is `VERDICT_COMMENT`, and never while the merge request is a draft.
+/// `review_id`, `comment_count` and `reviewer_ids` are empty on an event written before they existed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
     pub merge_request_id: String,
@@ -134,6 +141,12 @@ pub struct Reviewed {
     pub comment_id: String,
     #[serde(default)]
     pub mentioned_ids: Vec<String>,
+    #[serde(default)]
+    pub review_id: String,
+    #[serde(default)]
+    pub comment_count: i64,
+    #[serde(default)]
+    pub reviewer_ids: Vec<String>,
 }
 
 /// A user closed an open merge request.
@@ -301,6 +314,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 reviewer_ids: vec!["user-2".to_string(), "user-3".to_string()],
                 mentioned_ids: vec!["user-4".to_string()],
                 side: "new".to_string(),
+                review_id: "review-1".to_string(),
             })
             .expect("Commented serializes to json"),
         ),
@@ -319,6 +333,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 body: "Please fix the spawn.".to_string(),
                 comment_id: "comment-3".to_string(),
                 mentioned_ids: vec!["user-1".to_string()],
+                review_id: "review-1".to_string(),
+                comment_count: 1,
+                reviewer_ids: vec!["user-2".to_string(), "user-3".to_string()],
             })
             .expect("Reviewed serializes to json"),
         ),

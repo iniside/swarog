@@ -1,4 +1,4 @@
-//! `[RV1]`-`[RV11]` and `[RV18]`-`[RV20]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! `[RV1]`-`[RV11]` and `[RV18]`-`[RV21]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
 //! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
@@ -65,6 +65,7 @@
 //!   default branch, and gets one `repository.pushed` inbox row; A, who does not watch, none.
 //! - [RV19] (`review_branch_checks.rs`) the author deletes merged MR1's source branch.
 //! - [RV20] (`review_approvals_checks.rs`) `main` gets a number of approvals of its own and MR2 waits for it.
+//! - [RV21] (`review_drafts_checks.rs`) B saves a draft on MR2 and sends it without a verdict.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -874,28 +875,23 @@ async fn checks(
             && old_read.as_deref() == Some("old"),
         format!("code={old_code} body={old_body} stored={new_side:?}/{old_side:?} read={new_read:?}/{old_read:?} gets={mr1_get_code}/{mr2_get_code}"),
     );
-    crate::review_schema_checks::assertions(
-        ctx,
-        p,
-        front,
-        tag,
-        crate::review_schema_checks::ReviewContext {
-            a: &a,
-            b: &b,
-            repo: &repo,
-            unread: &unread,
-            main_branch: &main,
-            s1: &s1.0,
-            s2: &s2.0,
-            m: &m.0,
-            mr1: &mr1,
-            mr1_number: mr1_body["number"].as_i64().unwrap_or(0),
-            mr2: &mr2,
-            hidden_mr: &hidden,
-            old_comment: &old_comment,
-        },
-    )
-    .await?;
+    let context = crate::review_schema_checks::ReviewContext {
+        a: &a,
+        b: &b,
+        repo: &repo,
+        unread: &unread,
+        main_branch: &main,
+        s1: &s1.0,
+        s2: &s2.0,
+        m: &m.0,
+        mr1: &mr1,
+        mr1_number: mr1_body["number"].as_i64().unwrap_or(0),
+        mr2: &mr2,
+        hidden_mr: &hidden,
+        old_comment: &old_comment,
+    };
+    crate::review_schema_checks::assertions(ctx, p, front, tag, context).await?;
+    crate::review_drafts_checks::assertions(ctx, pool, p, front, tag, &context).await?;
     let merged = crate::review_branch_checks::Merged {
         a: &a,
         repository,

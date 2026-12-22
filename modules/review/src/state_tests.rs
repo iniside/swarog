@@ -115,6 +115,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -127,6 +128,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

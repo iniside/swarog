@@ -475,10 +475,20 @@ impl User for Service {
         head: String,
         model: String,
         agent_type: String,
+        draft_ids: Vec<String>,
     ) -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
-        self.record_verdict(caller, merge_request_id, verdict, body, head, model, agent_type)
-            .await
+        self.record_verdict(
+            caller,
+            merge_request_id,
+            verdict,
+            body,
+            head,
+            model,
+            agent_type,
+            draft_ids,
+        )
+        .await
     }
 
     async fn viewed(

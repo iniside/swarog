@@ -528,6 +528,7 @@ async fn derives_every_logged_topic() {
                 reviewer_ids: Vec::new(),
                 mentioned_ids: Vec::new(),
                 side: "new".into(),
+                review_id: String::new(),
             }),
             [
                 SYSTEM_ACTOR.into(),
@@ -550,6 +551,9 @@ async fn derives_every_logged_topic() {
                 body: String::new(),
                 comment_id: String::new(),
                 mentioned_ids: Vec::new(),
+                review_id: "rv1".into(),
+                comment_count: 0,
+                reviewer_ids: Vec::new(),
             }),
             [
                 SYSTEM_ACTOR.into(),

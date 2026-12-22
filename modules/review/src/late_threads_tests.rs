@@ -47,6 +47,7 @@ async fn a_closed_or_merged_request_takes_a_reply_and_a_resolve_only() {
                             String::new(),
                             String::new(),
                             String::new(),
+                            Vec::new(),
                         )
                         .await
                         .map(|_| ()),

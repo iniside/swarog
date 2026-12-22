@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::lorehub_bridge_checks::hex;
 use crate::{friends_call, Ctx, FriendUser, Proof};
 
+#[derive(Clone, Copy)]
 pub(super) struct ReviewContext<'a> {
     pub(super) a: &'a FriendUser,
     pub(super) b: &'a FriendUser,

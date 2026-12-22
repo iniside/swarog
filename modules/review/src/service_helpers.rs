@@ -1,20 +1,26 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use authzapi::{Principal, PrincipalKind, Resources};
+use futures::{StreamExt, TryStreamExt};
 use lorehubapi::{AUTHZ_KIND, READ_ACTION, REVIEW_ACTION, WRITE_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
 use sqlx::{Postgres, Transaction};
 
 use crate::checks::{
-    authz_error, directory_unavailable, mentioned_handles, MERGED_IS_FINAL, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST,
-    NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER,
+    authz_error, directory_unavailable, mentioned_handles, MAX_MENTIONS, MERGED_IS_FINAL, NOT_CLOSED, NOT_OPEN,
+    NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING,
+    UNKNOWN_REVIEWER,
 };
 use crate::internal;
 use crate::service::Service;
 use crate::store::{is_open_pair_violation, NewMergeRequest};
 use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
+
+/// How many handles, and then how many users, the mentions of one write are asked about at once: all those of
+/// one comment.
+const MENTION_READS_AT_ONCE: usize = MAX_MENTIONS;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Reader<'a> {
@@ -156,38 +162,73 @@ impl Service {
         Ok(reviewers)
     }
 
-    /// The users `body` mentions who may read `repository`, in mention order; an unknown handle,
-    /// the actor's own and a repeated user are left out. A body without a mention calls nobody.
-    /// The user-id dedup is the authority for "once": the directory folds handle case its own way
-    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one user.
+    /// The users `body` mentions who may read `repository`; see [`Service::resolve_all_mentions`].
     pub(crate) async fn resolve_mentions(
         &self,
         actor: &str,
         repository: &str,
         body: &str,
     ) -> Result<Vec<String>, Error> {
-        let handles = mentioned_handles(body);
-        if handles.is_empty() {
-            return Ok(Vec::new());
-        }
-        let lookups = handles
-            .into_iter()
-            .map(|h| self.directory().find_by_handle(h.to_string()));
-        let found = futures::future::try_join_all(lookups)
+        let mut resolved = self.resolve_all_mentions(actor, repository, &[body]).await?;
+        Ok(resolved.pop().unwrap_or_default())
+    }
+
+    /// For each of `bodies` the users it mentions who may read `repository`, in mention order; an unknown handle,
+    /// the actor's own and a user repeated in one body are left out. Each handle and each user is asked about once
+    /// for all bodies, [`MENTION_READS_AT_ONCE`] at a time; bodies without a mention call nobody.
+    /// The user-id dedup is the authority for "once": the directory folds handle case its own way
+    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one user.
+    pub(crate) async fn resolve_all_mentions(
+        &self,
+        actor: &str,
+        repository: &str,
+        bodies: &[&str],
+    ) -> Result<Vec<Vec<String>>, Error> {
+        let named: Vec<Vec<&str>> = bodies.iter().map(|body| mentioned_handles(body)).collect();
+        let mut seen = HashSet::new();
+        let handles: Vec<&str> = named
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|h| seen.insert(h.to_lowercase()))
+            .collect();
+        let lookups: Vec<_> = handles
+            .iter()
+            .map(|h| self.directory().find_by_handle(h.to_string()))
+            .collect();
+        let found: Vec<_> = futures::stream::iter(lookups)
+            .buffered(MENTION_READS_AT_ONCE)
+            .try_collect()
             .await
             .map_err(directory_unavailable)?;
-        let mut seen = HashSet::new();
-        let users: Vec<String> = found
-            .into_iter()
-            .flatten()
-            .map(|summary| summary.user_id)
-            .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
+        let ids: HashMap<String, String> = handles
+            .iter()
+            .zip(found)
+            .filter_map(|(h, summary)| Some((h.to_lowercase(), summary?.user_id)))
+            .filter(|(_, id)| !id.eq_ignore_ascii_case(actor))
             .collect();
-        let reads = futures::future::try_join_all(users.iter().map(|id| self.may_read(id, repository))).await?;
-        Ok(users
+        let users: Vec<&String> = ids.values().collect::<HashSet<_>>().into_iter().collect();
+        let checks: Vec<_> = users.iter().map(|id| self.may_read(id, repository)).collect();
+        let reads: Vec<bool> = futures::stream::iter(checks)
+            .buffered(MENTION_READS_AT_ONCE)
+            .try_collect()
+            .await?;
+        let readers: HashSet<&String> = users
             .into_iter()
             .zip(reads)
             .filter_map(|(id, read)| read.then_some(id))
+            .collect();
+        Ok(named
+            .iter()
+            .map(|handles| {
+                let mut seen = HashSet::new();
+                handles
+                    .iter()
+                    .filter_map(|h| ids.get(&h.to_lowercase()))
+                    .filter(|id| readers.contains(id) && seen.insert(id.to_ascii_lowercase()))
+                    .cloned()
+                    .collect()
+            })
             .collect())
     }
 

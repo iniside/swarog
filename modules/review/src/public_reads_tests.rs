@@ -21,6 +21,7 @@ async fn changes_requested(f: &Fixture, repository: &str, author: &str, rex: &st
             mr.source_head.clone(),
             String::new(),
             String::new(),
+            Vec::new(),
         )
         .await
         .unwrap();

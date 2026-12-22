@@ -393,6 +393,7 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
@@ -546,6 +547,7 @@ async fn a_failing_append_leaves_no_comment_or_review() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(
@@ -673,6 +675,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -694,6 +697,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -764,6 +768,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -790,6 +795,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(own.unwrap_err().status, Status::Invalid, "the author's own review");
@@ -803,6 +809,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(bad_verdict.unwrap_err().status, Status::Invalid);
@@ -816,6 +823,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(long.unwrap_err().status, Status::Invalid);
@@ -829,6 +837,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(nul.unwrap_err().status, Status::Invalid);
@@ -842,6 +851,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
@@ -857,6 +867,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                     String::new(),
                     String::new(),
                     String::new(),
+                    Vec::new(),
                 )
                 .await;
             assert_err(late, Status::Conflict, NOT_OPEN, state);
@@ -893,6 +904,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 first_head.clone(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -919,6 +931,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 rev('f'),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_err(
@@ -982,6 +995,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 first_head.clone(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_err(old, Status::Conflict, HEAD_MOVED, "the head before the push");
@@ -995,6 +1009,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 rev('d'),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -1017,6 +1032,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -1061,6 +1077,7 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -1088,6 +1105,7 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -1102,6 +1120,7 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

@@ -444,6 +444,24 @@ impl Store {
         row.as_ref().map(reviewer).transpose()
     }
 
+    /// For a review without a verdict: the draft flag (`0`/`1`) and a new review id. `None` as in
+    /// [`Store::set_reviewer_state_tx`], under the same row lock.
+    pub(crate) async fn verdictless_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+        head: &str,
+    ) -> Result<Option<(i64, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT draft::int4::int8, gen_random_uuid()::text FROM review.merge_requests \
+             WHERE id = $1::uuid AND ($2 = '' OR source_head = $2)",
+        )
+        .bind(id)
+        .bind(head)
+        .fetch_optional(conn)
+        .await
+    }
+
     /// How many files `user_id` marked viewed on the merge request, and whether `file` is one.
     pub(crate) async fn viewed_count_tx(
         &self,

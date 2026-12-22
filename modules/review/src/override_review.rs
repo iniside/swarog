@@ -8,10 +8,10 @@ use crate::checks::{
     OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT,
 };
 use crate::internal;
+use crate::publish::{Announced, Provenance};
 use crate::service::Service;
 use crate::service_helpers::Reader;
 use crate::store::NewComment;
-use crate::webhook_source;
 
 impl Service {
     /// The rules are read under the repository's lock, which `set_rules` takes too, and the head
@@ -77,29 +77,16 @@ impl Service {
             revision: "",
             thread_root: None,
         };
-        let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
-        let event = reviewevents::Commented {
-            merge_request_id: id,
-            repository: merge_request.repository,
-            number: merge_request.number,
-            title: merge_request.title,
-            author_id: merge_request.author_id,
-            comment_id: comment.id.clone(),
-            thread_root: comment.thread_root.clone(),
-            actor_id: caller,
-            actor_handle,
-            body: comment.body.clone(),
-            file: comment.file.clone(),
-            line: comment.line,
-            revision: comment.revision.clone(),
+        let announced = Announced {
+            merge_request: &merge_request,
             draft,
-            reviewer_ids,
+            reviewer_ids: &reviewer_ids,
             mentioned_ids: Vec::new(),
-            side: comment.side.clone(),
+            review_id: "",
         };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::COMMENTED, &event)
-            .await
-            .map_err(internal)?;
+        let comment = self
+            .publish_comment(&mut tx, &new, Provenance::default(), announced)
+            .await?;
         tx.commit().await.map_err(internal)?;
         Ok(comment)
     }

@@ -107,6 +107,7 @@ fn a_comment_body_is_cut_on_a_char_boundary_and_a_payload_without_text_to_cut_is
         reviewer_ids: Vec::new(),
         mentioned_ids: Vec::new(),
         side: "new".into(),
+        review_id: String::new(),
     };
     let public = event.public().unwrap().unwrap();
     assert_eq!(public.data["body_truncated"], true);
@@ -207,6 +208,7 @@ async fn each_write_requests_one_dispatch_with_the_public_payload_in_its_transac
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();

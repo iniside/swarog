@@ -1,4 +1,4 @@
-//! The probes of the draft comment ops, run as [`crate::conformance`] says.
+//! The probes of the draft comment ops and of the drafts a review names, run as [`crate::conformance`] says.
 
 use opsapi::Error;
 use reviewapi::User as _;
@@ -144,4 +144,39 @@ pub fn conformance_delete_draft_draft_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_drafts_merge_request_id_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.drafts(user(), hex(len)).await }, invalid)
+}
+
+fn send_refused(draft_ids: Vec<String>) -> bool {
+    outcome(
+        |svc| async move {
+            svc.review(
+                user(),
+                MERGE_REQUEST_ID.into(),
+                "comment".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                draft_ids,
+            )
+            .await
+        },
+        invalid,
+    )
+}
+
+/// One draft id of `len` bytes; within the cap it is no id, a Conflict.
+#[doc(hidden)]
+pub fn conformance_review_draft_id_rejected(len: usize) -> bool {
+    send_refused(vec![hex(len)])
+}
+
+/// `count` distinct draft ids.
+#[doc(hidden)]
+pub fn conformance_review_draft_id_count_rejected(count: usize) -> bool {
+    send_refused(
+        (0..count)
+            .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+            .collect(),
+    )
 }

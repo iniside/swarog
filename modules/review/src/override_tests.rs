@@ -39,6 +39,7 @@ async fn request_changes(f: &Fixture, reviewer: &str, merge_request_id: &str) {
             String::new(),
             String::new(),
             String::new(),
+            Vec::new(),
         )
         .await
         .unwrap();

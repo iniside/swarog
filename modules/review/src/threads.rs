@@ -8,10 +8,10 @@ use crate::checks::{
     check_comment, check_provenance, comment_id as comment_id_of, merge_request_id as merge_request_id_of, NOT_WRITER,
 };
 use crate::internal;
+use crate::publish::{Announced, Provenance};
 use crate::service::Service;
 use crate::service_helpers::Reader;
 use crate::store::NewComment;
-use crate::webhook_source;
 
 impl Service {
     /// `User::comment`; a reply goes into a thread of a closed or merged request too.
@@ -59,36 +59,18 @@ impl Service {
             revision: &revision,
             thread_root: thread_root.as_deref(),
         };
-        let mut comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
-        self.store
-            .insert_comment_provenance_tx(&mut tx, &comment.id, &model, &agent_type)
-            .await
-            .map_err(internal)?;
-        // What the provenance row just written holds (none when both are empty).
-        comment.model = model;
-        comment.agent_type = agent_type;
-        let event = reviewevents::Commented {
-            merge_request_id: id,
-            repository: merge_request.repository,
-            number: merge_request.number,
-            title: merge_request.title,
-            author_id: merge_request.author_id,
-            comment_id: comment.id.clone(),
-            thread_root: comment.thread_root.clone(),
-            actor_id: caller,
-            actor_handle,
-            body: comment.body.clone(),
-            file: comment.file.clone(),
-            line: comment.line,
-            revision: comment.revision.clone(),
-            draft,
-            reviewer_ids,
-            mentioned_ids,
-            side: comment.side.clone(),
+        let provenance = Provenance {
+            model: &model,
+            agent_type: &agent_type,
         };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::COMMENTED, &event)
-            .await
-            .map_err(internal)?;
+        let announced = Announced {
+            merge_request: &merge_request,
+            draft,
+            reviewer_ids: &reviewer_ids,
+            mentioned_ids,
+            review_id: "",
+        };
+        let comment = self.publish_comment(&mut tx, &new, provenance, announced).await?;
         tx.commit().await.map_err(internal)?;
         Ok(comment)
     }

@@ -101,7 +101,8 @@ pub struct RepositoryCount {
 pub struct Reviewer {
     pub user_id: String,
     pub handle: String,
-    /// [`REVIEWER_REQUESTED`], [`REVIEWER_APPROVED`] or [`REVIEWER_CHANGES_REQUESTED`].
+    /// [`REVIEWER_REQUESTED`], [`REVIEWER_APPROVED`] or [`REVIEWER_CHANGES_REQUESTED`]; empty only in the answer
+    /// of [`crate::User::review`] to a caller who is no reviewer.
     pub state: String,
     /// The source head of the reviewer's latest verdict, empty when they never gave one; a
     /// later push leaves it.

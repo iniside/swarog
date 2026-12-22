@@ -45,6 +45,7 @@ mod merge_checks;
 mod override_review;
 mod provenance_store;
 mod public_reads;
+mod publish;
 mod purge;
 mod revision_comments;
 mod revision_comments_store;

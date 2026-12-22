@@ -239,6 +239,7 @@ async fn neither_an_override_nor_review_not_required_lifts_a_check() {
                 mr.source_head.clone(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -322,6 +323,7 @@ async fn a_list_and_the_view_agree_on_every_merge_request() {
                         mr.source_head.clone(),
                         String::new(),
                         String::new(),
+                        Vec::new(),
                     )
                     .await
                     .unwrap_or_else(|e| panic!("{what}: {}", e.msg));

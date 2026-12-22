@@ -431,6 +431,17 @@ All three need `read`; another person's draft is NotFound, for an admin as well.
 (`MAX_DRAFT_COMMENTS`, then Conflict). Saving needs an open request, listing and deleting do not. A push leaves
 drafts with the revision they were written on. Deleting the user or unregistering the repository deletes them.
 
+**Sending a review.** `review.review` takes an optional `draft_ids`: exactly those drafts become comments, in the order
+they were written, in the verdict's transaction, with the review's declared model and agent type. A draft that is gone,
+was edited while the review was sent or is not the caller's is a Conflict, one named twice or more than 50 is Invalid,
+and a refused review sends nothing and keeps the drafts. Without the list a verdict leaves drafts alone. The verdict
+`comment` sends drafts, a body or both without judging: it needs only `read`, the request's author may send it, and it
+changes no reviewer row, round, timeline or gate. Every verdict refuses a non-empty `head` that is no longer the source
+head. `review.commented` and `review.reviewed` carry the same `review_id` (empty on a comment sent alone);
+`review.reviewed` also counts the comments sent with it (`comment_count`) and, with drafts or the verdict `comment` on a
+request that is not a draft, names the reviewers (`reviewer_ids`). Its `mentioned_ids` cover the body and every
+comment; each handle is looked up once per review, before the transaction.
+
 ## Build checks from CI
 
 A CI job reports the state of a build on a revision with a personal access token. The merge request shows the statuses

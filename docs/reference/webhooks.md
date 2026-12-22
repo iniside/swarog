@@ -75,7 +75,7 @@ are deleted by the worker's hourly prune.
 
 A subscription holds event types of one kind and a creator who may read each of them on the resource; managing needs
 one manage action of **every** source of the kind. Both sources below declare kind `lorehub`, read action `read` and
-manage actions `admin` and `owner`, each declaration at `declared_version` 1, every type at `version` 1. The resource
+manage actions `admin` and `owner`, `lorehub` at `declared_version` 1 and `review` at 2, every type at `version` 1. The resource
 id is the repository's 32-hex id. A payload that would pass 64 KiB is cut to fit (named fields below) or not sent.
 
 ### `lorehub` (`modules/lorehub/src/webhook_source.rs`)
@@ -102,12 +102,16 @@ not names. Every type carries `repository`, `merge_request_id`, `number` and `ti
 |---|---|
 | `merge_request.opened` | `source_branch`, `target_branch`, `author_id`, `draft`, `reviewer_ids`, `description`, `description_truncated`. |
 | `merge_request.updated` | `change` (`ready`, `reviewers` or `edited`), `actor_id`, `actor_handle`, `draft`, `reviewer_ids`, `added_reviewer_ids`, `description`, `description_truncated`. |
-| `merge_request.commented` | `comment_id`, `thread_root`, `actor_id`, `actor_handle`, `body`, `body_truncated`, `file`, `line`, `side`, `revision`. |
-| `merge_request.reviewed` | `verdict`, `actor_id`, `actor_handle`, `body`, `body_truncated`, `comment_id`. |
+| `merge_request.commented` | `comment_id`, `thread_root`, `actor_id`, `actor_handle`, `body`, `body_truncated`, `file`, `line`, `side`, `revision`, `review_id`. |
+| `merge_request.reviewed` | `verdict` (`approve`, `request_changes` or `comment`), `actor_id`, `actor_handle`, `body`, `body_truncated`, `comment_id`, `review_id`. |
 | `merge_request.closed`, `merge_request.reopened` | `actor_id`, `actor_handle`. |
 | `merge_request.merged` | `source_branch`, `target_branch`, `source_head`, `target_head`, `merged_by_id`, `merged_by_handle`, `into_default_branch`, `merge_revision`. |
 
 Long text (`description`, `body`) is cut and its `*_truncated` flag set.
+
+A review sent with draft comments is one `merge_request.commented` per comment and one `merge_request.reviewed`, all with
+the same `review_id`; on a comment sent alone it is empty. The verdict `comment` approves nothing and asks for nothing:
+any reader may send it, the request's author too. A receiver that maps verdicts must expect it.
 
 ### Types a source stopped offering
 

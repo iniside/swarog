@@ -61,6 +61,7 @@ mod pushws;
 mod review_approvals_checks;
 mod review_branch_checks;
 mod review_checks;
+mod review_drafts_checks;
 mod review_schema_checks;
 mod review_watch_checks;
 mod scheduler_admin_checks;

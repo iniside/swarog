@@ -305,6 +305,7 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -946,6 +947,7 @@ async fn a_write_by_a_purged_user_is_refused() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");

@@ -84,6 +84,7 @@ async fn every_timeline_kind_is_recorded_in_tx() {
                 pushed_head.clone(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -427,7 +428,7 @@ async fn user_purge_clears_timeline_actor_on_non_authored_mrs_and_cascades_autho
 
         let authored_mr = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         let other_mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        f.svc.review(Identity::user(&gone), other_mr.id.clone(), "approve".into(), String::new(), String::new(), String::new(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&gone), other_mr.id.clone(), "approve".into(), String::new(), String::new(), String::new(), String::new(), Vec::new()).await.unwrap();
         f.svc.close(Identity::user(&gone), other_mr.id.clone()).await.unwrap();
 
         let push_mr = create_plain(&f, &author, &repo_push_only, &lore_id(), &target).await.unwrap();

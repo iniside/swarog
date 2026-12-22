@@ -372,6 +372,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -384,6 +385,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -410,6 +412,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 String::new(),
                 String::new(),
                 String::new(),
+                Vec::new(),
             )
             .await;
         assert_eq!(down.unwrap_err().status, Status::Unavailable);

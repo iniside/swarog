@@ -10,13 +10,13 @@ use crate::purge::MRS_PER_FIRE;
 
 /// What a draft says and where; the default is a word on the whole merge request.
 #[derive(Clone)]
-struct Said {
-    body: String,
-    file: String,
-    line: i64,
-    side: String,
-    revision: String,
-    thread_root: String,
+pub(super) struct Said {
+    pub(super) body: String,
+    pub(super) file: String,
+    pub(super) line: i64,
+    pub(super) side: String,
+    pub(super) revision: String,
+    pub(super) thread_root: String,
 }
 
 impl Default for Said {
@@ -32,7 +32,7 @@ impl Default for Said {
     }
 }
 
-fn on_line(body: &str) -> Said {
+pub(super) fn on_line(body: &str) -> Said {
     Said {
         body: body.into(),
         file: "src/a.rs".into(),
@@ -44,7 +44,7 @@ fn on_line(body: &str) -> Said {
 }
 
 /// Saves a new draft, or edits `draft_id`.
-async fn save(f: &Fixture, who: &str, mr: &str, draft_id: &str, said: Said) -> Result<DraftComment, Error> {
+pub(super) async fn save(f: &Fixture, who: &str, mr: &str, draft_id: &str, said: Said) -> Result<DraftComment, Error> {
     f.svc
         .save_draft(
             Identity::user(who),
@@ -83,7 +83,7 @@ async fn delete(f: &Fixture, who: &str, mr: &str, draft_id: &str) -> Result<(), 
         .await
 }
 
-async fn own(f: &Fixture, who: &str, mr: &str) -> Vec<DraftComment> {
+pub(super) async fn own(f: &Fixture, who: &str, mr: &str) -> Vec<DraftComment> {
     f.svc.drafts(Identity::user(who), mr.into()).await.unwrap()
 }
 
@@ -91,7 +91,7 @@ fn bodies(drafts: &[DraftComment]) -> Vec<&str> {
     drafts.iter().map(|d| d.body.as_str()).collect()
 }
 
-async fn stored(pool: &PgPool, mr: &str) -> i64 {
+pub(super) async fn stored(pool: &PgPool, mr: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM review.draft_comments WHERE merge_request_id = $1::uuid")
         .bind(mr)
         .fetch_one(pool)
@@ -100,7 +100,7 @@ async fn stored(pool: &PgPool, mr: &str) -> i64 {
 }
 
 /// `n` drafts of `who` written past the op.
-async fn fill(pool: &PgPool, who: &str, mr: &str, n: usize) {
+pub(super) async fn fill(pool: &PgPool, who: &str, mr: &str, n: usize) {
     sqlx::query(
         "INSERT INTO review.draft_comments (id, merge_request_id, author_id, body, file, line, side, revision) \
          SELECT gen_random_uuid(), $1::uuid, $2, 'filler', '', 0, '', '' FROM generate_series(1, $3)",

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use crate::input_inventory::{Exposure, InputKey};
 use crate::model::{CapCase, InputPolicy};
 
-/// The input policy of every input of `review.saveDraft`, `review.deleteDraft` and `review.drafts`.
+/// The input policy of every input of `review.saveDraft`, `review.deleteDraft` and `review.drafts`, and of the
+/// drafts `review.review` sends.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     use Exposure::External;
     use InputPolicy::{Opaque, Validated};
@@ -26,6 +27,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("review.deleteDraft", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::delete_draft calls it first. The \"review delete draft merge request id\" CapCase drives User::delete_draft itself" }),
         (key("review.deleteDraft", "draft_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::draft_id is the SAME authority review.saveDraft's row states; User::delete_draft calls it before any store read. The \"review delete draft draft id\" CapCase drives User::delete_draft itself" }),
         (key("review.drafts", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::drafts calls it first. The \"review drafts merge request id\" CapCase drives User::drafts itself" }),
+        (key("review.review", "draft_ids", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::draft_ids refuses more than MAX_DRAFT_COMMENTS ids, one over MAX_ID_BYTES and one given twice as Invalid and answers any other id that is not uuid text Conflict, before the merge request is read or any statement runs; the uuids are bound as an array, never interpolated. The \"review review draft id\" CapCase drives User::review itself with one id at the probed length, and \"review review draft id count\" the count cap" }),
     ]
 }
 
@@ -112,6 +114,24 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
             credential: None,
             proves: &[("review.drafts", "merge_request_id")],
             probe: Arc::new(review::conformance::conformance_drafts_merge_request_id_rejected),
+        },
+        CapCase {
+            name: "review review draft id",
+            cap: reviewapi::MAX_ID_BYTES,
+            exact: false,
+            writer: None,
+            credential: None,
+            proves: &[("review.review", "draft_ids")],
+            probe: Arc::new(review::conformance::conformance_review_draft_id_rejected),
+        },
+        CapCase {
+            name: "review review draft id count",
+            cap: reviewapi::MAX_DRAFT_COMMENTS,
+            exact: false,
+            writer: None,
+            credential: None,
+            proves: &[],
+            probe: Arc::new(review::conformance::conformance_review_draft_id_count_rejected),
         },
     ]
 }
