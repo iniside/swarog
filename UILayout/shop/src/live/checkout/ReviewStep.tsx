@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
-import { Radio } from '@kovan/ds/components/Choice';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
@@ -19,14 +18,13 @@ import type { Attempt } from './attempt';
 import { useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying, useResumed } from './Frame';
 import { leave } from './leave';
+import { chooseProvider, PaymentChoice } from './PaymentChoice';
 import { abandonOrder, placeOrder } from './placeOrder';
 import type { Outcome } from './placeOrder';
 import { checkoutText } from './text';
 
 /** The last press, as the page tells about it. */
 type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order'> | 'choose' | 'cancelFailed'; total: string };
-
-const providerName = (provider: string, fake: string) => (provider === 'fake' ? fake : provider.charAt(0).toUpperCase() + provider.slice(1));
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -109,13 +107,8 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
   if (ready) firstDelivery.current ??= cost;
   const total = cart.sum + (delivery ?? 0);
 
-  const offered = providers.status === 'ready' ? providers.data : [];
-  const held = resumed?.opened && resumed.provider && offered.includes(resumed.provider) ? resumed.provider : undefined;
-  /** Opened where no payments are taken now, while another provider takes them. */
-  const closed = resumed?.opened && resumed.provider && offered.length > 0 && !held ? resumed : undefined;
-  const options = held ? [held] : closed ? [] : offered;
-  const wanted = options.length === 1 ? options[0] : (picked ?? resumed?.provider);
-  const provider = options.find((name) => name === wanted);
+  const choice = chooseProvider(resumed, providers.status === 'ready' ? providers.data : [], picked);
+  const { closed, options, provider } = choice;
 
   async function press() {
     if (running.current) return;
@@ -247,40 +240,7 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
       </Part>
       <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">
         <h2 className="type-title">{x.payment}</h2>
-        {providers.status === 'loading' && <Skeleton className="h-12 w-full" label={x.loading} />}
-        {providers.status === 'error' && (
-          <Banner tone="danger" title={x.providersFailed} action={<Button variant="secondary" onClick={retrying(providers.reload)}>{x.retry}</Button>}>
-            {x.providersFailedBody}
-          </Banner>
-        )}
-        {providers.status === 'ready' && offered.length === 0 && (
-          <Banner tone="warning" title={x.noPayment}>
-            {x.noPaymentBody}
-          </Banner>
-        )}
-        {closed && (
-          <Banner
-            tone="warning"
-            title={x.payGone(providerName(closed.provider!, x.payFake))}
-            action={
-              <Button variant="secondary" loading={cancelling} onClick={() => void abandon(closed)}>
-                {x.cancelOrder}
-              </Button>
-            }
-          >
-            {x.payGoneBody}
-          </Banner>
-        )}
-        {options.length === 1 && <p className="font-semibold">{providerName(options[0]!, x.payFake)}</p>}
-        {held && <p className="type-small text-muted">{x.payOpen}</p>}
-        {options.length > 1 && (
-          <fieldset className="flex flex-col gap-3">
-            <legend className="mb-2">{x.payWith}</legend>
-            {options.map((name) => (
-              <Radio key={name} name="checkout-provider" checked={provider === name} disabled={busy} onChange={() => setPicked(name)} label={providerName(name, x.payFake)} />
-            ))}
-          </fieldset>
-        )}
+        <PaymentChoice providers={providers} choice={choice} busy={busy} cancelling={cancelling} onPick={setPicked} onCancel={(held) => void abandon(held)} />
         {options.length > 0 && <p className="type-small text-muted">{x.paymentBody}</p>}
       </section>
       {status === 'off' ? (

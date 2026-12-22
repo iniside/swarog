@@ -60,7 +60,8 @@ the server's; the storefront key needs `store.checkProducts`. A broken or older 
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the email and
 address and the delivery method (`GET /store/delivery-methods`). What was given stays in this tab's session storage and is
 cleared on sign-out or a change of user. The review page orders and pays (`placeOrder.ts`): the guest, the order, its address and
-the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. The server must list the app's
+the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. That page shows
+the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails

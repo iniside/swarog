@@ -1,74 +1,328 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
+import { ConfirmSeal, ReservationBar } from '@kovan/ds/components/Checkout';
+import { OrderSummary } from '@kovan/ds/components/Commerce';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
-import { useText } from '../i18n/core';
+import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
+import { loadMe } from './account/me';
 import { useAccount } from './account/session';
-import { forgetAttempt, readAttempt } from './checkout/attempt';
+import { readAttempt, useAttempt } from './checkout/attempt';
+import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
+import { leave } from './checkout/leave';
+import { chooseProvider, PaymentChoice } from './checkout/PaymentChoice';
+import { abandonOrder, payOrder } from './checkout/placeOrder';
+import type { Outcome } from './checkout/placeOrder';
+import { mayStillBePaid, settleOrder, wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
-import { getOrder } from './orders';
+import { localized } from './family';
+import { listPaymentProviders } from './orders';
+import type { LiveOrder } from './orders';
+import { orderText } from './orderText';
+import { now, useOrder } from './useOrder';
+import type { OrderRead } from './useOrder';
 
-/** Where the payment provider sends the customer back: the order's number and state. */
+/** How long the store holds an order's stock, for drawing how much of it is gone. */
+const HOLD_MS = 35 * 60_000;
+
+/** One order: where the payment provider sends the customer back, and where they come later. */
 export function OrderPage() {
-  const x = useText(checkoutText);
+  const x = useText(orderText);
+  const c = useText(checkoutText);
   const { id = '' } = useParams();
   const { status, userId } = useAccount();
   return (
     <Known>
       {status === 'signedIn' ? (
-        <Order key={`${userId} ${id}`} id={id} />
+        <Order key={`${userId} ${id}`} id={id} userId={userId} />
       ) : (
-        <div className="flex flex-col items-start gap-4">
-          <StepHeading title={x.orderSignIn} />
-          <p>{x.orderNoneBody}</p>
-          {status === 'signedOut' && (
-            <Link to="/signin" state={{ from: `/orders/${encodeURIComponent(id)}` }} className={buttonClass({ variant: 'primary', size: 'lg' })}>
-              {x.signIn}
-            </Link>
-          )}
-        </div>
+        <Unshown
+          title={readAttempt()?.orderId === id ? x.lostTitle : x.signInTitle}
+          body={readAttempt()?.orderId === id ? x.lostBody : x.signInBody}
+          action={
+            status === 'signedOut' && (
+              <Link to="/signin" state={{ from: `/orders/${encodeURIComponent(id)}` }} className={buttonClass({ variant: 'primary', size: 'lg' })}>
+                {c.signIn}
+              </Link>
+            )
+          }
+        />
       )}
     </Known>
   );
 }
 
-function Order({ id }: { id: string }) {
-  const x = useText(checkoutText);
-  const order = useAsync(() => getOrder(id), [id]);
-  const found = order.status === 'ready' ? order.data : undefined;
-  useEffect(() => {
-    // An order that is over is not gone on with: the same cart ordered again is a new one.
-    if (found && !found.payable && readAttempt()?.orderId === found.id) forgetAttempt();
-  }, [found]);
-
-  if (order.status === 'loading') return <Skeleton className="h-40 w-full" label={x.loading} />;
-  if (order.status === 'error') {
-    return (
-      <Banner tone="danger" title={x.orderFailed} action={<Button variant="secondary" onClick={order.reload}>{x.retry}</Button>}>
-        {x.downBody}
-      </Banner>
-    );
-  }
-  if (!found) {
-    return (
-      <div className="flex flex-col gap-4">
-        <StepHeading title={x.orderNone} />
-        <p>{x.orderNoneBody}</p>
-      </div>
-    );
-  }
-  const states = { pending: found.payable ? x.statePending : x.stateExpired, paid: x.statePaid, fulfilled: x.stateFulfilled, refunded: x.stateRefunded, chargeback: x.stateChargeback, cancelled: x.stateCancelled };
+function Unshown({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-start gap-4">
-      <StepHeading title={x.orderTitle(found.number ?? found.id)} />
-      <p className="type-title">{states[found.state]}</p>
-      {(found.state === 'pending' || found.state === 'cancelled') && (
-        <Link to="/cart" className={buttonClass({ variant: 'secondary' })}>
+      <StepHeading title={title} />
+      <p>{body}</p>
+      {action}
+    </div>
+  );
+}
+
+function Order({ id, userId }: { id: string; userId: string }) {
+  const x = useText(orderText);
+  const c = useText(checkoutText);
+  const read = useOrder(id, userId);
+  const { order } = read;
+  useEffect(() => {
+    if (order && !(read.asking && mayStillBePaid(order))) void settleOrder(order);
+  }, [order, read.asking]);
+
+  if (!read.read) {
+    return read.failed ? (
+      <Banner tone="danger" title={x.failed} action={<Button variant="secondary" onClick={read.again}>{c.retry}</Button>}>
+        {c.downBody}
+      </Banner>
+    ) : (
+      <Skeleton className="h-40 w-full" label={c.loading} />
+    );
+  }
+  // Somebody else's order and an unknown id are told alike.
+  if (!order) return <Unshown title={x.none} body={x.noneBody} />;
+  return <Shown order={order} userId={userId} read={read} />;
+}
+
+function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read: OrderRead }) {
+  const x = useText(orderText);
+  const { attempt } = useAttempt();
+  const me = useAsync(() => loadMe(userId), [userId]);
+  const mine = attempt?.orderId === order.id && attempt.userId === userId ? attempt : undefined;
+  /** This browser opened the order's payment page: the customer is coming back from it. */
+  const back = mine?.opened === true;
+  const name = order.number ?? order.id;
+
+  const paid = wasPaid(order);
+  /** Over by the clock or the sweep, and the payment opened from here may still arrive: not told as over yet. */
+  const late = read.asking && mayStillBePaid(order);
+  const state = order.payable
+    ? back && read.asking
+      ? { line: x.waiting, body: x.waitingBody, seal: 'waiting' as const }
+      : { line: x.unconfirmed, body: x.unconfirmedBody, seal: 'waiting' as const }
+    : late
+      ? { line: x.unconfirmed, body: x.lateBody, seal: 'waiting' as const }
+      : {
+        paid: { line: x.paid, body: x.paidBody, seal: 'confirmed' as const },
+        fulfilled: { line: x.fulfilled, body: x.paidBody, seal: 'confirmed' as const },
+        refunded: { line: x.refunded, body: x.refundedBody, seal: 'confirmed' as const },
+        chargeback: { line: x.chargeback, body: x.chargebackBody, seal: 'failed' as const },
+        cancelled: { line: x.cancelled, body: x.cancelledBody, seal: 'failed' as const },
+        pending: { line: x.expired, body: x.expiredBody, seal: 'failed' as const },
+      }[order.state];
+  const reasons = [
+    order.attention.includes('paid_after_cancel') && x.paidLate,
+    order.attention.includes('out_of_stock') && x.short,
+    order.attention.includes('payment_mismatch') && x.mismatch,
+  ].filter(Boolean);
+  const contact = order.state !== 'refunded' && order.state !== 'chargeback' && reasons.length > 0;
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+      <StepHeading title={x.title(name)} />
+      <ConfirmSeal state={state.seal} label={state.line} />
+      <p className="text-center text-muted">{state.body}</p>
+      {read.failed && (
+        <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
+      )}
+      {contact && (
+        <Banner tone="warning" title={x.contactTitle}>
+          {reasons.join(' ')}
+        </Banner>
+      )}
+      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} />}
+      {!paid && !order.payable && !late && (
+        <Link to="/cart" className={buttonClass({ variant: 'primary', size: 'lg' })}>
           {x.toCart}
         </Link>
       )}
+      <Summary order={order} />
+      {me.status === 'ready' && me.data.guest && <p className="type-small text-muted">{x.keep(name)}</p>}
+      {paid && (
+        <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
+          {x.shop}
+        </Link>
+      )}
     </div>
+  );
+}
+
+/** The last press, as the page tells about it. */
+type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | 'choose' | 'cancelFailed';
+
+function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead }) {
+  const x = useText(orderText);
+  const c = useText(checkoutText);
+  const providers = useAsync(listPaymentProviders, []);
+  const [picked, setPicked] = useState<string>();
+  const [told, setTold] = useState<Told>();
+  const [busy, setBusy] = useState<'pay' | 'cancel'>();
+  /** Ahead of `busy`, which a second click in the same moment does not see yet. */
+  const running = useRef(false);
+  const here = useRef(true);
+  /** The time the server was already asked about after the countdown ended. */
+  const ended = useRef<string>(undefined);
+  const alert = useRef<HTMLDivElement>(null);
+  const choice = chooseProvider(attempt, providers.status === 'ready' ? providers.data : [], picked);
+  /** Paying an order that holds no address would leave it with nowhere to go. */
+  const unaddressed = attempt !== undefined && !attempt.addressed;
+
+  const { again } = read;
+  useEffect(() => {
+    here.current = true;
+    // Back from the provider's page, the browser may show this one as it was left.
+    const shown = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      running.current = false;
+      setBusy(undefined);
+      again();
+    };
+    window.addEventListener('pageshow', shown);
+    return () => {
+      here.current = false;
+      window.removeEventListener('pageshow', shown);
+    };
+  }, [again]);
+  useEffect(() => {
+    if (told) alert.current?.focus();
+  }, [told]);
+
+  async function pay() {
+    if (running.current) return;
+    if (!choice.provider) {
+      setTold('choose');
+      return;
+    }
+    running.current = true;
+    setBusy('pay');
+    setTold(undefined);
+    const outcome = await payOrder(order.id, userId, choice.provider);
+    if (!here.current) return;
+    if (outcome.kind === 'leave') {
+      leave(outcome.url);
+      return;
+    }
+    running.current = false;
+    setBusy(undefined);
+    if (outcome.kind === 'order') again();
+    else setTold(outcome.kind as Told);
+    if (outcome.kind === 'providers') providers.reload();
+  }
+
+  async function cancel() {
+    if (running.current) return;
+    running.current = true;
+    setBusy('cancel');
+    setTold(undefined);
+    const outcome = await abandonOrder(order.id, userId);
+    running.current = false;
+    if (!here.current) return;
+    setBusy(undefined);
+    if (outcome.kind === 'cancelFailed') setTold('cancelFailed');
+    else again();
+  }
+
+  const words = told && {
+    choose: [c.choose, c.chooseBody],
+    providers: [c.providersOutcome, c.providersOutcomeBody],
+    payFailed: [c.payFailed, x.payFailedBody],
+    payElsewhere: [c.payElsewhere, x.payElsewhereBody],
+    otherUser: [c.otherUser, c.otherUserBody],
+    cancelFailed: [c.cancelFailed, c.cancelFailedBody],
+    lost: [c.lost, x.payFailedBody],
+  }[told];
+
+  return (
+    <>
+      {read.endsAt !== undefined && (
+        <ReservationBar
+          startedAt={read.endsAt - Math.max(HOLD_MS, order.timeLeft ?? 0)}
+          endsAt={read.endsAt}
+          now={now}
+          label={x.timeLeft}
+          text={x.timeText}
+          expiredLabel={x.timeUp}
+          onExpire={() => {
+            if (ended.current === order.payableUntil) return;
+            ended.current = order.payableUntil;
+            again();
+          }}
+        />
+      )}
+      {!read.asking && (
+        <Button variant="secondary" onClick={again}>
+          {x.again}
+        </Button>
+      )}
+      {words && !(choice.closed && told === 'payElsewhere') && (
+        <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
+          <Banner tone={told === 'choose' ? 'warning' : 'danger'} title={words[0]!}>
+            {words[1]}
+          </Banner>
+        </div>
+      )}
+      <section aria-label={c.payment} className="flex flex-col gap-3 border-t border-line pt-4">
+        {unaddressed ? (
+          <Banner tone="warning" title={x.noAddress} action={<Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link>}>
+            {x.noAddressBody}
+          </Banner>
+        ) : (
+          <>
+            <PaymentChoice providers={providers} choice={choice} busy={busy !== undefined} cancelling={busy === 'cancel'} onPick={setPicked} onCancel={() => void cancel()} />
+            {choice.options.length > 0 && (
+              <Button size="lg" loading={busy === 'pay'} disabled={busy === 'cancel'} onClick={() => void pay()}>
+                {x.pay}
+              </Button>
+            )}
+            <p role="status" className="type-small text-muted">
+              {busy === 'pay' && x.opening}
+            </p>
+          </>
+        )}
+        {/* A closed provider's banner offers the cancel itself. */}
+        {(unaddressed || !choice.closed) && (
+          <Button variant="ghost" loading={busy === 'cancel'} disabled={busy === 'pay'} onClick={() => void cancel()}>
+            {x.cancel}
+          </Button>
+        )}
+        <p className="type-small text-muted">{x.cancelNote}</p>
+      </section>
+    </>
+  );
+}
+
+function Summary({ order }: { order: LiveOrder }) {
+  const x = useText(orderText);
+  const { lang, moneyIn, date } = useI18n();
+  const money = (minor: number) => moneyIn(minor, order.currency);
+  const { delivery } = order;
+  return (
+    <section aria-label={x.products} className="flex flex-col gap-3 border-t border-line pt-4">
+      <h2 className="type-title">{x.products}</h2>
+      {order.createdAt !== undefined && <p className="type-small text-muted">{x.placed(date(order.createdAt))}</p>}
+      <ul className="flex flex-col gap-2">
+        {order.lines.map((line, at) => (
+          <li key={at} className="flex justify-between gap-4">
+            <span>
+              {line.title} × {line.quantity}
+            </span>
+            <span className="tabular-nums">{money(line.unitPrice * line.quantity)}</span>
+          </li>
+        ))}
+      </ul>
+      <OrderSummary
+        title={x.summary}
+        rows={[
+          { label: x.sum, value: money(order.linesTotal) },
+          ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : money(delivery.price) }] : []),
+        ]}
+        totalLabel={x.total}
+        total={money(order.total)}
+      />
+    </section>
   );
 }

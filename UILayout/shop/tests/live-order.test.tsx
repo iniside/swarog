@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { json } from './live-fixtures';
+import { family, json } from './live-fixtures';
 
 const left = vi.hoisted(() => vi.fn());
 vi.mock('../src/live/checkout/leave', () => ({ leave: left }));
@@ -21,6 +21,8 @@ interface Order {
   expired?: boolean;
   address?: { address: object; email: string };
   session?: string;
+  attention?: string[];
+  until?: number;
 }
 type Route = 'guest' | 'checkout' | 'address' | 'pay';
 
@@ -45,16 +47,36 @@ class Shop {
   during?: () => Promise<unknown>;
 
   /** What anyone can still buy: every unpaid order holds its lines, its own customer's too. */
-  private free(id: string) {
+  free(id: string) {
     const held = this.orders.filter((o) => o.state !== 'cancelled' && !o.expired).flatMap((o) => o.lines);
     return this.available - held.reduce((sum, l) => (l.product_id === id ? sum + l.quantity : sum), 0);
   }
 
   made = (route: string) => this.calls.filter((call) => call.route === route);
 
+  /** Where the customer is sent to pay, as the store says it: the fake provider's page is a path on the shop's origin. */
+  redirect = (id: string) => `/store/pay/fake/${id}`;
+
+  /** How far the server's clock is from the computer's, and whether its answers say the time. */
+  skew = 0;
+  dated = false;
+
   private view(order: Order) {
-    const { id, state, total, expired } = order;
-    return { id, number: `N-${id}`, state, total, currency: 'EUR', ...(state === 'pending' && !expired && { payable_until: '2026-12-22T18:00:00Z' }) };
+    const { id, state, total, expired, lines, attention = [] } = order;
+    order.until ??= Date.now() + this.skew + 30 * 60_000;
+    return {
+      id,
+      number: `N-${id}`,
+      state,
+      total,
+      currency: 'EUR',
+      lines: lines.map((l) => ({ ...l, title: `Knife ${l.product_id}`, unit_price: this.price })),
+      lines_total: lines.reduce((sum, l) => sum + l.quantity * this.price, 0),
+      delivery: { key: 'courier', names: { en: 'Courier' }, price: 1500 },
+      created_at: '2026-12-20T10:00:00Z',
+      attention: attention.map((reason) => ({ reason, since: '2026-12-20T10:00:00Z' })),
+      ...(state === 'pending' && !expired && { payable_until: new Date(order.until).toISOString() }),
+    };
   }
 
   private answer(route: Route, response: Response) {
@@ -79,6 +101,7 @@ class Shop {
     if (url === '/store/products/check') {
       return json((body.product_ids as string[]).map((id) => ({ product_id: id, price: this.price, currency: 'EUR', on_sale: true, available: this.free(id) })));
     }
+    if (url.startsWith('/store/families/')) return json(family('f', [{ id: 'a', available: this.free('a') }]));
     if (url === '/store/delivery-methods') return json(this.methods);
     if (url === '/store/payment-providers') return json(this.providers.map((provider) => ({ provider })));
     if (url === '/shipping/addresses') return method === 'GET' ? json(this.book) : json({}, this.bookFull ? 409 : 201);
@@ -86,7 +109,10 @@ class Shop {
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id && o.user === user);
     if (!order) return json({}, 404);
-    if (!action) return json(this.view(order));
+    if (!action) {
+      const headers = this.dated ? { date: new Date(Date.now() + this.skew).toUTCString() } : undefined;
+      return new Response(JSON.stringify(this.view(order)), { status: 200, headers });
+    }
     if (action === 'cancel') {
       if (order.state !== 'pending' && order.state !== 'cancelled') return json({}, 409);
       order.state = 'cancelled';
@@ -100,7 +126,7 @@ class Shop {
     if (this.fail.pay) return json({}, this.fail.pay);
     if (order.state !== 'pending' || order.expired || (order.session && order.session !== body.provider)) return json({ err: 'words' }, 409);
     order.session = body.provider as string;
-    return this.answer('pay', json({ order_id: id, provider: order.session, redirect_url: `https://pay.example/${id}`, expires_at: '' }));
+    return this.answer('pay', json({ order_id: id, provider: order.session, redirect_url: this.redirect(id!), expires_at: '' }));
   };
 
   private async checkout(user: string, body: Record<string, unknown>) {
@@ -121,6 +147,8 @@ class Shop {
   }
 }
 
+const payUrl = (id: string) => `${location.origin}/store/pay/fake/${id}`;
+
 async function load() {
   vi.resetModules();
   const modules = {
@@ -130,6 +158,7 @@ async function load() {
     ...(await import('../src/live/checkout/draft')),
     ...(await import('../src/live/checkout/attempt')),
     ...(await import('../src/live/checkout/placeOrder')),
+    ...(await import('../src/live/checkout/settle')),
     ...(await import('../src/state/settings')),
   };
   modules.useSettings.setState({ lang: 'en' });
@@ -151,6 +180,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   for (const modules of loaded.splice(0)) modules.session.close();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -202,7 +232,7 @@ describe('order and pay', () => {
     }
     await press();
     await gone();
-    expect(left).toHaveBeenCalledWith('https://pay.example/o1');
+    expect(left).toHaveBeenCalledWith(payUrl('o1'));
     const sent = shop.calls.filter((c) => /guest$|checkout$|address$|pay$/.test(c.route));
     expect(sent.map((c) => [c.route, c.user])).toEqual([
       ['POST /accounts/session/guest', ''],
@@ -252,7 +282,7 @@ describe('order and pay', () => {
     other.setDraft({ email: 'ann@example.com', address: home, method: 'courier' });
     const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' };
     const outcomes = await Promise.all([app.placeOrder(shown), other.placeOrder(shown)]);
-    expect(outcomes).toEqual([{ kind: 'leave', url: 'https://pay.example/o1' }, { kind: 'leave', url: 'https://pay.example/o1' }]);
+    expect(outcomes).toEqual([{ kind: 'leave', url: payUrl('o1') }, { kind: 'leave', url: payUrl('o1') }]);
     expect(shop.orders).toHaveLength(1);
   });
 
@@ -340,10 +370,13 @@ describe('the same cart ordered again', () => {
       await press();
       await gone();
       over(shop.orders[0]!);
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       const router = await reload();
       await press();
       await at(router, '/orders/o1');
-      await screen.findByText(name === 'expired' ? 'Not paid in time' : 'Cancelled');
+      await says(unconfirmed);
+      await pass(120_000);
+      await says(name === 'expired' ? 'Not paid in time' : 'Cancelled');
       await waitFor(() => expect(app.readAttempt()).toBeUndefined());
       ready();
       await act(() => router.navigate('/checkout/review'));
@@ -361,7 +394,7 @@ describe('the same cart ordered again', () => {
       over(shop.orders[0]!);
       await press();
       await gone();
-      expect(left).toHaveBeenCalledWith('https://pay.example/o2');
+      expect(left).toHaveBeenCalledWith(payUrl('o2'));
       expect(live().map((o) => o.id)).toEqual(['o2']);
     });
   }
@@ -592,7 +625,7 @@ describe("the order's page", () => {
     await gone();
     await reload('/orders/o1');
     await screen.findByRole('heading', { level: 1, name: 'Order N-o1' });
-    expect(main().getByText('Waiting for the payment')).toBeTruthy();
+    expect(main().getByText('Waiting for the confirmation of your payment')).toBeTruthy();
     expect(app.readAttempt()?.orderId).toBe('o1');
   });
 
@@ -744,5 +777,332 @@ describe('a customer who changes or a provider that closes', () => {
     await press();
     await screen.findByText('Stripe takes no payments now');
     expect(screen.queryByText('The payment is already open somewhere else')).toBeNull();
+  });
+});
+
+/** An order placed and sent to the provider; the customer has not come back yet. */
+async function ordered(user?: string) {
+  if (user) {
+    await signIn(user);
+    act(() => ready());
+  }
+  open();
+  await press();
+  await gone();
+}
+const reads = () => shop.made('GET /store/orders/o1').length;
+const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+const says = (text: string) => screen.findByText(text, {}, { timeout: 4000 });
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const cartNow = () => app.useCart.getState().lines.map((l) => [l.productId, l.quantity]);
+const waiting = 'Waiting for the confirmation of your payment';
+const unconfirmed = 'The payment is not confirmed yet';
+const payAgain = async () => {
+  const pay = await main().findByRole('button', { name: 'Pay again' });
+  fireEvent.click(pay);
+};
+
+describe('back from the payment', () => {
+  it('asks by itself until the order is paid, then takes what was bought out of the cart', async () => {
+    await ordered();
+    hold(line('a', { quantity: 3 }), line('b'));
+    await reload('/orders/o1');
+    await says(waiting);
+    expect(cartNow()).toEqual([['a', 3], ['b', 1]]);
+    shop.orders[0]!.state = 'paid';
+    await says('Paid');
+    await waitFor(() => expect(app.readAttempt()).toBeUndefined());
+    expect(cartNow()).toEqual([['a', 2], ['b', 1]]);
+    await reload('/orders/o1');
+    await says('Paid');
+    expect(cartNow()).toEqual([['a', 2], ['b', 1]]);
+  });
+
+  it('takes it out once when two tabs see the payment at the same moment', async () => {
+    await ordered();
+    hold(line('a', { quantity: 3 }));
+    const other = await load();
+    const paid = { id: 'o1', state: 'paid', payable: false } as Parameters<typeof app.settleOrder>[0];
+    await Promise.all([app.settleOrder(paid), other.settleOrder(paid)]);
+    expect(JSON.parse(localStorage.getItem(app.CART_KEY)!).lines[0].quantity).toBe(2);
+  });
+
+  it('stops asking after a while without calling it failed, and asks again on demand', async () => {
+    await ordered();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await reload('/orders/o1');
+    await says(waiting);
+    await pass(120_000);
+    await says(unconfirmed);
+    expect(reads()).toBe(8);
+    await pass(120_000);
+    expect(reads()).toBe(8);
+    expect(screen.queryByText(/fail|declin/i)).toBeNull();
+    shop.orders[0]!.state = 'paid';
+    fireEvent.click(main().getByRole('button', { name: 'Check again' }));
+    await says('Paid');
+  });
+
+  it('stops asking when the page is left', async () => {
+    await ordered();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const router = await reload('/orders/o1');
+    await says(waiting);
+    await act(() => router.navigate('/cart'));
+    const before = reads();
+    await pass(120_000);
+    expect(reads()).toBe(before);
+  });
+
+  it('keeps what it showed when a check gets no answer, and says so', async () => {
+    await ordered();
+    await reload('/orders/o1');
+    await says(waiting);
+    const answer = shop.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/store/orders/o1') throw new TypeError('network');
+      return answer(url, init);
+    });
+    await says('The last check got no answer. What you see may be out of date.');
+    expect(screen.getByRole('heading', { level: 1, name: 'Order N-o1' })).toBeTruthy();
+  });
+});
+
+describe('the time left to pay', () => {
+  it("is counted on the server's clock, not the computer's", async () => {
+    shop.skew = -3 * 60 * 60_000;
+    shop.dated = true;
+    await ordered();
+    await reload('/orders/o1');
+    const timer = await screen.findByRole('timer');
+    expect(timer.textContent).toMatch(/^(30:0\d|29:5\d)$/);
+  });
+
+  it('over, the order is read again and leads back to the cart, which is untouched', async () => {
+    await ordered();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await reload('/orders/o1');
+    await screen.findByRole('timer');
+    await pass(100_000);
+    shop.orders[0]!.expired = true;
+    await pass(31 * 60_000);
+    await pass(120_000);
+    await says('Not paid in time');
+    expect(main().getByRole('link', { name: 'Back to the cart' }).getAttribute('href')).toBe('/cart');
+    expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull();
+    expect(cartNow()).toEqual([['a', 1]]);
+    await waitFor(() => expect(app.readAttempt()).toBeUndefined());
+  });
+
+  it('over only here, the server is asked once more and not over and over', async () => {
+    await ordered();
+    shop.orders[0]!.until = Date.now() - 60_000;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await reload('/orders/o1');
+    await pass(120_000);
+    // The eight reads of one round of asking, and what the ended countdown starts once.
+    expect(reads()).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('paying and cancelling from the order', () => {
+  it('pays again where the payment was opened, without a second order', async () => {
+    shop.providers = ['fake', 'stripe'];
+    open();
+    fireEvent.click(await main().findByRole('radio', { name: 'Stripe' }));
+    await press();
+    await gone();
+    await reload('/orders/o1');
+    await says('The payment of this order is already open there.');
+    expect(main().queryByRole('radio')).toBeNull();
+    await payAgain();
+    await gone(2);
+    expect(shop.made('POST /store/orders/o1/pay').at(-1)!.body).toEqual({ provider: 'stripe', return_url: `${location.origin}${location.pathname}#/orders/o1` });
+    expect(shop.made('POST /store/checkout')).toHaveLength(1);
+  });
+
+  it('lets the provider be chosen where this browser kept no record', async () => {
+    await ordered();
+    localStorage.removeItem(app.ATTEMPT_KEY);
+    shop.providers = ['fake', 'stripe'];
+    shop.orders[0]!.session = undefined;
+    await reload('/orders/o1');
+    await payAgain();
+    await says('Choose how to pay');
+    fireEvent.click(main().getByRole('radio', { name: 'Test payment, no money moves' }));
+    await payAgain();
+    await gone(2);
+    expect(shop.made('POST /store/orders/o1/pay').at(-1)!.body.provider).toBe('fake');
+    expect(app.readAttempt()).toBeUndefined();
+  });
+
+  it('cancels, leaves the cart alone and lets the same cart be ordered again', async () => {
+    await ordered();
+    const router = await reload('/orders/o1');
+    fireEvent.click(await main().findByRole('button', { name: 'Cancel the order' }));
+    await says('Cancelled');
+    expect(shop.orders[0]!.state).toBe('cancelled');
+    expect(cartNow()).toEqual([['a', 1]]);
+    expect(app.readAttempt()).toBeUndefined();
+    act(() => ready());
+    await act(() => router.navigate('/checkout/review'));
+    await press();
+    await gone(2);
+    expect(live().map((o) => o.id)).toEqual(['o2']);
+  });
+
+  it('asks for the address first when the order holds none', async () => {
+    shop.fail.address = 400;
+    open();
+    await press();
+    await screen.findByText('The shop did not take the address or the email');
+    await reload('/orders/o1');
+    await says('This order has no address yet');
+    expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull();
+    expect(main().getByRole('link', { name: 'Give the address' }).getAttribute('href')).toBe('/checkout/address');
+  });
+});
+
+describe('what the order page tells', () => {
+  it('sums up the order, promises no mail and shows a guest the number to keep', async () => {
+    await ordered();
+    shop.orders[0]!.state = 'paid';
+    await reload('/orders/o1');
+    await says('Paid');
+    const page = screen.getByRole('main').textContent!;
+    expect(page).toContain('Knife a × 1');
+    expect(page).toContain('Delivery: Courier');
+    expect(page).toContain('€25.00');
+    expect(page).not.toMatch(/mail|Prosta/i);
+    await says('Keep the order number N-o1: you have no account, so this page is shown only in this browser while your visit lasts.');
+  });
+
+  it('does not tell a member to keep the number', async () => {
+    await ordered('ann');
+    await reload('/orders/o1');
+    await screen.findByRole('timer');
+    await waitFor(() => expect(shop.made('GET /accounts/me').length).toBeGreaterThan(0));
+    expect(screen.queryByText(/Keep the order number/)).toBeNull();
+  });
+
+  it.each([
+    ['paid_after_cancel', 'paid', 'The payment arrived after the time to pay had run out.'],
+    ['out_of_stock', 'paid', 'Something in this order is out of stock.'],
+    ['payment_mismatch', 'cancelled', 'A payment arrived that does not match this order.'],
+  ])('says the shop will be in touch: %s', async (reason, state, words) => {
+    await ordered();
+    Object.assign(shop.orders[0]!, { state, attention: [reason] });
+    await reload('/orders/o1');
+    await says('The shop will contact you');
+    expect(screen.getByText(words)).toBeTruthy();
+  });
+
+  it.each([
+    ['refunded', 'Refunded'],
+    ['chargeback', 'The payment was taken back'],
+  ])('names a %s order in plain words', async (state, words) => {
+    await ordered();
+    shop.orders[0]!.state = state;
+    await reload('/orders/o1');
+    await says(words);
+    expect(main().queryByRole('link', { name: 'Back to the cart' })).toBeNull();
+  });
+
+  it('tells a guest whose visit ended that the order exists', async () => {
+    await ordered();
+    shop.user = '';
+    await reload('/orders/o1');
+    await heading('This browser cannot show the order');
+    expect(main().getByRole('link', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('asks a signed out visitor to sign in and brings them back', async () => {
+    const router = open('/orders/o9');
+    await heading('Sign in to see this order');
+    fireEvent.click(main().getByRole('link', { name: 'Sign in' }));
+    expect(router.state.location.state).toEqual({ from: '/orders/o9' });
+  });
+});
+
+describe('the product page of the piece the own order holds', () => {
+  const add = () => main().findByRole<HTMLButtonElement>('button', { name: 'Add to cart' });
+
+  it('does not show it sold out to its own customer', async () => {
+    shop.available = 1;
+    await ordered();
+    await reload('/product/a');
+    await waitFor(async () => expect((await add()).disabled).toBe(false));
+  });
+
+  it('shows it sold out to anyone else', async () => {
+    shop.available = 1;
+    await ordered();
+    shop.user = 'ann';
+    await reload('/product/a');
+    await waitFor(async () => expect((await add()).disabled).toBe(true));
+  });
+});
+
+describe('where the payment page is', () => {
+  it('goes to an absolute address of a provider elsewhere', async () => {
+    shop.redirect = (id) => `https://pay.example/${id}`;
+    await ordered();
+    expect(left).toHaveBeenCalledWith('https://pay.example/o1');
+  });
+
+  it.each(['//evil.example/x', '/\\evil.example/x', '/\t/evil.example/x', 'https:\\\\evil.example', 'javascript:alert(1)', 'ftp://evil.example/x', 'store/pay', ''])('goes nowhere for %j', async (to) => {
+    shop.redirect = () => to;
+    open();
+    await press();
+    await screen.findByText('The payment page did not open');
+    expect(left).not.toHaveBeenCalled();
+  });
+});
+
+describe('a payment on its way when the order runs out', () => {
+  const late = 'If you have paid, do not order again. This page is still checking.';
+  const over = /Not paid in time|This order will not be paid for/;
+
+  it.each(['expired', 'cancelled'])('is not called failed when the order is first read %s, and its cart is emptied once paid', async (how) => {
+    await ordered();
+    if (how === 'expired') shop.orders[0]!.expired = true;
+    else shop.orders[0]!.state = 'cancelled';
+    await reload('/orders/o1');
+    await says(late);
+    expect(screen.queryByText(over)).toBeNull();
+    expect(main().queryByRole('link', { name: 'Back to the cart' })).toBeNull();
+    expect(app.readAttempt()?.orderId).toBe('o1');
+    shop.orders[0]!.state = 'paid';
+    await says('Paid');
+    await waitFor(() => expect(app.readAttempt()).toBeUndefined());
+    expect(cartNow()).toEqual([]);
+  });
+});
+
+describe('a "Pay again" that gets no page', () => {
+  it.each([
+    ['refused', 503],
+    ['not answered', 0],
+  ])('does not say the order is not paid when it is %s', async (_how, status) => {
+    await ordered();
+    await reload('/orders/o1');
+    if (status) shop.fail.pay = status;
+    else shop.lose.add('pay');
+    await payAgain();
+    await says('If you have already paid, wait for the confirmation. If not, try again in a moment.');
+    expect(screen.queryByText(/not paid/i)).toBeNull();
+  });
+});
+
+describe('a page the browser kept in memory', () => {
+  it('reads the cart and the attempt anew, and does not write the old cart back', async () => {
+    await ordered();
+    // Another page of this browser saw the payment; this one heard nothing of it.
+    localStorage.setItem(app.CART_KEY, JSON.stringify({ version: 1, lines: [] }));
+    localStorage.removeItem(app.ATTEMPT_KEY);
+    expect(app.useCart.getState().lines).toHaveLength(1);
+    act(() => void window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
+    expect(app.useCart.getState().lines).toEqual([]);
+    expect(app.useAttempt.getState().attempt).toBeUndefined();
   });
 });

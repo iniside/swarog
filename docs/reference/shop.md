@@ -275,10 +275,16 @@ checkout with the total shown, sets the address with the email and begins the pa
 - **A new key** comes with another cart or method, or when the order was cancelled, expired or paid. An unpaid order that is replaced is cancelled first, so its
   stock is free. An earlier order that turns out to be paid is shown before anything new is ordered.
 - **The stock its own order holds.** `POST /store/products/check` counts it as gone for everyone, so the page adds the lines of this browser's
-  order back for the same user (`useCartCheck.ts`) until the order ends, 35 minutes at the longest.
+  order back for the same user, in the cart and on the product page (`ownHold.ts`), until the order ends, 35 minutes at the longest.
 - **Another user** never gets the earlier order sent under their name. While it may hold stock the page says so.
 - **After a refusal** the page reads the products and delivery methods again and shows what changed; the customer presses again.
 - The address and email leave the browser's storage once the order holds them.
+- **The order's page** (`#/orders/<id>`, `OrderPage.tsx`) reads an order that waits for its payment again with growing pauses, about 80 seconds in
+  all, and then offers to check again. No field tells a declined payment from an unfinished one, so it only says the payment is not confirmed.
+  An order that can no longer be paid, while this browser had opened its payment page, gets one such round first, as the payment may still be on its way.
+  The time left is counted against the `Date` header of the answer. "Pay again" goes to the provider this browser remembers; "Cancel the order" frees the stock.
+- **The cart is emptied on that page** once the order is seen paid, by that order's lines only. A customer who never opens it keeps the lines
+  until the next press of "Order and pay", which shows the paid order first. The page sends no mail and shows no address.
 
 ### The delivery in the ERP order
 

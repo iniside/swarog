@@ -70,6 +70,9 @@ export function parseCart(stored: string | null): CartLine[] {
   }
 }
 
+/** True once storage refused a write: memory is then newer than what it holds. */
+let refused = false;
+
 // Storage can be refused (private mode, a full quota); the cart then lives in memory.
 function stored(): CartLine[] {
   try {
@@ -82,8 +85,9 @@ function stored(): CartLine[] {
 function keep(lines: CartLine[]) {
   try {
     localStorage.setItem(CART_KEY, JSON.stringify({ version: 1, lines }));
+    refused = false;
   } catch {
-    // Kept in memory only.
+    refused = true;
   }
 }
 
@@ -97,6 +101,11 @@ function save(lines: CartLine[]) {
 // Another tab wrote the cart. A null key is a cleared storage.
 window.addEventListener('storage', (event) => {
   if (event.key === CART_KEY || event.key === null) useCart.setState({ lines: parseCart(event.newValue) });
+});
+
+// A page the browser kept in memory heard nothing while it was away: what it holds may be bought or changed.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !refused) useCart.setState({ lines: stored() });
 });
 
 export const countOf = (lines: CartLine[]) => lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -148,6 +157,16 @@ export function setQuantity(productId: string, quantity: number) {
 
 export function removeLine(productId: string) {
   save(useCart.getState().lines.filter((line) => line.productId !== productId));
+}
+
+/** Takes what an order bought out of the cart: what was added since stays. */
+export function takeFromCart(bought: { product_id: string; quantity: number }[]) {
+  save(
+    useCart.getState().lines.flatMap((line) => {
+      const left = line.quantity - bought.reduce((sum, item) => (item.product_id === line.productId ? sum + item.quantity : sum), 0);
+      return left > 0 ? [{ ...line, quantity: left }] : [];
+    }),
+  );
 }
 
 /**

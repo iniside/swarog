@@ -3,11 +3,18 @@ import { ApiError } from '../api/error';
 import type { Async } from '../lib/useAsync';
 import { getFamily } from './catalog';
 import type { LiveFamily } from './catalog';
+import { readWithOwnHold, useHolder } from './ownHold';
 
 interface Loaded {
   asked: string;
   family?: LiveFamily;
   error?: unknown;
+}
+
+/** The family with what the customer's own unpaid order holds counted as theirs. */
+async function readFamily(id: string): Promise<LiveFamily> {
+  const { value, held } = await readWithOwnHold(() => getFamily(id));
+  return { ...value, variants: value.variants.map((v) => ({ ...v, available: v.available + held(v.id) })) };
 }
 
 /** Longer than the gap between the repeats of a held key. */
@@ -16,21 +23,22 @@ export const RE_READ_MS = 300;
 const answers = ({ asked, family }: Loaded, id: string) => asked === id || family?.id === id || family?.variants.some((v) => v.id === id) === true;
 
 /**
- * The family of the addressed id. It is read again when the address changes and when the page is
- * shown again; what is drawn stays meanwhile, and through a failed re-read, as long as it is the
+ * The family of the addressed id. It is read again when the address changes, when the page is shown
+ * again and when an order of this customer starts or stops holding stock; what is drawn stays meanwhile, and through a failed re-read, as long as it is the
  * addressed product's family. An address the drawn family already answers is read once it has
  * stayed for `RE_READ_MS`: a held arrow key walks through many, and the server limits requests.
  */
 export function useFamily(id: string): Async<LiveFamily> & { reload: () => void } {
   const [loaded, setLoaded] = useState<Loaded>({ asked: '' });
   const [tick, setTick] = useState(0);
+  const holder = useHolder();
   const drawn = useRef(loaded);
   drawn.current = loaded;
   const readTick = useRef(tick);
   useEffect(() => {
     let live = true;
     const read = () =>
-      void getFamily(id).then(
+      void readFamily(id).then(
         (family) => live && setLoaded({ asked: id, family }),
         (error: unknown) => {
           const gone = error instanceof ApiError && error.kind === 'NotFound';
@@ -44,7 +52,7 @@ export function useFamily(id: string): Async<LiveFamily> & { reload: () => void 
       live = false;
       clearTimeout(timer);
     };
-  }, [id, tick]);
+  }, [id, tick, holder]);
   useEffect(() => {
     const shown = () => {
       if (document.visibilityState === 'visible') setTick((n) => n + 1);

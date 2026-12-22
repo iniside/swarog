@@ -97,6 +97,11 @@ window.addEventListener('storage', (event) => {
   if (event.key === ATTEMPT_KEY || event.key === null) useAttempt.setState({ attempt: parse(event.newValue) });
 });
 
+// The same for a page the browser kept in memory, which heard nothing while it was away.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) useAttempt.setState({ attempt: readAttempt() });
+});
+
 /** The attempt is for exactly these lines, in any order, and this method. */
 export const sameOrder = (attempt: Attempt, lines: OrderLine[], method: string | null | undefined) =>
   attempt.method === method && attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));

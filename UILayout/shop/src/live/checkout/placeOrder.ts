@@ -68,6 +68,18 @@ export const orderUrl = (id: string) => `${window.location.origin}${window.locat
 
 export const placeOrder = (shown: Shown): Promise<Outcome> => browserLock(() => run(shown), 'kovan-order');
 
+/** Pays an order that waits, from its own page: the payment of step "order and pay", without making anything. */
+export const payOrder = (id: string, userId: string, provider: string): Promise<Outcome> =>
+  browserLock(async () => {
+    try {
+      if (!(await listPaymentProviders()).includes(provider)) return { kind: 'providers' };
+      const stored = readAttempt();
+      return await pay(stored?.orderId === id && stored.userId === userId ? stored : undefined, userId, id, provider);
+    } catch {
+      return { kind: session.state.getState().userId === userId ? 'lost' : 'otherUser' };
+    }
+  }, 'kovan-order');
+
 export type Abandoned =
   | { kind: 'cancelled' }
   /** It was paid after all. */
@@ -147,7 +159,7 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
     if (to.bookLabel !== undefined) booked = book(to.bookLabel, to.address, userId);
   } else if (!attempt.addressed) return { kind: 'addressNeeded' };
 
-  const outcome = await pay(attempt, id, shown.provider);
+  const outcome = await pay(attempt, userId, id, shown.provider);
   await Promise.race([booked, new Promise((done) => setTimeout(done, BOOK_MS))]);
   return outcome;
 }
@@ -203,19 +215,20 @@ async function cancelled(id: string, userId: string): Promise<boolean> {
   }
 }
 
-async function pay(attempt: Attempt, id: string, provider: string): Promise<Outcome> {
-  const { userId, provider: before, opened } = attempt;
-  const sent = writeAttempt({ ...attempt, provider, opened: opened && before === provider, at: Date.now() });
+/** `attempt` is this browser's record of the order, where it has one: what was asked is remembered there. */
+async function pay(attempt: Attempt | undefined, userId: string, id: string, provider: string): Promise<Outcome> {
+  const before = attempt?.provider;
+  const sent = attempt && writeAttempt({ ...attempt, provider, opened: attempt.opened && before === provider, at: Date.now() });
   try {
     const url = await beginPayment(id, provider, orderUrl(id), userId);
-    writeAttempt({ ...sent, opened: true });
+    if (sent) writeAttempt({ ...sent, opened: true });
     return { kind: 'leave', url };
   } catch (error) {
     if (session.state.getState().userId !== userId) throw error;
     if (error instanceof Refused && error.status === 409) {
       const now = await getOrder(id, userId);
       if (!now?.payable) return { kind: 'order', id };
-      if (before !== undefined && before !== provider) {
+      if (sent && before !== undefined && before !== provider) {
         writeAttempt({ ...sent, provider: before, opened: true });
         return { kind: 'payElsewhere' };
       }
