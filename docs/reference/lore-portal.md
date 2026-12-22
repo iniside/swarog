@@ -216,6 +216,16 @@ without checks (no new fields, no status op) the pages draw no panel; a "not fou
 counts as that only when the page reads publicly or review answered its comments read, and otherwise is "Checks are
 unavailable".
 
+**New merge request** (`portal/src/merge_request_new.rs`). Reviewers are check boxes over
+`lorehub.reviewerCandidates` (read within 1 s) plus one text field for a handle not on the list. When the list is not
+read (a gateway or key without the op, Forbidden, a failure or a late answer) the field stands alone, with no error
+banner. A pick the list no longer holds, or cannot show, moves into the field; ticked and typed handles are sent once
+each, and more than 16 are refused on the form. An **Update** button draws the form again for the branches chosen,
+keeping every value and the Write or Preview side; like Write and Preview it sends nothing to review, and Enter
+creates. Beside the form stands a Change summary (`portal/src/change_summary.rs`, which the compare page reads too):
+revisions ahead and behind, files, lines, asset sizes and the first 10 files, under one deadline of 3 seconds. What was
+not read is left out or marked "+", never shown as zero, and opening the request does not depend on it.
+
 ## Configuration
 
 Read once from the environment at startup (`portal/src/config.rs`); a missing required variable or an unusable value

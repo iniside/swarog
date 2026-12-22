@@ -91,6 +91,12 @@ pub(crate) struct State {
     pub(crate) visibility: Option<&'static str>,
     /// The answer of `lorehub.members`; none set answers no member and no grantable role.
     pub(crate) members: Option<serde_json::Value>,
+    /// The answer of `lorehub.reviewerCandidates`; none set answers not found, as a gateway without the op.
+    pub(crate) reviewer_candidates: Option<serde_json::Value>,
+    /// `lorehub.reviewerCandidates` answers this status, with `body` as its text.
+    pub(crate) reviewer_candidates_status: Option<(StatusCode, String)>,
+    /// How long `lorehub.reviewerCandidates` waits before it answers.
+    pub(crate) reviewer_candidates_delay: Option<std::time::Duration>,
     /// The rows `lorehub.locks` and `lorehub.publicLocks` page: those whose `branch` the request names, or every row
     /// when it names none.
     pub(crate) locks: Vec<serde_json::Value>,
@@ -184,6 +190,10 @@ impl FakeGateway {
             .route("/lorehub/repositories", post(create))
             .route("/lorehub/repositories/{id}/delete", post(delete))
             .route("/lorehub/repositories/{id}/members/list", post(members))
+            .route(
+                "/lorehub/repositories/{id}/reviewer-candidates/list",
+                post(reviewer_candidates),
+            )
             .route("/lorehub/repositories/{id}/members", post(write))
             .route("/lorehub/repositories/{id}/members/{write}", post(write))
             .route("/lorehub/repositories/{id}/protect", post(write))
@@ -298,6 +308,32 @@ async fn members(
     }
     let members = fake.state.lock().unwrap().members.clone();
     Json(members.unwrap_or_else(|| serde_json::json!({ "members": [], "grantable": [] }))).into_response()
+}
+
+async fn reviewer_candidates(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let path = format!("/lorehub/repositories/{id}/reviewer-candidates/list");
+    let status = record(&fake, path, &head, &body);
+    let (own, delay, answer) = {
+        let state = fake.state.lock().unwrap();
+        (
+            state.reviewer_candidates_status.clone(),
+            state.reviewer_candidates_delay,
+            state.reviewer_candidates.clone(),
+        )
+    };
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
+    match (status.or(own), answer) {
+        (Some((status, text)), _) => (status, text).into_response(),
+        (None, Some(answer)) => Json(answer).into_response(),
+        (None, None) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect` and

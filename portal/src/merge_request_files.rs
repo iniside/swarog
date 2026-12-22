@@ -263,6 +263,17 @@ pub(crate) async fn compare_from(
     let diff = repo
         .diff(RevisionRef::Signature(base), RevisionRef::Signature(source))
         .await?;
+    Ok(compare_contents(repo, diff, forked, deadline).await)
+}
+
+/// [`compare_from`] over a diff already read: the contents of its first [`MAX_DIFFS`] changes, read until
+/// `deadline`.
+pub(crate) async fn compare_contents(
+    repo: &Repo<'_>,
+    diff: Diff,
+    forked: bool,
+    deadline: tokio::time::Instant,
+) -> Compared {
     // Collected first: a lazy iterator held across the awaits would make the handler not Send.
     let pairs: Vec<_> = pages_history::file_changes(&diff)
         .into_iter()
@@ -278,12 +289,12 @@ pub(crate) async fn compare_from(
     if late {
         read_budget::missed("the diffs of the files past the content reads' deadline");
     }
-    Ok(Compared {
+    Compared {
         diff,
         reads,
         late,
         forked,
-    })
+    }
 }
 
 fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
@@ -312,6 +323,11 @@ pub(crate) struct Shown {
 
 /// The line diffs of `compared`: CPU work bounded by [`DIFF_TIME`], off the runtime's worker threads.
 pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
+    build_by(compared, None).await
+}
+
+/// [`build`] with the line diffs given up at `by` when it comes before [`DIFF_TIME`] is over.
+pub(crate) async fn build_by(compared: Compared, by: Option<tokio::time::Instant>) -> Result<Shown, BrowseError> {
     let Compared {
         diff,
         reads,
@@ -321,7 +337,8 @@ pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
     let cut = diff.cut;
     let built = tokio::task::spawn_blocking(move || {
         let changes = pages_history::file_changes(&diff);
-        let diffs = pages_history::diffs(&changes, &reads, Instant::now() + DIFF_TIME);
+        let own = Instant::now() + DIFF_TIME;
+        let diffs = pages_history::diffs(&changes, &reads, by.map_or(own, |by| own.min(by.into_std())));
         let paths = changes
             .iter()
             .take(diffs.diffs.len())

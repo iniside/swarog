@@ -43,6 +43,10 @@ const PATHS: &[(&str, &str)] = &[
     ("lorehub/repositories", "lorehub.create"),
     ("lorehub/repositories/{}/delete", "lorehub.delete"),
     ("lorehub/repositories/{}/members/list", "lorehub.members"),
+    (
+        "lorehub/repositories/{}/reviewer-candidates/list",
+        "lorehub.reviewerCandidates",
+    ),
     ("lorehub/repositories/{}/members", "lorehub.addMember"),
     ("lorehub/repositories/{}/members/change", "lorehub.changeMember"),
     ("lorehub/repositories/{}/members/remove", "lorehub.removeMember"),

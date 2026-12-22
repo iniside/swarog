@@ -16,19 +16,19 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use serde::{Deserialize, Serialize};
-use tonic::codegen::Bytes;
 
 use crate::branch_names::picker_names;
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
+use crate::change_summary::{changes, Changes};
 use crate::history_pages::READS_TIME;
 use crate::lock_rows::{changed, held_within};
 use crate::lore::browse::{BrowseError, Repo};
-use crate::lore::history::{Count, HistoryQuery, HISTORY_PAGE};
+use crate::lore::history::Count;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
-use crate::merge_request_files::{build, compare_from, Built, Shown};
+use crate::merge_request_files::{Built, Shown};
 use crate::merge_request_pages::query_value;
-use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
+use crate::merge_request_revisions::{authors, fork_of, rows, Row};
 use crate::pages_history::{binary_view, BinaryView, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
 use crate::read_budget;
 use crate::session::Session;
@@ -260,19 +260,16 @@ async fn compared(
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let fork = fork_of(source, target);
     let forked = fork.is_some();
-    let from = fork.clone().unwrap_or_else(|| target.latest.clone());
-    let files = async { build(compare_from(repo, from, source.latest.clone(), forked, deadline).await?).await };
     let held = async {
         let repository = locks.repository?;
         held_within(locks.portal, locks.session, repository, &source.name).await
     };
-    let (merged, files, history, held, behind) = tokio::join!(
+    let (merged, changes, held) = tokio::join!(
         merge_diff(repo, target.latest.clone(), source.latest.clone()),
-        files,
-        source_history(repo, Some(source), source.latest.clone(), fork.clone()),
+        changes(repo, target, source, fork, true, deadline, None),
         held,
-        behind_within(repo, target, fork),
     );
+    let Changes { history, behind, files } = changes;
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
@@ -294,7 +291,7 @@ async fn compared(
         ..model
     };
     let model = match history {
-        Ok(history) => {
+        Some(history) => {
             let revisions = Count {
                 revisions: history.revisions.len(),
                 more: history.more,
@@ -326,16 +323,13 @@ async fn compared(
                 ..model
             }
         }
-        Err(error) => {
-            read_budget::failed(&format!("the revisions of {:?}", source.name), &error);
-            ComparePage {
-                history_failed: true,
-                ..model
-            }
-        }
+        None => ComparePage {
+            history_failed: true,
+            ..model
+        },
     };
     match files {
-        Ok(Shown {
+        Some(Shown {
             built:
                 Built {
                     diffs:
@@ -368,33 +362,11 @@ async fn compared(
                 ..model
             }
         }
-        Err(error) => {
-            read_budget::failed(&format!("the diff of {:?} from {:?}", source.name, target.name), &error);
-            ComparePage {
-                files_failed: true,
-                ..model
-            }
-        }
+        None => ComparePage {
+            files_failed: true,
+            ..model
+        },
     }
-}
-
-/// `target`'s revisions since `fork`, `head`'s fork point from it, walked from `target`'s latest within
-/// [`COUNT_BUDGET`]; none without a fork point, or when the walk failed or ran late, so the page leaves the strip's
-/// ahead and behind out, and the page is marked partial; no fork point is an answer, not a miss.
-async fn behind_within(repo: &Repo<'_>, target: &Branch, fork: Option<Bytes>) -> Option<Count> {
-    let fork = fork?;
-    let query = HistoryQuery {
-        source: Some(target.latest.clone()),
-        target: Some(fork),
-        limit: HISTORY_PAGE,
-        ..Default::default()
-    };
-    let what = format!("how far {:?} moved since the fork", target.name);
-    let history = read_budget::within(COUNT_BUDGET, &what, repo.history(query)).await?;
-    Some(Count {
-        revisions: history.revisions.len(),
-        more: history.more,
-    })
 }
 
 #[cfg(test)]

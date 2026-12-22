@@ -196,6 +196,15 @@ pub(crate) struct Members {
     pub(crate) grantable: Vec<String>,
 }
 
+/// The handles a writer may pick reviewers from (`lorehubapi::ReviewerCandidates`).
+#[derive(Debug, Deserialize)]
+pub(crate) struct ReviewerCandidates {
+    /// `Name#1234` handles by name.
+    pub(crate) handles: Vec<String>,
+    /// Holders are left out of `handles`.
+    pub(crate) more: bool,
+}
+
 /// A file lock lorehub holds (`lorehubapi::Lock`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Lock {
@@ -553,6 +562,17 @@ impl Gateway {
     /// user whose access token is `bearer`.
     pub(crate) async fn members(&self, bearer: &str, id: &RepositoryId) -> Result<Members, OpError> {
         let path = format!("lorehub/repositories/{}/members/list", id.hex());
+        self.call(&path, Some(bearer), &serde_json::json!({})).await
+    }
+
+    /// The users who may review repository `id` (`lorehub.reviewerCandidates`), as the user whose access token is
+    /// `bearer`; a gateway without the op answers not found.
+    pub(crate) async fn reviewer_candidates(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+    ) -> Result<ReviewerCandidates, OpError> {
+        let path = format!("lorehub/repositories/{}/reviewer-candidates/list", id.hex());
         self.call(&path, Some(bearer), &serde_json::json!({})).await
     }
 

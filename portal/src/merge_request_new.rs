@@ -6,23 +6,30 @@
 //! of these branches exists) links that merge request when the form found it, else the repository's open ones. When
 //! both branches name branches that differ, the form looks for an open merge request (a draft too) of the two among
 //! the repository's `review.list` pages under [`COUNT_BUDGET`] (review.list cannot filter by branch) and links it in a
-//! banner. The Write / Preview switch is a POST of the form with `show`: Preview renders the description through
-//! [`markdown::render`] and keeps its text in a hidden field, Write gives the text box back; neither calls review.
+//! banner. The Write / Preview switch and the Update button are POSTs of the form with `show`: Preview renders the
+//! description through [`markdown::render`] and keeps its text in a hidden field, Write gives the text box back, Update
+//! draws the form again for the branches chosen, on the side `side` names; none of them calls review.create.
+//!
+//! Reviewers are the check boxes of `lorehub.reviewerCandidates` plus a text field; the list not read in time leaves
+//! the field alone. A pick the list does not hold moves into the field, and each handle is sent once. Beside the form
+//! stands the [`change_summary`] of the two branches.
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use axum::{Extension, Form, Router};
+use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use lore_wire::lore::model::v1::Branch;
 
 use crate::branch_names::{id_of, picker_names};
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened, COUNT_BUDGET};
+use crate::change_summary::{changes, summary, Summary, SUMMARY_TIME};
 use crate::gateway::review::{ListFilter, MergeRequest, NewMergeRequest, Review};
 use crate::gateway::{OpError, LOCK_PAGE, REVIEW_PAGE};
 use crate::lock_rows::{changed, held_within, HeldRow};
@@ -32,11 +39,13 @@ use crate::manage_pages::Banner;
 use crate::markdown;
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token, when};
+use crate::merge_request_revisions::fork_of;
 use crate::pages::encode_path;
 use crate::read_budget;
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::User;
+use crate::webhooks_pages::Fields;
 use crate::Portal;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -51,8 +60,13 @@ struct NewParams {
     head: String,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
+/// `reviewapi::MAX_REVIEWERS`: the most reviewers review.create takes.
+const MAX_REVIEWERS: usize = 16;
+
+/// What review.create answers, as Invalid, for a reviewer handle that names no user or one who may not review.
+const UNKNOWN_REVIEWER: &str = "no user with that reviewer handle";
+
+#[derive(Default)]
 struct NewForm {
     csrf: Option<String>,
     base: String,
@@ -62,9 +76,50 @@ struct NewForm {
     /// Present when the box is ticked.
     draft: Option<String>,
     labels: String,
+    /// The text field of handles, comma-separated.
     reviewers: String,
-    /// `preview` or `write` from the Write / Preview switch: the form again, nothing sent.
+    /// The ticked check boxes.
+    picked: Vec<String>,
+    /// `update`, `preview` or `write` from a button that sends nothing: the form again.
     show: Option<String>,
+    /// The description's side the form showed, which Update keeps.
+    side: String,
+}
+
+impl NewForm {
+    fn parse(body: &[u8]) -> NewForm {
+        let fields = Fields::parse(body);
+        let sent = |name: &str| fields.first(name).map(str::to_string);
+        NewForm {
+            csrf: sent("csrf"),
+            base: fields.text("base"),
+            head: fields.text("head"),
+            title: fields.text("title"),
+            description: fields.text("description"),
+            draft: sent("draft"),
+            labels: fields.text("labels"),
+            reviewers: fields.text("reviewers"),
+            picked: fields.all("reviewer"),
+            show: sent("show"),
+            side: fields.text("side"),
+        }
+    }
+}
+
+/// One check box of the reviewer list.
+#[derive(Serialize)]
+struct Candidate {
+    handle: String,
+    checked: bool,
+}
+
+/// The reviewer list.
+#[derive(Serialize)]
+struct Candidates {
+    rows: Vec<Candidate>,
+    picked: usize,
+    /// The list leaves holders out; it names up to 100.
+    cut: bool,
 }
 
 /// The pages of each state [`existing`] reads, at [`REVIEW_PAGE`] rows each, before it gives up.
@@ -100,6 +155,19 @@ struct NewPage {
     draft: bool,
     labels: String,
     reviewers: String,
+    /// The ticked handles the form sent.
+    #[serde(skip)]
+    picked: Vec<String>,
+    /// The check boxes; none when the list was not read or holds nobody.
+    candidates: Option<Candidates>,
+    /// The list could not be read.
+    unlisted: bool,
+    /// The picks the list no longer holds, moved into the text field.
+    moved: String,
+    /// What is wrong with the reviewers, under the text field.
+    reviewers_error: &'static str,
+    /// The change summary; none while the two do not name branches that differ.
+    summary: Option<Summary>,
     /// Every listed branch name, the default first: the Into and From selects' options.
     names: Vec<String>,
     /// The repository lists more branches than `names` holds: the branches are free-text inputs, since a select
@@ -220,6 +288,7 @@ struct Merging {
     merge: Option<Mergeable>,
     locked: Option<Locked>,
     existing: Option<Existing>,
+    summary: Option<Summary>,
 }
 
 /// Whether `head` merges into `base` (I8 is [`Mergeability::of`], as in the merge box), the locks others hold on the
@@ -245,10 +314,18 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
         let repository = RepositoryId::parse(id)?;
         held_within(portal, session, &repository, &source.name).await
     };
-    let (merged, held, existing) = tokio::join!(
+    let summarized = async {
+        let deadline = tokio::time::Instant::now() + SUMMARY_TIME;
+        let fork = fork_of(&source, &target);
+        let forked = fork.is_some();
+        let changes = changes(&opened.repo, &target, &source, fork, false, deadline, Some(deadline)).await;
+        summary(changes, forked)
+    };
+    let (merged, held, existing, summary) = tokio::join!(
         merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()),
         held,
-        found
+        found,
+        summarized
     );
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
@@ -284,6 +361,71 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
         merge: Some(Mergeable::from(mergeability)),
         locked,
         existing,
+        summary: Some(summary),
+    }
+}
+
+/// The handles of those who may review repository `id` and whether the list leaves some out; none when a gateway or
+/// key without the op, a refusal, a failure or [`COUNT_BUDGET`] keeps them. The form works without them, so it is
+/// only logged.
+async fn candidates(portal: &Portal, session: &Session, id: &str) -> Option<(Vec<String>, bool)> {
+    let repository = RepositoryId::parse(id)?;
+    let token = token(session).await;
+    let read = portal.gateway.reviewer_candidates(&token, &repository);
+    match tokio::time::timeout(COUNT_BUDGET, read).await {
+        Ok(Ok(listed)) => Some((listed.handles, listed.more)),
+        Ok(Err(error)) => {
+            tracing::warn!(
+                "the reviewers of repository {} could not be read: {error}",
+                repository.hex()
+            );
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the reviewers of repository {} were not read in time", repository.hex());
+            None
+        }
+    }
+}
+
+/// `model` with the reviewer list `listed`: a pick on it is ticked, any other moves into the text field.
+fn picking(model: NewPage, listed: Option<(Vec<String>, bool)>) -> NewPage {
+    let (handles, cut) = match &listed {
+        Some((handles, cut)) => (handles.as_slice(), *cut),
+        None => (&[][..], false),
+    };
+    let mut reviewers = model.reviewers.clone();
+    let typed = comma_list(&reviewers);
+    let mut gone: Vec<&str> = Vec::new();
+    for pick in &model.picked {
+        if handles.contains(pick) || typed.contains(pick) || gone.contains(&pick.as_str()) {
+            continue;
+        }
+        gone.push(pick);
+        if !reviewers.trim().is_empty() {
+            reviewers.push_str(", ");
+        }
+        reviewers.push_str(pick);
+    }
+    let rows: Vec<Candidate> = handles
+        .iter()
+        .map(|handle| Candidate {
+            handle: handle.clone(),
+            checked: model.picked.contains(handle),
+        })
+        .collect();
+    let picked = rows.iter().filter(|row| row.checked).count();
+    NewPage {
+        candidates: (!rows.is_empty()).then_some(Candidates { rows, picked, cut }),
+        unlisted: listed.is_none(),
+        // Only a list that was read can have lost a name.
+        moved: if listed.is_some() {
+            gone.join(", ")
+        } else {
+            String::new()
+        },
+        reviewers,
+        ..model
     }
 }
 
@@ -324,12 +466,19 @@ async fn filled(
     } else {
         String::new()
     };
+    let (merging, listed) = tokio::join!(
+        merging(portal, session, id, opened, &base, &model.head),
+        candidates(portal, session, id)
+    );
     let Merging {
         merge,
         locked,
         existing,
-    } = merging(portal, session, id, opened, &base, &model.head).await;
+        summary,
+    } = merging;
+    let model = picking(model, listed);
     let model = NewPage {
+        summary,
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
         repo_name: view.name,
@@ -377,14 +526,16 @@ async fn create(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
-    Form(form): Form<NewForm>,
+    body: Bytes,
 ) -> Response {
+    let form = NewForm::parse(&body);
     if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "create a merge request").await {
         return refusal;
     }
     if let Some(show) = form.show.clone() {
+        let side = if show == "update" { &form.side } else { &show };
         let model = NewPage {
-            previewing: show == "preview",
+            previewing: side == "preview",
             ..kept(form, None, String::new())
         };
         return render(&portal, &session, &id, model, StatusCode::OK).await;
@@ -406,7 +557,20 @@ async fn create(
             return filled(&portal, &session, &id, &opened, model, StatusCode::BAD_REQUEST).await;
         }
     };
-    let (labels, reviewers) = (comma_list(&form.labels), comma_list(&form.reviewers));
+    let (labels, mut reviewers) = (comma_list(&form.labels), form.picked.clone());
+    reviewers.extend(comma_list(&form.reviewers));
+    // Once each, however it was named: review refuses a list that names one twice.
+    let mut named = std::collections::HashSet::new();
+    reviewers.retain(|handle| named.insert(handle.to_lowercase()));
+    if reviewers.len() > MAX_REVIEWERS {
+        let banner = Banner::err(format!(
+            "At most {MAX_REVIEWERS} reviewers. {} are named. Nothing was created.",
+            reviewers.len()
+        ));
+        let mut model = kept(form, Some(banner), String::new());
+        model.reviewers_error = "Remove some handles or untick some people.";
+        return filled(&portal, &session, &id, &opened, model, StatusCode::BAD_REQUEST).await;
+    }
     let new = NewMergeRequest {
         repository: &repository,
         source_branch: &source,
@@ -428,19 +592,20 @@ async fn create(
         OpError::Conflict(_) => format!("/r/{repository}/merge-requests"),
         _ => String::new(),
     };
-    let (status, banner) = match refusal(&portal, &session, error, "Creating a merge request", "new").await {
+    let unknown_reviewer = matches!(&error, OpError::Invalid(reason) if reason == UNKNOWN_REVIEWER);
+    let (status, mut banner) = match refusal(&portal, &session, error, "Creating a merge request", "new").await {
         Ok(refused) => refused,
         Err(page) => return *page,
     };
-    filled(
-        &portal,
-        &session,
-        &id,
-        &opened,
-        kept(form, Some(banner), open_href),
-        status,
-    )
-    .await
+    // review names no handle, so the form says where to look.
+    if unknown_reviewer {
+        banner = Banner::err("One of the reviewers is unknown or may not review here. Nothing was created.");
+    }
+    let mut model = kept(form, Some(banner), open_href);
+    if unknown_reviewer {
+        model.reviewers_error = "Check the ticked people and the typed handles.";
+    }
+    filled(&portal, &session, &id, &opened, model, status).await
 }
 
 /// The form over the values `form` sent, with `banner` and `open_href`.
@@ -455,6 +620,7 @@ fn kept(form: NewForm, banner: Option<Banner>, open_href: String) -> NewPage {
         draft: form.draft.is_some(),
         labels: form.labels,
         reviewers: form.reviewers,
+        picked: form.picked,
         ..NewPage::default()
     }
 }

@@ -58,6 +58,9 @@ impl Fixture {
     }
 }
 
+#[path = "merge_request_new_picker_tests.rs"]
+mod picker_tests;
+
 #[tokio::test]
 async fn the_form_is_prefilled_from_the_query_and_defaults_base_to_the_default_branch() {
     let f = fixture().await;
@@ -119,10 +122,6 @@ async fn the_form_follows_the_mockup_crumbs_into_line_labels_help_chips_and_canc
     );
     assert!(
         body.contains("Mark as draft</label><div class=\"help\">Drafts are listed apart"),
-        "{body}"
-    );
-    assert!(
-        body.contains(r#"<label class="filter-chip add" for="mr-labels">Add label</label>"#),
         "{body}"
     );
     assert!(
@@ -303,7 +302,7 @@ async fn a_conflict_links_the_open_merge_requests_over_the_values_sent() {
         "{body}"
     );
     assert!(
-        body.contains(r#"<span class="lbl-chip">art</span> <label class="filter-chip add""#),
+        body.contains(r#"<span class="lbl-chip">art</span> </div>"#),
         "the labels sent are chips: {body}"
     );
     assert_eq!(f.creates().len(), 1, "a refusal is never sent again");
@@ -320,7 +319,11 @@ async fn an_unknown_reviewer_is_a_banner_over_the_values_sent() {
     );
     let (status, location, body) = f.create(&form).await;
     assert_eq!((status, location), (StatusCode::BAD_REQUEST, None), "{body}");
-    assert!(body.contains("No user with that reviewer handle."), "{body}");
+    assert!(
+        body.contains("One of the reviewers is unknown or may not review here. Nothing was created.")
+            && body.contains("Check the ticked people and the typed handles."),
+        "{body}"
+    );
     assert!(!body.contains("See the open merge requests"), "{body}");
     assert!(
         body.contains(r#"value="Kept title""#) && body.contains(">Kept text</textarea>"),

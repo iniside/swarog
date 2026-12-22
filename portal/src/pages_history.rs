@@ -390,6 +390,27 @@ pub(crate) struct FileDiff {
     pub(crate) size_pair: bool,
 }
 
+impl FileDiff {
+    /// The file's lines or sizes were counted: not a side that was not read, nor a line diff past its caps.
+    pub(crate) fn counted(&self) -> bool {
+        matches!(self.kind, "text" | "asset")
+    }
+
+    /// "412 KB → 1.0 MB" for a changed asset, the one side's size for an added or removed one; empty for any other
+    /// file, or when a side's size was not read.
+    pub(crate) fn asset_size(&self) -> String {
+        if self.kind != "asset" {
+            return String::new();
+        }
+        let size = |side: &Option<SideView>| side.as_ref().map(|side| side.size.clone());
+        match (size(&self.before), size(&self.after)) {
+            (Some(Some(before)), Some(Some(after))) => format!("{before} → {after}"),
+            (None, Some(Some(size))) | (Some(Some(size)), None) => size,
+            _ => String::new(),
+        }
+    }
+}
+
 pub(crate) fn position(diff: &FileDiff, side: &str, line: i64) -> Option<(usize, usize)> {
     let line = usize::try_from(line).ok().filter(|line| *line > 0)?;
     diff.hunks.iter().enumerate().find_map(|(at, hunk)| {
@@ -413,6 +434,13 @@ pub(crate) struct FileRow {
     path: String,
     add: String,
     del: String,
+}
+
+impl FileRow {
+    /// Its status letter, path and added and removed text.
+    pub(crate) fn parts(&self) -> (&'static str, &str, &str, &str) {
+        (self.status, &self.path, &self.add, &self.del)
+    }
 }
 
 #[derive(Serialize)]
