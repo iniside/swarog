@@ -104,14 +104,17 @@ pub(crate) async fn list_place(
     portal: &Portal,
     session: &Session,
     path: PlacePath,
-) -> Result<(String, Option<InRepository>), Response> {
+) -> Result<(String, Option<InRepository>), Box<Response>> {
     match path {
         PlacePath { key: Some(key), .. } => Ok((key, None)),
         PlacePath { id: Some(id), .. } => {
             let repo = InRepository::open(portal, Some(session), &id).await?;
             Ok((repo.project.key.clone(), Some(repo)))
         }
-        PlacePath { .. } => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+        PlacePath { .. } => Err(Box::new(project_not_found(
+            portal,
+            signed_in(portal, Some(session)).await,
+        ))),
     }
 }
 
@@ -756,25 +759,25 @@ async fn repository_issues(
     let session = session.as_deref();
     let repo = match InRepository::open(&portal, session, &id).await {
         Ok(repo) => repo,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let key = repo.project.key.clone();
     let request = ListRequest::parse(query.as_deref().unwrap_or_default());
-    render_items(&portal, session, &key, Under::Repository(repo), request, None).await
+    render_items(&portal, session, &key, Under::Repository(Box::new(repo)), request, None).await
 }
 
 /// Where an items list is drawn: under `/t/{key}` (`items_subpath` for `/t/{key}/items`) or under its repository,
 /// with the project read when the repository opened.
 pub(crate) enum Under {
     Tracker { items_subpath: bool },
-    Repository(InRepository),
+    Repository(Box<InRepository>),
 }
 
 impl Under {
     /// The list the forms of a page under `repo`, or under `/t/{key}`, belong to.
     pub(crate) fn of(repo: Option<InRepository>) -> Self {
         match repo {
-            Some(repo) => Under::Repository(repo),
+            Some(repo) => Under::Repository(Box::new(repo)),
             None => Under::Tracker { items_subpath: false },
         }
     }
@@ -816,7 +819,10 @@ pub(crate) async fn render_items(
     }
     let base_href = under.list_href(key);
     let (known, view) = match under {
-        Under::Repository(InRepository { view, project }) => (Some(project), Some(view)),
+        Under::Repository(repo) => {
+            let InRepository { view, project } = *repo;
+            (Some(project), Some(view))
+        }
         Under::Tracker { .. } => (None, None),
     };
     let (project, areas, milestones, plans, vocabulary, listed, views, user) = tokio::join!(
@@ -1076,7 +1082,7 @@ async fn new_item_page(
 ) -> Response {
     let (key, repo) = match list_place(&portal, &session, path).await {
         Ok(place) => place,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     render_new_item(
         &portal,
@@ -1103,7 +1109,7 @@ async fn create_item(
     }
     let (key, repo) = match list_place(&portal, &session, path).await {
         Ok(place) => place,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let flags: Vec<String> = form
         .flags

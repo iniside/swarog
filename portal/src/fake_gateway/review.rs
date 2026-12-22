@@ -727,15 +727,7 @@ async fn revision_statuses(
     head: Head,
     Json(body): Json<Value>,
 ) -> Response {
-    if fake
-        .state
-        .lock()
-        .unwrap()
-        .reviews
-        .unreadable
-        .iter()
-        .any(|r| *r == repository)
-    {
+    if fake.state.lock().unwrap().reviews.unreadable.contains(&repository) {
         record(&fake, uri.path().to_string(), &head, &body);
         return StatusCode::NOT_FOUND.into_response();
     }

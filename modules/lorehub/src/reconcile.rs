@@ -429,7 +429,7 @@ fn last_paragraph(text: &str) -> Option<(usize, &str)> {
     }
     let (blank_start, blank_end) = found?;
     let last = &text[blank_end..];
-    (!last.trim().is_empty()).then(|| (blank_start, last))
+    (!last.trim().is_empty()).then_some((blank_start, last))
 }
 
 /// The largest char boundary of `text` at or below `at`.

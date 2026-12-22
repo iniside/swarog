@@ -109,6 +109,7 @@ pub(crate) struct ReviewActivityPage {
 }
 
 /// `reviewapi::MAX_ACTIVITY_LIMIT`: the most events one `review.activity` page carries.
+#[cfg(test)]
 pub(crate) const MAX_ACTIVITY_LIMIT: i64 = 50;
 
 /// `open` counts the open merge requests that are not drafts, `draft` the open drafts.
@@ -192,8 +193,6 @@ pub(crate) struct MergeRequestView {
     pub(crate) override_head: String,
     #[serde(default)]
     pub(crate) override_reason: String,
-    #[serde(default)]
-    pub(crate) override_by: String,
     /// Whether the review itself blocks; a required check does not set it.
     #[serde(default)]
     pub(crate) review_blocked: bool,
@@ -524,7 +523,7 @@ impl Review<'_> {
     }
 
     /// The page after `cursor` (empty: the first) of the merge request lifecycle events in the repositories the user
-    /// reads, newest first, `limit` at most ([`MAX_ACTIVITY_LIMIT`] clamps a larger one; `review.activity`).
+    /// reads, newest first, `limit` at most (50 at most, a larger one is clamped; `review.activity`).
     pub(crate) async fn activity(&self, cursor: &str, limit: i64) -> Result<ReviewActivityPage, OpError> {
         self.call(
             "review/activity",

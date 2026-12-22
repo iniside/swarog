@@ -21,12 +21,10 @@ pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
 const NAME_READS_AT_ONCE: usize = 8;
 const NAME_READS_PER_PAGE: usize = 50;
 
-/// The repository names the first `lorehub.list` page holds, by id, whether the list goes on past it, and whether
-/// reading it failed.
+/// The repository names the first `lorehub.list` page holds, by id, and whether reading it failed.
 #[derive(Default)]
 pub(crate) struct Names {
     pub(crate) by_id: HashMap<String, String>,
-    pub(crate) more: bool,
     pub(crate) failed: bool,
 }
 
@@ -110,11 +108,7 @@ pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, w
                 "repositories"
             };
             let readable = format!("{count}{} {noun}", if more { "+" } else { "" });
-            let names = Names {
-                by_id,
-                more,
-                failed: false,
-            };
+            let names = Names { by_id, failed: false };
             (names, Some(readable))
         }
         Err(error) => {

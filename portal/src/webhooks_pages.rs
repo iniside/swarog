@@ -139,13 +139,13 @@ impl Opened {
 }
 
 /// Opens repository `id` for a page of the tab; `Err` is the state page of its failure.
-async fn open(portal: &Portal, session: &Session, id: &str) -> Result<Opened, Response> {
+async fn open(portal: &Portal, session: &Session, id: &str) -> Result<Opened, Box<Response>> {
     let opened = match browse_pages::open(portal, Some(session), id).await {
         Ok(opened) => opened,
-        Err(error) => return Err(failed(portal, Some(session), &error).await),
+        Err(error) => return Err(Box::new(failed(portal, Some(session), &error).await)),
     };
     let Some(repository) = RepositoryId::parse(id) else {
-        return Err(failed(portal, Some(session), &BrowseError::NotFound).await);
+        return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
     };
     let repo = opened.view(portal);
     let base = format!("{}/settings/webhooks", repo.href);
@@ -160,11 +160,11 @@ async fn open(portal: &Portal, session: &Session, id: &str) -> Result<Opened, Re
 
 /// The banner and status of a read the page draws around: Forbidden with the op's reason, or unavailable; `Err` is
 /// the state page of any other failure (a list NotFound: no such repository for this user).
-async fn read_refused(portal: &Portal, session: &Session, error: OpError) -> Result<(StatusCode, Note), Response> {
+async fn read_refused(portal: &Portal, session: &Session, error: OpError) -> Result<(StatusCode, Note), Box<Response>> {
     match error {
         OpError::Forbidden(reason) => Ok((StatusCode::FORBIDDEN, Note::err(format!("Forbidden: {reason}")))),
         OpError::Unavailable(_) => Ok((StatusCode::SERVICE_UNAVAILABLE, Note::err(UNAVAILABLE))),
-        error => Err(failed(portal, Some(session), &BrowseError::from(error)).await),
+        error => Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     }
 }
 
@@ -521,7 +521,7 @@ struct Extras {
 async fn list_answer(portal: &Portal, session: &Session, id: &str, extras: Extras, status: StatusCode) -> Response {
     let opened = match open(portal, session, id).await {
         Ok(opened) => opened,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let repository = opened.repository;
     let resource = repository.hex();
@@ -544,7 +544,7 @@ async fn list_answer(portal: &Portal, session: &Session, id: &str, extras: Extra
                 banner = Some(note);
                 (None, None, opened.token.clone(), opened.base.clone())
             }
-            Err(response) => return response,
+            Err(response) => return *response,
         },
     };
     let add = match offered {
@@ -665,7 +665,7 @@ async fn find(
     session: &Session,
     opened: &Opened,
     sub: &str,
-) -> Result<Result<Option<Subscription>, (StatusCode, Note)>, Response> {
+) -> Result<Result<Option<Subscription>, (StatusCode, Note)>, Box<Response>> {
     let listed = portal
         .gateway
         .webhooks(&opened.token)
@@ -707,11 +707,11 @@ async fn edit_answer(
 ) -> Response {
     let opened = match open(portal, session, id).await {
         Ok(opened) => opened,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let found = match find(portal, session, &opened, sub).await {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let title = format!("{} webhook", opened.repo.name);
     let offered = portal.gateway.webhooks(&opened.token).sources(KIND_LOREHUB).await;
@@ -984,7 +984,7 @@ async fn sub_of(
     id: &str,
     sub: &str,
     title: &str,
-) -> Result<(Chrome, String, Result<Subscription, StatusCode>), Response> {
+) -> Result<(Chrome, String, Result<Subscription, StatusCode>), Box<Response>> {
     let opened = open(portal, session, id).await?;
     let found = find(portal, session, &opened, sub).await?;
     let title = format!("{} {title}", opened.repo.name);
@@ -1011,7 +1011,7 @@ async fn deliveries_page(
 ) -> Response {
     let (mut chrome, token, found) = match sub_of(&portal, &session, &id, &sub, "webhook deliveries").await {
         Ok(opened) => opened,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let (mut sub_view, mut rows, mut older) = (None, Vec::new(), String::new());
     let status = match found {
@@ -1056,7 +1056,7 @@ async fn deliveries_page(
                         chrome.banner = Some(note);
                         status
                     }
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 },
             };
             sub_view = Some(SubView {
@@ -1117,7 +1117,7 @@ async fn delivery_answer(
 ) -> Response {
     let (mut chrome, token, found) = match sub_of(portal, session, id, sub, "webhook delivery").await {
         Ok(opened) => opened,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let (mut sub_view, mut view, mut attempts, mut redelivered) = (None, None, Vec::new(), redelivered);
     let status = match found {
@@ -1154,7 +1154,7 @@ async fn delivery_answer(
                         redelivered = None;
                         status
                     }
-                    Err(response) => return response,
+                    Err(response) => return *response,
                 },
             };
             sub_view = Some(SubView {

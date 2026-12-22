@@ -432,6 +432,7 @@ impl LoreClient {
     }
 
     /// The content of the blob `hash` of `repository`, as [`Self::fetch_blobs`] reads it.
+    #[cfg(test)]
     pub(crate) async fn fetch_blob(&self, repository: &RepositoryId, hash: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
         let mut blobs = self.fetch_blobs(repository, &[hash.to_vec()]).await?;
         Ok(blobs.pop().flatten())

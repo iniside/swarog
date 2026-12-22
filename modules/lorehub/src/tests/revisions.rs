@@ -924,9 +924,9 @@ async fn the_first_parent_line_ends_before_stop_at_and_at_max() {
         "max stops a line that goes on"
     );
     let answer = line_of(&lore, &c[4], sig(&c[1]), 3, &mut spent).await;
-    assert_eq!(answer.1, false, "max reached right at stop_at is the whole line");
+    assert!(!answer.1, "max reached right at stop_at is the whole line");
     let answer = line_of(&lore, &c[4], ZERO, 5, &mut spent).await;
-    assert_eq!(answer.1, false, "max reached at the first revision is the whole line");
+    assert!(!answer.1, "max reached at the first revision is the whole line");
 }
 
 #[tokio::test]

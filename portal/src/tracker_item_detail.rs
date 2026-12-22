@@ -95,7 +95,11 @@ pub(crate) struct Located {
 impl Located {
     /// Resolves `path`: under `/r/{id}` the repository opens with its project and `{n}` becomes `{KEY}-{n}`, which
     /// must name one of the project's items. Answers the page a failure shows.
-    pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: ItemPath) -> Result<Self, Response> {
+    pub(crate) async fn find(
+        portal: &Portal,
+        session: Option<&Session>,
+        path: ItemPath,
+    ) -> Result<Self, Box<Response>> {
         match path {
             ItemPath {
                 key: Some(key),
@@ -111,7 +115,7 @@ impl Located {
                 let key = repo.project.key.clone();
                 let item = format!("{key}-{n}");
                 if item_project_key(&item) != Some(key.as_str()) {
-                    return Err(project_not_found(portal, signed_in(portal, session).await));
+                    return Err(Box::new(project_not_found(portal, signed_in(portal, session).await)));
                 }
                 Ok(Self {
                     key,
@@ -119,7 +123,7 @@ impl Located {
                     repo: Some(repo),
                 })
             }
-            _ => Err(project_not_found(portal, signed_in(portal, session).await)),
+            _ => Err(Box::new(project_not_found(portal, signed_in(portal, session).await))),
         }
     }
 
@@ -280,7 +284,7 @@ async fn item_page(
     let params = params.ok().map(|Query(p)| p).unwrap_or_default();
     let at = match Located::find(&portal, session, path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     render_item_with_forms(&portal, session, at, params, KeptForms::default(), None, StatusCode::OK).await
 }

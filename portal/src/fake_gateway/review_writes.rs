@@ -368,12 +368,12 @@ impl Reviews {
             return Err(refusal);
         }
         match op {
-            "get" => return self.get(id, body),
-            "comments" => return self.comment(id, body),
-            "resolve" => return self.resolve(id, body),
-            "review" => return self.review(id, body),
-            "drafts" => return self.save_draft(id, body),
-            "viewed" => return self.viewed(id, body),
+            "get" => self.get(id, body),
+            "comments" => self.comment(id, body),
+            "resolve" => self.resolve(id, body),
+            "review" => self.review(id, body),
+            "drafts" => self.save_draft(id, body),
+            "viewed" => self.viewed(id, body),
             "reviewers" => {
                 let handles = texts(body, "reviewers");
                 if handles.len() > 16 {
@@ -410,7 +410,7 @@ impl Reviews {
                     let handle = self.handle_of(&caller);
                     self.push_timeline(id, "reviewers", &caller, &handle, &detail_parts.join(","));
                 }
-                return Ok(Json(reviewers).into_response());
+                Ok(Json(reviewers).into_response())
             }
             "ready" => {
                 let caller = self.caller_id.clone();
@@ -423,7 +423,7 @@ impl Reviews {
                 merge_request["updated_at"] = json!(NOW);
                 let answer = merge_request.clone();
                 self.push_timeline(id, "ready", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
+                Ok(Json(answer).into_response())
             }
             "edit" => {
                 if text(body, "title").is_empty() || text(body, "title").len() > 200 {
@@ -437,7 +437,7 @@ impl Reviews {
                 merge_request["updated_at"] = json!(NOW);
                 let answer = merge_request.clone();
                 self.push_timeline(id, "edited", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
+                Ok(Json(answer).into_response())
             }
             "close" => {
                 let caller = self.caller_id.clone();
@@ -449,7 +449,7 @@ impl Reviews {
                 merge_request["updated_at"] = json!(NOW);
                 let answer = merge_request.clone();
                 self.push_timeline(id, "closed", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
+                Ok(Json(answer).into_response())
             }
             "reopen" => {
                 let merge_request = self.find(id)?.clone();
@@ -476,9 +476,9 @@ impl Reviews {
                 merge_request["updated_at"] = json!(NOW);
                 let answer = merge_request.clone();
                 self.push_timeline(id, "reopened", &caller, &handle, "");
-                return Ok(Json(answer).into_response());
+                Ok(Json(answer).into_response())
             }
-            _ => return Err((StatusCode::NOT_FOUND, "")),
+            _ => Err((StatusCode::NOT_FOUND, "")),
         }
     }
 }

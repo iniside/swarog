@@ -317,13 +317,13 @@ pub(crate) struct InRepository {
 impl InRepository {
     /// Opens repository `id` with its project for a `/r/{id}` tracker page, or the page its failure answers
     /// ([`crate::browse_pages::TrackerOpening::answer`]).
-    pub(crate) async fn open(portal: &Portal, session: Option<&Session>, id: &str) -> Result<Self, Response> {
+    pub(crate) async fn open(portal: &Portal, session: Option<&Session>, id: &str) -> Result<Self, Box<Response>> {
         match open_with_project(portal, session, id).await {
             Ok((opened, project)) => Ok(Self {
                 view: opened.view(portal),
                 project,
             }),
-            Err(opening) => Err(opening.answer(portal, session).await),
+            Err(opening) => Err(Box::new(opening.answer(portal, session).await)),
         }
     }
 }

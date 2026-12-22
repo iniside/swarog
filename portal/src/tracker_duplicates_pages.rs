@@ -384,7 +384,7 @@ async fn duplicates(
             )
             .await
         }
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -401,7 +401,7 @@ async fn check_post(
         tracing::warn!("tracker {what} refused: the form does not carry the session's CSRF token");
         return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
     }
-    let at = InRepository::open(portal, Some(session), id).await.map_err(Box::new)?;
+    let at = InRepository::open(portal, Some(session), id).await?;
     if !project_grants(&at.project, true, "admin") {
         let user = signed_in(portal, Some(session)).await;
         return Err(Box::new(project_not_found(portal, user)));

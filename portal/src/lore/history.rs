@@ -301,9 +301,9 @@ impl Lore {
             let mut stream = client.content_diff(request).await?.into_inner();
             match stream.message().await?.and_then(|answer| answer.payload) {
                 Some(ContentPayload::Header(header)) => Ok(header),
-                _ => Err(
-                    tonic::Status::data_loss("loreserver ContentDiff: the stream did not start with its header").into(),
-                ),
+                _ => Err(tonic::Status::data_loss(
+                    "loreserver ContentDiff: the stream did not start with its header",
+                )),
             }
         })
         .await

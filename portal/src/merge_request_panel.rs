@@ -10,7 +10,7 @@ use crate::browse_pages::COUNT_BUDGET;
 use crate::gateway::review::MergeRequest;
 use crate::gateway::tracker::LinkedItem;
 use crate::gateway::OpError;
-use crate::lore::browse::{BrowseError, Repo};
+use crate::lore::browse::Repo;
 use crate::lore::history::RevisionRef;
 use crate::merge_request_pages::counted;
 use crate::pages_history::{hex, unhex};
@@ -36,7 +36,7 @@ pub(crate) async fn head_revision(
     deadline: tokio::time::Instant,
 ) -> Option<HeadRevision> {
     let signature = unhex(&mr.source_head)?;
-    let read = async { Ok::<_, BrowseError>(repo.revision(RevisionRef::Signature(Bytes::from(signature))).await?) };
+    let read = repo.revision(RevisionRef::Signature(Bytes::from(signature)));
     let revision = counted(deadline, "head revision", &mr.id, read).await?;
     let id = hex(&revision.signature);
     let short: String = id.chars().take(7).collect();

@@ -211,7 +211,7 @@ impl Tracker {
                 }
             })
             .collect();
-        rows.sort_by(|a, b| text(a, "key").cmp(&text(b, "key")));
+        rows.sort_by_key(|a| text(a, "key"));
         if !cursor.is_empty() {
             rows.retain(|p| text(p, "key") > cursor);
         }

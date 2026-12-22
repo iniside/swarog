@@ -311,7 +311,7 @@ async fn write_view(portal: &Portal, session: &Session, path: PlacePath, form: V
     }
     let (key, repo) = match list_place(portal, session, path).await {
         Ok(place) => place,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));

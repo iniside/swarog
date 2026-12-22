@@ -254,6 +254,9 @@ async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_an
     );
 }
 
+/// Whether a read's body is the one to fail.
+type When = fn(&serde_json::Value) -> bool;
+
 #[tokio::test]
 async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stale_banner_and_none_when_read() {
     let (_issuer, app, cookie, gateway) = counted(1, 1, 0).await;
@@ -264,7 +267,7 @@ async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stal
         assert!(!body.contains(STALE), "every read made it: {path}: {body}");
     }
     let down = || Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
-    let fails: [(&str, fn(&serde_json::Value) -> bool); 2] = [
+    let fails: [(&str, When); 2] = [
         // review.openCounts, the repositories list's column: the only review read with no limit.
         ("/repositories", |body| body["limit"].is_null()),
         // The repository's Merge requests tab: one row of its open ones; the shell's counts name no repository.

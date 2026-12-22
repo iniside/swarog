@@ -575,7 +575,7 @@ async fn milestone_page(
     let session = session.as_deref();
     let opened = match InRepository::open(&portal, session, &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     render_page(&portal, session, opened, &milestone, None).await
 }

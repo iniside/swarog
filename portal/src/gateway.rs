@@ -127,6 +127,7 @@ pub(crate) const ACTOR_PERSON: &str = "person";
 pub(crate) const ACTOR_UNKNOWN: &str = "unknown";
 
 /// The `limit` of one `lorehub.activity` page: the op's own clamp (`lorehubapi::MAX_ACTIVITY_LIMIT`).
+#[cfg(test)]
 pub(crate) const ACTIVITY_PAGE: u32 = 50;
 
 /// One branch event of `lorehub.activity` (`lorehubapi::ActivityEvent`): a push, a created or a deleted branch.
@@ -165,6 +166,8 @@ pub(crate) struct ActivityEvent {
 #[derive(Debug, Deserialize)]
 pub(crate) struct ActivityPage {
     pub(crate) items: Vec<ActivityEvent>,
+    /// Only tests read it: the home draws the first page alone.
+    #[cfg(test)]
     pub(crate) next: String,
 }
 
@@ -531,7 +534,7 @@ impl Gateway {
     }
 
     /// The page after `cursor` (empty: the first) of the branch events of the repositories the user whose access token
-    /// is `bearer` reads, newest first, `limit` rows at most (1 to [`ACTIVITY_PAGE`]; `lorehub.activity`).
+    /// is `bearer` reads, newest first, `limit` rows at most (1 to 50; `lorehub.activity`).
     pub(crate) async fn activity(&self, bearer: &str, cursor: &str, limit: u32) -> Result<ActivityPage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         self.call("lorehub/activity", Some(bearer), &body).await

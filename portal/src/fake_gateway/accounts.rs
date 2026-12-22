@@ -433,12 +433,15 @@ async fn revoke_pat(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, J
     )
 }
 
+/// The status one op group answers instead of writing, when set.
+type GroupStatus = fn(&Profile) -> Option<(StatusCode, String)>;
+
 fn profile_write(
     fake: &FakeGateway,
     uri: Uri,
     head: &Head,
     body: &Value,
-    group_status: Option<fn(&Profile) -> Option<(StatusCode, String)>>,
+    group_status: Option<GroupStatus>,
     op: fn(&mut Profile, &Value) -> Answer,
 ) -> Response {
     let status = record(fake, uri.path().to_string(), head, body);

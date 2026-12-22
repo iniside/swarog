@@ -24,6 +24,9 @@ const MAIN: [u8; 16] = [1; 16];
 const DEV: [u8; 16] = [2; 16];
 const HASH: [u8; 32] = [9; 32];
 
+/// The pool, repository, branch id and head of a tampered write.
+type Tamper = (PgPool, RepositoryId, Vec<u8>, Vec<u8>);
+
 /// Lore's state of one repository. `branches` answers what was there when it was called; with a
 /// gate set, it then notifies the first and waits for the second before it answers; with a hold
 /// set, every call counts itself in `inside` and waits for a permit of the hold.
@@ -54,7 +57,7 @@ struct FakeReads {
     /// Each walk's head, stop and the revisions left in its budget, in call order.
     walks: Mutex<Vec<(Signature, Signature, usize)>>,
     /// A head the first walk writes into `lorehub.branch_heads` for a branch, as no reconcile can.
-    tamper: Mutex<Option<(PgPool, RepositoryId, Vec<u8>, Vec<u8>)>>,
+    tamper: Mutex<Option<Tamper>>,
 }
 
 impl FakeReads {

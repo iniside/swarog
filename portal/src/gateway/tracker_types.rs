@@ -10,6 +10,7 @@ use super::tracker_roadmap_types::RoadmapRef;
 pub(crate) const MAX_PAGE_LIMIT: i64 = 100;
 pub(crate) const DEFAULT_PAGE_LIMIT: i64 = 50;
 pub(crate) const MAX_REVISION_PAGE: i64 = 4;
+#[cfg(test)]
 pub(crate) const MAX_SHOWN: usize = 200;
 
 pub(crate) const STATES: [&str; 8] = [
@@ -25,8 +26,6 @@ pub(crate) const STATES: [&str; 8] = [
 
 /// `trackerapi::DEFAULT_SCOPE_MODE`: the scope mode of a project that never set one.
 pub(crate) const DEFAULT_SCOPE_MODE: &str = "warn";
-
-pub(crate) const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Project {

@@ -690,6 +690,7 @@ fn locked_detail(held: &[HeldRow], more: bool) -> String {
 
 /// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
 /// an RFC3339 time as how long ago it was.
+#[allow(clippy::too_many_arguments)] // eight unrelated inputs from one caller; a params struct would only rename them
 pub(crate) fn merge_box(
     mr: &MergeRequest,
     ends: &Ends,
@@ -923,7 +924,7 @@ pub(crate) fn merge_box(
     // The approvals check warns only when approvals are short: an approval of an older revision stands apart, or none
     // is current while the gate blocks and no current change request explains it.
     let short = !shown.stale.is_empty() || (shown.approved.is_empty() && gate.review() && !changes_requested);
-    if shown.mergeable.mergeable != "" && short {
+    if !shown.mergeable.mergeable.is_empty() && short {
         let text = if shown.stale.is_empty() || !shown.approved.is_empty() {
             approvals.to_string()
         } else {

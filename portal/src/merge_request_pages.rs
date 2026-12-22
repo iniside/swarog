@@ -691,12 +691,8 @@ pub(crate) async fn read_merge_request(
     let name = async {
         match (bearer.as_deref(), session, &opened) {
             (Some(token), Some(session), _) => match portal.gateway.repository_names(token).await {
-                Ok((by_id, more)) => {
-                    let mut names = Names {
-                        by_id,
-                        more,
-                        failed: false,
-                    };
+                Ok((by_id, _)) => {
+                    let mut names = Names { by_id, failed: false };
                     names.complete(portal, session, [hex.as_str()]).await;
                     names.name_of(&hex)
                 }

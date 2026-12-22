@@ -83,7 +83,11 @@ pub(crate) struct DocsAt {
 impl DocsAt {
     /// Resolves `path`: under `/r/{id}` the repository opens with its project ([`InRepository::open`]). Answers the
     /// page a failure shows.
-    pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: &DocsPath) -> Result<Self, Response> {
+    pub(crate) async fn find(
+        portal: &Portal,
+        session: Option<&Session>,
+        path: &DocsPath,
+    ) -> Result<Self, Box<Response>> {
         match path {
             DocsPath { key: Some(key), .. } => Ok(Self {
                 key: key.clone(),
@@ -96,7 +100,7 @@ impl DocsAt {
                     repo: Some(repo),
                 })
             }
-            _ => Err(project_not_found(portal, signed_in(portal, session).await)),
+            _ => Err(Box::new(project_not_found(portal, signed_in(portal, session).await))),
         }
     }
 
@@ -201,7 +205,7 @@ async fn docs_list(
 ) -> Response {
     let at = match DocsAt::find(&portal, session.as_deref(), &path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let DocsAt { key, repo } = at;
     let (known, repo_view) = split_place(repo);
@@ -304,7 +308,7 @@ async fn doc_detail(
     let params = params.ok().map(|Query(p)| p).unwrap_or_default();
     let at = match DocsAt::find(&portal, session, &path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     render_doc(&portal, session, at, &path.slug, params, Page::default()).await
 }
@@ -610,7 +614,7 @@ async fn record_decision(
     }
     let at = match DocsAt::find(&portal, Some(&session), &path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -662,7 +666,7 @@ async fn set_status(
     }
     let at = match DocsAt::find(&portal, Some(&session), &path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;

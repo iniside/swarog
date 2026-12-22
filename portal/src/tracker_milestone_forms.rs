@@ -330,7 +330,7 @@ async fn new_page(
 ) -> Response {
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let Preset { roadmap } = params.ok().map(|Query(p)| p).unwrap_or_default();
     let state = FormState {
@@ -372,7 +372,7 @@ async fn create(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let title = form.title.trim().to_string();
     let values = FormValues {
@@ -454,7 +454,7 @@ async fn edit_page(
 ) -> Response {
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(&session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
@@ -486,7 +486,7 @@ async fn edit(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(&session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
@@ -617,7 +617,7 @@ async fn change(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let Ok(version) = form.expected_version.trim().parse::<i64>() else {
         let refused = (

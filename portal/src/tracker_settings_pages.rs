@@ -78,7 +78,7 @@ struct SettingsAt {
 impl SettingsAt {
     /// Resolves `path`: under `/r/{id}` the repository opens with its project ([`InRepository::open`]). Answers the
     /// page a failure shows.
-    async fn find(portal: &Portal, session: &Session, path: &SettingsPath) -> Result<Self, Response> {
+    async fn find(portal: &Portal, session: &Session, path: &SettingsPath) -> Result<Self, Box<Response>> {
         match path {
             SettingsPath { key: Some(key), .. } if valid_project_key(key) => Ok(Self {
                 key: key.clone(),
@@ -91,7 +91,10 @@ impl SettingsAt {
                     repo: Some(repo),
                 })
             }
-            _ => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+            _ => Err(Box::new(project_not_found(
+                portal,
+                signed_in(portal, Some(session)).await,
+            ))),
         }
     }
 
@@ -541,7 +544,7 @@ async fn settings(
 ) -> Response {
     match SettingsAt::find(&portal, &session, &path).await {
         Ok(at) => render_settings(&portal, &session, at, KeptForms::default(), StatusCode::OK).await,
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -552,10 +555,10 @@ async fn check_post(
     csrf: Option<&str>,
     path: &SettingsPath,
     what: &str,
-) -> Result<SettingsAt, Response> {
+) -> Result<SettingsAt, Box<Response>> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("tracker {what} refused: the form does not carry the session's CSRF token");
-        return Err(StatusCode::FORBIDDEN.into_response());
+        return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
     }
     SettingsAt::find(portal, session, path).await
 }
@@ -592,7 +595,7 @@ async fn set_visibility(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set visibility").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let public = match form.visibility.as_str() {
@@ -650,7 +653,7 @@ async fn set_repository(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set repository").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -690,7 +693,7 @@ async fn add_member(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "add member").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -732,7 +735,7 @@ async fn change_member(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "change member").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -770,7 +773,7 @@ async fn remove_member(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "remove member").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -808,7 +811,7 @@ async fn add_area(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "add area").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -848,7 +851,7 @@ async fn rename_area(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "rename area").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -888,7 +891,7 @@ async fn archive_area(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "archive area").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -926,7 +929,7 @@ async fn set_area_paths(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set area paths").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -967,7 +970,7 @@ async fn set_scope_mode(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set scope mode").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
@@ -1007,7 +1010,7 @@ async fn delete(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "delete project").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;

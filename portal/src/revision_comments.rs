@@ -172,6 +172,7 @@ fn aim(page: &mut RevisionPage, paths: &[(String, String)], target: Target) {
     });
 }
 
+#[allow(clippy::too_many_arguments)] // eight unrelated inputs from one caller; a params struct would only rename them
 pub(crate) fn apply(
     page: &mut RevisionPage,
     paths: &[(String, String)],

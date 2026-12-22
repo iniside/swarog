@@ -68,13 +68,15 @@ async fn every_page_naming_a_revisions_author_shows_the_handle_lore_users_answer
     }
 }
 
+type Setup<'a> = &'a dyn Fn(&mut crate::fake_gateway::State);
+
 #[tokio::test]
 async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_unknown_user_never_the_id() {
     let left_out = |_: &mut crate::fake_gateway::State| {};
     let failing = |state: &mut crate::fake_gateway::State| {
         state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     };
-    let setups: [(&dyn Fn(&mut crate::fake_gateway::State), bool); 2] = [(&left_out, false), (&failing, true)];
+    let setups: [(Setup, bool); 2] = [(&left_out, false), (&failing, true)];
     for (setup, partial) in setups {
         for (path, body) in open_authored(setup).await {
             assert!(body.contains(crate::views::UNKNOWN_USER), "{path}: {body}");

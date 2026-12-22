@@ -209,7 +209,7 @@ async fn new_page(
 ) -> Response {
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let state = FormState {
         roadmap: None,
@@ -301,7 +301,7 @@ async fn create(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let name = form.name.trim().to_string();
     let values = FormValues {
@@ -371,7 +371,7 @@ async fn edit_page(
 ) -> Response {
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(&session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
@@ -401,7 +401,7 @@ async fn edit(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(&session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
@@ -498,7 +498,7 @@ async fn change(
     }
     let opened = match InRepository::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let bearer = token(&session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));

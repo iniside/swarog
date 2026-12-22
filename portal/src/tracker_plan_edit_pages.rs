@@ -164,7 +164,7 @@ async fn edit_plan(
     }
     let at = match DocsAt::find(&portal, Some(&session), &path).await {
         Ok(at) => at,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let key = at.key.clone();
     let bearer = token(&session).await;

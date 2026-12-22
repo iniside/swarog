@@ -88,7 +88,7 @@ async fn roadmap(
     let session = session.as_deref();
     let in_repository = match InRepository::open(&portal, session, &id).await {
         Ok(opened) => opened,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let InRepository { view: repo, project } = in_repository;
     let params = params.ok().map(|Query(p)| p).unwrap_or_default();

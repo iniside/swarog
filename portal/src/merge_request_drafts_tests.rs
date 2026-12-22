@@ -394,7 +394,7 @@ async fn saving_or_deleting_in_the_popover_keeps_the_summary_and_the_choice() {
         body.contains(">Unsaved</textarea>") && body.contains("<details open>"),
         "{body}"
     );
-    assert_eq!(listed(&body), [first.clone()]);
+    assert_eq!(listed(&body), std::slice::from_ref(&first));
 
     let (status, body) = f
         .post(&f.mine, "drafts/delete", &format!("from=review&draft={second}"))

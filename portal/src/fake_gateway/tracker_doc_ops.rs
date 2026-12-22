@@ -191,7 +191,7 @@ impl Tracker {
                 })
             })
             .collect();
-        rows.sort_by(|a, b| text(a, "slug").cmp(&text(b, "slug")));
+        rows.sort_by_key(|a| text(a, "slug"));
         let (documents, next) = page_vec(rows, &text(body, "cursor"), limit)?;
         Ok(Json(json!({ "documents": documents, "next": next })).into_response())
     }

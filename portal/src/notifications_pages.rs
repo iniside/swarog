@@ -484,17 +484,10 @@ async fn render(
     let (listed, names, counts) = tokio::join!(
         inbox.list(&filter, cursor, PAGE),
         portal.gateway.repository_names(&token),
-        shell::counts(&portal, &session)
+        shell::counts(portal, session)
     );
     let (mut names, names_read) = match names {
-        Ok((by_id, more)) => (
-            Names {
-                by_id,
-                more,
-                failed: false,
-            },
-            true,
-        ),
+        Ok((by_id, _)) => (Names { by_id, failed: false }, true),
         Err(error) => {
             crate::read_budget::failed("the repository names of the notifications page", &error);
             let names = Names {
