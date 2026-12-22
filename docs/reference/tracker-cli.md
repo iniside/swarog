@@ -176,10 +176,22 @@ unlink <item> <kind> <to-kind> <to>
 - `link` and `unlink` of a `lore-revision` take `<repository-id>:<signature>` as `<to>`, 32 and 64 lowercase hex digits; any
   other shape is Invalid. Kind `implemented-by` stays refused for a manual link.
 - `list --query` tokens are `field:value` for `state`, `type`, `priority`, `flag`, `area`, `owner`, `delegate`,
-  `claimed_for`, `on_behalf_of`, `model` and `milestone`; `no:<field>` and `has:<field>` for the same fields but `state` and
-  `type`; `linked:<KEY-n>`; and words. `milestone:` takes a milestone title of the project, case-insensitive and
+  `claimed_for`, `on_behalf_of`, `model`, `milestone` and `plan`; `no:<field>` and `has:<field>` for the same fields but `state` and
+  `type`; `linked:<KEY-n>`; `sort:<order>`; and words. Every token must hold. `milestone:` takes a milestone title of the project, case-insensitive and
   double-quoted when it holds a space (`milestone:"Ashfall Alpha"`); a title the project lacks is Invalid and the error names
-  the project's titles. `--fields` accepts `milestone` (the milestone's id and title); the default fields leave it out.
+  the project's titles. `--fields` accepts `milestone` (the milestone's id and title) and `plan` (the slug and title of the
+  plan whose step the item is); the default fields leave both out, and the text output
+  shows no plan (`--json` does).
+- `plan:<slug>` keeps the tasks of the plan's steps; the task of a removed step no longer matches. A slug that is no plan
+  of the project, a research or reference document included, is Invalid and the error names plans the project has.
+  `has:plan` and `no:plan` keep the items on some plan and on none.
+- `-<field>:<value>` leaves out the items `<field>:<value>` keeps, for every field that takes a value, and checks the value
+  the same way. An item with no value in the field stays: `-area:store` keeps items with no area. `-has:`, `-no:`, `-linked:`,
+  `-sort:` and an unknown field after `-` are Invalid. A `-` token that names no field (`-word`) is a word.
+- `sort:` is `new` (newest first, the default), `updated` (last updated first) or `priority` (in priority order, items with
+  no priority last); ties run newest first. A query takes one `sort:`. A `--cursor` works only with the sort it came from. Under
+  `sort:updated` an item updated between two pages is missing from the later one, never repeated.
+- Saved views of the list have no CLI command; the portal keeps them ([lore-portal](lore-portal.md)).
 - `milestone list` prints each milestone with state, due date, done/total, the not-done counts and its roadmap, then
   the count of open items on no milestone. `<milestone>` is a title, matched ignoring case, or an id, and closed milestones match.
   `create`, `edit`, `close`, `reopen` and `delete` need write on the project; `--body` is the description, `--due` the due
@@ -598,6 +610,7 @@ Runbook for an implementer and a reviewer agent on one repository:
    reviewer the two reads; neither holds the milestone writes (create, edit, close, reopen, delete).
    Of the roadmap ops both hold `tracker.listRoadmaps` and `tracker.getRoadmap` only; neither holds the roadmap writes (create,
    edit, archive or reopen, delete).
+   Of the saved view ops both hold `tracker.listViews` only.
    Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode`, `review.setRules` or `review.setRequiredChecks`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;

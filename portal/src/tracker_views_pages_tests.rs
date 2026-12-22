@@ -299,6 +299,28 @@ async fn rename_keeps_the_stored_query_and_share_turns_a_private_view_shared() {
 }
 
 #[tokio::test]
+async fn the_owner_of_a_private_view_is_offered_sharing_only_when_it_can_write() {
+    let f = seeded().await;
+    seed_view(&f, VIEW, "My work", USER_ID, "", &["state"]);
+    let open = format!("/t/ASH?q=&cols=state&view={VIEW}");
+    let page = body(f.get(&open).await).await;
+    assert!(
+        page.contains(r#"form="view-share">Share with project</button>"#),
+        "{page}"
+    );
+    assert!(page.contains(r#"<form id="view-share""#), "{page}");
+
+    read_only(&f);
+    let page = body(f.get(&open).await).await;
+    assert!(
+        page.contains(r#"data-open="delete-view""#),
+        "still the owner's to delete: {page}"
+    );
+    assert!(!page.contains("view-share"), "{page}");
+    assert!(!page.contains("Share with project"), "{page}");
+}
+
+#[tokio::test]
 async fn a_refused_write_shows_its_banner_over_the_list_it_was_on() {
     let f = seeded().await;
     seed_view(&f, VIEW, "Open bugs", "", "state:open", &["state"]);

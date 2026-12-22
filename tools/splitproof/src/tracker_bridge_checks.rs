@@ -18,7 +18,7 @@ use sqlx::PgPool;
 
 use crate::lorehub_bridge_checks::{encode_lore_metadata_v1, hex, id, poll_events, wire_branch, FakeLore, Repo};
 use crate::review_checks::{revision, NONE};
-use crate::tracker_checks::{accounts_call, poll_wait, str_of, tracker_call, tracker_public_call, SeededUser, WAIT};
+use crate::tracker_fixture::{accounts_call, poll_wait, str_of, tracker_call, tracker_public_call, SeededUser, WAIT};
 use crate::{
     accounts_me, cursor_at_or_past, first_purge_fire_after, friends_call, poll_count, poll_swept, register_capture,
     Ctx, Proof,

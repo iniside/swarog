@@ -81,7 +81,7 @@ use sqlx::PgPool;
 use tokio::time::Instant;
 
 use crate::lorehub_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
-use crate::tracker_checks::{drop_seeded_keys, portal_policy, seed_api_key, SeededKey};
+use crate::tracker_fixture::{drop_seeded_keys, portal_policy, seed_api_key, SeededKey};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.

@@ -39,6 +39,7 @@ modules it names). The plan it landed under:
   `/delete`, and `POST /t/{key}/docs/{slug}/decision` and `/status`; the item forms, the settings routes and the document decision and status are
   also served under `/r/{id}/issues/{n}`, `/r/{id}/issues/new`, `/r/{id}/settings/tracker` and
   `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/details` (`portal/src/manage_pages.rs`); `POST /t/{key}/i/{item}/milestone` and `/r/{id}/issues/{n}/milestone`;
+  `POST /t/{key}/views` and `/r/{id}/views` with `/edit`, `/delete` and `/share` (saved views, below);
   `GET`/`POST /r/{id}/roadmap/new` and `/r/{id}/roadmap/{milestone}/edit`, `POST` `.../close`, `/reopen` and `/delete`;
   `GET`/`POST /r/{id}/roadmaps/new` and `/r/{id}/roadmaps/{roadmap}/edit`, `POST` `.../archive`, `/reopen` and `/delete`; and `GET /r/{id}/settings/tracker/duplicates` with `POST` `/merge`, `/dismiss` and `/later`. On `/r/{id}`,
   `repo.html` adds conditional **Issues**, **Roadmap** and **Docs** tabs when a readable linked tracker project is found.
@@ -183,6 +184,25 @@ page. It lists up to 20 `pending` pairs (`tracker.duplicatePairs`, most alike fi
 "Merge into" the older item (a `<dialog>` opened by `?confirm=<pair>`, also server-rendered without JavaScript, with a link for the other
 direction, `confirm_dialog.rs`), "Not duplicates" (`dismissed`) and "Later" (hidden until the next scan). The merge needs both items at the
 versions the list showed and is described in `.claude/rules/modules/tracker.md`.
+
+**Issues list.** `/t/{key}`, `/t/{key}/items` and `/r/{id}/issues` draw one list (`portal/src/tracker_items_pages.rs`,
+`tracker_items_query.rs`), whose state is all in the URL. `q` is the filter ([tracker-cli](tracker-cli.md) has its grammar).
+Without `q` the page lists with `-state:obsolete -state:duplicate` and shows that text in the filter box; `?q=` lists
+everything, and Clear goes there. This default is the portal's own: the module and the CLI have none. Filter chips add and
+clear tokens of `q`; the plan chip offers Any plan, No plan and up to 20 plan documents. The Sort menu (Newest, Recently
+updated, Priority) writes the `sort:` token. `cols` names the columns, comma-separated or repeated: Type, Priority, Flags, Area, State, Milestone,
+Plan, Owner, Delegate, Claimed for, Created and Updated, always in this order. Key and Title always show. Without `cols` all but
+Plan, Claimed for and Created show; `cols=` shows Key and Title alone; an unknown name is dropped. The Plan cell links to
+the plan's Docs page.
+
+**Saved views** (`portal/src/tracker_views_pages.rs`). The bar above the list holds the built-in Default (no `q`) and All
+(`?q=`), the project's shared views, then "My views", the reader's private ones (`tracker.listViews`; signed out
+`tracker.publicViews`, shared ones only). A view stores the filter, its sort included, and the columns; its link writes them
+into the URL with `view=<id>`. When the list differs from the open view, the bar shows "modified". Save view stores the list
+shown. A caller with project write may share it on saving. The open view's menu has Rename, Save changes and Delete (a confirmation dialog),
+for the owner of a private view and, on a shared view, for a caller with project write; an owner with write also gets Share with project, which
+cannot be undone. A refused write draws the list the form was on with a banner. When the views cannot be
+read, the bar keeps the built-ins and says "stale: saved views could not be read"; the list still shows.
 
 A project linked to a repository is also shown under it: `/r/{id}/issues` (list, `/new`, `/{n}` item page and its forms),
 `/r/{id}/docs` (list, `/{slug}`, decision) and `/r/{id}/settings/tracker` (the project settings) draw the repository's head

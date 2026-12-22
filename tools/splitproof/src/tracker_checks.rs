@@ -20,52 +20,19 @@
 //! - `[TR7{tag}]` & `[TR8{tag}]`: delegated to [`crate::tracker_bridge_checks`].
 //! - `[TR9{tag}]` & `[TR10{tag}]` (F2 milestones and duplicate pairs): delegated to
 //!   [`crate::tracker_milestone_checks`].
-
-use std::future::Future;
-use std::time::{Duration, Instant};
+//! - `[TR11{tag}]` & `[TR12{tag}]` (list filters and saved views): delegated to [`crate::tracker_view_checks`].
 
 use anyhow::{bail, Context, Result};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::lorehub_bridge_checks::FakeLore;
 use crate::tracker_bridge_checks::BridgeCleanup;
+use crate::tracker_fixture::{
+    drop_seeded_keys, new_item_body, plan_sync_parts, portal_policy, project_key, seed_api_key, state_body, str_of,
+    tracker_call, tracker_policy, tracker_public_call, SeededKey, SeededUser,
+};
 use crate::{accounts_me, pass_nonce, register_capture, Ctx, Proof};
-
-pub(super) const WAIT: Duration = Duration::from_secs(45);
-
-const TRACKER_SCRIPT: &str = include_str!("../../../scripts/lib/tracker.sh");
-const PORTAL_SCRIPT: &str = include_str!("../../../scripts/lib/portal.sh");
-
-/// The key policy `scripts/lib/tracker.sh` gives the tracker CLI's role, as the comma-joined value the install script writes.
-fn tracker_policy() -> Result<String> {
-    policy(TRACKER_SCRIPT, "SWAROG_TRACKER_API_POLICY")
-}
-
-/// The key policy `scripts/lib/portal.sh` gives the portal's role.
-pub(super) fn portal_policy() -> Result<String> {
-    policy(PORTAL_SCRIPT, "SWAROG_PORTAL_API_POLICY")
-}
-
-fn policy(script: &str, name: &str) -> Result<String> {
-    let ops = shellassign::quoted_list(script, name).map_err(anyhow::Error::msg)?;
-    Ok(ops.join(","))
-}
-
-pub(super) struct SeededUser {
-    pub(super) user_id: String,
-    pub(super) token: String,
-    pub(super) handle: String,
-}
-
-pub(super) struct SeededKey {
-    pub(super) role_name: String,
-    pub(super) key_name: String,
-    pub(super) secret: String,
-}
 
 struct CleanupState {
     keys: Vec<SeededKey>,
@@ -195,63 +162,6 @@ async fn cleanup(pool: &PgPool, lore: &FakeLore, state: &CleanupState) -> Result
     Ok(())
 }
 
-/// Seeds an apikeys role holding `policy` and a key on it, named by `kind` and `nonce`; the caller
-/// deletes both by [`SeededKey`]'s names.
-pub(super) async fn seed_api_key(pool: &PgPool, kind: &str, nonce: &str, policy: &str) -> Result<SeededKey> {
-    let role_name = format!("sp-tr-{kind}-role-{nonce}");
-    let key_name = format!("sp-tr-{kind}-key-{nonce}");
-    let secret = format!(
-        "ak_{}",
-        URL_SAFE_NO_PAD.encode(Sha256::digest(format!("sp-tr-{kind}-sec-{nonce}").as_bytes()))
-    );
-    let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
-    let prefix: String = secret.chars().take(12).collect();
-
-    sqlx::query("INSERT INTO apikeys.roles (name, policy) VALUES ($1, $2)")
-        .bind(&role_name)
-        .bind(policy)
-        .execute(pool)
-        .await
-        .with_context(|| format!("seed apikeys role {role_name}"))?;
-    sqlx::query(
-        "INSERT INTO apikeys.keys (name, secret_hash, prefix, role, created_by) VALUES ($1, $2, $3, $4, 'splitproof')",
-    )
-    .bind(&key_name)
-    .bind(&hash)
-    .bind(&prefix)
-    .bind(&role_name)
-    .execute(pool)
-    .await
-    .with_context(|| format!("seed apikeys key {key_name}"))?;
-
-    Ok(SeededKey {
-        role_name,
-        key_name,
-        secret,
-    })
-}
-
-/// Deletes the keys [`seed_api_key`] seeded, then their roles: a key names its role
-/// (`apikeys.keys.role`, the schema's one foreign key), so the keys go first.
-pub(super) async fn drop_seeded_keys(pool: &PgPool, keys: &[SeededKey]) -> Result<()> {
-    if keys.is_empty() {
-        return Ok(());
-    }
-    let key_names: Vec<&str> = keys.iter().map(|k| k.key_name.as_str()).collect();
-    let role_names: Vec<&str> = keys.iter().map(|k| k.role_name.as_str()).collect();
-    sqlx::query("DELETE FROM apikeys.keys WHERE name = ANY($1)")
-        .bind(&key_names)
-        .execute(pool)
-        .await
-        .context("delete seeded apikeys keys")?;
-    sqlx::query("DELETE FROM apikeys.roles WHERE name = ANY($1)")
-        .bind(&role_names)
-        .execute(pool)
-        .await
-        .context("delete seeded apikeys roles")?;
-    Ok(())
-}
-
 async fn register_user(
     ctx: &Ctx,
     front: &str,
@@ -268,172 +178,6 @@ async fn register_user(
     }
     state.handles.push(handle.clone());
     Ok(SeededUser { user_id, token, handle })
-}
-
-pub(super) fn project_key(label: &str, nonce: &str) -> String {
-    let digest = Sha256::digest(format!("{label}-{nonce}").as_bytes());
-    digest[..8].iter().map(|b| (b'A' + (b % 26)) as char).collect()
-}
-
-pub(super) fn str_of(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
-}
-
-pub(super) async fn poll_wait<F, Fut>(limit: Duration, mut check: F) -> Result<bool>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<bool>>,
-{
-    let deadline = Instant::now() + limit;
-    loop {
-        if check().await? {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-}
-
-pub(super) async fn tracker_call(
-    ctx: &Ctx,
-    front: &str,
-    api_key: &str,
-    bearer: &str,
-    path: &str,
-    body: Value,
-) -> Result<(u16, Value)> {
-    for _ in 0..15 {
-        let r = ctx
-            .http
-            .post(format!("{front}{path}"))
-            .header("X-Api-Key", api_key)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .json(&body)
-            .send()
-            .await
-            .with_context(|| format!("POST {path}"))?;
-        let code = r.status().as_u16();
-        if code == 429 {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            continue;
-        }
-        let text = r.text().await.unwrap_or_default();
-        let parsed = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        return Ok((code, parsed));
-    }
-    bail!("POST {path} rate-limited out")
-}
-
-pub(super) async fn tracker_public_call(
-    ctx: &Ctx,
-    front: &str,
-    api_key: &str,
-    path: &str,
-    body: Value,
-) -> Result<(u16, Value)> {
-    for _ in 0..15 {
-        let r = ctx
-            .http
-            .post(format!("{front}{path}"))
-            .header("X-Api-Key", api_key)
-            .json(&body)
-            .send()
-            .await
-            .with_context(|| format!("POST {path}"))?;
-        let code = r.status().as_u16();
-        if code == 429 {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            continue;
-        }
-        let text = r.text().await.unwrap_or_default();
-        let parsed = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        return Ok((code, parsed));
-    }
-    bail!("POST {path} rate-limited out")
-}
-
-pub(super) async fn accounts_call(
-    ctx: &Ctx,
-    front: &str,
-    bearer: &str,
-    path: &str,
-    body: Value,
-) -> Result<(u16, Value)> {
-    tracker_call(ctx, front, "dev-key-client", bearer, path, body).await
-}
-
-pub(super) fn new_item_body(title: String, item_type: &str, area: &str, distinct_because: &str) -> Value {
-    json!({
-        "title": title, "body": "crash repro details", "item_type": item_type, "priority": "",
-        "flags": [], "area": area, "owner": "", "delegate": "", "on_behalf_of": "",
-        "model": "splitproof", "distinct_because": distinct_because, "claim_token": "",
-    })
-}
-
-fn state_body(
-    expected_version: i64,
-    state: &str,
-    subject: &str,
-    decided_by: &str,
-    what: &str,
-    quote: &str,
-    on_behalf_of: &str,
-) -> Value {
-    json!({
-        "expected_version": expected_version, "state": state, "subject": subject,
-        "decided_by": decided_by, "what": what, "quote": quote,
-        "on_behalf_of": on_behalf_of, "model": "splitproof",
-    })
-}
-
-/// The body, step list and section list of a one-step plan sync, rendered by `planmarkdown` as the CLI's sync
-/// is built; the step's offsets are the parser's, so the server's render check holds. `expected_version` is
-/// the version the sync names (the render's `Version:` line).
-fn plan_sync_parts(
-    title: &str,
-    expected_version: i64,
-    key: Option<&str>,
-    notes: &str,
-) -> Result<(String, Value, Value)> {
-    let plan = planmarkdown::Plan {
-        title: title.to_string(),
-        priority: String::new(),
-        area: String::new(),
-        version: expected_version,
-        sections: vec![
-            planmarkdown::Section {
-                title: planmarkdown::STEPS_SECTION.to_string(),
-                body: String::new(),
-            },
-            planmarkdown::Section {
-                title: "Notes".to_string(),
-                body: notes.to_string(),
-            },
-        ],
-        steps: vec![planmarkdown::Step {
-            id: "1".to_string(),
-            key: key.map(str::to_string),
-            title: "Implement bridge".to_string(),
-            tags: vec!["feature".to_string()],
-            body: "Wire commit links.".to_string(),
-        }],
-    };
-    let body = planmarkdown::render(&plan);
-    let parsed =
-        planmarkdown::parse(&body, None).map_err(|err| anyhow::anyhow!("TR6 plan render does not parse: {err:?}"))?;
-    let steps: Vec<Value> = parsed
-        .steps()
-        .map(|(step, span)| json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end, "tags": step.tags }))
-        .collect();
-    let sections: Vec<Value> = parsed
-        .plan
-        .sections
-        .iter()
-        .map(|s| json!({ "title": s.title, "body": s.body }))
-        .collect();
-    Ok((body, Value::Array(steps), Value::Array(sections)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -982,7 +726,7 @@ async fn checks(
     let plan_slug = format!("tr-plan-{nonce}").to_ascii_lowercase();
     let addresses = format!("Addresses {key2} and {priv_item_key}.");
     let plan_title = format!("Tracker Plan {nonce}");
-    let (body_v1, steps_v1, sections_v1) = plan_sync_parts(&plan_title, 0, None, &addresses)?;
+    let (body_v1, steps_v1, sections_v1) = plan_sync_parts(&plan_title, 0, &[("Implement bridge", None)], &addresses)?;
     let (sync1_code, sync1_body) = tracker_call(
         ctx,
         front,
@@ -1006,7 +750,8 @@ async fn checks(
         bail!("syncDocument v1 failed: {sync1_code} {sync1_body}");
     }
 
-    let (body_v2, steps_v2, sections_v2) = plan_sync_parts(&plan_title, 1, Some(&step_key), &addresses)?;
+    let (body_v2, steps_v2, sections_v2) =
+        plan_sync_parts(&plan_title, 1, &[("Implement bridge", Some(&step_key))], &addresses)?;
     let (sync2_code, sync2_body) = tracker_call(
         ctx,
         front,
@@ -1114,6 +859,7 @@ async fn checks(
         item_type: &item_type,
     };
     crate::tracker_milestone_checks::run(&f2, p, &mut state.project_ids).await?;
+    crate::tracker_view_checks::run(&f2, p, &tracker_key, &vocab).await?;
 
     crate::tracker_bridge_checks::run(
         ctx,
@@ -1135,34 +881,4 @@ async fn checks(
         &mut state.bridge,
     )
     .await
-}
-
-#[cfg(test)]
-mod policy_tests {
-    use super::{portal_policy, tracker_policy};
-
-    #[test]
-    fn the_portal_policy_is_read_from_the_install_script_and_holds_an_op_of_each_prefix() {
-        let policy = portal_policy().expect("portal.sh assigns the policy once");
-        let ops: Vec<&str> = policy.split(',').collect();
-        for op in [
-            "lorehub.list",
-            "review.publicGet",
-            "notifications.markAllRead",
-            "accounts.me",
-            "tracker.publicItem",
-            "tracker.editPlan",
-        ] {
-            assert!(ops.contains(&op), "{op} is in the portal policy");
-        }
-    }
-
-    #[test]
-    fn the_tracker_policy_is_read_from_the_install_script_and_holds_an_op_of_each_prefix() {
-        let policy = tracker_policy().expect("tracker.sh assigns the policy once");
-        let ops: Vec<&str> = policy.split(',').collect();
-        for op in ["tracker.createItem", "accounts.createAgent"] {
-            assert!(ops.contains(&op), "{op} is in the tracker policy");
-        }
-    }
 }

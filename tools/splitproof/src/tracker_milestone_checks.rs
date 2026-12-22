@@ -16,10 +16,10 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::tracker_checks::{new_item_body, project_key, str_of, tracker_call, tracker_public_call, SeededUser};
+use crate::tracker_fixture::{new_item_body, project_key, str_of, tracker_call, tracker_public_call, SeededUser};
 use crate::{Ctx, Proof};
 
-/// What the milestone and duplicate checks need from the tracker pass that runs them.
+/// What the milestone, duplicate and view checks need from the tracker pass that runs them.
 pub(super) struct Run<'a> {
     pub(super) ctx: &'a Ctx,
     pub(super) pool: &'a PgPool,
@@ -35,16 +35,16 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    async fn user(&self, who: &SeededUser, path: &str, body: Value) -> Result<(u16, Value)> {
+    pub(super) async fn user(&self, who: &SeededUser, path: &str, body: Value) -> Result<(u16, Value)> {
         tracker_call(self.ctx, self.front, self.portal_key, &who.token, path, body).await
     }
 
-    async fn anon(&self, path: &str, body: Value) -> Result<(u16, Value)> {
+    pub(super) async fn anon(&self, path: &str, body: Value) -> Result<(u16, Value)> {
         tracker_public_call(self.ctx, self.front, self.portal_key, path, body).await
     }
 
     /// Creates an item titled `title` in `project` as the admin; answers (id, key).
-    async fn item(&self, project: &str, title: &str) -> Result<(String, String)> {
+    pub(super) async fn item(&self, project: &str, title: &str) -> Result<(String, String)> {
         let (code, body) = self
             .user(
                 self.admin,

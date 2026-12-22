@@ -60,4 +60,14 @@ paths:
   (`ROADMAP_IS_ARCHIVED`); an edit that keeps it passes. `deleteRoadmap` moves its milestones to none, each with a version bump
   and a history row. Counts and next due (earliest among open milestones) are computed at read. Lock order: the
   `tracker-roadmaps` plan, D6.
+  Saved views (`saved_view_schema.rs`, `saved_view_store.rs`, `saved_views.rs`): `tracker.saved_views` per project holds a name, a list
+  query and columns. `owner_user_id` NULL is a shared view, else the view is private to that user. The ops (`listViews`,
+  `publicViews`, `createView`, `editView`, `deleteView`, `shareView`) are in the `User` trait. Reading and keeping private views
+  needs project `read`; creating, editing or deleting a shared view and sharing a private one need `write`. Another user's
+  private view is NotFound, to a project admin too; an agent's private views are its own, not its parent's. `shareView` clears
+  the owner, keeps `created_by` and has no way back. A name is unique ignoring case among the project's shared views and among one
+  user's private ones there; caps `MAX_SHARED_VIEWS` per project and `MAX_PRIVATE_VIEWS` per user and project. A write checks the
+  query's syntax only, so a view may name a milestone or plan that is gone and the list then refuses it. The user purge deletes
+  the user's private views whole (`delete-row`; a cleared owner would share them) and clears `created_by` on shared ones.
+  Lock order: the user, the project row, the view row last.
   Open work: `docs/todo/tracker.md`.

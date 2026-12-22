@@ -74,7 +74,9 @@ mod storage_checks;
 mod tracker_admin_checks;
 mod tracker_bridge_checks;
 mod tracker_checks;
+mod tracker_fixture;
 mod tracker_milestone_checks;
+mod tracker_view_checks;
 mod wallet_ledger_checks;
 mod webhooks_checks;
 mod webhooks_tls;
@@ -640,7 +642,7 @@ async fn monolith_parity(
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [AP1m]-[AP3m] profile display settings, own-sessions, and PAT exchange/revocation.
     Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
-    // [TR1m]-[TR8m] tracker user ops, public reads, F3 documents, commit bridge & purge.
+    // [TR1m]-[TR12m] tracker user ops, public reads, documents, milestones, saved views, commit bridge & purge.
     Box::pin(tracker_checks::assertions(ctx, pool, p, lore, &m, "m")).await?;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6549,7 +6551,7 @@ async fn assertions(
     // gateway-svc -> accounts-svc / lorehub-svc.
     Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
-    // --- [TR1]-[TR8] tracker user ops, public reads, F3 documents, commit bridge & purge.
+    // --- [TR1]-[TR12] tracker user ops, public reads, documents, milestones, saved views, commit bridge & purge.
     Box::pin(tracker_checks::assertions(ctx, pool, p, lore, &g, "")).await?;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
