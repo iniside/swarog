@@ -328,6 +328,49 @@ async fn a_signed_in_user_without_a_grant_reads_a_public_merge_request_the_same_
 }
 
 #[tokio::test]
+async fn a_public_read_of_the_checks_holds_the_name_state_and_time_only() {
+    let v = visit(true).await;
+    let secret = |repository: &str| {
+        json!({
+            "context": format!("build/{repository}"), "state": "failure", "description": "agent on buildbox-7 failed",
+            "url": "https://ci.internal.example/job/41", "reporter_handle": "Jonas#4821", "updated_at": NOW,
+        })
+    };
+    {
+        let mut state = v.gateway.state.lock().unwrap();
+        state.reviews.required_checks = (vec!["build/shared".to_string()], 1);
+        state
+            .reviews
+            .statuses
+            .insert((SHARED.to_string(), sig_hex(2)), vec![secret("shared")]);
+        state
+            .reviews
+            .statuses
+            .insert((REPO_DENIED.to_string(), sig_hex(2)), vec![secret("denied")]);
+    }
+    for (path, signed_in, context) in [
+        (format!("/r/{SHARED}/mr/{}", v.shared), false, "build&#x2f;shared"),
+        (format!("/r/{REPO_DENIED}/mr/{}", v.denied), true, "build&#x2f;denied"),
+    ] {
+        let (status, body) = tokio::time::timeout(Duration::from_secs(60), v.page(&path, signed_in))
+            .await
+            .expect("the page answers in time");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains(r#"aria-label="Checks""#) && body.contains(context),
+            "{path}: {body}"
+        );
+        assert!(
+            body.contains("Failed") && !body.contains("<th>Details</th>"),
+            "{path}: {body}"
+        );
+        for secret in ["buildbox-7", "ci.internal.example", "Jonas", "4821"] {
+            assert!(!body.contains(secret), "{path}: {secret} on the page: {body}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn private_unknown_and_missing_are_the_one_not_found_page() {
     let v = visit(true).await;
     let (status, private) = v.page(&format!("/r/{PRIVATE}/mr/{}", v.private), false).await;

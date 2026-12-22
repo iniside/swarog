@@ -23,7 +23,7 @@ modules it names). The plan it landed under:
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
-  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
+  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility`, `/r/{id}/required-checks` and `/r/{id}/delete`,
   each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
   `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
@@ -199,6 +199,23 @@ else private; success redirects to `/r/{id}/issues`. The Issues tab offers no En
 shows the commit subject or `!<n> <title>`, not the raw id; a target the caller cannot read shows "commit" or "merge request"
 with "not available to you" and no id.
 
+**Build checks** (`portal/src/checks.rs`). A merge request's Conversation page draws a Checks panel over the statuses of
+its source head, which `review.get` and `review.publicGet` answer inside the view, above the merge box; the revision
+page reads them on its own (`review.revisionStatuses`, or `review.publicRevisionStatuses` when the page was opened with
+the anonymous token), and a failed read is "Checks are unavailable", with no check shown. A required check with no
+report is Missing; on a merged or closed request nothing is marked required. The merge box decides from
+`required_checks`, `statuses` and `review_blocked`, never from the text of `merge_blockers`. A read without a session
+that may write (signed out, or signed in with no grant on a public repository) shows the check's name, state and time
+only. A status URL is a link only when it starts with `http://` or `https://`, opened with
+`rel="noopener noreferrer"` and `referrerpolicy="no-referrer"`. Settings has a **Required checks** form of its own
+(`POST /r/{id}/required-checks`, `review.setRequiredChecks`, lorehub admin or owner): one name per line, sent with the
+revision of the list it showed; a refused save keeps what was typed and that revision, and only a Conflict moves to the
+stored revision and lists the stored names under the box. The profile
+page's Create token form has "Report build statuses", off by default, refused without one repository. From a gateway
+without checks (no new fields, no status op) the pages draw no panel; a "not found" of the revision page's status read
+counts as that only when the page reads publicly or review answered its comments read, and otherwise is "Checks are
+unavailable".
+
 ## Configuration
 
 Read once from the environment at startup (`portal/src/config.rs`); a missing required variable or an unusable value
@@ -221,7 +238,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_DISPLAY_NAME` | Optional. The name the sign-in heading signs in to ("Sign in to <name>"); unset uses `PORTAL_DEPLOYMENT_NAME`, then "Lore". The brand line under "Lore Portal" keeps the deployment name. |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lorehub and review user ops (`POST /lorehub/...`, `api/lorehub/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), tracker user and `public*` ops (`POST /tracker/...`, `api/tracker/api/src/{lib.rs,items.rs}`), inbox user ops (`portal/src/gateway/inbox.rs`) and agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls (`portal/src/gateway/tracker.rs` holds the tracker route table). |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, pinned by `tools/apikeysctl/src/tests.rs`) names every `lorehubapi::User` op (twenty-four: `lorehub.list`, `lorehub.publicList`, `lorehub.create`, `lorehub.delete`, `lorehub.members`, `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect`, `lorehub.setVisibility`, `lorehub.locks`, `lorehub.myLocks`, `lorehub.publicLocks`, `lorehub.users`, `lorehub.publicUsers`, `lorehub.pin`, `lorehub.unpin`, `lorehub.pinned`, `lorehub.activity`, `lorehub.updateDetails`, `lorehub.publicSearch`, `lorehub.setStar`, `lorehub.setWatch`, `lorehub.marks`), every `reviewapi::User` op (twenty-five, `review.openCounts`, `review.activity` and the `public*` reads among them), `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`), `accounts.me`, every `accountsapi::Profile` op (`accounts.updateProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.createPat`, `accounts.listPats`, `accounts.revokePat`), the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`), and every `trackerapi` op (both `auth = "user"` and `auth = "none"` `public*`) except the five CLI-only ops (`tracker.claim`, `tracker.renew`, `tracker.ready`, `tracker.syncDocument`, `tracker.recordStepEvent`), and every `webhooksapi::User` op (ten, `webhooks.sources` to `webhooks.redeliver`; [webhooks](webhooks.md)); `portal/src/gateway/policy_tests.rs` checks that it names every op the portal's gateway client calls. From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, pinned by `tools/apikeysctl/src/tests.rs`) names every `lorehubapi::User` op (twenty-four: `lorehub.list`, `lorehub.publicList`, `lorehub.create`, `lorehub.delete`, `lorehub.members`, `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect`, `lorehub.setVisibility`, `lorehub.locks`, `lorehub.myLocks`, `lorehub.publicLocks`, `lorehub.users`, `lorehub.publicUsers`, `lorehub.pin`, `lorehub.unpin`, `lorehub.pinned`, `lorehub.activity`, `lorehub.updateDetails`, `lorehub.publicSearch`, `lorehub.setStar`, `lorehub.setWatch`, `lorehub.marks`), every `reviewapi::User` op (twenty-eight, `review.openCounts`, `review.activity` and the `public*` reads among them), `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`), `accounts.me`, every `accountsapi::Profile` op (`accounts.updateProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.createPat`, `accounts.listPats`, `accounts.revokePat`), the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`), and every `trackerapi` op (both `auth = "user"` and `auth = "none"` `public*`) except the five CLI-only ops (`tracker.claim`, `tracker.renew`, `tracker.ready`, `tracker.syncDocument`, `tracker.recordStepEvent`), and every `webhooksapi::User` op (ten, `webhooks.sources` to `webhooks.redeliver`; [webhooks](webhooks.md)); `portal/src/gateway/policy_tests.rs` checks that it names every op the portal's gateway client calls. From the environment only; never logged. |
 
 ## Client registration
 

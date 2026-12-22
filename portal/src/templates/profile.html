@@ -38,7 +38,7 @@
           </div>
           <dl class="props" style="margin-top: 10px">
             <dt>Id</dt><dd class="mono">{{ created_pat.prefix }}</dd>
-            <dt>Scope</dt><dd>{{ created_pat.access }} {% if created_pat.scope_repo %}<span class="mono">{{ created_pat.scope_repo }}</span>{% else %}all{% endif %}</dd>
+            <dt>Scope</dt><dd>{{ created_pat.access }} {% if created_pat.scope_repo %}<span class="mono">{{ created_pat.scope_repo }}</span>{% else %}all{% endif %}{% if created_pat.report %}, report build statuses{% endif %}</dd>
             <dt>Expires</dt><dd>{{ created_pat.expires }}</dd>
           </dl>
         </div>
@@ -146,7 +146,7 @@
                 {%- for row in pats %}
                 <tr>
                   <td><b>{{ row.name }}</b><div class="dim small mono">{{ row.prefix }}…</div></td>
-                  <td>{{ row.access }} {% if row.scope_repo %}<span class="mono">{{ row.scope_repo }}</span>{% else %}all{% endif %}</td>
+                  <td>{{ row.access }} {% if row.scope_repo %}<span class="mono">{{ row.scope_repo }}</span>{% else %}all{% endif %}{% if row.report %}, report build statuses{% endif %}</td>
                   <td>{% if row.expiring_soon %}<span style="color: var(--warn)">{{ row.expires }}</span>{% else %}{{ row.expires }}{% endif %}</td>
                   <td>{{ row.last_used }}</td>
                   <td class="act">
@@ -193,7 +193,7 @@
       {%- endif %}
 
       <div class="modal pat-modal{% if create_open %} open{% endif %}" id="create-pat" role="dialog" aria-label="Create token" style="position: static; margin: 12px 0 0; max-width: none">
-        <div class="modal-head"><div class="grow"><b>Create personal access token</b></div></div>
+        <div class="modal-head"><div class="grow"><b>Create personal access token</b>{% if pat_form.report_refused %}<div class="dim small">Refused: "Report build statuses" needs one repository</div>{% endif %}</div></div>
         <form method="post" action="/profile/pats">
           <input type="hidden" name="csrf" value="{{ user.csrf }}">
           <div class="modal-body">
@@ -201,7 +201,7 @@
               <label class="fl" for="pat-name">Name</label>
               <input id="pat-name" class="input" name="name" maxlength="80" value="{{ pat_form.name }}" placeholder="nightly-lightmap-check">
               <label class="fl" for="pat-repo">Repositories</label>
-              <select id="pat-repo" class="select" name="resource">
+              <select id="pat-repo" class="select{% if pat_form.report_refused %} invalid{% endif %}" name="resource"{% if pat_form.report_refused %} aria-invalid="true" aria-describedby="pat-report-error"{% endif %}>
                 <option value="all"{% if pat_form.resource == "all" or pat_form.resource == "" %} selected{% endif %}>All repositories</option>
                 {%- for repo in repo_options %}
                 <option value="{{ repo.id }}"{% if pat_form.resource == repo.id %} selected{% endif %}>{{ repo.name }}</option>
@@ -213,6 +213,9 @@
                 <option value="write"{% if pat_form.access == "write" %} selected{% endif %}>Write</option>
               </select>
               <div class="help">Write lets the token push and lock files as you.</div>
+              <label class="fl">Checks</label>
+              <div><label class="row" style="gap: 8px"><input type="checkbox" name="report" value="true"{% if pat_form.report %} checked{% endif %}><span>Report build statuses</span></label>
+                {%- if pat_form.report_refused %}<div class="err-msg" id="pat-report-error">Choose one repository to report build statuses, or clear this box.</div>{% else %}<div class="help">Off by default. Lets a CI job report build results on the one repository chosen above. You need write access to it. The token can then hold Read only.</div>{% endif %}</div>
               <label class="fl" for="pat-expires">Expires</label>
               <select id="pat-expires" class="select" name="expires_in_days">
                 <option value="30"{% if pat_form.expires_in_days == 30 %} selected{% endif %}>30 d</option>

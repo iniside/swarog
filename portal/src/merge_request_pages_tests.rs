@@ -1214,6 +1214,8 @@ pub(crate) fn tabs(body: &str) -> &str {
 
 #[path = "merge_request_box_tests.rs"]
 mod box_tests;
+#[path = "merge_request_checks_tests.rs"]
+mod checks_tests;
 #[path = "merge_request_counts_tests.rs"]
 mod counts_tests;
 #[path = "merge_request_panel_tests.rs"]

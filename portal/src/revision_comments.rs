@@ -64,18 +64,18 @@ pub(crate) enum Kept {
     },
 }
 
+/// The comments of a revision and whether there are more; `None` when they were not read: signed out, or review did not
+/// answer them.
 pub(crate) async fn read(
     portal: &Portal,
     session: Option<&Session>,
     repo_hex: &str,
     revision_hex: &str,
     deadline: tokio::time::Instant,
-) -> (Vec<RevisionComment>, bool) {
-    let Some(session) = session else {
-        return (Vec::new(), false);
-    };
+) -> Option<(Vec<RevisionComment>, bool)> {
+    let session = session?;
     if repo_hex.len() != 32 || revision_hex.len() != 64 {
-        return (Vec::new(), false);
+        return None;
     }
     let token = token(session).await;
     let review = portal.gateway.review(&token);
@@ -85,7 +85,7 @@ pub(crate) async fn read(
         review.revision_comments(repo_hex, revision_hex, "", MAX_REVISION_COMMENTS_LIMIT),
     )
     .await;
-    page.map_or((Vec::new(), false), |page| (page.items, !page.next_cursor.is_empty()))
+    page.map(|page| (page.items, !page.next_cursor.is_empty()))
 }
 
 fn shown_comment(comment: &RevisionComment, repo_href: &str, now: u64) -> Comment {

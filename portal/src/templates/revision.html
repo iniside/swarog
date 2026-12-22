@@ -61,6 +61,11 @@
           </dl>
         </div>
       </div>
+      {%- if checks %}
+      <div style="margin: 12px 0">
+      {% include "checks-panel.html" %}
+      </div>
+      {%- endif %}
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
       {%- endif %}

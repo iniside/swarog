@@ -259,7 +259,17 @@ impl Profile {
         if !(1..=365).contains(&days) {
             return Err((INVALID, "expires_in_days out of range"));
         }
-        let summary = self.add_pat(name, access, resource);
+        let report = body.get("report").and_then(Value::as_bool).unwrap_or(false);
+        if report && resource.is_none() {
+            return Err((INVALID, "a token that reports needs one repository"));
+        }
+        let mut summary = self.add_pat(name, access, resource);
+        if report {
+            summary["report"] = json!(true);
+            if let Some(row) = self.pats.last_mut() {
+                row["report"] = json!(true);
+            }
+        }
         let token = format!(
             "{}secret_{}",
             summary["prefix"].as_str().unwrap_or("lore_pat_"),

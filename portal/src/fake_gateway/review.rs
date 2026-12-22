@@ -55,6 +55,16 @@ pub(crate) struct Reviews {
     pub(crate) rules: Option<Value>,
     /// The answer `review.setRules` gives instead of writing, when set.
     pub(crate) rules_refusal: Option<(StatusCode, &'static str)>,
+    /// Each revision's `reviewapi::RevisionStatus` objects, by `(repository, revision)`.
+    pub(crate) statuses: BTreeMap<(String, String), Vec<Value>>,
+    /// The required contexts and their revision.
+    pub(crate) required_checks: (Vec<String>, i64),
+    /// The answer `review.setRequiredChecks` gives instead of writing, when set.
+    pub(crate) checks_refusal: Option<(StatusCode, &'static str)>,
+    /// The source head each merge request's author overrode the review at, by merge request id.
+    pub(crate) overrides: BTreeMap<String, Value>,
+    /// Answer as a gateway without checks: no new field and no status op.
+    pub(crate) without_checks: bool,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -79,6 +89,11 @@ impl Default for Reviews {
             write_refusal: None,
             rules: None,
             rules_refusal: None,
+            statuses: BTreeMap::new(),
+            required_checks: (Vec::new(), 0),
+            checks_refusal: None,
+            overrides: BTreeMap::new(),
+            without_checks: false,
             next_id: 0,
             last_number: 0,
         }
@@ -384,9 +399,28 @@ impl Reviews {
             .iter()
             .filter(|r| r["state"] == "approved" && r["current"] == true)
             .count();
-        let blockers = self.blockers(&merge_request, &reviewers, approvals);
+        let mut blockers = self.blockers(&merge_request, &reviewers, approvals);
+        let override_head = self.overrides.get(id).cloned();
+        if override_head.is_some() {
+            blockers.clear();
+        }
+        let review_blocked = merge_request["state"] == "open" && blockers.iter().any(|b| !b.ends_with("draft"));
+        let statuses = self.statuses_of(
+            &text(&merge_request, "repository"),
+            &text(&merge_request, "source_head"),
+        );
+        if !self.without_checks && merge_request["state"] == "open" {
+            for context in &self.required_checks.0 {
+                let passed = statuses
+                    .iter()
+                    .any(|s| s["context"] == context.as_str() && s["state"] == "success");
+                if !passed {
+                    blockers.push(format!("required check {context} has not passed"));
+                }
+            }
+        }
         let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body)?;
-        let view = json!({
+        let mut view = json!({
             "merge_request": merge_request,
             "reviewers": reviewers,
             "approvals": approvals,
@@ -395,7 +429,21 @@ impl Reviews {
             "comments": comments,
             "next_cursor": next_cursor,
         });
+        if let Some(head) = override_head {
+            view["override_head"] = head;
+            view["override_reason"] = json!("verified by hand");
+        }
+        if !self.without_checks {
+            view["review_blocked"] = json!(review_blocked);
+            view["required_checks"] = json!(self.required_checks.0);
+            view["statuses"] = json!(statuses);
+        }
         Ok(Json(view).into_response())
+    }
+
+    fn statuses_of(&self, repository: &str, revision: &str) -> Vec<Value> {
+        let key = (repository.to_string(), revision.to_string());
+        self.statuses.get(&key).cloned().unwrap_or_default()
     }
 
     /// Why the author may not merge yet, in the words of review's `merge_blockers` under its default rules (review
@@ -848,6 +896,15 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/activity", post(activity))
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
+        .route("/review/repositories/{id}/required-checks", post(set_required_checks))
+        .route(
+            "/review/repositories/{repository}/revisions/{revision}/statuses/list",
+            post(revision_statuses),
+        )
+        .route(
+            "/review/public/repositories/{repository}/revisions/{revision}/statuses/list",
+            post(public_revision_statuses),
+        )
         .route("/review/repositories/{id}/merge-revisions", post(by_merge_revisions))
         .route("/review/public/merge-requests/list", post(public_list))
         .route("/review/public/merge-requests/{id}/get", post(public_get))
@@ -953,8 +1010,88 @@ async fn rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(b
     if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
-    let stored = fake.state.lock().unwrap().reviews.rules.clone();
-    Json(stored.unwrap_or_else(default_rules)).into_response()
+    let state = fake.state.lock().unwrap();
+    let mut rules = state.reviews.rules.clone().unwrap_or_else(default_rules);
+    if !state.reviews.without_checks {
+        let (contexts, revision) = &state.reviews.required_checks;
+        rules["required_checks"] = json!({ "contexts": contexts, "revision": revision });
+    }
+    Json(rules).into_response()
+}
+
+/// `review.setRequiredChecks`: Forbidden comes from the `checks_refusal` knob and the `revision` must be the stored
+/// one (Conflict).
+async fn set_required_checks(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
+        return status.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    if let Some(refusal) = state.reviews.checks_refusal {
+        return refusal.into_response();
+    }
+    if body["revision"].as_i64() != Some(state.reviews.required_checks.1) {
+        return (StatusCode::CONFLICT, "the required checks changed since they were read").into_response();
+    }
+    let next = state.reviews.required_checks.1 + 1;
+    state.reviews.required_checks = (texts(&body, "contexts"), next);
+    Json(json!({ "contexts": state.reviews.required_checks.0, "revision": next })).into_response()
+}
+
+async fn revision_statuses(
+    Extract(fake): Extract<FakeGateway>,
+    Path((repository, revision)): Path<(String, String)>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if fake
+        .state
+        .lock()
+        .unwrap()
+        .reviews
+        .unreadable
+        .iter()
+        .any(|r| *r == repository)
+    {
+        record(&fake, uri.path().to_string(), &head, &body);
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    statuses_answer(&fake, &repository, &revision, &uri, &head, &body).await
+}
+
+/// The public read. Like `review.publicGet` here it hands every field on, so a test sees what the portal itself leaves
+/// out; review answers context, state and time only.
+async fn public_revision_statuses(
+    Extract(fake): Extract<FakeGateway>,
+    Path((repository, revision)): Path<(String, String)>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    statuses_answer(&fake, &repository, &revision, &uri, &head, &body).await
+}
+
+async fn statuses_answer(
+    fake: &FakeGateway,
+    repository: &str,
+    revision: &str,
+    uri: &Uri,
+    head: &Head,
+    body: &Value,
+) -> Response {
+    if let Some(fault) = read_fault(fake, uri, head, body).await {
+        return fault;
+    }
+    let state = fake.state.lock().unwrap();
+    if state.reviews.without_checks {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(state.reviews.statuses_of(repository, revision)).into_response()
 }
 
 /// `review.setRules`: Forbidden comes from the `rules_refusal` knob, a `round_limit` or `approvals_required` out of

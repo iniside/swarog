@@ -477,6 +477,7 @@ fn a_stale_approval_is_listed_apart_and_not_counted_as_current() {
         allowed: false,
         blockers: vec!["Not approved at this revision.".to_string()],
         overridden: None,
+        ..Gate::default()
     };
     let reads = Reads {
         mergeability: Mergeability::Clean,
@@ -511,6 +512,7 @@ fn a_change_request_of_an_older_revision_is_no_live_blocker() {
         allowed: true,
         blockers: Vec::new(),
         overridden: Some("urgent".to_string()),
+        ..Gate::default()
     };
     let reads = Reads {
         mergeability: Mergeability::Clean,
@@ -561,6 +563,7 @@ fn two_approvals_and_a_change_request_leave_the_approvals_check_unwarned() {
         allowed: false,
         blockers: vec!["cy requested changes at the current head".to_string()],
         overridden: None,
+        ..Gate::default()
     };
     let reads = Reads {
         mergeability: Mergeability::Clean,
@@ -591,6 +594,7 @@ fn a_blocked_box_shows_no_merge_commands() {
         allowed: false,
         blockers: vec!["0 of 1 required approvals at the current head".to_string()],
         overridden: None,
+        ..Gate::default()
     };
     let reads = Reads {
         mergeability: Mergeability::Clean,
@@ -618,6 +622,7 @@ fn an_active_override_is_named_with_who_requested_changes_and_why() {
         allowed: true,
         blockers: Vec::new(),
         overridden: Some("urgent".to_string()),
+        ..Gate::default()
     };
     let reads = Reads {
         mergeability: Mergeability::Clean,

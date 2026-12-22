@@ -183,16 +183,50 @@ pub(crate) struct MergeRequestView {
     pub(crate) override_reason: String,
     #[serde(default)]
     pub(crate) override_by: String,
+    /// Whether the review itself blocks; a required check does not set it.
+    #[serde(default)]
+    pub(crate) review_blocked: bool,
+    /// The contexts the repository requires; none from a gateway without checks.
+    #[serde(default)]
+    pub(crate) required_checks: Option<Vec<String>>,
+    /// The statuses of the source head; none from a gateway without checks.
+    #[serde(default)]
+    pub(crate) statuses: Option<Vec<RevisionStatus>>,
+}
+
+/// The last report of one check on one revision (`reviewapi::RevisionStatus`). A public read fills only `context`,
+/// `state` and `updated_at`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct RevisionStatus {
+    pub(crate) context: String,
+    /// `pending`, `success`, `failure` or `error`.
+    pub(crate) state: String,
+    pub(crate) description: String,
+    pub(crate) url: String,
+    pub(crate) reporter_handle: String,
+    pub(crate) updated_at: String,
+}
+
+/// The checks a repository requires for a merge (`reviewapi::RequiredChecks`); `revision` is `0` while it never had a
+/// list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct RequiredChecks {
+    pub(crate) contexts: Vec<String>,
+    pub(crate) revision: i64,
 }
 
 /// The merge rules of one repository (`reviewapi::RepositoryRules`); `revision` is `0` while none are stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub(crate) struct RepositoryRules {
     pub(crate) review_required: bool,
     pub(crate) round_limit: i64,
     pub(crate) approvals_required: i64,
     pub(crate) override_allowed: bool,
     pub(crate) revision: i64,
+    /// Read only: `review.setRules` ignores it. None from a gateway without checks.
+    #[serde(default)]
+    pub(crate) required_checks: Option<RequiredChecks>,
 }
 
 /// A file the caller marked viewed, at the revision of its latest mark (`reviewapi::ViewedFile`).
@@ -549,6 +583,46 @@ impl Review<'_> {
             "revision": revision,
         });
         self.call(&path, &body).await
+    }
+
+    /// Replaces the required checks of `repository` by `contexts` when the stored list is still at `revision`, the one
+    /// the form showed; Conflict otherwise (`review.setRequiredChecks`, lorehub admin or owner).
+    pub(crate) async fn set_required_checks(
+        &self,
+        repository: &str,
+        contexts: &[String],
+        revision: i64,
+    ) -> Result<RequiredChecks, OpError> {
+        let path = format!(
+            "review/repositories/{}/required-checks",
+            super::encode_segment(repository)?
+        );
+        self.call(
+            &path,
+            &serde_json::json!({ "contexts": contexts, "revision": revision }),
+        )
+        .await
+    }
+
+    /// The statuses of `revision` in `repository` (`review.revisionStatuses`, anonymous:
+    /// `review.publicRevisionStatuses`).
+    pub(crate) async fn revision_statuses(
+        &self,
+        repository: &str,
+        revision: &str,
+    ) -> Result<Vec<RevisionStatus>, OpError> {
+        let (repository, revision) = (super::encode_segment(repository)?, super::encode_segment(revision)?);
+        let body = serde_json::json!({});
+        match self.bearer {
+            Some(_) => {
+                let path = format!("review/repositories/{repository}/revisions/{revision}/statuses/list");
+                self.call(&path, &body).await
+            }
+            None => {
+                let path = format!("review/public/repositories/{repository}/revisions/{revision}/statuses/list");
+                self.gateway.call(&path, None, &body).await
+            }
+        }
     }
 
     /// Closes `id` (`review.close`).

@@ -145,6 +145,29 @@
             <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
           </div>
           {%- endif %}
+          {%- if checks %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Required checks</div>{% if checks.required is not none %}<div class="panel-meta">{{ checks.required }} of {{ checks.max }}</div>{% endif %}</div>
+            <div class="panel-body">
+              {%- if checks.banner %}
+              <div class="banner {{ checks.banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ checks.banner.tail }}</div></div>
+              {%- endif %}
+              {%- if not checks.unreadable %}
+              <form class="form" method="post" action="{{ repo.href }}/required-checks" style="margin: 0">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_revision" value="{{ checks.revision }}">
+                <label class="fl" for="rc">Check names</label>
+                <div><textarea id="rc" name="contexts" class="input mono{% if checks.error %} invalid{% endif %}" style="width: 100%; min-height: 76px" placeholder="build/win64"{% if checks.error %} aria-invalid="true" aria-describedby="rce"{% endif %}>
+{{ checks.text }}</textarea>
+                  {%- if checks.error %}<div class="err-msg" id="rce">{{ checks.error }}</div>{% else %}<div class="help">One check name per line, up to {{ checks.max }}: the name the CI job reports, for example build/win64. A merge needs each one to pass at the current head. Neither the author's override nor turning review off lifts it. Leave it empty to require none.</div>{% endif %}
+                  {%- if checks.stored is not none %}<div class="help">Stored now: {% for name in checks.stored %}{% if not loop.first %}, {% endif %}<span class="mono">{{ name }}</span>{% else %}no required checks{% endfor %}</div>{% endif %}</div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form>
+              {%- endif %}
+            </div>
+            <div class="panel-foot"><span class="dim small">A build reports with a <a href="/profile">personal access token</a> limited to this repository with "Report build statuses". Anyone with write access can make one, so a required check guards against mistakes, not against a writer. Only lore admin or owner may save.</span></div>
+          </div>
+          {%- endif %}
           {%- if owns %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>

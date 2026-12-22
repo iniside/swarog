@@ -345,3 +345,61 @@ async fn individual_panel_outages_degrade_cleanly_to_stale_state_without_500() {
     assert!(page.contains("Sessions unavailable"), "{page}");
     assert!(page.contains("Tokens unavailable"), "{page}");
 }
+
+#[tokio::test]
+async fn reporting_is_off_by_default_and_needs_one_repository() {
+    let f = profile_fixture(None).await;
+    let (_, page) = f.get_profile().await;
+    assert!(
+        page.contains(r#"<input type="checkbox" name="report" value="true"><span>Report build statuses</span>"#),
+        "{page}"
+    );
+
+    let form = "name=ci-token&resource=all&access=write&expires_in_days=180&report=true";
+    let (status, _, page) = tokio::time::timeout(Duration::from_secs(60), f.post_profile("/profile/pats", form, true))
+        .await
+        .expect("the form answers in time");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    for kept in [
+        "Choose one repository to report build statuses, or clear this box.",
+        r#"value="ci-token""#,
+        r#"<option value="write" selected>"#,
+        r#"<option value="180" selected>"#,
+        r#"name="report" value="true" checked>"#,
+    ] {
+        assert!(page.contains(kept), "{kept} missing: {page}");
+    }
+    assert!(
+        !f.account_calls()
+            .iter()
+            .any(|c| c.method == "POST" && c.path == "/accounts/pats"),
+        "no token is created"
+    );
+}
+
+#[tokio::test]
+async fn the_created_token_names_the_report_right_only_when_it_was_given() {
+    let f = profile_fixture(None).await;
+    let form = format!("name=plain&resource={REPO_HEX}&access=read&expires_in_days=90");
+    let (status, _, page) = f.post_profile("/profile/pats", &form, true).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains(", report build statuses"), "{page}");
+
+    let form = format!("name=ci&resource={REPO_HEX}&access=read&expires_in_days=90&report=true");
+    let (status, _, page) = f.post_profile("/profile/pats", &form, true).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    // The created view and the token's row.
+    assert_eq!(
+        page.matches(r#"<span class="mono">ashfall-game</span>, report build statuses</"#)
+            .count(),
+        2,
+        "{page}"
+    );
+    let sent: Vec<_> = f
+        .account_calls()
+        .into_iter()
+        .filter(|c| c.method == "POST" && c.path == "/accounts/pats")
+        .map(|c| c.body["report"].clone())
+        .collect();
+    assert_eq!(sent, [false, true]);
+}

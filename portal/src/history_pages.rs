@@ -23,9 +23,10 @@ use tonic::codegen::Bytes;
 use crate::branch_names;
 use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
+use crate::checks;
 use crate::cursor_trail::trail_of;
-use crate::gateway::review::{ListFilter, MergeRevisionRef, MAX_MERGE_REVISIONS};
-use crate::gateway::REVIEW_PAGE;
+use crate::gateway::review::{ListFilter, MergeRevisionRef, RevisionStatus, MAX_MERGE_REVISIONS};
+use crate::gateway::{OpError, REVIEW_PAGE};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
@@ -247,11 +248,15 @@ pub(crate) async fn render_revision(
         let accounts = opened.accounts(portal, session).await;
         let repository = RepositoryId::parse(id).map(|id| id.hex()).unwrap_or_default();
         let sig_hex = pages_history::hex(&revision.signature);
-        let ((reads, late), names, merge_request, (comments, more_comments)) = tokio::join!(
+        // Read with the same token the page reads the repository with: publicly, the public op.
+        let public = opened.repo.opened_publicly();
+        let public_read = public || session.is_none();
+        let ((reads, late), names, merge_request, read_comments, statuses) = tokio::join!(
             gather(pairs, deadline),
             accounts.names([revision.created_by.as_str()]),
             merge_revision_of(portal, session, &opened, &repository, &revision, deadline),
             revision_comments::read(portal, session, &repository, &sig_hex, deadline),
+            revision_statuses(portal, session.filter(|_| !public), &repository, &sig_hex, deadline),
         );
         if late {
             read_budget::late("the diffs of the revision's files", READS_TIME);
@@ -263,6 +268,15 @@ pub(crate) async fn render_revision(
         );
         let signed = user.is_some();
         let now = now_ms();
+        // A not-found status read means a gateway without the op only while review still answers for the repository:
+        // signed in, the comments read shows that.
+        let gateway_without_checks = public_read || read_comments.is_some();
+        let (comments, more_comments) = read_comments.unwrap_or_default();
+        let checks = match statuses {
+            Statuses::Read(statuses) => Some(checks::Panel::of("revision", &statuses, &[], public_read, now)),
+            Statuses::NotFound if gateway_without_checks => None,
+            Statuses::NotFound | Statuses::Failed => Some(checks::Panel::unavailable("revision")),
+        };
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {
             let mut model = pages_history::revision(RevisionInput {
@@ -279,6 +293,7 @@ pub(crate) async fn render_revision(
                 now_ms: now,
             });
             revision_comments::apply(&mut model, &paths, &comments, more_comments, kept, banner, signed, now);
+            model.checks = checks;
             model
         });
         page.await
@@ -329,6 +344,47 @@ async fn merge_revisions(
         .into_iter()
         .map(|r| (r.revision.to_ascii_lowercase(), r))
         .collect()
+}
+
+/// What reading a revision's statuses gave.
+enum Statuses {
+    Read(Vec<RevisionStatus>),
+    /// The read failed: the page says so, and shows none.
+    Failed,
+    /// Review answered not found: a gateway without the op, or a repository the caller no longer reads there.
+    NotFound,
+}
+
+/// The statuses of revision `revision` by `deadline`, as `session`, or publicly without one.
+async fn revision_statuses(
+    portal: &Portal,
+    session: Option<&Session>,
+    repository: &str,
+    revision: &str,
+    deadline: tokio::time::Instant,
+) -> Statuses {
+    let read = async {
+        let token = match session {
+            Some(session) => Some(session.login.lock().await.access_token.clone()),
+            None => None,
+        };
+        match portal
+            .gateway
+            .review_as(token.as_deref())
+            .revision_statuses(repository, revision)
+            .await
+        {
+            Ok(statuses) => Ok(Statuses::Read(statuses)),
+            Err(OpError::NotFound) => {
+                tracing::warn!("review answers not found for the checks of revision {revision} of {repository}");
+                Ok(Statuses::NotFound)
+            }
+            Err(error) => Err(error),
+        }
+    };
+    read_budget::by(deadline, "the checks of the revision", read)
+        .await
+        .unwrap_or(Statuses::Failed)
 }
 
 async fn merge_revision_of(

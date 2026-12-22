@@ -49,6 +49,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/protect", axum::routing::post(protect))
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/rules", axum::routing::post(set_rules))
+        .route("/r/{id}/required-checks", axum::routing::post(set_required_checks))
         .route("/r/{id}/settings/tracker/create", axum::routing::post(create_tracker))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
@@ -129,12 +130,128 @@ struct SettingsPage {
     rules_default: bool,
     /// The banner of a refused save of the merge rules.
     rules_banner: Option<Banner>,
+    /// The Required checks panel; none from a gateway without checks.
+    checks: Option<ChecksForm>,
     /// The repository's tracker project when one is linked and the caller reads it; none draws the create form.
     tracker: Option<TrackerPanel>,
     /// The banner of a refused create of the tracker project.
     tracker_banner: Option<Banner>,
     /// The key the create form was sent with.
     tracker_key: String,
+}
+
+/// The Required checks panel as drawn.
+#[derive(Default, Serialize)]
+struct ChecksForm {
+    /// The box, one name per line: the stored list, or what a refused save sent.
+    text: String,
+    /// The revision of the stored list, which the form sends back.
+    revision: i64,
+    /// How many checks are required now, when the list was read.
+    required: Option<usize>,
+    max: usize,
+    /// The stored list, shown beside what was typed after a conflict.
+    stored: Option<Vec<String>>,
+    /// What is wrong with a name in the box.
+    error: Option<String>,
+    /// The banner of a refusal that names no line.
+    banner: Option<Banner>,
+    /// The list could not be read: there is no form.
+    unreadable: bool,
+}
+
+/// What a refused save of the required checks leaves for the panel.
+#[derive(Default)]
+struct RefusedChecks {
+    typed: String,
+    error: Option<String>,
+    banner: Option<Banner>,
+    /// The list changed since it was shown.
+    conflict: bool,
+    /// The revision the refused save was posted with.
+    revision: i64,
+}
+
+/// The panel over the stored list in `rules` (none: the rules were not read) and a refused save.
+fn checks_form(rules: Option<&RepositoryRules>, refused: Option<RefusedChecks>) -> Option<ChecksForm> {
+    const UNAVAILABLE: &str = "Required checks are unavailable right now. Try again later.";
+    let stored = match rules {
+        Some(rules) => Some(rules.required_checks.as_ref()?),
+        None => None,
+    };
+    let mut form = ChecksForm {
+        max: MAX_REQUIRED_CHECKS,
+        ..ChecksForm::default()
+    };
+    if let Some(stored) = stored {
+        form.text = stored.contexts.join("\n");
+        form.revision = stored.revision;
+        form.required = Some(stored.contexts.len());
+    }
+    match refused {
+        Some(refused) => {
+            // The box holds what was typed, so it keeps the revision it was typed against: only a conflict, which
+            // shows the stored list, moves to the stored one.
+            if !(refused.conflict && stored.is_some()) {
+                form.revision = refused.revision;
+            }
+            form.text = refused.typed;
+            form.error = refused.error;
+            form.banner = refused.banner;
+            form.stored = stored
+                .filter(|_| refused.conflict)
+                .map(|stored| stored.contexts.clone());
+            if refused.conflict && stored.is_none() {
+                form.banner = Some(Banner::err(
+                    "Someone changed the required checks since you opened this page. Nothing was saved. The stored \
+                     list cannot be read right now: try again later.",
+                ));
+            }
+        }
+        None if stored.is_none() => {
+            form.banner = Some(Banner::err(UNAVAILABLE));
+            form.unreadable = true;
+        }
+        None => {}
+    }
+    Some(form)
+}
+
+/// `reviewapi::MAX_REQUIRED_CHECKS`.
+const MAX_REQUIRED_CHECKS: usize = 20;
+/// `reviewapi::MAX_STATUS_CONTEXT_BYTES`.
+const MAX_CHECK_NAME_BYTES: usize = 100;
+
+/// The names of `text`, one per line, empty lines left out; else what is wrong, naming the line. Review checks the
+/// rest of what makes a name.
+fn check_names(text: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut lines = Vec::new();
+    for (number, line) in (1..).zip(text.split('\n')) {
+        let name = line.strip_suffix('\r').unwrap_or(line);
+        if !name.is_empty() {
+            lines.push((number, name));
+        }
+    }
+    if lines.len() > MAX_REQUIRED_CHECKS {
+        return Err(format!(
+            "At most {MAX_REQUIRED_CHECKS} checks can be required; this list has {}.",
+            lines.len()
+        ));
+    }
+    for (number, name) in lines {
+        if name.trim() != name || name.len() > MAX_CHECK_NAME_BYTES || name.chars().any(char::is_control) {
+            return Err(format!(
+                "Line {number}: a name has no space at either end and is 1 to {MAX_CHECK_NAME_BYTES} bytes of \
+                 printable text."
+            ));
+        }
+        if names.iter().any(|known| known == name) {
+            return Err(format!("Line {number}: this name is listed twice."));
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
 }
 
 /// The Details form as drawn: what its fields hold and what it sends back as the values lorehub stored.
@@ -279,6 +396,7 @@ struct Forms {
     /// The banner of a save refused because the stored values changed.
     details_changed: bool,
     rules_banner: Option<Banner>,
+    checks: Option<RefusedChecks>,
     tracker_banner: Option<Banner>,
     tracker_key: String,
 }
@@ -339,6 +457,15 @@ struct RulesForm {
     override_allowed: Option<String>,
     round_limit: String,
     approvals_required: String,
+    shown_revision: Option<i64>,
+}
+
+/// The Required checks form; `shown_revision` is the revision of the list the page showed.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ChecksPost {
+    csrf: Option<String>,
+    contexts: String,
     shown_revision: Option<i64>,
 }
 
@@ -597,7 +724,8 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         details,
         error: forms.delete_error,
         confirm: forms.confirm,
-        rules_default: rules.is_some_and(|rules| rules.revision == 0),
+        rules_default: rules.as_ref().is_some_and(|rules| rules.revision == 0),
+        checks: checks_form(rules.as_ref(), forms.checks),
         rules,
         rules_banner: forms.rules_banner,
         tracker,
@@ -1036,6 +1164,7 @@ async fn set_rules(
         approvals_required,
         override_allowed: form.override_allowed.is_some(),
         revision: 0,
+        required_checks: None,
     };
     let token = session.login.lock().await.access_token.clone();
     let error = match portal
@@ -1062,6 +1191,79 @@ async fn set_rules(
         status,
     )
     .await
+}
+
+/// Saves the required checks the form names, one per line, against the revision of the list the page showed and goes
+/// back to the Settings tab; a refusal is the Settings tab again with what was typed, a Conflict with the stored list
+/// beside it.
+async fn set_required_checks(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    Form(form): Form<ChecksPost>,
+) -> Response {
+    let (session, repository) =
+        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set required checks").await {
+            Ok(write) => write,
+            Err(response) => return *response,
+        };
+    let Some(revision) = form.shown_revision else {
+        tracing::warn!("set required checks on {id} refused: the form does not carry the shown revision");
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut refused = RefusedChecks {
+        typed: form.contexts.clone(),
+        revision,
+        ..RefusedChecks::default()
+    };
+    let status = match check_names(&form.contexts) {
+        Err(reason) => {
+            refused.error = Some(reason);
+            StatusCode::BAD_REQUEST
+        }
+        Ok(names) => {
+            let token = session.login.lock().await.access_token.clone();
+            let error = match portal
+                .gateway
+                .review(&token)
+                .set_required_checks(&repository.hex(), &names, revision)
+                .await
+            {
+                Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+                Err(error) => error,
+            };
+            let (status, text) = match &error {
+                OpError::Conflict(_) => (
+                    StatusCode::CONFLICT,
+                    "Someone changed the required checks since you opened this page. Nothing was saved. What you \
+                     typed is still in the box, the stored list is under it: make your change again and save."
+                        .to_string(),
+                ),
+                OpError::Forbidden(_) => (
+                    StatusCode::FORBIDDEN,
+                    "Only a lore admin or owner may change the required checks.".to_string(),
+                ),
+                OpError::Invalid(reason) => (
+                    StatusCode::BAD_REQUEST,
+                    format!("The required checks are refused: {reason}."),
+                ),
+                OpError::Unavailable(_) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Required checks are unavailable right now. Try again later.".to_string(),
+                ),
+                _ => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
+            };
+            tracing::warn!("set required checks on {id} refused: {error}");
+            refused.conflict = matches!(error, OpError::Conflict(_));
+            refused.banner = Some(Banner::err(text));
+            status
+        }
+    };
+    let forms = Forms {
+        checks: Some(refused),
+        ..Forms::default()
+    };
+    settings_page(&portal, &session, &id, forms, status).await
 }
 
 /// Creates the repository's tracker project with the key the form names, the repository's name, and its visibility

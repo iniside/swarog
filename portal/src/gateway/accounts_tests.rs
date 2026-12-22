@@ -192,7 +192,7 @@ async fn profile_sessions_and_pat_ops_send_expected_requests_and_decode_response
     assert_eq!(profile.list_sessions().await.unwrap().len(), 1);
 
     let created = profile
-        .create_pat("ci-read", "read", Some("urc-repo1"), 30)
+        .create_pat("ci-read", "read", Some("urc-repo1"), 30, false)
         .await
         .unwrap();
     assert!(created.token.starts_with("lore_pat_"));
@@ -232,7 +232,7 @@ async fn profile_sessions_and_pat_ops_send_expected_requests_and_decode_response
             (
                 "POST".into(),
                 "/accounts/pats".into(),
-                json!({ "name": "ci-read", "access": "read", "resource": "urc-repo1", "expires_in_days": 30 })
+                json!({ "name": "ci-read", "access": "read", "resource": "urc-repo1", "expires_in_days": 30, "report": false })
             ),
             ("GET".into(), "/accounts/pats".into(), serde_json::Value::Null),
             (
@@ -264,15 +264,15 @@ async fn profile_and_pat_validation_errors_map_to_invalid() {
         Err(OpError::Invalid(_))
     ));
     assert!(matches!(
-        profile.create_pat("", "read", None, 30).await,
+        profile.create_pat("", "read", None, 30, false).await,
         Err(OpError::Invalid(_))
     ));
     assert!(matches!(
-        profile.create_pat("ci", "admin", None, 30).await,
+        profile.create_pat("ci", "admin", None, 30, false).await,
         Err(OpError::Invalid(_))
     ));
     assert!(matches!(
-        profile.create_pat("ci", "read", None, 0).await,
+        profile.create_pat("ci", "read", None, 0, false).await,
         Err(OpError::Invalid(_))
     ));
 }
@@ -287,7 +287,10 @@ async fn every_profile_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), Op
         ),
         ("list_sessions", profile.list_sessions().await.map(drop)),
         ("revoke_session", profile.revoke_session("s1").await.map(drop)),
-        ("create_pat", profile.create_pat("ci", "read", None, 30).await.map(drop)),
+        (
+            "create_pat",
+            profile.create_pat("ci", "read", None, 30, false).await.map(drop),
+        ),
         ("list_pats", profile.list_pats().await.map(drop)),
         ("revoke_pat", profile.revoke_pat("p1").await.map(drop)),
     ]

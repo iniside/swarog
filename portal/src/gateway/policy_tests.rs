@@ -77,6 +77,15 @@ const PATHS: &[(&str, &str)] = &[
     ("review/merge-requests/{}/reopen", "review.reopen"),
     ("review/repositories/{}/rules/get", "review.rules"),
     ("review/repositories/{}/rules", "review.setRules"),
+    ("review/repositories/{}/required-checks", "review.setRequiredChecks"),
+    (
+        "review/repositories/{}/revisions/{}/statuses/list",
+        "review.revisionStatuses",
+    ),
+    (
+        "review/public/repositories/{}/revisions/{}/statuses/list",
+        "review.publicRevisionStatuses",
+    ),
     ("review/repositories/{}/merge-revisions", "review.byMergeRevisions"),
     ("review/merge-requests/{}/timeline", "review.timeline"),
     ("review/activity", "review.activity"),

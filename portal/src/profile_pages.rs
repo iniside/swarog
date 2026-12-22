@@ -71,6 +71,9 @@ struct PatFormState {
     resource: String,
     access: String,
     expires_in_days: u32,
+    report: bool,
+    /// "Report build statuses" was chosen without one repository: nothing was created.
+    report_refused: bool,
 }
 
 impl Default for PatFormState {
@@ -80,6 +83,8 @@ impl Default for PatFormState {
             resource: "all".to_string(),
             access: "read".to_string(),
             expires_in_days: DEFAULT_PAT_DAYS,
+            report: false,
+            report_refused: false,
         }
     }
 }
@@ -107,6 +112,7 @@ struct PatRow {
     prefix: String,
     access: String,
     scope_repo: Option<String>,
+    report: bool,
     expires: String,
     expiring_soon: bool,
     last_used: String,
@@ -119,6 +125,7 @@ struct CreatedPatView {
     prefix: String,
     access: String,
     scope_repo: Option<String>,
+    report: bool,
     expires: String,
 }
 
@@ -227,6 +234,7 @@ fn pat_row(p: PatSummary, repo_names: &HashMap<String, String>, now: u64) -> Pat
         prefix: p.prefix,
         access: p.access,
         scope_repo,
+        report: p.report,
         expires,
         expiring_soon,
         last_used,
@@ -243,6 +251,7 @@ fn created_pat_view(created: CreatedPat, repo_names: &HashMap<String, String>, n
         prefix: s.prefix,
         access: s.access,
         scope_repo,
+        report: s.report,
         expires,
     }
 }
@@ -394,6 +403,8 @@ struct CreatePatForm {
     resource: String,
     access: String,
     expires_in_days: Option<u32>,
+    /// The checkbox, present when checked.
+    report: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -517,11 +528,33 @@ async fn create_pat(
     };
     let access = if form.access.trim() == "write" { "write" } else { "read" };
     let expires_in_days = form.expires_in_days.unwrap_or(DEFAULT_PAT_DAYS);
+    let report = form.report.is_some();
+    if report && resource.is_none() {
+        tracing::warn!(
+            "creating a personal access token for {} refused: reporting needs one repository",
+            session.user_id
+        );
+        let kept = PatFormState {
+            name: form.name,
+            resource: form.resource,
+            access: access.to_string(),
+            expires_in_days,
+            report,
+            report_refused: true,
+        };
+        let opts = RenderOpts {
+            status: Some(StatusCode::BAD_REQUEST),
+            pat_form: Some(kept),
+            create_open: true,
+            ..RenderOpts::default()
+        };
+        return render(&portal, &session, opts).await;
+    }
     let bearer = token(&session).await;
     match portal
         .gateway
         .profile(&bearer)
-        .create_pat(form.name.trim(), access, resource.as_deref(), expires_in_days)
+        .create_pat(form.name.trim(), access, resource.as_deref(), expires_in_days, report)
         .await
     {
         Ok(created) => {
@@ -553,6 +586,8 @@ async fn create_pat(
                         resource: form.resource,
                         access: access.to_string(),
                         expires_in_days,
+                        report,
+                        report_refused: false,
                     }),
                     create_open: true,
                     ..RenderOpts::default()

@@ -609,7 +609,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert_eq!(
         page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf))
             .count(),
-        4 + 3,
+        4 + 4,
         "{page}"
     );
     let lists: Vec<_> = f
@@ -868,12 +868,12 @@ async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only
             let foot =
                 "The current protection state is not shown here. Protect and Unprotect set it for the named branch.";
             assert!(page.contains(foot), "{page}");
-            // The details form, the members' add form, the protect form, the Merge rules form, the Issues & Docs create form and the
-            // sign-out form each carry the token.
+            // The details form, the members' add form, the protect form, the Merge rules and Required checks forms, the
+            // Issues & Docs create form and the sign-out form each carry the token.
             assert_eq!(
                 page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf))
                     .count(),
-                3 + 3,
+                3 + 4,
                 "{page}"
             );
         }
@@ -1558,3 +1558,6 @@ async fn a_details_save_without_the_csrf_token_is_refused_before_any_call() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(f.gateway.calls(), []);
 }
+
+#[path = "manage_checks_tests.rs"]
+mod checks_tests;

@@ -11,6 +11,7 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::COUNT_BUDGET;
+use crate::checks::{self, State};
 use crate::gateway::review::{MergeRequest, MergeRequestView, Reviewer};
 use crate::gateway::LOCK_PAGE;
 use crate::history_pages::gather;
@@ -235,13 +236,120 @@ struct Check {
     text: String,
 }
 
-/// What review says of the merge: `merge_allowed`, its blockers and an override active at the source head.
+/// One required check as a line of the box: "Required check <name> <tail>".
+#[derive(Serialize)]
+struct CheckLine {
+    class: &'static str,
+    name: String,
+    tail: &'static str,
+}
+
+/// One sentence of the blocked head over the checks in one state: "Required checks <names> are missing."
+#[derive(Serialize)]
+struct CheckSentence {
+    lead: &'static str,
+    names: Vec<String>,
+    tail: &'static str,
+}
+
+/// The required checks as the box draws them: `passed` their names when every one passed, else `lines` one per check,
+/// `sentences` of the ones that block and `foot` what to do about the worst.
+#[derive(Default)]
+struct Checks {
+    passed: Vec<String>,
+    lines: Vec<CheckLine>,
+    sentences: Vec<CheckSentence>,
+    failed: bool,
+    foot: &'static str,
+}
+
+fn checks_of(required: &[(String, State)]) -> Checks {
+    let mut shown = Checks::default();
+    if required.iter().all(|(_, state)| *state == State::Passed) {
+        shown.passed = required.iter().map(|(name, _)| name.clone()).collect();
+        return shown;
+    }
+    for (name, state) in required {
+        let (class, tail) = match state {
+            State::Passed => ("ok", "passed"),
+            State::Failed => ("err", "failed"),
+            State::Errored => ("err", "reported an error"),
+            State::Pending => ("warn", "is pending"),
+            State::Missing => ("warn", "is missing: not reported for this revision"),
+            State::Unknown => ("warn", "has not passed"),
+        };
+        shown.lines.push(CheckLine {
+            class,
+            name: name.clone(),
+            tail,
+        });
+    }
+    // Worst first: the sentences keep this order and the foot is the first one's.
+    for (state, one, many, foot) in [
+        (
+            State::Failed,
+            "failed",
+            "failed",
+            "Push a fix, or run the build again so that it reports a new result.",
+        ),
+        (
+            State::Errored,
+            "reported an error",
+            "reported an error",
+            "Run the build again. An error is not a pass.",
+        ),
+        (
+            State::Missing,
+            "is missing",
+            "are missing",
+            "A new push has no results. If none arrive, check that the CI job reports to this repository.",
+        ),
+        (
+            State::Pending,
+            "is pending",
+            "are pending",
+            "Wait for the build to report its result.",
+        ),
+        (
+            State::Unknown,
+            "has not passed",
+            "have not passed",
+            "Wait for the build to report its result.",
+        ),
+    ] {
+        let names: Vec<String> = required
+            .iter()
+            .filter(|(_, s)| *s == state)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        if shown.sentences.is_empty() {
+            shown.foot = foot;
+        }
+        shown.failed |= matches!(state, State::Failed | State::Errored);
+        let (lead, tail) = match names.len() {
+            1 => ("Required check", one),
+            _ => ("Required checks", many),
+        };
+        shown.sentences.push(CheckSentence { lead, names, tail });
+    }
+    shown
+}
+
+/// What review says of the merge: `merge_allowed`, its blockers, an override active at the source head and the
+/// required checks there.
 #[derive(Default)]
 pub(crate) struct Gate {
     allowed: bool,
     blockers: Vec<String>,
     /// The override's reason while it is active.
     overridden: Option<String>,
+    /// Review says it does not block itself, so what blocks is something else; false from a gateway without checks.
+    review_clear: bool,
+    /// Each required check with where it stands at the source head.
+    required: Vec<(String, State)>,
 }
 
 impl Gate {
@@ -252,7 +360,21 @@ impl Gate {
             allowed: view.merge_allowed,
             blockers: view.merge_blockers.clone(),
             overridden: active.then(|| view.override_reason.clone()),
+            review_clear: view.required_checks.is_some() && !view.review_blocked,
+            required: view.required_checks.as_deref().map_or_else(Vec::new, |required| {
+                checks::required(required, view.statuses.as_deref().unwrap_or_default())
+            }),
         }
+    }
+
+    /// Whether the review itself holds the merge.
+    fn review(&self) -> bool {
+        !self.allowed && !self.review_clear
+    }
+
+    /// Whether a required check holds the merge.
+    fn checks_block(&self) -> bool {
+        self.required.iter().any(|(_, state)| *state != State::Passed)
     }
 }
 
@@ -293,8 +415,22 @@ pub(crate) struct MergeBox {
     stale: Vec<String>,
     /// The blockers review names; the `blocked` head shows them.
     blockers: Vec<String>,
+    /// The review itself holds the merge.
+    review_blocked: bool,
+    /// The required checks by name when every one passed.
+    checks_passed: Vec<String>,
+    /// One line per required check when not every one passed.
+    check_lines: Vec<CheckLine>,
+    /// What the `blocked` head says of the required checks that hold the merge.
+    check_sentences: Vec<CheckSentence>,
+    /// What to do about them.
+    check_foot: &'static str,
+    /// The author's override is active and a required check still holds the merge.
+    override_stops: bool,
     /// "merged despite changes requested by <handle>: <reason>" while an override is active, else empty.
     overridden: String,
+    /// The same override as a line of a box that is not ready: "Changes requested by <handle> are overridden: <reason>".
+    overridden_line: String,
     changes: Vec<String>,
     change_requests: Vec<ChangeRequest>,
     changes_quoted: bool,
@@ -575,9 +711,21 @@ pub(crate) fn merge_box(
         } else {
             changes.join(", ")
         };
-        format!("merged despite changes requested by {who}: {reason}")
+        (who, reason)
     });
+    // The ready head of an overridden request says what merging it does; a box that is held only says the review is.
+    let overridden_line = overridden
+        .as_ref()
+        .map(|(who, reason)| format!("Changes requested by {who} are overridden: {reason}"));
+    let overridden = overridden.map(|(who, reason)| format!("merged despite changes requested by {who}: {reason}"));
+    let required = checks_of(&gate.required);
     let mut shown = MergeBox {
+        review_blocked: gate.review(),
+        override_stops: gate.overridden.is_some() && gate.checks_block(),
+        checks_passed: required.passed,
+        check_lines: required.lines,
+        check_sentences: required.sentences,
+        check_foot: required.foot,
         kind: "ready",
         icon: "ok",
         source: ends.source_name(),
@@ -601,6 +749,7 @@ pub(crate) fn merge_box(
             gate.blockers.clone()
         },
         overridden: overridden.unwrap_or_default(),
+        overridden_line: overridden_line.unwrap_or_default(),
         changes,
         change_requests,
         changes_quoted,
@@ -714,10 +863,10 @@ pub(crate) fn merge_box(
         ("draft", "muted")
     } else if conflicts {
         ("conflicts", "err")
-    } else if changes_requested && !gate.allowed {
+    } else if changes_requested && gate.review() {
         ("changes", "err")
-    } else if !gate.allowed && !gate.blockers.is_empty() {
-        ("blocked", "warn")
+    } else if gate.checks_block() || (!gate.allowed && !gate.blockers.is_empty()) {
+        ("blocked", if required.failed { "err" } else { "warn" })
     } else if shown.mergeable.mergeable == "unknown" {
         ("unknown", "warn")
     } else if locked {
@@ -727,7 +876,7 @@ pub(crate) fn merge_box(
     };
     // The approvals check warns only when approvals are short: an approval of an older revision stands apart, or none
     // is current while the gate blocks and no current change request explains it.
-    let short = !shown.stale.is_empty() || (shown.approved.is_empty() && !gate.allowed && !changes_requested);
+    let short = !shown.stale.is_empty() || (shown.approved.is_empty() && gate.review() && !changes_requested);
     if shown.mergeable.mergeable != "" && short {
         let text = if shown.stale.is_empty() || !shown.approved.is_empty() {
             approvals.to_string()

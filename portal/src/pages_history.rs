@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use similar::{ChangeTag, DiffTag, TextDiff};
 
+use crate::checks;
 use crate::cursor_trail::trail_text;
 use crate::gateway::review::MergeRevisionRef;
 use crate::lore::content::Content;
@@ -466,6 +467,8 @@ pub(crate) struct RevisionPage {
     /// The revision has no parent: there is nothing to diff against.
     no_parent: bool,
     pub(crate) banner: Option<Banner>,
+    /// The build statuses of the revision; set by the handler, none from a gateway without checks.
+    pub(crate) checks: Option<checks::Panel>,
     pub(crate) more_comments: bool,
     pub(crate) elsewhere: Vec<Thread>,
     pub(crate) general_threads: Vec<Thread>,
@@ -1004,6 +1007,7 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         parents,
         no_parent: revision.parent_self.is_none(),
         banner: None,
+        checks: None,
         more_comments: false,
         elsewhere: Vec::new(),
         general_threads: Vec::new(),

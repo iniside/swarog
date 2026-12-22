@@ -18,7 +18,8 @@ use crate::request_id::{retry_form, RequestTag, RetryForm};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 39] = [
+pub(crate) const TEMPLATES: [(&str, &str); 40] = [
+    ("checks-panel.html", include_str!("templates/checks-panel.html")),
     ("repositories.html", include_str!("templates/repositories.html")),
     ("explore.html", include_str!("templates/explore.html")),
     ("repo.html", include_str!("templates/repo.html")),

@@ -6,7 +6,7 @@ use axum::body::{to_bytes, Body};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::{Address, Fragment, RevisionIdentifier};
+use lore_wire::lore::model::v1::{Address, Fragment, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision::Parent;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, Revision, RevisionDiffResponse};
@@ -19,7 +19,7 @@ use crate::browse_pages::tests::{lore, REPO, STALE};
 use crate::config;
 use crate::fake_gateway::review::NOW;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, USER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID};
 use crate::pages_history::hex;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -195,6 +195,150 @@ impl Fixture {
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
         (status, location, String::from_utf8(body.to_vec()).unwrap())
     }
+}
+
+/// A status of the revision with what only a member may see.
+fn reported(state: &str) -> serde_json::Value {
+    json!({
+        "context": "build/win64", "state": state, "description": "agent on buildbox-7",
+        "url": "https://ci.internal.example/41", "reporter_handle": "Jonas#4821", "updated_at": NOW,
+    })
+}
+
+impl Fixture {
+    fn report(&self, statuses: Vec<serde_json::Value>) {
+        let mut state = self.gateway.state.lock().unwrap();
+        state
+            .reviews
+            .statuses
+            .insert((REPO.to_string(), self.rev_hex.clone()), statuses);
+    }
+
+    /// The revision page, `/` unescaped; a page that does not answer fails instead of hanging.
+    async fn checks_page(&self, signed_in: bool) -> String {
+        let path = self.rev_path();
+        let (status, body) = tokio::time::timeout(Duration::from_secs(60), self.get(&path, signed_in))
+            .await
+            .expect("the page answers in time");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body.replace("&#x2f;", "/")
+    }
+}
+
+#[tokio::test]
+async fn the_revision_page_shows_its_statuses_to_a_member_and_only_name_state_and_time_signed_out() {
+    let f = fixture().await;
+    f.report(vec![reported("success")]);
+    let body = f.checks_page(true).await;
+    for text in [
+        "1 passed",
+        "build/win64",
+        "buildbox-7",
+        "Jonas#4821",
+        r#"href="https://ci.internal.example/41" rel="noopener noreferrer" referrerpolicy="no-referrer""#,
+    ] {
+        assert!(body.contains(text), "{text} missing: {body}");
+    }
+    let body = f.checks_page(false).await;
+    assert!(body.contains("1 passed") && body.contains("build/win64"), "{body}");
+    for secret in ["buildbox-7", "ci.internal.example", "Jonas", "4821"] {
+        assert!(!body.contains(secret), "{secret} on the page: {body}");
+    }
+    let public = format!(
+        "/review/public/repositories/{REPO}/revisions/{}/statuses/list",
+        f.rev_hex
+    );
+    assert!(
+        f.gateway.calls().iter().any(|c| c.path == public && c.bearer.is_none()),
+        "the visitor reads through the public op"
+    );
+}
+
+#[tokio::test]
+async fn a_revision_with_nothing_reported_says_so() {
+    let f = fixture().await;
+    let body = f.checks_page(true).await;
+    assert!(
+        body.contains("none reported") && body.contains("No build has reported on this revision."),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_status_read_shows_no_check_as_passed() {
+    let f = fixture().await;
+    f.report(vec![reported("success")]);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review is down".to_string()));
+        state.review_status_when = None;
+    }
+    let body = f.checks_page(true).await;
+    assert!(body.contains("Checks are unavailable"), "{body}");
+    for text in ["Passed", "1 passed", "build/win64"] {
+        assert!(!body.contains(text), "{text} shown: {body}");
+    }
+}
+
+/// A repository review no longer answers for, with a Lore token still alive: not a gateway without checks.
+#[tokio::test]
+async fn a_status_read_not_found_for_a_repository_review_no_longer_answers_says_unavailable() {
+    let f = fixture().await;
+    f.report(vec![reported("success")]);
+    f.gateway.state.lock().unwrap().reviews.unreadable = vec![REPO.to_string()];
+    let body = f.checks_page(true).await;
+    assert!(body.contains("Checks are unavailable"), "{body}");
+    assert!(!body.contains("1 passed"), "{body}");
+}
+
+#[tokio::test]
+async fn a_signed_in_user_without_a_grant_reads_a_public_revisions_checks_publicly() {
+    let f = fixture().await;
+    {
+        let id: Vec<u8> = (0..16)
+            .map(|i| u8::from_str_radix(&REPO_DENIED[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
+        let mut state = f.gateway.lore.state.lock().unwrap();
+        state.public = vec![Repository {
+            id: Bytes::from(id),
+            name: "public-demo".to_string(),
+            default_branch_name: "main".to_string(),
+            ..Default::default()
+        }];
+        state.repositories = Vec::new();
+    }
+    f._issuer.set_public(&[REPO_DENIED]);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state
+            .reviews
+            .statuses
+            .insert((REPO_DENIED.to_string(), f.rev_hex.clone()), vec![reported("success")]);
+        state.reviews.unreadable = vec![REPO_DENIED.to_string()];
+    }
+    let path = format!("/r/{REPO_DENIED}/rev/{}", f.rev_hex);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(60), f.get(&path, true))
+        .await
+        .expect("the page answers in time");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = body.replace("&#x2f;", "/");
+    assert!(body.contains("1 passed") && body.contains("build/win64"), "{body}");
+    for secret in ["buildbox-7", "ci.internal.example", "Jonas", "4821"] {
+        assert!(!body.contains(secret), "{secret} on the page: {body}");
+    }
+    let public = format!(
+        "/review/public/repositories/{REPO_DENIED}/revisions/{}/statuses/list",
+        f.rev_hex
+    );
+    assert!(f.gateway.calls().iter().any(|c| c.path == public && c.bearer.is_none()));
+}
+
+#[tokio::test]
+async fn a_gateway_without_checks_draws_no_checks_panel_on_a_revision() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().reviews.without_checks = true;
+    let body = f.checks_page(true).await;
+    assert!(!body.contains(r#"aria-label="Checks""#), "{body}");
 }
 
 fn encoded(text: &str) -> String {

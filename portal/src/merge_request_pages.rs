@@ -21,6 +21,7 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
+use crate::checks;
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, TimelineEvent};
 use crate::gateway::OpError;
 use crate::lore::browse::{BrowseError, Repo};
@@ -248,6 +249,8 @@ struct ConversationPage {
     participants: Vec<Person>,
     may: May,
     merge: MergeBox,
+    /// The statuses of the source head; none when the gateway answers without checks.
+    checks: Option<checks::Panel>,
     banner: Option<Banner>,
     comment: String,
     review_body: String,
@@ -486,6 +489,18 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         .collect::<Vec<_>>()
         .join(", ");
     let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
+    // Signed out, or reading publicly, the rows hold no description, address or reporter. What the repository requires
+    // holds nothing of a merged or closed request.
+    let checks = (view.required_checks.is_some() || view.statuses.is_some()).then(|| {
+        let required = view.required_checks.as_deref().filter(|_| mr.state == "open");
+        checks::Panel::of(
+            "head",
+            view.statuses.as_deref().unwrap_or_default(),
+            required.unwrap_or_default(),
+            session.is_none(),
+            now,
+        )
+    });
     let gate = merge_box::Gate::of(&view);
     let merge = merge_box::merge_box(
         mr,
@@ -520,6 +535,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         participants: participants(mr, &view.comments),
         may,
         merge,
+        checks,
         banner,
         comment: kept.comment,
         review_body: kept.review_body,

@@ -190,6 +190,9 @@ pub(crate) struct PatSummary {
     pub(crate) prefix: String,
     pub(crate) access: String,
     pub(crate) resource: Option<String>,
+    /// The token may report build statuses; false from a gateway without checks.
+    #[serde(default)]
+    pub(crate) report: bool,
     #[allow(dead_code)]
     pub(crate) created_at: String,
     pub(crate) expires_at: String,
@@ -265,6 +268,7 @@ impl Profile<'_> {
         access: &str,
         resource: Option<&str>,
         expires_in_days: u32,
+        report: bool,
     ) -> Result<CreatedPat, OpError> {
         let route = route("accounts.createPat");
         let body = serde_json::json!({
@@ -272,6 +276,7 @@ impl Profile<'_> {
             "access": access,
             "resource": resource,
             "expires_in_days": expires_in_days,
+            "report": report,
         });
         self.gateway
             .fetch(route.method, route.relative(), Some(self.bearer), Some(&body))
