@@ -121,6 +121,36 @@ pub(crate) const BRANCH_NAMED_TWICE: &str = "a branch is named twice";
 /// What `set_branch_approvals` answers when lorehub did not say whether an added branch exists (Unavailable).
 pub(crate) const BRANCHES_UNREADABLE: &str = "the branches could not be read; nothing was changed";
 
+/// What `set_path_owners` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
+pub(crate) const MAY_NOT_SET_OWNERS: &str = "only a repository admin or owner may change its code owners";
+
+/// What `set_path_owners` answers when the stored list moved past the revision it was given (Conflict).
+pub(crate) const OWNERS_MOVED: &str = "the code owners changed; reload them";
+
+/// What `set_path_owners` answers for a wildcard of the pattern syntax that a rule may not use (Invalid).
+pub(crate) const NOT_A_WILDCARD: &str = "? [ ] { } are not allowed in a pattern; use * and **";
+
+/// What `set_path_owners` answers for a pattern that differs from an earlier one at most in case (Invalid).
+pub(crate) const PATTERN_REPEATED: &str = "the pattern is there twice; upper and lower case do not matter";
+
+/// What `set_path_owners` answers for patterns that compile one by one but not together (Invalid).
+pub(crate) const PATTERNS_TOO_LARGE: &str = "the patterns are too large together";
+
+/// What `set_path_owners` answers for a rule without owners that the stored list does not have (Invalid).
+pub(crate) const NO_OWNER: &str = "a rule needs an owner";
+
+/// What `set_path_owners` answers for a handle of no user or of a deleted one, before the handle (Invalid).
+pub(crate) const NO_SUCH_OWNER: &str = "no user with the handle";
+
+/// What `set_path_owners` answers for an added owner without the right to review, after the handle (Invalid).
+pub(crate) const MAY_NOT_REVIEW: &str = "may not review this repository";
+
+/// What `set_path_owners` answers for an owner given twice in one rule, after the handle (Invalid).
+pub(crate) const NAMED_TWICE: &str = "is named twice";
+
+/// What `set_path_owners` and `rules` answer when the owners could not be read in time (Unavailable).
+pub(crate) const OWNERS_UNREADABLE: &str = "the code owners could not be looked up in time; retry later";
+
 /// What `reopen` answers when the source branch was deleted (Conflict).
 pub(crate) const SOURCE_DELETED: &str = "the source branch was deleted; bring it back before you reopen";
 

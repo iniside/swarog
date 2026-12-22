@@ -67,7 +67,7 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, source checks, marks
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, code owners, source checks, marks
     /// of deleted branches, queued branch deletions, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
@@ -99,6 +99,7 @@ impl Store {
             "DELETE FROM review.branch_deletes WHERE repository = $1",
             "DELETE FROM review.branch_cleanup WHERE repository = $1",
             "DELETE FROM review.branch_approvals WHERE repository = $1",
+            "DELETE FROM review.path_owners WHERE repository = $1",
         ] {
             sqlx::query(sql).bind(repository).execute(&mut *conn).await?;
         }
@@ -166,7 +167,7 @@ impl Store {
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
     /// still carries a handle, a build status `user_id` reported, a comment `user_id` resolved, a timeline event of
-    /// `user_id`, or a
+    /// `user_id`, a rule `user_id` owns, or a
     /// merge request `user_id` closed or merged, on merge requests not authored by `user_id`.
     pub(crate) async fn handle_repositories_tx(
         &self,
@@ -185,7 +186,9 @@ impl Store {
                 UNION \
                 SELECT repository FROM review.revision_comments WHERE author_id = $1 AND author_handle <> '' \
                 UNION \
-                SELECT repository FROM review.revision_statuses WHERE reporter_id = $1\
+                SELECT repository FROM review.revision_statuses WHERE reporter_id = $1 \
+                UNION \
+                SELECT repository FROM review.path_owners WHERE $1 = ANY(owner_ids)\
              ) AS repos \
              ORDER BY 1 LIMIT $2",
         )
@@ -197,7 +200,7 @@ impl Store {
 
     /// Clears `user_id`'s handle on their comments and reviewer rows in `repositories` (the ids
     /// stay), and their id and handle as the resolver of a comment, the closer or merger of a merge
-    /// request or the reporter of a build status there. The caller holds those repositories' locks.
+    /// request or the reporter of a build status there, and takes them out of the code owners. The caller holds those repositories' locks.
     pub(crate) async fn clear_handles_tx(
         &self,
         conn: &mut PgConnection,
@@ -268,9 +271,9 @@ impl Store {
         )
         .bind(user_id)
         .bind(repositories)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
-        Ok(())
+        self.remove_owner_tx(conn, user_id, repositories).await
     }
 
     pub(crate) async fn delete_merge_requests_tx(
@@ -286,7 +289,7 @@ impl Store {
     }
 
     /// Deletes a purged user's viewed files, draft comments and the auto-opens they pushed, clears them as the last
-    /// writer of merge rules, required checks, branch cleanup and approvals per branch and as who asked for a queued branch deletion,
+    /// writer of merge rules, required checks, branch cleanup, approvals per branch and code owners and as who asked for a queued branch deletion,
     /// and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
         &self,
@@ -318,6 +321,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("UPDATE review.branch_approvals SET updated_by = '' WHERE updated_by = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE review.path_owners SET updated_by = '' WHERE updated_by = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

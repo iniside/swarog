@@ -32,13 +32,14 @@ const PUBLIC_READS: [&str; 5] = [
 /// The one write without a signed-in user: a token in the body authorises it.
 const TOKEN_WRITE: &str = "review.reportStatus";
 
-const BRANCH_WRITES: [&str; 3] = [
+const BRANCH_AND_OWNER_WRITES: [&str; 4] = [
     "review.deleteSourceBranches",
     "review.setBranchApprovals",
     "review.setBranchCleanup",
+    "review.setPathOwners",
 ];
 
-const MUTATIONS: [&str; 19] = [
+const MUTATIONS: [&str; 20] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -54,6 +55,7 @@ const MUTATIONS: [&str; 19] = [
     "review.saveDraft",
     "review.setBranchApprovals",
     "review.setBranchCleanup",
+    "review.setPathOwners",
     "review.setRequiredChecks",
     "review.setReviewers",
     "review.setRules",
@@ -121,7 +123,7 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
     for op in user_rpc::describe().ops {
         if op.method.ends_with("evisionStatuses")
             || op.method.ends_with("ergedBySource")
-            || BRANCH_WRITES.contains(&op.method.as_str())
+            || BRANCH_AND_OWNER_WRITES.contains(&op.method.as_str())
             || op.method == TOKEN_WRITE
         {
             continue;
@@ -284,7 +286,7 @@ fn a_status_op_is_a_post_with_the_repository_and_revision_on_the_path_and_the_to
 }
 
 #[test]
-fn the_branch_ops_are_posts_with_only_the_repository_on_the_path() {
+fn the_branch_and_owner_ops_are_posts_with_only_the_repository_on_the_path() {
     let ops: BTreeMap<String, _> = user_rpc::describe()
         .ops
         .into_iter()
@@ -305,6 +307,11 @@ fn the_branch_ops_are_posts_with_only_the_repository_on_the_path() {
         (
             "review.setBranchApprovals",
             format!("/{repositories}/{{id}}/branch-approvals"),
+            vec!["repository"],
+        ),
+        (
+            "review.setPathOwners",
+            format!("/{repositories}/{{id}}/path-owners"),
             vec!["repository"],
         ),
         (
@@ -347,7 +354,7 @@ fn answers_without_later_fields_still_read() {
     assert_eq!(asks_none.approvals_required, Some(0));
     assert_eq!(serde_json::to_value(&asks_none).unwrap()["approvals_required"], 0);
     let mut rules = serde_json::to_value(crate::RepositoryRules::default()).unwrap();
-    for field in ["required_checks", "branch_cleanup", "branch_approvals"] {
+    for field in ["required_checks", "branch_cleanup", "branch_approvals", "path_owners"] {
         rules.as_object_mut().unwrap().remove(field).expect(field);
     }
     let rules: crate::RepositoryRules = serde_json::from_value(rules).unwrap();
@@ -399,6 +406,7 @@ fn every_op_answers_its_success_code() {
         ("review.saveDraft", 200),
         ("review.setBranchApprovals", 200),
         ("review.setBranchCleanup", 200),
+        ("review.setPathOwners", 200),
         ("review.setRequiredChecks", 200),
         ("review.setReviewers", 200),
         ("review.setRules", 200),

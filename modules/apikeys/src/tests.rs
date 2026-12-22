@@ -153,6 +153,7 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("review.revisionStatuses", PORTAL_ONLY),
     ("review.publicRevisionStatuses", PORTAL_ONLY),
     ("review.setBranchApprovals", PORTAL_ONLY),
+    ("review.setPathOwners", PORTAL_ONLY),
     ("review.setBranchCleanup", PORTAL_ONLY),
     ("review.deleteSourceBranches", PORTAL_ONLY),
     ("review.mergedBySource", PORTAL_ONLY),

@@ -119,6 +119,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.saveDraft", verb: "POST", path: "/review/merge-requests/{id}/drafts", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.setBranchApprovals", verb: "POST", path: "/review/repositories/{id}/branch-approvals", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setBranchCleanup", verb: "POST", path: "/review/repositories/{id}/branch-cleanup", auth: "user", success: 200, path_args: &[("repository", "id")] },
+    OpInfo { method: "review.setPathOwners", verb: "POST", path: "/review/repositories/{id}/path-owners", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setRequiredChecks", verb: "POST", path: "/review/repositories/{id}/required-checks", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.setReviewers", verb: "POST", path: "/review/merge-requests/{id}/reviewers", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.setRules", verb: "POST", path: "/review/repositories/{id}/rules", auth: "user", success: 200, path_args: &[("repository", "id")] },

@@ -437,6 +437,25 @@ override passes them, and at the round limit the gate stops waiting for them, so
 with one or none. `review.get` and `review.publicGet` answer the number in force as `approvals_required`, a field that is
 absent while `review_required` is off.
 
+**Code owners.** `review.setPathOwners` (`POST /review/repositories/{id}/path-owners`, lorehub `admin` or `owner`)
+saves the whole list of up to 50 rules (`review.path_owners`), compare-and-set on its own revision; `review.rules` answers
+it as `path_owners` and `review.setRules` never changes it. The merge gate does not read the list yet. A rule is one
+path pattern and 1 to 10 owners, at most 50 different ones in a list. A pattern starts at the repository root: `*` stays
+within one folder, `**` crosses folders, a trailing `/` is everything below; `?`, `[ ]`, `{ }` and `\` are refused, and
+case never matters, so two patterns that differ only in case are a repeat (`shared/path-patterns`). An error about one
+rule begins with `rule <n>: `, counted from 1.
+
+An added owner must hold `write` or `review`; an agent may be one. An owner already on the list stays without being asked
+again, and a handle on the list (exact, or but for the case of ASCII letters) means the user stored with it. Accounts and authz are asked 4 at a time, 8 seconds in all,
+before the transaction, which locks every owner it writes and refuses a deleted one; when they do not answer, the call is
+503 and nothing is written. The user purge takes a deleted user out of every rule and keeps the revision and the position
+of each rule. A rule emptied that way may stay in a save, under the same pattern; any other rule needs an owner.
+
+Who sees it: every reader of the repository sees the patterns and the owners' handles. Only a caller who may change the
+rules gets `may_review` with each owner in the answer of `review.rules` (503 when authz cannot say); no write answers it.
+No answer holds a user id. `review.rules` needs a signed-in user and has no public twin, so a signed-out caller sees
+nothing of the list.
+
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 
 **Draft comments.** `review.saveDraft` (`POST /review/merge-requests/{id}/drafts`) keeps a comment only its author

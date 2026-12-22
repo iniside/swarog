@@ -28,6 +28,7 @@ use crate::Service;
 
 pub use crate::conformance_branches::*;
 pub use crate::conformance_drafts::*;
+pub use crate::conformance_owners::*;
 pub use crate::conformance_revisions::*;
 
 /// A repository or branch id has exactly this many bytes.

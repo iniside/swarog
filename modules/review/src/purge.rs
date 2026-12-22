@@ -2,7 +2,7 @@
 //! delivery transaction; the `user-purge` fire drains them, at most [`MRS_PER_FIRE`] merge
 //! requests a fire. A repository sweep deletes the repository's merge requests, merge checks and build statuses
 //! under its lock; a user sweep deletes the user's merge requests, viewed files and draft comments, clears
-//! the handle on their comments and reviewer rows and their name on build statuses, under the user's lock and the locks of the
+//! the handle on their comments and reviewer rows and their name on build statuses, takes them out of the code owners, under the user's lock and the locks of the
 //! repositories it writes in.
 
 use std::sync::Arc;

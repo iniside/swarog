@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::BranchCleanup;
+use crate::{BranchCleanup, PathOwners};
 
 /// [`RepositoryRules::round_limit`] of a repository without stored rules.
 pub const DEFAULT_ROUND_LIMIT: i64 = 2;
@@ -19,7 +19,7 @@ pub const MAX_APPROVALS_REQUIRED: i64 = 10;
 /// The merge rules of one repository. A repository without stored rules answers
 /// [`RepositoryRules::default`]: review required, [`DEFAULT_ROUND_LIMIT`],
 /// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`, no required check,
-/// branch cleanup off, no number of a branch.
+/// branch cleanup off, no number of a branch, no code owners.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryRules {
     /// Whether a merge needs approvals at the current head: `approvals_required`, or the number
@@ -47,6 +47,10 @@ pub struct RepositoryRules {
     /// only [`crate::User::set_branch_approvals`] changes them. Empty from a server without them.
     #[serde(default)]
     pub branch_approvals: BranchApprovals,
+    /// The code owners, with a revision of their own. [`crate::User::set_rules`] ignores them: only
+    /// [`crate::User::set_path_owners`] changes them. Empty from a server without them.
+    #[serde(default)]
+    pub path_owners: PathOwners,
 }
 
 impl Default for RepositoryRules {
@@ -60,6 +64,7 @@ impl Default for RepositoryRules {
             required_checks: RequiredChecks::default(),
             branch_cleanup: BranchCleanup::default(),
             branch_approvals: BranchApprovals::default(),
+            path_owners: PathOwners::default(),
         }
     }
 }

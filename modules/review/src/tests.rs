@@ -68,6 +68,8 @@ mod merge_revisions;
 mod open_counts;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "path_owners_tests.rs"]
+mod path_owners;
 #[path = "provenance_tests.rs"]
 mod provenance;
 #[path = "public_reads_tests.rs"]
@@ -432,9 +434,10 @@ impl Directory for FakeDirectory {
         // can name one user.
         let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
         let users = self.users.lock().unwrap();
-        Ok(users
-            .iter()
-            .find(|(_, h)| fold(h) == fold(&handle))
+        // An exact handle wins, so a test can hold two that only a C locale keeps apart.
+        let exact = users.iter().find(|(_, h)| **h == handle);
+        Ok(exact
+            .or_else(|| users.iter().find(|(_, h)| fold(h) == fold(&handle)))
             .map(|(id, h)| Self::summary(id, h)))
     }
 }
@@ -618,6 +621,7 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         "DELETE FROM review.branch_deletes WHERE repository = ANY($1)",
         "DELETE FROM review.branch_cleanup WHERE repository = ANY($1)",
         "DELETE FROM review.branch_approvals WHERE repository = ANY($1)",
+        "DELETE FROM review.path_owners WHERE repository = ANY($1)",
         "DELETE FROM review.revision_statuses WHERE repository = ANY($1)",
         "DELETE FROM review.revision_comments WHERE repository = ANY($1)",
     ] {

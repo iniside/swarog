@@ -26,12 +26,14 @@ use rpc_macro::rpc;
 
 mod cleanup;
 mod drafts;
+mod owners;
 mod rules;
 mod statuses;
 mod timeline;
 mod types;
 pub use cleanup::*;
 pub use drafts::*;
+pub use owners::*;
 pub use rules::*;
 pub use statuses::*;
 pub use timeline::*;
@@ -502,7 +504,9 @@ pub trait User: Send + Sync {
 
     /// The merge rules of `repository` (exactly [`LORE_ID_LEN`] lowercase hex, else Invalid);
     /// [`RepositoryRules::default`] when none are stored. A repository the caller cannot read is
-    /// [`opsapi::Status::NotFound`].
+    /// [`opsapi::Status::NotFound`]. Every reader sees the code owners and their handles;
+    /// [`RuleOwner::may_review`] only a caller who may change the rules, for whom the call is
+    /// [`opsapi::Status::Unavailable`] when the owners' rights cannot be read.
     #[http(
         verb = "POST",
         path = "/review/repositories/{id}/rules/get",
@@ -518,7 +522,7 @@ pub trait User: Send + Sync {
     /// repository: a reader without either is [`opsapi::Status::Forbidden`], a caller without
     /// `read` NotFound. `revision` is the one [`User::rules`] answered (`0` for none stored);
     /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes
-    /// nothing. `rules.revision`, `rules.required_checks`, `rules.branch_cleanup` and `rules.branch_approvals` are ignored; the answer carries the stored ones. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
+    /// nothing. `rules.revision`, `rules.required_checks`, `rules.branch_cleanup`, `rules.branch_approvals` and `rules.path_owners` are ignored; the answer carries the stored ones. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
     /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
     /// Invalid. An unregistered repository is NotFound as soon as its tombstone is planted.
     #[http(
@@ -857,6 +861,35 @@ pub trait User: Send + Sync {
         branches: Vec<BranchApproval>,
         revision: i64,
     ) -> Result<BranchApprovals, Error>;
+
+    /// Replaces the code owners of `repository` and answers them with the new revision; an empty list leaves no
+    /// path with an owner. Needs lorehub `admin` or `owner` as [`User::set_rules`] does. `revision` is the
+    /// [`PathOwners::revision`] the caller saw (`0` for none stored); when the stored list moved past it the call
+    /// is [`opsapi::Status::Conflict`] and writes nothing.
+    ///
+    /// Invalid: more than [`MAX_OWNER_RULES`] rules, [`MAX_RULE_OWNERS`] owners of a rule or
+    /// [`MAX_DIFFERENT_OWNERS`] different owners, a negative `revision`, a refused pattern, one that repeats
+    /// another but for case, an owner named twice in a rule, a handle that names no user, and an added owner who
+    /// may not review the repository (lorehub `write` or `review`). An error about one rule begins with
+    /// `rule <n>: `, `n` counted from 1.
+    ///
+    /// A handle the stored list has names the user stored with it, who stays without being asked for the right
+    /// again. A rule without owners is Invalid unless the stored list has the same pattern without owners. When the
+    /// added owners cannot be looked up the call is [`opsapi::Status::Unavailable`] and writes nothing.
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{id}/path-owners",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    async fn set_path_owners(
+        &self,
+        identity: Identity,
+        repository: String,
+        rules: Vec<SetOwnerRule>,
+        revision: i64,
+    ) -> Result<PathOwners, Error>;
 
     /// The latest merged merge request from each of `branches` of `repository`, in the order asked; a branch
     /// without one is left out. More than [`MAX_MERGED_SOURCES`] ids or a malformed one is Invalid; a

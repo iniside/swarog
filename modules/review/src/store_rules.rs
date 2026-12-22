@@ -1,34 +1,43 @@
 //! The `review.repository_rules` statements.
 
+use std::collections::HashMap;
+
 use reviewapi::{BranchApproval, BranchApprovals, BranchCleanup, RepositoryRules, RequiredChecks};
 use sqlx::PgConnection;
 
 use crate::store::Store;
+use crate::store_path_owners::{OwnersRow, StoredOwners};
 
 /// The rules of repository `$1` with the lists that have a table of their own, always one row: each table may have
 /// none.
 const RULES: &str = "SELECT r.review_required, r.round_limit, r.approvals_required, r.override_allowed, r.revision, \
-       c.contexts, c.revision, b.enabled, b.revision, a.branches, a.approvals, a.revision \
+       c.contexts, c.revision AS checks_revision, b.enabled AS cleanup, b.revision AS cleanup_revision, \
+       a.branches, a.approvals, a.revision AS approvals_revision, \
+       o.patterns, o.owner_rules, o.owner_ids, o.owner_handles, o.revision AS owners_revision \
      FROM (SELECT $1::text AS repository) q \
      LEFT JOIN review.repository_rules r USING (repository) \
      LEFT JOIN review.required_checks c USING (repository) \
      LEFT JOIN review.branch_cleanup b USING (repository) \
-     LEFT JOIN review.branch_approvals a USING (repository)";
+     LEFT JOIN review.branch_approvals a USING (repository) \
+     LEFT JOIN review.path_owners o USING (repository)";
 
-type RulesRow = (
-    Option<bool>,
-    Option<i64>,
-    Option<i64>,
-    Option<bool>,
-    Option<i64>,
-    Option<Vec<String>>,
-    Option<i64>,
-    Option<bool>,
-    Option<i64>,
-    Option<Vec<String>>,
-    Option<Vec<i64>>,
-    Option<i64>,
-);
+#[derive(sqlx::FromRow)]
+struct RulesRow {
+    review_required: Option<bool>,
+    round_limit: Option<i64>,
+    approvals_required: Option<i64>,
+    override_allowed: Option<bool>,
+    revision: Option<i64>,
+    contexts: Option<Vec<String>>,
+    checks_revision: Option<i64>,
+    cleanup: Option<bool>,
+    cleanup_revision: Option<i64>,
+    branches: Option<Vec<String>>,
+    approvals: Option<Vec<i64>>,
+    approvals_revision: Option<i64>,
+    #[sqlx(flatten)]
+    owners: OwnersRow,
+}
 
 fn branch_approvals(branches: Vec<String>, approvals: Vec<i64>, revision: i64) -> BranchApprovals {
     let pairs = branches.into_iter().zip(approvals);
@@ -40,48 +49,45 @@ fn branch_approvals(branches: Vec<String>, approvals: Vec<i64>, revision: i64) -
     }
 }
 
-fn rules(row: RulesRow) -> RepositoryRules {
-    let (
-        review_required,
-        round_limit,
-        approvals_required,
-        override_allowed,
-        revision,
-        contexts,
-        checks_revision,
-        cleanup,
-        cleanup_revision,
-        branches,
-        approvals,
-        approvals_revision,
-    ) = row;
+fn rules(row: RulesRow) -> (RepositoryRules, StoredOwners) {
     let default = RepositoryRules::default();
-    RepositoryRules {
-        review_required: review_required.unwrap_or(default.review_required),
-        round_limit: round_limit.unwrap_or(default.round_limit),
-        approvals_required: approvals_required.unwrap_or(default.approvals_required),
-        override_allowed: override_allowed.unwrap_or(default.override_allowed),
-        revision: revision.unwrap_or(default.revision),
+    let owners = StoredOwners::from(row.owners);
+    let rules = RepositoryRules {
+        review_required: row.review_required.unwrap_or(default.review_required),
+        round_limit: row.round_limit.unwrap_or(default.round_limit),
+        approvals_required: row.approvals_required.unwrap_or(default.approvals_required),
+        override_allowed: row.override_allowed.unwrap_or(default.override_allowed),
+        revision: row.revision.unwrap_or(default.revision),
         required_checks: RequiredChecks {
-            contexts: contexts.unwrap_or_default(),
-            revision: checks_revision.unwrap_or_default(),
+            contexts: row.contexts.unwrap_or_default(),
+            revision: row.checks_revision.unwrap_or_default(),
         },
         branch_cleanup: BranchCleanup {
-            enabled: cleanup.unwrap_or_default(),
-            revision: cleanup_revision.unwrap_or_default(),
+            enabled: row.cleanup.unwrap_or_default(),
+            revision: row.cleanup_revision.unwrap_or_default(),
         },
         branch_approvals: branch_approvals(
-            branches.unwrap_or_default(),
-            approvals.unwrap_or_default(),
-            approvals_revision.unwrap_or_default(),
+            row.branches.unwrap_or_default(),
+            row.approvals.unwrap_or_default(),
+            row.approvals_revision.unwrap_or_default(),
         ),
-    }
+        path_owners: owners.answer(&HashMap::new()),
+    };
+    (rules, owners)
 }
 
 impl Store {
-    /// The stored rules of `repository`, the defaults without a row, its required checks, its branch cleanup and the
-    /// approvals of its branches.
+    /// The stored rules of `repository`, the defaults without a row, its required checks, its branch cleanup, the
+    /// approvals of its branches and its code owners.
     pub(crate) async fn rules(&self, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
+        Ok(self.rules_and_owners(repository).await?.0)
+    }
+
+    /// [`Store::rules`] with the code owners as stored, their user ids among them.
+    pub(crate) async fn rules_and_owners(
+        &self,
+        repository: &str,
+    ) -> Result<(RepositoryRules, StoredOwners), sqlx::Error> {
         let row: RulesRow = sqlx::query_as(RULES).bind(repository).fetch_one(&self.pool).await?;
         Ok(rules(row))
     }
@@ -93,7 +99,7 @@ impl Store {
         repository: &str,
     ) -> Result<RepositoryRules, sqlx::Error> {
         let row: RulesRow = sqlx::query_as(RULES).bind(repository).fetch_one(conn).await?;
-        Ok(rules(row))
+        Ok(rules(row).0)
     }
 
     /// Writes `new` as revision `revision + 1` when the stored revision is `revision` (`0`: no

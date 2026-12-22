@@ -21,10 +21,15 @@ use crate::statuses::check_required;
 impl Service {
     pub(crate) async fn repository_rules(&self, caller: &str, repository: &str) -> Result<RepositoryRules, Error> {
         check_lore_id("repository", repository)?;
-        if !self.may_read(caller, repository).await? {
+        let held = self.held_actions(caller, repository).await?;
+        if !held.iter().any(|action| action == READ_ACTION) {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        self.store.rules(repository).await.map_err(internal)
+        let (mut rules, owners) = self.store.rules_and_owners(repository).await.map_err(internal)?;
+        if changes_settings(&held) {
+            rules.path_owners = self.owners_with_rights(repository, &owners).await?;
+        }
+        Ok(rules)
     }
 
     /// Compare-and-set on `revision` under the caller's and the repository's locks, so a purged
@@ -103,10 +108,7 @@ impl Service {
         if !held.iter().any(|action| action == READ_ACTION) {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        if !held
-            .iter()
-            .any(|action| action == ADMIN_ACTION || action == OWNER_ACTION)
-        {
+        if !changes_settings(&held) {
             return Err(Error::forbidden(refusal));
         }
         Ok(())
@@ -120,11 +122,25 @@ impl Service {
         repository: &str,
         refusal: &str,
     ) -> Result<Transaction<'static, Postgres>, Error> {
+        let (tx, _) = self.begin_settings_naming(caller, repository, refusal, &[]).await?;
+        Ok(tx)
+    }
+
+    /// [`Service::begin_settings`] of a write that stores the users `named`: their locks are taken with the
+    /// caller's, and the purged ones among them are answered.
+    pub(crate) async fn begin_settings_naming(
+        &self,
+        caller: &str,
+        repository: &str,
+        refusal: &str,
+        named: &[&str],
+    ) -> Result<(Transaction<'static, Postgres>, Vec<String>), Error> {
         self.may_change_settings(caller, repository, refusal).await?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let purged = self.store.lock_users_tx(&mut tx, &[caller]).await.map_err(internal)?;
-        if !purged.is_empty() {
+        let users: Vec<&str> = std::iter::once(caller).chain(named.iter().copied()).collect();
+        let purged = self.store.lock_users_tx(&mut tx, &users).await.map_err(internal)?;
+        if purged.iter().any(|user| user == caller) {
             return Err(Error::not_found(NO_REPOSITORY));
         }
         self.store
@@ -139,8 +155,14 @@ impl Service {
         {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        Ok(tx)
+        Ok((tx, purged))
     }
+}
+
+/// Whether the lorehub actions `held` let their holder change a repository's settings.
+fn changes_settings(held: &[String]) -> bool {
+    held.iter()
+        .any(|action| action == ADMIN_ACTION || action == OWNER_ACTION)
 }
 
 fn check_rules(rules: &RepositoryRules, revision: i64) -> Result<(), Error> {

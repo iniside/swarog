@@ -29,7 +29,7 @@
 //! (`review.required_checks`) against the build statuses of that head (`review.revision_statuses`), which no
 //! override lifts. `report_status` has no signed-in user: accounts names the owner of the token in its body
 //! (`accountsapi::ReportTokens`) and authz is asked for that owner's `write`. The token is neither stored nor
-//! logged.
+//! logged. `review.path_owners` keeps the code owners per path (`path_owners`), which the gate does not read.
 
 mod activity;
 mod auto_open;
@@ -40,10 +40,12 @@ pub mod conformance;
 mod conformance_branches;
 mod conformance_drafts;
 mod conformance_lorehub;
+mod conformance_owners;
 mod conformance_revisions;
 mod drafts;
 mod merge_checks;
 mod override_review;
+mod path_owners;
 mod provenance_store;
 mod public_reads;
 mod publish;
@@ -60,6 +62,7 @@ mod store_auto_open;
 mod store_branch_deletes;
 mod store_drafts;
 mod store_merge_checks;
+mod store_path_owners;
 mod store_purge;
 mod store_rules;
 mod store_source_checks;
@@ -109,7 +112,9 @@ use tokio::task::JoinHandle;
 /// too); an event that queues it again clears its `claim`. A `deleted_branches` row marks a source branch
 /// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
 /// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. In a
-/// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. `backfills` names the one-time work done on this
+/// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
+/// `path_owners` row `owner_rules[i]` is the position in `patterns`, from 0, of the rule `owner_ids[i]` is an owner
+/// of; a rule may have none. `backfills` names the one-time work done on this
 /// database. `revision_statuses` keeps the last report of a context on a revision, and no token.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
@@ -311,6 +316,19 @@ CREATE TABLE IF NOT EXISTS review.branch_approvals (
     updated_by text NOT NULL,
     updated_at timestamptz NOT NULL,
     CONSTRAINT branch_approvals_pairs_check CHECK (cardinality(branches) = cardinality(approvals))
+);
+CREATE TABLE IF NOT EXISTS review.path_owners (
+    repository    text PRIMARY KEY,
+    patterns      text[] NOT NULL,
+    owner_rules   bigint[] NOT NULL,
+    owner_ids     text[] NOT NULL,
+    owner_handles text[] NOT NULL,
+    revision      bigint NOT NULL,
+    updated_by    text NOT NULL,
+    updated_at    timestamptz NOT NULL,
+    CONSTRAINT path_owners_owners_check CHECK (cardinality(owner_rules) = cardinality(owner_ids)
+        AND cardinality(owner_ids) = cardinality(owner_handles)),
+    CONSTRAINT path_owners_rules_check CHECK (0 <= ALL (owner_rules) AND cardinality(patterns) > ALL (owner_rules))
 );
 CREATE TABLE IF NOT EXISTS review.backfills (
     name    text PRIMARY KEY,

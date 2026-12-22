@@ -9,10 +9,10 @@ use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
     BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeRequest, MergeRequestPage, MergeRequestView,
-    MergeRevisionRef, MergedSource, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage,
-    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SourceBranchDeletion, TimelinePage,
-    User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED,
-    TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWERS,
+    MergeRevisionRef, MergedSource, PathOwners, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage,
+    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SetOwnerRule, SourceBranchDeletion,
+    TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED,
+    TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWERS,
 };
 use sqlx::PgPool;
 
@@ -894,6 +894,17 @@ impl User for Service {
         let caller = Self::caller(&identity)?;
         self.set_repository_approvals(&caller, &repository, &branches, revision)
             .await
+    }
+
+    async fn set_path_owners(
+        &self,
+        identity: Identity,
+        repository: String,
+        rules: Vec<SetOwnerRule>,
+        revision: i64,
+    ) -> Result<PathOwners, Error> {
+        let caller = Self::caller(&identity)?;
+        self.set_repository_owners(&caller, &repository, &rules, revision).await
     }
 
     async fn merged_by_source(

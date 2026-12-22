@@ -201,7 +201,7 @@ async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
 }
 
 /// Deletes repository `repo`'s merge requests (their reviewers, comments, timeline events and
-/// viewed files by cascade), revision comments, build statuses, required checks, approvals per branch, merge rules, merge checks, source
+/// viewed files by cascade), revision comments, build statuses, required checks, approvals per branch, code owners, merge rules, merge checks, source
 /// checks, deleted-branch marks and lorehub grants; nothing is emitted.
 async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
@@ -210,6 +210,7 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
         "DELETE FROM review.revision_statuses WHERE repository = $1",
         "DELETE FROM review.required_checks WHERE repository = $1",
         "DELETE FROM review.branch_approvals WHERE repository = $1",
+        "DELETE FROM review.path_owners WHERE repository = $1",
         "DELETE FROM review.repository_rules WHERE repository = $1",
         "DELETE FROM review.merge_checks WHERE repository = $1",
         "DELETE FROM review.source_checks WHERE repository = $1",

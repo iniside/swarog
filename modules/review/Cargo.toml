@@ -49,6 +49,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # The invisible characters a reported status may not hold.
 invisiblechars = { workspace = true }
+# The patterns of the code owners.
+pathpatterns = { workspace = true }
 # The address of a reported build is parsed before it is stored.
 url = { workspace = true }
 

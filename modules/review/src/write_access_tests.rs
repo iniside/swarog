@@ -352,6 +352,7 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
             required_checks: Default::default(),
             branch_cleanup: Default::default(),
             branch_approvals: Default::default(),
+            path_owners: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), one_round, 0)
