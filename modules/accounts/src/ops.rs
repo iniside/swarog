@@ -20,11 +20,13 @@ pub(crate) fn register_user_ops(ctx: &Context, svc: Arc<Service>) {
     // Hand the service to the generated glue AS the pure capability trait.
     let agents: Arc<dyn accountsapi::AgentAccounts> = svc.clone();
     let profile: Arc<dyn accountsapi::Profile> = svc.clone();
+    let customer: Arc<dyn accountsapi::CustomerProfile> = svc.clone();
     let auth: Arc<dyn accountsapi::Auth> = svc;
     let ops = accountsapi::auth_rpc::operations(auth)
         .into_iter()
         .chain(accountsapi::agent_accounts_rpc::operations(agents))
-        .chain(accountsapi::profile_rpc::operations(profile));
+        .chain(accountsapi::profile_rpc::operations(profile))
+        .chain(accountsapi::customer_profile_rpc::operations(customer));
     for op in ops {
         ctx.contribute(opsapi::SLOT, op.operation);
         ctx.contribute(opsapi::BINDING_SLOT, op.binding);

@@ -18,12 +18,17 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod actor_labels;
+mod customer;
 pub use actor_labels::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel, CLIENT_ACTOR_PREFIX};
+pub use customer::{CustomerDetails, CustomerProfileView, CUSTOMER_LANGUAGES, MAX_PERSON_NAME_BYTES, MAX_PHONE_BYTES};
 
 /// Maximum accepted opaque token size in bytes: the refresh token [`Auth::refresh`] rotates
 /// and the hosted pages' browser cookie (43-byte base64url). The wider cap leaves format
 /// headroom while bounding lookup work from attacker-controlled input.
 pub const MAX_OPAQUE_TOKEN_BYTES: usize = 128;
+
+/// Maximum accepted email size in bytes, of a password identity and of a contact email alike.
+pub const MAX_EMAIL_BYTES: usize = 320;
 
 /// Maximum accepted `display_name` size in bytes — the cap accounts' registration
 /// guard enforces, published here so a consumer sizing a handle input cannot drift
@@ -866,4 +871,25 @@ pub trait Profile: Send + Sync {
     #[http(verb = "POST", path = "/accounts/pats/revoke", auth = "user", success = 200)]
     #[retry_safe]
     async fn revoke_pat(&self, identity: Identity, pat_id: String) -> Result<RevokeResult, Error>;
+}
+
+/// The calling user's own customer profile: contact details, never another user's. The caller is the
+/// bearer's user; an agent has none (`Forbidden`).
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait CustomerProfile: Send + Sync {
+    /// Reads the profile; one that was never saved reads as empty. 200.
+    #[http(verb = "GET", path = "/accounts/customer-profile", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn customer_profile(&self, identity: Identity) -> Result<CustomerProfileView, Error>;
+
+    /// Replaces the whole profile with `details`, answering it as saved. A malformed field and a
+    /// `contact_email` that is not the read-only one are `Invalid`. A new contact email is not
+    /// verified. 200.
+    #[http(verb = "POST", path = "/accounts/customer-profile", auth = "user", success = 200)]
+    async fn update_customer_profile(
+        &self,
+        identity: Identity,
+        details: CustomerDetails,
+    ) -> Result<CustomerProfileView, Error>;
 }

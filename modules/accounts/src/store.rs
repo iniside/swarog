@@ -8,6 +8,7 @@ use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
 mod agents;
+pub(crate) mod customer;
 mod pats;
 mod profile;
 mod sessions;

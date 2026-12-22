@@ -31,6 +31,7 @@ accountsapi::accounts_report_tokens_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_agent_accounts_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_agents_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_profile_meta!(rpc_macro::generate_glue);
+accountsapi::accounts_customer_profile_meta!(rpc_macro::generate_glue);
 
 /// The accounts provider's client-registration closures for a process where the
 /// provider lives in a PEER process (accounts-svc). Consumed by [`remote::Stub`]:
@@ -53,6 +54,8 @@ accountsapi::accounts_profile_meta!(rpc_macro::generate_glue);
 ///   - `accounts.report_tokens` — the [`ReportTokens`] client, the wire-only check of a token that
 ///     reports build statuses; no route bindings either,
 ///   - `accounts.agent_accounts` — the [`AgentAccounts`] client, PLUS its ops' `route_bindings()`
+///     into the gateway slots, as for `accounts.auth`,
+///   - `accounts.customer_profile` — the [`CustomerProfile`] client, PLUS its ops' `route_bindings()`
 ///     into the gateway slots, as for `accounts.auth`,
 ///   - `accounts.agents` — the [`Agents`] client, the wire-only agent-to-parent lookup a resource
 ///     module reads the relation through; no route bindings either.
@@ -82,6 +85,13 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
         Box::new(|ctx, caller| {
             profile_rpc::provide_remote(ctx.registry(), caller);
             for rb in profile_rpc::route_bindings() {
+                ctx.contribute(opsapi::SLOT, rb.operation);
+                ctx.contribute(opsapi::BINDING_SLOT, rb.binding);
+            }
+        }),
+        Box::new(|ctx, caller| {
+            customer_profile_rpc::provide_remote(ctx.registry(), caller);
+            for rb in customer_profile_rpc::route_bindings() {
                 ctx.contribute(opsapi::SLOT, rb.operation);
                 ctx.contribute(opsapi::BINDING_SLOT, rb.binding);
             }

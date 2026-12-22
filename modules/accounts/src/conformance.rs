@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use accountsapi::{
-    AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ReportTokens as _,
-    ServiceTokens as _, TokenVerifier as _,
+    AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, CustomerProfile as _, Directory as _,
+    Profile as _, ReportTokens as _, ServiceTokens as _, TokenVerifier as _,
 };
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
@@ -886,4 +886,52 @@ pub fn conformance_revoke_pat_id_rejected(len: usize) -> bool {
             .map(drop)
     });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid pat id")
+}
+
+/// Whether `CustomerProfile::update_customer_profile` itself, over [`dead_pool`], refuses `details`
+/// before the store with `refusal`.
+fn customer_details_refused(details: accountsapi::CustomerDetails, refusal: &str) -> bool {
+    let caller = Identity::user("00000000-0000-4000-8000-000000000000");
+    let outcome = on_dead_service(|svc| async move { svc.update_customer_profile(caller, details).await.map(drop) });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == refusal)
+}
+
+/// `accountsapi::MAX_EMAIL_BYTES` on `accounts.updateCustomerProfile`'s `details.contact_email`.
+#[doc(hidden)]
+pub fn conformance_customer_contact_email_rejected(len: usize) -> bool {
+    let details = accountsapi::CustomerDetails {
+        contact_email: format!("{:a>len$}", "@x.io"),
+        ..Default::default()
+    };
+    customer_details_refused(details, "contact email too long")
+}
+
+/// `accountsapi::MAX_PERSON_NAME_BYTES` on `accounts.updateCustomerProfile`'s `details.first_name`.
+#[doc(hidden)]
+pub fn conformance_customer_first_name_rejected(len: usize) -> bool {
+    let details = accountsapi::CustomerDetails {
+        first_name: "a".repeat(len),
+        ..Default::default()
+    };
+    customer_details_refused(details, "first name too long")
+}
+
+/// `accountsapi::MAX_PERSON_NAME_BYTES` on `accounts.updateCustomerProfile`'s `details.last_name`.
+#[doc(hidden)]
+pub fn conformance_customer_last_name_rejected(len: usize) -> bool {
+    let details = accountsapi::CustomerDetails {
+        last_name: "a".repeat(len),
+        ..Default::default()
+    };
+    customer_details_refused(details, "last name too long")
+}
+
+/// `accountsapi::MAX_PHONE_BYTES` on `accounts.updateCustomerProfile`'s `details.phone`.
+#[doc(hidden)]
+pub fn conformance_customer_phone_rejected(len: usize) -> bool {
+    let details = accountsapi::CustomerDetails {
+        phone: "1".repeat(len),
+        ..Default::default()
+    };
+    customer_details_refused(details, "phone too long")
 }

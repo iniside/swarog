@@ -96,6 +96,7 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
         .into_iter()
         .chain(accountsapi::agent_accounts_rpc::route_bindings())
         .chain(accountsapi::profile_rpc::route_bindings())
+        .chain(accountsapi::customer_profile_rpc::route_bindings())
         .map(|rb| rb.operation.method)
         .collect();
     assert!(!expected.is_empty(), "auth has #[http] ops to contribute");
@@ -116,7 +117,9 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
 
 #[test]
 fn registry_key_is_the_key_provide_remote_uses() {
-    use accountsapi::{Agents, ClientDirectory, Directory, Profile, ReportTokens, ServiceTokens, TokenVerifier};
+    use accountsapi::{
+        Agents, ClientDirectory, CustomerProfile, Directory, Profile, ReportTokens, ServiceTokens, TokenVerifier,
+    };
 
     // Each generated `REGISTRY_KEY` is the key `registry::key(prefix, snake_trait)` builds.
     assert_eq!(accountsapi::auth_rpc::REGISTRY_KEY, registry::key("accounts", "auth"));
@@ -156,6 +159,10 @@ fn registry_key_is_the_key_provide_remote_uses() {
         accountsapi::profile_rpc::REGISTRY_KEY,
         registry::key("accounts", "profile")
     );
+    assert_eq!(
+        accountsapi::customer_profile_rpc::REGISTRY_KEY,
+        registry::key("accounts", "customer_profile")
+    );
 
     // And the generated `provide_remote` provides each client under that same key.
     let ctx = apply(crate::remote_factories());
@@ -186,5 +193,8 @@ fn registry_key_is_the_key_provide_remote_uses() {
         .is_some());
     assert!(reg
         .try_require::<dyn Profile>(accountsapi::profile_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg
+        .try_require::<dyn CustomerProfile>(accountsapi::customer_profile_rpc::REGISTRY_KEY)
         .is_some());
 }

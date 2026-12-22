@@ -63,6 +63,7 @@ mod ops;
 mod password;
 mod providers;
 mod secret;
+mod service_customer;
 mod service_pats;
 mod service_profile;
 mod signing_keys;
@@ -99,7 +100,7 @@ use crate::web::session::NewBrowserSession;
 /// are private accounts-domain policy; the display-name, handle and session-token caps
 /// live in `accountsapi`, shared with the gateway and with directory consumers for
 /// cross-layer fast rejection.
-const MAX_EMAIL_BYTES: usize = 320;
+const MAX_EMAIL_BYTES: usize = accountsapi::MAX_EMAIL_BYTES;
 const MAX_PASSWORD_BYTES: usize = 1024;
 pub const MAX_PROVIDER_NAME_BYTES: usize = 64;
 /// The delete ticket is server-minted (43 base64url characters) and only ever replayed
@@ -2540,6 +2541,7 @@ impl Accounts {
             .sql(SCHEMA_DDL.as_str())
             .migration(PAT_MIGRATIONS)
             .sql(OAUTH_STATES_DDL.as_str())
+            .sql(store::customer::CUSTOMER_PROFILES_DDL.as_str())
             // A second, DB-level constraint on `users` itself (see the claim-coverage
             // check below): `accounts.handles` decides freeness at mint time, this index
             // backs `user_by_handle`'s lookup and still refuses a duplicate pair.
@@ -2816,6 +2818,7 @@ impl Accounts {
                 accountsrpc::report_tokens_rpc::register_server(server, svc.clone());
                 accountsrpc::agent_accounts_rpc::register_server(server, svc.clone());
                 accountsrpc::profile_rpc::register_server(server, svc.clone());
+                accountsrpc::customer_profile_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2834,6 +2837,7 @@ impl Accounts {
                 accountsrpc::auth_rpc::describe(),
                 accountsrpc::agent_accounts_rpc::describe(),
                 accountsrpc::profile_rpc::describe(),
+                accountsrpc::customer_profile_rpc::describe(),
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
@@ -2904,6 +2908,8 @@ impl Module for Accounts {
             .provide::<dyn accountsapi::ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::ReportTokens>(accountsapi::report_tokens_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn accountsapi::CustomerProfile>(accountsapi::customer_profile_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::Profile>(accountsapi::profile_rpc::REGISTRY_KEY, svc);
         Ok(())

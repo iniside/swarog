@@ -10,6 +10,7 @@ mod client_credentials;
 mod client_directory;
 mod client_grants;
 mod create_client;
+mod customer_profile;
 mod delete;
 mod device;
 mod device_codes;

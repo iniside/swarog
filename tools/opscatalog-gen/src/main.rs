@@ -87,6 +87,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             accountsapi::client_directory_rpc::describe(),
         ),
         (
+            "accountsapi::customer_profile_rpc",
+            accountsapi::customer_profile_rpc::route_bindings(),
+            accountsapi::customer_profile_rpc::describe(),
+        ),
+        (
             "accountsapi::directory_rpc",
             accountsapi::directory_rpc::route_bindings(),
             accountsapi::directory_rpc::describe(),

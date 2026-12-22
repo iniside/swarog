@@ -154,8 +154,11 @@ store.listProducts,store.getProduct,store.startCheckout,store.beginPayment,store
 webhooks.create,webhooks.update,webhooks.delete,webhooks.list,webhooks.sources,webhooks.ping,\
 webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 
-// The key a storefront page ships to every browser: anyone can read it, so its role is the limit.
-const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily";
+// The key a storefront page ships to every browser: anyone can read it, so its role is the limit. It
+// holds the public catalogue and what a signed-in customer does with their own account.
+const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily,\
+accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
+accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[
@@ -356,7 +359,7 @@ impl Module for ApiKeys {
         if dev_seed_explicitly_on() {
             tracing::warn!(
                 "APIKEYS_DEV_SEED is ON — upserting well-known dev roles + keys \
-                 `dev-key-client` (user-facing policy), `dev-key-storefront` (catalogue reads) and \
+                 `dev-key-client` (user-facing policy), `dev-key-storefront` (catalogue and own account) and \
                  `dev-key-server` (full). These are dev trust artifacts — NEVER enable in production."
             );
             let store = &self.svc().store;

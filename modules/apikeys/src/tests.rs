@@ -58,29 +58,38 @@ fn dev_seed_role_and_key_contract() {
     );
 }
 
-/// The storefront key is public, so its role holds the public catalogue reads and nothing else.
+/// The storefront key is public, so its role holds the public catalogue reads and the operations a
+/// signed-in customer runs on their own account, each of which needs a user, and nothing else.
 #[test]
-fn the_storefront_role_holds_exactly_the_catalogue_reads() {
+fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops() {
     let policy = DEV_SEED_ROLES
         .iter()
         .find(|(name, _)| *name == "dev-storefront")
         .expect("dev-storefront role seeded")
         .1;
-    assert_eq!(
-        policy.split(',').collect::<Vec<_>>(),
-        [
-            "store.listProducts",
-            "store.getProduct",
-            "store.listFamilies",
-            "store.getFamily"
-        ]
-    );
-    for method in policy.split(',') {
+    let pinned = [
+        ("store.listProducts", "none"),
+        ("store.getProduct", "none"),
+        ("store.listFamilies", "none"),
+        ("store.getFamily", "none"),
+        ("accounts.me", "user"),
+        ("accounts.customerProfile", "user"),
+        ("accounts.updateCustomerProfile", "user"),
+        ("accounts.listSessions", "user"),
+        ("accounts.revokeSession", "user"),
+        ("accounts.beginDelete", "user"),
+        ("accounts.deleteAccount", "user"),
+    ];
+    assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
+    for (method, auth) in pinned {
         let op = opscatalog::OPERATIONS
             .iter()
             .find(|op| op.method == method)
             .unwrap_or_else(|| panic!("{method} is not a served operation"));
-        assert_eq!(op.auth, "none", "{method} must answer a visitor who is not signed in");
+        assert_eq!(
+            op.auth, auth,
+            "{method}: the catalogue answers a visitor who is not signed in, an account operation only a user"
+        );
     }
 }
 
@@ -138,7 +147,11 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("review.saveDraft", PORTAL_ONLY),
     ("review.deleteDraft", PORTAL_ONLY),
     ("review.drafts", PORTAL_ONLY),
+    ("accounts.customerProfile", STOREFRONT_ONLY),
+    ("accounts.updateCustomerProfile", STOREFRONT_ONLY),
 ];
+
+const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 
@@ -192,8 +205,8 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
 /// The store's part of [`DEV_CLIENT_EXCLUDED`]: with these two the policy is over
 /// `store::MAX_POLICY_BYTES`, which a CHECK on the live `apikeys.roles` repeats.
 const FAMILY_READS_EXCLUDED: &[(&str, &str)] = &[
-    ("store.listFamilies", "dev-key-storefront reaches it"),
-    ("store.getFamily", "dev-key-storefront reaches it"),
+    ("store.listFamilies", STOREFRONT_ONLY),
+    ("store.getFamily", STOREFRONT_ONLY),
 ];
 
 // ---- Integration: the Keys capability over the live store ------------------

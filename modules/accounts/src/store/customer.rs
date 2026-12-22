@@ -1,0 +1,113 @@
+//! Customer profiles (`accounts.customer_profiles`).
+
+use std::sync::LazyLock;
+
+use accountsapi::CustomerDetails;
+
+use super::agents::suspended_sql;
+use super::{is_canonical_uuid, is_foreign_key_violation, rfc3339, Store};
+
+/// One row per user who saved a profile; none reads as an empty profile. `email_verified_at` is about
+/// the `contact_email` of the same row, which for an account with a sign-in email is a copy of it.
+pub(crate) static CUSTOMER_PROFILES_DDL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"
+CREATE TABLE IF NOT EXISTS accounts.customer_profiles (
+	user_id           uuid PRIMARY KEY REFERENCES accounts.users(id) ON DELETE CASCADE,
+	contact_email     text        NOT NULL DEFAULT '' CHECK (octet_length(contact_email) <= {MAX_EMAIL}),
+	email_verified_at timestamptz,
+	first_name        text        NOT NULL DEFAULT '' CHECK (octet_length(first_name) <= {MAX_NAME}),
+	last_name         text        NOT NULL DEFAULT '' CHECK (octet_length(last_name) <= {MAX_NAME}),
+	phone             text        NOT NULL DEFAULT '' CHECK (octet_length(phone) <= {MAX_PHONE}),
+	language          text        NOT NULL DEFAULT '' CHECK (octet_length(language) <= 35),
+	updated_at        timestamptz NOT NULL DEFAULT now(),
+	CHECK (email_verified_at IS NULL OR contact_email <> '')
+);"#,
+        MAX_EMAIL = accountsapi::MAX_EMAIL_BYTES,
+        MAX_NAME = accountsapi::MAX_PERSON_NAME_BYTES,
+        MAX_PHONE = accountsapi::MAX_PHONE_BYTES,
+    )
+});
+
+/// A user as the profile operations need it, with the saved profile (empty when there is none).
+#[derive(sqlx::FromRow)]
+pub(crate) struct CustomerRow {
+    pub is_agent: bool,
+    pub suspended: bool,
+    /// The subjects of the user's password identities, oldest first; not every one is an email.
+    pub sign_in_subjects: Vec<String>,
+    pub contact_email: String,
+    pub email_verified_at: Option<String>,
+    pub first_name: String,
+    pub last_name: String,
+    pub phone: String,
+    pub language: String,
+}
+
+impl Store {
+    /// `None` when no user has this id.
+    pub async fn customer(&self, user_id: &str) -> Result<Option<CustomerRow>, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok(None);
+        }
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM accounts.agents a WHERE a.agent_id = p.id) AS is_agent, \
+                    {suspended} AS suspended, \
+                    coalesce((SELECT array_agg(i.subject ORDER BY i.created_at, i.subject) \
+                                FROM accounts.identities i \
+                               WHERE i.user_id = p.id AND i.provider = $2), '{{}}') AS sign_in_subjects, \
+                    coalesce(c.contact_email, '') AS contact_email, \
+                    {verified_at} AS email_verified_at, \
+                    coalesce(c.first_name, '') AS first_name, \
+                    coalesce(c.last_name, '') AS last_name, \
+                    coalesce(c.phone, '') AS phone, \
+                    coalesce(c.language, '') AS language \
+               FROM accounts.users p \
+               LEFT JOIN accounts.customer_profiles c ON c.user_id = p.id \
+              WHERE p.id = $1::uuid",
+            suspended = suspended_sql("p.id"),
+            verified_at = rfc3339("c.email_verified_at"),
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(user_id)
+            .bind(crate::providers::PASSWORD)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Saves `details` as the user's whole profile, answering when its contact email was verified: a
+    /// changed one is not. `None` when the user is gone.
+    pub async fn save_customer(
+        &self,
+        user_id: &str,
+        details: &CustomerDetails,
+    ) -> Result<Option<Option<String>>, sqlx::Error> {
+        let sql = format!(
+            "INSERT INTO accounts.customer_profiles AS c \
+                    (user_id, contact_email, first_name, last_name, phone, language) \
+             VALUES ($1::uuid, $2, $3, $4, $5, $6) \
+             ON CONFLICT (user_id) DO UPDATE \
+                SET contact_email = EXCLUDED.contact_email, \
+                    email_verified_at = CASE WHEN c.contact_email = EXCLUDED.contact_email \
+                                             THEN c.email_verified_at END, \
+                    first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name, \
+                    phone = EXCLUDED.phone, language = EXCLUDED.language, updated_at = now() \
+             RETURNING {}",
+            rfc3339("c.email_verified_at"),
+        );
+        let saved = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(user_id)
+            .bind(&details.contact_email)
+            .bind(&details.first_name)
+            .bind(&details.last_name)
+            .bind(&details.phone)
+            .bind(&details.language)
+            .fetch_one(&self.pool)
+            .await;
+        match saved {
+            Ok(verified_at) => Ok(Some(verified_at)),
+            Err(e) if is_foreign_key_violation(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}

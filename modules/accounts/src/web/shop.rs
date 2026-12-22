@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::revoke::end_login;
 use super::token::has_content_type;
 use super::{cookie_at, security_headers, well_formed_token, LoginLimiter};
+use crate::service_customer::is_email;
 use crate::{guest, normalize_email, oidc, store, LoginClient, RefreshPresenter, Service, INVALID_CLIENT};
 
 pub(crate) const PREFIX: &str = "/accounts/session";
@@ -326,7 +327,7 @@ async fn register(
         Err(e) => return refused("register", e),
     };
     let email = normalize_email(&form.email);
-    if !email.contains('@') {
+    if !is_email(&email) {
         return refused("register", Error::invalid("not an email address"));
     }
     let name = match public_name(&form.display_name, &email) {

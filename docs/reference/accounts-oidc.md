@@ -280,6 +280,20 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
   access token.
 - Without a `display_name` the public name is `customer:<random>`; one that contains the email is refused.
 
+## Customer profile
+
+`GET` and `POST /accounts/customer-profile` (`accountsapi::CustomerProfile`, table `accounts.customer_profiles`) read and
+replace the caller's own contact email, first and last name, phone and language (`pl` or `en`). A field that was never set is
+empty, an account without a row included.
+
+- An account that signs in with an email has that one as its contact email (the oldest of several) and cannot change it here:
+  `contact_email_read_only`. Any other account, a guest or one made through Google, sets its own, which is not verified.
+- `contact_email_verified_at` is the time the owner proved the address; a changed address loses it.
+- An agent has no profile (403). Deleting the account deletes the row.
+- These are personal data: only the owner reads them, and no event, log or directory answer carries them.
+- `dev-key-storefront` reaches the public catalogue, these two operations, `me`, the list and end of sessions and the two steps of
+  account deletion. A live storefront role needs the same list.
+
 ## Relying parties outside Swarog (Lore)
 
 loreserver verifies access tokens itself against the JWKS.
