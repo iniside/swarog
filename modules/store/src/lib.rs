@@ -15,8 +15,10 @@ mod catalog;
 pub mod conformance;
 mod fake;
 mod families;
+mod family_cards;
 mod family_reads;
 mod fulfillment;
+mod listing;
 mod media;
 mod media_lists;
 mod media_route;
@@ -255,6 +257,27 @@ CREATE TABLE IF NOT EXISTS store.order_lines (
 	CONSTRAINT order_lines_pkey PRIMARY KEY (order_id, idx)
 );
 "#;
+
+/// `store.available(p.id)` of every row of `store.products p` at once, over [`bulk_stock_join`]. The
+/// function decides for orders and reservations; a read of many products uses this form of it.
+macro_rules! bulk_available {
+    () => {
+        "(COALESCE(sl.level, 0) - COALESCE(rs.quantity, 0)::bigint - COALESCE(cl.quantity, 0)::bigint)"
+    };
+}
+
+/// Joins to `store.products p` what [`bulk_available`] reads, each table grouped once.
+macro_rules! bulk_stock_join {
+    () => {
+        "LEFT JOIN store.stock_levels sl ON sl.product_id = p.id \
+         LEFT JOIN (SELECT r.product_id, sum(r.quantity) AS quantity FROM store.reservations r \
+                     WHERE r.expires_at > now() GROUP BY r.product_id) rs ON rs.product_id = p.id \
+         LEFT JOIN (SELECT l.product_id, sum(l.quantity) AS quantity FROM store.order_lines l \
+                     WHERE l.committed GROUP BY l.product_id) cl ON cl.product_id = p.id "
+    };
+}
+
+pub(crate) use {bulk_available, bulk_stock_join};
 
 const FUNCTIONS_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION store.available(p_product text) RETURNS bigint
@@ -587,6 +610,10 @@ mod capability_tests;
 mod families_tests;
 #[cfg(test)]
 mod family_reads_tests;
+#[cfg(test)]
+mod listing_measure_tests;
+#[cfg(test)]
+mod listing_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

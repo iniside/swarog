@@ -2,6 +2,7 @@ use axum::http::Request;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
 use storeapi::MAX_MODEL_BYTES;
 use testdb::test_pool;
 use tower::ServiceExt as _;
@@ -235,7 +236,7 @@ async fn a_picture_takes_the_share_of_its_own_size() {
     assert_eq!(fetch(&app, &picture).await.status(), StatusCode::OK);
 }
 
-fn pool_of(max: u32, like: &PgPool) -> PgPool {
+pub(crate) fn pool_of(max: u32, like: &PgPool) -> PgPool {
     PgPoolOptions::new()
         .max_connections(max)
         .acquire_timeout(Duration::from_secs(2))
@@ -246,7 +247,7 @@ fn pool_of(max: u32, like: &PgPool) -> PgPool {
 async fn reads_leave_a_connection_of_the_pool_free() {
     let Some(pool) = test_pool().await else { return };
     for (max, reads) in [(1, 1), (2, 1), (3, 2), (5, 4), (20, 4)] {
-        assert_eq!(reads_of(&pool_of(max, &pool)), reads, "a pool of {max}");
+        assert_eq!(share_of(&pool_of(max, &pool), MAX_READS), reads, "a pool of {max}");
     }
 }
 

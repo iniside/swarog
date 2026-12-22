@@ -3,9 +3,11 @@ use std::time::Duration;
 
 use bus::Bus;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 
 use opsapi::{Error, Identity};
 
+use crate::listing;
 use crate::payments::Providers;
 use crate::return_url::ReturnOrigins;
 
@@ -15,11 +17,13 @@ pub(crate) struct Service {
     pub(crate) providers: RwLock<Providers>,
     pub(crate) auto_refund_after: Option<Duration>,
     pub(crate) return_origins: RwLock<ReturnOrigins>,
+    pub(crate) listing_reads: Semaphore,
 }
 
 impl Service {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, auto_refund_after: Option<Duration>) -> Service {
         Service {
+            listing_reads: Semaphore::new(share_of(&pool, listing::MAX_READS)),
             pool,
             bus,
             providers: RwLock::new(Providers::default()),
@@ -33,6 +37,13 @@ impl Service {
             *slot = origins;
         }
     }
+}
+
+/// How many of the pool's connections one kind of read may use, at most `most`: one always stays for
+/// the other work of the process, unless the pool has only one.
+pub(crate) fn share_of(pool: &PgPool, most: u32) -> usize {
+    let spare = pool.options().get_max_connections().saturating_sub(1);
+    spare.clamp(1, most) as usize
 }
 
 pub(crate) fn caller(identity: &Identity, what: &str) -> Result<String, Error> {

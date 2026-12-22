@@ -139,6 +139,7 @@ fn a_call_with_too_many_products_of_one_group_is_refused() {
 #[tokio::test]
 async fn a_nul_byte_in_an_older_field_is_invalid_and_other_control_characters_are_stored() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
     let svc = service(&pool).await;
     let source = unique("f");
     let nul = "a\0b".to_string();

@@ -192,7 +192,8 @@ pub struct FamilyCard {
     pub variants: Vec<CardVariant>,
 }
 
-/// One page of families. `next_cursor` is opaque and empty on the last page.
+/// One page of families. `next_cursor` is opaque and empty on the last page: a caller pages until it
+/// is empty, never on a short page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilyPage {
     pub items: Vec<FamilyCard>,

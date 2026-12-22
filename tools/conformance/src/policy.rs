@@ -13,6 +13,8 @@ mod policy_roadmaps;
 mod policy_saved_views;
 #[path = "policy_store_families.rs"]
 mod policy_store_families;
+#[path = "policy_store_listing.rs"]
+mod policy_store_listing;
 #[path = "policy_store_media.rs"]
 mod policy_store_media;
 
@@ -522,7 +524,6 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("store.beginPayment", "return_url", External), Validated { cap: storeapi::MAX_RETURN_URL_BYTES, basis: "store::return_url::ReturnOrigins::check refuses a value over MAX_RETURN_URL_BYTES bytes, one with whitespace, a control byte or a quote, and one whose scheme://host:port is not exactly in STORE_RETURN_ORIGINS, right after the caller identity in Service::begin_payment and before the provider lookup. The \"store begin payment return url\" CapCase drives begin_payment ITSELF against a pool that cannot connect, with a registered fake and an allowed origin, so at the cap it answers Internal and over it Invalid" }),
         (key("store.beginPayment", "provider", External), Opaque { rationale: "a closed vocabulary, not free text: store::Service::begin_payment resolves the name in the provider registry first and answers Invalid(\"unknown payment provider\") for any name no provider registered, before the transaction opens, so only a registered name is ever stored" }),
         (key("store.getFamily", "family_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
-        (key("store.listFamilies", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
         (key("store.getMyOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.getProduct", "product_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.listProducts", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
@@ -888,6 +889,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
     rows.extend(policy_store_families::input_policies());
+    rows.extend(policy_store_listing::input_policies());
     rows.extend(policy_store_media::input_policies());
     rows
 }
@@ -5131,7 +5133,7 @@ fn store() -> Entry {
                         proves: &[],
                         probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
                     },
-                ], policy_store_families::cap_cases(), policy_store_media::cap_cases()].concat())),
+                ], policy_store_families::cap_cases(), policy_store_listing::cap_cases(), policy_store_media::cap_cases()].concat())),
             ),
             (
                 Convention::InfraOutage503,

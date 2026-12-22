@@ -111,6 +111,44 @@ fn begin_payment_without_a_return_url_still_decodes() {
 }
 
 #[test]
+fn a_family_listing_without_a_question_still_decodes() {
+    let old: storefront_rpc::ListFamiliesRequest = serde_json::from_value(json!({"cursor": "", "limit": 0})).unwrap();
+    assert_eq!((old.filter, old.sort), (None, None));
+
+    let asked = json!({
+        "cursor": "",
+        "limit": 0,
+        "sort": "price_desc",
+        "filter": {
+            "categories": [{"source": "erp", "reference": "knives"}],
+            "currency": "PLN",
+            "price_max": 5000,
+            "in_stock": true,
+            "axes": [{"axis": "wood", "values": ["oak", "ash"]}],
+        },
+    });
+    let asked: storefront_rpc::ListFamiliesRequest = serde_json::from_value(asked).unwrap();
+    assert_eq!(asked.sort, Some(FamilySort::PriceDesc));
+    let filter = FamilyFilter {
+        categories: vec![CategoryKey {
+            source: "erp".into(),
+            reference: "knives".into(),
+        }],
+        currency: Some("PLN".into()),
+        price_min: None,
+        price_max: Some(5000),
+        in_stock: true,
+        axes: vec![AxisFilter {
+            axis: "wood".into(),
+            values: vec!["oak".into(), "ash".into()],
+        }],
+    };
+    assert_eq!(asked.filter, Some(filter));
+    let empty: FamilyFilter = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(empty, FamilyFilter::default());
+}
+
+#[test]
 fn a_media_type_is_its_mime_type_on_the_wire() {
     for (media_type, mime, cap) in [
         (MediaType::Png, "image/png", MAX_IMAGE_BYTES),
@@ -424,6 +462,7 @@ fn caps_are_positive() {
         MAX_PRODUCT_IMAGES,
         MAX_PRODUCT_MODELS,
         MAX_MEDIA_ALT_BYTES,
+        MAX_FILTER_VALUES,
     ] {
         assert!(cap > 0);
     }
@@ -439,14 +478,18 @@ fn page_caps_are_pinned() {
 
 #[test]
 fn paged_reads_take_cursor_and_limit_from_the_body() {
-    for method in ["store.listProducts", "store.listFamilies", "store.myOrders"] {
+    for (method, own) in [
+        ("store.listProducts", &[][..]),
+        ("store.listFamilies", &["filter", "sort"][..]),
+        ("store.myOrders", &[][..]),
+    ] {
         let op = storefront_rpc::describe()
             .ops
             .into_iter()
             .find(|o| o.method == method)
             .expect("paged read routed");
         let params: BTreeSet<String> = op.args.into_iter().map(|a| a.param).collect();
-        let expected: BTreeSet<String> = ["cursor", "limit"].into_iter().map(String::from).collect();
+        let expected: BTreeSet<String> = ["cursor", "limit"].iter().chain(own).map(|p| p.to_string()).collect();
         assert_eq!(params, expected, "{method}");
     }
 }

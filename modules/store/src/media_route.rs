@@ -10,12 +10,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use sqlx::postgres::PgRow;
-use sqlx::PgPool;
 use storeapi::{MediaType, MEDIA_SHA256_BYTES};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use crate::service::{internal, Service};
+use crate::service::{internal, share_of, Service};
 
 const PREFIX: &str = "/store/media/";
 
@@ -60,13 +59,6 @@ const LIMITS: Limits = Limits {
     wait: Duration::from_secs(5),
     send: Duration::from_secs(120),
 };
-
-/// How many of the pool's connections this route may use: one always stays for the other work of
-/// the process, unless the pool has only one.
-fn reads_of(pool: &PgPool) -> usize {
-    let spare = pool.options().get_max_connections().saturating_sub(1);
-    spare.clamp(1, MAX_READS) as usize
-}
 
 struct MediaRoute {
     svc: Arc<Service>,
@@ -271,7 +263,7 @@ fn router_with(svc: Arc<Service>, limits: Limits) -> Router {
         limits,
         models: Arc::new(Semaphore::new(limits.models / PERMIT_BYTES)),
         pictures: Arc::new(Semaphore::new(limits.pictures / PERMIT_BYTES)),
-        reads: Semaphore::new(reads_of(&svc.pool)),
+        reads: Semaphore::new(share_of(&svc.pool, MAX_READS)),
         svc,
     });
     Router::new().route(
@@ -284,4 +276,4 @@ fn router_with(svc: Arc<Service>, limits: Limits) -> Router {
 
 #[cfg(test)]
 #[path = "media_route_tests.rs"]
-mod tests;
+pub(crate) mod tests;

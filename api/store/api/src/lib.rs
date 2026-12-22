@@ -12,9 +12,11 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod families;
+mod listing;
 mod media;
 
 pub use families::*;
+pub use listing::*;
 pub use media::*;
 
 /// The source of products the store owns itself (created by the operator in admin).
@@ -267,12 +269,27 @@ pub trait Storefront: Send + Sync {
     #[retry_safe]
     async fn get_product(&self, product_id: String) -> Result<ProductView, Error>;
 
-    /// The families with a variant on sale, one page in family id order; the cursor and `limit`
-    /// count families. A product in no group is a family of one. A variant is on sale while its
-    /// offer is active and the database clock is inside its window.
+    /// The families with a variant on sale, one page in family id order or in that of `sort`; the
+    /// cursor and `limit` count families. A product in no group is a family of one. A variant is on
+    /// sale while its offer is active and the database clock is inside its window.
+    ///
+    /// With a `filter` only the families it lets through are listed, each card still with all its
+    /// variants on sale. A filter outside its caps, one that names no value for an axis, a price
+    /// bound without a currency, outside `0..=MAX_PRICE` or above the other one is
+    /// `Status::Invalid`. So is a cursor that comes from another `filter` or `sort`.
+    ///
+    /// A page may be short, or empty, before the last one. A family whose price changes between two
+    /// pages can be on both or on neither. When too many filtered or sorted listings are read at
+    /// once the answer is `Status::Unavailable`, and the call may be repeated.
     #[http(verb = "POST", path = "/store/families/list", auth = "none", success = 200)]
     #[retry_safe]
-    async fn list_families(&self, cursor: String, limit: i64) -> Result<FamilyPage, Error>;
+    async fn list_families(
+        &self,
+        cursor: String,
+        limit: i64,
+        filter: Option<FamilyFilter>,
+        sort: Option<FamilySort>,
+    ) -> Result<FamilyPage, Error>;
 
     /// One family by its id or by the id of any of its products. A known family with nothing on
     /// sale is answered without variants; an unknown or malformed id is `Status::NotFound`.

@@ -21,7 +21,7 @@ pub(crate) async fn retire_everything(pool: &PgPool) {
 pub(crate) async fn walk(svc: &Service, limit: i64) -> Vec<FamilyCard> {
     let (mut out, mut cursor) = (Vec::new(), String::new());
     loop {
-        let page = Storefront::list_families(svc, cursor, limit).await.unwrap();
+        let page = Storefront::list_families(svc, cursor, limit, None, None).await.unwrap();
         assert!(page.items.len() as i64 <= limit);
         out.extend(page.items);
         if page.next_cursor.is_empty() {
@@ -469,14 +469,14 @@ async fn a_paged_walk_returns_each_family_once_and_whole() {
             .collect();
         assert_eq!(seen, want, "limit {limit}");
     }
-    let exact = svc.list_families(String::new(), 8).await.unwrap();
+    let exact = svc.list_families(String::new(), 8, None, None).await.unwrap();
     assert_eq!(exact.next_cursor, "", "exactly a page is the last page");
 
     let past_end = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-    let page = svc.list_families(past_end.into(), 2).await.unwrap();
+    let page = svc.list_families(past_end.into(), 2, None, None).await.unwrap();
     assert!(page.items.is_empty() && page.next_cursor.is_empty());
     for (cursor, limit) in [("garbage", 2), ("", -1)] {
-        let e = svc.list_families(cursor.into(), limit).await.unwrap_err();
+        let e = svc.list_families(cursor.into(), limit, None, None).await.unwrap_err();
         assert_eq!(e.status, Status::Invalid);
     }
 }
