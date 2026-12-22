@@ -224,7 +224,13 @@ fn wire_types_round_trip() {
         title: "Mug".into(),
         description: String::new(),
         offer: offer(),
+        group: None,
+        axes: Vec::new(),
+        category: None,
+        vat_rate_bp: None,
+        texts: ProductTexts::default(),
     });
+    round_trip(&full_decl());
     round_trip(&StockLevel {
         external_ref: "SKU-1".into(),
         level: 7,
@@ -242,6 +248,62 @@ fn wire_types_round_trip() {
         items: Vec::new(),
         next_cursor: String::new(),
     });
+}
+
+fn both(pl: &str, en: &str) -> LocalText {
+    LocalText {
+        pl: Some(pl.into()),
+        en: Some(en.into()),
+    }
+}
+
+fn full_decl() -> ProductDecl {
+    ProductDecl {
+        external_ref: "SKU-1".into(),
+        kind: ProductKind::Physical,
+        title: "Mug".into(),
+        description: String::new(),
+        offer: offer(),
+        group: Some(ProductGroup {
+            reference: "MUG".into(),
+            name: "Mug".into(),
+        }),
+        axes: vec![AxisValue {
+            axis: "size".into(),
+            value: "s".into(),
+            axis_label: both("Rozmiar", "Size"),
+            value_label: LocalText::default(),
+        }],
+        category: Some(Category {
+            reference: "kitchen".into(),
+            name: both("Kuchnia", "Kitchen"),
+        }),
+        vat_rate_bp: Some(2300),
+        texts: ProductTexts {
+            title: both("Kubek", "Mug"),
+            description: LocalText::default(),
+        },
+    }
+}
+
+#[test]
+fn a_decl_without_family_fields_keeps_its_earlier_wire_shape() {
+    let mut wire = serde_json::to_value(full_decl()).unwrap();
+    let keys = ["external_ref", "kind", "title", "description", "offer"];
+    wire.as_object_mut().unwrap().retain(|k, _| keys.contains(&k.as_str()));
+    let old: ProductDecl = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!((&old.group, &old.category, old.vat_rate_bp), (&None, &None, None));
+    assert!(old.axes.is_empty() && old.texts.is_empty());
+    assert_eq!(serde_json::to_value(&old).unwrap(), wire);
+}
+
+#[test]
+fn an_absent_text_is_not_on_the_wire() {
+    let mut d = full_decl();
+    d.texts.title.en = None;
+    let wire = serde_json::to_value(&d).unwrap();
+    assert_eq!(wire["texts"], json!({"title": {"pl": "Kubek"}}));
+    assert!(wire["axes"][0].get("value_label").is_none());
 }
 
 #[test]

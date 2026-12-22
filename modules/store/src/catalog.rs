@@ -7,6 +7,7 @@ use storeapi::{
     MAX_PAGE_LIMIT, MAX_PRICE, MAX_SOURCE_BYTES, MAX_TITLE_BYTES, SOURCE_OWN, SOURCE_VIRTUAL,
 };
 
+use crate::families;
 use crate::rfc3339::is_rfc3339;
 use crate::service::{db_code, internal, Service};
 
@@ -134,11 +135,19 @@ fn view(row: ProductRow) -> Result<ProductView, Error> {
     })
 }
 
+/// Postgres `text` cannot hold a NUL byte.
+fn check_no_nul(what: &str, value: &str) -> Result<(), Error> {
+    if value.contains('\0') {
+        return Err(Error::invalid(format!("{what} must not contain a NUL byte")));
+    }
+    Ok(())
+}
+
 fn check_source(source: &str) -> Result<(), Error> {
     if source.is_empty() || source.len() > MAX_SOURCE_BYTES {
         return Err(Error::invalid(format!("source must be 1..={MAX_SOURCE_BYTES} bytes")));
     }
-    Ok(())
+    check_no_nul("source", source)
 }
 
 pub(crate) fn check_feed_source(source: &str) -> Result<(), Error> {
@@ -154,7 +163,7 @@ pub(crate) fn check_external_ref(external_ref: &str) -> Result<(), Error> {
             "external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"
         )));
     }
-    Ok(())
+    check_no_nul("external_ref", external_ref)
 }
 
 pub(crate) fn check_decls(decls: &[ProductDecl]) -> Result<(), Error> {
@@ -178,6 +187,8 @@ pub(crate) fn check_decls(decls: &[ProductDecl]) -> Result<(), Error> {
                 "description must be at most {MAX_DESCRIPTION_BYTES} bytes"
             )));
         }
+        check_no_nul("title", &d.title)?;
+        check_no_nul("description", &d.description)?;
         let o = &d.offer;
         if !(0..=MAX_PRICE).contains(&o.price) {
             return Err(Error::invalid(format!("price must be 0..={MAX_PRICE}")));
@@ -191,7 +202,7 @@ pub(crate) fn check_decls(decls: &[ProductDecl]) -> Result<(), Error> {
             }
         }
     }
-    Ok(())
+    families::check_families(decls)
 }
 
 pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<&str>, Error> {
@@ -334,6 +345,7 @@ impl Service {
                 }
                 _ => internal(e),
             })?;
+        families::declare(&mut tx, source, decls).await?;
         tx.commit().await.map_err(internal)
     }
 

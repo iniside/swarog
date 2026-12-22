@@ -1,0 +1,170 @@
+//! Product families: how a feeder groups products into one card with variants, and the views
+//! the storefront reads them through.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProductView;
+
+/// Byte cap on a group reference.
+pub const MAX_GROUP_REF_BYTES: usize = 128;
+/// Byte cap on a group name.
+pub const MAX_GROUP_NAME_BYTES: usize = 200;
+/// Most axes one product has a value on.
+pub const MAX_PRODUCT_AXES: usize = 3;
+/// Byte cap on an axis name.
+pub const MAX_AXIS_BYTES: usize = 32;
+/// Byte cap on a value on an axis.
+pub const MAX_AXIS_VALUE_BYTES: usize = 48;
+/// Byte cap on the label of an axis or of its value, per language.
+pub const MAX_AXIS_LABEL_BYTES: usize = 48;
+/// Byte cap on a category reference.
+pub const MAX_CATEGORY_REF_BYTES: usize = 64;
+/// Byte cap on a category name, per language.
+pub const MAX_CATEGORY_NAME_BYTES: usize = 80;
+/// Byte cap on a product title in `ProductTexts`, per language.
+pub const MAX_LOCAL_TITLE_BYTES: usize = 200;
+/// Byte cap on a product description in `ProductTexts`, per language.
+pub const MAX_LOCAL_DESCRIPTION_BYTES: usize = 600;
+/// Largest VAT rate in basis points (100 %).
+pub const MAX_VAT_RATE_BP: u32 = 10_000;
+/// Most products one family holds.
+pub const MAX_FAMILY_VARIANTS: usize = 100;
+
+/// A text in Polish, English, both or neither. A missing language is absent, never empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalText {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pl: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub en: Option<String>,
+}
+
+impl LocalText {
+    /// Whether neither language is present.
+    pub fn is_empty(&self) -> bool {
+        self.pl.is_none() && self.en.is_none()
+    }
+}
+
+/// The group a feeder puts a product in; the products of one source with one `reference` are
+/// one family.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductGroup {
+    pub reference: String,
+    pub name: String,
+}
+
+/// A product's value on one axis (size, wood, finish). `axis` and `value` identify it; the
+/// labels are what a shopper reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AxisValue {
+    pub axis: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub axis_label: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub value_label: LocalText,
+}
+
+/// A category, identified by `reference` within a source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub reference: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub name: LocalText,
+}
+
+/// A product's title and description per language, beside the `title` and `description` of no
+/// stated language every product has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductTexts {
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub title: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub description: LocalText,
+}
+
+impl ProductTexts {
+    /// Whether no text is present in any language.
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.description.is_empty()
+    }
+}
+
+/// One line of a family's specification table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spec {
+    pub label: LocalText,
+    pub value: LocalText,
+}
+
+/// One product of a family. `vat_rate_bp` is in basis points and information only: the offer's
+/// price is gross.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyVariant {
+    pub product: ProductView,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub axes: Vec<AxisValue>,
+    #[serde(default, skip_serializing_if = "ProductTexts::is_empty")]
+    pub texts: ProductTexts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vat_rate_bp: Option<u32>,
+}
+
+/// A family with its variants. A product in no group is a family of one whose `id` is the
+/// product's id. `name` has no stated language and is always present; `names` holds the
+/// languages the shop has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyView {
+    pub id: String,
+    pub source: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub names: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub tagline: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub description: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub care: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub badge: LocalText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<LocalText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub specs: Vec<Spec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
+    pub variants: Vec<FamilyVariant>,
+}
+
+/// A family as a listing shows it, without its long texts. `from_price` is the lowest price of
+/// its variants on sale, in minor units of `currency`; `variants` counts them and `in_stock` is
+/// whether any can be bought now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyCard {
+    pub id: String,
+    pub source: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub names: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub tagline: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub badge: LocalText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<LocalText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
+    pub from_price: i64,
+    pub currency: String,
+    pub variants: i64,
+    pub in_stock: bool,
+}
+
+/// One page of families. `next_cursor` is opaque and empty on the last page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyPage {
+    pub items: Vec<FamilyCard>,
+    pub next_cursor: String,
+}

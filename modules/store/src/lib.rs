@@ -1,5 +1,5 @@
 //! `store` — the real-world shop: catalog products keyed `(source, external_ref)` with one
-//! offer each, per-product stock levels with a feeder-monotonic `source_rev`, and stock
+//! offer each, the families a feeder groups them in, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), the webhook ingress with its inbox, and the
@@ -14,6 +14,7 @@ mod capabilities;
 mod catalog;
 pub mod conformance;
 mod fake;
+mod families;
 mod fulfillment;
 mod orders;
 mod payments;
@@ -367,7 +368,13 @@ impl Module for StoreModule {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .sql(families::FAMILY_TABLES_DDL)
             .sql(FUNCTIONS_DDL)
+            .sql(families::FAMILY_FUNCTIONS_DDL)
+            .index(
+                "store.product_details_category_idx",
+                "CREATE INDEX product_details_category_idx ON store.product_details (category_id)",
+            )
             .index(
                 "store.reservations_product_idx",
                 "CREATE INDEX reservations_product_idx ON store.reservations (product_id, expires_at)",
@@ -545,6 +552,8 @@ pub(crate) async fn arm_stripe(svc: &Service, stripe: &Arc<StripeProvider>, kek:
 
 #[cfg(test)]
 mod capability_tests;
+#[cfg(test)]
+mod families_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

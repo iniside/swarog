@@ -5,7 +5,10 @@
 use std::sync::Arc;
 
 use opsapi::{Identity, Status};
-use storeapi::{CartLine, Offer, PriceSource, ProductDecl, ProductKind, StockLevel};
+use storeapi::{
+    AxisValue, CartLine, Category, LocalText, Offer, PriceSource, ProductDecl, ProductGroup, ProductKind, ProductTexts,
+    StockLevel,
+};
 
 use crate::admin::{StoreAdmin, REFUND};
 use crate::fake::{FakeProvider, FAKE};
@@ -66,6 +69,11 @@ fn decl(external_ref: String, title: String, description: String) -> ProductDecl
             available_until: None,
             active: true,
         },
+        group: None,
+        axes: Vec::new(),
+        category: None,
+        vat_rate_bp: None,
+        texts: ProductTexts::default(),
     }
 }
 
@@ -111,6 +119,48 @@ pub fn conformance_upsert_title_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_upsert_description_rejected(len: usize) -> bool {
     upsert_rejected(FEED.into(), decl("r".into(), "t".into(), text(len)))
+}
+
+/// Drives one text field of the family half of a decl, named by its path under `decls`.
+#[doc(hidden)]
+pub fn conformance_upsert_family_field_rejected(field: &str, len: usize) -> bool {
+    let mut d = decl("r".into(), "t".into(), String::new());
+    let mut group = ProductGroup {
+        reference: "g".into(),
+        name: "n".into(),
+    };
+    let mut axis = AxisValue {
+        axis: "a".into(),
+        value: "v".into(),
+        axis_label: LocalText::default(),
+        value_label: LocalText::default(),
+    };
+    let mut category = Category {
+        reference: "c".into(),
+        name: LocalText::default(),
+    };
+    match field {
+        "group.reference" => group.reference = text(len),
+        "group.name" => group.name = text(len),
+        "axes.axis" => axis.axis = text(len),
+        "axes.value" => axis.value = text(len),
+        "axes.axis_label.pl" => axis.axis_label.pl = Some(text(len)),
+        "axes.axis_label.en" => axis.axis_label.en = Some(text(len)),
+        "axes.value_label.pl" => axis.value_label.pl = Some(text(len)),
+        "axes.value_label.en" => axis.value_label.en = Some(text(len)),
+        "category.reference" => category.reference = text(len),
+        "category.name.pl" => category.name.pl = Some(text(len)),
+        "category.name.en" => category.name.en = Some(text(len)),
+        "texts.title.pl" => d.texts.title.pl = Some(text(len)),
+        "texts.title.en" => d.texts.title.en = Some(text(len)),
+        "texts.description.pl" => d.texts.description.pl = Some(text(len)),
+        "texts.description.en" => d.texts.description.en = Some(text(len)),
+        other => panic!("no family field {other:?}"),
+    }
+    d.group = Some(group);
+    d.axes = vec![axis];
+    d.category = Some(category);
+    upsert_rejected(FEED.into(), d)
 }
 
 #[doc(hidden)]

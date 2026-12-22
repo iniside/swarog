@@ -11,6 +11,10 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod families;
+
+pub use families::*;
+
 /// The source of products the store owns itself (created by the operator in admin).
 pub const SOURCE_OWN: &str = "own";
 
@@ -145,6 +149,10 @@ pub struct CheckoutSession {
 }
 
 /// A feeder's declaration of one product and its offer under the feeder's source.
+///
+/// The fields after `offer` are optional and an absent one clears what an earlier declaration
+/// gave: no `group` takes the product out of its family. `axes` need a `group`. Their texts hold
+/// no control character, except that `texts.description` may hold newlines and tabs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProductDecl {
     pub external_ref: String,
@@ -152,6 +160,17 @@ pub struct ProductDecl {
     pub title: String,
     pub description: String,
     pub offer: Offer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ProductGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub axes: Vec<AxisValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
+    /// In basis points: 2300 is 23 %.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vat_rate_bp: Option<u32>,
+    #[serde(default, skip_serializing_if = "ProductTexts::is_empty")]
+    pub texts: ProductTexts,
 }
 
 /// A feeder's stock level for one product. `source_rev` is monotonic per source.
@@ -302,6 +321,13 @@ pub trait CatalogFeed: Send + Sync {
     /// Creates or replaces each product and its offer under `(source, decl.external_ref)`.
     /// Retry-safe because the call is a pure upsert of the given values: a replay writes the
     /// same rows. A feeder sends one call at a time, so a replay never overtakes a later call.
+    ///
+    /// Two products of one family never have the same axis values: a duplicate inside the call is
+    /// `Status::Invalid`, and a stored product whose values the call gives to another one leaves
+    /// the family until it is declared again. A call with more than `MAX_FAMILY_VARIANTS`
+    /// products of one group is `Status::Invalid`; a family that grows past it across calls
+    /// drops products this call does not name, retired ones first, then the longest undeclared.
+    /// When products of one call name a group or category differently, the last one counts.
     #[retry_safe]
     async fn upsert_products(&self, source: String, decls: Vec<ProductDecl>) -> Result<(), Error>;
 

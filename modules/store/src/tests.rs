@@ -4,7 +4,9 @@ use std::sync::Arc;
 use lifecycle::{Context, Module};
 use opsapi::Status;
 use sqlx::PgPool;
-use storeapi::{Offer, PriceSource, ProductDecl, ProductKind, MAX_CURSOR_BYTES, MAX_FEED_BATCH, MAX_PRICE};
+use storeapi::{
+    Offer, PriceSource, ProductDecl, ProductKind, ProductTexts, MAX_CURSOR_BYTES, MAX_FEED_BATCH, MAX_PRICE,
+};
 use testdb::test_pool;
 
 use crate::catalog::{check_decls, check_feed_source, decode_cursor, resolve_limit};
@@ -50,6 +52,11 @@ pub(crate) fn decl(external_ref: &str, price: i64) -> ProductDecl {
         title: format!("Product {external_ref}"),
         description: "A test product".into(),
         offer: offer(price),
+        group: None,
+        axes: Vec::new(),
+        category: None,
+        vat_rate_bp: None,
+        texts: ProductTexts::default(),
     }
 }
 

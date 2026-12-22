@@ -78,6 +78,41 @@ level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_av
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
 requests the refund after that many hours on the `store-reconcile` schedule.
 
+### Product families
+
+A feeder can put products of its source in one group: they are one family, and the values on up to three axes (size, wood,
+finish) tell them apart. The fields are optional on `ProductDecl` (`api/store/api/src/families.rs`) and are written in the
+transaction that upserts the product (`modules/store/src/families.rs`). A declaration replaces the earlier one: without a
+group the product leaves its family, without a category, VAT rate or texts those are cleared. Retiring keeps the
+membership. A family is keyed by source and group reference and its row is never deleted, so its id survives a group that
+empties.
+
+| Field | Limit (bytes, per language where it has two) | Constant in `storeapi` |
+|---|---|---|
+| Group reference, name | 128, 200 | `MAX_GROUP_REF_BYTES`, `MAX_GROUP_NAME_BYTES` |
+| Axes per product | 3 | `MAX_PRODUCT_AXES` |
+| Axis, value | 32, 48 | `MAX_AXIS_BYTES`, `MAX_AXIS_VALUE_BYTES` |
+| Axis label, value label | 48 | `MAX_AXIS_LABEL_BYTES` |
+| Category reference, name | 64, 80 | `MAX_CATEGORY_REF_BYTES`, `MAX_CATEGORY_NAME_BYTES` |
+| Title, description in `texts` | 200, 600 | `MAX_LOCAL_TITLE_BYTES`, `MAX_LOCAL_DESCRIPTION_BYTES` |
+| VAT rate | 10000 basis points | `MAX_VAT_RATE_BP` |
+| Products per group | 100 | `MAX_FAMILY_VARIANTS` |
+
+One product that breaks a rule makes the whole `upsert_products` call `Invalid`, so a feeder checks before it sends:
+
+- A present text, reference or label is not empty and has no control character. Only the description in `texts` may hold
+  newlines and tabs; a carriage return is refused there too. The older `title`, `description` and `external_ref` refuse
+  only a NUL byte.
+- Axis values need a group, and no axis appears twice on one product.
+- No two products of one group have the same axis values, whatever the order of the axes; having none counts as a value.
+
+The limits keep a call of 500 products with every field full under the edge's 16 MiB frame, so raising one needs that
+test (`modules/store/src/families_tests.rs`) to stay green.
+
+Across calls the incoming product wins: a stored product that holds the same axis values leaves the family until it is
+declared again. A family that grows past 100 drops products the call does not name, retired ones first, then the longest
+undeclared. When products of one call name a group or a category differently, the last one counts.
+
 ### Refunds and chargebacks
 
 A refund request goes to a store refund queue and a worker; the order becomes `refunded` only on a verified provider

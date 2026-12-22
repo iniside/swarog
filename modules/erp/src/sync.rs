@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
 use storeapi::{
-    Offer, PriceSource, ProductDecl, ProductKind, StockLevel, CURRENCY_CODE_BYTES, MAX_DESCRIPTION_BYTES,
+    Offer, PriceSource, ProductDecl, ProductKind, ProductTexts, StockLevel, CURRENCY_CODE_BYTES, MAX_DESCRIPTION_BYTES,
     MAX_EXTERNAL_REF_BYTES, MAX_FEED_BATCH, MAX_PRICE, MAX_TITLE_BYTES,
 };
 use tokio::sync::watch;
@@ -181,6 +181,11 @@ fn decl(p: &ErpProduct) -> ProductDecl {
             available_until: None,
             active: p.active,
         },
+        group: None,
+        axes: Vec::new(),
+        category: None,
+        vat_rate_bp: None,
+        texts: ProductTexts::default(),
     }
 }
 

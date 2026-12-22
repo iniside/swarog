@@ -582,7 +582,11 @@ async fn a_dispute_without_an_order_id_reaches_the_order_by_its_payment() {
         .ingest_webhook(STRIPE, &signed(&unknown, now()), &unknown)
         .await
         .unwrap_err();
-    assert_eq!(e.status, Status::Unavailable, "a payment no order holds yet is redelivered");
+    assert_eq!(
+        e.status,
+        Status::Unavailable,
+        "a payment no order holds yet is redelivered"
+    );
 
     let body = serde_json::to_vec(&dispute(&payment_ref)).unwrap();
     let outcome = w
@@ -688,7 +692,11 @@ async fn a_reversal_of_a_mismatched_payment_reaches_the_order_it_arrived_for() {
         .ingest_webhook(STRIPE, &signed(&disputed, now()), &disputed)
         .await
         .unwrap();
-    assert_eq!(outcome, WebhookOutcome::Applied, "a mismatch's dispute is taken, not dropped");
+    assert_eq!(
+        outcome,
+        WebhookOutcome::Applied,
+        "a mismatch's dispute is taken, not dropped"
+    );
     assert_eq!(inbox_rows(&pool, &disputed).await, 1);
     assert_eq!(
         order(&w.svc, &o.id).await.state,

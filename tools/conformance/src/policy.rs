@@ -7,6 +7,8 @@ use crate::input_inventory::{Exposure, InputKey};
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
 mod policy_saved_views;
+#[path = "policy_store_families.rs"]
+mod policy_store_families;
 
 use crate::model::{
     ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance,
@@ -842,6 +844,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     ];
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
+    rows.extend(policy_store_families::input_policies());
     rows
 }
 
@@ -4678,7 +4681,7 @@ fn store() -> Entry {
             ),
             (
                 Convention::InputByteCaps,
-                Stance::Applies(Fixture::InputByteCaps(vec![
+                Stance::Applies(Fixture::InputByteCaps([vec![
                     CapCase {
                         name: "store upsert products source",
                         cap: storeapi::MAX_SOURCE_BYTES,
@@ -4796,7 +4799,7 @@ fn store() -> Entry {
                         proves: &[],
                         probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
                     },
-                ])),
+                ], policy_store_families::cap_cases()].concat())),
             ),
             (
                 Convention::InfraOutage503,
