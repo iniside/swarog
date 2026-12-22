@@ -5,6 +5,7 @@ use std::sync::Arc;
 use accountsapi::{MAX_OPAQUE_TOKEN_BYTES, REPORT_TOKEN_REFUSED};
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
+use invisiblechars::is_invisible;
 use opsapi::{Error, Status};
 use reviewapi::{
     RevisionStatus, MAX_REPOSITORY_STATUSES, MAX_REQUIRED_CHECKS, MAX_REVISION_STATUSES, MAX_STATUS_CONTEXT_BYTES,
@@ -138,12 +139,6 @@ pub(crate) fn on_fired<'a>(
             .map(|_| ())
             .map_err(BusError::transport)
     })
-}
-
-/// Characters that show nothing or reorder what is around them, so two names could look alike.
-fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 pub(crate) fn check_context(field: &str, context: &str) -> Result<(), Error> {

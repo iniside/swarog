@@ -31,6 +31,8 @@ storeevents = { workspace = true }
 accountsevents = { workspace = true }
 # The purge sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }
+# The zero-width and direction characters an address may not hold.
+invisiblechars = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

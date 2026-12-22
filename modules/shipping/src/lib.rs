@@ -3,9 +3,11 @@
 //! moves it forward only, and `delivered` queues a fulfil job whose worker reports to
 //! `storeapi::Fulfillment` outside the status transaction. `store.order_paid` marks an order
 //! listable, `store.order_refunded` cancels an unshipped shipment, and `user.deleted` plants a
-//! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows.
+//! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows. The
+//! address book (`saved_addresses`) is the user's own list; an order keeps a copy of its address.
 
 mod address;
+mod address_book;
 mod admin;
 mod capabilities;
 pub mod conformance;
@@ -46,6 +48,21 @@ CREATE TABLE IF NOT EXISTS shipping.addresses (
 	country     text        NOT NULL,
 	phone       text        NOT NULL,
 	updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS shipping.saved_addresses (
+	id          text        CONSTRAINT saved_addresses_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	user_id     text        NOT NULL,
+	label       text        NOT NULL,
+	recipient   text        NOT NULL,
+	line1       text        NOT NULL,
+	line2       text        NOT NULL,
+	postal_code text        NOT NULL,
+	city        text        NOT NULL,
+	country     text        NOT NULL,
+	phone       text        NOT NULL,
+	is_default  boolean     NOT NULL,
+	created_at  timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
 CREATE TABLE IF NOT EXISTS shipping.status_records (
@@ -136,6 +153,14 @@ impl Module for ShippingModule {
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
+            )
+            .index(
+                "shipping.saved_addresses_user_idx",
+                "CREATE INDEX saved_addresses_user_idx ON shipping.saved_addresses (user_id, created_at, id)",
+            )
+            .index(
+                "shipping.saved_addresses_default_idx",
+                "CREATE UNIQUE INDEX saved_addresses_default_idx ON shipping.saved_addresses (user_id) WHERE is_default",
             )
             .index(
                 "shipping.fulfil_jobs_due_idx",
@@ -238,6 +263,8 @@ impl Module for ShippingModule {
     }
 }
 
+#[cfg(test)]
+mod address_book_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

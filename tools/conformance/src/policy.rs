@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use crate::input_inventory::{Exposure, InputKey};
+#[path = "policy_address_book.rs"]
+mod policy_address_book;
 #[path = "policy_review_drafts.rs"]
 mod policy_review_drafts;
 #[path = "policy_roadmaps.rs"]
@@ -880,6 +882,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.search", "req.module", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.search", "req.q", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
     ];
+    rows.extend(policy_address_book::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
@@ -4860,7 +4863,7 @@ fn shipping() -> Entry {
             (Convention::EnvValidation, na("shipping reads no environment variables")),
             (
                 Convention::InputByteCaps,
-                Stance::Applies(Fixture::InputByteCaps(vec![
+                Stance::Applies(Fixture::InputByteCaps(policy_address_book::with_cap_cases(vec![
                     CapCase {
                         name: "shipping set address recipient",
                         cap: shippingapi::MAX_RECIPIENT_BYTES,
@@ -4951,7 +4954,7 @@ fn shipping() -> Entry {
                         proves: &[],
                         probe: Arc::new(shipping::conformance::conformance_admin_status_key_rejected),
                     },
-                ])),
+                ]))),
             ),
             (
                 Convention::InfraOutage503,

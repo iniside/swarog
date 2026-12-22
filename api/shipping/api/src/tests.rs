@@ -13,16 +13,20 @@ fn method_names_are_distinct_and_counted() {
         .collect();
     let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
     assert_eq!(names.len(), ops.len());
-    assert_eq!(ops.len(), 4);
+    assert_eq!(ops.len(), 8);
 }
 
 #[test]
-fn every_method_is_retry_safe() {
+fn every_method_but_adding_and_deleting_an_address_is_retry_safe() {
     for op in [shipments_rpc::wire_ops(), delivery_rpc::wire_ops()]
         .into_iter()
         .flatten()
     {
-        assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
+        let expected = match op.method {
+            "shipping.addAddress" | "shipping.deleteAddress" => RetryMode::Never,
+            _ => RetryMode::OnceAfterReconnect,
+        };
+        assert_eq!(op.retry_mode, expected, "{}", op.method);
     }
 }
 
@@ -44,6 +48,10 @@ fn delivery_routes_are_user_authenticated() {
     let expected: BTreeMap<String, (String, String)> = [
         ("shipping.setAddress", "PUT", "/shipping/orders/{id}/address"),
         ("shipping.myShipments", "POST", "/shipping/shipments/list"),
+        ("shipping.myAddresses", "GET", "/shipping/addresses"),
+        ("shipping.addAddress", "POST", "/shipping/addresses"),
+        ("shipping.updateAddress", "PUT", "/shipping/addresses/{id}"),
+        ("shipping.deleteAddress", "DELETE", "/shipping/addresses/{id}"),
     ]
     .into_iter()
     .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
@@ -120,6 +128,28 @@ fn wire_types_round_trip() {
 }
 
 #[test]
+fn an_address_entry_names_every_field() {
+    let entry = serde_json::to_value(AddressEntry::default()).unwrap();
+    assert!(serde_json::from_value::<AddressEntry>(entry.clone()).is_ok());
+    for path in [
+        &["label"][..],
+        &["address"],
+        &["is_default"],
+        &["address", "line2"],
+        &["address", "phone"],
+    ] {
+        let mut cut = entry.clone();
+        let (last, parents) = path.split_last().unwrap();
+        let holder = parents.iter().fold(&mut cut, |v, key| &mut v[*key]);
+        holder.as_object_mut().unwrap().remove(*last).unwrap();
+        assert!(
+            serde_json::from_value::<AddressEntry>(cut).is_err(),
+            "{path:?} left out"
+        );
+    }
+}
+
+#[test]
 fn caps_are_positive_and_pinned() {
     for cap in [
         MAX_RECIPIENT_BYTES,
@@ -131,10 +161,12 @@ fn caps_are_positive_and_pinned() {
         MAX_IDEMPOTENCY_KEY_BYTES,
         MAX_SOURCE_BYTES,
         MAX_CURSOR_BYTES,
+        MAX_ADDRESS_LABEL_BYTES,
     ] {
         assert!(cap > 0);
     }
     assert_eq!(COUNTRY_CODE_BYTES, 2);
+    assert_eq!(MAX_SAVED_ADDRESSES, 10);
     assert_eq!(MAX_PAGE_LIMIT, 100);
     assert_eq!(DEFAULT_PAGE_LIMIT, 50);
     const { assert!(DEFAULT_PAGE_LIMIT > 0 && DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT) };

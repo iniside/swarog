@@ -223,7 +223,31 @@ pub(crate) async fn cleanup(pool: &PgPool, order_id: &str) {
         .unwrap();
 }
 
-async fn fire(svc: &Arc<Service>, pool: &PgPool, name: &str) {
+/// Waits until `calls` transactions are parked on the user's lock; `ended` tells that one ran past it.
+pub(crate) async fn wait_parked(pool: &PgPool, who: &Identity, calls: i64, ended: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let parked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+              AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('shipping.user/' || $1, 0)",
+        )
+        .bind(uid(who))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if parked >= calls {
+            return;
+        }
+        assert!(!ended(), "a call ran past the held user lock");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the calls never parked on the user lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+pub(crate) async fn fire(svc: &Arc<Service>, pool: &PgPool, name: &str) {
     let mut tx = pool.begin().await.unwrap();
     let handler = PurgeSweepHandler { svc: svc.clone() };
     let delivery = bus::Delivery {
@@ -286,6 +310,7 @@ async fn set_address_checks_the_address_and_the_caller() {
             phone: "1".repeat(shippingapi::MAX_PHONE_BYTES + 1),
             ..address("x")
         },
+        address("Jan\u{202e}"),
     ];
     for a in bad {
         let e = k.delivery.set_address(owner.clone(), id.clone(), a).await.unwrap_err();
@@ -461,26 +486,7 @@ async fn set_address_parked_behind_an_uncommitted_tombstone_sees_it() {
     let delivery = k.delivery.clone();
     let (who, order_id) = (doomed.clone(), id.clone());
     let racer = tokio::spawn(async move { delivery.set_address(who, order_id, address("Jan")).await });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let parked: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
-              AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('shipping.user/' || $1, 0))",
-        )
-        .bind(uid(&doomed))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if parked {
-            break;
-        }
-        assert!(!racer.is_finished(), "set_address ran past the uncommitted tombstone");
-        assert!(
-            std::time::Instant::now() < deadline,
-            "set_address never parked on the user lock"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_parked(&pool, &doomed, 1, || racer.is_finished()).await;
     purge.commit().await.unwrap();
 
     let e = racer.await.unwrap().unwrap_err();

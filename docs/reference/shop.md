@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
-| `shipping` (`modules/shipping`) | Delivery address, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `shipping` (`modules/shipping`) | Delivery address, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
 
@@ -48,7 +48,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
 
 1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
    product source and one currency. `PUT /shipping/orders/{id}/address` sets the delivery address; `shipping` checks the
-   order belongs to the caller. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
+   order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
+   of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
    returns where to send the customer. `CHECKOUT_TTL` (35 min, `modules/store/src/orders.rs:18`) is both the
    reservation expiry and the provider session expiry.
 2. **Payment.** The provider calls `POST /store/webhooks/{provider}`. The order moves only on a verified provider event
@@ -365,7 +366,7 @@ masked (SWG-525).
 ## Personal data
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
-  user's addresses; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
+  user's addresses, those of the orders and those of the address book; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

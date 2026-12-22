@@ -49,6 +49,10 @@ pub const SOURCE_ADMIN: &str = "admin";
 pub const SHIPMENT_SOURCES: [&str; 2] = [SOURCE_ERP, SOURCE_ADMIN];
 /// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
 pub const MAX_CURSOR_BYTES: usize = 256;
+/// Byte cap on `AddressEntry::label`.
+pub const MAX_ADDRESS_LABEL_BYTES: usize = 64;
+/// How many addresses one user's address book holds; one more is `Status::Conflict`.
+pub const MAX_SAVED_ADDRESSES: i64 = 10;
 /// Upper bound on the `limit` of `my_shipments`; a larger value is clamped to this.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size of `my_shipments` when `limit == 0`.
@@ -59,7 +63,8 @@ pub const DEFAULT_PAGE_LIMIT: i64 = 50;
 /// `recipient`, `line1`, `postal_code`, `city` and `country` are required: empty, or longer
 /// than their `MAX_*_BYTES` cap, is `Status::Invalid`. `line2` and `phone` are optional (empty
 /// allowed) but capped the same way. `country` must be exactly `COUNTRY_CODE_BYTES` ASCII
-/// uppercase letters.
+/// uppercase letters. A control, direction or zero-width character in any field is
+/// `Status::Invalid`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Address {
     pub recipient: String,
@@ -70,6 +75,28 @@ pub struct Address {
     /// ISO 3166-1 alpha-2 country code, two ASCII uppercase letters.
     pub country: String,
     pub phone: String,
+}
+
+/// What a user saves in the address book, all of it at once: a body that leaves a field out is
+/// refused, never read as empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressEntry {
+    /// The user's own name for the address; empty is allowed. Capped at `MAX_ADDRESS_LABEL_BYTES`
+    /// and held to the same characters as `Address`.
+    pub label: String,
+    pub address: Address,
+    /// `true` makes this the default in place of the current one. `false` never takes the default
+    /// away: the first address of a book is its default, and it stays so until another takes over.
+    pub is_default: bool,
+}
+
+/// One address of the caller's book. Exactly one address of a book that is not empty is the default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAddress {
+    pub id: String,
+    pub label: String,
+    pub address: Address,
+    pub is_default: bool,
 }
 
 /// One order's shipment. `tracking` is empty until a tracking number is recorded.
@@ -148,6 +175,47 @@ pub trait Delivery: Send + Sync {
     #[http(verb = "POST", path = "/shipping/shipments/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_shipments(&self, identity: Identity, cursor: String, limit: i64) -> Result<ShipmentPage, Error>;
+
+    /// The caller's address book, the default first and then the oldest first. An order keeps a copy
+    /// of its own address, so no write to the book changes an order.
+    #[http(verb = "GET", path = "/shipping/addresses", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_addresses(&self, identity: Identity) -> Result<Vec<SavedAddress>, Error>;
+
+    /// Saves a new address and answers it as saved. An `entry` that breaks the rules on
+    /// `AddressEntry` is `Status::Invalid`; a book that holds `MAX_SAVED_ADDRESSES` is
+    /// `Status::Conflict`. NOT `#[retry_safe]`: a replay would save it twice.
+    #[http(verb = "POST", path = "/shipping/addresses", auth = "user", success = 201)]
+    async fn add_address(&self, identity: Identity, entry: AddressEntry) -> Result<SavedAddress, Error>;
+
+    /// Replaces one address of the caller's book with `entry` and answers it as saved. Another
+    /// user's or an unknown id is `Status::NotFound`; a malformed `entry` is `Status::Invalid`.
+    #[http(
+        verb = "PUT",
+        path = "/shipping/addresses/{id}",
+        auth = "user",
+        success = 200,
+        path_args(address_id = "id")
+    )]
+    #[retry_safe]
+    async fn update_address(
+        &self,
+        identity: Identity,
+        address_id: String,
+        entry: AddressEntry,
+    ) -> Result<SavedAddress, Error>;
+
+    /// Removes one address of the caller's book. When it was the default, the oldest one left
+    /// becomes the default. Another user's or an unknown id is `Status::NotFound`. NOT
+    /// `#[retry_safe]`: a replay after a successful delete is a `Status::NotFound`.
+    #[http(
+        verb = "DELETE",
+        path = "/shipping/addresses/{id}",
+        auth = "user",
+        success = 204,
+        path_args(address_id = "id")
+    )]
+    async fn delete_address(&self, identity: Identity, address_id: String) -> Result<(), Error>;
 }
 
 #[cfg(test)]

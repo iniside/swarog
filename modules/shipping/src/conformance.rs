@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opsapi::{Identity, Status};
-use shippingapi::{Address, ShipmentStatus, SOURCE_ADMIN};
+use shippingapi::{Address, AddressEntry, ShipmentStatus, SOURCE_ADMIN};
 
 use async_trait::async_trait;
 use opsapi::Error;
@@ -133,6 +133,36 @@ pub fn conformance_address_phone_rejected(len: usize) -> bool {
         phone: text(len),
         ..address()
     })
+}
+
+/// Whether `add_address` and `update_address` refuse an entry whose `field` is `len` bytes; the two
+/// must agree.
+#[doc(hidden)]
+pub fn conformance_saved_address_rejected(field: &str, len: usize) -> bool {
+    let mut entry = AddressEntry {
+        label: String::new(),
+        address: address(),
+        is_default: false,
+    };
+    let slot = match field {
+        "label" => &mut entry.label,
+        "address.recipient" => &mut entry.address.recipient,
+        "address.line1" => &mut entry.address.line1,
+        "address.line2" => &mut entry.address.line2,
+        "address.postal_code" => &mut entry.address.postal_code,
+        "address.city" => &mut entry.address.city,
+        "address.phone" => &mut entry.address.phone,
+        other => panic!("no capped entry field {other:?}"),
+    };
+    *slot = text(len);
+    let replaced = entry.clone();
+    let added = rejected(|svc| async move { svc.add_address(Identity::user(PROBE_USER), entry).await });
+    let updated = rejected(|svc| async move {
+        svc.update_address(Identity::user(PROBE_USER), PROBE_ID.into(), replaced)
+            .await
+    });
+    assert_eq!(added, updated, "{field} at {len} bytes");
+    added
 }
 
 #[doc(hidden)]

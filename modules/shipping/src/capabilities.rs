@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
-use shippingapi::{Address, Delivery, Shipment, ShipmentPage, ShipmentStatus, Shipments};
+use shippingapi::{Address, AddressEntry, Delivery, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments};
 
 use crate::service::Service;
 
@@ -30,5 +30,26 @@ impl Delivery for Service {
 
     async fn my_shipments(&self, identity: Identity, cursor: String, limit: i64) -> Result<ShipmentPage, Error> {
         Service::my_shipments(self, identity, cursor, limit).await
+    }
+
+    async fn my_addresses(&self, identity: Identity) -> Result<Vec<SavedAddress>, Error> {
+        Service::my_addresses(self, identity).await
+    }
+
+    async fn add_address(&self, identity: Identity, entry: AddressEntry) -> Result<SavedAddress, Error> {
+        Service::add_address(self, identity, entry).await
+    }
+
+    async fn update_address(
+        &self,
+        identity: Identity,
+        address_id: String,
+        entry: AddressEntry,
+    ) -> Result<SavedAddress, Error> {
+        Service::update_address(self, identity, address_id, entry).await
+    }
+
+    async fn delete_address(&self, identity: Identity, address_id: String) -> Result<(), Error> {
+        Service::delete_address(self, identity, address_id).await
     }
 }

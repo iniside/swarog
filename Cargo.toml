@@ -242,6 +242,8 @@ members = [
     "shared/shell-assign",
     # AES-256-GCM sealing of stored secrets under a KEK, used by modules that store secrets.
     "shared/sealing",
+    # The characters a reader cannot see, refused in input by the review and shipping modules.
+    "shared/invisible-chars",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
     # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
@@ -514,6 +516,7 @@ lorefragment = { path = "shared/lore-fragment" }
 planmarkdown = { path = "shared/plan-markdown" }
 shellassign = { path = "shared/shell-assign" }
 sealing = { path = "shared/sealing" }
+invisiblechars = { path = "shared/invisible-chars" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

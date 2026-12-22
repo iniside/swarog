@@ -103,6 +103,11 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
+            sqlx::query("DELETE FROM shipping.saved_addresses WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(bus::Error::transport)?;
             sqlx::query("UPDATE shipping.purged_users SET swept_at = now() WHERE user_id = $1")
                 .bind(user_id)
                 .execute(&mut *conn)

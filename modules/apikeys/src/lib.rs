@@ -158,7 +158,8 @@ webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 // holds the public catalogue and what a signed-in customer does with their own account.
 const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
-accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount";
+accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
+shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteAddress";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

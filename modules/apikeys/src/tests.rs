@@ -79,6 +79,10 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_own_account_ops
         ("accounts.revokeSession", "user"),
         ("accounts.beginDelete", "user"),
         ("accounts.deleteAccount", "user"),
+        ("shipping.myAddresses", "user"),
+        ("shipping.addAddress", "user"),
+        ("shipping.updateAddress", "user"),
+        ("shipping.deleteAddress", "user"),
     ];
     assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
     for (method, auth) in pinned {
@@ -149,6 +153,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("review.drafts", PORTAL_ONLY),
     ("accounts.customerProfile", STOREFRONT_ONLY),
     ("accounts.updateCustomerProfile", STOREFRONT_ONLY),
+    ("shipping.myAddresses", STOREFRONT_ONLY),
+    ("shipping.addAddress", STOREFRONT_ONLY),
+    ("shipping.updateAddress", STOREFRONT_ONLY),
+    ("shipping.deleteAddress", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

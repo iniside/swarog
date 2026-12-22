@@ -93,6 +93,16 @@ pub(crate) async fn lock_user(conn: &mut sqlx::PgConnection, user_id: &str) -> R
     Ok(())
 }
 
+/// Takes the user's lock and tells whether the user still exists: `false` once `user.deleted` planted
+/// the tombstone. While the lock is held no tombstone can be planted.
+pub(crate) async fn lock_live_user(conn: &mut sqlx::PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+    lock_user(conn, user_id).await?;
+    sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM shipping.purged_users WHERE user_id = $1)")
+        .bind(user_id)
+        .fetch_one(conn)
+        .await
+}
+
 pub(crate) async fn emit_status(
     bus: &Bus,
     conn: &mut sqlx::PgConnection,
