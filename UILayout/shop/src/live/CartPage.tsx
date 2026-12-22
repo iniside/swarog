@@ -6,18 +6,15 @@ import { CartLine, OrderSummary } from '@kovan/ds/components/Commerce';
 import { Empty } from '../app/StateView';
 import { useI18n, useText } from '../i18n/core';
 import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
-import type { CartLine as Line } from './cart';
 import { cartText } from './cartText';
 import { localized } from './family';
-import { useCartCheck } from './useCartCheck';
+import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
 export function CartPage() {
   const { t, lang, moneyIn } = useI18n();
   const x = useText(cartText);
+  const { rows, currency, sum, blocked, changed, check, forget } = useCartRows();
   const lines = useCart((s) => s.lines);
-  const check = useCartCheck();
-  /** The price this page first drew for a line: what a change is measured from. */
-  const seen = useRef(new Map<string, { price: number; currency: string }>());
   const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   /** The place of a removed line, until focus has moved to what took it. */
@@ -40,37 +37,11 @@ export function CartPage() {
     (next ?? heading.current)?.focus();
   }, [lines]);
 
-  const rows = lines.map((line) => {
-    if (!seen.current.has(line.productId)) seen.current.set(line.productId, { price: line.price, currency: line.currency });
-    const answer = check.answers.get(line.productId);
-    const gone = check.asked.has(line.productId) && !answer?.onSale;
-    const soldOut = !gone && answer !== undefined && answer.available <= 0;
-    return {
-      line,
-      gone,
-      soldOut,
-      price: answer?.price ?? line.price,
-      currency: answer?.currency ?? line.currency,
-      was: answer && !gone && !soldOut ? seen.current.get(line.productId)! : undefined,
-      max: Math.min(answer && answer.available > 0 ? answer.available : MAX_QUANTITY, MAX_QUANTITY),
-    };
-  });
-  // One order takes one currency: that of the first line that can be bought.
-  const currency = (rows.find((row) => !row.gone && !row.soldOut) ?? rows[0])?.currency;
-  const counted = rows.filter((row) => !row.gone && !row.soldOut && row.currency === currency);
-  const sum = counted.reduce((total, row) => total + row.price * row.line.quantity, 0);
-
-  const priceChanged = (row: (typeof rows)[number]) => row.was !== undefined && (row.was.price !== row.price || row.was.currency !== row.currency);
-  const changed = rows.some((row) => row.gone || row.soldOut || priceChanged(row) || check.lowered[row.line.productId] !== undefined);
   const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : changed ? x.checkedChanged : x.checked;
-
-  const detail = (line: Line) =>
-    [...line.axes.map((a) => `${localized(a.axisLabel, lang, a.axis)}: ${localized(a.valueLabel, lang, a.value)}`), line.variant].filter(Boolean).join(' · ');
 
   const remove = (index: number, productId: string) => {
     removedAt.current = index;
-    seen.current.delete(productId);
-    check.forget(productId);
+    forget(productId);
     removeLine(productId);
   };
 
@@ -107,6 +78,9 @@ export function CartPage() {
                 const { line, gone, soldOut } = row;
                 const id = line.productId;
                 const name = localized(line.names, lang, line.name);
+                const detail = lineDetail(line, lang);
+                /** Tells the variants of one product apart in a control's name. */
+                const full = [name, detail].filter(Boolean).join(', ');
                 const buyable = !gone && !soldOut;
                 const lowered = check.lowered[id];
                 const notes = [
@@ -120,14 +94,14 @@ export function CartPage() {
                   <CartLine
                     key={id}
                     name={name}
-                    detail={detail(line)}
+                    detail={detail}
                     shape="neutral"
                     image={line.image}
                     price={buyable ? moneyIn(row.price * line.quantity, row.currency) : '—'}
                     note={
                       <div className="flex flex-col gap-1">
                         {buyable && <p className="type-small text-muted">{x.unit(moneyIn(row.price, row.currency))}</p>}
-                        <Link to={`/product/${encodeURIComponent(id)}`} aria-label={x.viewOf(name)} className="focus-ring w-fit rounded-sm type-small underline hover:text-accent">
+                        <Link to={`/product/${encodeURIComponent(id)}`} aria-label={x.viewOf(full)} className="focus-ring w-fit rounded-sm type-small underline hover:text-accent">
                           {x.view}
                         </Link>
                         {notes.map((note) => (
@@ -140,7 +114,7 @@ export function CartPage() {
                     quantity={
                       buyable ? (
                         <QuantityControl
-                          label={x.quantityOf(name)}
+                          label={x.quantityOf(full)}
                           value={line.quantity}
                           max={row.max}
                           onChange={(n) => {
@@ -148,13 +122,13 @@ export function CartPage() {
                             setQuantity(id, Math.min(n, row.max));
                           }}
                           refusal={(n) => (n === MAX_QUANTITY ? x.mostPerLine(n) : t.product.refusal(n))}
-                          decreaseLabel={x.lessOf(name)}
-                          increaseLabel={x.moreOf(name)}
+                          decreaseLabel={x.lessOf(full)}
+                          increaseLabel={x.moreOf(full)}
                         />
                       ) : null
                     }
                     actions={
-                      <Button variant="ghost" size="sm" data-remove aria-label={x.removeOf(name)} onClick={() => remove(index, id)}>
+                      <Button variant="ghost" size="sm" data-remove aria-label={x.removeOf(full)} onClick={() => remove(index, id)}>
                         {x.remove}
                       </Button>
                     }
@@ -169,7 +143,22 @@ export function CartPage() {
               rows={[{ label: x.delivery, value: x.deliveryLater, tone: 'muted' }]}
               totalLabel={x.sum}
               total={moneyIn(sum, currency!)}
-              // Step 6 puts the button to checkout here, as the summary's `footer`.
+              footer={
+                blocked ? (
+                  <div className="flex flex-col gap-2">
+                    <p id="cart-blocked" className="type-small text-warning">
+                      {x.blocked}
+                    </p>
+                    <Button size="lg" block disabled aria-describedby="cart-blocked">
+                      {x.checkout}
+                    </Button>
+                  </div>
+                ) : (
+                  <Link to="/checkout" className={buttonClass({ variant: 'primary', size: 'lg' })}>
+                    {x.checkout}
+                  </Link>
+                )
+              }
             />
           </div>
         </div>

@@ -57,6 +57,10 @@ The live cart (`src/live/cart.ts`) lives in the browser's local storage, shared 
 one source. The cart page asks `store` for the price and stock of its products (`POST /store/products/check`) and shows
 the server's; the storefront key needs `store.checkProducts`. A broken or older stored value is an empty cart.
 
+The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the email and
+address and the delivery method (`GET /store/delivery-methods`). It sends nothing: what was given stays in this tab's
+session storage and is cleared on sign-out or a change of user. Reviewing and paying are not built yet.
+
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 

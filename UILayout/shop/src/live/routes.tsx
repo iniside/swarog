@@ -13,6 +13,9 @@ import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
 import { CartPage } from './CartPage';
+import { AddressStep } from './checkout/AddressStep';
+import { DeliveryStep } from './checkout/DeliveryStep';
+import { StartPage } from './checkout/StartPage';
 import { Listing } from './Listing';
 import { Product } from './Product';
 import { Shell } from './Shell';
@@ -25,6 +28,9 @@ export const routes: RouteObject[] = [
       { path: '/products', element: <Listing /> },
       { path: '/product/:id', element: <Product /> },
       { path: '/cart', element: <CartPage /> },
+      { path: '/checkout', element: <StartPage /> },
+      { path: '/checkout/address', element: <AddressStep /> },
+      { path: '/checkout/delivery', element: <DeliveryStep /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },
       { path: '/forgot', element: <ForgotPage /> },

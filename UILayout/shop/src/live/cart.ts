@@ -9,7 +9,8 @@ import type { LiveFamily, LiveLabelledAxis, LiveVariant, LocalText, ProductCheck
 /** The server's limits of one order (`api/store`: MAX_CART_LINES, MAX_LINE_QUANTITY). */
 export const MAX_LINES = 50;
 export const MAX_QUANTITY = 1000;
-export const CART_KEY = 'kovan-cart';
+/** Not the mock demo's key: both builds can be served from one origin. */
+export const CART_KEY = 'kovan-live-cart';
 
 export interface CartLine {
   productId: string;
@@ -151,20 +152,27 @@ export function removeLine(productId: string) {
 
 /**
  * Takes over the server's price and lowers a quantity above the stock. A line that cannot be bought
- * now is left as it is. Answers the lowered quantities by product id.
+ * now is left as it is. A line now priced in another currency than the rest keeps its stored price,
+ * so the cart stays in one currency. Answers the lowered quantities by product id.
  */
 export function applyCheck(checks: ProductCheck[]): Record<string, number> {
   const answers = new Map(checks.map((check) => [check.productId, check]));
   const lowered: Record<string, number> = {};
   let changed = false;
-  const lines = useCart.getState().lines.map((line) => {
+  const current = useCart.getState().lines;
+  const stayed = current.some((line) => {
+    const check = answers.get(line.productId);
+    return check?.onSale && check.available > 0 && check.currency === line.currency;
+  });
+  const lines = current.map((line) => {
     const check = answers.get(line.productId);
     if (!check || !check.onSale || check.available <= 0) return line;
     const quantity = Math.min(line.quantity, check.available);
     if (quantity < line.quantity) lowered[line.productId] = quantity;
-    if (quantity === line.quantity && check.price === line.price && check.currency === line.currency) return line;
+    const priced = stayed && check.currency !== line.currency ? line : check;
+    if (quantity === line.quantity && priced.price === line.price && priced.currency === line.currency) return line;
     changed = true;
-    return { ...line, quantity, price: check.price, currency: check.currency };
+    return { ...line, quantity, price: priced.price, currency: priced.currency };
   });
   if (changed) save(lines);
   return lowered;

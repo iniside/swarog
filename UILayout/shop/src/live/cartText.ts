@@ -35,6 +35,8 @@ export const cartText = {
     delivery: 'Delivery',
     deliveryLater: 'Not counted yet',
     sum: 'Sum of products',
+    checkout: 'Go to checkout',
+    blocked: 'Remove the lines that cannot be ordered to go on.',
   },
   pl: {
     cart: 'Koszyk',
@@ -72,5 +74,7 @@ export const cartText = {
     delivery: 'Dostawa',
     deliveryLater: 'Jeszcze nie doliczona',
     sum: 'Suma za produkty',
+    checkout: 'Przejdź do zamówienia',
+    blocked: 'Usuń pozycje, których nie można zamówić, by przejść dalej.',
   },
 };

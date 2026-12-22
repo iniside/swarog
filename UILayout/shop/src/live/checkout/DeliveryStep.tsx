@@ -1,0 +1,89 @@
+import { useEffect } from 'react';
+import { Link } from 'react-router';
+import { Button, buttonClass } from '@kovan/ds/components/Button';
+import { Radio } from '@kovan/ds/components/Choice';
+import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
+import { useI18n, useText } from '../../i18n/core';
+import { useAsync } from '../../lib/useAsync';
+import { listDeliveryMethods, priceFor } from '../delivery';
+import type { DeliveryMethod } from '../delivery';
+import { localized } from '../family';
+import { useCartRows } from '../useCartRows';
+import { setDraft, useDraft } from './draft';
+import { CheckoutLayout, Gate, retrying } from './Frame';
+import { checkoutText } from './text';
+
+export function DeliveryStep() {
+  const x = useText(checkoutText);
+  const cart = useCartRows();
+  const methods = useAsync(listDeliveryMethods, []);
+  const { method } = useDraft();
+  const offered = methods.status === 'ready' ? methods.data.filter((m) => m.currency === cart.currency) : undefined;
+  const chosen = offered?.find((m) => m.key === method);
+  // Until the check answers, the currency is the stored one and may not be the order's.
+  const confirmed = cart.check.status === 'done';
+  const none = offered?.length === 0;
+  // The server takes an order without a method only when none is on in its currency (D3).
+  const delivery = none ? (confirmed ? null : undefined) : chosen && priceFor(chosen, cart.sum);
+  return (
+    <Gate step="delivery" cart={cart}>
+      <CheckoutLayout step="delivery" title={x.deliveryTitle} cart={cart} delivery={delivery}>
+        {(methods.status === 'loading' || (none && cart.check.status === 'checking')) && <Skeleton className="h-40 w-full" label={x.loading} />}
+        {methods.status === 'error' && (
+          <div role="alert">
+            <Banner tone="danger" title={x.methodsFailed} action={<Button variant="secondary" onClick={retrying(methods.reload)}>{x.retry}</Button>}>
+              {x.methodsFailedBody}
+            </Banner>
+          </div>
+        )}
+        {offered && (confirmed || !none) && <Methods offered={offered} sum={cart.sum} confirmed={confirmed} />}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <Link to="/checkout/address" className={buttonClass({ variant: 'ghost' })}>
+            {x.back}
+          </Link>
+          {/* Step 7 makes this the way to the review page. */}
+          <div className="flex flex-col items-end gap-2">
+            <Button size="lg" disabled aria-describedby="review-soon">
+              {x.review}
+            </Button>
+            <p id="review-soon" className="max-w-prose type-small text-muted">
+              {x.reviewSoon}
+            </p>
+          </div>
+        </div>
+      </CheckoutLayout>
+    </Gate>
+  );
+}
+
+function Methods({ offered, sum, confirmed }: { offered: DeliveryMethod[]; sum: number; confirmed: boolean }) {
+  const x = useText(checkoutText);
+  const { lang, moneyIn } = useI18n();
+  const { method } = useDraft();
+  // Kept while it is still offered; a single method needs no picking.
+  const next = offered.length === 0 ? null : offered.some((m) => m.key === method) ? method : offered.length === 1 ? offered[0]!.key : undefined;
+  useEffect(() => {
+    if (confirmed && next !== method) setDraft({ method: next });
+  }, [confirmed, next, method]);
+
+  if (offered.length === 0) return <p>{x.noCharge}</p>;
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-2 type-title">{x.methods}</legend>
+      {offered.map((m) => {
+        const price = priceFor(m, sum);
+        const free = m.freeFrom === undefined || m.price === 0 ? '' : price === 0 ? x.reached : `${x.freeFrom(moneyIn(m.freeFrom, m.currency))} ${x.missing(moneyIn(m.freeFrom - sum, m.currency))}`;
+        return (
+          <Radio
+            key={m.key}
+            name="checkout-delivery"
+            checked={method === m.key}
+            onChange={() => setDraft({ method: m.key })}
+            label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : moneyIn(price, m.currency)}`}
+            hint={[x.days(m.estimatedDays), free].filter(Boolean).join(' ')}
+          />
+        );
+      })}
+    </fieldset>
+  );
+}

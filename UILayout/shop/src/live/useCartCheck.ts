@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { applyCheck, useCart } from './cart';
+import { applyCheck, CART_KEY, useCart } from './cart';
 import { checkProducts } from './catalog';
 import type { ProductCheck } from './catalog';
 
@@ -14,7 +14,7 @@ export interface CartCheck {
   forget: (productId: string) => void;
 }
 
-/** Asks the server about the cart's products: on opening, when the products change and when the page is shown again. */
+/** Asks the server about the cart's products: on opening, when the products change, when another tab writes the cart and when the page is shown again. */
 export function useCartCheck(): CartCheck {
   const ids = useCart((s) => s.lines.map((line) => line.productId).sort().join('\n'));
   const [tick, setTick] = useState(0);
@@ -40,8 +40,16 @@ export function useCartCheck(): CartCheck {
     const shown = () => {
       if (document.visibilityState === 'visible') setTick((n) => n + 1);
     };
+    // A check that changes nothing writes nothing, so two tabs do not keep asking each other.
+    const written = (event: StorageEvent) => {
+      if (event.key === CART_KEY) setTick((n) => n + 1);
+    };
     document.addEventListener('visibilitychange', shown);
-    return () => document.removeEventListener('visibilitychange', shown);
+    window.addEventListener('storage', written);
+    return () => {
+      document.removeEventListener('visibilitychange', shown);
+      window.removeEventListener('storage', written);
+    };
   }, []);
   return {
     ...state,

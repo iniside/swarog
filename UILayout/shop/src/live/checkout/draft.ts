@@ -1,0 +1,94 @@
+/**
+ * What the checkout holds before the order is made: kept in this tab only (session storage), since it
+ * is personal data on a possibly shared computer, and cleared on sign-out and when the user changes.
+ * Nothing of it is sent from these pages. "Order and pay" (step 7 of the cart and checkout plan) reads
+ * `email`, `address`, `save` and `method` from here; the guest it makes takes a visitor's draft over.
+ */
+import { create } from 'zustand';
+import type { Address } from '../account/addresses';
+import { ADDRESS_KEYS, ENTRY_KEYS } from '../account/addressFields';
+import type { Fields } from '../account/addressFields';
+import { session } from '../account/session';
+import type { AccountState } from '../account/session';
+
+export const DRAFT_KEY = 'kovan-live-checkout';
+
+export interface Draft {
+  /** The user it belongs to; empty for a visitor who is not signed in. */
+  owner: string;
+  /** The visitor chose to go on without an account. */
+  guest?: boolean;
+  email?: string;
+  /** The typed address as typed. */
+  typed?: Fields;
+  /** The saved address picked instead of typing one. */
+  savedId?: string;
+  /** Put the typed address into the book when ordering. */
+  save?: boolean;
+  /** The address the customer went on with; absent after any change until they go on again. */
+  address?: Address;
+  /** The delivery method's key; null when the shop has none in the cart's currency. */
+  method?: string | null;
+}
+
+const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const optional = (value: unknown, type: 'string' | 'boolean') => value === undefined || typeof value === type;
+const strings = (value: unknown, keys: string[]) => object(value) && keys.every((key) => typeof value[key] === 'string');
+
+/** A stored value that is broken or of another shape is no draft. */
+export function parseDraft(stored: string | null): Draft {
+  try {
+    const value = JSON.parse(stored ?? 'null') as unknown;
+    if (
+      object(value) &&
+      typeof value.owner === 'string' &&
+      optional(value.guest, 'boolean') &&
+      optional(value.email, 'string') &&
+      optional(value.savedId, 'string') &&
+      optional(value.save, 'boolean') &&
+      (value.typed === undefined || strings(value.typed, ENTRY_KEYS)) &&
+      (value.address === undefined || strings(value.address, ADDRESS_KEYS)) &&
+      (value.method === null || optional(value.method, 'string'))
+    )
+      return value as unknown as Draft;
+  } catch {
+    // Not JSON.
+  }
+  return { owner: '' };
+}
+
+function stored(): Draft {
+  try {
+    return parseDraft(sessionStorage.getItem(DRAFT_KEY));
+  } catch {
+    return { owner: '' };
+  }
+}
+
+export const useDraft = create<Draft>()(() => stored());
+
+// Storage can be refused; the draft then lives in memory.
+function replace(draft: Draft) {
+  useDraft.setState(draft, true);
+  try {
+    if (Object.keys(draft).length === 1 && draft.owner === '') sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+export const setDraft = (part: Partial<Draft>) => replace({ ...useDraft.getState(), ...part });
+export const clearDraft = (owner = '') => replace({ owner });
+
+/** What a visitor typed goes with them into their account; what a user typed stays with that user. */
+function follow({ status, userId }: AccountState) {
+  const { owner } = useDraft.getState();
+  if (status === 'signedIn' && owner !== userId) {
+    if (owner === '') setDraft({ owner: userId });
+    else clearDraft(userId);
+  } else if ((status === 'signedOut' || status === 'off') && owner !== '') clearDraft();
+}
+
+session.state.subscribe(follow);
+follow(session.state.getState());
