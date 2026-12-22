@@ -37,8 +37,8 @@ fi
 
 run_modules --profile profile-shop
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-shop ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping notifications erp shop")" ]; then
-  pass "profile-shop resolves to base + store + shipping + notifications + erp + shop"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping notifications mail erp shop")" ]; then
+  pass "profile-shop resolves to base + store + shipping + notifications + mail + erp + shop"
 else
   fail "profile-shop: rc=$rc out=$out err=$err"
 fi
@@ -166,6 +166,21 @@ if [ "$(grep -c '^STORE_RETURN_ORIGINS=' "$f")" = 1 ] && grep -qx 'STORE_RETURN_
 else
   fail "STORE_RETURN_ORIGINS not appended: log=$log keys=$(keys_of "$f")"
 fi
+
+f="$tmp/oldmail.env"
+swarog_env_write --target compose --file "$f" --host s.example --features profile-shop >/dev/null 2>&1
+grep -v '^MAIL_' "$f" >"$f.old" && mv "$f.old" "$f"
+swarog_env_write --target compose --file "$f" --host s.example --features profile-shop >/dev/null 2>&1
+swarog_env_write --target compose --file "$f" --host s.example --features profile-shop >/dev/null 2>&1
+if [ "$(grep '^MAIL_' "$f")" = "$(printf 'MAIL_PROVIDER=log\nMAIL_FROM=noreply@localhost')" ]; then
+  pass "an existing profile-shop env file without MAIL_* gets the log provider, once"
+else
+  fail "MAIL_* not appended: keys=$(keys_of "$f")"
+fi
+grep -v '^MAIL_FROM=' "$f" | sed 's/^MAIL_PROVIDER=.*/MAIL_PROVIDER=smtp/' >"$f.old" && mv "$f.old" "$f"
+before="$(cat "$f")"
+swarog_env_write --target compose --file "$f" --host s.example --features profile-shop >/dev/null 2>&1
+[ "$(cat "$f")" = "$before" ] && pass "a chosen MAIL_PROVIDER is left alone" || fail "MAIL_* changed beside a chosen provider"
 
 f="$tmp/lore.env"
 swarog_env_write --target compose --file "$f" --host lore.example --features profile-lorehub >/dev/null 2>&1

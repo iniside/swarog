@@ -1,10 +1,11 @@
 //! The shop page's session routes under `/accounts/session`: register, sign in, guest, refresh, sign
-//! out and change the password. Each answers only the access token; the refresh token is an HttpOnly cookie scoped to
-//! these routes, so no script ever holds it. They exist only when `ACCOUNTS_SHOP_*` is set
+//! out, change the password and set a forgotten one by mail. A session is answered as its access token only; the
+//! refresh token is an HttpOnly cookie scoped to these routes, so no script ever holds it. They exist only when `ACCOUNTS_SHOP_*` is set
 //! ([`ShopConfig`]). [`guard`] wraps every route of [`router`].
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use accountsapi::grant_types::{GUEST, PASSWORD, REFRESH_TOKEN};
 use axum::body::Bytes;
@@ -17,12 +18,14 @@ use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use opsapi::{Error, Status};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
 use super::revoke::end_login;
 use super::token::has_content_type;
 use super::{cookie_at, security_headers, well_formed_token, LoginLimiter};
 use crate::epic_oauth::bearer;
 use crate::service_customer::is_email;
+use crate::service_reset::dead_link;
 use crate::{guest, normalize_email, oidc, store, LoginClient, RefreshPresenter, Service, INVALID_CLIENT};
 
 pub(crate) const PREFIX: &str = "/accounts/session";
@@ -31,6 +34,11 @@ pub(crate) const REFRESH_COOKIE: &str = "swarog_shop_refresh";
 /// after a CORS preflight, which nothing here answers.
 pub(crate) const MARKER_HEADER: &str = "x-swarog-session";
 const MAX_BODY_BYTES: usize = 8 * 1024;
+/// A link in a mail stays well inside a mail's own limits.
+const MAX_BASE_URL_BYTES: usize = 1024;
+/// How many reset requests are worked on at once, and how long one may take.
+const RESET_SLOTS: usize = 8;
+const RESET_BUDGET: Duration = Duration::from_secs(10);
 
 const CLIENT_ID_ENV: &str = "ACCOUNTS_SHOP_CLIENT_ID";
 const ORIGINS_ENV: &str = "ACCOUNTS_SHOP_ORIGINS";
@@ -89,7 +97,7 @@ impl ShopConfig {
         let Some(base_url) = parse_base_url(base_url) else {
             anyhow::bail!(
                 "invalid {BASE_URL_ENV} {base_url:?}: must be a canonical http or https URL ending in /, \
-                 with no user, query or fragment"
+                 with no user, query or fragment and at most {MAX_BASE_URL_BYTES} bytes"
             );
         };
         if !origins.contains(&base_url.origin().ascii_serialization()) {
@@ -117,6 +125,7 @@ fn parse_base_url(raw: &str) -> Option<url::Url> {
             && u.fragment().is_none()
             && u.path().ends_with('/')
             && u.as_str() == raw
+            && raw.len() <= MAX_BASE_URL_BYTES
     })
 }
 
@@ -125,6 +134,7 @@ struct Shop {
     cookie_secure: bool,
     limiter: Arc<LoginLimiter>,
     config: ShopConfig,
+    reset_slots: Arc<Semaphore>,
 }
 
 /// Every session route, behind [`guard`]. A layer wraps only the routes added before it, so a new route goes
@@ -135,6 +145,7 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         cookie_secure,
         limiter,
         config,
+        reset_slots: Arc::new(Semaphore::new(RESET_SLOTS)),
     });
     Router::new()
         .route("/accounts/session/register", post(register))
@@ -143,6 +154,8 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         .route("/accounts/session/refresh", post(refresh))
         .route("/accounts/session/logout", post(logout))
         .route("/accounts/session/password", post(change_password))
+        .route("/accounts/session/password/reset-request", post(request_reset))
+        .route("/accounts/session/password/reset", post(reset_password))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(shop.clone(), guard))
         .layer(middleware::from_fn(security_headers))
@@ -323,6 +336,17 @@ struct PasswordBody {
 }
 
 #[derive(Deserialize)]
+struct ResetRequestBody {
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct ResetBody {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Deserialize)]
 struct EmptyBody {}
 
 /// The public name of a new customer: the one given, else a neutral one. A name holding the email is
@@ -453,7 +477,7 @@ async fn refresh(
 }
 
 /// Changes the bearer's password. Every session of the user ends, this page's included, and the answer is
-/// a new one. A 401 is about the bearer alone; a wrong current password is a 403.
+/// a new one. A 401 is about the bearer or a suspended account; a wrong current password is a 403.
 async fn change_password(
     State(shop): State<Arc<Shop>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -486,6 +510,67 @@ async fn change_password(
             .await
     })
     .await
+}
+
+/// Asks for a mail with a reset link. The answer is the same for every address, and it is given before any work on
+/// the address starts: a task does that work, so nothing about an account can delay or change the answer. A task
+/// lost to a restart sends nothing, and the customer asks again.
+async fn request_reset(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "password reset request";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let form: ResetRequestBody = match parse(&body) {
+        Ok(form) => form,
+        Err(e) => return refused(WHAT, e),
+    };
+    let email = normalize_email(&form.email);
+    if !is_email(&email) {
+        return refused(WHAT, Error::invalid("not an email address"));
+    }
+    let Ok(slot) = shop.reset_slots.clone().try_acquire_owned() else {
+        return refused(WHAT, Error::unavailable("too many reset requests"));
+    };
+    tokio::spawn(async move {
+        let _slot = slot;
+        let work = shop.svc.mail_reset_link(&email, &shop.config.base_url);
+        match tokio::time::timeout(RESET_BUDGET, work).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!(err = %e, "shop {WHAT} failed: no mail was sent"),
+            Err(_) => tracing::error!("shop {WHAT} took over {RESET_BUDGET:?}: no mail was sent"),
+        }
+    });
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// Sets a new password through a mailed token and signs nobody in. The cookie stays as it is: it may be another
+/// account's, and a session of this one is over.
+async fn reset_password(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "password reset";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let form: ResetBody = match parse(&body) {
+        Ok(form) => form,
+        Err(e) => return refused(WHAT, e),
+    };
+    if !well_formed_token(&form.token) {
+        return refused(WHAT, dead_link());
+    }
+    match shop.svc.reset_password_by_token(&form.token, form.new_password).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => refused(WHAT, e),
+    }
 }
 
 /// Ends the cookie's login and clears the cookie; a browser with no live login is signed out already.

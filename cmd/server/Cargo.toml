@@ -38,8 +38,8 @@ profile-full = ["config", "characters", "inventory", "audit", "rating", "match",
 profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications", "webhooks"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
-# desc: a real-world shop: the store with its payment providers, shipping, its notices and the ERP sync
-profile-shop = ["store", "shipping", "notifications", "erp", "shop"]
+# desc: a real-world shop: the store with its payment providers, shipping, its notices, outbound mail and the ERP sync
+profile-shop = ["store", "shipping", "notifications", "mail", "erp", "shop"]
 config = ["dep:config"]
 characters = ["dep:characters", "config"]
 inventory = ["dep:inventory", "characters", "config"]

@@ -745,6 +745,46 @@ fn lock_timeout_message_names_the_advisory_lock_for_the_acquisition() {
     assert!(msg.contains("60s"), "{msg}");
 }
 
+/// `has_subscriber` answers for the exact contract, and a retired subscription reads nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn has_subscriber_sees_live_subscriptions_of_the_contract() {
+    let Some(pool) = test_pool().await else { return };
+    let topic = unique_topic("has-subscriber");
+    let read = |version: i32| {
+        sqlx::query_scalar::<_, bool>("SELECT asyncevents.has_subscriber($1, $2)")
+            .bind(topic)
+            .bind(version)
+            .fetch_one(&pool)
+    };
+    let mut seen = vec![read(1).await.unwrap()];
+    sqlx::query(
+        "INSERT INTO asyncevents.subscriptions \
+           (subscription_id, topic, contract_version, state, cursor_generation, cursor_xid, cursor_tie, \
+            spec_hash, start_kind, updated_at) \
+         VALUES ($1, $1, 1, 'active', 0, '0'::xid8, 0, 'test', 'genesis', now())",
+    )
+    .bind(topic)
+    .execute(&pool)
+    .await
+    .unwrap();
+    seen.extend([read(1).await.unwrap(), read(2).await.unwrap()]);
+    for state in ["paused", "retired"] {
+        sqlx::query("UPDATE asyncevents.subscriptions SET state = $2 WHERE subscription_id = $1")
+            .bind(topic)
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        seen.push(read(1).await.unwrap());
+    }
+    sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(seen, [false, true, false, true, false]);
+}
+
 #[test]
 fn lock_timeout_message_names_a_relation_wait_for_append_event_not_the_advisory_lock() {
     // `append_event`'s body mentions `pg_advisory_xact_lock_shared`; it must not

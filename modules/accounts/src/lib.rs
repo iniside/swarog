@@ -47,6 +47,7 @@
 //! `user.registered` is emitted via `bus::emit_tx` INSIDE the registration store
 //! transaction — the event is durable iff the user row is.
 
+mod account_mail;
 mod admin;
 mod admin_client_label;
 mod clients;
@@ -67,6 +68,7 @@ mod service_customer;
 mod service_password;
 mod service_pats;
 mod service_profile;
+mod service_reset;
 mod signing_keys;
 mod store;
 mod web;
@@ -2405,9 +2407,9 @@ fn agent_summary(row: store::AgentRow, suspended: bool, own: Option<&str>) -> ac
 }
 
 // ============================================================================
-// Durable prune reaction — refresh tokens, token families, delete tickets, browser sessions
-// and revocations all carry a TTL filtered on read, so accounts reacts to the seeded daily
-// `accounts-sessions-prune` schedule and deletes the expired rows of all five on the
+// Durable prune reaction — refresh tokens, token families, delete tickets, browser sessions,
+// revocations, one-time tokens and address quotas all carry a TTL filtered on read, so accounts reacts to the
+// seeded daily `accounts-sessions-prune` schedule and deletes the expired rows of them all on the
 // DELIVERY tx (exactly-once with the checkpoint advance); the same fire retires the
 // `retiring` signing keys past `signing_keys::RETIRE_AFTER`.
 // Copied from audit's prune: subscribe raw by the CONTRACT descriptor's topic const, no
@@ -2469,6 +2471,7 @@ impl TxHandler for PruneHandler {
                 .prune_expired_revocations(conn)
                 .await
                 .map_err(BusError::transport)?;
+            self.svc.store.prune_one_time(conn).await.map_err(BusError::transport)?;
             self.svc
                 .tokens
                 .retire_signing_keys(conn)
@@ -2550,6 +2553,7 @@ impl Accounts {
             .migration(PAT_MIGRATIONS)
             .sql(OAUTH_STATES_DDL.as_str())
             .sql(store::customer::CUSTOMER_PROFILES_DDL.as_str())
+            .sql(store::one_time::ONE_TIME_DDL)
             // A second, DB-level constraint on `users` itself (see the claim-coverage
             // check below): `accounts.handles` decides freeness at mint time, this index
             // backs `user_by_handle`'s lookup and still refuses a duplicate pair.

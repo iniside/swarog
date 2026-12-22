@@ -9,6 +9,7 @@ use sqlx::{PgConnection, PgPool};
 
 mod agents;
 pub(crate) mod customer;
+pub(crate) mod one_time;
 mod passwords;
 mod pats;
 mod profile;
@@ -799,6 +800,8 @@ impl Store {
 
     /// Replaces the stored hash of every `password` identity of a user on the caller's
     /// tx, answering their emails (sorted); empty when the user signs in with no password.
+    /// The user's one-time tokens end with the old password, so the caller holds the user row
+    /// locked: a token written meanwhile is then either deleted here or newer than this hash.
     pub async fn set_password_hash_tx(
         &self,
         conn: &mut PgConnection,
@@ -806,7 +809,8 @@ impl Store {
         secret_hash: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
         let mut emails: Vec<String> = sqlx::query_scalar(
-            "UPDATE accounts.identities SET secret_hash = $3 \
+            "WITH ended AS (DELETE FROM accounts.one_time_tokens WHERE user_id = $2::uuid) \
+             UPDATE accounts.identities SET secret_hash = $3 \
               WHERE provider = $1 AND user_id = $2::uuid \
              RETURNING subject",
         )

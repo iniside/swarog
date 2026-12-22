@@ -12,7 +12,16 @@ use crate::web::shop::{self, ShopConfig, MARKER_HEADER, REFRESH_COOKIE};
 
 const ORIGIN: &str = "https://shop.test";
 const AGENT: &str = "KovanBrowser/1.0";
-const ROUTES: [&str; 6] = ["register", "login", "guest", "refresh", "logout", "password"];
+const ROUTES: [&str; 8] = [
+    "register",
+    "login",
+    "guest",
+    "refresh",
+    "logout",
+    "password",
+    "password/reset-request",
+    "password/reset",
+];
 
 fn config(client_id: &str) -> ShopConfig {
     ShopConfig::parse(
@@ -177,6 +186,12 @@ fn settings_are_all_or_nothing_and_malformed_ones_are_refused() {
         (id, origins, "https://shop.test/kovan", "ACCOUNTS_SHOP_BASE_URL"),
         (id, origins, "https://shop.test/?a=/", "ACCOUNTS_SHOP_BASE_URL"),
         (id, origins, "/kovan/", "ACCOUNTS_SHOP_BASE_URL"),
+        (
+            id,
+            origins,
+            &format!("https://shop.test/{}/", "a".repeat(1024)),
+            "ACCOUNTS_SHOP_BASE_URL",
+        ),
         (id, origins, "https://other.test/", "ACCOUNTS_SHOP_BASE_URL"),
     ] {
         let Err(err) = ShopConfig::parse(id, origins, base) else {
@@ -606,7 +621,7 @@ impl tracing::Subscriber for Logs {
 }
 
 /// What is traced on this thread until the guard drops.
-fn captured_logs() -> (Arc<Mutex<String>>, impl Sized) {
+pub(super) fn captured_logs() -> (Arc<Mutex<String>>, impl Sized) {
     let logs = Arc::new(Mutex::new(String::new()));
     let subscriber = tracing::subscriber::set_default(Logs(logs.clone()));
     // With one dispatcher alive, tracing asks the thread that first meets a log line, which may be another

@@ -24,7 +24,7 @@ The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `stor
 stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
-`erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
+`mail` (password reset), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-7`).
 
 ### The split

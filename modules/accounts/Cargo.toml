@@ -24,6 +24,11 @@ edge = { workspace = true }
 accountsapi = { workspace = true }
 accountsrpc = { workspace = true }
 accountsevents = { workspace = true }
+# The mail command's contract: accounts writes the mail, `mail` sends it.
+mailevents = { workspace = true }
+# The unread-mail counter rides core/metrics' registry.
+metrics = { workspace = true }
+prometheus = { workspace = true }
 # The shape of a repository's `resource_id`, which a personal access token that reports must name.
 lorehubapi = { workspace = true }
 # The authz query a token exchange asks, taken by try_require.
@@ -77,4 +82,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 # Self-minted RS256 test JWTs + a local JWKS fixture (NO live Epic calls): an RSA
 # key is generated in-test, exported as PKCS#8 PEM for jsonwebtoken and as (n, e)
 # for the JWKS document — the port of Go's accounts_test.go buildJWKS approach.
+# `mail` parses a recipient with lettre: the test that every address we mail passes it uses the same parser.
+lettre = { workspace = true }
 rsa = { version = "0.9", features = ["pem"] }

@@ -80,6 +80,29 @@ impl Store {
             .await
     }
 
+    /// Records that the user proved `email`, which the caller read as their contact email under the user row
+    /// lock. An address verified before keeps its time.
+    pub async fn verify_contact_email_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        email: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO accounts.customer_profiles AS c (user_id, contact_email, email_verified_at) \
+             VALUES ($1::uuid, $2, now()) \
+             ON CONFLICT (user_id) DO UPDATE \
+                SET email_verified_at = CASE WHEN c.contact_email = EXCLUDED.contact_email \
+                                             THEN coalesce(c.email_verified_at, now()) ELSE now() END, \
+                    contact_email = EXCLUDED.contact_email, updated_at = now()",
+        )
+        .bind(user_id)
+        .bind(email)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     /// Saves `details` as the whole profile of a user whose row the caller has locked, answering when its
     /// contact email was verified: a changed one is not.
     pub async fn save_customer_tx(

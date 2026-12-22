@@ -269,7 +269,9 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
 | `POST /accounts/session/logout` | `{}` | 204, the session ended and the cookie cleared |
-| `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer, 403 for a wrong current password, 409 for an account without a password |
+| `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer or a suspended account, 403 for a wrong current password, 409 for an account without a password |
+| `POST /accounts/session/password/reset-request` | `email` | 202 with no body, whoever the address belongs to; 400 for what is not an email |
+| `POST /accounts/session/password/reset` | `token`, `new_password` | 204 and no session. 400 for a password the rule refuses, which leaves the token usable; 404 for a token that is used, replaced, expired or unknown |
 
 - A 200 is `{user_id, token, access_expires_in_secs}`; an error is the operations' `{status, err}`.
 - A request needs one `Origin` from the list and the header `X-Swarog-Session: 1` (else 403), and
@@ -282,7 +284,25 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 - Two refreshes of one cookie within 30 seconds get the same successor; a later reuse ends the session.
 - A new sign-in ends the session the browser held. The page finds its own session in `listSessions` by the `sid` of its
   access token.
+- No answer of the password routes clears the cookie; after a reset `refresh` does, since the session is over.
 - Without a `display_name` the public name is `customer:<random>`; one that contains the email is refused.
+
+### Reset by mail
+
+- The link in the mail is `<ACCOUNTS_SHOP_BASE_URL>#/reset?token=<43 characters>`, for example
+  `https://shop.example/kovan/#/reset?token=...`: the shop's hash route `/reset`, so the token is in the fragment and reaches
+  no server log. `shop_link` (`modules/accounts/src/account_mail.rs`) builds it for any page.
+- A token lives 30 minutes and works once. A newer one, a password change and an operator's reset end it. Completing a reset
+  ends every session and verifies the contact email if the mail went to it.
+- The request is answered before its work starts, so neither the answer nor its time tells whether the address has an account.
+  The work counts the address, stores the token (`accounts.one_time_tokens`, a digest) and appends `mail.send_requested` in one
+  transaction. Only an account that signs in with that email and a password, and is not suspended, gets a mail.
+- One address may be asked for 3 mails in 30 minutes, known or not (`accounts.address_quotas`, a digest of the address);
+  a request over that is answered alike and sends nothing. `accounts-sessions-prune` removes old tokens and counts.
+- The mail is plain text in the profile's language, English when none is set.
+- The deployment needs the `mail` module (`profile-shop` has it, `mail-svc` in a split). When no module reads the command,
+  the answer stays the same and nothing is sent: every counted request logs an error and adds to `accounts_mail_unread_total`. With `mail`
+  but no `MAIL_PROVIDER`, `/readyz` is red.
 
 ## Customer profile
 

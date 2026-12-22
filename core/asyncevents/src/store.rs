@@ -62,7 +62,7 @@ const V2_MIGRATE_LOCK_TIMEOUT: &str = "60s";
 /// Postgres half-parsed. UPDATE THIS COUNT (and re-check the splitter's
 /// assumptions) whenever a statement is added to or removed from the template
 /// in `core/asyncevents/src/store.rs`.
-const V2_DDL_STATEMENT_COUNT: usize = 15;
+const V2_DDL_STATEMENT_COUNT: usize = 16;
 
 /// The V2 DDL. Idempotent; runs in ONE transaction under
 /// the exclusive migrate advisory lock (`{migrate_key}`), bounded by
@@ -76,7 +76,8 @@ const V2_DDL_STATEMENT_COUNT: usize = 15;
 /// it WITHOUT touching the plane's tables (archcheck-enforced), and the Rust
 /// [`ensure_history_contract`] is a one-statement call of it. `emit_event` is the
 /// native emit: `ensure_history_contract`, then `append_event`, so a drift raise
-/// aborts before the writer's shared advisory lock is taken.
+/// aborts before the writer's shared advisory lock is taken. `has_subscriber` lets a producer of a command
+/// say that nothing will act on it: whether an active or paused subscription reads the topic.
 /// `tie_breaker` is a table-wide identity: within one transaction it is strictly
 /// increasing in append order, which is all the position ordering needs.
 ///
@@ -184,6 +185,12 @@ BEGIN
 	PERFORM asyncevents.ensure_history_contract(_topic, _version, _policy, _days);
 	RETURN asyncevents.append_event(_topic, _version, _payload);
 END;
+$$;
+CREATE OR REPLACE FUNCTION asyncevents.has_subscriber(_topic text, _version integer)
+	RETURNS boolean LANGUAGE sql STABLE AS $$
+	SELECT EXISTS (
+		SELECT 1 FROM asyncevents.subscriptions
+		WHERE topic = _topic AND contract_version = _version AND state <> 'retired')
 $$;
 CREATE OR REPLACE FUNCTION asyncevents.notify_events() RETURNS trigger
 	LANGUAGE plpgsql AS $$

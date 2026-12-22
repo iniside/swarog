@@ -65,6 +65,18 @@ swarog_env_check_features() {
   fi
 }
 
+# _swarog_env_append file line: adds KEY=value as a line of its own.
+_swarog_env_append() {
+  local file="$1" line="$2"
+  (
+    umask 077
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+      echo >>"$file" || exit 1
+    fi
+    printf '%s\n' "$line" >>"$file" || exit 1
+  ) || { _swarog_err "writing ${line%%=*} to $file failed"; return 1; }
+}
+
 # swarog_env_ensure_webhooks_kek file: appends WEBHOOKS_SECRETS_KEK (standard base64 of 32 random
 # bytes, what webhooks' Kek::required accepts) when the file holds none, and keeps an existing one:
 # a redeploy of a host installed before webhooks gets the key the new server refuses to boot
@@ -75,13 +87,7 @@ swarog_env_ensure_webhooks_kek() {
   swarog_env_get have "$file" WEBHOOKS_SECRETS_KEK || have=""
   [ -z "$have" ] || return 0
   key="$(openssl rand -base64 32)" || { _swarog_err "openssl rand failed"; return 1; }
-  (
-    umask 077
-    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
-      echo >>"$file" || exit 1
-    fi
-    printf 'WEBHOOKS_SECRETS_KEK=%s\n' "$key" >>"$file" || exit 1
-  ) || { _swarog_err "writing WEBHOOKS_SECRETS_KEK to $file failed"; return 1; }
+  _swarog_env_append "$file" "WEBHOOKS_SECRETS_KEK=$key" || return 1
   echo "${SWAROG_INSTALLER:-install}: $file: WEBHOOKS_SECRETS_KEK generated"
 }
 
@@ -89,13 +95,7 @@ swarog_env_ensure_store_return_origins() {
   local file="$1" origin="$2" have=""
   swarog_env_get have "$file" STORE_RETURN_ORIGINS || have=""
   [ -z "$have" ] || return 0
-  (
-    umask 077
-    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
-      echo >>"$file" || exit 1
-    fi
-    printf 'STORE_RETURN_ORIGINS=%s\n' "$origin" >>"$file" || exit 1
-  ) || { _swarog_err "writing STORE_RETURN_ORIGINS to $file failed"; return 1; }
+  _swarog_env_append "$file" "STORE_RETURN_ORIGINS=$origin" || return 1
   echo "${SWAROG_INSTALLER:-install}: $file: STORE_RETURN_ORIGINS=$origin added"
 }
 
@@ -103,14 +103,20 @@ swarog_env_ensure_erp_provider() {
   local file="$1" have=""
   swarog_env_get have "$file" ERP_PROVIDER || have=""
   [ -z "$have" ] || return 0
-  (
-    umask 077
-    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
-      echo >>"$file" || exit 1
-    fi
-    printf 'ERP_PROVIDER=fake\n' >>"$file" || exit 1
-  ) || { _swarog_err "writing ERP_PROVIDER to $file failed"; return 1; }
+  _swarog_env_append "$file" "ERP_PROVIDER=fake" || return 1
   echo "${SWAROG_INSTALLER:-install}: $file: ERP_PROVIDER=fake added"
+}
+
+# For an env file older than mail in its profile; one of the two keys set is the
+# operator's own choice, and the server names the missing one.
+swarog_env_ensure_mail() {
+  local file="$1" provider="" from=""
+  swarog_env_get provider "$file" MAIL_PROVIDER || provider=""
+  swarog_env_get from "$file" MAIL_FROM || from=""
+  [ -z "$provider$from" ] || return 0
+  _swarog_env_append "$file" "MAIL_PROVIDER=log" || return 1
+  _swarog_env_append "$file" "MAIL_FROM=noreply@localhost" || return 1
+  echo "${SWAROG_INSTALLER:-install}: $file: MAIL_PROVIDER=log and MAIL_FROM=noreply@localhost added; no mail leaves this server"
 }
 
 # swarog_env_write --target compose|native --file <path> --host <host>
@@ -145,6 +151,7 @@ swarog_env_write() {
   case " $set " in *" store "*) has_store=1 ;; esac
   if [ -e "$file" ]; then
     [ "$has_webhooks" = 0 ] || swarog_env_ensure_webhooks_kek "$file" || return 1
+    [ "$has_mail" = 0 ] || swarog_env_ensure_mail "$file" || return 1
     [ "$has_erp" = 0 ] || swarog_env_ensure_erp_provider "$file" || return 1
     [ "$has_store" = 0 ] || swarog_env_ensure_store_return_origins "$file" "https://$(swarog_url_host "$host")" || return 1
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"

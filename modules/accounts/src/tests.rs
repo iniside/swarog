@@ -26,6 +26,7 @@ mod last_used;
 mod oauth_flow;
 mod password_change;
 mod password_email;
+mod password_reset;
 mod prune;
 mod refresh;
 mod registration_gate;

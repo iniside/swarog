@@ -49,7 +49,7 @@ async fn refresh_exists(pool: &PgPool, token: &str) -> bool {
 
 /// Drives the prune handler with a `scheduler.fired{name}` payload inside a committed tx —
 /// the same shape the asyncevents plane's consume runs the handler in.
-async fn deliver_prune(pool: &PgPool, handler: &PruneHandler, name: &str) {
+pub(super) async fn deliver_prune(pool: &PgPool, handler: &PruneHandler, name: &str) {
     let payload = serde_json::to_vec(&serde_json::json!({ "name": name })).unwrap();
     let mut tx = pool.begin().await.unwrap();
     let delivery = Delivery {

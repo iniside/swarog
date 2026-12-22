@@ -76,11 +76,20 @@ impl CustomerRow {
     fn sign_in_email(&self) -> Option<&str> {
         self.sign_in_subjects.iter().map(String::as_str).find(|s| is_email(s))
     }
+
+    /// The contact email: the sign-in email of an account that has one, else the saved address.
+    pub(crate) fn contact(&self) -> &str {
+        self.sign_in_email().unwrap_or(&self.contact_email)
+    }
 }
 
 impl Service {
     /// The caller's row, read on `db`; an agent, which is no customer, is `Forbidden`.
-    async fn customer_row(&self, db: impl sqlx::PgExecutor<'_>, user_id: &str) -> Result<CustomerRow, Error> {
+    pub(crate) async fn customer_row(
+        &self,
+        db: impl sqlx::PgExecutor<'_>,
+        user_id: &str,
+    ) -> Result<CustomerRow, Error> {
         let row = self
             .store
             .customer(db, user_id)
@@ -117,9 +126,8 @@ impl accountsapi::CustomerProfile for Service {
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
         let row = self.customer_row(&self.store.pool, pid).await?;
-        let sign_in = row.sign_in_email().map(str::to_string);
-        let read_only = sign_in.is_some();
-        let contact_email = sign_in.unwrap_or_else(|| row.contact_email.clone());
+        let read_only = row.sign_in_email().is_some();
+        let contact_email = row.contact().to_string();
         let verified_at = row.email_verified_at.filter(|_| contact_email == row.contact_email);
         let details = CustomerDetails {
             contact_email,
