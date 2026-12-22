@@ -73,6 +73,7 @@ async fn list_review_states_agree_with_get_for_lost_write_and_an_override() {
             override_allowed: true,
             revision: 0,
             required_checks: Default::default(),
+            branch_cleanup: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), rules, 0)

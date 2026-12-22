@@ -411,6 +411,53 @@ fn an_already_merged_rerun_skips_the_merge_and_copies_from_the_recorded_message(
     assert_eq!(ran.event()["model"], "sonnet");
 }
 
+/// The repository's rule deleted the source branch after the merge: Lore answers `branch info` with not found.
+#[test]
+fn a_merged_step_whose_branch_is_gone_is_still_copied() {
+    let dir = caller();
+    let mut merged: Value = serde_json::from_str(view("merged", true)).unwrap();
+    merged["merge_request"]["source_deleted_at"] = json!("2026-12-22T01:02:03Z");
+    merged["merge_request"]["source_branch_name"] = json!("swg-74");
+    let http = vec![(200, item("in-progress")), (200, leak(merged)), (200, EVENT)];
+    let lore = vec![
+        (crate::lore_steps::LORE_NOT_FOUND, String::new()),
+        (0, REVISION_INFO.to_string()),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+    ];
+    let copy = copy_of(&recorded_message());
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
+    let ran = run(&dir, &["--co-author", CO], http, lore, &git);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(git.call("commit").unwrap()[3], copy);
+    assert_eq!(ran.document()["merged"], false);
+}
+
+#[test]
+fn finish_refuses_a_deleted_source_even_with_an_override() {
+    let dir = caller();
+    let mut open: Value = serde_json::from_str(view("open", false)).unwrap();
+    open["merge_request"]["source_deleted_at"] = json!("2026-12-22T01:02:03Z");
+    let http = vec![(200, item("in-progress")), (200, leak(open)), (200, claims(true))];
+    let ran = run(
+        &dir,
+        &["--co-author", CO, "--override", "nits"],
+        http,
+        vec![info("swg-74", SOURCE, HEAD)],
+        &FakeGit::new(vec![]),
+    );
+    assert_eq!(ran.code, 123, "{}", ran.out);
+    assert_eq!(ran.document()["state"], "source-deleted", "{}", ran.out);
+    assert_eq!(ran.seen.len(), 3, "the reads of the state and nothing else");
+    assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
+}
+
 #[test]
 fn an_already_copied_rerun_exits_zero_with_the_sha_and_commits_nothing() {
     let dir = caller();

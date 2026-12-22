@@ -1,4 +1,4 @@
-//! Tests of the required checks in `mr show`, `mr rules` and `mr set-checks`.
+//! Tests of the required checks and the source branch in `mr show`, `mr rules` and `mr set-checks`.
 
 use serde_json::{json, Value};
 
@@ -151,4 +151,34 @@ fn set_checks_writes_nothing_without_a_list_or_on_a_server_without_checks() {
     assert!(err.contains("no required checks"), "{err}");
     seen.recv().unwrap();
     assert!(seen.try_recv().is_err(), "only the read is sent");
+}
+
+#[test]
+fn show_names_a_deleted_source_branch() {
+    let mut view: Value = serde_json::from_str(OLD_VIEW).unwrap();
+    view["merge_request"]["source_deleted_at"] = json!("");
+    view["merge_request"]["source_branch_name"] = json!("");
+    assert_eq!(show(leak(view.clone())), OLD_SHOWN);
+    view["merge_request"]["source_deleted_at"] = json!("2026-12-22T01:02:03Z");
+    let out = show(leak(view.clone()));
+    assert!(
+        out.contains("\nbranches  feature -> main\nsource branch  deleted 2026-12-22T01:02:03Z\nstate  open\n"),
+        "{out}"
+    );
+    view["merge_request"]["source_branch_name"] = json!("swg-7\u{1b}[2J");
+    let out = show(leak(view));
+    assert!(out.contains("deleted 2026-12-22T01:02:03Z  swg-7\\u{1b}[2J\n"), "{out}");
+}
+
+#[test]
+fn rules_prints_the_branch_cleanup() {
+    for (enabled, shown) in [(true, "on"), (false, "off")] {
+        let mut rules: Value = serde_json::from_str(OLD_RULES).unwrap();
+        rules["branch_cleanup"] = json!({ "enabled": enabled, "revision": 1 });
+        let (base, _seen) = stub(vec![(200, leak(rules))]);
+        let dir = caller(&base);
+        let (code, out, err) = run(&dir.env(), &["mr", "rules", "--repo", REPO]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.ends_with(&format!("\ndelete merged branches  {shown}\n")), "{out}");
+    }
 }

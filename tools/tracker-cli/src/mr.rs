@@ -63,6 +63,12 @@ fn text(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_string()
 }
 
+/// Whether the merge request of a `review.get` view has its source branch deleted; a server that does not know
+/// answers no field, and then it is not.
+pub(crate) fn source_deleted(view: &Value) -> bool {
+    !text(&view["merge_request"], "source_deleted_at").is_empty()
+}
+
 /// `open`, or `draft` for an open draft, else the stored state.
 fn shown_state(merge_request: &Value) -> String {
     let state = text(merge_request, "state");
@@ -191,6 +197,22 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
             printed["approvals"].as_i64().unwrap_or(0)
         ),
     ];
+    if source_deleted(&printed) {
+        let name = text(merge_request, "source_branch_name");
+        let name = if name.is_empty() {
+            String::new()
+        } else {
+            format!("  {name}")
+        };
+        // After the branches line.
+        lines.insert(
+            3,
+            format!(
+                "source branch  deleted {}{name}",
+                text(merge_request, "source_deleted_at")
+            ),
+        );
+    }
     let reviewers = printed["reviewers"].as_array().cloned().unwrap_or_default();
     if reviewers.is_empty() {
         lines.push("reviewers  (none)".into());
@@ -261,6 +283,17 @@ fn rules_text(repository: &str, rules: &Value) -> String {
     if let Some(line) = mr_checks::rules_line(rules) {
         rendered.push('\n');
         rendered.push_str(&line);
+    }
+    let cleanup = &rules["branch_cleanup"];
+    if cleanup.is_object() {
+        rendered.push_str(&format!(
+            "\ndelete merged branches  {}",
+            if cleanup["enabled"].as_bool().unwrap_or(false) {
+                "on"
+            } else {
+                "off"
+            }
+        ));
     }
     rendered
 }

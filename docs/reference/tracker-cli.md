@@ -287,14 +287,14 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 ```
 
 - `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
-- `show` prints the id, number, branches, state, source head, approvals at the current head, each reviewer with their
+- `show` prints the id, number, branches, a deleted source branch with when review found it gone and its name when known, state, source head, approvals at the current head, each reviewer with their
   verdict, round and whether it is `current`, `older revision` or `no verdict`, the open thread count, `merge allowed`
   with its blockers, the checks of the source head, and an override when one is recorded. A verdict is given at the source head `show` prints.
 - `set-rules` reads the rules and writes them back at the revision it read, so a change made in between is a Conflict. It
   needs lorehub `admin` or `owner` on the repository; no agent role's key allows it.
 - Checks: `show` lists under `checks` the required ones in their order (`missing` when never reported) and then the other
   statuses of the head, each with its state, description and URL; `rules` adds the `required checks` line with the list's
-  revision. A server without checks answers
+  revision and `delete merged branches` on or off (the rule itself is set in the portal). A server without checks answers
   none of these fields and the output has no such lines.
 - `set-checks` replaces the whole list with the contexts given (`--none` requires none), at the list revision it reads
   just before, so a change made in between is a Conflict and nothing is written. It needs what `set-rules` needs, with
@@ -353,7 +353,8 @@ review pass|reject <mr> [--body-file <path|->]
 
 `<item>` is the task key, `SWG-<n>`; its branch is `swg-<n>` (the key lowercased). The step's merge request is the
 `lore-review` linked `implemented-by` to the task whose source branch is that branch, else the newest whose
-description has the line `Closes <key>`; a closed request is never reopened or replaced.
+description has the line `Closes <key>` (so a merged step whose source branch was deleted is still found); a closed
+request is never reopened or replaced.
 
 ### Status and the next command
 
@@ -371,6 +372,7 @@ state with an exit code is printed as that failure.
 | `claimed-by-other`: someone else holds a live claim | 114 | none, report |
 | `closed`: a person closed the request | 123 | none, report to the owner; never reopen or resubmit |
 | `draft` | 123 | `step submit` (makes it ready) |
+| `source-deleted`: the request is open and its source branch was deleted | 123 | none, report to the owner; a push of a new revision brings the branch back |
 | `merge-allowed` | 0 | `step finish` |
 | `waiting-for-checks`: the review does not block, a required check is not `success` at the head | 124 | none; a `missing` or `pending` one: stop and report that the build has not finished; a `failure` or `error`: fix the cause and `step submit` |
 | `changes-requested`: a reviewer's current verdict | 121 | `step comments` |
@@ -632,7 +634,7 @@ prints what the server sent. The output of the Lore CLI
 | 120 | `step status`, `step finish`: merge request waiting for a verdict at its head |
 | 121 | `step status`, `step finish`: changes requested |
 | 122 | `review pass` and `review reject`: the source head moved since `review start` |
-| 123 | merge request draft or closed (`step status`, `step finish`; `submit` refuses a closed one) |
+| 123 | merge request draft or closed, or its source branch deleted (`step status`, `step finish`; `submit` refuses a closed one) |
 | 124 | `step status`, `step finish`: waiting for required checks (a `timeout` wrapper exits 124 too: read `state`) |
 | 130 | `step finish`: the merge has conflicts |
 | 132 | `step finish`, `main commit`: the push was refused because the target moved |

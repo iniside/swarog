@@ -16,6 +16,10 @@
 //! or calls is spent, answering truncated. A walk that runs past the budget's deadline is
 //! Unavailable, so the caller retries it rather than reading a slow loreserver as a size limit.
 //!
+//! A walk for one candidate with no `stop_at` ("does this history hold it?") goes by Lore's revision numbers
+//! instead: a commit gets a number above both its parents' (`lore-revision/src/commit.rs`), so nothing numbered at
+//! or below the candidate has it in its history, and the walk reads only what is newer than the candidate.
+//!
 //! Every state used is decoded fail-closed ([`parents`]): a state that does not check out is
 //! Internal naming its revision, never a walk that misses a candidate.
 //!
@@ -27,7 +31,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
-use opsapi::Error;
+use opsapi::{Error, Status};
 use tokio::time::Instant;
 
 use crate::client::{LoreClient, Revision};
@@ -61,6 +65,8 @@ pub(crate) const STATE_SIZE: usize = 320;
 pub(crate) const STATE_MAGIC: u32 = 0xD37A_208E;
 pub(crate) const STATE_FORMATS: [u32; 2] = [1, 2];
 pub(crate) const PARENTS_AT: usize = 32;
+/// `StateData.revision_number`.
+const NUMBER_AT: usize = 24;
 
 /// What one request may spend; spending its revisions or calls answers truncated, passing its
 /// deadline is Unavailable to [`merged`] and truncated to [`first_parent_line`], which takes it by
@@ -140,6 +146,23 @@ pub(crate) async fn merged(
             return Ok((reached, true));
         }
     }
+    // The number at or below which a revision cannot have the candidate in its history.
+    let mut floor = None;
+    if let (NONE, [candidate]) = (stop_at, candidates) {
+        // `head`'s page first: it may hold the candidate too.
+        if *candidate != NONE && *candidate != head {
+            if pages.parents(&head).await?.is_none() {
+                return Ok((reached, true));
+            }
+            floor = match pages.parents(candidate).await {
+                Ok(Some(_)) => pages.numbers.get(candidate).copied(),
+                Ok(None) => return Ok((reached, true)),
+                // A candidate that does not read has no number: the whole history is walked for it.
+                Err(e) if e.status == Status::Internal => None,
+                Err(e) => return Err(e),
+            };
+        }
+    }
     let mut seen = HashMap::from([(head, None)]);
     let mut merges = Vec::new();
     let mut walked = 0usize;
@@ -159,6 +182,9 @@ pub(crate) async fn merged(
         let Some([first, second]) = pages.parents(&current).await? else {
             return Ok((reached, true));
         };
+        if pages.at_or_below(&current, floor) {
+            break;
+        }
         if second != NONE {
             merges.push((current, second));
         }
@@ -189,6 +215,9 @@ pub(crate) async fn merged(
             let Some(parents) = pages.parents(&revision).await? else {
                 return Ok((reached, true));
             };
+            if pages.at_or_below(&revision, floor) {
+                continue;
+            }
             for parent in parents {
                 if parent != NONE && !seen.contains_key(&parent) {
                     seen.insert(parent, Some(merge_commit));
@@ -271,6 +300,8 @@ struct Pages<'a> {
     states: HashMap<Signature, Revision>,
     /// The parents of each state that checked out.
     verified: HashMap<Signature, [Signature; 2]>,
+    /// The revision number of each state that checked out.
+    numbers: HashMap<Signature, u64>,
     /// Each revision whose state checked out, until a walk takes it; kept only when `keep`.
     revisions: HashMap<Signature, Revision>,
     /// Whether the walk takes the revisions it checks; `merged` keeps none.
@@ -286,6 +317,7 @@ impl<'a> Pages<'a> {
             calls: 0,
             states: HashMap::new(),
             verified: HashMap::new(),
+            numbers: HashMap::new(),
             revisions: HashMap::new(),
             keep: false,
         }
@@ -326,10 +358,19 @@ impl<'a> Pages<'a> {
         })?;
         let parents = parents(signature, &revision.state)?;
         self.verified.insert(*signature, parents);
+        let number = revision.state[NUMBER_AT..NUMBER_AT + 8]
+            .try_into()
+            .expect("eight bytes");
+        self.numbers.insert(*signature, u64::from_le_bytes(number));
         if self.keep {
             self.revisions.insert(*signature, revision);
         }
         Ok(Some(parents))
+    }
+
+    /// Whether the read `revision` is numbered at or below `floor`; never without one.
+    fn at_or_below(&self, revision: &Signature, floor: Option<u64>) -> bool {
+        floor.is_some_and(|floor| self.numbers.get(revision).is_some_and(|number| *number <= floor))
     }
 
     /// Adds `stop_at` and its first-parent history to `below`, as far as the pages read so far

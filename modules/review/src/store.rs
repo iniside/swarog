@@ -83,6 +83,10 @@ fn where_clause(terms: &[String]) -> String {
     }
 }
 
+/// The mark of a merge request's deleted source branch, by the mark table's primary key.
+const DELETED_SOURCE: &str = "review.deleted_branches d \
+     WHERE d.repository = merge_requests.repository AND d.branch = merge_requests.source_branch";
+
 pub(crate) static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "id::text AS id, repository, number, source_branch, target_branch, source_head, base_head, title, \
@@ -90,11 +94,14 @@ pub(crate) static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
          {} AS created_at, {} AS updated_at, coalesce({}, '') AS merged_at, closed_by_handle, \
          coalesce({}, '') AS closed_at, merged_by_handle, merge_revision, \
          (SELECT count(*) FROM review.comments c WHERE c.merge_request_id = merge_requests.id) AS comment_count, \
+         coalesce((SELECT {} FROM {DELETED_SOURCE}), '') AS source_deleted_at, \
+         coalesce((SELECT d.name FROM {DELETED_SOURCE}), '') AS source_branch_name, \
          {MICROS}",
         rfc3339("created_at"),
         rfc3339("updated_at"),
         rfc3339("merged_at"),
         rfc3339("closed_at"),
+        rfc3339("d.deleted_at"),
     )
 });
 
@@ -131,6 +138,8 @@ pub(crate) fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
         merged_by_handle: row.try_get("merged_by_handle")?,
         merge_revision: row.try_get("merge_revision")?,
         comment_count: row.try_get("comment_count")?,
+        source_deleted_at: row.try_get("source_deleted_at")?,
+        source_branch_name: row.try_get("source_branch_name")?,
     })
 }
 

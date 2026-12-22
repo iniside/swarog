@@ -12,7 +12,6 @@ use accountsapi::{AgentParent, Agents, Directory, ReportTokens, UserSummary, MAX
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
-use lorehubapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
     MergeRequest, MergeRequestPage, RepositoryCount, ReviewComment, Reviewer, StateCounts, User as _, ViewedFile,
@@ -31,21 +30,30 @@ use crate::checks::{
     REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
+use lore_fake::{head_of, ArchiveScript, FakeLore};
 
 #[path = "activity_tests.rs"]
 mod activity;
 #[path = "auto_open_tests.rs"]
 mod auto_open;
+#[path = "branch_credit_tests.rs"]
+mod branch_credit;
+#[path = "branch_deletes_tests.rs"]
+mod branch_deletes;
 #[path = "comment_tests.rs"]
 mod comment;
 #[path = "create_tests.rs"]
 mod create;
 #[path = "edit_tests.rs"]
 mod edit;
+#[path = "late_threads_tests.rs"]
+mod late_threads;
 #[path = "list_tests.rs"]
 mod list;
 #[path = "list_review_state_tests.rs"]
 mod list_review_state;
+#[path = "lore_fake.rs"]
+mod lore_fake;
 #[path = "mentions_tests.rs"]
 mod mentions;
 #[path = "merge_checks_tests.rs"]
@@ -68,6 +76,8 @@ mod revision_comments;
 mod rules;
 #[path = "schema_tests.rs"]
 mod schema;
+#[path = "source_checks_tests.rs"]
+mod source_checks;
 #[path = "state_tests.rs"]
 mod state;
 #[path = "status_limits_tests.rs"]
@@ -369,147 +379,6 @@ impl AuthzQuery for FakeAuthz {
     }
 }
 
-/// Every branch exists with head = its id twice (64 hex) unless named unknown.
-#[derive(Default)]
-struct FakeLore {
-    unknown: Mutex<Vec<String>>,
-    no_head: Mutex<Vec<String>>,
-    /// Heads that differ from [`head_of`].
-    heads: Mutex<HashMap<String, String>>,
-    /// The repositories whose merge checks this fake answers; once one is named, any other is
-    /// Unavailable, so a pass in one test only backs off another test's rows.
-    repositories: Mutex<Vec<String>>,
-    /// The heads every target's history holds.
-    merged: Mutex<Vec<String>>,
-    /// Exact `(source_head -> merge_revision)` entries returned in `MergedHeads.matches`.
-    matches: Mutex<HashMap<String, String>>,
-    /// Every call answers Unavailable.
-    unavailable: Mutex<bool>,
-    /// What `merged_heads` answers instead of its walk.
-    failure: Mutex<Option<fn() -> Error>>,
-    /// What `branch_head` answers instead of a head.
-    head_failure: Mutex<Option<fn() -> Error>>,
-    truncated: Mutex<bool>,
-    /// Branch names that differ from `branch-{id}`.
-    names: Mutex<HashMap<String, String>>,
-    /// Each repository's default branch id; a repository not named has none.
-    defaults: Mutex<HashMap<String, String>>,
-    /// `default_branch` alone answers Unavailable.
-    default_down: Mutex<bool>,
-    /// The repositories `public_read` answers true for.
-    public: Mutex<Vec<String>>,
-    /// `(head, stop_at, candidates)` of each answered `merged_heads`.
-    calls: Mutex<Vec<(String, String, usize)>>,
-    /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
-    /// waits for `release`.
-    gates: Mutex<std::collections::VecDeque<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
-}
-
-fn head_of(branch: &str) -> String {
-    branch.repeat(2)
-}
-
-#[async_trait]
-impl Revisions for FakeLore {
-    async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
-        let repositories = self.repositories.lock().unwrap().clone();
-        if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
-            return Err(Error::unavailable("fake lorehub down"));
-        }
-        if let Some(failure) = *self.head_failure.lock().unwrap() {
-            return Err(failure());
-        }
-        if self.unknown.lock().unwrap().contains(&branch) {
-            return Err(Error::not_found(UNKNOWN_BRANCH));
-        }
-        if self.no_head.lock().unwrap().contains(&branch) {
-            return Err(Error::not_found(NO_HEAD));
-        }
-        let head = self
-            .heads
-            .lock()
-            .unwrap()
-            .get(&branch)
-            .cloned()
-            .unwrap_or_else(|| head_of(&branch));
-        let name = self
-            .names
-            .lock()
-            .unwrap()
-            .get(&branch)
-            .cloned()
-            .unwrap_or_else(|| format!("branch-{branch}"));
-        Ok(BranchHead { name, head })
-    }
-
-    async fn default_branch(&self, repository: String) -> Result<Option<lorehubapi::DefaultBranch>, Error> {
-        let repositories = self.repositories.lock().unwrap().clone();
-        if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
-            return Err(Error::unavailable("fake lorehub down"));
-        }
-        if *self.default_down.lock().unwrap() {
-            return Err(Error::unavailable("fake lorehub: default_branch down"));
-        }
-        let branch = self.defaults.lock().unwrap().get(&repository).cloned();
-        Ok(branch.map(|branch| lorehubapi::DefaultBranch {
-            name: format!("branch-{branch}"),
-            branch,
-        }))
-    }
-
-    async fn public_read(&self, repository: String) -> Result<bool, Error> {
-        if *self.unavailable.lock().unwrap() {
-            return Err(Error::unavailable("fake lorehub down"));
-        }
-        Ok(self.public.lock().unwrap().contains(&repository))
-    }
-
-    async fn archive_branch(&self, _: String, _: String, _: String) -> Result<lorehubapi::ArchiveOutcome, Error> {
-        Err(Error::unavailable("fake lorehub archives nothing"))
-    }
-
-    async fn merged_heads(
-        &self,
-        repository: String,
-        head: String,
-        stop_at: String,
-        candidates: Vec<String>,
-    ) -> Result<MergedHeads, Error> {
-        if !self.repositories.lock().unwrap().contains(&repository) {
-            return Err(Error::unavailable("fake lorehub: another test's repository"));
-        }
-        self.calls.lock().unwrap().push((head, stop_at, candidates.len()));
-        let gate = self.gates.lock().unwrap().pop_front();
-        if let Some((entered, release)) = gate {
-            entered.notify_one();
-            release.notified().await;
-        }
-        if *self.unavailable.lock().unwrap() {
-            return Err(Error::unavailable("fake lorehub down"));
-        }
-        if let Some(failure) = *self.failure.lock().unwrap() {
-            return Err(failure());
-        }
-        let merged = self.merged.lock().unwrap();
-        let merged_list: Vec<String> = candidates.into_iter().filter(|c| merged.contains(c)).collect();
-        let match_map = self.matches.lock().unwrap();
-        let matches = merged_list
-            .iter()
-            .filter_map(|h| {
-                match_map.get(h).map(|mr| lorehubapi::MergedMatch {
-                    source_head: h.clone(),
-                    merge_revision: mr.clone(),
-                })
-            })
-            .collect();
-        Ok(MergedHeads {
-            merged: merged_list,
-            matches,
-            truncated: *self.truncated.lock().unwrap(),
-        })
-    }
-}
-
 struct FakeDirectory {
     users: Mutex<HashMap<String, String>>,
     down: Mutex<bool>,
@@ -706,7 +575,8 @@ fn lore_id() -> String {
 }
 
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), merge checks, auto-opens, tombstones, merge rules, required checks, build statuses, and the events named by those merge requests' ids.
+/// comments cascade), merge checks, auto-opens, tombstones, rules, build statuses, branch
+/// checks, marks and deletions, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE topic = 'webhooks.dispatch_requested' \
@@ -733,6 +603,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         "DELETE FROM review.repository_generations WHERE repository = ANY($1)",
         "DELETE FROM review.repository_rules WHERE repository = ANY($1)",
         "DELETE FROM review.required_checks WHERE repository = ANY($1)",
+        "DELETE FROM review.source_checks WHERE repository = ANY($1)",
+        "DELETE FROM review.deleted_branches WHERE repository = ANY($1)",
+        "DELETE FROM review.branch_deletes WHERE repository = ANY($1)",
+        "DELETE FROM review.branch_cleanup WHERE repository = ANY($1)",
         "DELETE FROM review.revision_statuses WHERE repository = ANY($1)",
         "DELETE FROM review.revision_comments WHERE repository = ANY($1)",
     ] {

@@ -98,6 +98,8 @@ pub enum StepState {
     InProgress,
     Draft,
     Closed,
+    /// The merge request is open and its source branch was deleted.
+    SourceDeleted,
     WaitingForReview,
     ChangesRequested,
     WaitingForChecks,
@@ -116,6 +118,7 @@ impl StepState {
             StepState::InProgress => "in-progress",
             StepState::Draft => "draft",
             StepState::Closed => "closed",
+            StepState::SourceDeleted => "source-deleted",
             StepState::WaitingForReview => "waiting-for-review",
             StepState::ChangesRequested => "changes-requested",
             StepState::WaitingForChecks => "waiting-for-checks",
@@ -133,7 +136,7 @@ impl StepState {
             StepState::WaitingForReview => EXIT_WAITING,
             StepState::ChangesRequested => EXIT_CHANGES_REQUESTED,
             StepState::WaitingForChecks => EXIT_WAITING_CHECKS,
-            StepState::Draft | StepState::Closed => EXIT_NOT_OPEN,
+            StepState::Draft | StepState::Closed | StepState::SourceDeleted => EXIT_NOT_OPEN,
             _ => 0,
         }
     }
@@ -148,6 +151,7 @@ impl StepState {
             // A closed request ends the step for the agent: a person closed it, the owner decides.
             StepState::ClaimedByOther
             | StepState::Closed
+            | StepState::SourceDeleted
             | StepState::WaitingForReview
             | StepState::WaitingForChecks
             | StepState::Done
@@ -184,6 +188,9 @@ impl Step {
             StepState::Draft => format!("merge request !{number} is a draft"),
             StepState::Closed => format!(
                 "merge request !{number} was closed by a person: report to the owner, do not reopen or resubmit"
+            ),
+            StepState::SourceDeleted => format!(
+                "the source branch of merge request !{number} was deleted: report to the owner; a push of a new revision brings it back"
             ),
             StepState::WaitingForReview => format!("merge request !{number} has no verdict at its head"),
             StepState::ChangesRequested => format!("changes requested on merge request !{number}"),
@@ -336,6 +343,8 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
             StepState::Closed
         } else if merge_request["draft"].as_i64().unwrap_or(0) != 0 {
             StepState::Draft
+        } else if mr::source_deleted(view) {
+            StepState::SourceDeleted
         } else if view["merge_allowed"].as_bool().unwrap_or(false) {
             StepState::MergeAllowed
         } else if !view["review_blocked"].as_bool().unwrap_or(false) && mr::blocking_checks(view).is_some() {

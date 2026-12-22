@@ -85,9 +85,8 @@ async fn stale_table_guard_names_every_added_column() {
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
-/// An empty database of its own, its name and a pool whose statements stop after `statement_timeout` (`0`: never).
-/// The caller drops it.
-pub(super) async fn throwaway_database(pool: &PgPool, statement_timeout: &str) -> (String, PgPool) {
+/// An empty database of its own, its name and a pool over it. The caller ends with [`drop_database`].
+pub(super) async fn throwaway_database(pool: &PgPool) -> (String, PgPool) {
     let database: String = sqlx::query_scalar("SELECT 'review_test_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(pool)
         .await
@@ -96,17 +95,39 @@ pub(super) async fn throwaway_database(pool: &PgPool, statement_timeout: &str) -
         .execute(pool)
         .await
         .unwrap();
+    let own = pool_of(&database, 2, "0").await;
+    (database, own)
+}
+
+/// Drops a throwaway database. An autovacuum worker in it, which only a superuser may stop, refuses the drop until it
+/// is done.
+pub(super) async fn drop_database(pool: &PgPool, database: &str) {
+    let mut last = None;
+    for _ in 0..60 {
+        match sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database} WITH (FORCE)")))
+            .execute(pool)
+            .await
+        {
+            Ok(_) => return,
+            Err(e) => last = Some(e),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    panic!("{database} was not dropped: {last:?}");
+}
+
+/// A pool of `connections` over `database` whose statements stop after `statement_timeout` (`0`: never).
+pub(super) async fn pool_of(database: &str, connections: u32, statement_timeout: &str) -> PgPool {
     let options = testdb::dsn()
         .parse::<sqlx::postgres::PgConnectOptions>()
         .unwrap()
-        .database(&database)
+        .database(database)
         .options([("statement_timeout", statement_timeout)]);
-    let own = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(2)
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(connections)
         .connect_with(options)
         .await
-        .unwrap();
-    (database, own)
+        .unwrap()
 }
 
 /// `migrate` itself refuses an old table: a throwaway database holds a `review.comments` without
@@ -114,7 +135,7 @@ pub(super) async fn throwaway_database(pool: &PgPool, statement_timeout: &str) -
 #[tokio::test]
 async fn migrate_refuses_an_old_review_schema() {
     let Some(pool) = test_pool().await else { return };
-    let (database, stale) = throwaway_database(&pool, "0").await;
+    let (database, stale) = throwaway_database(&pool).await;
     let run = |pool: PgPool, sql: String| async move {
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     };
@@ -129,7 +150,7 @@ async fn migrate_refuses_an_old_review_schema() {
     module.register(&ctx).unwrap();
     let migrated = module.migrate(&ctx).await;
     stale.close().await;
-    run(pool.clone(), format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    drop_database(&pool, &database).await;
     let refused = migrated.expect_err("an old table refuses to boot").to_string();
     assert!(
         refused.contains("review.comments has no side column") && refused.contains("DROP SCHEMA review CASCADE"),

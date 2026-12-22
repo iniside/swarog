@@ -19,10 +19,12 @@ use tokio::sync::watch;
 
 use crate::checks::{check_title_description, OPEN_EXISTS};
 use crate::internal;
-use crate::merge_checks::{backoff, CALL_TIMEOUT, LEASE, MAX_AGE, ROWS_PER_PASS};
+use crate::merge_checks::{backoff, bounded, LEASE, MAX_AGE, ROWS_PER_PASS};
 use crate::service::Service;
+use crate::source_checks::queue_check;
 use crate::store::NewMergeRequest;
 use crate::store_auto_open::AutoOpen;
+use crate::store_source_checks::CheckFor;
 
 /// `AfterRegistration`: a branch created before this module's first boot opens nothing.
 pub(crate) const BRANCH_CREATED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -36,15 +38,25 @@ pub(crate) fn on_branch_created<'a>(
     e: lorehubevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
-        let Some(pusher) = e.pushed_by.as_deref().filter(|_| !e.seeded) else {
-            return Ok(());
-        };
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        svc.store
-            .queue_auto_open_tx(conn, &e.repository, &e.branch, pusher)
-            .await
-            .map(|_| ())
-            .map_err(BusError::transport)
+        // First: it takes the pusher's lock, which comes before the repository's.
+        if let Some(pusher) = e.pushed_by.as_deref().filter(|_| !e.seeded) {
+            svc.store
+                .queue_auto_open_tx(conn, &e.repository, &e.branch, pusher)
+                .await
+                .map_err(BusError::transport)?;
+        }
+        // A deleted branch brought back under its id is seen as a new one.
+        queue_check(
+            &svc,
+            conn,
+            &e.repository,
+            &e.branch,
+            &e.branch_name,
+            CheckFor::Existence,
+        )
+        .await
+        .map_err(BusError::transport)
     })
 }
 
@@ -79,14 +91,6 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
         outcomes.push((row.repository, outcome));
     }
     Ok(outcomes)
-}
-
-/// A remote call bounded by `CALL_TIMEOUT`; its elapse is Unavailable.
-async fn bounded<T>(what: &str, call: impl std::future::Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    match tokio::time::timeout(CALL_TIMEOUT, call).await {
-        Ok(answer) => answer,
-        Err(_) => Err(Error::unavailable(format!("{what} timed out"))),
-    }
 }
 
 /// Whether `e` says there is nothing to open: an Invalid id, or a branch that has no head or is gone.
@@ -213,7 +217,7 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         draft: true,
         labels: &[],
     };
-    match svc.insert_opened(&mut tx, &new, Vec::new()).await {
+    match svc.insert_opened(&mut tx, &new, &source.name, Vec::new()).await {
         Ok(_) => {}
         Err(e) if e.status == Status::Conflict && e.msg == OPEN_EXISTS => {
             drop(tx);

@@ -13,6 +13,7 @@ use crate::checks::{
 use crate::internal;
 use crate::service::Service;
 use crate::store::{is_open_pair_violation, NewMergeRequest};
+use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
 
 #[derive(Clone, Copy)]
@@ -247,6 +248,23 @@ impl Service {
         writer: Option<&str>,
         named: &[&str],
     ) -> Result<Transaction<'static, Postgres>, Error> {
+        let (tx, state) = self.begin_any(merge_request, writer, named).await?;
+        match state.as_str() {
+            state if state == required => Ok(tx),
+            _ if required == STATE_OPEN => Err(Error::conflict(NOT_OPEN)),
+            STATE_MERGED => Err(Error::conflict(MERGED_IS_FINAL)),
+            _ => Err(Error::conflict(NOT_CLOSED)),
+        }
+    }
+
+    /// A write a merge request takes in every state, with that state; the locks are those of
+    /// [`Service::begin_in`].
+    pub(crate) async fn begin_any(
+        &self,
+        merge_request: &MergeRequest,
+        writer: Option<&str>,
+        named: &[&str],
+    ) -> Result<(Transaction<'static, Postgres>, String), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.lock_users(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
         self.store
@@ -268,10 +286,7 @@ impl Service {
             .map_err(internal)?
         {
             None => Err(Error::not_found(NO_MERGE_REQUEST)),
-            Some(state) if state == required => Ok(tx),
-            Some(_) if required == STATE_OPEN => Err(Error::conflict(NOT_OPEN)),
-            Some(state) if state == STATE_MERGED => Err(Error::conflict(MERGED_IS_FINAL)),
-            Some(_) => Err(Error::conflict(NOT_CLOSED)),
+            Some(state) => Ok((tx, state)),
         }
     }
 
@@ -335,12 +350,14 @@ impl Service {
     }
 
     /// Inserts `new` with its `reviewers` in a transaction [`Service::begin_open`] opened, queues its
-    /// source re-check and emits `review.opened`. An open merge request between the same branches
+    /// source re-check and a check that the source branch, named `source_name` when it was read, still
+    /// exists, and emits `review.opened`. An open merge request between the same branches
     /// is Conflict [`OPEN_EXISTS`].
     pub(crate) async fn insert_opened(
         &self,
         tx: &mut Transaction<'static, Postgres>,
         new: &NewMergeRequest<'_>,
+        source_name: &str,
         reviewers: Vec<(String, String)>,
     ) -> Result<MergeRequest, Error> {
         let merge_request = match self.store.insert_merge_request_tx(tx, new).await {
@@ -355,6 +372,11 @@ impl Service {
         // A push delivered between the caller's head read and this insert moved no merge request.
         self.store
             .queue_source_recheck_tx(tx, &merge_request)
+            .await
+            .map_err(internal)?;
+        // Nor did a deletion delivered then queue a check for it.
+        self.store
+            .queue_source_check_tx(tx, new.repository, new.source_branch, source_name, CheckFor::Push)
             .await
             .map_err(internal)?;
         self.store

@@ -343,7 +343,8 @@ needs the event bridge: without the bridge there are no `lorehub.branch_pushed` 
 A push to a target queues a check (repository, target, previous head, new head) in the delivery transaction; a
 worker in the process hosting `review` drains the queue and calls `lorehubapi::Revisions::merged_heads`, which lorehub
 serves on its internal edge. Lore has no ancestry call, so `modules/lorehub/src/ancestry.rs` walks `RevisionList`
-breadth-first over both parents from the new head, stopping at the previous head, and reaches a candidate when the
+breadth-first over both parents from the new head, stopping at the previous head (one candidate without a previous head:
+at Lore's revision numbers, which only grow from parent to child), and reaches a candidate when the
 walk reaches its signature. Every revision state used is decoded and checked against its blake3 signature; a state
 that does not check out fails the call as Internal instead of reading as "not merged". A call takes at most 100
 candidate source heads.
@@ -357,10 +358,42 @@ Limits:
   the request stays open until someone closes it.
 - A check that fails (Unavailable, Internal, a timeout) is retried with a backoff from 5 s up to 5 min and dropped
   with a warning after 7 days, losing that detection. Lore refusing a check as Invalid drops it at once.
-- A deleted source branch changes nothing: review does not subscribe to `lorehub.branch_deleted`, so an open request
-  stays open.
+- A deleted source branch leaves an open request open, marked and blocked (**Source branches** below), so a merge found
+  later still counts.
 - `StateData` has no version Swarog controls (`STATE_FORMATS` accepts formats 1 and 2); a layout change fails
   closed as above.
+
+## Source branches
+
+**A deleted source.** `lorehub.branch_deleted`, `branch_created` and `branch_pushed` have no order between them, so
+none of them says whether a branch exists. Each queues a check of the branch (`review.source_checks`, one row per branch), as
+`create`, `reopen` and a deletion below do, and the review worker asks lorehub's `branch_head`. A branch that is gone gets a row in
+`review.deleted_branches`: `source_deleted_at` and `source_branch_name` on every merge request from it, the blocker "the
+source branch was deleted" and the timeline row `source_deleted` on an open one. A branch that is there again loses the
+mark, and its requests take its current head as from a push, so verdicts and checks of the old head stop counting
+(`source_restored`). The branch is its id: a new branch of the same name is another one. `reopen` refuses a request
+whose source is gone. The source branches of the requests open at the first start with this table are checked once.
+
+**Deleting a merged source.** `review.deleteSourceBranches` (`POST /review/source-branches/delete`, up to 50 merge
+requests, one result each) deletes the source branch of a merged request through `lorehubapi::Revisions::archive_branch`. The
+caller needs `write`, no other open or draft request may have the branch as its source or target, and lorehub refuses a
+branch that is not at the merged source head, is locked, protected or the default. No revision is deleted. The result `unknown` means
+the server did not answer and the branch may be gone; asking again is safe, and the worker finds out and writes the
+timeline row. `branch_deleted` names the caller Lore deleted it for; when an answer was lost and the branch is gone
+afterwards, nobody knows who deleted it, so the row is `branch_deletion_asked`: the caller asked for it. `not_set_up` means lorehub's service client may not delete branches.
+
+**The rule.** `review.setBranchCleanup` (`POST /review/repositories/{id}/branch-cleanup`, lorehub `admin` or `owner`) turns
+"delete the source branch after a merge" on or off, compare-and-set on its own revision; `review.rules` answers it as
+`branch_cleanup` and `review.setRules` leaves it alone. It is off by default. A merge found while it is on queues a
+`review.branch_deletes` row in the merge's own transaction and the worker deletes the branch under the same conditions
+(`branch_deleted_by_rule`, or `branch_deletion_asked_by_rule` after a lost answer). It retries while lorehub or Lore is away, for 7 days, and gives up at once on a refusal; the
+timeline row `branch_kept` has the reason. The rule leaves the branch of a request that brought nothing (`nothing_merged`):
+a new branch without a revision of its own counts as merged as soon as its target moves on. The worker asks `merged_heads`
+whether the target's history held the source head when the request was opened (`base_head`), and leaves the branch
+(`history_unread`) when that cannot be read. A person may still delete it. Turning the rule off drops what is queued.
+
+`review.mergedBySource` and `review.publicMergedBySource` answer the latest merged request of each of up to 100 branches,
+with an open request that still uses the branch.
 
 ## Review state
 
@@ -370,8 +403,8 @@ set again, lost when the reviewer is removed) and `current` (`reviewed_head` is 
 counts approved reviewers who are `current`; only reviewers who hold `write` or `review` on the repository now count, here and in the blockers below (`get` and `publicGet`). The repository rules (`review.rules`, `review.setRules`) are
 `review_required`, `round_limit` (default 2, at most 20), `approvals_required` (default 1), `override_allowed` and the
 `revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
-a draft; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
-current approvals than required (with it off only not-open and draft block). Missing approvals stop blocking once any counted
+a draft, or its source branch was deleted; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
+current approvals than required (with it off only not-open, draft and a deleted source block). Missing approvals stop blocking once any counted
 reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. An author's override at
 the current head lifts both. On an open request each required check (below) that is not `success` at the source head adds
 one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is

@@ -24,6 +24,27 @@ pub const TIMELINE_REOPENED: &str = "reopened";
 pub const TIMELINE_MERGED: &str = "merged";
 /// [`TimelineEvent::kind`] when the author overrides review blockers.
 pub const TIMELINE_OVERRIDDEN: &str = "overridden";
+/// [`TimelineEvent::kind`] when review finds the source branch of an open merge request deleted; no actor.
+pub const TIMELINE_SOURCE_DELETED: &str = "source_deleted";
+/// [`TimelineEvent::kind`] when a source branch the timeline shows as deleted is back; no actor. `detail` is its
+/// head, empty when it has no revision.
+pub const TIMELINE_SOURCE_RESTORED: &str = "source_restored";
+/// [`TimelineEvent::kind`] when the actor deleted the merged source branch, by Lore's own answer
+/// ([`crate::User::delete_source_branches`]). `detail` is the head it was deleted at, empty when unknown.
+pub const TIMELINE_BRANCH_DELETED: &str = "branch_deleted";
+/// [`TimelineEvent::kind`] when the repository's rule ([`crate::BranchCleanup`]) deleted the merged source branch;
+/// no actor. `detail` as in [`TIMELINE_BRANCH_DELETED`].
+pub const TIMELINE_BRANCH_DELETED_BY_RULE: &str = "branch_deleted_by_rule";
+/// [`TimelineEvent::kind`] when the merged source branch is gone after the actor asked to delete it and the answer
+/// was lost: **who deleted it is not known**, so show "asked for by", never "deleted by". `detail` as in
+/// [`TIMELINE_BRANCH_DELETED`]; no actor once the account is purged.
+pub const TIMELINE_BRANCH_DELETION_ASKED: &str = "branch_deletion_asked";
+/// [`TimelineEvent::kind`] as [`TIMELINE_BRANCH_DELETION_ASKED`], asked for by the repository's rule; no actor.
+pub const TIMELINE_BRANCH_DELETION_ASKED_BY_RULE: &str = "branch_deletion_asked_by_rule";
+/// [`TimelineEvent::kind`] when the rule gave up on the branch; no actor. `detail` is the reason, a
+/// `DELETION_` or `KEPT_` constant, followed after one space by the head of
+/// [`crate::DELETION_HEAD_MOVED`] or the merge request number of [`crate::DELETION_IN_USE`].
+pub const TIMELINE_BRANCH_KEPT: &str = "branch_kept";
 
 /// [`ReviewActivityEvent::actor_kind`] of an agent account, named with its owner in `agent_of_handle`.
 pub const ACTOR_AGENT: &str = "agent";

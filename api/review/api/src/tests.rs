@@ -6,11 +6,12 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 10] = [
+const READS: [&str; 11] = [
     "review.activity",
     "review.byMergeRevisions",
     "review.get",
     "review.list",
+    "review.mergedBySource",
     "review.openCounts",
     "review.revisionComments",
     "review.revisionStatuses",
@@ -19,9 +20,10 @@ const READS: [&str; 10] = [
     "review.viewedFiles",
 ];
 
-const PUBLIC_READS: [&str; 4] = [
+const PUBLIC_READS: [&str; 5] = [
     "review.publicGet",
     "review.publicList",
+    "review.publicMergedBySource",
     "review.publicRevisionStatuses",
     "review.publicTimeline",
 ];
@@ -29,17 +31,21 @@ const PUBLIC_READS: [&str; 4] = [
 /// The one write without a signed-in user: a token in the body authorises it.
 const TOKEN_WRITE: &str = "review.reportStatus";
 
-const MUTATIONS: [&str; 14] = [
+const BRANCH_WRITES: [&str; 2] = ["review.deleteSourceBranches", "review.setBranchCleanup"];
+
+const MUTATIONS: [&str; 16] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
     "review.create",
+    "review.deleteSourceBranches",
     "review.edit",
     "review.overrideReview",
     "review.ready",
     "review.reopen",
     "review.resolve",
     "review.review",
+    "review.setBranchCleanup",
     "review.setRequiredChecks",
     "review.setReviewers",
     "review.setRules",
@@ -105,7 +111,11 @@ fn only_reads_are_retry_safe() {
 #[test]
 fn every_op_is_a_user_post_and_ids_ride_the_path() {
     for op in user_rpc::describe().ops {
-        if op.method.ends_with("evisionStatuses") || op.method == TOKEN_WRITE {
+        if op.method.ends_with("evisionStatuses")
+            || op.method.ends_with("ergedBySource")
+            || BRANCH_WRITES.contains(&op.method.as_str())
+            || op.method == TOKEN_WRITE
+        {
             continue;
         }
         if op.auth == AuthReq::None {
@@ -265,9 +275,51 @@ fn a_status_op_is_a_post_with_the_repository_and_revision_on_the_path_and_the_to
     }
 }
 
-/// An older server answers neither the checks nor `review_blocked`; a newer client still reads it.
 #[test]
-fn answers_without_checks_still_read() {
+fn the_branch_ops_are_posts_with_only_the_repository_on_the_path() {
+    let ops: BTreeMap<String, _> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|op| (op.method.clone(), op))
+        .collect();
+    let repositories = "review/repositories";
+    for (method, path, on_path) in [
+        (
+            "review.deleteSourceBranches",
+            "/review/source-branches/delete".to_string(),
+            vec![],
+        ),
+        (
+            "review.setBranchCleanup",
+            format!("/{repositories}/{{id}}/branch-cleanup"),
+            vec!["repository"],
+        ),
+        (
+            "review.mergedBySource",
+            format!("/{repositories}/{{repository}}/merged-sources"),
+            vec!["repository"],
+        ),
+        (
+            "review.publicMergedBySource",
+            "/review/public/repositories/{repository}/merged-sources".to_string(),
+            vec!["repository"],
+        ),
+    ] {
+        let op = &ops[method];
+        assert_eq!((op.verb.as_str(), op.path.as_str()), ("POST", path.as_str()));
+        let found: Vec<&str> = op
+            .args
+            .iter()
+            .filter(|a| matches!(a.source, ArgSource::Path { .. }))
+            .map(|a| a.param.as_str())
+            .collect();
+        assert_eq!(found, on_path, "{method}");
+    }
+}
+
+/// An older server answers none of these fields; a newer client still reads it.
+#[test]
+fn answers_without_later_fields_still_read() {
     let mut view = serde_json::to_value(crate::MergeRequestView::default()).unwrap();
     for field in ["review_blocked", "required_checks", "statuses"] {
         view.as_object_mut().unwrap().remove(field).expect(field);
@@ -275,9 +327,17 @@ fn answers_without_checks_still_read() {
     let view: crate::MergeRequestView = serde_json::from_value(view).unwrap();
     assert_eq!(view, crate::MergeRequestView::default());
     let mut rules = serde_json::to_value(crate::RepositoryRules::default()).unwrap();
-    rules.as_object_mut().unwrap().remove("required_checks").unwrap();
+    for field in ["required_checks", "branch_cleanup"] {
+        rules.as_object_mut().unwrap().remove(field).expect(field);
+    }
     let rules: crate::RepositoryRules = serde_json::from_value(rules).unwrap();
     assert_eq!(rules, crate::RepositoryRules::default());
+    let mut request = serde_json::to_value(crate::MergeRequest::default()).unwrap();
+    for field in ["source_deleted_at", "source_branch_name"] {
+        request.as_object_mut().unwrap().remove(field).expect(field);
+    }
+    let request: crate::MergeRequest = serde_json::from_value(request).unwrap();
+    assert_eq!(request, crate::MergeRequest::default());
 }
 
 #[test]
@@ -294,13 +354,16 @@ fn every_op_answers_its_success_code() {
         ("review.comment", 201),
         ("review.commentRevision", 201),
         ("review.create", 201),
+        ("review.deleteSourceBranches", 200),
         ("review.edit", 200),
         ("review.get", 200),
         ("review.list", 200),
+        ("review.mergedBySource", 200),
         ("review.openCounts", 200),
         ("review.overrideReview", 200),
         ("review.publicGet", 200),
         ("review.publicList", 200),
+        ("review.publicMergedBySource", 200),
         ("review.publicRevisionStatuses", 200),
         ("review.publicTimeline", 200),
         ("review.ready", 200),
@@ -311,6 +374,7 @@ fn every_op_answers_its_success_code() {
         ("review.revisionStatuses", 200),
         ("review.rules", 200),
         ("review.review", 200),
+        ("review.setBranchCleanup", 200),
         ("review.setRequiredChecks", 200),
         ("review.setReviewers", 200),
         ("review.setRules", 200),

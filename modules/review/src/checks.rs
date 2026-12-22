@@ -79,6 +79,15 @@ pub(crate) const MAY_NOT_SET_CHECKS: &str = "only a repository admin or owner ma
 /// What `set_required_checks` answers when the stored list moved past the revision it was given (Conflict).
 pub(crate) const CHECKS_MOVED: &str = "the required checks changed; reload them";
 
+/// What `set_branch_cleanup` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
+pub(crate) const MAY_NOT_SET_CLEANUP: &str = "only a repository admin or owner may change its branch cleanup";
+
+/// What `set_branch_cleanup` answers when the stored rule moved past the revision it was given (Conflict).
+pub(crate) const CLEANUP_MOVED: &str = "the branch cleanup rule changed; reload it";
+
+/// What `reopen` answers when the source branch was deleted (Conflict).
+pub(crate) const SOURCE_DELETED: &str = "the source branch was deleted; bring it back before you reopen";
+
 /// What `report_status` answers for a new context on a revision that holds the most it may (Conflict).
 pub(crate) const REVISION_FULL: &str = "too many different checks reported on this revision";
 

@@ -283,8 +283,21 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn branch_delete(&self, _: Request<BranchDeleteRequest>) -> Answer<BranchDeleteResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    /// Archives the branch as loreserver does: `BranchList` leaves it out, `BranchGet` answers it deleted ([RV19]).
+    async fn branch_delete(&self, request: Request<BranchDeleteRequest>) -> Answer<BranchDeleteResponse> {
+        let partition = self.record("BranchDelete", &request);
+        let wanted = request.into_inner().id;
+        let mut state = self.state.lock().unwrap();
+        let repo = partition.and_then(|p| state.repos.get_mut(&p));
+        let mut held = repo.into_iter().flat_map(|repo| &mut repo.branches);
+        match held.find_map(|listed| listed.branch.as_mut().filter(|branch| branch.id == wanted)) {
+            Some(branch) => {
+                branch.deleted = true;
+                let branch = Some(branch.clone());
+                Ok(Response::new(BranchDeleteResponse { branch }))
+            }
+            None => Err(GrpcStatus::not_found("fake: no such branch")),
+        }
     }
 
     /// A branch of the partition's repository by id, as review's `branch_head` reads it over lorehub
@@ -310,7 +323,8 @@ impl RevisionService for FakeLore {
 
     async fn branch_list(&self, request: Request<BranchListRequest>) -> Answer<Self::BranchListStream> {
         let partition = self.record("BranchList", &request);
-        let branches = self.repo(partition.as_deref()).branches;
+        let mut branches = self.repo(partition.as_deref()).branches;
+        branches.retain(|listed| !listed.branch.as_ref().is_some_and(|branch| branch.deleted));
         Ok(Response::new(Box::pin(futures::stream::iter(
             branches.into_iter().map(Ok),
         ))))

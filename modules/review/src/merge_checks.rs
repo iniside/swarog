@@ -8,7 +8,8 @@
 //! when that read fails). A claim
 //! leases its row under a claim token; the lease is renewed after every lorehub call, and a worker whose
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
-//! source head instead.
+//! source head instead. The same loop runs the draft auto-opens (`auto_open`), the source checks
+//! (`source_checks`) and the branch deletions (`branch_deletes`).
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -28,7 +29,9 @@ use tokio::task::JoinHandle;
 
 use crate::internal;
 use crate::service::Service;
+use crate::source_checks::queue_check;
 use crate::store_merge_checks::MergeCheck;
+use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
 
 /// `AfterRegistration`: a push from before this module's first boot moves no merge request.
@@ -67,6 +70,10 @@ pub(crate) fn on_branch_pushed<'a>(
         svc.store
             .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, pusher)
             .await
+            .map_err(BusError::transport)?;
+        // The push may have brought the branch back. It set the source heads itself.
+        queue_check(&svc, conn, &e.repository, &e.branch, &e.branch_name, CheckFor::Push)
+            .await
             .map_err(BusError::transport)
     })
 }
@@ -84,6 +91,17 @@ pub(crate) enum Outcome {
     Dropped,
     /// The lease ran out and another claim took the row; this worker left it untouched.
     Lost,
+}
+
+/// A remote call bounded by `CALL_TIMEOUT`; its elapse is Unavailable.
+pub(crate) async fn bounded<T>(
+    what: &str,
+    call: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    match tokio::time::timeout(CALL_TIMEOUT, call).await {
+        Ok(answer) => answer,
+        Err(_) => Err(Error::unavailable(format!("{what} timed out"))),
+    }
 }
 
 pub(crate) fn backoff(attempts: i32) -> Duration {
@@ -165,7 +183,7 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
         .branch_head(check.repository.clone(), merge_request.source_branch.clone());
     let head = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
         Ok(Ok(branch)) => Some(branch.head),
-        // A source with no revision, or deleted, keeps the head the merge request holds.
+        // A source with no revision, or deleted (`source_checks` marks it), keeps the head the merge request holds.
         Ok(Err(e)) if no_branch_head(&e) => None,
         Ok(Err(e)) if e.status == Status::Invalid => {
             dropped_as_invalid(check, &e);
@@ -348,7 +366,8 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
 }
 
 /// Marks merged the open merge requests whose source head is in `merged` and emits `review.merged`
-/// for each, in one transaction under the repository's lock, so a purged repository is never marked.
+/// for each, in one transaction under the repository's lock, so a purged repository is never marked. The same
+/// transaction queues the deletion of their source branches where the repository's rule is on.
 /// The check's pusher is credited with `merged_by_handle` unless purged, checked under their lock.
 async fn mark_merged(
     svc: &Service,
@@ -414,6 +433,8 @@ async fn mark_merged(
         )
         .await
         .map_err(internal)?;
+    let ids: Vec<String> = marked.iter().map(|merge_request| merge_request.id.clone()).collect();
+    svc.store.queue_rule_deletes_tx(&mut tx, &ids).await.map_err(internal)?;
     for merge_request in &marked {
         let event = reviewevents::Merged {
             merge_request_id: merge_request.id.clone(),
@@ -513,6 +534,12 @@ async fn run_loop(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
         }
         if let Err(e) = crate::auto_open::run_pass(&svc, &stop).await {
             tracing::error!(error = %e.msg, "review draft auto-open pass failed");
+        }
+        if let Err(e) = crate::source_checks::run_pass(&svc, &stop).await {
+            tracing::error!(error = %e.msg, "review source-check pass failed");
+        }
+        if let Err(e) = crate::branch_deletes::run_pass(&svc, &stop).await {
+            tracing::error!(error = %e.msg, "review branch-deletion pass failed");
         }
     }
 }

@@ -274,13 +274,30 @@ async fn at_the_repository_cap_the_oldest_status_off_an_open_head_makes_room() {
     .await;
 }
 
+/// The rows of `review.revision_statuses` read so far, those of `pool`'s one connection included.
+async fn rows_read(pool: &PgPool) -> i64 {
+    sqlx::query("SELECT pg_stat_force_next_flush()")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_all_tables \
+         WHERE schemaname = 'review' AND relname = 'revision_statuses'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 /// Statistics taken while the table was empty make the planner expect one row and nest its loops: a search run
-/// again for each of 20,000 rows takes minutes, under the repository's lock.
+/// again for each of 20,000 rows takes minutes, under the repository's lock. Only the store's own statements run
+/// under the time limit.
 #[tokio::test]
 async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
     let Some(pool) = test_pool().await else { return };
-    let (database, own) = super::schema::throwaway_database(&pool, "10s").await;
-    let p = own.clone();
+    let (database, own) = super::schema::throwaway_database(&pool).await;
+    let limited = super::schema::pool_of(&database, 1, "10s").await;
+    let (p, timed) = (own.clone(), limited.clone());
     let outcome = tokio::spawn(async move {
         let ctx = Context::with_db(p.clone());
         let module = Review::new();
@@ -308,9 +325,26 @@ async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
         .execute(&p)
         .await
         .unwrap();
-        let store = crate::store::Store { pool: p.clone() };
+        let store = crate::store::Store { pool: timed.clone() };
 
-        let mut tx = p.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO review.required_checks (repository, contexts, revision, updated_by, updated_at) \
+             VALUES ($1, '{build}', 1, 'u', now())",
+        )
+        .bind(&repository)
+        .execute(&p)
+        .await
+        .unwrap();
+        let heads: Vec<String> = (1..=100).map(|i| format!("{i:064x}")).collect();
+        let heads: Vec<(&str, &str)> = heads.iter().map(|h| (repository.as_str(), h.as_str())).collect();
+        let before = rows_read(&timed).await;
+        let states = store.required_states(&heads).await.expect("the states of a full page");
+        assert_eq!(states.len(), 100);
+        // One key lookup per head, not the whole repository for each.
+        let read = rows_read(&timed).await - before;
+        assert!((100..1_000).contains(&read), "{read} rows read for 100 heads");
+
+        let mut tx = timed.begin().await.unwrap();
         let dropped = store.drop_oldest_statuses_tx(&mut tx, &repository, 1).await;
         assert_eq!(dropped.expect("room among 2,000 open heads"), 1);
         tx.commit().await.unwrap();
@@ -320,7 +354,7 @@ async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
         run("UPDATE review.revision_statuses SET updated_at = updated_at - interval '100 days'")
             .await
             .unwrap();
-        let mut tx = p.begin().await.unwrap();
+        let mut tx = timed.begin().await.unwrap();
         let pruned = store.prune_statuses_tx(&mut tx, 5_000).await;
         assert_eq!(pruned.expect("a full prune batch"), 5_000);
         tx.rollback().await.unwrap();
@@ -328,17 +362,101 @@ async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
         run("UPDATE review.revision_statuses SET context = revision, revision = lpad('1', 64, '0')")
             .await
             .unwrap();
-        let mut tx = p.begin().await.unwrap();
+        let mut tx = timed.begin().await.unwrap();
         let dropped = store.drop_oldest_statuses_tx(&mut tx, &repository, 1).await;
         assert_eq!(dropped.expect("a search that finds nothing to drop"), 0);
     })
     .await;
+    limited.close().await;
     own.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database} WITH (FORCE)")))
-        .execute(&pool)
-        .await
-        .unwrap();
+    super::schema::drop_database(&pool, &database).await;
     outcome.unwrap();
+}
+
+/// Two merge requests may have one head: a status on it stays while either is open.
+#[tokio::test]
+async fn a_head_of_two_requests_keeps_its_status_until_both_are_closed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let repository = lore_id();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let ci = reporter(&f, &repository);
+        plant_statuses(&p, &repository, 2).await;
+        let shared = format!("{:064x}", 1);
+        let first = create_with(&f, &ci, &repository, &lore_id(), 0, &[]).await;
+        let second = create_with(&f, &ci, &repository, &lore_id(), 0, &[]).await;
+        for request in [&first, &second] {
+            set_head(&p, &request.id, &shared).await;
+        }
+        let drop_one = || async {
+            let mut tx = p.begin().await.unwrap();
+            let dropped = f
+                .svc
+                .store
+                .drop_oldest_statuses_tx(&mut tx, &repository, 1)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            dropped
+        };
+        require(&f, &boss(&f, &repository), &repository, &["build"], 0)
+            .await
+            .unwrap();
+        let head = (repository.as_str(), shared.as_str());
+        let states = f.svc.store.required_states(&[head, head]).await.unwrap();
+        assert_eq!(
+            states[&(repository.clone(), shared.clone())],
+            vec![("build".to_string(), STATUS_SUCCESS.to_string())],
+            "a head named twice is read once"
+        );
+
+        set_state(&p, &first.id, "closed").await;
+        assert_eq!(drop_one().await, 1);
+        assert!(holds(&p, &repository, &shared).await, "the second request is open");
+        assert_eq!(drop_one().await, 0);
+        set_state(&p, &second.id, "closed").await;
+        assert_eq!(drop_one().await, 1);
+        assert!(!holds(&p, &repository, &shared).await);
+    })
+    .await;
+}
+
+fn boss(f: &Fixture, repository: &str) -> String {
+    let boss = reader(f, repository, "Boss#0001");
+    f.authz.grant_action(&boss, Some(repository), lorehubapi::OWNER_ACTION);
+    boss
+}
+
+#[tokio::test]
+async fn making_room_passes_by_a_row_the_prune_holds() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let repository = lore_id();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        plant_statuses(&p, &repository, 3).await;
+        let planted = |i: i64| format!("{i:064x}");
+        let mut pruning = p.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM review.revision_statuses WHERE repository = $1 AND revision = $2 FOR UPDATE")
+            .bind(&repository)
+            .bind(planted(1))
+            .execute(&mut *pruning)
+            .await
+            .unwrap();
+        let mut tx = p.begin().await.unwrap();
+        sqlx::query("SET LOCAL lock_timeout = '5s'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let dropped = f.svc.store.drop_oldest_statuses_tx(&mut tx, &repository, 1).await;
+        assert_eq!(dropped.expect("no wait for the held row"), 1);
+        tx.commit().await.unwrap();
+        pruning.rollback().await.unwrap();
+        assert!(holds(&p, &repository, &planted(1)).await);
+        assert!(!holds(&p, &repository, &planted(2)).await, "the oldest nobody holds");
+    })
+    .await;
 }
 
 async fn fire(f: &Fixture, pool: &PgPool, name: &str) {

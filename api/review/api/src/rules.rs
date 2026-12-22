@@ -1,6 +1,8 @@
-//! The merge rules of a repository and its required checks.
+//! The merge rules of a repository, its required checks and its branch cleanup.
 
 use serde::{Deserialize, Serialize};
+
+use crate::BranchCleanup;
 
 /// [`RepositoryRules::round_limit`] of a repository without stored rules.
 pub const DEFAULT_ROUND_LIMIT: i64 = 2;
@@ -16,7 +18,8 @@ pub const MAX_APPROVALS_REQUIRED: i64 = 10;
 
 /// The merge rules of one repository. A repository without stored rules answers
 /// [`RepositoryRules::default`]: review required, [`DEFAULT_ROUND_LIMIT`],
-/// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`, no required check.
+/// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`, no required check,
+/// branch cleanup off.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryRules {
     /// Whether a merge needs `approvals_required` approvals at the current head.
@@ -34,6 +37,10 @@ pub struct RepositoryRules {
     /// [`crate::User::set_required_checks`] changes the list.
     #[serde(default)]
     pub required_checks: RequiredChecks,
+    /// The deletion of merged source branches, with a revision of its own. [`crate::User::set_rules`] ignores
+    /// it: only [`crate::User::set_branch_cleanup`] changes it.
+    #[serde(default)]
+    pub branch_cleanup: BranchCleanup,
 }
 
 impl Default for RepositoryRules {
@@ -45,6 +52,7 @@ impl Default for RepositoryRules {
             override_allowed: true,
             revision: 0,
             required_checks: RequiredChecks::default(),
+            branch_cleanup: BranchCleanup::default(),
         }
     }
 }

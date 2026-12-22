@@ -25,6 +25,7 @@ use sqlx::PgPool;
 use crate::checks::{cursor_over_cap, id_over_cap};
 use crate::Service;
 
+pub use crate::conformance_branches::*;
 pub use crate::conformance_revisions::*;
 
 /// A repository or branch id has exactly this many bytes.

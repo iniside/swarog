@@ -625,7 +625,9 @@ async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
         assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         for state in ["closed", "merged"] {
             set_state(&p, &mr.id, state).await;
-            assert_err(resolve(root.id.clone()).await, Status::Conflict, NOT_OPEN, state);
+            resolve(root.id.clone())
+                .await
+                .unwrap_or_else(|e| panic!("resolve when {state}: {}", e.msg));
         }
     })
     .await;

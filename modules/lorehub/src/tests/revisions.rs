@@ -497,8 +497,8 @@ async fn no_match_walks_to_the_first_revision() {
     assert_eq!(answer, found(&[], false));
     assert_eq!(
         fake.state.lock().unwrap().revision_starts.len(),
-        1,
-        "one page holds the whole chain"
+        2,
+        "one page holds the whole chain; the other call finds no such candidate"
     );
 }
 
@@ -666,6 +666,48 @@ fn merges(count: u64) -> (Vec<RevisionItem>, Vec<RevisionItem>, Vec<RevisionItem
         merge_commits.push(head.clone());
     }
     (known, merge_commits, branches)
+}
+
+/// Whether a history holds one revision is decided by what is newer than it, however long the history is.
+#[tokio::test]
+async fn one_candidate_is_decided_above_its_number() {
+    let line = chain(MAX_WALK as u64 + 100);
+    let head = line.last().unwrap();
+    let at = line.len() - 10;
+    // Forked from the line ten revisions back, and a side merged into it since.
+    let fork = revision_item(at as u64 + 1, [sig(&line[at - 1]), ZERO]);
+    let side = revision_item(at as u64 + 1, [sig(&line[at - 1]), sig(&line[at - 2])]);
+    let merge = revision_item(line.len() as u64 + 1, [sig(head), sig(&side)]);
+    let mut known = line.clone();
+    known.extend([fork.clone(), side.clone(), merge.clone()]);
+    let (fake, lore) = history_client(known).await;
+    let ask = |of: [u8; 32]| {
+        let wanted = [of];
+        let (lore, top) = (&lore, sig(&merge));
+        async move {
+            ancestry::merged(lore, &REPO, top, ZERO, &wanted, budget(20, 3))
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(
+        ask(sig(&fork)).await,
+        (vec![None], false),
+        "not held, and not truncated"
+    );
+    assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 3);
+    assert_eq!(ask(sig(&line[at])).await, (vec![Some(sig(&line[at]))], false));
+    assert_eq!(
+        ask(sig(&side)).await,
+        (vec![Some(sig(&merge))], false),
+        "through a merge parent"
+    );
+    assert_eq!(
+        ask(sig(&line[0])).await,
+        (vec![None], true),
+        "an old revision still takes the walk down to it"
+    );
 }
 
 #[tokio::test]

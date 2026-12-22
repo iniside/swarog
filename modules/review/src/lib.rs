@@ -8,11 +8,13 @@
 //! The `public_*` reads ask `lorehubapi::Revisions::public_read` instead and answer no user id.
 //! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
-//! re-check in it; `reopen` reads no branch head. `lorehub.branch_pushed` keeps the source heads of
+//! re-check in it; `reopen` reads whether the source branch exists. `lorehub.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
 //! A new branch's first push naming a pusher, as lorehub marks it on `lorehub.branch_created` (not
 //! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default
-//! branch, which the same worker opens (`auto_open`).
+//! branch, which the same worker opens (`auto_open`). Whether a source branch still exists is asked of lorehub
+//! by the same worker whenever an event says that it may have changed (`source_checks`), and it deletes the source
+//! branch after a merge where the repository's rule says so (`branch_deletes`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -31,8 +33,10 @@
 
 mod activity;
 mod auto_open;
+mod branch_deletes;
 mod checks;
 pub mod conformance;
+mod conformance_branches;
 mod conformance_revisions;
 mod merge_checks;
 mod override_review;
@@ -44,15 +48,19 @@ mod revision_comments_store;
 mod rules;
 mod service;
 mod service_helpers;
+mod source_checks;
 mod statuses;
 mod store;
 mod store_auto_open;
+mod store_branch_deletes;
 mod store_merge_checks;
 mod store_purge;
 mod store_rules;
+mod store_source_checks;
 mod store_statuses;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod timeline_store;
 mod webhook_source;
 
@@ -89,7 +97,11 @@ use tokio::task::JoinHandle;
 /// never reused, a purged row's number included. `override_*` is the author's last override of the
 /// review, written by `override_review` and kept through later pushes (the gate compares
 /// `override_head` with `source_head`); `override_by` is always the author, so the author's purge
-/// deletes it with the row. `revision_statuses` keeps the last report of a context on a revision, and no token.
+/// deletes it with the row. A `source_checks` row asks lorehub whether a branch exists (`take_head`: take its head
+/// too); an event that queues it again clears its `claim`. A `deleted_branches` row marks a source branch
+/// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
+/// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. `backfills` names the one-time work done on this
+/// database. `revision_statuses` keeps the last report of a context on a revision, and no token.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -232,6 +244,48 @@ CREATE TABLE IF NOT EXISTS review.auto_opens (
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT auto_opens_source_key UNIQUE (repository, source_branch)
 );
+CREATE TABLE IF NOT EXISTS review.source_checks (
+    repository  text NOT NULL,
+    branch      text NOT NULL,
+    branch_name text NOT NULL DEFAULT '',
+    take_head   boolean NOT NULL,
+    claim       uuid,
+    attempts    int NOT NULL DEFAULT 0,
+    not_before  timestamptz NOT NULL DEFAULT now(),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (repository, branch)
+);
+CREATE TABLE IF NOT EXISTS review.deleted_branches (
+    repository text NOT NULL,
+    branch     text NOT NULL,
+    name       text NOT NULL,
+    deleted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (repository, branch)
+);
+CREATE TABLE IF NOT EXISTS review.branch_deletes (
+    id               uuid PRIMARY KEY,
+    merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
+    repository       text NOT NULL,
+    by_rule          boolean NOT NULL,
+    requested_by     text,
+    requested_handle text NOT NULL DEFAULT '',
+    claim            uuid,
+    attempts         int NOT NULL DEFAULT 0,
+    asked            boolean NOT NULL DEFAULT false,
+    not_before       timestamptz NOT NULL DEFAULT now(),
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS review.branch_cleanup (
+    repository text PRIMARY KEY,
+    enabled    boolean NOT NULL,
+    revision   bigint NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.backfills (
+    name    text PRIMARY KEY,
+    done_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS review.timeline_events (
     id               uuid PRIMARY KEY,
     merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
@@ -264,6 +318,20 @@ CREATE TABLE IF NOT EXISTS review.revision_comments (
     thread_root   uuid REFERENCES review.revision_comments (id) ON DELETE CASCADE,
     created_at    timestamptz NOT NULL DEFAULT clock_timestamp()
 );"#;
+
+/// Queues one check of the source branch of every open merge request, for the branches deleted before review
+/// listened to `lorehub.branch_deleted`. The `backfills` row goes in with the checks, so no later boot queues
+/// them again.
+const SOURCE_CHECK_BACKFILL: &str = r#"
+WITH first AS (
+    INSERT INTO review.backfills (name) VALUES ('source_checks') ON CONFLICT (name) DO NOTHING RETURNING name
+)
+INSERT INTO review.source_checks (repository, branch, take_head)
+SELECT DISTINCT m.repository, m.source_branch, true
+FROM review.merge_requests m CROSS JOIN first
+WHERE m.state = 'open'
+  AND NOT EXISTS (SELECT 1 FROM review.purged_repositories p WHERE p.repository = m.repository)
+ON CONFLICT (repository, branch) DO NOTHING;"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
@@ -402,6 +470,7 @@ impl Module for Review {
         refuse_stale_tables(pool, "review").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .sql(SOURCE_CHECK_BACKFILL)
             .index(
                 "review.merge_requests_open_idx",
                 "CREATE UNIQUE INDEX merge_requests_open_idx \
@@ -445,6 +514,22 @@ impl Module for Review {
                 "review.merge_requests_open_head_idx",
                 "CREATE INDEX merge_requests_open_head_idx \
                  ON review.merge_requests (repository, source_head) WHERE state = 'open'",
+            )
+            .index(
+                "review.merge_requests_source_idx",
+                "CREATE INDEX merge_requests_source_idx ON review.merge_requests (repository, source_branch)",
+            )
+            .index(
+                "review.source_checks_due_idx",
+                "CREATE INDEX source_checks_due_idx ON review.source_checks (not_before, repository, branch)",
+            )
+            .index(
+                "review.branch_deletes_due_idx",
+                "CREATE INDEX branch_deletes_due_idx ON review.branch_deletes (not_before, id)",
+            )
+            .index(
+                "review.branch_deletes_request_idx",
+                "CREATE INDEX branch_deletes_request_idx ON review.branch_deletes (merge_request_id)",
             )
             .index(
                 "review.merge_checks_due_idx",
@@ -533,6 +618,14 @@ impl Module for Review {
             &lorehubevents::BRANCH_CREATED,
             move |delivery, e: lorehubevents::BranchCreated| {
                 auto_open::on_branch_created(created_svc.clone(), delivery, e)
+            },
+        );
+        let deleted_svc = self.svc();
+        ctx.bus().on_tx(
+            source_checks::BRANCH_DELETED_SUB,
+            &lorehubevents::BRANCH_DELETED,
+            move |delivery, e: lorehubevents::BranchDeleted| {
+                source_checks::on_branch_deleted(deleted_svc.clone(), delivery, e)
             },
         );
         let planter = self.svc();

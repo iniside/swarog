@@ -67,9 +67,8 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, build statuses, revision
-    /// comments and up to
-    /// `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, source checks, marks
+    /// of deleted branches, queued branch deletions, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
     pub(crate) async fn sweep_repository_tx(
@@ -94,6 +93,14 @@ impl Store {
             .bind(repository)
             .execute(&mut *conn)
             .await?;
+        for sql in [
+            "DELETE FROM review.source_checks WHERE repository = $1",
+            "DELETE FROM review.deleted_branches WHERE repository = $1",
+            "DELETE FROM review.branch_deletes WHERE repository = $1",
+            "DELETE FROM review.branch_cleanup WHERE repository = $1",
+        ] {
+            sqlx::query(sql).bind(repository).execute(&mut *conn).await?;
+        }
         sqlx::query("DELETE FROM review.revision_statuses WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
@@ -278,7 +285,8 @@ impl Store {
     }
 
     /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
-    /// writer of merge rules and required checks, and stamps the tombstone swept.
+    /// writer of merge rules, required checks and branch cleanup and as who asked for a queued branch deletion,
+    /// and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
         &self,
         conn: &mut PgConnection,
@@ -300,6 +308,16 @@ impl Store {
             .bind(user_id)
             .execute(&mut *conn)
             .await?;
+        sqlx::query("UPDATE review.branch_cleanup SET updated_by = '' WHERE updated_by = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "UPDATE review.branch_deletes SET requested_by = NULL, requested_handle = '' WHERE requested_by = $1",
+        )
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
         sqlx::query("UPDATE review.purged_users SET swept_at = now() WHERE user_id = $1")
             .bind(user_id)
             .execute(conn)

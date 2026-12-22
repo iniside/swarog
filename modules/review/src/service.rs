@@ -8,27 +8,29 @@ use bus::Bus;
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
-    RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus,
-    TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES,
-    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY,
-    TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE,
+    BranchCleanup, MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, MergedSource, RepositoryCount,
+    RepositoryRules, RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage,
+    RevisionStatus, SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES,
+    MAX_FILE_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED,
+    TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE,
     VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
-    check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_provenance,
-    check_reviewer_handles, check_revision, check_text, check_title_description, comment_id, decode_file_cursor,
-    encode_file_cursor, merge_request_id, resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER,
-    NO_REPOSITORY, OPEN_EXISTS, VIEWED_FULL,
+    check_create_bounds, check_lore_id, check_merge_revisions, check_provenance, check_reviewer_handles,
+    check_revision, check_text, check_title_description, decode_file_cursor, encode_file_cursor, merge_request_id,
+    resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS,
+    SOURCE_DELETED, VIEWED_FULL,
 };
 use crate::internal;
 use crate::public_reads::WithoutUserIds;
 use crate::revision_comments_store::NewRevisionComment;
 use crate::service_helpers::Reader;
+use crate::source_checks::{see_branch, Seen};
 use crate::statuses::Report;
 use crate::store::{is_open_pair_violation, NewComment, NewMergeRequest, ReviewerVerdict, Store};
+use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
 
 pub struct Service {
@@ -219,7 +221,7 @@ impl User for Service {
             draft: draft == 1,
             labels: &labels,
         };
-        let merge_request = self.insert_opened(&mut tx, &new, reviewers).await?;
+        let merge_request = self.insert_opened(&mut tx, &new, &source.name, reviewers).await?;
         tx.commit().await.map_err(internal)?;
         Ok(merge_request)
     }
@@ -409,105 +411,24 @@ impl User for Service {
         agent_type: String,
     ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
-        let id = self::merge_request_id(&merge_request_id)?;
-        check_comment_placement(&body, &file, line, &side)?;
-        check_provenance(&model, &agent_type)?;
-        if !revision.is_empty() {
-            check_revision(&revision)?;
-        }
-        let thread_root = if thread_root.is_empty() {
-            None
-        } else {
-            Some(comment_id("thread_root", &thread_root)?)
-        };
-        let merge_request = self.readable(Reader::User(&caller), &id).await?;
-        let actor_handle = self.handle_of(&caller).await?;
-        let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
-
-        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let (draft, reviewer_ids) = self
-            .store
-            .draft_and_reviewer_ids_tx(&mut tx, &id)
-            .await
-            .map_err(internal)?;
-        if let Some(root) = &thread_root {
-            self.check_thread_root(&mut tx, &id, root).await?;
-        }
-        let new = NewComment {
-            merge_request_id: &id,
-            author_id: &caller,
-            author_handle: &actor_handle,
-            body: &body,
-            file: &file,
+        self.add_comment(
+            caller,
+            merge_request_id,
+            body,
+            file,
             line,
-            side: &side,
-            revision: &revision,
-            thread_root: thread_root.as_deref(),
-        };
-        let mut comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
-        self.store
-            .insert_comment_provenance_tx(&mut tx, &comment.id, &model, &agent_type)
-            .await
-            .map_err(internal)?;
-        // What the provenance row just written holds (none when both are empty).
-        comment.model = model;
-        comment.agent_type = agent_type;
-        let event = reviewevents::Commented {
-            merge_request_id: id,
-            repository: merge_request.repository,
-            number: merge_request.number,
-            title: merge_request.title,
-            author_id: merge_request.author_id,
-            comment_id: comment.id.clone(),
-            thread_root: comment.thread_root.clone(),
-            actor_id: caller,
-            actor_handle,
-            body: comment.body.clone(),
-            file: comment.file.clone(),
-            line: comment.line,
-            revision: comment.revision.clone(),
-            draft,
-            reviewer_ids,
-            mentioned_ids,
-            side: comment.side.clone(),
-        };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::COMMENTED, &event)
-            .await
-            .map_err(internal)?;
-        tx.commit().await.map_err(internal)?;
-        Ok(comment)
+            side,
+            revision,
+            thread_root,
+            model,
+            agent_type,
+        )
+        .await
     }
 
     async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String) -> Result<(), Error> {
         let caller = Self::caller(&identity)?;
-        let id = self::merge_request_id(&merge_request_id)?;
-        let comment_id = self::comment_id("comment_id", &comment_id)?;
-        let merge_request = self.readable(Reader::User(&caller), &id).await?;
-        let author_or_writer = self.author_or_writer(&caller, &merge_request).await?;
-        let actor_handle = self.handle_of(&caller).await?;
-        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let comment_author = self.check_thread_root(&mut tx, &id, &comment_id).await?;
-        if !author_or_writer && !comment_author.eq_ignore_ascii_case(&caller) {
-            return Err(Error::forbidden(NOT_WRITER));
-        }
-        if let Some(file) = self
-            .store
-            .resolve_tx(&mut tx, &comment_id, &caller, &actor_handle)
-            .await
-            .map_err(internal)?
-        {
-            let detail = if file.is_empty() {
-                comment_id.as_str()
-            } else {
-                file.as_str()
-            };
-            self.store
-                .insert_timeline_tx(&mut tx, &id, TIMELINE_RESOLVED, Some(&caller), &actor_handle, detail)
-                .await
-                .map_err(internal)?;
-        }
-        tx.commit().await.map_err(internal)?;
-        Ok(())
+        self.resolve_thread(caller, merge_request_id, comment_id).await
     }
 
     async fn review(
@@ -718,6 +639,13 @@ impl User for Service {
             return Err(Error::forbidden(NOT_WRITER));
         }
         let actor_handle = self.handle_of(&caller).await?;
+        // An open or merged request is refused below for its state, whatever became of its branch.
+        if merge_request.state == STATE_CLOSED {
+            let source = see_branch(self, &merge_request.repository, &merge_request.source_branch).await?;
+            if matches!(source, Seen::Gone) {
+                return Err(Error::conflict(SOURCE_DELETED));
+            }
+        }
 
         let mut tx = self.begin_in(&merge_request, STATE_CLOSED, Some(&caller), &[]).await?;
         let reopened = match self.store.reopen_tx(&mut tx, &id).await {
@@ -734,6 +662,17 @@ impl User for Service {
                 &reopened.base_head,
                 "",
                 None,
+            )
+            .await
+            .map_err(internal)?;
+        // The branch may be deleted between the read above and this transaction.
+        self.store
+            .queue_source_check_tx(
+                &mut tx,
+                &reopened.repository,
+                &reopened.source_branch,
+                "",
+                CheckFor::Existence,
             )
             .await
             .map_err(internal)?;
@@ -961,5 +900,45 @@ impl User for Service {
             .into_iter()
             .map(WithoutUserIds::without_user_ids)
             .collect())
+    }
+
+    async fn delete_source_branches(
+        &self,
+        identity: Identity,
+        merge_request_ids: Vec<String>,
+    ) -> Result<Vec<SourceBranchDeletion>, Error> {
+        let caller = Self::caller(&identity)?;
+        self.delete_sources(&caller, &merge_request_ids).await
+    }
+
+    async fn set_branch_cleanup(
+        &self,
+        identity: Identity,
+        repository: String,
+        enabled: bool,
+        revision: i64,
+    ) -> Result<BranchCleanup, Error> {
+        let caller = Self::caller(&identity)?;
+        self.set_repository_cleanup(&caller, &repository, enabled, revision)
+            .await
+    }
+
+    async fn merged_by_source(
+        &self,
+        identity: Identity,
+        repository: String,
+        branches: Vec<String>,
+    ) -> Result<Vec<MergedSource>, Error> {
+        let caller = Self::caller(&identity)?;
+        self.merged_sources_as(Reader::User(&caller), &repository, &branches)
+            .await
+    }
+
+    async fn public_merged_by_source(
+        &self,
+        repository: String,
+        branches: Vec<String>,
+    ) -> Result<Vec<MergedSource>, Error> {
+        self.merged_sources_as(Reader::Public, &repository, &branches).await
     }
 }

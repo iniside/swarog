@@ -474,9 +474,9 @@ async fn checks(
     let n = friends_user(ctx, front, &format!("wh-n-{nonce}@test.local"), &format!("WhN{nonce}")).await?;
     let repo = hex(repository);
     let (main, feature) = (id(&format!("wh-main-{nonce}")), id(&format!("wh-feature-{nonce}")));
-    let t0 = revision([&NONE, &NONE], &format!("wh-t0-{nonce}"));
-    let t1 = revision([&t0.0, &NONE], &format!("wh-t1-{nonce}"));
-    let s1 = revision([&t0.0, &NONE], &format!("wh-s1-{nonce}"));
+    let t0 = revision(1, [&NONE, &NONE], &format!("wh-t0-{nonce}"));
+    let t1 = revision(2, [&t0.0, &NONE], &format!("wh-t1-{nonce}"));
+    let s1 = revision(2, [&t0.0, &NONE], &format!("wh-s1-{nonce}"));
     let acceptor = crate::webhooks_tls::acceptor(&ProofWebhooksTls::beside(&ctx.ca_cert))?;
     let r1 = Receiver::start(&acceptor, 200).await?;
     let r2 = Receiver::start(&acceptor, 200).await?;

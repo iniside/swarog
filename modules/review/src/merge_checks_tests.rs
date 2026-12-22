@@ -1280,11 +1280,9 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
             "a closed request queues no check"
         );
 
-        // reopen asks lorehub nothing: a deleted source keeps its last head.
-        f.lore.unknown.lock().unwrap().push(source.clone());
-        *f.lore.unavailable.lock().unwrap() = true;
+        // reopen takes no head itself: a source without a revision keeps the last one.
+        f.lore.no_head.lock().unwrap().push(source.clone());
         let reopened = f.svc.reopen(author, mr.id.clone()).await.unwrap();
-        *f.lore.unavailable.lock().unwrap() = false;
         assert_eq!(reopened.state, STATE_OPEN);
         assert_eq!(reopened.source_head, rev('d'));
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'));

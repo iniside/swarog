@@ -1,5 +1,7 @@
 //! `create` and `get`: the stored request, its number, its event, the refusals and the comment paging.
 
+use lorehubapi::UNKNOWN_BRANCH;
+
 use super::*;
 
 #[tokio::test]

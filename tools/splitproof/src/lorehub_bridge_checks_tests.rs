@@ -82,7 +82,7 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let fake = FakeLore::default();
     let repo_id = id("unit-test-repo");
     let branch_id = id("unit-test-branch");
-    let rev = crate::review_checks::revision([&crate::review_checks::NONE, &crate::review_checks::NONE], "u1");
+    let rev = crate::review_checks::revision(1, [&crate::review_checks::NONE, &crate::review_checks::NONE], "u1");
     let (meta_hash, meta_payload) = encode_lore_metadata_v1("Fix ✓", "user-1", "user-1", 42_000);
     let missing_hash = [9u8; 32];
 

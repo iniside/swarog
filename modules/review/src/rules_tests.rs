@@ -149,6 +149,7 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
                 override_allowed: false,
                 revision: 1,
                 required_checks: Default::default(),
+                branch_cleanup: Default::default(),
             }
         );
         assert_eq!(

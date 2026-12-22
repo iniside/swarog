@@ -365,6 +365,39 @@ fn merged_and_done_without_the_git_copy_finishes() {
     expect(answers, &other, 0, "not-copied", Some("tracker step finish SWG-7"));
 }
 
+/// The repository's rule deletes the branch right after the merge: `branch info` then knows no `swg-7`, and the
+/// request is found by its `Closes` line.
+#[test]
+fn a_merged_step_whose_branch_is_gone_reads_as_before() {
+    let deleted = || {
+        let mut view: Value = serde_json::from_str(view("merged", 0, false, None)).unwrap();
+        view["merge_request"]["source_deleted_at"] = json!("2026-12-22T01:02:03Z");
+        view["merge_request"]["source_branch_name"] = json!("swg-7");
+        leak(view)
+    };
+    let copy = FakeGit(vec![format!("{}\nCo-Authored-By: X <x@x>", merge_message())]);
+    let finish = Some("tracker step finish SWG-7");
+    let cases: [(&str, &dyn GitLog, &str, Option<&str>); 3] = [
+        ("in-progress", &NoGit, "merged", finish),
+        ("done", &FakeGit(Vec::new()), "not-copied", finish),
+        ("done", &copy, "done", None),
+    ];
+    for (task, git, state, next) in cases {
+        let answers = vec![(200, item(task, "me #1", LIVE, true)), (200, deleted())];
+        expect_on(answers, git, &StepBranch(None), 0, state, next);
+    }
+}
+
+#[test]
+fn an_open_request_with_a_deleted_source_is_123_whatever_the_review_says() {
+    for reviewer in [None, Some(("approved", true)), Some(("changes_requested", true))] {
+        let mut view: Value = serde_json::from_str(view("open", 0, false, reviewer)).unwrap();
+        view["merge_request"]["source_deleted_at"] = json!("2026-12-22T01:02:03Z");
+        let answers = vec![(200, item("in-progress", "", "", true)), (200, leak(view))];
+        expect(answers, &NoGit, 123, "source-deleted", None);
+    }
+}
+
 #[test]
 fn done_and_copied_has_no_next_command() {
     let git = FakeGit(vec![

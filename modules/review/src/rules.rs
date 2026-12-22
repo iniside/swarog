@@ -1,15 +1,18 @@
-//! Per-repository merge rules (`review.repository_rules`), required checks (`review.required_checks`) and the
-//! merge gate `get` and `list` compute from them.
+//! Per-repository merge rules (`review.repository_rules`), required checks (`review.required_checks`), the branch
+//! cleanup rule (`review.branch_cleanup`) and the merge gate `get` and `list` compute from them.
 
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
 use opsapi::Error;
 use reviewapi::{
-    MergeRequest, RepositoryRules, RequiredChecks, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT,
+    BranchCleanup, MergeRequest, RepositoryRules, RequiredChecks, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT,
     REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_OPEN, STATUS_FAILURE, STATUS_PENDING, STATUS_SUCCESS,
 };
 use sqlx::{Postgres, Transaction};
 
-use crate::checks::{check_lore_id, CHECKS_MOVED, MAY_NOT_SET_CHECKS, MAY_NOT_SET_RULES, NO_REPOSITORY, RULES_MOVED};
+use crate::checks::{
+    check_lore_id, CHECKS_MOVED, CLEANUP_MOVED, MAY_NOT_SET_CHECKS, MAY_NOT_SET_CLEANUP, MAY_NOT_SET_RULES,
+    NO_REPOSITORY, RULES_MOVED,
+};
 use crate::internal;
 use crate::service::Service;
 use crate::statuses::check_required;
@@ -65,6 +68,29 @@ impl Service {
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::conflict(CHECKS_MOVED))?;
+        tx.commit().await.map_err(internal)?;
+        Ok(stored)
+    }
+
+    /// Compare-and-set on `revision`, as [`Service::set_repository_rules`].
+    pub(crate) async fn set_repository_cleanup(
+        &self,
+        caller: &str,
+        repository: &str,
+        enabled: bool,
+        revision: i64,
+    ) -> Result<BranchCleanup, Error> {
+        check_lore_id("repository", repository)?;
+        if revision < 0 {
+            return Err(Error::invalid("revision must not be negative"));
+        }
+        let mut tx = self.begin_settings(caller, repository, MAY_NOT_SET_CLEANUP).await?;
+        let stored = self
+            .store
+            .set_branch_cleanup_tx(&mut tx, repository, enabled, revision, caller)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::conflict(CLEANUP_MOVED))?;
         tx.commit().await.map_err(internal)?;
         Ok(stored)
     }
@@ -157,7 +183,7 @@ pub(crate) struct MergeBlockers {
 /// Why the author may not merge yet under `rules`. `reviewers` are the rows that count, the reviewers who may
 /// review now (`Service::gates`); `states` holds the `(context, state)` pairs of the current source head.
 /// Review blocks only while `review_required` is on and the author's `override_head` is not the current source
-/// head; the required checks of an open merge request block whatever the review says.
+/// head; a deleted source branch and the required checks of an open merge request block whatever the review says.
 pub(crate) fn merge_blockers(
     merge_request: &MergeRequest,
     reviewers: &[Reviewer],
@@ -172,6 +198,9 @@ pub(crate) fn merge_blockers(
         };
     }
     let mut lines = Vec::new();
+    if !merge_request.source_deleted_at.is_empty() {
+        lines.push("the source branch was deleted".to_string());
+    }
     if merge_request.draft != 0 {
         lines.push("the merge request is a draft".to_string());
     }

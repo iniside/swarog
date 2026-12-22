@@ -146,7 +146,7 @@ async fn tr7_commit_bridge(
     cleanup.repo_hex = Some(repo_hex.clone());
 
     let branch = id(&format!("tr-main-{nonce}"));
-    let r0 = revision([&NONE, &NONE], &format!("tr-r0-{nonce}"));
+    let r0 = revision(1, [&NONE, &NONE], &format!("tr-r0-{nonce}"));
     lore.set(
         &repository,
         Repo {
@@ -214,7 +214,7 @@ async fn tr7_commit_bridge(
     );
     let (meta_hash, meta_payload) =
         encode_lore_metadata_v1(&commit_msg, &admin.handle, &admin.handle, 1_765_750_000_000);
-    let r1 = revision([&r0.0, &NONE], &format!("tr-r1-{nonce}"));
+    let r1 = revision(2, [&r0.0, &NONE], &format!("tr-r1-{nonce}"));
     let r1_hex = hex(&r1.0);
     let rev_ref = format!("{repo_hex}:{r1_hex}");
 

@@ -1,16 +1,17 @@
 //! The `review.repository_rules` statements.
 
-use reviewapi::{RepositoryRules, RequiredChecks};
+use reviewapi::{BranchCleanup, RepositoryRules, RequiredChecks};
 use sqlx::PgConnection;
 
 use crate::store::Store;
 
 /// The rules and the required checks of repository `$1`, always one row: either table may have none.
 const RULES: &str = "SELECT r.review_required, r.round_limit, r.approvals_required, r.override_allowed, r.revision, \
-       c.contexts, c.revision \
+       c.contexts, c.revision, b.enabled, b.revision \
      FROM (SELECT $1::text AS repository) q \
      LEFT JOIN review.repository_rules r USING (repository) \
-     LEFT JOIN review.required_checks c USING (repository)";
+     LEFT JOIN review.required_checks c USING (repository) \
+     LEFT JOIN review.branch_cleanup b USING (repository)";
 
 type RulesRow = (
     Option<bool>,
@@ -20,10 +21,22 @@ type RulesRow = (
     Option<i64>,
     Option<Vec<String>>,
     Option<i64>,
+    Option<bool>,
+    Option<i64>,
 );
 
 fn rules(row: RulesRow) -> RepositoryRules {
-    let (review_required, round_limit, approvals_required, override_allowed, revision, contexts, checks_revision) = row;
+    let (
+        review_required,
+        round_limit,
+        approvals_required,
+        override_allowed,
+        revision,
+        contexts,
+        checks_revision,
+        cleanup,
+        cleanup_revision,
+    ) = row;
     let default = RepositoryRules::default();
     RepositoryRules {
         review_required: review_required.unwrap_or(default.review_required),
@@ -35,11 +48,15 @@ fn rules(row: RulesRow) -> RepositoryRules {
             contexts: contexts.unwrap_or_default(),
             revision: checks_revision.unwrap_or_default(),
         },
+        branch_cleanup: BranchCleanup {
+            enabled: cleanup.unwrap_or_default(),
+            revision: cleanup_revision.unwrap_or_default(),
+        },
     }
 }
 
 impl Store {
-    /// The stored rules of `repository`, the defaults without a row, and its required checks.
+    /// The stored rules of `repository`, the defaults without a row, its required checks and its branch cleanup.
     pub(crate) async fn rules(&self, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
         let row: RulesRow = sqlx::query_as(RULES).bind(repository).fetch_one(&self.pool).await?;
         Ok(rules(row))
@@ -56,7 +73,7 @@ impl Store {
     }
 
     /// Writes `new` as revision `revision + 1` when the stored revision is `revision` (`0`: no
-    /// row); false when it is not. The required checks of `new` are not written.
+    /// row); false when it is not. The required checks and the branch cleanup of `new` are not written.
     pub(crate) async fn set_rules_tx(
         &self,
         conn: &mut PgConnection,
@@ -86,5 +103,32 @@ impl Store {
             .execute(conn)
             .await?;
         Ok(written.rows_affected() == 1)
+    }
+
+    /// Writes the branch cleanup rule as revision `revision + 1` when the stored revision is `revision` (`0`:
+    /// no row); `None` when it is not.
+    pub(crate) async fn set_branch_cleanup_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        enabled: bool,
+        revision: i64,
+        updated_by: &str,
+    ) -> Result<Option<BranchCleanup>, sqlx::Error> {
+        let sql = if revision == 0 {
+            "INSERT INTO review.branch_cleanup (repository, enabled, revision, updated_by, updated_at) \
+             VALUES ($1, $2, $3 + 1, $4, now()) ON CONFLICT (repository) DO NOTHING RETURNING enabled, revision"
+        } else {
+            "UPDATE review.branch_cleanup SET enabled = $2, revision = $3 + 1, updated_by = $4, updated_at = now() \
+             WHERE repository = $1 AND revision = $3 RETURNING enabled, revision"
+        };
+        let row: Option<(bool, i64)> = sqlx::query_as(sql)
+            .bind(repository)
+            .bind(enabled)
+            .bind(revision)
+            .bind(updated_by)
+            .fetch_optional(conn)
+            .await?;
+        Ok(row.map(|(enabled, revision)| BranchCleanup { enabled, revision }))
     }
 }

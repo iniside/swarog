@@ -1,4 +1,4 @@
-//! `[RV1]`-`[RV11]` and `[RV18]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! `[RV1]`-`[RV11]`, `[RV18]` and `[RV19]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
 //! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
@@ -63,6 +63,7 @@
 //! - [RV18] (`review_watch_checks.rs`) B watches the repository once lorehub's `lorehub.review-opened.v1`
 //!   cursor passed RV1's two merge requests and before RV5's move, which is on its
 //!   default branch, and gets one `repository.pushed` inbox row; A, who does not watch, none.
+//! - [RV19] (`review_branch_checks.rs`) the author deletes merged MR1's source branch.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -135,21 +136,23 @@ const UNREAD_TITLE: &str = "splitproof unreadable";
 const WAIT: Duration = Duration::from_secs(45);
 
 /// Lore's `StateData` header, restated from `modules/lorehub/src/ancestry.rs`: the state's size, its
-/// magic and a format the walk reads, little-endian; `parent[0]` and `parent[1]` follow the
+/// magic, a format the walk reads and the revision's number, little-endian; `parent[0]` and `parent[1]` follow the
 /// 32-byte header.
 const STATE_SIZE: usize = 320;
 const STATE_MAGIC: u32 = 0xD37A_208E;
 const STATE_FORMAT: u32 = 1;
+const NUMBER_AT: usize = 24;
 const PARENTS_AT: usize = 32;
 /// No revision: a first revision's parents, the `parent[1]` of one that merged nothing.
 pub(super) const NONE: [u8; 32] = [0; 32];
 
-/// A revision `(signature, state)` with `parents`, its signature the blake3 of its state as Lore
+/// A revision `(signature, state)` with `parents`, numbered above both as Lore's commit numbers it (a first one is 1), its signature the blake3 of its state as Lore
 /// signs it; `salt` fills the state past the parents, so two revisions with one parent differ.
-pub(super) fn revision(parents: [&[u8]; 2], salt: &str) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn revision(number: u64, parents: [&[u8]; 2], salt: &str) -> (Vec<u8>, Vec<u8>) {
     let mut state = vec![0u8; STATE_SIZE];
     state[..4].copy_from_slice(&STATE_MAGIC.to_le_bytes());
     state[4..8].copy_from_slice(&STATE_FORMAT.to_le_bytes());
+    state[NUMBER_AT..NUMBER_AT + 8].copy_from_slice(&number.to_le_bytes());
     for (i, parent) in parents.into_iter().enumerate() {
         let at = PARENTS_AT + 32 * i;
         state[at..at + 32].copy_from_slice(parent);
@@ -196,7 +199,8 @@ async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
 }
 
 /// Deletes repository `repo`'s merge requests (their reviewers, comments, timeline events and
-/// viewed files by cascade), revision comments, build statuses, required checks, merge rules, merge checks and lorehub grants; nothing is emitted.
+/// viewed files by cascade), revision comments, build statuses, required checks, merge rules, merge checks, source
+/// checks, deleted-branch marks and lorehub grants; nothing is emitted.
 async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
         "DELETE FROM review.merge_requests WHERE repository = $1",
@@ -205,6 +209,8 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
         "DELETE FROM review.required_checks WHERE repository = $1",
         "DELETE FROM review.repository_rules WHERE repository = $1",
         "DELETE FROM review.merge_checks WHERE repository = $1",
+        "DELETE FROM review.source_checks WHERE repository = $1",
+        "DELETE FROM review.deleted_branches WHERE repository = $1",
         "DELETE FROM authz.grants WHERE kind = 'lorehub' AND resource = $1",
     ] {
         sqlx::query(sql)
@@ -287,10 +293,10 @@ async fn checks(
         id(&format!("rv-feature-{nonce}")),
         id(&format!("rv-other-{nonce}")),
     );
-    let t0 = revision([&NONE, &NONE], &format!("rv-t0-{nonce}"));
-    let s1 = revision([&t0.0, &NONE], &format!("rv-s1-{nonce}"));
-    let s2 = revision([&t0.0, &NONE], &format!("rv-s2-{nonce}"));
-    let m = revision([&t0.0, &s1.0], &format!("rv-m-{nonce}"));
+    let t0 = revision(1, [&NONE, &NONE], &format!("rv-t0-{nonce}"));
+    let s1 = revision(2, [&t0.0, &NONE], &format!("rv-s1-{nonce}"));
+    let s2 = revision(2, [&t0.0, &NONE], &format!("rv-s2-{nonce}"));
+    let m = revision(3, [&t0.0, &s1.0], &format!("rv-m-{nonce}"));
 
     // ---- fixtures: the fake's three branches, the registration and both users' grants -------
     fake.set(
@@ -888,7 +894,15 @@ async fn checks(
         },
     )
     .await?;
-    Ok(())
+    let merged = crate::review_branch_checks::Merged {
+        a: &a,
+        repository,
+        feature: &feature,
+        s1: &s1.0,
+        mr1: &mr1,
+        mr2: &mr2,
+    };
+    crate::review_branch_checks::assertions(ctx, pool, p, fake, front, tag, merged).await
 }
 
 /// `(kind, subject, actor_handle, repository, title, body)` of one inbox row.

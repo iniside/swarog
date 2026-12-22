@@ -461,6 +461,24 @@ fn a_refused_merge_holds_each_blocker_to_one_line() {
 }
 
 #[test]
+fn override_of_a_deleted_source_posts_nothing() {
+    const DELETED: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0,"source_deleted_at":"2026-12-22T01:02:03Z","source_branch_name":"swg-7"},"reviewers":[],"approvals":0,"comments":[],"next_cursor":"","merge_allowed":false,"merge_blockers":["the source branch was deleted"],"review_blocked":false,"required_checks":[],"statuses":[]}"#;
+    let (base, seen) = stub(vec![(200, ITEM), (200, DELETED), (200, OVERRIDDEN), (200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "nits"], &runner);
+    let message = refusal(result);
+    assert!(
+        message.contains("does not bring back a deleted source branch"),
+        "{message}"
+    );
+    assert!(runner.commands().is_empty());
+    seen.recv().unwrap();
+    seen.recv().unwrap();
+    assert!(seen.try_recv().is_err(), "no override is posted");
+}
+
+#[test]
 fn override_against_a_blocking_check_posts_nothing() {
     const WAITING: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0},"reviewers":[],"approvals":0,"comments":[],"next_cursor":"","merge_allowed":false,"merge_blockers":["1 approval required, 0 given","check build is missing"],"review_blocked":true,"required_checks":["build"],"statuses":[]}"#;
     let (base, seen) = stub(vec![(200, ITEM), (200, WAITING), (200, OVERRIDDEN), (200, ALLOWED)]);

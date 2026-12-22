@@ -125,6 +125,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("review.setRequiredChecks", PORTAL_ONLY),
     ("review.revisionStatuses", PORTAL_ONLY),
     ("review.publicRevisionStatuses", PORTAL_ONLY),
+    ("review.setBranchCleanup", PORTAL_ONLY),
+    ("review.deleteSourceBranches", PORTAL_ONLY),
+    ("review.mergedBySource", PORTAL_ONLY),
+    ("review.publicMergedBySource", PORTAL_ONLY),
 ];
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";

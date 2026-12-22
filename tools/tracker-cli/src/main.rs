@@ -239,7 +239,7 @@ without the session's baseline, or a newly taken slot with uncommitted changes, 
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),
 114 task claimed by someone else (for submit and a finish that merges: you hold no live claim on it), 115 no free slot
 (slot limit reached), 120 waiting for review,
-121 changes requested, 123 merge request draft or closed, 124 waiting for required checks (step status and finish;
+121 changes requested, 123 merge request draft or closed or its source branch deleted, 124 waiting for required checks (step status and finish;
 `mr show` prints them; --override does not lift them, neither here nor in mr merge), 130 merge conflict, 132 push refused because main moved,
 140 git copy blocked by staged changes outside the merge; with --json that is the error document with `state`
 and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
