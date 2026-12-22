@@ -1,7 +1,5 @@
 import { useSearchParams } from 'react-router';
-import { Button } from '@kovan/ds/components/Button';
-import { Checkbox, Radio } from '@kovan/ds/components/Choice';
-import { Chip } from '@kovan/ds/components/Feedback';
+import { Checkbox } from '@kovan/ds/components/Choice';
 import { FilterGroup } from '@kovan/ds/components/Browse';
 import type { AxisOption, CatalogQuery, CategoryId } from '../../api/contract/catalog';
 import { categories, families } from '../../api/mock/seed/catalog';
@@ -9,7 +7,7 @@ import { useT, useText } from '../../i18n';
 import { browseText } from '../../i18n/browse';
 import { parseIntent } from '../intent';
 import type { Intent } from '../intent';
-import { PriceFilter, StockFilter } from './PlainFilters';
+import { ChipBar, ChoiceFilter, PriceFilter, StockFilter } from './PlainFilters';
 
 export type ListingSort = NonNullable<CatalogQuery['sort']>;
 
@@ -108,25 +106,10 @@ export function FilterPanel({ filters }: { filters: ListingParams }) {
   const { t, text, money, rating, wood, category } = useLabels();
   return (
     <form aria-label={t.list.filters} className="flex flex-col gap-4" onSubmit={(event) => event.preventDefault()}>
-      <FilterGroup legend={t.list.category}>
-        <Radio name="f-category" label={t.list.any} checked={!values.category} onChange={() => set('category')} />
-        {categories.map((c) => (
-          <Radio key={c.id} name="f-category" label={category(c.id)} checked={values.category === c.id} onChange={() => set('category', c.id)} />
-        ))}
-      </FilterGroup>
+      <ChoiceFilter legend={t.list.category} name="f-category" value={values.category} onChange={(id) => set('category', id)} options={categories.map((c) => ({ value: c.id, label: category(c.id) }))} />
       <PriceFilter steps={PRICE_STEPS} value={values.max} format={money} onChange={(max) => set('max', max === undefined ? undefined : String(max))} />
-      <FilterGroup legend={t.list.wood}>
-        <Radio name="f-wood" label={t.list.any} checked={!values.wood} onChange={() => set('wood')} />
-        {woodOptions.map((o) => (
-          <Radio key={o.value} name="f-wood" label={wood(o.value)} checked={values.wood === o.value} onChange={() => set('wood', o.value)} />
-        ))}
-      </FilterGroup>
-      <FilterGroup legend={text.rating}>
-        <Radio name="f-rating" label={t.list.any} checked={!values.rating} onChange={() => set('rating')} />
-        {RATING_STEPS.map((r) => (
-          <Radio key={r} name="f-rating" label={rating(r)} checked={values.rating === r} onChange={() => set('rating', String(r))} />
-        ))}
-      </FilterGroup>
+      <ChoiceFilter legend={t.list.wood} name="f-wood" value={values.wood} onChange={(v) => set('wood', v)} options={woodOptions.map((o) => ({ value: o.value, label: wood(o.value) }))} />
+      <ChoiceFilter legend={text.rating} name="f-rating" value={values.rating ? String(values.rating) : undefined} onChange={(r) => set('rating', r)} options={RATING_STEPS.map((r) => ({ value: String(r), label: rating(r) }))} />
       <FilterGroup legend={t.list.filters} className="border-b-0">
         <StockFilter checked={values.stock} onChange={(checked) => set('stock', checked ? '1' : undefined)} />
         <Checkbox label={text.engravable} checked={values.engr} onChange={(event) => set('engr', event.target.checked ? '1' : undefined)} />
@@ -147,17 +130,6 @@ export function ActiveFilters({ filters }: { filters: ListingParams }) {
     { key: 'stock', label: t.list.stock, on: values.stock },
     { key: 'engr', label: text.engravable, on: values.engr },
   ];
-  const shown = chips.filter((c) => c.on);
-  return (
-    <section aria-label={text.active} className="flex flex-wrap items-center gap-2">
-      {shown.map((c) => (
-        <Chip key={c.key} selected onClick={() => set(c.key)} onRemove={() => set(c.key)} removeLabel={text.removeChip(c.label)}>
-          {c.label}
-        </Chip>
-      ))}
-      <Button variant="ghost" size="sm" onClick={clearAll}>
-        {text.clearAll}
-      </Button>
-    </section>
-  );
+  const shown = chips.filter((c) => c.on).map(({ key, label }) => ({ key, label, onRemove: () => set(key) }));
+  return <ChipBar chips={shown} onClearAll={clearAll} />;
 }

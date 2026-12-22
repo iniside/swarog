@@ -156,7 +156,8 @@ export function createSession() {
     return inFlight;
   }
 
-  const noteVerified = () => state.setState((now) => ({ verified: (now.verified ?? 0) + 1 }));
+  // Verified: there is no mail left to wait for, so the registration notice goes too.
+  const noteVerified = () => state.setState((now) => ({ verified: (now.verified ?? 0) + 1, registered: undefined }));
 
   // Another tab signed in or out. The message carries no token: the cookie says who is signed in now.
   if (channel) {

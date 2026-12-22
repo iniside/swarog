@@ -5,7 +5,7 @@ const EXPONENTS: [number, string][] = [
   [4, 'CLF UYW'],
 ];
 
-function exponent(currency: string): number {
+export function exponent(currency: string): number {
   return EXPONENTS.find(([, codes]) => codes.split(' ').includes(currency))?.[0] ?? 2;
 }
 

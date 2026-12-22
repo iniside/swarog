@@ -50,6 +50,9 @@ the profile, saved addresses, sessions, the password and deleting the account; `
 asks for a password reset; `/reset` and `/verify` are where the mailed links lead, and take the token out of the address
 before anything else runs.
 
+The live listing keeps its filters, sort and query in the address (`src/live/question.ts`); `store` answers them, so
+nothing is filtered in the browser.
+
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 

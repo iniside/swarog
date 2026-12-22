@@ -31,6 +31,8 @@ export interface LiveOption {
   lowestPrice?: number;
   /** Basis points; information only. */
   vatRateBp?: number;
+  /** In a listing: the variant does not match what the family was found by. */
+  filteredOut?: boolean;
 }
 
 /** A file of the shop, at `path` on the origin that answered. */
@@ -67,6 +69,25 @@ export interface LiveCard extends LiveHead {
   variants: LiveOption[];
 }
 
+/** How many families each filter would leave. */
+export interface Facets {
+  total: number;
+  inStock: number;
+  categories: { source: string; reference: string; name: LocalText; families: number }[];
+  axes: { axis: string; label: LocalText; values: { value: string; label: LocalText; families: number }[] }[];
+  /** By currency code, in minor units. */
+  prices: { currency: string; min: number; max: number }[];
+}
+
+export interface Page {
+  cards: LiveCard[];
+  /** Empty on the last page. */
+  cursor: string;
+  facets?: Facets;
+  /** A close query that finds something, when the one asked finds nothing. */
+  suggestion?: string;
+}
+
 export interface LiveFamily extends LiveHead {
   description: LocalText;
   care: LocalText;
@@ -76,8 +97,7 @@ export interface LiveFamily extends LiveHead {
   variants: LiveVariant[];
 }
 
-const PAGE_LIMIT = 100;
-export const MAX_PAGES = 100;
+export const PAGE_LIMIT = 24;
 
 const malformed = () => new ApiError('Unavailable', 'The shop answered with something that is not a catalogue.');
 
@@ -158,7 +178,8 @@ export function toCard(value: unknown): LiveCard {
   const view = fields(value);
   const variants = list(view.variants).map((item) => {
     const v = fields(item);
-    return { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp), lowestPrice: lowestPrice(v.reduction) };
+    const read = { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp), lowestPrice: lowestPrice(v.reduction) };
+    return v.filtered_out === true ? { ...read, filteredOut: true } : read;
   });
   if (variants.length === 0) throw malformed();
   return { ...head(view), image: view.image === undefined ? undefined : image(view.image), variants };
@@ -203,25 +224,50 @@ export async function getFamily(familyOrProductId: string): Promise<LiveFamily> 
   return toFamily(await get(`/store/families/${encodeURIComponent(familyOrProductId)}`));
 }
 
+function count(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw malformed();
+  return value;
+}
+
+function toFacets(value: unknown): Facets {
+  const view = fields(value);
+  return {
+    total: count(view.total),
+    inStock: count(view.in_stock),
+    categories: list(view.categories).map((item) => {
+      const c = fields(item);
+      return { source: id(c.source), reference: id(c.reference), name: localText(c.name), families: count(c.families) };
+    }),
+    axes: list(view.axes).map((item) => {
+      const a = fields(item);
+      return {
+        axis: id(a.axis),
+        label: localText(a.label),
+        values: list(a.values).map((entry) => {
+          const v = fields(entry);
+          return { value: id(v.value), label: localText(v.label), families: count(v.families) };
+        }),
+      };
+    }),
+    prices: list(view.prices).map((item) => {
+      const p = fields(item);
+      return { currency: id(p.currency), min: count(p.min), max: count(p.max) };
+    }),
+  };
+}
+
 /**
- * Every family with something on sale, each id once. A list that cannot be read to its end is an
- * error, never a shorter list: a cursor that comes back twice or more than `MAX_PAGES` pages stops
- * the walk.
+ * One page of the listing. `asked` is `requestOf` a question. The facets describe the whole listing,
+ * so only the first page asks for them.
  */
-export async function listFamilies(): Promise<LiveCard[]> {
+export async function listPage(asked: object, cursor: string): Promise<Page> {
   const { post } = await connect();
-  // A family that changes between two pages can be on both.
-  const families = new Map<string, LiveCard>();
-  const seen = new Set<string>();
-  let cursor = '';
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const body = fields(await post('/store/families/list', { cursor, limit: PAGE_LIMIT }));
-    if (!Array.isArray(body.items) || typeof body.next_cursor !== 'string') throw malformed();
-    for (const card of body.items.map(toCard)) if (!families.has(card.id)) families.set(card.id, card);
-    cursor = body.next_cursor;
-    if (cursor === '') return [...families.values()];
-    if (seen.has(cursor)) throw new ApiError('Unavailable', 'The shop repeated a page of the catalogue.');
-    seen.add(cursor);
-  }
-  throw new ApiError('Unavailable', 'The catalogue is longer than this page can read.');
+  const body = fields(await post('/store/families/list', { cursor, limit: PAGE_LIMIT, ...asked, ...(cursor === '' && { facets: true }) }));
+  if (!Array.isArray(body.items) || typeof body.next_cursor !== 'string') throw malformed();
+  return {
+    cards: body.items.map(toCard),
+    cursor: body.next_cursor,
+    facets: body.facets === undefined ? undefined : toFacets(body.facets),
+    suggestion: typeof body.suggestion === 'string' && body.suggestion !== '' ? body.suggestion : undefined,
+  };
 }

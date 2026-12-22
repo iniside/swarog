@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getFamily, listFamilies, MAX_PAGES, toCard, toFamily } from '../src/live/catalog';
+import { placed, summary } from '../src/live/cards';
+import { getFamily, listPage, PAGE_LIMIT, toCard, toFamily } from '../src/live/catalog';
 import { axesOf, fromPrices, localized, preferred } from '../src/live/family';
-import { priceSteps, refine, singleCurrency, summary } from '../src/live/refine';
-import { card, family, json, serve } from './live-fixtures';
+import { amountText, cleanQuery, parseAmount, readQuestion, requestOf, writeQuestion } from '../src/live/question';
+import { card, facets, family, json, serve } from './live-fixtures';
 import type { Spec } from './live-fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -31,12 +32,15 @@ describe('the live catalogue', () => {
     for (const bad of [null, { id: 'f', name: 'n' }, family('f', [{ id: '' }])]) expect(() => toFamily(bad)).toThrow('not a catalogue');
   });
 
-  it('reads pages until next_cursor is empty, with the key and no bearer, each family once', async () => {
-    const calls = serve({ page: (cursor) => json(cursor === '' ? { items: [card('a'), card('b')], next_cursor: 'p2' } : { items: [card('b'), card('c')], next_cursor: '' }) });
-    expect((await listFamilies()).map((f) => f.id)).toEqual(['a', 'b', 'c']);
-    expect(calls.map((c) => c.url)).toEqual(['config.json', '/store/families/list', '/store/families/list']);
-    expect(calls[2]!.init).toMatchObject({ method: 'POST', body: '{"cursor":"p2","limit":100}', credentials: 'omit' });
-    expect(calls[2]!.init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Api-Key': 'browser-key' });
+  it('asks for facets with the first page only, with the key and no bearer', async () => {
+    const calls = serve({ page: (cursor) => json(cursor === '' ? { items: [card('a')], next_cursor: 'p2', facets: facets() } : { items: [card('b')], next_cursor: '' }) });
+    const first = await listPage(requestOf(readQuestion(new URLSearchParams('stock=1&sort=price_asc'))), '');
+    expect(first).toMatchObject({ cursor: 'p2', facets: { total: 1, inStock: 1 } });
+    await listPage({}, first.cursor);
+    expect(calls[1]!.init.body).toBe(JSON.stringify({ cursor: '', limit: PAGE_LIMIT, filter: { in_stock: true }, sort: 'price_asc', facets: true }));
+    expect(calls[3]!.init.body).toBe(JSON.stringify({ cursor: 'p2', limit: PAGE_LIMIT }));
+    expect(calls[3]!.init).toMatchObject({ method: 'POST', credentials: 'omit' });
+    expect(calls[3]!.init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Api-Key': 'browser-key' });
   });
 
   it('reads one family by id, and an unknown id is NotFound', async () => {
@@ -44,15 +48,6 @@ describe('the live catalogue', () => {
     expect((await getFamily('a/b')).id).toBe('a/b');
     expect(calls[1]!.init.headers).toEqual({ 'X-Api-Key': 'browser-key' });
     await expect(getFamily('nope')).rejects.toMatchObject({ kind: 'NotFound' });
-  });
-
-  it('stops on a repeated cursor and at the page cap', async () => {
-    serve({ page: () => json({ items: [], next_cursor: 'same' }) });
-    await expect(listFamilies()).rejects.toThrow('repeated');
-    let page = 0;
-    const calls = serve({ page: () => json({ items: [], next_cursor: String((page += 1)) }) });
-    await expect(listFamilies()).rejects.toThrow('longer than');
-    expect(calls).toHaveLength(MAX_PAGES + 1);
   });
 
   it.each([
@@ -64,16 +59,16 @@ describe('the live catalogue', () => {
     [404, 'NotFound'],
   ])('maps status %i to %s', async (status, kind) => {
     serve({ page: () => json({}, status) });
-    await expect(listFamilies()).rejects.toMatchObject({ kind });
+    await expect(listPage({}, '')).rejects.toMatchObject({ kind });
   });
 
   it('is unavailable without a config, a key, a network or JSON', async () => {
     for (const config of [() => json({}, 404), () => json({}), () => json({ api_key: '' }), () => new Response('<html>')]) {
       serve({ page: () => json(none), config });
-      await expect(listFamilies()).rejects.toMatchObject({ kind: 'Unavailable' });
+      await expect(listPage({}, '')).rejects.toMatchObject({ kind: 'Unavailable' });
     }
     serve({ page: () => Promise.reject(new TypeError('offline')) });
-    await expect(listFamilies()).rejects.toMatchObject({ kind: 'Unavailable' });
+    await expect(listPage({}, '')).rejects.toMatchObject({ kind: 'Unavailable' });
   });
 });
 
@@ -100,33 +95,28 @@ describe('words and prices', () => {
   });
 });
 
-describe('price, stock and sort over families', () => {
-  const families = [
-    card('a', [{ id: 'a1', price: 3000 }]),
-    card('b', [{ id: 'b1', price: 1000, available: 0 }, { id: 'b2', price: 5000 }]),
-    card('c', [{ id: 'c1', price: 2000 }, { id: 'c2', price: 8000 }]),
-    card('d', [{ id: 'd1', price: 90000 }]),
-  ].map(toCard);
-  const ids = (list: { card: { id: string } }[]) => list.map((f) => f.card.id).join('');
+describe('the price on a card', () => {
+  const variants = (specs: Spec[], out: string[] = []) => {
+    const answer = card('f', specs);
+    return toCard({ ...answer, variants: answer.variants.map((v) => (out.includes(v.product_id) ? { ...v, filtered_out: true } : v)) });
+  };
 
-  it('wants one variant to satisfy price and stock together', () => {
-    // b has a cheap variant that is sold out and a dear one in stock.
-    expect(ids(refine(families, { max: 2000, stock: false, sort: 'default' }))).toBe('c');
-    expect(ids(refine(families, { max: 2000, stock: true, sort: 'default' }))).toBe('c');
+  it('counts only the variants that match, and opens on the one that gives the price', () => {
+    const family = variants([{ id: 'cheap', price: 100 }, { id: 'b', price: 700 }, { id: 'c', price: 500 }], ['cheap']);
+    expect(placed(family)).toMatchObject({ prices: [{ price: 500, currency: 'EUR', from: true }], target: { id: 'c' } });
   });
 
-  it('prices a card by its variants in stock, and by all only when everything is sold out', () => {
-    expect(refine(families, { stock: false, sort: 'default' })[1]!.prices).toEqual([{ price: 5000, currency: 'EUR', from: false }]);
-    const soldOut = [card('e', [{ id: 'e1', price: 700, available: 0 }, { id: 'e2', price: 400, available: 0 }])].map(toCard);
-    expect(refine(soldOut, { max: 500, stock: false, sort: 'default' })[0]!.prices).toEqual([{ price: 400, currency: 'EUR', from: true }]);
-    expect(refine(soldOut, { stock: true, sort: 'default' })).toEqual([]);
+  it('counts the sold-out ones only when no matching variant is in stock', () => {
+    const family = variants([{ id: 'a', price: 100, available: 0 }, { id: 'b', price: 900 }]);
+    expect(placed(family)).toMatchObject({ prices: [{ price: 900, from: false }], target: { id: 'b' } });
+    // The variant in stock is filtered out, so the matching sold-out one gives the price.
+    expect(placed(variants([{ id: 'a', price: 100, available: 0 }, { id: 'b', price: 900 }], ['b']))).toMatchObject({ prices: [{ price: 100 }], target: { id: 'a' }, stock: 0 });
   });
 
-  it('sorts by the price a card shows', () => {
-    expect(ids(refine(families, { stock: false, sort: 'price_asc' }))).toBe('cabd');
-    expect(ids(refine(families, { stock: true, sort: 'price_asc' }))).toBe('cabd');
-    expect(ids(refine(families, { stock: false, sort: 'price_desc' }))).toBe('dbac');
-    expect(priceSteps(families)).toEqual([2000, 3000, 5000]);
+  it('stands under the first currency the matching variants in stock have', () => {
+    const family = variants([{ id: 'a', price: 1, currency: 'EUR', available: 0 }, { id: 'b', price: 900, currency: 'PLN' }, { id: 'c', price: 800, currency: 'USD' }]);
+    expect(placed(family).prices.map((p) => p.currency)).toEqual(['PLN', 'USD']);
+    expect(placed(family).target.id).toBe('b');
   });
 
   it('cuts a long text between characters', () => {
@@ -134,13 +124,35 @@ describe('price, stock and sort over families', () => {
     expect(summary(`${'x'.repeat(139)}${fire} and more`)).toBe(`${'x'.repeat(139)}${fire}…`);
     expect(summary('short')).toBe('short');
   });
+});
 
-  it('compares no amounts across currencies, also inside one family', () => {
-    const mixed = [card('a', [{ id: 'a1', price: 3000, currency: 'PLN' }, { id: 'a2', price: 5, currency: 'EUR' }]), card('b', [{ id: 'b1', price: 100, currency: 'PLN' }])].map(toCard);
-    expect(singleCurrency(mixed)).toBeUndefined();
-    const listed = refine(mixed, { max: 50, stock: false, sort: 'price_asc' });
-    expect(ids(listed)).toBe('ab');
-    expect(listed[0]!.prices.map((p) => p.currency)).toEqual(['EUR', 'PLN']);
+describe('the question in the address', () => {
+  const read = (text: string) => readQuestion(new URLSearchParams(text));
+
+  it('comes back from its own address as it was', () => {
+    const address = 'q=n%C3%B3%C5%BC+d%C4%85b&cat=odoo%2Fknives&a.size=20&a.wood=oak&cur=PLN&min=10000&max=50050&stock=1&sort=price_desc';
+    expect(writeQuestion(read(address)).toString()).toBe(address);
+  });
+
+  it('ignores what it cannot read', () => {
+    const garbage = 'sort=cheapest&cat=nothing&cat=/x&a.=1&a.wood=&min=5&max=9&cur=zloty&stock=yes&page=7&q=%00';
+    expect(writeQuestion(read(garbage)).toString()).toBe('');
+    expect(writeQuestion(read('cur=PLN&min=-1&max=1e3')).toString()).toBe('cur=PLN');
+    expect(writeQuestion(read('cur=PLN&min=9&max=5')).toString()).toBe('cur=PLN');
+    expect(writeQuestion(read(`a.${'x'.repeat(33)}=1&max=99999999999&cur=PLN`)).toString()).toBe('cur=PLN');
+  });
+
+  it('cuts a query to the words and bytes the server takes', () => {
+    expect(cleanQuery('a b c d e f g h i j k l')).toBe('a b c d e f g h i j');
+    expect(new TextEncoder().encode(cleanQuery('ż'.repeat(300))).length).toBe(200);
+    expect(cleanQuery('  two\nlines ')).toBe('two lines');
+  });
+
+  it('reads an amount with a comma or a dot into exact minor units', () => {
+    expect(['1,5', '1.50', ' 1 234,05 ', '0,29', '1234'].map((t) => parseAmount(t, 'PLN'))).toEqual([150, 150, 123405, 29, 123400]);
+    expect(['1,005', '1.234,50', '-1', 'abc', '99999999999'].map((t) => parseAmount(t, 'PLN'))).toEqual([null, null, null, null, null]);
+    expect([parseAmount('', 'PLN'), parseAmount('12,5', 'JPY'), parseAmount('12', 'JPY'), parseAmount('1,005', 'KWD')]).toEqual([undefined, null, 12, 1005]);
+    expect([amountText(123405, 'PLN', ','), amountText(150000, 'PLN', ','), amountText(5, 'PLN', '.'), amountText(12, 'JPY', ',')]).toEqual(['1234,05', '1500', '0.05', '12']);
   });
 });
 

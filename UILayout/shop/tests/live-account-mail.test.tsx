@@ -355,4 +355,29 @@ describe('registration', () => {
     await press(label.close);
     expect(screen.queryByText(label.told)).toBeNull();
   });
+
+  async function registered() {
+    accounts();
+    const app = await load('#/register');
+    fireEvent.change(await screen.findByLabelText('Email', { selector: 'input' }), { target: { value: 'ann@example.com' } });
+    fill('Password', 'New-password-2');
+    await press('Create account');
+    await screen.findByText('Your account is created');
+    await waitFor(() => expect(app.router.state.location.pathname).toBe('/account'));
+    return app;
+  }
+
+  it('drops the notice when the customer leaves the account pages, not while moving within them', async () => {
+    const { router } = await registered();
+    await act(() => router.navigate('/account/profile'));
+    expect(screen.getByText('Your account is created')).toBeTruthy();
+    await act(() => router.navigate('/products'));
+    expect(screen.queryByText('Your account is created')).toBeNull();
+  });
+
+  it('drops the notice once the email is verified', async () => {
+    const { session } = await registered();
+    await act(async () => void (await session.verifyEmail(TOKEN)));
+    expect(screen.queryByText('Your account is created')).toBeNull();
+  });
 });

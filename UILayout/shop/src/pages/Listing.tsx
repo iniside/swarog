@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Segmented } from '@kovan/ds/components/Choice';
 import { Chip } from '@kovan/ds/components/Feedback';
-import { Drawer } from '@kovan/ds/components/Overlay';
 import { Breadcrumbs } from '@kovan/ds/components/Structure';
 import { Icon } from '@kovan/ds/icons';
 import { catalog } from '../api/catalog';
@@ -12,7 +11,7 @@ import { categories } from '../api/mock/seed/catalog';
 import { Empty, GridSkeleton, StateView } from '../app/StateView';
 import { ActiveFilters, FilterPanel, useListingParams } from '../features/browse/Filters';
 import type { FilterValues, ListingSort } from '../features/browse/Filters';
-import { SortSelect } from '../features/browse/PlainFilters';
+import { FilterDrawer, LoadMore, SortSelect } from '../features/browse/PlainFilters';
 import { FamilyCard } from '../features/FamilyCard';
 import { useT, useText } from '../i18n';
 import { browseText } from '../i18n/browse';
@@ -164,37 +163,19 @@ export function Listing() {
                       ))}
                     </ul>
                   )}
-                  <div className="flex flex-col items-center gap-3">
-                    <p className="type-small text-muted">{text.shown(visible.length, list.length)}</p>
-                    {visible.length < list.length ? (
-                      <Button variant="secondary" onClick={showMore}>
-                        {text.showMore}
-                      </Button>
-                    ) : null}
-                  </div>
+                  <LoadMore shown={text.shown(visible.length, list.length)} onMore={visible.length < list.length ? showMore : undefined} />
                 </div>
               );
             }}
           </StateView>
         </div>
       </div>
-      <Drawer
-        open={drawer}
-        onClose={() => setDrawer(false)}
-        title={t.list.filters}
-        closeLabel={t.common.close}
-        side="left"
-        footer={
-          <Button variant="primary" block onClick={() => setDrawer(false)}>
-            {results ? text.showResults(results.length) : t.list.filters}
-          </Button>
-        }
-      >
+      <FilterDrawer open={drawer} onClose={() => setDrawer(false)} done={results ? text.showResults(results.length) : t.list.filters}>
         <FilterPanel filters={filters} />
         <div className="pt-4">
           <ActiveFilters filters={filters} />
         </div>
-      </Drawer>
+      </FilterDrawer>
     </div>
   );
 }

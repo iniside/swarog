@@ -55,6 +55,9 @@ export const family = (id: string, variants: Spec[] = [{ id }], extra: object = 
   })),
 });
 
+/** The `facets` of a first page. */
+export const facets = (extra: object = {}) => ({ total: 1, in_stock: 1, categories: [], axes: [], prices: [], ...extra });
+
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 type Answer = () => Response | Promise<Response>;
@@ -63,12 +66,15 @@ type Answer = () => Response | Promise<Response>;
  * A server with a config, the families by the id in the address (an unknown one is a 404) and a
  * list that answers each cursor with `page`.
  */
-export function serve({ families = {}, page, config = () => json({ api_key: 'browser-key' }) }: { families?: Record<string, Answer>; page?: (cursor: string) => Response | Promise<Response>; config?: () => Response }) {
+export function serve({ families = {}, page, config = () => json({ api_key: 'browser-key' }) }: { families?: Record<string, Answer>; page?: (cursor: string, body: Record<string, unknown>) => Response | Promise<Response>; config?: () => Response }) {
   const calls: { url: string; init: RequestInit }[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     if (url === 'config.json') return config();
-    if (url === '/store/families/list' && page) return page((JSON.parse(init.body as string) as { cursor: string }).cursor);
+    if (url === '/store/families/list' && page) {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return page(body.cursor as string, body);
+    }
     return (families[url.replace('/store/families/', '')] ?? (() => json({}, 404)))();
   });
   return calls;

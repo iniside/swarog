@@ -13,6 +13,7 @@ import { suggestedIntents } from '../api/mock/seed/browse';
 import { categories } from '../api/mock/seed/catalog';
 import { Empty, StateView } from '../app/StateView';
 import { AgenticResults } from '../features/agent/slots';
+import { DidYouMean } from '../features/browse/PlainFilters';
 import { FamilyCard } from '../features/FamilyCard';
 import { parseIntent } from '../features/intent';
 import { useT, useText } from '../i18n';
@@ -126,15 +127,7 @@ function Matches({ result, category, onCategory }: { result: SearchResult; categ
         body={text.noneBody}
         action={
           <div className="flex flex-col items-center gap-4">
-            {result.suggestion ? (
-              <p className="type-body">
-                {text.didYouMean}{' '}
-                <Link to={searchLink(result.suggestion)} className="focus-ring rounded-sm font-semibold text-accent underline underline-offset-4">
-                  {result.suggestion}
-                </Link>
-                ?
-              </p>
-            ) : null}
+            {result.suggestion ? <DidYouMean query={result.suggestion} to={searchLink(result.suggestion)} /> : null}
             <IntentChips />
             <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
               {text.browseAll}
