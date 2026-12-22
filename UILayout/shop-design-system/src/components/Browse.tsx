@@ -144,7 +144,7 @@ export interface ProductRowProps {
 
 export function ProductRow({ name, nameNode, subtitle, shape, price, stock, badge, reason, meta, link, actions, className }: ProductRowProps) {
   return (
-    <article className={cx('group grid grid-cols-3 gap-4 rounded-skin border-skin border-line bg-surface p-3 transition motion-strike hover:border-accent sm:grid-cols-4 md:p-4', className)}>
+    <article className={cx('group grid grid-cols-3 gap-4 wrap-break-word rounded-skin border-skin border-line bg-surface p-3 transition motion-strike hover:border-accent sm:grid-cols-4 md:p-4', className)}>
       <div className="relative col-span-1">
         <ImageSlot shape={shape} alt={name} />
         {badge ? <Badge className="absolute left-2 top-2">{badge}</Badge> : null}

@@ -4,11 +4,11 @@ import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Illustration } from '@kovan/ds/components/Illustration';
 import type { IllustrationScene } from '@kovan/ds/components/Illustration';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n/core';
 import type { Async } from '../lib/useAsync';
 
 export function GridSkeleton({ count = 8 }: { count?: number }) {
-  const { t } = useT();
+  const { t } = useI18n();
   return (
     <div role="status" aria-label={t.state.loading} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       {Array.from({ length: count }, (_, i) => (
@@ -24,7 +24,7 @@ export function GridSkeleton({ count = 8 }: { count?: number }) {
 }
 
 export function StateView<T>({ state, skeleton, children, reload }: { state: Async<T>; skeleton?: ReactNode; children: (data: T) => ReactNode; reload: () => void }) {
-  const { t } = useT();
+  const { t } = useI18n();
   if (state.status === 'loading') return <>{skeleton ?? <GridSkeleton />}</>;
   if (state.status === 'error') {
     return (
@@ -53,7 +53,7 @@ export function Empty({ title, body, action, illustration }: { title: string; bo
 }
 
 export function NotFound() {
-  const { t } = useT();
+  const { t } = useI18n();
   return (
     <Empty
       illustration="no-results"

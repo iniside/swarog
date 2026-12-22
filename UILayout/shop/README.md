@@ -27,6 +27,24 @@ The repository also serves the built app: start the `admin-mockups` preview (a s
 Routes are hash routes (`index.html#/cart`). Inside an iframe the app switches to an in-memory router,
 so it can be embedded without touching the host page's address.
 
+## The live build
+
+A second build of this folder shows the real catalogue of a Swarog server: the listing of the products on sale, with
+their price and stock, and nothing from the mock data. It is a different entry (`live.html`, `src/live/`), chosen at
+build time; if its config or the server fails it shows an error with a retry, never mock data.
+
+```bash
+npm run build:live   # writes dist-live/
+npm run dev:live     # development server; /store is proxied to GATEWAY_URL (default http://127.0.0.1:8080)
+```
+
+To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute path of `dist-live/` and
+`SHOP_APP_API_KEY=dev-key-storefront`, then open `http://127.0.0.1:8080/kovan/`. The dev server answers
+`/config.json` itself from `SHOP_APP_API_KEY` (default: the dev key).
+
+The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
+when the live entry reaches a mock module or the mock demo's PLN money.
+
 ## The demo bar
 
 The slim bar at the top of every shop page:

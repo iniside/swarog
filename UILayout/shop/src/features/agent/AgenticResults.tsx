@@ -18,7 +18,8 @@ import { useAsync } from '../../lib/useAsync';
 import { useCart } from '../../state/cart';
 import { emit } from '../../state/hood';
 import { useSettings } from '../../state/settings';
-import { usePrice, useStock } from '../priceStock';
+import { usePrice } from '../price';
+import { useStock } from '../stock';
 import { useThinking } from './useStream';
 
 type X = (typeof agentSearchText)['en'];

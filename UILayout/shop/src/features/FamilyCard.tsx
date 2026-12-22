@@ -6,7 +6,7 @@ import { browseText } from '../i18n/browse';
 import { minPrice, totalStock } from '../lib/family';
 import { fold } from '../lib/fold';
 import { QuickActions } from './browse/QuickActions';
-import { usePrice } from './priceStock';
+import { usePrice } from './price';
 import { ShopCard } from './ShopCard';
 
 export interface FamilyCardProps {

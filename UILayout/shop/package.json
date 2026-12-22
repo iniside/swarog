@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "dev:live": "vite --config vite.live.config.ts",
+    "build:live": "vite build --config vite.live.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "tokens": "node ../shop-design-system/build-tokens-css.mjs",

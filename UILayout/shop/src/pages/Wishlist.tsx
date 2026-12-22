@@ -11,7 +11,7 @@ import type { Family } from '../api/contract/catalog';
 import { Empty, StateView } from '../app/StateView';
 import { FamilyLine } from '../features/browse/CartParts';
 import { useQuickAdd } from '../features/browse/quickAdd';
-import { useStock } from '../features/priceStock';
+import { useStock } from '../features/stock';
 import { useT, useText } from '../i18n';
 import { browseText } from '../i18n/browse';
 import { cartMoreText } from '../i18n/cartMore';

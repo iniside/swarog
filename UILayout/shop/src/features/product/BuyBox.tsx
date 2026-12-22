@@ -19,7 +19,8 @@ import { clock } from '../../state/clock';
 import { emit } from '../../state/hood';
 import { useLists } from '../../state/lists';
 import { useSettings } from '../../state/settings';
-import { usePrice, useStock } from '../priceStock';
+import { usePrice } from '../price';
+import { useStock } from '../stock';
 
 const CUTOFF_HOUR = 14;
 const working = (d: Date) => d.getDay() !== 0 && d.getDay() !== 6;

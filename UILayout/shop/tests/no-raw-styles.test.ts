@@ -125,7 +125,7 @@ describe('scan rules', () => {
 });
 
 describe('no one-off styles', () => {
-  const appFiles = [join(app, 'index.html'), ...files(join(app, 'src'))];
+  const appFiles = [join(app, 'index.html'), join(app, 'live.html'), ...files(join(app, 'src'))];
 
   it('the scan sees the app sources', () => {
     expect(appFiles.map((path) => slash(app, path))).toEqual(

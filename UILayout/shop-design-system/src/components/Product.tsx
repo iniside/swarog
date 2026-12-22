@@ -153,7 +153,7 @@ export interface ProductCardProps {
 
 export function ProductCard({ name, subtitle, shape, price, stock, badge, reason, link, actions, className }: ProductCardProps) {
   return (
-    <article className={cx('group flex flex-col gap-3 rounded-skin border-skin border-line bg-surface p-3 transition motion-strike hover:border-accent', className)}>
+    <article className={cx('group flex flex-col gap-3 wrap-break-word rounded-skin border-skin border-line bg-surface p-3 transition motion-strike hover:border-accent', className)}>
       <div className="relative">
         <ImageSlot shape={shape} alt={name} />
         {badge ? <Badge className="absolute left-2 top-2">{badge}</Badge> : null}

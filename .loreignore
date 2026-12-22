@@ -61,5 +61,6 @@ tls/
 # UILayout/shop/.gitignore
 /UILayout/shop/node_modules/
 /UILayout/shop/dist/
+/UILayout/shop/dist-live/
 # global git excludes (~/.config/git/ignore)
 **/.claude/settings.local.json

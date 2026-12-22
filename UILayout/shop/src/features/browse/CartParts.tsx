@@ -21,7 +21,8 @@ import { useAsync } from '../../lib/useAsync';
 import { FREE_SHIPPING_FROM, giftCardBalances, promoCodes, quote, useCart } from '../../state/cart';
 import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
-import { usePrice, useStock } from '../priceStock';
+import { usePrice } from '../price';
+import { useStock } from '../stock';
 import { useQuickAdd, useSourceRefusal } from './quickAdd';
 
 export const GIFT_MESSAGE_MAX = 200;

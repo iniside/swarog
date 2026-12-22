@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from 'react';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { Button } from '@kovan/ds/components/Button';
-import { useText } from '../i18n';
+import { useText } from '../i18n/core';
 
 const text = {
   en: { title: 'This page stumbled', body: 'Something on this page failed to draw. The rest of the shop still works: try again, or pick another page.', retry: 'Try again' },

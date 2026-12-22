@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { ProductRow } from '@kovan/ds/components/Browse';
 import { ProductCard, StockIndicator } from '@kovan/ds/components/Product';
 import type { SilhouetteShape } from '@kovan/ds/components/Product';
-import { useStock } from './priceStock';
+import { useStock } from './stock';
 
 export interface ShopCardProps {
   to: string;

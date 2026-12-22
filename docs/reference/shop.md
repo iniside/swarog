@@ -128,7 +128,8 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
   `{"api_key": SHOP_APP_API_KEY}`, a key visible to the browser. These routes ask for no key. Without
   `SHOP_APP_DIR` they do not exist; with it, a missing directory or an unset or empty key fails startup. `devctl up
-  monolith` passes both variables through from the shell.
+  monolith` passes both variables through from the shell. The app is `UILayout/shop`'s live build
+  (`npm run build:live` writes `dist-live/`; its README).
 
 ## Odoo setup
 

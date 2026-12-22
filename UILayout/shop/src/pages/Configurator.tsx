@@ -13,7 +13,7 @@ import { catalog } from '../api/catalog';
 import { ApiError } from '../api/error';
 import type { Family } from '../api/contract/catalog';
 import { Empty, StateView } from '../app/StateView';
-import { useStock } from '../features/priceStock';
+import { useStock } from '../features/stock';
 import { AxisGroups, EngravingPanel } from '../features/configure/Controls';
 import type { EngravingFont, EngravingPlace } from '../features/configure/Controls';
 import { ENGRAVING_MAX, useConfiguredPrice } from '../features/configure/price';
