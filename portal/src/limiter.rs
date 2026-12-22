@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use axum::http::HeaderMap;
 use ipnet::IpNet;
 
+use crate::transfers::Limits;
+
 /// Sign-ins a client IP may start per second once its burst is spent.
 pub(crate) const LOGIN_RATE: f64 = 5.0;
 /// Sign-ins a client IP may start at once.
@@ -57,6 +59,12 @@ impl Limiter {
     /// The sign-in limiter: [`LOGIN_RATE`], [`LOGIN_BURST`], [`MAX_CLIENTS`].
     pub(crate) fn login() -> Self {
         Self::new(LOGIN_RATE, LOGIN_BURST, MAX_CLIENTS)
+    }
+
+    /// The limit of a visitor's media requests: as many at once as may run and wait for one reader, then as sign-ins.
+    pub(crate) fn media() -> Self {
+        let burst = Limits::IMAGES.reader + Limits::IMAGES.reader_waiting;
+        Self::new(LOGIN_RATE, burst as u32, MAX_CLIENTS)
     }
 
     /// Whether `ip` may go on at `now`, spending one of its tokens; a new IP starts with a full

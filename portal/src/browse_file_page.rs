@@ -15,12 +15,14 @@ use crate::lock_release::{self, Current};
 use crate::lore::browse::{not_found, BrowseError};
 use crate::lore::content::Content;
 use crate::lore::locks::lock_path;
+use crate::lore::transfer::Opened as OpenedFile;
 use crate::lore::{Lookup, Tree};
-use crate::pages::{self, FileInput, Lockable};
+use crate::media::Format;
+use crate::pages::{self, Asset, FileInput, Lockable};
 use crate::session::Session;
 use crate::Portal;
 
-use super::{answer, clean, failed, now_ms, open_files, signed_in, text, Built, FilesParam, Opened};
+use super::{answer, clean, failed, now_ms, open_files, signed_in, text, Built, FilesParam, Opened, Reached};
 
 pub(super) async fn file(
     State(portal): State<Arc<Portal>>,
@@ -50,19 +52,9 @@ pub(super) async fn file(
             }
         };
         let (tree, node) = (&tree, &node);
-        let address = node
-            .address
-            .clone()
-            .ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let route = format!("/blob/{}", pages::encode_path(&path));
-        let shown = match opened.repo.content(address).await? {
-            Content::Bytes(bytes) => text(bytes).map_err(|_| ("binary, not diffable as text", true)),
-            Content::TooLarge { .. } => Err(("larger than 1 MiB, not shown as text", true)),
-            Content::CannotPreview { .. } => Err((
-                "not stored in a form the portal can preview (Oodle, or obliterated)",
-                false,
-            )),
-        };
+        let revision = opened.query(&Reached(String::new()))?.revision;
+        let shown = shown(&opened, &path, node, &revision).await?;
         // An asset page on a branch reads the locks loreserver holds; a pinned page shows no lockbox: a lock is held
         // on a branch, not on a revision. `None` inside: Query failed or ran late.
         let current = match (&shown, &opened.pinned) {
@@ -90,12 +82,12 @@ pub(super) async fn file(
             now_ms: now_ms(),
         };
         let back = input.repo.link(&route);
-        let (reason, served) = match shown {
+        let asset = match shown {
             Ok(text) => {
                 let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
                 return Ok(Built::Text(pages::file_text(input, &text, changed)));
             }
-            Err(why) => why,
+            Err(asset) => asset,
         };
         let lock = match current {
             None => None,
@@ -120,10 +112,44 @@ pub(super) async fn file(
                 })
             }
         };
-        Ok(Built::Asset(pages::file_asset(input, reason, lock, served)))
+        Ok(Built::Asset(pages::file_asset(input, asset, lock)))
     }
     .await;
     answer(&portal, session.as_deref(), built).await
+}
+
+/// The file's text, or what its page draws instead. A file named as an image, audio or video is never read as text:
+/// its root and first leaf say whether it is shown.
+async fn shown<'a>(
+    opened: &Opened<'_>,
+    path: &str,
+    node: &TreeNode,
+    revision: &'a [u8],
+) -> Result<Result<String, Asset<'a>>, BrowseError> {
+    let address = node
+        .address
+        .clone()
+        .ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+    let hidden = |reason| Asset::Hidden { reason, served: true };
+    let unreadable = Asset::Hidden {
+        reason: "not stored in a form the portal can preview (Oodle, or obliterated)",
+        served: false,
+    };
+    if let Some(format) = Format::of_name(pages::base_name(path)) {
+        return Ok(Err(match opened.repo.open_content(address).await? {
+            // The media route refuses a size past the limit from the node and from the file alike.
+            OpenedFile::Ready(file) => match format.check(file.first(), file.size().max(node.size)) {
+                Ok(()) => Asset::Media(format, revision),
+                Err(why) => hidden(why.reason()),
+            },
+            OpenedFile::CannotPreview { .. } => unreadable,
+        }));
+    }
+    Ok(match opened.repo.content(address).await? {
+        Content::Bytes(bytes) => text(bytes).map_err(|_| hidden("binary, not diffable as text")),
+        Content::TooLarge { .. } => Err(hidden("larger than 1 MiB, not shown as text")),
+        Content::CannotPreview { .. } => Err(unreadable),
+    })
 }
 
 /// A file path's node in the revision the page of `opened` reads.

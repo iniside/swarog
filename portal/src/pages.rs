@@ -936,7 +936,7 @@ pub(crate) enum StateKind {
 }
 
 pub(crate) use crate::pages_file::{
-    file_asset, file_text, lock_view, FileAssetPage, FileInput, FileTextPage, Lockable,
+    file_asset, file_text, lock_view, Asset, FileAssetPage, FileInput, FileTextPage, Lockable,
 };
 
 #[cfg(test)]

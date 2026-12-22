@@ -1,7 +1,9 @@
 //! What a file is by its extension: the language label of a text file and the type of an asset, from one table; and
-//! the headers a file's bytes are served with, raw or as a download.
+//! the headers a file's bytes are served with, raw, as a download or shown in a page.
 
 use axum::http::{header, HeaderMap, HeaderValue};
+
+use crate::media::Format;
 
 /// Each extension (lowercase) and what a file of it is.
 const TYPES: &[(&str, &str)] = &[
@@ -19,6 +21,7 @@ const TYPES: &[(&str, &str)] = &[
     ("exe", "Windows program"),
     ("exr", "OpenEXR image"),
     ("fbx", "FBX model"),
+    ("gif", "GIF image"),
     ("glsl", "GLSL"),
     ("go", "Go"),
     ("h", "C/C++ header"),
@@ -34,6 +37,7 @@ const TYPES: &[(&str, &str)] = &[
     ("lua", "Lua"),
     ("md", "Markdown"),
     ("mp3", "MP3 audio"),
+    ("mp4", "MP4 video"),
     ("obj", "OBJ model"),
     ("ogg", "Ogg audio"),
     ("pdf", "PDF document"),
@@ -54,6 +58,8 @@ const TYPES: &[(&str, &str)] = &[
     ("ush", "Unreal shader header"),
     ("usf", "Unreal shader"),
     ("wav", "WAV audio"),
+    ("webm", "WebM video"),
+    ("webp", "WebP image"),
     ("xml", "XML"),
     ("yaml", "YAML"),
     ("yml", "YAML"),
@@ -63,15 +69,17 @@ const TYPES: &[(&str, &str)] = &[
 /// What the file `name` is by its extension, matched without case: "C++", "Unreal level"; none for an extension the
 /// table does not hold, or no extension.
 pub(crate) fn type_of(name: &str) -> Option<&'static str> {
-    let (stem, extension) = name.rsplit_once('.')?;
-    if stem.is_empty() {
-        return None;
-    }
-    let extension = extension.to_ascii_lowercase();
+    let extension = extension(name)?;
     TYPES
         .iter()
         .find(|(known, _)| *known == extension)
         .map(|(_, kind)| *kind)
+}
+
+/// The extension of the file `name`, in lower case; none without one, or for a name that is only one (`.gitignore`).
+pub(crate) fn extension(name: &str) -> Option<String> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    (!stem.is_empty()).then(|| extension.to_ascii_lowercase())
 }
 
 /// How a file's bytes are served.
@@ -81,6 +89,8 @@ pub(crate) enum Serve {
     Raw,
     /// Saved under the file's name (`Content-Disposition: attachment`).
     Download,
+    /// Shown in a page as the format its name and its first bytes say.
+    Media(Format),
 }
 
 /// The headers of the file `name`'s bytes; `text` says they are text (UTF-8, no NUL). User content is never served as a
@@ -88,6 +98,7 @@ pub(crate) enum Serve {
 pub(crate) fn headers(how: Serve, name: &str, text: bool) -> HeaderMap {
     let content_type = match how {
         Serve::Raw if text => "text/plain; charset=utf-8",
+        Serve::Media(format) => format.content_type(),
         _ => "application/octet-stream",
     };
     let mut headers = HeaderMap::new();

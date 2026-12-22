@@ -59,6 +59,20 @@ impl Limits {
         longest: Duration::from_secs(6 * 60 * 60),
         visitor_longest: Duration::from_secs(60 * 60),
     };
+
+    /// The images of the media route: a page's pictures come at once and share their reader's line.
+    pub(crate) const IMAGES: Limits = Limits {
+        reader: 48,
+        portal: 128,
+        visitors: 64,
+        wait: Duration::from_secs(30),
+        reader_waiting: 48,
+        portal_waiting: 128,
+        window: Duration::from_secs(60),
+        least: 64 << 10,
+        longest: Duration::from_secs(10 * 60),
+        visitor_longest: Duration::from_secs(10 * 60),
+    };
 }
 
 /// Whose transfers count together: a user's over all sessions, or those of a visitor's address (as [`bucket_key`]).

@@ -1,5 +1,5 @@
-//! The routes that serve a file's bytes, raw and as a download: whole or one range, of any size, within the portal's
-//! transfer limits ([`crate::transfers`]).
+//! The routes that serve a file's bytes, raw, as a download and shown in a page: whole or one range, within the
+//! portal's transfer limits ([`crate::transfers`]).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,8 +8,9 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method, StatusCode};
-use axum::response::Response;
-use axum::Extension;
+use axum::response::{IntoResponse as _, Response};
+use axum::routing::get;
+use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Address;
 use tonic::codegen::Bytes;
 
@@ -20,6 +21,7 @@ use crate::file_types::{self, Serve};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::transfer::{File, Opened};
 use crate::lore::RepositoryId;
+use crate::media::{self, Format, Kind};
 use crate::pages::{self, StateKind};
 use crate::pages_history::hex;
 use crate::session::Session;
@@ -40,8 +42,27 @@ const MAX_ADDRESS_PATH: usize = 1024;
 /// near it, but a list of holes may claim more.
 const MAX_LENGTH: u64 = i64::MAX as u64;
 
+/// Raw and Download, behind the browse pages' session layer; a page's shell counts are not read for them.
+pub(crate) fn routes() -> Router<Arc<Portal>> {
+    Router::new()
+        .route("/r/{id}/raw/{*path}", get(raw))
+        .route("/r/{id}/download/{*path}", get(download))
+}
+
+/// The media route, apart from [`routes`] for the requests its visitors may send at once.
+pub(crate) fn media_routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/media/{*path}", get(shown))
+}
+
+/// The content address of a file and the size its tree node claims, which only opening it proves.
+#[derive(Clone)]
+pub(crate) struct Found {
+    address: Address,
+    size: u64,
+}
+
 /// The file's content in the browser: text as `text/plain`, never as a page ([`file_types::headers`]).
-pub(super) async fn raw(
+async fn raw(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
@@ -52,7 +73,7 @@ pub(super) async fn raw(
 }
 
 /// The file's content saved under its name.
-pub(super) async fn download(
+async fn download(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
@@ -70,9 +91,33 @@ pub(super) async fn download(
     .await
 }
 
+/// The file's content for an image or a player of a page: one of [`Format`]'s, by its name and its first bytes, else
+/// 415.
+async fn shown(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path((id, path)): Path<(String, String)>,
+    Query(params): Query<FilesParam>,
+    request: Parts,
+) -> Response {
+    let Some(format) = Format::of_name(pages::base_name(&path)) else {
+        return not_shown();
+    };
+    let how = Serve::Media(format);
+    serve(&portal, session.as_deref(), &id, &path, &params, (how, &request)).await
+}
+
+/// The answer to a media request for a file no page shows.
+fn not_shown() -> Response {
+    let nosniff = [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
+    let message = "The portal does not show this file. Download it instead.";
+    (StatusCode::UNSUPPORTED_MEDIA_TYPE, nosniff, message).into_response()
+}
+
 /// The file `path` of repository `id` on the branch or revision `params` names, or the state page of what refused it: a
 /// folder and a repository nothing was pushed to are Not found, a file stored in a form the portal cannot read is not
-/// served. `nosniff` is on every answer, the error pages too.
+/// served, nor is one asked for as media whose bytes or size are not to be shown. `nosniff` is on every answer, the
+/// error pages too.
 async fn serve(
     portal: &Portal,
     session: Option<&Session>,
@@ -83,14 +128,22 @@ async fn serve(
 ) -> Response {
     let served = async {
         let path = clean(path).ok_or_else(|| not_found(format_args!("the file path {path:?} is not clean")))?;
-        let (repo, address) = address_of(portal, session, id, &path, params).await?;
+        let (repo, found) = address_of(portal, session, id, &path, params).await?;
         let visitor = request.extensions.get::<Visitor>().copied();
         let visitor = visitor.ok_or_else(|| BrowseError::Failed("a request with no visitor".into()))?;
-        let Ok(slot) = portal.transfers.acquire(Reader::of(session, visitor)).await else {
+        let slots = match how {
+            Serve::Media(format) if format.too_large(found.size) => return Err(Refusal::NotShown),
+            Serve::Media(format) if format.kind() == Kind::Image => &portal.images,
+            _ => &portal.transfers,
+        };
+        let Ok(slot) = slots.acquire(Reader::of(session, visitor)).await else {
             return Err(Refusal::Busy);
         };
-        let size = match repo.open_content(address).await? {
+        let size = match repo.open_content(found.address).await? {
             Opened::Ready(file) if file.size() <= MAX_LENGTH => {
+                if let Serve::Media(format) = how {
+                    format.check(file.first(), file.size()).map_err(|_| Refusal::NotShown)?;
+                }
                 return Ok(respond(how, request, pages::base_name(&path), *file, slot));
             }
             Opened::Ready(file) => file.size(),
@@ -106,6 +159,7 @@ async fn serve(
         Err(Refusal::CannotServe) => {
             state_page(portal, session, StateKind::CannotServe, StatusCode::NOT_IMPLEMENTED).await
         }
+        Err(Refusal::NotShown) => not_shown(),
         Err(Refusal::Busy) => {
             tracing::info!("a transfer found no place");
             let mut page = state_page(portal, session, StateKind::Busy, StatusCode::SERVICE_UNAVAILABLE).await;
@@ -124,6 +178,7 @@ async fn serve(
 enum Refusal {
     Opening(Opening),
     CannotServe,
+    NotShown,
     Busy,
 }
 
@@ -146,6 +201,9 @@ fn respond(how: Serve, request: &Parts, name: &str, file: File, slot: Slot) -> R
     let etag = format!("\"{}-{size}\"", hex(&file.address().hash));
     let mut response = Response::new(Body::empty());
     let headers = response.headers_mut();
+    if let Serve::Media(_) = how {
+        headers.extend(media::policy());
+    }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(header::ETAG, ascii(&etag));
@@ -198,7 +256,7 @@ fn is_text(first: &[u8], size: u64) -> bool {
     utf8 && !first.contains(&0)
 }
 
-/// The repository opened for the caller and the content address of `path` in the revision `params` names, which the
+/// The repository opened for the caller and what is at `path` in the revision `params` names, which the
 /// caller's token, their own or the anonymous client's, read at most [`ADDRESS_TTL`] ago.
 async fn address_of<'a>(
     portal: &'a Portal,
@@ -206,12 +264,12 @@ async fn address_of<'a>(
     id: &str,
     path: &str,
     params: &FilesParam,
-) -> Result<(Repo<'a>, Address), Opening> {
+) -> Result<(Repo<'a>, Found), Opening> {
     let now = Instant::now();
     if let (Some(revision), Some(id)) = (signature(params)?, RepositoryId::parse(id)) {
         let repo = Repo::open(portal, session, id, now).await?;
-        if let Some(address) = portal.addresses.get(&key(session, &repo, &id, &revision, path), now) {
-            return Ok((repo, address));
+        if let Some(found) = portal.addresses.get(&key(session, &repo, &id, &revision, path), now) {
+            return Ok((repo, found));
         }
     }
     let opened = open_files(portal, session, id, params).await?;
@@ -220,8 +278,8 @@ async fn address_of<'a>(
     }
     let revision = opened.query(&Reached(String::new()))?.revision;
     let key = key(session, &opened.repo, &opened.listed.id, &revision, path);
-    if let Some(address) = portal.addresses.get(&key, now) {
-        return Ok((opened.repo, address));
+    if let Some(found) = portal.addresses.get(&key, now) {
+        return Ok((opened.repo, found));
     }
     let node = match locate(&opened, path).await? {
         Located::File(_, node) => node,
@@ -230,10 +288,14 @@ async fn address_of<'a>(
     let address = node
         .address
         .ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+    let found = Found {
+        address,
+        size: node.size,
+    };
     if path.len() <= MAX_ADDRESS_PATH {
-        portal.addresses.insert(key, address.clone(), now + ADDRESS_TTL, now);
+        portal.addresses.insert(key, found.clone(), now + ADDRESS_TTL, now);
     }
-    Ok((opened.repo, address))
+    Ok((opened.repo, found))
 }
 
 /// What an address is remembered under: whose token read it (a session, by its random CSRF token, or the anonymous
@@ -245,3 +307,7 @@ fn key(session: Option<&Session>, repo: &Repo<'_>, id: &RepositoryId, revision: 
     };
     format!("{reader} {} {} {path}", id.hex(), hex(revision))
 }
+
+#[cfg(test)]
+#[path = "browse_media_tests.rs"]
+mod media_tests;

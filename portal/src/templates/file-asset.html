@@ -17,10 +17,22 @@
       <div class="stack">
         <div class="panel">
           <div class="asset">
+            {%- if media %}
+            <div style="display: grid; place-items: center; padding: 16px; min-width: 0; border-right: 1px solid var(--border)">
+              {%- if media.kind == "image" %}
+              <img src="{{ media.src }}" alt="{{ name }} {% if repo.revision is none %}on {{ repo.branch }}{% else %}at rev:{{ repo.revision }}{% endif %}" loading="lazy" style="max-width: 100%; height: auto; display: block; margin: 0 auto; border: 1px solid var(--border); border-radius: var(--radius)">
+              {%- elif media.kind == "audio" %}
+              <audio controls preload="metadata" src="{{ media.src }}" style="width: 100%" aria-label="{{ name }}"></audio>
+              {%- else %}
+              <video controls preload="metadata" src="{{ media.src }}" style="width: 100%; max-height: 420px; background: #000" aria-label="{{ name }}"></video>
+              {%- endif %}
+            </div>
+            {%- else %}
             <div class="asset-prev" role="img" aria-label="No preview of {{ name }}">
               <span class="kind">{{ kind }}</span>
               <span class="cap">No preview</span>
             </div>
+            {%- endif %}
             <div class="asset-info">
               <div>
                 <div class="mono" style="font-size: 15px; font-weight: 600">{{ name }}</div>

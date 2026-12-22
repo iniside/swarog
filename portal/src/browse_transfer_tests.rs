@@ -28,7 +28,7 @@ use crate::session::SESSION_COOKIE;
 use crate::transfers::{Limits, Reader, Slots};
 use crate::visitor::Visitor;
 
-const HOLE: [u8; 32] = [0; 32];
+pub(super) const HOLE: [u8; 32] = [0; 32];
 
 /// `length` bytes, no two leaves of a file alike.
 fn bytes(seed: u32, length: usize) -> Vec<u8> {
@@ -38,7 +38,7 @@ fn bytes(seed: u32, length: usize) -> Vec<u8> {
 }
 
 /// A file node at `path` of a list of `parts`, each a hash and a length.
-fn listed(fake: &FakeLore, path: &str, parts: &[([u8; 32], u64)]) -> RevisionTreeResponse {
+pub(super) fn listed(fake: &FakeLore, path: &str, parts: &[([u8; 32], u64)]) -> RevisionTreeResponse {
     let mut end = 0;
     let references: Vec<_> = parts
         .iter()
@@ -65,7 +65,7 @@ fn pieced(fake: &FakeLore, path: &str, pieces: &[&[u8]]) -> RevisionTreeResponse
     listed(fake, path, &parts)
 }
 
-fn holding(fake: &FakeLore, files: Vec<RevisionTreeResponse>) {
+pub(super) fn holding(fake: &FakeLore, files: Vec<RevisionTreeResponse>) {
     fake.state.lock().unwrap().tree = files;
 }
 
@@ -78,7 +78,13 @@ fn three() -> (FakeLore, Vec<u8>) {
     (fake, pieces.concat())
 }
 
-async fn ask(app: &Router, method: Method, path: &str, session: Option<&str>, headers: &[(&str, &str)]) -> Response {
+pub(super) async fn ask(
+    app: &Router,
+    method: Method,
+    path: &str,
+    session: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Response {
     let mut request = Request::builder().method(method).uri(path);
     if let Some(session) = session {
         request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
@@ -89,11 +95,11 @@ async fn ask(app: &Router, method: Method, path: &str, session: Option<&str>, he
     app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
 }
 
-fn text_of(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+pub(super) fn text_of(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name).map(|value| value.to_str().unwrap())
 }
 
-async fn body_of(response: Response) -> Vec<u8> {
+pub(super) async fn body_of(response: Response) -> Vec<u8> {
     to_bytes(response.into_body(), 1 << 24).await.unwrap().to_vec()
 }
 
@@ -345,7 +351,7 @@ async fn a_name_that_would_break_the_header_is_written_so_that_it_cannot() {
 }
 
 /// Repository no list names and the anonymous client may not read.
-const PRIVATE: &str = "fedcba9876543210fedcba9876543210";
+pub(super) const PRIVATE: &str = "fedcba9876543210fedcba9876543210";
 
 /// [`three`] in the signed-in user's own list (`SHARED`) and the public one (`SHARED`, `PUBLIC_ONLY`).
 fn shared() -> (FakeLore, Vec<u8>) {
@@ -530,7 +536,7 @@ async fn visitors_behind_the_trusted_proxy_count_by_their_own_address() {
 }
 
 /// `app` served as `main` serves it, on a loopback port.
-async fn served(app: Router) -> SocketAddr {
+pub(super) async fn served(app: Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(crate::serve(listener, app, std::future::pending(), Duration::ZERO));
@@ -539,7 +545,7 @@ async fn served(app: Router) -> SocketAddr {
 
 /// A `GET` of `path` on a connection of its own: the stream after the answer's head, the head, and the body bytes read
 /// with it.
-async fn dial(addr: SocketAddr, path: &str, session: &str) -> (TcpStream, String, usize) {
+pub(super) async fn dial(addr: SocketAddr, path: &str, session: &str) -> (TcpStream, String, usize) {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let request = format!("GET {path} HTTP/1.1\r\nHost: portal\r\nCookie: {SESSION_COOKIE}={session}\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();

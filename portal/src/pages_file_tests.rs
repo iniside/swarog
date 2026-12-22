@@ -118,7 +118,11 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     };
     let render_lock = |lock: Option<LockView>| {
         let input = file_input(&tree, node, path, &known);
-        let model = pages::file_asset(input, "binary, not diffable as text", lock, true);
+        let asset = Asset::Hidden {
+            reason: "binary, not diffable as text",
+            served: true,
+        };
+        let model = pages::file_asset(input, asset, lock);
         render("file-asset.html", &model)
     };
     let render = |lock: LockView| render_lock(Some(lock));
@@ -216,7 +220,14 @@ fn the_lockbox_offers_lock_to_a_writer_release_to_the_holder_or_an_admin_and_tel
         let lock = pages::lock_view(locks, "hero.psd", Some(USER), NOW).with_forms(viewer);
         render(
             "file-asset.html",
-            &pages::file_asset(file_input(&tree, node, "hero.psd", &known), "binary", Some(lock), true),
+            &pages::file_asset(
+                file_input(&tree, node, "hero.psd", &known),
+                Asset::Hidden {
+                    reason: "binary",
+                    served: true,
+                },
+                Some(lock),
+            ),
         )
     };
     let lock_form = r#"/locks/lock" style="margin: 0">"#;

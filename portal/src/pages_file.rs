@@ -6,6 +6,7 @@ use crate::file_types;
 use crate::gateway::{is_mine, Lock};
 use crate::lore::Tree;
 use crate::manage_pages::Banner;
+use crate::media::{Format, Kind};
 use crate::pages::{
     ago, base_name, crumbs, encode_path, last_change, revision_of, rfc3339_ms, size, Crumb, LastChange, RepoView,
 };
@@ -139,7 +140,9 @@ pub(crate) struct FileAssetPage {
     history: String,
     last: Option<LastChange>,
     kind: String,
-    /// The file's type and why it is not shown as text: "Unreal level · binary, not diffable as text".
+    /// The image or the player; none draws the No preview box.
+    media: Option<MediaView>,
+    /// The file's type, and why it is not shown when it is not: "Unreal level · binary, not diffable as text".
     type_line: String,
     size: String,
     hash: String,
@@ -147,6 +150,32 @@ pub(crate) struct FileAssetPage {
     lock: Option<LockView>,
     /// None when the portal cannot read the content whole (past the content cap, or stored in a form the portal cannot read).
     download: Option<String>,
+}
+
+/// The image or the player of a file page.
+#[derive(Serialize)]
+pub(crate) struct MediaView {
+    kind: Kind,
+    src: String,
+}
+
+/// What an asset page draws of its file.
+pub(crate) enum Asset<'a> {
+    /// The file itself, read at the revision with this signature.
+    Media(Format, &'a [u8]),
+    /// No preview, with the reason; `served` says the portal can serve the file's bytes.
+    Hidden { reason: &'a str, served: bool },
+}
+
+/// The address of the file `path` for an image or a player: at a revision, not on a branch, so that the bytes behind
+/// one address never change.
+pub(crate) fn media_link(repo: &RepoView, path: &str, revision: &[u8]) -> String {
+    format!(
+        "{}/media/{}{}",
+        repo.href,
+        encode_path(path),
+        repo.pinned_query(revision)
+    )
 }
 
 /// What a file page is built from.
@@ -222,13 +251,23 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
     }
 }
 
-/// The asset file page: metadata and the lock state, read only; none on a page pinned to a revision. `reason` says
-/// why the file is not shown as text; `served` says the portal can serve its bytes.
-pub(crate) fn file_asset(input: FileInput<'_>, reason: &str, lock: Option<LockView>, served: bool) -> FileAssetPage {
+/// The asset file page: the image, the player or neither, metadata and the lock state; no lock state on a page pinned
+/// to a revision.
+pub(crate) fn file_asset(input: FileInput<'_>, asset: Asset<'_>, lock: Option<LockView>) -> FileAssetPage {
     let (crumbs, name, history, last) = input.parts();
+    let type_name = file_types::type_of(&name).unwrap_or("File");
+    let (media, type_line, served) = match asset {
+        Asset::Media(format, revision) => {
+            let src = media_link(&input.repo, input.path, revision);
+            let kind = format.kind();
+            (Some(MediaView { kind, src }), type_name.to_string(), true)
+        }
+        Asset::Hidden { reason, served } => (None, format!("{type_name} · {reason}"), served),
+    };
     FileAssetPage {
         title: name.clone(),
-        type_line: format!("{} · {reason}", file_types::type_of(&name).unwrap_or("File")),
+        media,
+        type_line,
         download: served.then(|| input.file_link("/download")),
         kind: name.rsplit_once('.').map_or("file", |(_, ext)| ext).to_string(),
         size: size(input.node.size),

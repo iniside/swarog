@@ -331,7 +331,8 @@ expires.
 
 - **Headers.** Every response carries `Referrer-Policy: same-origin` and
   `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'
-  https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` (`portal/src/main.rs`).
+  https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` (`portal/src/main.rs`). A file served by the
+  media route has a policy of its own in its place.
 - **Sign-in limit.** `POST /login` is limited per client: a token bucket of 5 a second with a burst of 20. Over
   the limit it answers 429 and stores no pre-login entry. An IPv4 address (a v4-mapped one included) is its own
   bucket; an IPv6 address is keyed by its /64 (`portal/src/limiter.rs`).
@@ -345,7 +346,12 @@ expires.
   `nosniff`. The right to read is checked when a request starts, and a running transfer is not cut by a sign-out. The
   content address of a path is remembered for 60 seconds (`portal/src/browse_transfer.rs`), apart for each session and
   for the anonymous client, so lost access shows up to 60 seconds later; each request still takes the caller's token,
-  which loreserver checks, before a 304 as well.
+  which loreserver checks, before a 304 as well. An empty file on a remembered address is the exception: it is
+  answered without asking loreserver.
+- **Images, audio and video.** `/r/{id}/media/{*path}` serves a file inline only when its extension and its first bytes
+  both say one of PNG, JPEG, GIF, WebP, WAV, MP3, Ogg, MP4 or WebM (`portal/src/media.rs`); anything else, SVG, HTML and
+  PDF among it, is 415. The answer has that type, `nosniff`, `Cross-Origin-Resource-Policy: same-origin` and
+  `Content-Security-Policy: default-src 'none'; sandbox`, a 304 and a 416 as well. Rights are checked as for Raw.
 - **Errors.** A repository the user may not read and one that does not exist answer the same "Not found" page; a
   timeout or an unreachable issuer or loreserver answers a retry page. No token or error detail reaches the browser.
 - **README and tracker markdown.** A folder's `README.md` (any case) is rendered with pulldown-cmark, its raw HTML escaped. A relative
@@ -364,7 +370,9 @@ expires.
 
 ## Limits
 
-- A file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
+- The file page shows an image or a player, read at the revision the page shows, for a file the media route serves. An
+  image over 32 MiB and a file whose bytes do not match its name keep the "No preview" box with the reason and Download.
+- Any other file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
   metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; content not stored in
   a form the portal can preview (Oodle, or obliterated) shows "cannot preview".
 - Raw and Download stream a file of any size (`portal/src/lore/transfer.rs`), whole or one range, with a strong ETag
@@ -378,6 +386,11 @@ expires.
   with `Retry-After: 30`. A transfer that moves less than 1 MiB in 60 seconds, or lasts over 6 hours (a visitor's 1
   hour), is dropped and its connection closed. One holds at most 6 MiB of the file, beside the buffers of its
   connection.
+- Images on the media route count apart (`Limits::IMAGES`), so that a page's pictures do not wait for downloads: 48 for
+  one reader, 128 for the portal, 64 of them for visitors; another waits up to 30 seconds, at most 48 for one reader and
+  128 in the portal. One that moves less than 64 KiB in 60 seconds, or lasts over 10 minutes, is dropped. Audio and
+  video count as transfers. A visitor's media requests have a rate limit of their own beside the pages': 5 a second with
+  a burst of 96 (`Limiter::media`).
 - A stopping portal takes no new connection and waits at most 30 seconds for the open requests, then cuts the rest.
 - **Reverse proxy.** It must stream answers, not collect them, must not compress or cut them off by a total or write
   timeout under 6 hours, and must close the client's connection when the portal closes its own early. Its stop timeout

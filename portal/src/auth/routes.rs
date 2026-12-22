@@ -19,6 +19,7 @@ use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::browse_pages::COUNT_BUDGET;
 use crate::config::CALLBACK_PATH;
+use crate::limiter::Limiter;
 use crate::lore::RepositoryId;
 use crate::pages::Failure;
 use crate::pin_pages::is_back;
@@ -301,6 +302,29 @@ pub(crate) async fn require_session(
 /// is over the anonymous limit: then 429, nothing read.
 pub(crate) async fn optional_session(
     State(portal): State<Arc<Portal>>,
+    visitor: Extension<Visitor>,
+    jar: CookieJar,
+    request: Request,
+    next: Next,
+) -> Response {
+    optional(&portal, &portal.anonymous_limiter, visitor, jar, request, next).await
+}
+
+/// [`optional_session`] of the media route, whose visitors have a limit of their own: a page asks for its pictures at
+/// once.
+pub(crate) async fn optional_media_session(
+    State(portal): State<Arc<Portal>>,
+    visitor: Extension<Visitor>,
+    jar: CookieJar,
+    request: Request,
+    next: Next,
+) -> Response {
+    optional(&portal, &portal.media_limiter, visitor, jar, request, next).await
+}
+
+async fn optional(
+    portal: &Arc<Portal>,
+    limiter: &Limiter,
     Extension(Visitor(client)): Extension<Visitor>,
     jar: CookieJar,
     mut request: Request,
@@ -310,7 +334,7 @@ pub(crate) async fn optional_session(
     let mut ended = false;
     let id = jar.get(SESSION_COOKIE).map(|c| c.value().to_string());
     if let Some((id, session)) = id.and_then(|id| portal.sessions.get(&id, now).map(|session| (id, session))) {
-        match keep_fresh(&portal, &id, &session, Instant::now).await {
+        match keep_fresh(portal, &id, &session, Instant::now).await {
             Fresh::Ready => {
                 request.extensions_mut().insert(Some(session));
                 return next.run(request).await;
@@ -318,11 +342,11 @@ pub(crate) async fn optional_session(
             Fresh::Ended => ended = true,
             Fresh::Unavailable(error) => {
                 let target = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_string();
-                return failed(&portal, &error, &target);
+                return failed(portal, &error, &target);
             }
         }
     }
-    let mut response = if portal.anonymous_limiter.allow(client, now) {
+    let mut response = if limiter.allow(client, now) {
         request.extensions_mut().insert(None::<Arc<Session>>);
         next.run(request).await
     } else {
@@ -334,7 +358,7 @@ pub(crate) async fn optional_session(
     if ended {
         response
             .headers_mut()
-            .append(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)));
+            .append(SET_COOKIE, cookie(portal, SESSION_COOKIE, "", Some(0)));
     }
     response
 }

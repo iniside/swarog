@@ -38,6 +38,7 @@ mod lore;
 mod manage_pages;
 mod mark_pages;
 mod markdown;
+mod media;
 mod merge_box;
 mod merge_request_files;
 mod merge_request_new;
@@ -92,11 +93,9 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{middleware, Router};
 
-use lore_wire::lore::model::v1::Address;
-
 use crate::auth::public::PublicTokens;
 use crate::auth::{Issuer, Timeouts};
-use crate::browse_pages::transfer::MAX_ADDRESSES;
+use crate::browse_pages::transfer::{self, Found, MAX_ADDRESSES};
 use crate::config::Config;
 use crate::connection::{Connections, Peer};
 use crate::gateway::Gateway;
@@ -120,6 +119,8 @@ pub(crate) struct Portal {
     pub(crate) login_limiter: Limiter,
     /// Its own buckets, so browsing without a session never spends the sign-in limit.
     pub(crate) anonymous_limiter: Limiter,
+    /// Its own buckets, so the pictures of a page never spend the page limit.
+    pub(crate) media_limiter: Limiter,
     pub(crate) logins: Capped<PreLogin>,
     pub(crate) sessions: Capped<Arc<Session>>,
     pub(crate) public_tokens: PublicTokens,
@@ -127,8 +128,10 @@ pub(crate) struct Portal {
     pub(crate) languages: Languages,
     /// The places of the running file transfers.
     pub(crate) transfers: Arc<Slots>,
+    /// The places of the images pages show, apart from the transfers'.
+    pub(crate) images: Arc<Slots>,
     /// The content addresses of the paths served lately, for a player's many ranges of one file.
-    pub(crate) addresses: Capped<Address>,
+    pub(crate) addresses: Capped<Found>,
 }
 
 impl Portal {
@@ -144,11 +147,13 @@ impl Portal {
             gateway,
             login_limiter: Limiter::login(),
             anonymous_limiter: Limiter::login(),
+            media_limiter: Limiter::media(),
             logins: Capped::new(MAX_LOGINS),
             sessions: Capped::new(MAX_SESSIONS),
             public_tokens: PublicTokens::default(),
             languages: Languages::default(),
             transfers: Slots::new(Limits::TRANSFERS),
+            images: Slots::new(Limits::IMAGES),
             addresses: Capped::new(MAX_ADDRESSES),
         })
     }
@@ -214,13 +219,23 @@ fn counted(routes: Router<Arc<Portal>>, portal: &Arc<Portal>) -> Router<Arc<Port
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
     // With an anonymous client the browse pages also serve visitors without a session.
-    let browse = counted(browse_pages::routes(), &portal).merge(browse_pages::transfer_routes());
+    let browse = counted(browse_pages::routes(), &portal).merge(transfer::routes());
     let browse = match portal.config.public_client {
         Some(_) => browse.route_layer(middleware::from_fn_with_state(
             portal.clone(),
             auth::routes::optional_session,
         )),
         None => browse.route_layer(middleware::from_fn_with_state(
+            portal.clone(),
+            auth::routes::require_session,
+        )),
+    };
+    let media = match portal.config.public_client {
+        Some(_) => transfer::media_routes().route_layer(middleware::from_fn_with_state(
+            portal.clone(),
+            auth::routes::optional_media_session,
+        )),
+        None => transfer::media_routes().route_layer(middleware::from_fn_with_state(
             portal.clone(),
             auth::routes::require_session,
         )),
@@ -276,6 +291,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .merge(browse)
+        .merge(media)
         .merge(
             counted(tracker_pages::public_routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
@@ -476,7 +492,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .with_state(portal)
 }
 
-/// The Content-Security-Policy of every response (D12 Q20), the least the pages need:
+/// The Content-Security-Policy of every response whose route set none (D12 Q20), the least the pages need:
 /// - `default-src 'self'`: fetches, fonts, frames and whatever is not named below come from the
 ///   portal only;
 /// - `script-src 'self'`: only `/assets/boot.js`; no inline script or event-handler attribute
@@ -513,16 +529,15 @@ async fn access_log(request: Request, next: Next) -> Response {
 }
 
 /// Sets `Referrer-Policy: same-origin` (a link out of the portal does not carry a repository's
-/// path) and the Content-Security-Policy on every response: pages, state pages, sign-in, redirects,
-/// assets and the router's own 404.
+/// path) on every response, and the Content-Security-Policy on each that has none: pages, state pages, sign-in,
+/// redirects, assets and the router's own 404. The media route sets a stricter one ([`media::policy`]).
 async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
     response
 }
 

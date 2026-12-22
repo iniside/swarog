@@ -187,3 +187,44 @@ async fn a_transfer_lasts_6_hours_and_a_visitors_1() {
         assert_eq!(started.elapsed().as_secs(), hours * 3600);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn images_have_48_places_for_a_reader_64_for_visitors_and_128_in_all_and_as_many_waits() {
+    let slots = Slots::new(Limits::IMAGES);
+    let mut held = take(&slots, &visitor(1), 48);
+    assert!(now(&slots, visitor(1)).is_none(), "a 49th for one address");
+    held.extend(take(&slots, &visitor(2), 16));
+    assert!(now(&slots, visitor(3)).is_none(), "a 65th for visitors");
+    held.extend(take(&slots, &user("a"), 48));
+    let mut waiting = waits(&slots, &user("a"), 48).await;
+    let started = Instant::now();
+    assert_eq!(slots.acquire(user("a")).await.err(), Some(Busy), "a 49th waits");
+    held.extend(take(&slots, &user("b"), 16));
+    assert!(now(&slots, user("b")).is_none(), "a 129th");
+    waiting.extend(waits(&slots, &user("b"), 48).await);
+    waiting.extend(waits(&slots, &user("c"), 32).await);
+    assert_eq!(slots.load(), (128, 128));
+    assert_eq!(slots.acquire(user("d")).await.err(), Some(Busy), "a 129th waits");
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    for wait in waiting {
+        assert_eq!(wait.await.unwrap().err(), Some(Busy));
+    }
+    assert_eq!(started.elapsed().as_secs(), 30);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_is_dropped_below_64_kib_a_minute_and_after_10_minutes() {
+    for visitor in [false, true] {
+        for (kib, why, seconds) in [(1, "its client takes too little", 60), (2, "it lasted too long", 600)] {
+            let started = Instant::now();
+            let mut pace = Pace::new(&Limits::IMAGES, visitor);
+            let dropped = loop {
+                if let Err(why) = pace.within(tokio::time::sleep(Duration::from_secs(1))).await {
+                    break why;
+                }
+                pace.moved += kib << 10;
+            };
+            assert_eq!((dropped, started.elapsed().as_secs()), (why, seconds));
+        }
+    }
+}

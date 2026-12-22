@@ -62,13 +62,6 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .merge(crate::explore_pages::routes())
 }
 
-/// The routes that serve a file's bytes, behind the same layer; a page's shell counts are not read for them.
-pub(crate) fn transfer_routes() -> Router<Arc<Portal>> {
-    Router::new()
-        .route("/r/{id}/raw/{*path}", get(transfer::raw))
-        .route("/r/{id}/download/{*path}", get(transfer::download))
-}
-
 /// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
 /// inbox's unread count and the bell's popover, the newest [`BELL_ROWS`] unread rows, from one `notifications.list`
 /// read (unread rows only), sent once; a failed read hides the count, draws the bell as a plain link, marks the page
