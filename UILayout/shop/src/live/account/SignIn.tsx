@@ -5,7 +5,7 @@ import { Input } from '@kovan/ds/components/Field';
 import { useText } from '../../i18n/core';
 import { SignedOutOnly, useAuthForm } from './Form';
 import { AuthFrame, PasswordInput } from './Frame';
-import { isEmail } from './rules';
+import { isAddress } from './rules';
 import { session } from './session';
 import { accountText } from './text';
 
@@ -16,7 +16,7 @@ export function SignIn() {
   const [password, setPassword] = useState('');
   const form = useAuthForm({
     check: () => ({
-      email: !email.trim() ? text.emailRequired : !isEmail(email) ? text.emailInvalid : undefined,
+      email: !email.trim() ? text.emailRequired : !isAddress(email) ? text.emailNoAt : undefined,
       password: password ? undefined : text.passwordRequired,
     }),
     send: () => session.signIn('login', { email: email.trim(), password }),

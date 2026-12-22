@@ -1,15 +1,18 @@
-import { Navigate, useLocation } from 'react-router';
+import { Navigate, NavLink, Outlet, useLocation } from 'react-router';
+import { AccountNav } from '@kovan/ds/components/Account';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
+import { PageBoundary } from '../../app/PageBoundary';
 import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
+import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
 import { session, useAccount } from './session';
 import { SignOutButton, useSignOut } from './SignOut';
 import { accountText } from './text';
 
-/** The frame the account pages live in; for now it says who is signed in. */
+/** The frame the account pages live in: only a signed-in customer gets past it. */
 export function Account() {
   const text = useText(accountText);
   const { status, userId } = useAccount();
@@ -24,21 +27,51 @@ export function Account() {
       </Banner>
     );
   }
-  return <Signed key={userId} />;
+  return <Pages key={userId} />;
 }
 
-function Signed() {
+function Pages() {
+  const text = useText(pagesText);
+  const { pathname } = useLocation();
+  const path = pathname.replace(/\/$/, '');
+  const items = [
+    { id: '/account', label: text.overview },
+    { id: '/account/profile', label: text.profile },
+    { id: '/account/addresses', label: text.addresses },
+  ].map((item) => ({ ...item, current: path === item.id }));
+  return (
+    <div className="grid gap-6 lg:grid-cols-4 lg:gap-10 xl:grid-cols-5">
+      <AccountNav
+        label={text.nav}
+        items={items}
+        className="min-w-0 lg:self-start"
+        renderLink={(item, className, children) => (
+          <NavLink to={item.id} end className={className}>
+            {children}
+          </NavLink>
+        )}
+      />
+      <div className="flex min-w-0 flex-col gap-6 lg:col-span-3 xl:col-span-4">
+        <PageBoundary key={pathname}>
+          <Outlet />
+        </PageBoundary>
+      </div>
+    </div>
+  );
+}
+
+export function Overview() {
   const text = useText(accountText);
   const profile = useAsync(loadProfile, []);
   const signOut = useSignOut();
   return (
-    <div className="flex flex-col items-start gap-6 py-4">
+    <div className="flex flex-col items-start gap-6">
       <h1 className="type-display-xl">{text.accountTitle}</h1>
       <StateView state={profile} reload={profile.reload} skeleton={<Skeleton className="h-6 w-64" label={text.checking} />}>
-        {({ email, firstName, lastName }) => (
+        {({ details }) => (
           <div className="flex flex-col gap-1">
-            {(firstName || lastName) && <p className="type-heading">{[firstName, lastName].filter(Boolean).join(' ')}</p>}
-            <p className="text-muted">{email ? text.signedInAs(email) : text.guest}</p>
+            {(details.first_name || details.last_name) && <p className="type-heading">{[details.first_name, details.last_name].filter(Boolean).join(' ')}</p>}
+            <p className="text-muted">{details.contact_email ? text.signedInAs(details.contact_email) : text.guest}</p>
           </div>
         )}
       </StateView>

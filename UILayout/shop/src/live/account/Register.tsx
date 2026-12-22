@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Circle } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
@@ -17,13 +17,16 @@ export function Register() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const reason = useRef('');
   const form = useAuthForm({
     check: () => ({
       email: !email.trim() ? text.emailRequired : !isEmail(email) ? text.emailInvalid : undefined,
       password: password ? undefined : text.passwordRequired,
     }),
-    send: () => session.signIn('register', { email: email.trim(), password, display_name: name.trim() }),
+    send: () => session.signIn('register', { email: email.trim(), password, display_name: name.trim() }, (said) => (reason.current = said)),
     refusal: (status): Refusal => {
+      // accounts answers 409 for a taken email and for a public name with no free handle.
+      if (status === 409 && reason.current.includes('free handle')) return { title: text.nameTaken, body: text.nameTakenBody };
       if (status === 409) return { title: text.taken, body: text.takenBody };
       if (status === 404) return { title: text.closed, body: text.closedBody };
       if (status === 400) return { title: text.rejected, body: text.rejectedBody };

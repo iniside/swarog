@@ -1,18 +1,30 @@
-import { ApiError } from '../../api/error';
-import { apiKey } from '../client';
-import { session } from './session';
+import { send } from './api';
+
+const PATH = '/accounts/customer-profile';
+
+/** What a save replaces, all of it at once: a field left out is cleared. */
+export interface Details {
+  contact_email: string;
+  first_name: string;
+  last_name: string;
+  phone: string;
+  language: string;
+}
 
 export interface Profile {
-  email: string;
-  firstName: string;
-  lastName: string;
+  details: Details;
+  /** The contact email is the sign-in email. */
+  emailReadOnly: boolean;
 }
 
-const text = (value: unknown) => (typeof value === 'string' ? value : '');
+const EMPTY: Details = { contact_email: '', first_name: '', last_name: '', phone: '', language: '' };
 
-export async function loadProfile(): Promise<Profile> {
-  const response = await session.authorized('/accounts/customer-profile', { headers: { 'X-Api-Key': await apiKey() } });
-  if (!response.ok) throw new ApiError('Unavailable', `the profile answered ${response.status}`);
-  const view = (await response.json()) as Record<string, unknown>;
-  return { email: text(view.contact_email), firstName: text(view.first_name), lastName: text(view.last_name) };
+function read(view: unknown): Profile {
+  // Whatever else the server holds goes back with the next save.
+  const { contact_email_read_only: readOnly, contact_email_verified_at: _, ...details } = view as Record<string, unknown>;
+  return { details: { ...EMPTY, ...(details as Partial<Details>) }, emailReadOnly: readOnly === true };
 }
+
+export const loadProfile = async () => read(await send('GET', PATH));
+
+export const saveProfile = async (details: Details) => read(await send('POST', PATH, { details }));

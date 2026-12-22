@@ -1,0 +1,32 @@
+import { send } from './api';
+
+const PATH = '/shipping/addresses';
+export const MAX_ADDRESSES = 10;
+
+export interface Address {
+  recipient: string;
+  line1: string;
+  line2: string;
+  postal_code: string;
+  city: string;
+  country: string;
+  phone: string;
+}
+
+/** A save replaces the whole entry: the server refuses one with a field left out. */
+export interface Entry {
+  label: string;
+  address: Address;
+  /** True takes the default over; false never takes it away. */
+  is_default: boolean;
+}
+
+export interface SavedAddress extends Entry {
+  id: string;
+}
+
+/** The default first, then the oldest first. */
+export const listAddresses = async () => (await send('GET', PATH)) as SavedAddress[];
+export const addAddress = (entry: Entry) => send('POST', PATH, { entry });
+export const updateAddress = (id: string, entry: Entry) => send('PUT', `${PATH}/${encodeURIComponent(id)}`, { entry });
+export const deleteAddress = (id: string) => send('DELETE', `${PATH}/${encodeURIComponent(id)}`);

@@ -82,10 +82,24 @@ fn mounted(shop: Shop) -> anyhow::Result<Router> {
 }
 
 async fn fetch(router: &Router, uri: &str) -> (StatusCode, String, String) {
-    let resp = router.clone().oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap()).await.unwrap();
+    let resp = router
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
     let status = resp.status();
-    let value = |name| resp.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-    let meta = if status.is_redirection() { value(header::LOCATION) } else { value(header::CONTENT_TYPE) };
+    let value = |name| {
+        resp.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let meta = if status.is_redirection() {
+        value(header::LOCATION)
+    } else {
+        value(header::CONTENT_TYPE)
+    };
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     (status, meta, String::from_utf8_lossy(&body).into_owned())
 }
@@ -121,10 +135,17 @@ async fn app_files_are_served_with_their_content_types() {
         ("/kovan/assets/model.gltf", "model/gltf+json", "{}"),
     ] {
         let got = fetch(&router, uri).await;
-        assert_eq!(got, (StatusCode::OK, content_type.to_string(), body.to_string()), "{uri}");
+        assert_eq!(
+            got,
+            (StatusCode::OK, content_type.to_string(), body.to_string()),
+            "{uri}"
+        );
     }
     let (status, _, body) = fetch(&router, "/kovan/config.json").await;
-    assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"api_key":"browser-key"}"#));
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"api_key":"browser-key"}"#)
+    );
 }
 
 #[tokio::test]
@@ -173,7 +194,42 @@ fn a_missing_directory_or_key_fails_startup() {
         (dir.clone(), None, "SHOP_APP_API_KEY"),
         (dir, Some(""), "SHOP_APP_API_KEY"),
     ] {
-        let err = mounted(Shop::new(Some(app_dir), key.map(String::from))).unwrap_err().to_string();
+        let err = mounted(Shop::new(Some(app_dir), key.map(String::from)))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains(names), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn every_answer_of_the_shop_refuses_framing_sniffing_and_referrers() {
+    let (_tmp, app) = built_app();
+    let page = mounted(Shop::new(None, None)).unwrap();
+    for (router, uri) in [
+        (&page, "/shop"),
+        (&app, "/shop"),
+        (&app, "/kovan"),
+        (&app, "/kovan/"),
+        (&app, "/kovan/config.json"),
+        (&app, "/kovan/assets/app.js"),
+        (&app, "/kovan/missing.js"),
+    ] {
+        let resp = router
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        for (name, value) in [
+            ("x-frame-options", "DENY"),
+            ("content-security-policy", "frame-ancestors 'none'"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+        ] {
+            assert_eq!(
+                resp.headers().get(name).and_then(|v| v.to_str().ok()),
+                Some(value),
+                "{uri} {name}"
+            );
+        }
     }
 }

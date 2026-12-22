@@ -20,6 +20,10 @@ function browser() {
     issued: 0,
     /** A status each session route answers instead, or 0 for no answer at all. */
     fail: {} as Record<string, number | undefined>,
+    /** How many refreshes are carried out with their answer lost on the way back. */
+    lost: 0,
+    /** The server's words beside a failed status. */
+    words: '',
     /** Holds an answer of a route until released. */
     hold: {} as Record<string, Promise<void> | undefined>,
     count: (route: string) => server.calls.filter((c) => c.url === `/accounts/session/${route}`).length,
@@ -46,7 +50,11 @@ function browser() {
     await server.hold[route];
     const fail = server.fail[route];
     if (fail === 0) throw new TypeError('timed out');
-    if (fail !== undefined) return json({}, fail);
+    if (fail !== undefined) return json({ err: server.words }, fail);
+    if (route === 'refresh' && server.lost > 0) {
+      server.lost -= 1;
+      throw new TypeError('timed out');
+    }
     if (route === 'logout') {
       server.cookie = '';
       return new Response(null, { status: 204 });
@@ -132,6 +140,22 @@ describe('the session', () => {
     expect((await one.authorized('/accounts/customer-profile')).status).toBe(200);
   });
 
+  it('repeats a refresh whose answer was lost, once, and no other', async () => {
+    const server = browser();
+    server.cookie = 'ann';
+    server.lost = 1;
+    const one = await tab();
+    one.start();
+    await waitFor(() => expect(status(one)).toBe('signedIn'));
+    expect(server.count('refresh')).toBe(2);
+    server.lost = 5;
+    expect(await one.retry()).toBe(0);
+    expect(server.count('refresh')).toBe(4);
+    server.fail.refresh = 503;
+    expect(await one.retry()).toBe(503);
+    expect(server.count('refresh')).toBe(5);
+  });
+
   it('never repeats a call of one user as another', async () => {
     const server = browser();
     const one = await tab();
@@ -204,6 +228,16 @@ describe('the session', () => {
     expect(await signedIn).toBe(200);
     expect(server.cookie).toBe('bob');
     await waitFor(() => expect(one.state.getState()).toEqual({ status: 'signedIn', userId: 'bob' }));
+  });
+
+  it.each([
+    ['has no end', { owner: 'x' }],
+    ['has an end that is no number', { owner: 'x', until: 'soon' }],
+    ['ends further ahead than a lease, as after the clock was set back', { owner: 'x', until: Date.now() + 3_600_000 }],
+  ])('does not wait for a lease that %s', async (_name, held) => {
+    browser();
+    localStorage.setItem('kovan-session-lock', JSON.stringify(held));
+    expect(await (await tab()).signIn('login', { email: 'ann@example.com', password: 'x' })).toBe(200);
   });
 
   it('takes over the lease of a tab that died', async () => {
@@ -282,6 +316,38 @@ describe('the account pages', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Registration is closed'));
     // A closed registration leaves sign-in available.
     expect(header().getByRole('link', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('signs in an address without a dot, which registration refuses', async () => {
+    const server = browser();
+    await open('/register');
+    await heading('Create an account');
+    fill('Email', 'ann@localhost');
+    fill('Password', 'Abcdefgh12');
+    submit();
+    expect(screen.getByText(/Check for a missing @ or dot/)).toBeTruthy();
+    expect(server.count('register')).toBe(0);
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Sign in' }));
+    await heading('Sign in');
+    fill('Email', 'ann@localhost');
+    fill('Password', 'x');
+    submit();
+    await heading('Your account');
+  });
+
+  it('tells a public name with no free handle from a taken email', async () => {
+    const server = browser();
+    await open('/register');
+    await heading('Create an account');
+    server.fail.register = 409;
+    server.words = 'display name has no free handle';
+    fill('Email', 'ann@example.com');
+    fill('Password', 'Abcdefgh12');
+    submit();
+    expect((await screen.findByRole('alert')).textContent).toContain('That public name is not available');
+    server.words = 'email already registered';
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already exists'));
   });
 
   it.each([429, 503, 0])('offers a retry, not a sign-out, when the first refresh answers %i; the catalogue works', async (answer) => {

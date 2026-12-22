@@ -26,6 +26,7 @@ export function PasswordInput(props: Omit<InputProps, 'type'>) {
 }
 
 export function AuthFrame({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
+  const text = useText(accountText);
   return (
     <div className="grid gap-10 py-4 lg:grid-cols-5 lg:gap-16 lg:py-10">
       <div className="flex flex-col gap-8 lg:col-span-3">
@@ -35,10 +36,18 @@ export function AuthFrame({ title, lead, children }: { title: string; lead: stri
         </div>
         {children}
       </div>
-      <aside aria-hidden="true" className="relative hidden overflow-hidden rounded-skin border-skin border-line bg-surface lg:col-span-2 lg:block">
-        <svg viewBox="0 0 200 200" className="absolute -right-10 -top-10 size-80 text-accent opacity-30 motion-safe:animate-pulse">
+      <aside className="relative hidden overflow-hidden rounded-skin border-skin border-line bg-surface p-8 lg:col-span-2 lg:flex lg:min-h-96 lg:flex-col lg:justify-end">
+        <svg aria-hidden="true" viewBox="0 0 200 200" className="absolute -right-10 -top-10 size-80 text-accent opacity-30 motion-safe:animate-pulse">
           <path d="M100 10 Q150 70 112 110 Q102 88 88 84 Q100 124 72 152 Q38 118 60 78 Q70 102 84 98 Q66 50 100 10 Z" className="fill-current" />
         </svg>
+        <div className="relative flex flex-col gap-3">
+          <h2 className="type-heading">{text.asideTitle}</h2>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-muted">
+            {text.asidePoints.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+        </div>
       </aside>
     </div>
   );

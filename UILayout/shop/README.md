@@ -37,7 +37,7 @@ build time; if its config or the server fails it shows an error with a retry, ne
 
 ```bash
 npm run build:live   # writes dist-live/
-npm run dev:live     # development server; /store and /accounts are proxied to GATEWAY_URL (default http://127.0.0.1:8080)
+npm run dev:live     # development server; /store, /accounts and /shipping are proxied to GATEWAY_URL (default http://127.0.0.1:8080)
 ```
 
 To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute path of `dist-live/` and

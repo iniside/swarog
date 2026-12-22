@@ -7,6 +7,8 @@ import { createStore } from 'zustand/vanilla';
 import { browserLock } from './lock';
 
 const TIMEOUT_MS = 15_000;
+// Short enough that a repeat still arrives inside the server's 30 s reuse grace.
+const REFRESH_TIMEOUT_MS = 8_000;
 const CHANNEL = 'kovan-session';
 
 /** `off`: this server has no accounts. `unreachable`: it did not say who the visitor is. */
@@ -27,16 +29,18 @@ export class SessionError extends Error {
 
 type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout';
 
-async function call(route: Route, body: object): Promise<{ status: number; data: unknown }> {
+async function call(route: Route, body: object, timeout = TIMEOUT_MS): Promise<{ status: number; data: unknown }> {
   try {
     const response = await fetch(`/accounts/session/${route}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Swarog-Session': '1' },
       body: JSON.stringify(body),
       credentials: 'same-origin',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
-    return { status: response.status, data: response.status === 200 ? await response.json() : undefined };
+    // A refusal's body only words the message; the status stands without it.
+    const data = response.status === 200 ? await response.json() : await response.json().catch(() => undefined);
+    return { status: response.status, data };
   } catch {
     return { status: 0, data: undefined };
   }
@@ -66,7 +70,11 @@ export function createSession() {
 
   const rotate = () =>
     browserLock(async () => {
-      const status = adopt(await call('refresh', {}));
+      const ask = () => call('refresh', {}, REFRESH_TIMEOUT_MS);
+      let answer = await ask();
+      // A lost answer may have rotated the cookie: within the grace the old one gets the same successor, later it ends the session.
+      if (answer.status === 0) answer = await ask();
+      const status = adopt(answer);
       if (status === 200) return status;
       const wasSignedIn = state.getState().status === 'signedIn';
       // Only these two answers say the session is gone; anything else keeps it.
@@ -105,10 +113,12 @@ export function createSession() {
 
     retry: () => refresh(),
 
-    /** Answers the route's status; 200 is signed in. */
-    signIn(route: 'login' | 'register' | 'guest', body: object): Promise<number> {
+    /** Answers the route's status; 200 is signed in. `refused` gets the server's words for any other. */
+    signIn(route: 'login' | 'register' | 'guest', body: object, refused?: (reason: string) => void): Promise<number> {
       return browserLock(async () => {
-        const status = adopt(await call(route, body));
+        const answer = await call(route, body);
+        const status = adopt(answer);
+        if (status !== 200) refused?.(String((answer.data as { err?: unknown } | null | undefined)?.err ?? ''));
         if (status === 200) channel?.postMessage('in');
         // A closed registration is a 404 of its own; on the other routes it means there are no accounts.
         else if (status === 404 && route !== 'register') drop('off');

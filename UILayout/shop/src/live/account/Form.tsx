@@ -6,6 +6,7 @@ import { buttonClass } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { NotFound } from '../../app/StateView';
 import { useText } from '../../i18n/core';
+import { statusOf } from './api';
 import { returnPath } from './rules';
 import { useAccount } from './session';
 import { useSignOut, SignOutButton } from './SignOut';
@@ -17,6 +18,49 @@ export interface Refusal {
 }
 
 export type Errors = Partial<Record<string, string>>;
+
+/**
+ * A form that stays on its page: a wrong field takes the focus, a refusal by the server takes it to the
+ * alert, and what was typed stays. `save` rejects with the refusal.
+ */
+export function useSaveForm({ check, save, saved, refused }: { check: () => Errors; save: () => Promise<unknown>; saved: () => void; refused: (status: number) => void }) {
+  const [errors, setErrors] = useState<Errors>({});
+  const [status, setStatus] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const alert = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (attempt > 0) alert.current?.focus();
+  }, [attempt]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    const found = check();
+    setErrors(found);
+    const first = Object.keys(found).find((id) => found[id]);
+    if (first) {
+      document.getElementById(first)?.focus();
+      return;
+    }
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      await save();
+    } catch (error) {
+      setStatus(statusOf(error));
+      setAttempt((n) => n + 1);
+      refused(statusOf(error));
+      return;
+    } finally {
+      setBusy(false);
+    }
+    saved();
+  }
+
+  return { errors, busy, submit, status, alert };
+}
 
 /** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status. */
 export function useAuthForm({ check, send, refusal }: { check: () => Errors; send: () => Promise<number>; refusal: (status: number) => Refusal }) {

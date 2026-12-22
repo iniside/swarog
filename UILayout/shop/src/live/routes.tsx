@@ -1,6 +1,8 @@
 import type { RouteObject } from 'react-router';
 import { NotFound } from '../app/StateView';
-import { Account } from './account/Account';
+import { Account, Overview } from './account/Account';
+import { AddressesPage } from './account/AddressesPage';
+import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
 import { Listing } from './Listing';
@@ -16,7 +18,15 @@ export const routes: RouteObject[] = [
       { path: '/product/:id', element: <Product /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },
-      { path: '/account', element: <Account /> },
+      {
+        path: '/account',
+        element: <Account />,
+        children: [
+          { index: true, element: <Overview /> },
+          { path: 'profile', element: <ProfilePage /> },
+          { path: 'addresses', element: <AddressesPage /> },
+        ],
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

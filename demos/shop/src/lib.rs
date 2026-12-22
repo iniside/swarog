@@ -9,8 +9,9 @@
 
 use std::path::PathBuf;
 
-use axum::http::header;
-use axum::response::{IntoResponse, Redirect};
+use axum::http::{header, HeaderValue};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use lifecycle::{Context, Module};
@@ -60,8 +61,23 @@ impl Module for Shop {
     }
 }
 
+/// The page holds a signed-in customer: it may not be framed, sniffed or named in a referrer.
+/// `frame-ancestors` is the whole policy; a script policy would have to cover the 3D view.
+async fn protect(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
 fn router() -> Router {
-    Router::new().route("/shop", get(index))
+    Router::new().route("/shop", get(index)).layer(map_response(protect))
 }
 
 fn app_router(dir: PathBuf, api_key: String) -> Router {
@@ -71,6 +87,7 @@ fn app_router(dir: PathBuf, api_key: String) -> Router {
         .route("/kovan/config.json", get(move || async move { Json(config) }))
         // `ServeDir` sees the path below `/kovan/`, so its own directory redirect needs the prefix.
         .nest_service("/kovan/", ServeDir::new(dir).redirect_path_prefix("/kovan"))
+        .layer(map_response(protect))
 }
 
 #[cfg(test)]
