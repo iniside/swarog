@@ -76,6 +76,14 @@ pub(crate) struct State {
     /// `Get` answers these hashes in this order, each held until it and those before it were asked
     /// for; any other hash is answered at once.
     pub(crate) order: Vec<Vec<u8>>,
+    /// `Get` sends each answer only once a permit is added here; the requests are recorded meanwhile.
+    pub(crate) held_gets: Option<Arc<tokio::sync::Semaphore>>,
+    /// Every `Get` stream ends after this many answers, with this code or, without one, cleanly.
+    pub(crate) cut_gets: Option<(usize, Option<Code>)>,
+    /// The connection each `Get` call came on, in order.
+    pub(crate) get_connections: Vec<usize>,
+    /// How many `Get` streams are open.
+    pub(crate) open_gets: usize,
     /// The hashes `Get` was asked for, in the order they arrived.
     pub(crate) gets: Vec<Vec<u8>>,
     /// `RevisionInfo`'s answer to a signature here, as loreserver keeps each revision.
@@ -250,11 +258,15 @@ impl FakeLore {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
+            let mut accepted = 0;
             while let Ok((stream, _)) = listener.accept().await {
+                accepted += 1;
+                let connection = Connection(accepted);
                 let router = router.clone();
                 let tls = tls.clone();
                 tokio::spawn(async move {
-                    let svc = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                    let svc = hyper::service::service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
+                        request.extensions_mut().insert(connection);
                         let mut router = router.clone();
                         async move { router.call(request).await }
                     });
@@ -274,6 +286,50 @@ impl FakeLore {
         });
         addr
     }
+}
+
+/// Which connection a request came on, counted from 1.
+#[derive(Clone, Copy)]
+struct Connection(usize);
+
+/// Counts a `Get` stream as open until loreserver would drop it.
+struct OpenGet(FakeLore);
+
+impl OpenGet {
+    fn new(fake: &FakeLore) -> OpenGet {
+        fake.state.lock().unwrap().open_gets += 1;
+        OpenGet(fake.clone())
+    }
+}
+
+impl Drop for OpenGet {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().open_gets -= 1;
+    }
+}
+
+/// A fragment list: each reference's hash and absolute content offset, as Lore lays them out.
+pub(crate) fn list(references: &[([u8; 32], u64)]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for (hash, offset) in references {
+        payload.extend_from_slice(hash);
+        payload.extend_from_slice(&offset.to_le_bytes());
+    }
+    payload
+}
+
+/// Stores a blob under `hash` whose payload decodes to `size` bytes of content.
+pub(crate) fn put(fake: &FakeLore, hash: [u8; 32], flags: u32, payload: Vec<u8>, size: u64) {
+    let fragment = Fragment {
+        flags,
+        size_payload: payload.len() as u32,
+        size_content: size,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(hash.to_vec(), (fragment, payload));
 }
 
 fn stream<T: Send + 'static>(items: Vec<T>) -> Boxed<T> {
@@ -716,8 +772,33 @@ impl StorageService for FakeLore {
 
     async fn get(&self, request: Request<Streaming<Address>>) -> Answer<Self::GetStream> {
         self.take("Get", &request).await?;
+        let Connection(connection) = *request.extensions().get().expect("serve marks each request");
+        self.state.lock().unwrap().get_connections.push(connection);
         let mut requests = request.into_inner();
-        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let (send, mut answers) = tokio::sync::mpsc::unbounded_channel();
+        let (held, cut) = {
+            let state = self.state.lock().unwrap();
+            (state.held_gets.clone(), state.cut_gets)
+        };
+        let (out, receive) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut sent = 0;
+            loop {
+                if let Some((_, code)) = cut.filter(|(after, _)| *after == sent) {
+                    if let Some(code) = code {
+                        let _ = out.send(Err(Status::new(code, "cut by the fake")));
+                    }
+                    return;
+                }
+                let Some(answer) = answers.recv().await else { return };
+                if let Some(held) = &held {
+                    held.acquire().await.unwrap().forget();
+                }
+                let _ = out.send(Ok(answer));
+                sent += 1;
+            }
+        });
+        let open = OpenGet::new(self);
         let fake = self.clone();
         tokio::spawn(async move {
             let order = fake.state.lock().unwrap().order.clone();
@@ -727,7 +808,7 @@ impl StorageService for FakeLore {
                 let answer = fake.get_one(address);
                 let hash = answer.address.as_ref().map(|a| a.hash.to_vec()).unwrap_or_default();
                 if !order.contains(&hash) {
-                    let _ = send.send(Ok(answer));
+                    let _ = send.send(answer);
                     continue;
                 }
                 held.push((hash, answer));
@@ -735,12 +816,15 @@ impl StorageService for FakeLore {
                     .get(next)
                     .and_then(|h| held.iter().position(|(waiting, _)| waiting == h))
                 {
-                    let _ = send.send(Ok(held.remove(at).1));
+                    let _ = send.send(held.remove(at).1);
                     next += 1;
                 }
             }
         });
-        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(receive))))
+        let answers = UnboundedReceiverStream::new(receive).inspect(move |_| {
+            let _ = &open;
+        });
+        Ok(Response::new(Box::pin(answers)))
     }
 
     async fn get_metadata(&self, _: Request<Streaming<Address>>) -> Answer<Self::GetMetadataStream> {

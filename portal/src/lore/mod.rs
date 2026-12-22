@@ -1,10 +1,10 @@
-//! The portal's gRPC client to loreserver: one lazily dialed channel ([`channel`]: TLS for
+//! The portal's gRPC client to loreserver: lazily dialed channels ([`channel`]: TLS for
 //! `https`, verified against the configured CA file or the OS trust store; h2c for `http`), every
 //! call bounded by [`Timeouts`] (D5b) and answered as a [`LoreError`] that maps to a page (D6).
 //! Every call carries `authorization: Bearer <token>`; a call on one repository also carries
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
 //! every call with the repository's token (the lists come from the gateway, [`crate::gateway`]).
-//! [`content`] reads a file's content through its fragments (D7); [`history`] reads
+//! [`content`] reads a small file's content through its fragments (D7), [`transfer`] streams one of any size; [`history`] reads
 //! revisions, diffs and a branch's history; [`linked`] decides what of a linked
 //! repository a stream shows (only its link); [`locks`] reads, takes and releases file locks. Every listing keeps at most [`LISTING_CAP`] entries.
 
@@ -13,14 +13,21 @@ mod channel;
 pub(crate) mod content;
 #[cfg(test)]
 pub(crate) mod fake_lore;
+mod fragments;
 pub(crate) mod history;
 pub(crate) mod linked;
 pub(crate) mod locks;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no route reads through it before Raw and Download do (SWG-730)")
+)]
+pub(crate) mod transfer;
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use lore_wire::lore::model::v1::Branch;
@@ -258,9 +265,16 @@ impl From<Status> for LoreError {
     }
 }
 
-/// The client: one channel, dialed on first use, and the bound of each call.
+/// How many connections [`transfer`] spreads its streams over. The portal runs up to 192 transfers at
+/// once, and hyper's server allows 200 streams on one connection by default.
+const TRANSFER_CONNECTIONS: usize = 4;
+
+/// The client: its channels, each dialed on first use, and the bound of each call.
 pub(crate) struct Lore {
     channel: Channel,
+    /// The connections of [`transfer`] alone: a page read shares none of its flow control with a download.
+    transfers: Vec<Channel>,
+    next_transfer: AtomicUsize,
     request: Duration,
     /// The most messages [`Lore::find`] reads of one level: [`SCAN_BOUND`], smaller in tests.
     pub(crate) scan_bound: usize,
@@ -275,9 +289,14 @@ impl Lore {
     /// bounded by `timeouts.request`, its dial by `timeouts.connect`. Needs a runtime.
     pub(crate) fn new(url: &Url, ca_file: Option<&Path>, timeouts: Timeouts) -> anyhow::Result<Lore> {
         let channel = channel::connect(url, ca_file, timeouts.connect)?;
+        let transfers = (0..TRANSFER_CONNECTIONS)
+            .map(|_| channel::connect(url, ca_file, timeouts.connect))
+            .collect::<anyhow::Result<_>>()?;
         let scan_time = SCAN_TIME.min(timeouts.request / 2);
         Ok(Lore {
             channel,
+            transfers,
+            next_transfer: AtomicUsize::new(0),
             request: timeouts.request,
             scan_bound: SCAN_BOUND,
             scan_time,

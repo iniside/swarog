@@ -66,7 +66,8 @@ stage: see `docs/reference/loadtest.md`.
 - `modules/lorehub/src/tests/live_lore.rs` (archiving a branch on a real loreserver) is `#[ignore]`d, so `verifyctl` never
   runs it: `bash scripts/lore-live-test/loreserver.sh` starts a stock loreserver v0.16.0 in docker on throwaway data, runs it
   and removes the container (needs docker, node and the `lore` CLI). Run it when the Lore version changes: it pins
-  the refusal messages `modules/lorehub/src/archive.rs` reads.
+  the refusal messages `modules/lorehub/src/archive.rs` reads. `loreserver.sh portal` runs the portal's test instead
+  (`portal/src/lore/transfer_tests.rs`): a file of 1.2 GB downloaded and compared, with a pause of a minute in it.
 
 ## Fixture isolation on the shared database
 

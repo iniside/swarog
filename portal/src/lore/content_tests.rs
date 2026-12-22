@@ -17,7 +17,7 @@ use lorefragment::{FRAGMENTED, LZ4, OBLITERATION, OODLE2 as OODLE, ZSTD};
 
 use super::{Content, CONTENT_CAP, REFERENCE_ALLOWANCE};
 use crate::auth::Timeouts;
-use crate::lore::fake_lore::{FakeLore, Seen};
+use crate::lore::fake_lore::{list, put, FakeLore, Seen};
 use crate::lore::{Lore, LoreError, RepositoryId};
 
 const REPO: RepositoryId = RepositoryId([9; 16]);
@@ -26,30 +26,6 @@ const HOLE: [u8; 32] = [0; 32];
 
 fn hash(n: u8) -> [u8; 32] {
     [n; 32]
-}
-
-/// A fragment list: each reference's hash and absolute content offset, as Lore lays them out.
-fn list(references: &[([u8; 32], u64)]) -> Vec<u8> {
-    let mut payload = Vec::new();
-    for (hash, offset) in references {
-        payload.extend_from_slice(hash);
-        payload.extend_from_slice(&offset.to_le_bytes());
-    }
-    payload
-}
-
-/// Stores a blob under `hash` whose payload decodes to `size` bytes of content.
-fn put(fake: &FakeLore, hash: [u8; 32], flags: u32, payload: Vec<u8>, size: u64) {
-    let fragment = Fragment {
-        flags,
-        size_payload: payload.len() as u32,
-        size_content: size,
-    };
-    fake.state
-        .lock()
-        .unwrap()
-        .blobs
-        .insert(hash.to_vec(), (fragment, payload));
 }
 
 fn raw(fake: &FakeLore, hash: [u8; 32], content: &[u8]) {

@@ -1,7 +1,6 @@
 //! A file's content read through loreserver's `StorageService.Get` (D7). `Get` is one bidi stream
 //! per read whose answers arrive in any order, so each answer is matched to its request by address.
-//! A fragmented blob is a list of 40-byte references (a 32-byte hash and the little-endian content
-//! offset where that fragment starts, both absolute in the whole content) that may name further
+//! A fragmented blob is a list of references ([`fragments`](super::fragments)) that may name further
 //! lists; the walk follows them to the leaves, leaves a zero-hash reference (a hole) as zeros, and
 //! decodes each leaf once, however many windows name it: stored as is, an LZ4 raw block or a Zstd
 //! frame whose window is at most the leaf's content. Oodle, any other codec, or an obliterated
@@ -13,25 +12,19 @@ use std::ops::Range;
 
 use lore_wire::lore::model::v1::{Address, Fragment};
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
-use lore_wire::lore::storage::v1::GetResponse;
-use lorefragment::{COMPRESSED, FRAGMENTED, OBLITERATION};
+use lorefragment::{FRAGMENTED, OBLITERATION};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::Bytes;
-use tonic::{Code, Status};
+use tonic::Status;
 
+use super::fragments::{corrupt, item, List, ANSWER_OVERHEAD, HOLE};
 use super::{Lore, LoreError, RepositoryId};
 
 /// The most content the portal reads of one file: D7's text limit, 1 MiB.
 pub(crate) const CONTENT_CAP: u64 = 1 << 20;
 /// The reference-list bytes one walk may read beside its content: 1638 references.
 pub(crate) const REFERENCE_ALLOWANCE: u64 = 64 * 1024;
-/// How deep lists may nest, Lore's own bound (`MAX_FRAGMENT_TREE_DEPTH`).
-const MAX_DEPTH: usize = 8;
-/// One reference: Lore's `#[repr(C)] FragmentReference { hash: [u8; 32], offset_content: u64 }`.
-const REFERENCE_SIZE: usize = 40;
-/// Room for an answer's address and fragment beside its payload.
-const ANSWER_OVERHEAD: usize = 4096;
 
 /// A file's content as the portal can show it.
 #[derive(Debug, PartialEq, Eq)]
@@ -99,20 +92,17 @@ impl Lore {
                     None => Content::CannotPreview { size },
                 });
             }
-            let references = references(&fragment, &payload)?;
-            let base = references[0].1;
+            let read = payload.len() as u64;
+            let root = List::root(&fragment, payload)?;
             let mut walk = Walk {
                 send,
                 context: address.context,
                 pending: HashMap::new(),
-                base,
+                base: root.window().start,
                 content: vec![0; size as usize],
-                read: payload.len() as u64,
+                read,
             };
-            let end = base
-                .checked_add(size)
-                .ok_or_else(|| corrupt("the content window overflows"))?;
-            walk.list(&references, base..end, 1)?;
+            walk.list(&root);
             while !walk.pending.is_empty() {
                 let answer = answers
                     .message()
@@ -140,44 +130,29 @@ impl Lore {
 }
 
 impl Walk {
-    /// Asks for every fragment `references` names, a list at `depth` covering `window`. Each
-    /// reference covers from its offset to the next one's, the last to the window's end; a hole
-    /// stays zeros.
-    fn list(&mut self, references: &[(Bytes, u64)], window: Range<u64>, depth: usize) -> Result<(), Status> {
-        if depth > MAX_DEPTH {
-            return Err(corrupt("the fragment lists nest deeper than Lore allows"));
-        }
-        if references[0].1 != window.start {
-            return Err(corrupt("a fragment list does not start where its parent places it"));
-        }
-        for (i, (hash, start)) in references.iter().enumerate() {
-            let end = references.get(i + 1).map_or(window.end, |next| next.1);
-            // `end > window.end` is defence in depth: the order and first-offset checks imply it.
-            if end <= *start || end > window.end {
-                return Err(corrupt(
-                    "fragment offsets are not strictly increasing inside their window",
-                ));
-            }
-            if hash.iter().all(|b| *b == 0) {
+    /// Asks for every fragment `list` names; a hole stays zeros.
+    fn list(&mut self, list: &List) {
+        for (hash, window) in (0..).map_while(|at| list.get(at)) {
+            if hash == HOLE {
                 continue;
             }
+            let hash = Bytes::copy_from_slice(&hash);
             let wanted = Wanted {
-                window: *start..end,
-                depth,
+                window,
+                depth: list.depth(),
             };
-            match self.pending.get_mut(hash) {
+            match self.pending.get_mut(&hash) {
                 Some(waiting) => waiting.push(wanted),
                 None => {
                     self.pending.insert(hash.clone(), vec![wanted]);
                     // A closed receiver ends the call, which the answer loop reports.
                     let _ = self.send.send(Address {
-                        hash: hash.clone(),
+                        hash,
                         context: self.context.clone(),
                     });
                 }
             }
         }
-        Ok(())
     }
 
     /// Places one answer in every window that waited for it: a list is walked one level down, a
@@ -196,9 +171,8 @@ impl Walk {
             return Err(corrupt("a fragment's size differs from the window its list gives it"));
         }
         if fragment.flags & FRAGMENTED != 0 {
-            let references = references(fragment, payload)?;
             for Wanted { window, depth } in wanted {
-                self.list(&references, window, depth + 1)?;
+                self.list(&List::new(fragment, payload.clone(), window, depth + 1)?);
             }
             return Ok(true);
         }
@@ -213,48 +187,11 @@ impl Walk {
     }
 }
 
-/// An answer's fragment and payload, or the failure its item status names.
-fn item(answer: GetResponse) -> Result<(Fragment, Bytes), Status> {
-    if let Some(status) = answer.status.filter(|status| status.code != Code::Ok as u32) {
-        return Err(Status::new(Code::from(status.code as i32), status.message));
-    }
-    let fragment = answer.fragment.ok_or_else(|| corrupt("an answer with no fragment"))?;
-    // Lore decodes exactly `size_payload` bytes; a payload of any other length is not its blob.
-    if answer.payload.len() as u64 != u64::from(fragment.size_payload) {
-        return Err(corrupt("an answer's payload differs from its fragment's size_payload"));
-    }
-    Ok((fragment, answer.payload))
-}
-
-/// A fragment list's references as (hash, absolute offset); a list is never compressed.
-fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, Status> {
-    if fragment.flags & COMPRESSED != 0 {
-        return Err(corrupt("a fragment list is also compressed"));
-    }
-    if payload.is_empty() || !payload.len().is_multiple_of(REFERENCE_SIZE) {
-        return Err(corrupt("a fragment list is not a whole number of references"));
-    }
-    Ok(payload
-        .as_chunks::<REFERENCE_SIZE>()
-        .0
-        .iter()
-        .map(|reference| {
-            let (hash, offset) = reference.split_at(32);
-            let offset = u64::from_le_bytes(offset.try_into().expect("8 bytes of a 40-byte reference"));
-            (Bytes::copy_from_slice(hash), offset)
-        })
-        .collect())
-}
-
 /// A leaf's content, or `None` for a form the portal does not decode ("cannot preview"). Callers
 /// check `size_content` against the cap or a window first.
 fn decode(fragment: &Fragment, payload: &[u8]) -> Result<Option<Vec<u8>>, Status> {
     lorefragment::decode(fragment.flags, fragment.size_content, payload, CONTENT_CAP)
         .map_err(|e| corrupt(&e.to_string()))
-}
-
-fn corrupt(message: &str) -> Status {
-    Status::data_loss(format!("loreserver content: {message}"))
 }
 
 #[cfg(test)]
