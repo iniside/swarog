@@ -122,14 +122,22 @@ impl Kit {
     /// One pass over `products` as the whole ERP list. The sync's own list of what it has sent is
     /// put back afterwards: a product another run sent is not in `products`, and a retirement only
     /// the fake store hears of would keep the next real pass from retiring it.
-    async fn sync_listed(&self, products: &[ErpProduct]) {
+    pub(super) async fn sync_listed(&self, products: &[ErpProduct]) {
+        self.sync_passes(&[products]).await;
+    }
+
+    /// One pass per list, each as the whole ERP list, with the sync's own list kept between them.
+    pub(super) async fn sync_passes(&self, passes: &[&[ErpProduct]]) {
         let before: Vec<(String, bool)> =
             sqlx::query_as("SELECT external_ref, retired_at IS NULL FROM erp.synced_products")
                 .fetch_all(&self.pool)
                 .await
                 .unwrap();
-        self.make_sync_due().await;
-        let outcome = self.listed_service(products).run_sync().await;
+        let mut outcomes = Vec::new();
+        for products in passes {
+            self.make_sync_due().await;
+            outcomes.push(self.listed_service(products).run_sync().await);
+        }
         let known: Vec<&str> = before.iter().map(|(r, _)| r.as_str()).collect();
         let live: Vec<&str> = before
             .iter()
@@ -146,7 +154,9 @@ impl Kit {
             .execute(&self.pool)
             .await
             .unwrap();
-        assert!(matches!(outcome.unwrap(), SyncRun::Ran(_)));
+        for outcome in outcomes {
+            assert!(matches!(outcome.unwrap(), SyncRun::Ran(_)));
+        }
     }
 
     /// A service of this kit's store whose ERP list is `products`; its next pass is due.
@@ -180,7 +190,7 @@ fn plain(external_ref: &str) -> ErpProduct {
         external_ref: external_ref.into(),
         title: "Knife".into(),
         description: String::new(),
-        price: 100,
+        price: Some(100),
         currency: "PLN".into(),
         active: true,
         level: 3,

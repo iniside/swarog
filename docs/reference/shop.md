@@ -152,7 +152,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   products" (add, edit, remove, set stock level, "Load demo catalogue") and "Fake ERP: sales orders" (complete
   picking); "Sync now" runs a pass at once. The demo button adds KOVAN products with their families, categories, VAT
   and Polish and English texts; it leaves a reference the fake ERP already holds as it is.
-- **What a sync leaves out.** A product with a bad reference, title, price or currency is listed under "Skipped invalid
+- **What a sync leaves out.** A product with a bad reference, title or currency, or a price that is missing or out of range, is listed under "Skipped invalid
   products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
   says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later
   are sent alone (`modules/erp/src/feed.rs`).
@@ -179,7 +179,9 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
 [the spike summary](../research/2026-12-20-0805-odoo-spike-summary.md).
 
 1. In Odoo, the products to sell are storable (`is_storable`), `sale_ok` set, and carry an internal reference
-   (`default_code`), which is the product's external reference (`modules/erp/src/odoo/mod.rs:498-532`).
+   (`default_code`), which is the product's external reference. The price read is `lst_price`, Odoo's price of the variant (the template's sales
+   price plus the variant's extras), before pricelists; a product whose answer holds no number for it is skipped
+   (`modules/erp/src/odoo/mod.rs:498-538`).
 2. The company currency must equal the shop's order currency: the adapter refuses an order in another currency
    (`modules/erp/src/odoo/mod.rs:336-345`).
 3. **Product prices must be tax-included.** The adapter sends the price the customer paid, gross, as `price_unit` of each

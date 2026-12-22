@@ -71,11 +71,11 @@ async fn products_carry_the_level_as_free_qty_capped_by_virtual_available_never_
         "search_read",
         200,
         json!([
-            {"id": 11, "default_code": "FURN_0001", "name": "Large Desk", "description_sale": false, "list_price": 450.0,
+            {"id": 11, "default_code": "FURN_0001", "name": "Large Desk", "description_sale": false, "lst_price": 450.0,
              "free_qty": 18.0, "virtual_available": 7.0, "currency_id": [1, "PLN"], "sale_ok": true},
-            {"id": 12, "default_code": "FURN_0002", "name": "Cabinet", "description_sale": "Oak", "list_price": 120.5,
+            {"id": 12, "default_code": "FURN_0002", "name": "Cabinet", "description_sale": "Oak", "lst_price": 120.5,
              "free_qty": 0.0, "virtual_available": -11.0, "currency_id": [1, "PLN"], "sale_ok": true},
-            {"id": 31, "default_code": false, "name": "Storage Box", "description_sale": false, "list_price": 19.99,
+            {"id": 31, "default_code": false, "name": "Storage Box", "description_sale": false, "lst_price": 19.99,
              "free_qty": 3.0, "virtual_available": 10.5, "currency_id": [1, "PLN"], "sale_ok": false},
         ]),
     );
@@ -86,16 +86,16 @@ async fn products_carry_the_level_as_free_qty_capped_by_virtual_available_never_
         json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
     );
     let products = odoo.odoo().list_products().await.unwrap();
-    let got: Vec<(&str, i64, i64, bool)> = products
+    let got: Vec<(&str, i64, Option<i64>, bool)> = products
         .iter()
         .map(|p| (p.external_ref.as_str(), p.level, p.price, p.active))
         .collect();
     assert_eq!(
         got,
         vec![
-            ("FURN_0001", 7, 45_000, true),
-            ("FURN_0002", 0, 12_050, true),
-            ("odoo-31", 3, 1_999, false),
+            ("FURN_0001", 7, Some(45_000), true),
+            ("FURN_0002", 0, Some(12_050), true),
+            ("odoo-31", 3, Some(1_999), false),
         ]
     );
     assert_eq!(products[1].description, "Oak");
@@ -103,6 +103,51 @@ async fn products_carry_the_level_as_free_qty_capped_by_virtual_available_never_
     let seen = odoo.seen();
     assert_eq!(seen[0].body["domain"], json!([["is_storable", "=", true]]));
     assert_eq!(seen[1].body["domain"], json!([["id", "in", [1]]]));
+}
+
+#[tokio::test]
+async fn a_product_is_priced_at_its_variant_price_and_listed_in_id_order() {
+    let odoo = OdooDouble::start().await;
+    let row = |id: i64, price: serde_json::Value| {
+        let mut row = json!({"id": id, "default_code": false, "name": "Shirt", "list_price": 100.0,
+                             "free_qty": 1.0, "virtual_available": 1.0, "currency_id": [1, "PLN"], "sale_ok": true});
+        if !price.is_null() {
+            row["lst_price"] = price;
+        }
+        row
+    };
+    let mut no_price = row(3, json!(null));
+    no_price.as_object_mut().unwrap().remove("lst_price");
+    let mut null_price = row(4, json!(null));
+    null_price["lst_price"] = json!(null);
+    odoo.reply(
+        "product.product",
+        "search_read",
+        200,
+        json!([
+            row(1, json!(120.5)),
+            row(2, json!(100.0)),
+            no_price,
+            null_price,
+            row(5, json!(false)),
+            row(6, json!("120.5")),
+            row(7, json!(0.0)),
+        ]),
+    );
+    odoo.reply(
+        "res.currency",
+        "search_read",
+        200,
+        json!([{"id": 1, "name": "PLN", "decimal_places": 2}]),
+    );
+    let products = odoo.odoo().list_products().await.unwrap();
+    let prices: Vec<Option<i64>> = products.iter().map(|p| p.price).collect();
+    assert_eq!(prices, [Some(12_050), Some(10_000), None, None, None, None, Some(0)]);
+    let asked = &odoo.seen()[0].body;
+    assert_eq!(asked["order"], "id");
+    let fields = asked["fields"].as_array().unwrap();
+    assert!(fields.contains(&json!("lst_price")), "{fields:?}");
+    assert!(!fields.contains(&json!("list_price")), "{fields:?}");
 }
 
 #[tokio::test]
@@ -682,7 +727,7 @@ async fn the_demo_odoo_takes_an_order_through_confirm_and_cancel() {
     let products = adapter.list_products().await.unwrap();
     let product = products
         .iter()
-        .find(|p| p.active && p.level > 0)
+        .find(|p| p.active && p.level > 0 && p.price.is_some())
         .expect("a demo product in stock");
     let reference = format!(
         "swarog-test-{}",
@@ -698,7 +743,7 @@ async fn the_demo_odoo_takes_an_order_through_confirm_and_cancel() {
     order.lines = vec![OrderLine {
         external_ref: product.external_ref.clone(),
         quantity: 1,
-        unit_price: product.price,
+        unit_price: product.price.unwrap(),
     }];
     let id = adapter.create_sales_order(&order).await.unwrap();
     let found = adapter.find_sales_order(&reference).await.unwrap().unwrap();

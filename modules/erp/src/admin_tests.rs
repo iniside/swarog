@@ -472,7 +472,7 @@ async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_
     assert_eq!(loaded.len(), demo.len());
     for p in &loaded {
         if &p.external_ref == by_hand {
-            assert_eq!((p.title.as_str(), p.price), ("Mine", 4999));
+            assert_eq!((p.title.as_str(), p.price), ("Mine", Some(4999)));
             assert_eq!(p.details, ErpDetails::default(), "no family is attached to it");
         } else {
             assert_eq!(Some(p), demo.iter().find(|d| d.external_ref == p.external_ref));

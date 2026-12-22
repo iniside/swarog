@@ -135,7 +135,7 @@ fn product(family: &Family, variant: &Variant) -> ErpProduct {
         },
         title: title_pl.clone(),
         description: family.description.0.into(),
-        price: variant.price,
+        price: Some(variant.price),
         currency: "PLN".into(),
         active: true,
         level: variant.level,

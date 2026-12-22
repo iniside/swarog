@@ -9,7 +9,7 @@ fn product(external_ref: &str, level: i64) -> ErpProduct {
         external_ref: external_ref.into(),
         title: format!("Desk {external_ref}"),
         description: String::new(),
-        price: 4_999,
+        price: Some(4_999),
         currency: "PLN".into(),
         active: true,
         level,
@@ -353,7 +353,7 @@ async fn a_store_call_that_times_out_keeps_the_claim_so_the_next_pass_skips() {
     assert!(held, "the claim is held for another lease");
 }
 
-async fn skipped_reason(pool: &PgPool, external_ref: &str) -> Option<String> {
+pub(super) async fn skipped_reason(pool: &PgPool, external_ref: &str) -> Option<String> {
     sqlx::query_scalar("SELECT reason FROM erp.skipped_products WHERE source = $1 AND external_ref = $2")
         .bind(projection::SOURCE)
         .bind(external_ref)

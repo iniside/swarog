@@ -53,7 +53,8 @@ pub(crate) struct ErpProduct {
     pub(crate) external_ref: String,
     pub(crate) title: String,
     pub(crate) description: String,
-    pub(crate) price: i64,
+    /// Gross, in minor units; `None` when the ERP's answer holds no number for it.
+    pub(crate) price: Option<i64>,
     pub(crate) currency: String,
     pub(crate) active: bool,
     pub(crate) level: i64,

@@ -102,7 +102,7 @@ pub(super) fn product_fields(current: Option<&ErpProduct>) -> Vec<Field> {
         },
         Field {
             help: Some("In minor units: 4999 is 49.99.".to_string()),
-            default: default(current.map_or(0, |p| p.price).to_string()),
+            default: default(current.and_then(|p| p.price).unwrap_or(0).to_string()),
             ..field(FIELD_PRICE, "Price", FieldKind::Int)
         },
         Field {
@@ -162,7 +162,7 @@ fn product(r: ProductRow) -> ErpProduct {
         external_ref,
         title,
         description,
-        price,
+        price: Some(price),
         currency,
         active,
         level,
@@ -212,7 +212,7 @@ fn product_input(reference: String, input: &BTreeMap<String, String>) -> Result<
             .get(FIELD_DESCRIPTION)
             .map(|s| s.trim().to_string())
             .unwrap_or_default(),
-        price,
+        price: Some(price),
         currency,
         active,
         level,
@@ -245,7 +245,10 @@ impl ErpAdmin {
                     vec![
                         text(CellKind::Mono, p.external_ref.clone()),
                         text(CellKind::Text, p.title.clone()),
-                        text(CellKind::Text, money(p.price, &p.currency)),
+                        text(
+                            CellKind::Text,
+                            p.price.map_or_else(String::new, |price| money(price, &p.currency)),
+                        ),
                         if p.active {
                             toned(CellKind::Badge, "active", Some(Tone::Ok))
                         } else {

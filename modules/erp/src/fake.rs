@@ -259,7 +259,7 @@ impl ErpAdapter for FakeErp {
                         external_ref,
                         title,
                         description,
-                        price,
+                        price: Some(price),
                         currency,
                         active,
                         level,

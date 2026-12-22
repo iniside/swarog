@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use sealing::Kek;
 use serde_json::json;
 
+use super::sync::{skipped_reason, SYNC_SERIAL};
 use super::*;
 use crate::config::{odoo_settings, OdooSettings, SECRETS_KEK_ENV};
 use crate::odoo::double::{OdooDouble, KEY};
@@ -97,6 +98,62 @@ fn reply_currency(odoo: &OdooDouble, id: i64, name: &str) {
         200,
         json!([{"id": id, "name": name, "decimal_places": 2}]),
     );
+}
+
+#[tokio::test]
+async fn an_odoo_product_without_a_price_is_skipped_while_the_rest_syncs() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let [priced, free, missing, text] = [(); 4].map(|()| unique_ref());
+    let row = |id: i64, code: &str, price: Option<serde_json::Value>| {
+        let mut row = json!({"id": id, "default_code": code, "name": "Shirt", "free_qty": id, "virtual_available": id,
+                             "currency_id": [1, "PLN"], "sale_ok": true});
+        if let Some(price) = price {
+            row["lst_price"] = price;
+        }
+        row
+    };
+    let odoo = OdooDouble::start().await;
+    let adapter = odoo.odoo();
+    let mut passes = Vec::new();
+    for (missing_price, text_price) in [(Some(json!(30.0)), Some(json!(40.0))), (None, Some(json!("40.0")))] {
+        odoo.reply(
+            "product.product",
+            "search_read",
+            200,
+            json!([
+                row(1, &priced, Some(json!(12.5))),
+                row(2, &free, Some(json!(0.0))),
+                row(3, &missing, missing_price),
+                row(4, &text, text_price),
+            ]),
+        );
+        reply_currency(&odoo, 1, "PLN");
+        passes.push(adapter.list_products().await.unwrap());
+    }
+
+    k.sync_passes(&[&passes[0], &passes[1]]).await;
+
+    let sent = |r: &str| {
+        let store = k.store.0.lock().unwrap();
+        (
+            store.products[r].offer.price,
+            store.retired.iter().any(|gone| gone == r),
+        )
+    };
+    assert_eq!(sent(&priced), (1_250, false));
+    assert_eq!(sent(&free), (0, false), "a real zero is a price");
+    assert_eq!(k.store.level(&priced).map(|(level, _)| level), Some(1));
+    assert_eq!(k.store.level(&free).map(|(level, _)| level), Some(2));
+    // The second pass leaves what the first one stored: not zero, not retired.
+    for (r, price) in [(&missing, 3_000), (&text, 4_000)] {
+        assert_eq!(sent(r), (price, false), "{r}");
+        let reason = skipped_reason(&pool, r).await.expect("recorded as skipped");
+        assert!(reason.contains("no price"), "{reason}");
+    }
+    assert_eq!(skipped_reason(&pool, &priced).await, None);
+    assert_eq!(skipped_reason(&pool, &free).await, None);
 }
 
 /// The draft a create left behind when its currency read-back never answered.

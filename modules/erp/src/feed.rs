@@ -51,17 +51,20 @@ pub(crate) fn feed(all: &[ErpProduct]) -> Feed<'_> {
         if !p.external_ref.contains('\0') {
             feed.listed.push(p.external_ref.clone());
         }
-        let reason = if times[p.external_ref.as_str()] > 1 {
-            Some("external_ref appears more than once in the ERP list".to_string())
+        let price = if times[p.external_ref.as_str()] > 1 {
+            Err("external_ref appears more than once in the ERP list".to_string())
         } else {
-            invalid_reason(p)
+            sellable_price(p)
         };
-        if let Some(reason) = reason {
-            feed.skipped.insert(p.external_ref.replace('\0', "\\0"), reason);
-            continue;
-        }
+        let price = match price {
+            Ok(price) => price,
+            Err(reason) => {
+                feed.skipped.insert(p.external_ref.replace('\0', "\\0"), reason);
+                continue;
+            }
+        };
         let mut notes = p.details.notes.clone();
-        let decl = decl(p, &mut notes);
+        let decl = decl(p, price, &mut notes);
         kept.push((p, decl, notes));
     }
     let names = Names::of(kept.iter().map(|(_, decl, _)| decl));
@@ -157,30 +160,33 @@ fn group_reference(d: &ProductDecl) -> Option<&str> {
     d.group.as_ref().map(|g| g.reference.as_str())
 }
 
-/// Why the product cannot be sold at all.
-fn invalid_reason(p: &ErpProduct) -> Option<String> {
+/// The price the product is sold for, or why it cannot be sold at all.
+fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
     if p.external_ref.is_empty() || p.external_ref.len() > MAX_EXTERNAL_REF_BYTES {
-        return Some(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
+        return Err(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
     }
     if p.external_ref.contains('\0') {
-        return Some("external_ref must not contain a NUL byte".into());
+        return Err("external_ref must not contain a NUL byte".into());
     }
     if p.title.is_empty() || p.title.len() > MAX_TITLE_BYTES {
-        return Some(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
+        return Err(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
     }
     if p.title.contains('\0') {
-        return Some("title must not contain a NUL byte".into());
+        return Err("title must not contain a NUL byte".into());
     }
-    if !(0..=MAX_PRICE).contains(&p.price) {
-        return Some(format!("price must be 0..={MAX_PRICE}"));
+    let Some(price) = p.price else {
+        return Err("the ERP gives no price, or one that is not a number".into());
+    };
+    if !(0..=MAX_PRICE).contains(&price) {
+        return Err(format!("price must be 0..={MAX_PRICE}"));
     }
     if p.currency.len() != CURRENCY_CODE_BYTES || !p.currency.bytes().all(|c| c.is_ascii_uppercase()) {
-        return Some("currency must be an ISO 4217 code such as PLN".into());
+        return Err("currency must be an ISO 4217 code such as PLN".into());
     }
-    None
+    Ok(price)
 }
 
-fn decl(p: &ErpProduct, notes: &mut Vec<String>) -> ProductDecl {
+fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
     let d = &p.details;
     let description = fit(
         &p.description,
@@ -240,7 +246,7 @@ fn decl(p: &ErpProduct, notes: &mut Vec<String>) -> ProductDecl {
         title: p.title.clone(),
         description,
         offer: Offer {
-            price: p.price,
+            price,
             price_source: PriceSource::Fiat,
             currency: p.currency.clone(),
             available_from: None,

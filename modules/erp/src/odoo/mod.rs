@@ -502,8 +502,9 @@ impl ErpAdapter for OdooErp {
                 "product.product",
                 json!({
                     "domain": [["is_storable", "=", true]],
-                    "fields": ["id", "default_code", "name", "description_sale", "list_price",
+                    "fields": ["id", "default_code", "name", "description_sale", "lst_price",
                                "free_qty", "virtual_available", "currency_id", "sale_ok"],
+                    "order": "id",
                 }),
             )
             .await?;
@@ -522,7 +523,11 @@ impl ErpAdapter for OdooErp {
                     external_ref,
                     title: text(row, "name").unwrap_or_default(),
                     description: text(row, "description_sale").unwrap_or_default(),
-                    price: (num(row, "list_price") * 10f64.powi(places as i32)).round() as i64,
+                    // The variant's price with its extras; `list_price` is the template's.
+                    price: row
+                        .get("lst_price")
+                        .and_then(Value::as_f64)
+                        .map(|price| (price * 10f64.powi(places as i32)).round() as i64),
                     currency,
                     active: row.get("sale_ok").and_then(Value::as_bool).unwrap_or(false),
                     level: level(num(row, "free_qty"), num(row, "virtual_available")),
