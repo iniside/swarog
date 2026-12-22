@@ -109,8 +109,8 @@ without; two words that match only on different variants; a well-spelled word hi
 invariant 1 for each new part of the answer, a facet that ignores its own filter, folded letters, a word in each
 language, the caps, and a suggestion that never names a hidden variant.
 
-Done when the `store` and `storeapi` tests, `conformancecheck` and `archcheck` pass, with the same measurements
-and the same limits.
+Done when the `store` and `storeapi` tests, `conformancecheck` and `archcheck` pass. The speed is measured later, under SWG-765
+(owner, 2026-12-22).
 
 ### Step 3 (SWG-710): Filters and search in the live app [core-implementer, sonnet, medium]
 
