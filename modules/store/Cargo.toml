@@ -39,6 +39,8 @@ reqwest = { workspace = true }
 ring = { workspace = true }
 # The fake provider's webhook secret is stored sealed under STORE_SECRETS_KEK.
 sealing = { workspace = true }
+# An uploaded media file arrives as standard base64.
+base64 = { workspace = true }
 # The webhook ingress and the fake's hosted page, mounted with `ctx.mount`.
 axum = { workspace = true }
 # The reconciliation worker's task, ticker and stop signal.

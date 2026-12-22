@@ -63,6 +63,10 @@ impl CatalogFeed for Service {
     async fn retire(&self, source: String, external_ref: String) -> Result<(), Error> {
         Service::retire(self, source, external_ref).await
     }
+
+    async fn upload_media(&self, data: String) -> Result<storeapi::MediaFile, Error> {
+        Service::upload_media(self, data).await
+    }
 }
 
 #[async_trait]

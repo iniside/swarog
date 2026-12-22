@@ -16,6 +16,8 @@ pub mod conformance;
 mod fake;
 mod families;
 mod fulfillment;
+mod media;
+mod media_types;
 mod orders;
 mod payments;
 mod providers;
@@ -371,6 +373,16 @@ impl Module for StoreModule {
             .sql(families::FAMILY_TABLES_DDL)
             .sql(FUNCTIONS_DDL)
             .sql(families::FAMILY_FUNCTIONS_DDL)
+            .sql(media::MEDIA_TABLES_DDL)
+            .sql(media::MEDIA_FUNCTIONS_DDL)
+            .index(
+                "store.media_files_idle_idx",
+                "CREATE INDEX media_files_idle_idx ON store.media_files (idle_since)",
+            )
+            .index(
+                "store.product_media_file_idx",
+                "CREATE INDEX product_media_file_idx ON store.product_media (sha256)",
+            )
             .index(
                 "store.product_details_category_idx",
                 "CREATE INDEX product_details_category_idx ON store.product_details (category_id)",

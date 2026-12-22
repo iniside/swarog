@@ -362,6 +362,7 @@ store.setStock	reflected_orders	wire
 store.setStock	source	wire
 store.startCheckout	idempotency_key	external
 store.startCheckout	lines.product_id	external
+store.uploadMedia	data	wire
 store.upsertProducts	decls.axes.axis	wire
 store.upsertProducts	decls.axes.axis_label.en	wire
 store.upsertProducts	decls.axes.axis_label.pl	wire

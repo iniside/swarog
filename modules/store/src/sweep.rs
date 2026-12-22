@@ -22,8 +22,9 @@ struct FiredName {
     name: String,
 }
 
-/// Cancels expired pending orders, then deletes expired reservations. Expired reservations
-/// already count for nothing in `store.available`, so deleting them only keeps the table small.
+/// Cancels expired pending orders, deletes expired reservations, then one batch of media files no
+/// product links. Expired reservations already count for nothing in `store.available`, so
+/// deleting them only keeps the table small.
 pub(crate) struct ReservationSweep;
 
 impl TxHandler for ReservationSweep {
@@ -67,7 +68,7 @@ impl TxHandler for ReservationSweep {
                 .await
                 .map_err(BusError::transport)?;
                 if deleted < SWEEP_BATCH {
-                    return Ok(());
+                    break;
                 }
                 if let Some(high) = high {
                     watermark = high;
@@ -77,6 +78,7 @@ impl TxHandler for ReservationSweep {
                     return Ok(());
                 }
             }
+            crate::media::sweep_media_on(conn).await.map_err(BusError::transport)
         })
     }
 }

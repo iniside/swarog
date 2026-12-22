@@ -310,6 +310,9 @@ impl CatalogFeed for HungUpsert {
     async fn retire(&self, _: String, _: String) -> Result<(), Error> {
         Ok(())
     }
+    async fn upload_media(&self, _: String) -> Result<MediaFile, Error> {
+        panic!("the sync uploads no media")
+    }
 }
 
 #[tokio::test]
@@ -434,6 +437,9 @@ impl CatalogFeed for RejectedUpsert {
     }
     async fn retire(&self, _: String, _: String) -> Result<(), Error> {
         Ok(())
+    }
+    async fn upload_media(&self, _: String) -> Result<MediaFile, Error> {
+        panic!("the sync uploads no media")
     }
 }
 

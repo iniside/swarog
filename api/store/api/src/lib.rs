@@ -12,8 +12,10 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod families;
+mod media;
 
 pub use families::*;
+pub use media::*;
 
 /// The source of products the store owns itself (created by the operator in admin).
 pub const SOURCE_OWN: &str = "own";
@@ -351,6 +353,18 @@ pub trait CatalogFeed: Send + Sync {
     /// `Ok`.
     #[retry_safe]
     async fn retire(&self, source: String, external_ref: String) -> Result<(), Error>;
+
+    /// Stores one file, given as standard base64 with padding, under the SHA-256 of its bytes.
+    /// The bytes decide the type: a PNG, JPEG or WebP picture of at most `MAX_IMAGE_BYTES`, or a
+    /// GLB model of at most `MAX_MODEL_BYTES` whose every `uri` is a
+    /// `data:<type>/<subtype>;base64,` one. The GLB's JSON chunk holds at most
+    /// `MAX_GLB_JSON_BYTES`, embedded `data:` uris included, so larger pictures belong in its
+    /// binary chunk. Anything else is `Status::Invalid`. A file no product links is deleted after
+    /// a grace period.
+    /// Retry-safe because the bytes are the key: a repeat of stored bytes answers the same and
+    /// starts the grace period again.
+    #[retry_safe]
+    async fn upload_media(&self, data: String) -> Result<MediaFile, Error>;
 }
 
 /// Order facts other modules check without reading store's tables.

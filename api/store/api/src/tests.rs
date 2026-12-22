@@ -29,7 +29,7 @@ fn method_names_are_distinct_across_the_four_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 11);
+    assert_eq!(count, 12);
 }
 
 #[test]
@@ -39,6 +39,7 @@ fn every_wire_only_method_is_retry_safe() {
         "store.upsertProducts",
         "store.setStock",
         "store.retire",
+        "store.uploadMedia",
         "store.orderOwner",
         "store.reportFulfilled",
     ] {
@@ -96,6 +97,20 @@ fn begin_payment_without_a_return_url_still_decodes() {
     let new: storefront_rpc::BeginPaymentRequest =
         serde_json::from_value(json!({"provider": "fake", "return_url": "http://shop.test/shop#/orders"})).unwrap();
     assert_eq!(new.return_url.as_deref(), Some("http://shop.test/shop#/orders"));
+}
+
+#[test]
+fn a_media_type_is_its_mime_type_on_the_wire() {
+    for (media_type, mime, cap) in [
+        (MediaType::Png, "image/png", MAX_IMAGE_BYTES),
+        (MediaType::Jpeg, "image/jpeg", MAX_IMAGE_BYTES),
+        (MediaType::Webp, "image/webp", MAX_IMAGE_BYTES),
+        (MediaType::Glb, "model/gltf-binary", MAX_MODEL_BYTES),
+    ] {
+        assert_eq!(serde_json::to_value(media_type).unwrap(), json!(mime));
+        assert_eq!(media_type.mime(), mime);
+        assert_eq!(media_type.max_bytes(), cap);
+    }
 }
 
 #[test]

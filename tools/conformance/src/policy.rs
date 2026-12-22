@@ -9,6 +9,8 @@ mod policy_roadmaps;
 mod policy_saved_views;
 #[path = "policy_store_families.rs"]
 mod policy_store_families;
+#[path = "policy_store_media.rs"]
+mod policy_store_media;
 
 use crate::model::{
     ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance,
@@ -862,6 +864,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
     rows.extend(policy_store_families::input_policies());
+    rows.extend(policy_store_media::input_policies());
     rows
 }
 
@@ -4960,7 +4963,7 @@ fn store() -> Entry {
                         proves: &[],
                         probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
                     },
-                ], policy_store_families::cap_cases()].concat())),
+                ], policy_store_families::cap_cases(), policy_store_media::cap_cases()].concat())),
             ),
             (
                 Convention::InfraOutage503,

@@ -7,7 +7,7 @@ use lifecycle::{Context, Module};
 use opsapi::Error;
 use shippingapi::{Address, ShipmentStatus, Shipments};
 use sqlx::PgPool;
-use storeapi::{CatalogFeed, ProductDecl, StockLevel, MAX_TITLE_BYTES};
+use storeapi::{CatalogFeed, MediaFile, ProductDecl, StockLevel, MAX_TITLE_BYTES};
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
@@ -149,6 +149,10 @@ impl CatalogFeed for FakeCatalog {
         assert_eq!(source, projection::SOURCE);
         self.0.lock().unwrap().retired.push(external_ref);
         Ok(())
+    }
+
+    async fn upload_media(&self, _: String) -> Result<MediaFile, Error> {
+        panic!("the sync uploads no media")
     }
 }
 

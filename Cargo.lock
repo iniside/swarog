@@ -5717,6 +5717,7 @@ dependencies = [
  "async-trait",
  "asyncevents",
  "axum",
+ "base64 0.22.1",
  "bus",
  "controlplane",
  "edge",

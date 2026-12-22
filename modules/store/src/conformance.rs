@@ -183,6 +183,36 @@ pub fn conformance_retire_external_ref_rejected(len: usize) -> bool {
     retire_rejected(FEED.into(), text(len))
 }
 
+/// A valid GLB of exactly `len` bytes, a multiple of four: a small JSON chunk and a binary one.
+pub(crate) fn glb_of(len: usize) -> Vec<u8> {
+    const JSON: &[u8] = br#"{"asset":{"version":"2.0"}} "#;
+    let bin = len - 12 - 8 - JSON.len() - 8;
+    let mut glb = Vec::with_capacity(len);
+    let word = |n: usize| (n as u32).to_le_bytes();
+    glb.extend(b"glTF");
+    glb.extend(word(2));
+    glb.extend(word(len));
+    glb.extend(word(JSON.len()));
+    glb.extend(b"JSON");
+    glb.extend(JSON);
+    glb.extend(word(bin));
+    glb.extend(b"BIN\0");
+    glb.resize(len, 0);
+    glb
+}
+
+/// The base64 of a valid GLB, `len` bytes long or the next length base64 can have.
+pub(crate) fn glb_base64_of(len: usize) -> String {
+    use base64::Engine as _;
+    let glb = glb_of(len.div_ceil(4) * 3 / 4 * 4);
+    base64::engine::general_purpose::STANDARD.encode(glb)
+}
+
+#[doc(hidden)]
+pub fn conformance_upload_media_rejected(len: usize) -> bool {
+    rejected(|svc| async move { svc.upload_media(glb_base64_of(len)).await })
+}
+
 #[doc(hidden)]
 pub fn conformance_checkout_idempotency_key_rejected(len: usize) -> bool {
     let lines = vec![CartLine {
