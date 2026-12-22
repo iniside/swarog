@@ -8,7 +8,7 @@
 //! `.../visibility` (`lorehub.setVisibility`), `.../details` (`lorehub.updateDetails`), `.../locks/list` (`lorehub.locks`) and
 //! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`) and `POST /lorehub/public/repositories/{id}/users` (`lorehub.publicUsers`), `POST /lorehub/activity`
 //! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
-//! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`), the five agent account ops (`accounts`) and the webhooks ops (`webhooks`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
+//! `lorehub.unpin`), `.../marks`, `.../star` and `.../watch` (`lorehub.marks`, `lorehub.setStar`, `lorehub.setWatch`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`), the five agent account ops (`accounts`) and the webhooks ops (`webhooks`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::convert::Infallible;
@@ -120,6 +120,11 @@ pub(crate) struct State {
     pub(crate) pinned_status: Option<(StatusCode, String)>,
     /// `lorehub.pin` and `lorehub.unpin` answer this status, with `body` as its text.
     pub(crate) pin_status: Option<(StatusCode, String)>,
+    /// The caller's (starred, watching) by 32-hex repository id; `lorehub.setStar` and `lorehub.setWatch` rewrite it and
+    /// move the repository's `stars` and `watchers` in `details`.
+    pub(crate) marks: std::collections::HashMap<String, (bool, bool)>,
+    /// `lorehub.marks` answers this status, with `body` as its text.
+    pub(crate) marks_status: Option<(StatusCode, String)>,
     /// `review.activity` answers this status, with `body` as its text; `review_status` leaves it alone.
     pub(crate) review_activity_status: Option<(StatusCode, String)>,
     /// `notifications.list` answers this status, with `body` as its text.
@@ -193,6 +198,9 @@ impl FakeGateway {
             .route("/lorehub/pins/list", post(pinned))
             .route("/lorehub/repositories/{id}/pin", post(pin))
             .route("/lorehub/repositories/{id}/unpin", post(pin))
+            .route("/lorehub/repositories/{id}/marks", post(marks))
+            .route("/lorehub/repositories/{id}/star", post(set_mark))
+            .route("/lorehub/repositories/{id}/watch", post(set_mark))
             .merge(review::routes())
             .merge(inbox::routes())
             .merge(accounts::routes())
@@ -304,6 +312,71 @@ async fn write(
     let write_status = fake.state.lock().unwrap().write_status.clone();
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Whether the fake loreserver lists repository `id`, to the caller or publicly: what lorehub's mark ops read.
+fn readable(fake: &FakeGateway, id: &str) -> bool {
+    let lore = fake.lore.state.lock().unwrap();
+    lore.repositories
+        .iter()
+        .chain(&lore.public)
+        .any(|r| hex(r).as_deref() == Some(id))
+}
+
+/// `lorehub.marks`, or `marks_status`; NotFound for a repository the fake does not list.
+async fn marks(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lorehub/repositories/{id}/marks"), &head, &body);
+    let marks_status = fake.state.lock().unwrap().marks_status.clone();
+    if let Some((status, text)) = status.or(marks_status) {
+        return (status, text).into_response();
+    }
+    if !readable(&fake, &id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (starred, watching) = fake.state.lock().unwrap().marks.get(&id).copied().unwrap_or_default();
+    Json(serde_json::json!({ "starred": starred, "watching": watching })).into_response()
+}
+
+/// `lorehub.setStar` and `lorehub.setWatch`, or `write_status`: the wanted state, the count moved only when it
+/// changes; setting one on a repository the fake does not list is NotFound.
+async fn set_mark(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, uri.path().to_string(), &head, &body);
+    let write_status = fake.state.lock().unwrap().write_status.clone();
+    if let Some((status, text)) = status.or(write_status) {
+        return (status, text).into_response();
+    }
+    let (key, count) = match uri.path().ends_with("/star") {
+        true => ("starred", "stars"),
+        false => ("watching", "watchers"),
+    };
+    let Some(wanted) = body[key].as_bool() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if wanted && !readable(&fake, &id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    let mark = state.marks.entry(id.clone()).or_default();
+    let held = if key == "starred" { &mut mark.0 } else { &mut mark.1 };
+    if *held != wanted {
+        *held = wanted;
+        let stored = state.details.entry(id).or_default();
+        let before = stored.get(count).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let after = if wanted { before + 1 } else { before.saturating_sub(1) };
+        stored.insert(count.to_string(), after.into());
     }
     StatusCode::NO_CONTENT.into_response()
 }

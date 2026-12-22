@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::about::About;
 use crate::gateway::tracker_types::Project;
+use crate::gateway::Marks;
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::pages_history::hex;
 use crate::request_id::{retry_form, RequestTag, RetryForm};
@@ -322,6 +323,21 @@ pub(crate) struct RepoView {
     /// The head's Pin or Unpin form: on the Files tab's root page of a signed-in user who reads the repository with
     /// their own token, when `lorehub.pinned` answered; none elsewhere.
     pub(crate) pin: Option<PinView>,
+    /// Star and Watch: on the Files tab's root page only.
+    pub(crate) marks: Option<MarksView>,
+}
+
+/// The head's Star and Watch: the counts, with the buttons for the caller's own state.
+#[derive(Clone, Serialize)]
+pub(crate) struct MarksView {
+    pub(crate) stars: u32,
+    pub(crate) watchers: u32,
+    /// The sign-in link the buttons are for a visitor; none with a session.
+    pub(crate) sign_in: Option<String>,
+    /// The signed-in caller's own two states; none when they could not be read, which draws the counts alone.
+    pub(crate) own: Option<Marks>,
+    /// The page the forms go back to.
+    pub(crate) back: String,
 }
 
 /// The head's Pin / Unpin form.
@@ -380,6 +396,7 @@ impl RepoView {
             tracker_settings: None,
             tracker_duplicates: None,
             pin: None,
+            marks: None,
         }
     }
 

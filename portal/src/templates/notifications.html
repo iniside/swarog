@@ -8,6 +8,7 @@
     .n-row.read .u { background: transparent; }
     .n-row.read { color: var(--text-2); }
     .n-row .t { line-height: 1.45; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .n-row .meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
     .n-row .acts { display: flex; gap: 6px; align-items: center; }
     .n-row .acts form { margin: 0; }
@@ -22,7 +23,7 @@
       <div class="page-head">
         <div class="grow">
           <h1>Notifications</h1>
-          <div class="sub">Activity on your merge requests and reviews.</div>
+          <div class="sub">Activity on your merge requests, reviews and watched repositories.</div>
         </div>
         {%- if days is not none and newest and shows_unread %}
         <form method="post" action="/notifications/read">
@@ -72,7 +73,7 @@
           <div class="tl-day" style="padding: 8px 14px 0">{{ day.label }}</div>
           {%- endif %}
           {%- for row in day.rows %}
-          <div class="n-row{% if not row.unread %} read{% endif %}"><span class="u"></span>{{ n_icon(row.kind, row.tone) }}<div><div class="t">{% if row.actor %}<b>{{ row.actor }}</b> {% endif %}{{ row.verb }}{% if row.href %} {% if row.number > 0 %}<span class="mr-id">!{{ row.number }}</span> {% endif %}<a href="{{ row.href }}">{{ row.title }}</a>{% endif %}</div>{% if row.body %}<div class="n-quote">{{ row.body }}</div>{% endif %}<div class="meta">{% if row.repository %}<a class="mono" href="{{ row.repository_href }}">{{ row.repository }}</a> · {% endif %}{% if row.file %}<span class="mono">{{ row.file }}</span>{% if row.line %} line {{ row.line }}{% endif %} · {% endif %}{{ row.when }}</div></div><div class="acts">{% if row.review_href %}<a class="btn sm primary" href="{{ row.review_href }}">Start review</a>{% endif %}{% if row.unread %}<form method="post" action="{{ row.read_href }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="repository" value="{{ repository }}"><input type="hidden" name="kind" value="{{ kind }}"><button class="btn sm ghost" type="submit">Mark as read</button></form>{% endif %}</div></div>
+          <div class="n-row{% if not row.unread %} read{% endif %}"><span class="u"></span>{{ n_icon(row.kind, row.tone) }}<div><div class="t">{% if row.actor %}<b>{{ row.actor }}</b> {% endif %}{{ row.verb }}{% if row.branch %} <span class="ref">{{ row.branch }}</span>{% endif %}{% if row.href %} {% if row.number > 0 %}<span class="mr-id">!{{ row.number }}</span> {% endif %}<a href="{{ row.href }}">{{ row.title }}</a>{% endif %}</div>{% if row.body %}<div class="n-quote">{{ row.body }}</div>{% endif %}<div class="meta">{% if row.repository %}<a class="mono" href="{{ row.repository_href }}">{{ row.repository }}</a> · {% endif %}{% if row.revision %}<a class="mono" href="{{ row.revision.href }}">{{ row.revision.label }}</a> · {% endif %}{% if row.watched %}you watch this repository · {% endif %}{% if row.file %}<span class="mono">{{ row.file }}</span>{% if row.line %} line {{ row.line }}{% endif %} · {% endif %}{{ row.when }}</div></div><div class="acts">{% if row.review_href %}<a class="btn sm primary" href="{{ row.review_href }}">Start review</a>{% endif %}{% if row.unread %}<form method="post" action="{{ row.read_href }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="repository" value="{{ repository }}"><input type="hidden" name="kind" value="{{ kind }}"><button class="btn sm ghost" type="submit">Mark as read</button></form>{% endif %}</div></div>
           {%- endfor %}
           {%- endfor %}
           {%- else %}

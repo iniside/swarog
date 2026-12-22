@@ -71,6 +71,20 @@ fn paths(gateway: &FakeGateway) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn both_tables_show_each_repositorys_stars() {
+    let (app, session, gateway, _issuer) = explore(true).await;
+    store(&gateway, SHARED, serde_json::json!({ "stars": 7 }));
+    store(&gateway, PRIVATE, serde_json::json!({ "stars": 3 }));
+    let (status, body) = get(&app, "/explore?q=game", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cell = |stars: u32| format!(r#"<td class="num" style="text-align: right">{stars}</td>"#);
+    let mine = own(&body).unwrap_or_else(|| panic!("no own panel: {body}"));
+    assert!(mine.contains(">Stars</th>") && mine.contains(&cell(3)), "{mine}");
+    let public = results(&body);
+    assert!(public.contains(">Stars</th>") && public.contains(&cell(7)), "{public}");
+}
+
+#[tokio::test]
 async fn a_visitor_and_a_user_find_public_repositories_by_query_and_by_topic() {
     let (app, session, _gateway, _issuer) = explore(true).await;
     for session in [None, Some(session.as_str())] {
@@ -94,7 +108,7 @@ async fn a_visitor_and_a_user_find_public_repositories_by_query_and_by_topic() {
     let (_, body) = get(&app, "/explore", None).await;
     assert!(body.contains(r#"href="/explore?topic=unreal""#), "{body}");
     assert!(body.contains("Sign in</a> to find the private ones"), "{body}");
-    assert!(!body.contains("Stars"), "{body}");
+    assert!(body.contains(">Stars</th>"), "{body}");
 }
 
 #[tokio::test]

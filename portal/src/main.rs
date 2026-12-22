@@ -31,6 +31,7 @@ mod lock_rows;
 mod locks_pages;
 mod lore;
 mod manage_pages;
+mod mark_pages;
 mod markdown;
 mod merge_box;
 mod merge_request_files;
@@ -370,6 +371,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(locks_public)
         .merge(
             counted(locks_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::require_session,
+            )),
+        )
+        .merge(
+            counted(mark_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
                 auth::routes::require_session,
             )),

@@ -741,6 +741,8 @@ fn recently_pushed_sorts_newest_push_first_then_by_name_and_keeps_ten() {
         last_push_at: at.map(str::to_string),
         last_push_handle: None,
         locks: None,
+        stars: 0,
+        watchers: 0,
     };
     // Twelve repositories in list order: r00 never pushed, r01..r11 pushed an hour apart, r05 and r06 at one time.
     let mut first = vec![repository(0, None)];

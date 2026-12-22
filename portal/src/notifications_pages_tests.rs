@@ -12,9 +12,12 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
 
-use crate::fake_gateway::Call;
-use crate::fake_issuer::USER_ID;
+use crate::browse_pages::tests::{anonymous_page, anonymous_portal, repository, PUBLIC_ONLY, STALE};
+use crate::fake_gateway::{Call, FakeGateway};
+use crate::fake_issuer::{FakeIssuer, USER_ID};
+use crate::lore::fake_lore::FakeLore;
 use crate::merge_request_pages::tests::{fixture, Fixture, REPO};
+use crate::repository_names::UNKNOWN_REPOSITORY;
 
 /// `text` as minijinja escapes it in an attribute.
 fn escaped(text: &str) -> String {
@@ -923,4 +926,141 @@ async fn a_row_in_a_repository_past_the_first_page_of_names_shows_its_name_read_
         "{page}"
     );
     assert!(!page.contains(crate::browse_pages::tests::STALE), "{page}");
+}
+
+#[tokio::test]
+async fn a_watched_push_and_merge_request_are_worded_and_linked_with_and_without_an_actor() {
+    let f = fixture().await;
+    let head = "7c2a91f0000000000000000000000000000000000000000000000000000000000";
+    let add = |kind: &str, title: &str, fields: Value| {
+        let id = f.inbox_notify(kind, title, false);
+        f.inbox_amend(&id, fields);
+    };
+    add("repository.pushed", "release", json!({ "subject": head }));
+    add(
+        "repository.pushed",
+        "main",
+        json!({ "subject": head, "actor_handle": "Bob#5678" }),
+    );
+    add(
+        "repository.merge_request_opened",
+        "Unsigned MR",
+        json!({ "subject": f.mine }),
+    );
+    add(
+        "repository.merge_request_opened",
+        "Signed MR",
+        json!({ "subject": f.mine, "actor_handle": "Bob#5678" }),
+    );
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = page.replace("&#x2f;", "/");
+
+    let revision =
+        format!(r#"<a class="mono" href="/r/{REPO}/rev/{head}">rev:7c2a91f</a> · you watch this repository · "#);
+    for (branch, words) in [
+        (
+            "release",
+            r#"<div class="t">New push to <span class="ref">release</span></div>"#,
+        ),
+        (
+            "main",
+            r#"<div class="t"><b>Bob#5678</b> pushed to <span class="ref">main</span></div>"#,
+        ),
+    ] {
+        let row = row_to_end(&page, words);
+        assert!(row.contains(&revision), "{branch}: {row}");
+        assert!(row.contains("M12 19V6"), "{branch}: the push icon: {row}");
+    }
+    let mr = format!(r#"<span class="mr-id">!1</span> <a href="/r/{REPO}/mr/{}">"#, f.mine);
+    for words in [
+        format!(r#"<div class="t">New merge request {mr}Unsigned MR</a></div>"#),
+        format!(r#"<div class="t"><b>Bob#5678</b> opened {mr}Signed MR</a></div>"#),
+    ] {
+        let row = row_to_end(&page, &words);
+        assert!(row.contains("you watch this repository"), "{row}");
+        assert!(
+            row.contains(BRANCH) && row.contains(r#"<span class="n-ico info">"#),
+            "{row}"
+        );
+    }
+
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for words in [
+        "New push to release",
+        "<b>Bob#5678</b> pushed to main",
+        r#"New merge request <span class="mono">!1</span>"#,
+        r#"<b>Bob#5678</b> opened <span class="mono">!1</span>"#,
+    ] {
+        assert!(page.contains(words), "the bell: {words}: {page}");
+    }
+}
+
+/// The row of `page` whose line starts with `words`, whole.
+fn row_to_end<'a>(page: &'a str, words: &str) -> &'a str {
+    let at = page.find(words).unwrap_or_else(|| panic!("{words} not shown: {page}"));
+    let start = page[..at].rfind("<div class=\"n-row").unwrap();
+    let end = page[at..].find("<div class=\"acts\">").unwrap() + at;
+    &page[start..end]
+}
+
+/// The portal for a signed-in user with no grant on the public `demo`, which holds one unread watched push of theirs.
+async fn watched_without_a_grant() -> (axum::Router, String, FakeIssuer, FakeGateway) {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().public = vec![repository(PUBLIC_ONLY, "demo")];
+    let issuer = FakeIssuer::start().await;
+    let (app, _, cookie, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.reviews.caller_id = USER_ID.to_string();
+        for title in ["main", "release"] {
+            state.inbox.add(USER_ID, "repository.pushed", PUBLIC_ONLY, title, false);
+        }
+    }
+    (app, cookie, issuer, gateway)
+}
+
+/// The bell's popover of `page`.
+fn popover(page: &str) -> &str {
+    let start = page
+        .find(r#"<div class="popover""#)
+        .unwrap_or_else(|| panic!("no popover: {page}"));
+    &page[start..start + page[start..].find("See all</a>").expect("See all")]
+}
+
+#[tokio::test]
+async fn a_non_members_watch_row_names_the_public_repository_on_the_page_and_in_the_bell() {
+    let (app, cookie, _issuer, _gateway) = watched_without_a_grant().await;
+    let (status, page) = anonymous_page(&app, "/notifications", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let link = format!(
+        r#"<a class="mono" href="{}">demo</a>"#,
+        escaped(&format!("/r/{PUBLIC_ONLY}"))
+    );
+    assert_eq!(page.matches(&link).count(), 2, "both rows: {page}");
+    assert!(!page.contains(UNKNOWN_REPOSITORY) && !page.contains(STALE), "{page}");
+
+    let (status, page) = anonymous_page(&app, "/locks", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let popover = popover(&page);
+    for branch in ["main", "release"] {
+        let line = format!(r#"New push to {branch} in <span class="mono">demo</span>"#);
+        assert!(popover.contains(&line), "{line}: {popover}");
+    }
+}
+
+#[tokio::test]
+async fn a_repository_the_watcher_lost_access_to_stays_unknown_and_its_name_is_nowhere() {
+    let (app, cookie, issuer, _gateway) = watched_without_a_grant().await;
+    // The repository turned private: neither the user's exchange nor the anonymous client's is granted, while
+    // loreserver still holds the record.
+    issuer.set_public(&[]);
+    for path in ["/notifications", "/locks"] {
+        let (status, page) = anonymous_page(&app, path, Some(&cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(page.contains(UNKNOWN_REPOSITORY), "{path}: {page}");
+        assert!(!page.contains("demo"), "{path}: {page}");
+        assert!(!page.contains(STALE), "a refusal is an answer: {path}: {page}");
+    }
 }

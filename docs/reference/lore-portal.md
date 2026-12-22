@@ -63,7 +63,23 @@ Repositories page reads (up to 1,000, merged with the public list, under one rea
 or topic) and the topic; a public one is left to the public results, and a row is marked Private only when the public list
 was read. A failed read says so in that panel. Every page's header has a "Search repositories"
 form to it. A visitor who asks for `/` or `/repositories` is sent there with `q`, and visitor pages link to Explore, not
-to Repositories. No page of the portal sets cache or crawler headers, Explore included.
+to Repositories. No page of the portal sets cache or crawler headers, Explore included. Both tables have a Stars column
+from the list rows' counts.
+
+**Star and Watch.** The root Files page's head, an empty repository's included, has Star and Watch with their counts
+beside Pin (`portal/src/mark_pages.rs`). The forms (`POST /r/{id}/star`, `POST /r/{id}/watch`; CSRF-checked) send the
+wanted state to `lorehub.setStar` and `lorehub.setWatch`, so a second click changes nothing, and go back to the page they
+were pressed on under the pin forms' `back` rule. The caller's own state is one `lorehub.marks` read on the session's
+token, so a signed-in non-member of a public repository has both buttons (and no Pin). A failed or late read draws the
+counts alone and leaves the page unmarked; a visitor gets the counts as links to sign-in. No page names who starred or
+watches.
+
+**Watch notices.** `repository.pushed` and `repository.merge_request_opened` rows hold parts (a push: the branch as
+title, the new head as subject); the Notifications page and the bell word them, with or without a known actor, and the
+page links the pushed revision or the merge request.
+Both name the repository: one the user's own list does not hold (a watched public repository they have no grant on) is
+read by id, and one neither they nor the anonymous client may read shows as "unknown repository". The bell reads names
+only when its popover holds a watch row. The Reason chip offers both kinds.
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds

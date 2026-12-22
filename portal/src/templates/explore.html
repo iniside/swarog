@@ -20,10 +20,10 @@
           <div class="state compact err"><div class="state-title">Your repositories could not be read</div><div class="state-detail">This is not the same as no match. Try again in a moment.</div></div>
           {%- elif own.rows %}
           <table class="tbl">
-            <thead><tr><th>Name</th><th>Description</th><th>Visibility</th><th>Last push</th></tr></thead>
+            <thead><tr><th>Name</th><th>Description</th><th>Visibility</th><th class="num" style="text-align: right">Stars</th><th>Last push</th></tr></thead>
             <tbody>
               {%- for row in own.rows %}
-              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.visibility %}<span class="badge plain">{{ row.visibility }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.visibility %}<span class="badge plain">{{ row.visibility }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td class="num" style="text-align: right">{{ row.stars }}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>
@@ -51,10 +51,10 @@
           <div class="state compact err"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">{{ refused.heading }}</div><div class="state-detail">{% if refused.failure %}The request failed with <span class="mono">{{ refused.failure.status }}</span>.{% if refused.failure.request_id %} Request id <span class="mono">{{ refused.failure.request_id }}</span>.{% endif %} {% endif %}{{ refused.detail }}</div>{% if refused.link %}<div style="margin-top: 10px"><a class="btn sm" href="{{ refused.link[1] }}">{{ refused.link[0] }}</a></div>{% endif %}</div>
           {%- elif rows %}
           <table class="tbl">
-            <thead><tr><th>Name</th><th>Description</th><th>Topics</th><th>Last push</th></tr></thead>
+            <thead><tr><th>Name</th><th>Description</th><th>Topics</th><th class="num" style="text-align: right">Stars</th><th>Last push</th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td class="wrap">{% if row.topics %}<div class="row" style="gap: 6px; flex-wrap: wrap">{% for topic in row.topics %}<a class="tag" href="{{ topic.href }}" style="text-decoration: none">{{ topic.name }}</a>{% endfor %}</div>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td class="wrap">{% if row.topics %}<div class="row" style="gap: 6px; flex-wrap: wrap">{% for topic in row.topics %}<a class="tag" href="{{ topic.href }}" style="text-decoration: none">{{ topic.name }}</a>{% endfor %}</div>{% else %}<span class="dim">—</span>{% endif %}</td><td class="num" style="text-align: right">{{ row.stars }}</td><td>{% if row.pushed %}{{ row.pushed }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>

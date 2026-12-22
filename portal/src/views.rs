@@ -42,6 +42,8 @@ pub(crate) const BELL_ROWS: i64 = 4;
 /// One line of the bell's popover.
 #[derive(Serialize)]
 pub(crate) struct BellRow {
+    /// A watched repository's name; empty on other rows.
+    pub(crate) repository: String,
     /// The notification's kind, which picks its icon.
     pub(crate) kind: String,
     /// The icon's tone: `info`, `accent`, `ok`, `warn` or empty.

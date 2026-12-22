@@ -33,9 +33,10 @@ use crate::lore::{
 };
 use crate::merge_request_pages::{query_value, token};
 use crate::notifications_pages;
-use crate::pages::{self, FolderInput, PinView, RepoView, StateKind};
+use crate::pages::{self, FolderInput, MarksView, PinView, RepoView, StateKind};
 use crate::pages_history::unhex;
 use crate::read_budget;
+use crate::repository_names::Names;
 use crate::request_id;
 use crate::session::Session;
 use crate::shell;
@@ -65,7 +66,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 /// inbox's unread count and the bell's popover, the newest [`BELL_ROWS`] unread rows, from one `notifications.list`
 /// read (unread rows only), sent once; a failed read hides the count, draws the bell as a plain link, marks the page
 /// partial and never fails it. A page that lists the inbox itself takes its count from that list instead. The user carries the
-/// sidebar's [`shell::counts`] too, read beside that inbox read.
+/// sidebar's [`shell::counts`] too, read beside that inbox read. Only a popover that holds a watch row reads more: the
+/// name of each such row's repository, by id ([`Names::complete`]).
 pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Option<User> {
     let session = session?;
     let token = token(session).await;
@@ -74,7 +76,17 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
         ..InboxFilter::default()
     };
     let inbox = portal.gateway.inbox(&token);
-    let (listed, counts) = tokio::join!(inbox.list(&filter, "", BELL_ROWS), shell::counts(portal, session));
+    let listing = async {
+        let listed = inbox.list(&filter, "", BELL_ROWS).await;
+        let mut names = Names::default();
+        if let Ok(listed) = &listed {
+            let watched = listed.items.iter().take(BELL_ROWS as usize);
+            let watched = watched.filter_map(notifications_pages::watched_repository);
+            names.complete(portal, session, watched).await;
+        }
+        (listed, names)
+    };
+    let ((listed, names), counts) = tokio::join!(listing, shell::counts(portal, session));
     let (unread, bell) = match listed {
         Ok(listed) => {
             let now = now_ms();
@@ -82,7 +94,7 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
                 .items
                 .into_iter()
                 .take(BELL_ROWS as usize)
-                .map(|n| notifications_pages::bell(n, now))
+                .map(|n| notifications_pages::bell(n, &names, now))
                 .collect();
             (
                 Some(listed.unread),
@@ -579,6 +591,39 @@ impl Opened<'_> {
         }
     }
 
+    /// The head's Star and Watch, whose forms go back to `back`. A visitor gets sign-in links. A signed-in caller's own
+    /// state is one `lorehub.marks` call on the session's token, also where the page was opened with the anonymous
+    /// client's (a public repository they are no member of); a failed or late one draws the counts alone and leaves the
+    /// page unmarked.
+    async fn head_marks(&self, portal: &Portal, session: Option<&Session>, back: String) -> MarksView {
+        let own = match session {
+            Some(session) => {
+                let token = session_token(session).await;
+                let read = portal.gateway.marks(&token, &self.listed.id);
+                let id = self.listed.id.hex();
+                match tokio::time::timeout(COUNT_BUDGET, read).await {
+                    Ok(Ok(marks)) => Some(marks),
+                    Ok(Err(error)) => {
+                        tracing::warn!("the caller's marks on repository {id} could not be read: {error}");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!("the caller's marks on repository {id} were not read within {COUNT_BUDGET:?}");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        MarksView {
+            stars: self.listed.stars,
+            watchers: self.listed.watchers,
+            sign_in: session.is_none().then(|| format!("/login?next={}", query_value(&back))),
+            own,
+            back,
+        }
+    }
+
     /// Whether the anonymous client's list names the repository: the visibility the page shows.
     pub(crate) fn public(&self) -> bool {
         self.listed.public
@@ -649,9 +694,11 @@ impl Opened<'_> {
         if !self.is_empty() {
             return None;
         }
+        let mut repo = self.view(portal);
+        repo.marks = Some(self.head_marks(portal, session, repo.link("")).await);
         Some(Built::Empty(pages::empty(
             signed_in(portal, session).await,
-            self.view(portal),
+            repo,
             &portal.config.clone_host,
             About::head(&self.listed),
         )))
@@ -812,7 +859,15 @@ async fn folder_page(
             }
         };
         let authors = pages::authors(&tree).chain(about::authors(&history));
-        let (names, pinned) = tokio::join!(accounts.names(authors), pin_state);
+        let back = view_at(&opened, portal, "").link("");
+        let head_marks = async {
+            if folder.is_empty() {
+                Some(opened.head_marks(portal, session, back).await)
+            } else {
+                None
+            }
+        };
+        let (names, pinned, marks) = tokio::join!(accounts.names(authors), pin_state, head_marks);
         let route = if folder.is_empty() {
             String::new()
         } else {
@@ -823,6 +878,7 @@ async fn folder_page(
             pinned,
             back: repo.link(""),
         });
+        repo.marks = marks;
         let about = folder
             .is_empty()
             .then(|| About::root(&opened.listed, &repo, &tree, &history, &names));

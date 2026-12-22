@@ -40,6 +40,8 @@ fn repo_view_as(actions: &[&str]) -> RepoView {
         last_push_at: None,
         last_push_handle: None,
         locks: None,
+        stars: 0,
+        watchers: 0,
     };
     let mut view = RepoView::new(
         &listed,

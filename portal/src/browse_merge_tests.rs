@@ -17,6 +17,8 @@ fn listed(n: u8, public: bool) -> ListedRepository {
         last_push_at: None,
         last_push_handle: None,
         locks: None,
+        stars: 0,
+        watchers: 0,
     }
 }
 

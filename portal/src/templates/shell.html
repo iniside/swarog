@@ -95,7 +95,7 @@
       <div class="popover" role="dialog" aria-label="Unread notifications">
         <div class="popover-head"><b class="grow">Notifications</b>{% if user.unread is not none %}<span class="dim small">{{ user.unread }} unread</span>{% endif %}</div>
         {%- for n in user.bell.rows %}
-        <div class="pop-row">{{ n_icon(n.kind, n.tone) }}<div class="grow small">{% if n.actor %}<b>{{ n.actor }}</b> {% endif %}{{ n.verb }}{% if n.number > 0 %} <span class="mono">!{{ n.number }}</span>{% endif %}{% if n.when %}<div class="dim">{{ n.when }}</div>{% endif %}</div></div>
+        <div class="pop-row">{{ n_icon(n.kind, n.tone) }}<div class="grow small">{% if n.actor %}<b>{{ n.actor }}</b> {% endif %}{{ n.verb }}{% if n.number > 0 %} <span class="mono">!{{ n.number }}</span>{% endif %}{% if n.repository %} in <span class="mono">{{ n.repository }}</span>{% endif %}{% if n.when %}<div class="dim">{{ n.when }}</div>{% endif %}</div></div>
         {%- else %}
         <div class="pop-row"><div class="grow small dim">No unread notifications</div></div>
         {%- endfor %}

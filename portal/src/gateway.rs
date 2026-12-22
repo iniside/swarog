@@ -104,6 +104,17 @@ struct Repository {
     last_push_at: Option<String>,
     last_push_handle: Option<String>,
     locks: Option<u32>,
+    #[serde(default)]
+    stars: u32,
+    #[serde(default)]
+    watchers: u32,
+}
+
+/// The answer of `lorehub.marks`: whether the caller starred and watches the repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct Marks {
+    pub(crate) starred: bool,
+    pub(crate) watching: bool,
 }
 
 /// [`ActivityEvent::actor_kind`] and `review::ReviewActivityEvent::actor_kind` of an agent account
@@ -489,6 +500,27 @@ impl Gateway {
         self.send(&path, Some(bearer), &serde_json::json!({})).await.map(drop)
     }
 
+    /// Whether the user whose access token is `bearer` starred and watches repository `id` (`lorehub.marks`).
+    pub(crate) async fn marks(&self, bearer: &str, id: &RepositoryId) -> Result<Marks, OpError> {
+        let path = format!("lorehub/repositories/{}/marks", id.hex());
+        self.call(&path, Some(bearer), &serde_json::json!({})).await
+    }
+
+    /// Stars (`starred`) repository `id` for the user whose access token is `bearer`, or takes the star back
+    /// (`lorehub.setStar`); Ok when it already is as asked.
+    pub(crate) async fn set_star(&self, bearer: &str, id: &RepositoryId, starred: bool) -> Result<(), OpError> {
+        let path = format!("lorehub/repositories/{}/star", id.hex());
+        let body = serde_json::json!({ "starred": starred });
+        self.send(&path, Some(bearer), &body).await.map(drop)
+    }
+
+    /// Watches (`watching`) repository `id` for that user, or stops (`lorehub.setWatch`); as [`Gateway::set_star`].
+    pub(crate) async fn set_watch(&self, bearer: &str, id: &RepositoryId, watching: bool) -> Result<(), OpError> {
+        let path = format!("lorehub/repositories/{}/watch", id.hex());
+        let body = serde_json::json!({ "watching": watching });
+        self.send(&path, Some(bearer), &body).await.map(drop)
+    }
+
     /// The page after `cursor` (empty: the first) of the branch events of the repositories the user whose access token
     /// is `bearer` reads, newest first, `limit` rows at most (1 to [`ACTIVITY_PAGE`]; `lorehub.activity`).
     pub(crate) async fn activity(&self, bearer: &str, cursor: &str, limit: u32) -> Result<ActivityPage, OpError> {
@@ -679,6 +711,8 @@ fn listed(path: &str, repository: Repository) -> Option<ListedRepository> {
         last_push_at: repository.last_push_at,
         last_push_handle: repository.last_push_handle,
         locks: repository.locks,
+        stars: repository.stars,
+        watchers: repository.watchers,
     })
 }
 

@@ -82,6 +82,7 @@ struct Row {
     topics: Vec<Topic>,
     /// "Private" on a row of the caller's when the public list was read and does not hold it, else empty.
     visibility: &'static str,
+    stars: u32,
     /// "6 min ago"; none when lorehub heard no push there.
     pushed: Option<String>,
 }
@@ -173,6 +174,7 @@ fn row(repository: &ListedRepository, visibility: &'static str, now: u64) -> Row
             })
             .collect(),
         visibility,
+        stars: repository.stars,
         pushed: repository
             .last_push_at
             .as_deref()

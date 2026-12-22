@@ -32,6 +32,19 @@
         {%- if user is defined and user and repo.pin %}
         <form method="post" action="{{ repo.href }}/{{ "unpin" if repo.pin.pinned else "pin" }}" style="display: contents"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="back" value="{{ repo.pin.back }}"><button class="btn" type="submit">{{ "Unpin" if repo.pin.pinned else "Pin" }}</button></form>
         {%- endif %}
+        {%- if repo.marks %}
+        {%- set m = repo.marks %}
+        {%- if m.sign_in %}
+        <a class="btn" href="{{ m.sign_in }}" title="Sign in to star this repository"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"></path></svg>Star <span class="dim">{{ m.stars }}</span></a>
+        <a class="btn" href="{{ m.sign_in }}" title="Sign in to watch this repository"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>Watch <span class="dim">{{ m.watchers }}</span></a>
+        {%- elif m.own and user is defined and user %}
+        <form method="post" action="{{ repo.href }}/star" style="display: contents"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="back" value="{{ m.back }}"><input type="hidden" name="starred" value="{{ "false" if m.own.starred else "true" }}"><button class="btn" type="submit" title="{{ m.stars }} {{ "star" if m.stars == 1 else "stars" }}">{% if m.own.starred %}<svg class="i" viewBox="0 0 24 24" fill="currentColor" style="fill: currentColor" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"></path></svg>Unstar{% else %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"></path></svg>Star{% endif %} <span class="dim">{{ m.stars }}</span></button></form>
+        <form method="post" action="{{ repo.href }}/watch" style="display: contents"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="back" value="{{ m.back }}"><input type="hidden" name="watching" value="{{ "false" if m.own.watching else "true" }}"><button class="btn" type="submit" title="{{ m.watchers }} watching"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>{{ "Unwatch" if m.own.watching else "Watch" }} <span class="dim">{{ m.watchers }}</span></button></form>
+        {%- else %}
+        <span class="badge plain">{{ m.stars }} {{ "star" if m.stars == 1 else "stars" }}</span>
+        <span class="badge plain">{{ m.watchers }} watching</span>
+        {%- endif %}
+        {%- endif %}
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>
         {%- if user is defined and user %}
         <a class="btn primary" href="{{ repo.href }}/compare">New merge request</a>

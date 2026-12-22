@@ -37,7 +37,7 @@ struct PinForm {
 
 /// Whether `back` is a page a pin form may go back to: the home (`/`) or the repository's page at `base` (`/r/<hex>`),
 /// each with any query; printable ASCII alone, as a `Location` carries it.
-fn is_back(back: &str, base: &str) -> bool {
+pub(crate) fn is_back(back: &str, base: &str) -> bool {
     let on = |page: &str| back == page || back.strip_prefix(page).is_some_and(|rest| rest.starts_with('?'));
     (on("/") || on(base)) && back.bytes().all(|byte| byte.is_ascii_graphic())
 }
@@ -45,7 +45,7 @@ fn is_back(back: &str, base: &str) -> bool {
 /// The browse error page class of a failed pin call: NotFound (no `read`, no such repository, or a pin past the
 /// caller's deletion) stays Not found, an unreachable gateway is the retry page, anything else (a refusal past the pin
 /// limit among them) the error page.
-fn browse_error(error: OpError) -> BrowseError {
+pub(crate) fn browse_error(error: OpError) -> BrowseError {
     match error {
         OpError::NotFound => BrowseError::NotFound,
         OpError::Unavailable(why) => BrowseError::Unavailable(why),

@@ -50,6 +50,8 @@ fn repo(n: u8, name: &str) -> ListedRepository {
         last_push_at: None,
         last_push_handle: None,
         locks: None,
+        stars: 0,
+        watchers: 0,
     }
 }
 

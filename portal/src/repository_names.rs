@@ -16,14 +16,18 @@ use crate::Portal;
 /// What a page shows for a repository whose name it could not read.
 pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
 
-/// The most by-id name reads [`Names::complete`] runs at once.
+/// The most by-id name reads [`Names::complete`] runs at once, and for one page; a name past the latter stays
+/// [`UNKNOWN_REPOSITORY`].
 const NAME_READS_AT_ONCE: usize = 8;
+const NAME_READS_PER_PAGE: usize = 50;
 
-/// The repository names the first `lorehub.list` page holds, by id, and whether the list goes on past it.
+/// The repository names the first `lorehub.list` page holds, by id, whether the list goes on past it, and whether
+/// reading it failed.
 #[derive(Default)]
 pub(crate) struct Names {
     pub(crate) by_id: HashMap<String, String>,
     pub(crate) more: bool,
+    pub(crate) failed: bool,
 }
 
 impl Names {
@@ -32,17 +36,18 @@ impl Names {
         name_of(&self.by_id, id)
     }
 
-    /// Reads the names of `ids` the first page does not hold while the list goes on past it, each by id
-    /// (`RepositoryGet` through [`Repo::record`]) as `session`'s user, all under one [`COUNT_BUDGET`] deadline. A
-    /// repository the user may not read is an answer and stays [`UNKNOWN_REPOSITORY`]; a read that fails or runs past
-    /// the deadline leaves its name out and marks the page partial.
+    /// Reads the names of `ids` the first page does not hold, each repository once and by id (`RepositoryGet` through
+    /// [`Repo::record`]), all under one [`COUNT_BUDGET`] deadline: the user's list names only their own grants, and a
+    /// watched public repository they have none on opens with the anonymous client's token. A repository neither may
+    /// read is an answer and stays [`UNKNOWN_REPOSITORY`]; a read that fails or runs past the deadline leaves its name
+    /// out and marks the page partial. A failed list reads nothing more.
     pub(crate) async fn complete<'i>(
         &mut self,
         portal: &Portal,
         session: &Session,
         ids: impl IntoIterator<Item = &'i str>,
     ) {
-        if !self.more {
+        if self.failed {
             return;
         }
         let missing: BTreeSet<&str> = ids
@@ -53,6 +58,7 @@ impl Names {
         // Collected first: a lazy iterator held across the awaits would make the handler not Send.
         let reads: Vec<_> = missing
             .into_iter()
+            .take(NAME_READS_PER_PAGE)
             .filter_map(|id| {
                 RepositoryId::parse(id).map(|parsed| name_by_id(portal, session, id.to_string(), parsed, deadline))
             })
@@ -75,11 +81,13 @@ async fn name_by_id(
 ) -> (String, Option<String>) {
     let what = format!("the name of repository {id}");
     let named = async {
-        match Repo::open(portal, Some(session), parsed, Instant::now())
-            .await?
-            .record()
-            .await
-        {
+        let record = async {
+            Repo::open(portal, Some(session), parsed, Instant::now())
+                .await?
+                .record()
+                .await
+        };
+        match record.await {
             Ok(listed) => Ok(Some(listed.name)),
             Err(BrowseError::NotFound) => Ok(None),
             Err(error) => Err(error),
@@ -102,11 +110,20 @@ pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, w
                 "repositories"
             };
             let readable = format!("{count}{} {noun}", if more { "+" } else { "" });
-            (Names { by_id, more }, Some(readable))
+            let names = Names {
+                by_id,
+                more,
+                failed: false,
+            };
+            (names, Some(readable))
         }
         Err(error) => {
             read_budget::failed(&format!("the repository names of {whose}"), &error);
-            (Names::default(), None)
+            let names = Names {
+                failed: true,
+                ..Names::default()
+            };
+            (names, None)
         }
     }
 }

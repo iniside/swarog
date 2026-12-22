@@ -140,6 +140,9 @@ pub(crate) struct ListedRepository {
     pub(crate) last_push_handle: Option<String>,
     /// The locks held there as lorehub last saw them.
     pub(crate) locks: Option<u32>,
+    /// How many users starred it and how many watch it; 0 from a repository's own record.
+    pub(crate) stars: u32,
+    pub(crate) watchers: u32,
 }
 
 impl ListedRepository {
@@ -308,6 +311,8 @@ impl Lore {
                 last_push_at: None,
                 last_push_handle: None,
                 locks: None,
+                stars: 0,
+                watchers: 0,
             })
         })
         .await

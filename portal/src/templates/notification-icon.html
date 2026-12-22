@@ -1,7 +1,8 @@
 {#- The icon of a notification of `kind` in tone `tone` (the notifications page and the shell bell). -#}
 {% macro n_icon(kind, tone) -%}
 <span class="n-ico {{ tone }}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-{%- if kind in ["review.requested", "review.reopened", "review.closed"] -%}<circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path>
+{%- if kind in ["review.requested", "review.reopened", "review.closed", "repository.merge_request_opened"] -%}<circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path>
+{%- elif kind == "repository.pushed" -%}<path d="M12 19V6"></path><path d="M6 12l6-6 6 6"></path>
 {%- elif kind == "review.mentioned" -%}<circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path>
 {%- elif kind in ["review.commented", "review.changes_requested"] -%}<path d="M5 6h14v9H9l-4 4z"></path>
 {%- elif kind == "review.merged" -%}<circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 8v8"></path><path d="M6 8c0 4 4 4 10 4"></path>

@@ -42,8 +42,8 @@ const PAGE: i64 = 25;
 /// The tabs, in the order drawn.
 const TABS: [(&str, &str); 2] = [("unread", "Unread"), ("all", "All")];
 
-/// The Reason chip's options: the review kinds a notification can have, with their labels, in the order drawn.
-const REASONS: [(&str, &str); 8] = [
+/// The Reason chip's options: the review and watch kinds a notification can have, with their labels, in the order drawn.
+const REASONS: [(&str, &str); 10] = [
     ("review.requested", "Review requested"),
     ("review.mentioned", "Mentioned"),
     ("review.commented", "Commented"),
@@ -52,7 +52,18 @@ const REASONS: [(&str, &str); 8] = [
     ("review.merged", "Merged"),
     ("review.closed", "Closed"),
     ("review.reopened", "Reopened"),
+    (PUSHED, "Pushed"),
+    (MERGE_REQUEST_OPENED, "New merge request"),
 ];
+
+/// The kinds a watcher of a repository gets (`modules/notifications/src/watch.rs`). A push carries the branch name as
+/// its title and the new head as its subject, a merge request its title, id and number; the actor is empty when
+/// unknown.
+const PUSHED: &str = "repository.pushed";
+const MERGE_REQUEST_OPENED: &str = "repository.merge_request_opened";
+
+/// How many characters of a pushed head the page shows.
+const SHORT_HEAD: usize = 7;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
@@ -157,6 +168,12 @@ struct Chip {
 }
 
 #[derive(Serialize)]
+struct Link {
+    label: String,
+    href: String,
+}
+
+#[derive(Serialize)]
 struct Row {
     /// The Mark as read form's action.
     read_href: String,
@@ -173,6 +190,12 @@ struct Row {
     title: String,
     /// The merge request's page, plus the file's anchor when the notification names a file; empty for other kinds.
     href: String,
+    /// The branch a watched push went to; empty for other kinds.
+    branch: String,
+    /// The pushed head's revision page.
+    revision: Option<Link>,
+    /// The row came of watching the repository.
+    watched: bool,
     /// Start review's link, the merge request's files: a review request only.
     review_href: String,
     body: String,
@@ -226,6 +249,19 @@ fn review(kind: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// The tone and words of a watch notification `n`, which the portal makes of its parts; none for any other kind. With
+/// no actor the words are the whole sentence's start.
+fn watched(n: &Notification) -> Option<(&'static str, &'static str)> {
+    let anonymous = n.actor_handle.is_empty();
+    Some(match n.kind.as_str() {
+        PUSHED if anonymous => ("", "New push to"),
+        PUSHED => ("", "pushed to"),
+        MERGE_REQUEST_OPENED if anonymous => ("info", "New merge request"),
+        MERGE_REQUEST_OPENED => ("info", "opened"),
+        _ => return None,
+    })
+}
+
 /// The row of `n` and the label of its day.
 fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     let at = rfc3339_ms(&n.created_at);
@@ -239,7 +275,50 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     };
     let unread = n.read_at.is_empty();
     let read_href = format!("/notifications/{}/read", segment(&n.id));
-    let Some((tone, verb)) = review(&n.kind).filter(|_| !n.repository.is_empty() && !n.subject.is_empty()) else {
+    let linked = !n.repository.is_empty() && !n.subject.is_empty();
+    if let Some((tone, verb)) = watched(&n) {
+        let pushed = n.kind == PUSHED;
+        let repository_page = format!("/r/{}", segment(&n.repository));
+        let (href, revision) = match (linked, pushed) {
+            (false, _) => (String::new(), None),
+            (true, true) => {
+                let link = Link {
+                    label: format!("rev:{}", n.subject.chars().take(SHORT_HEAD).collect::<String>()),
+                    href: format!("{repository_page}/rev/{}", segment(&n.subject)),
+                };
+                (String::new(), Some(link))
+            }
+            (true, false) => (format!("{repository_page}/mr/{}", segment(&n.subject)), None),
+        };
+        let (branch, title) = if pushed {
+            (n.title, String::new())
+        } else {
+            (String::new(), n.title)
+        };
+        let row = Row {
+            read_href,
+            unread,
+            kind: n.kind,
+            tone,
+            actor: n.actor_handle,
+            verb: verb.to_string(),
+            number: n.number,
+            title,
+            href,
+            branch,
+            revision,
+            watched: true,
+            review_href: String::new(),
+            body: n.body,
+            repository,
+            repository_href,
+            file: n.file,
+            line: n.line,
+            when,
+        };
+        return (day, row);
+    }
+    let Some((tone, verb)) = review(&n.kind).filter(|_| linked) else {
         return (
             day,
             Row {
@@ -252,6 +331,9 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
                 number: 0,
                 title: String::new(),
                 href: String::new(),
+                branch: String::new(),
+                revision: None,
+                watched: false,
                 review_href: String::new(),
                 body: n.body,
                 repository,
@@ -285,6 +367,9 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
             number: n.number,
             title: n.title,
             href,
+            branch: String::new(),
+            revision: None,
+            watched: false,
             review_href,
             body: n.body,
             repository,
@@ -296,11 +381,14 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     )
 }
 
-/// The shell bell's line for `n`: its kind's icon and tone, the actor and what happened (a review's `!number`, else
-/// the notification's title), and when.
-pub(crate) fn bell(n: Notification, now: u64) -> BellRow {
+/// The shell bell's line for `n`: its kind's icon and tone, the actor and what happened (a review's or a watched merge
+/// request's `!number`, a watched push's branch, else the notification's title), a watched repository's name from
+/// `names`, and when.
+pub(crate) fn bell(n: Notification, names: &Names, now: u64) -> BellRow {
+    let repository = watched_repository(&n).map(|id| names.name_of(id)).unwrap_or_default();
     let when = rfc3339_ms(&n.created_at).map(|at| ago(at, now)).unwrap_or_default();
-    let (tone, verb, number) = match review(&n.kind).filter(|_| !n.repository.is_empty() && !n.subject.is_empty()) {
+    let worded = watched(&n).or_else(|| review(&n.kind).filter(|_| !n.repository.is_empty() && !n.subject.is_empty()));
+    let (tone, verb, number) = match worded {
         Some((tone, verb)) if n.number > 0 => (tone, verb.to_string(), n.number),
         Some((tone, verb)) => (tone, format!("{verb} {}", n.title), 0),
         None => ("", n.title, 0),
@@ -311,8 +399,14 @@ pub(crate) fn bell(n: Notification, now: u64) -> BellRow {
         actor: n.actor_handle,
         verb,
         number,
+        repository,
         when,
     }
+}
+
+/// The repository of a watch notification `n`, whose bell line names it; none for any other kind.
+pub(crate) fn watched_repository(n: &Notification) -> Option<&str> {
+    watched(n).map(|_| n.repository.as_str()).filter(|id| !id.is_empty())
 }
 
 /// The Repository and Reason chips over `scope`; the repository options are the names one `lorehub.list` page read,
@@ -393,10 +487,21 @@ async fn render(
         shell::counts(&portal, &session)
     );
     let (mut names, names_read) = match names {
-        Ok((by_id, more)) => (Names { by_id, more }, true),
+        Ok((by_id, more)) => (
+            Names {
+                by_id,
+                more,
+                failed: false,
+            },
+            true,
+        ),
         Err(error) => {
             crate::read_budget::failed("the repository names of the notifications page", &error);
-            (Names::default(), false)
+            let names = Names {
+                failed: true,
+                ..Names::default()
+            };
+            (names, false)
         }
     };
     if let Ok(listed) = &listed {
