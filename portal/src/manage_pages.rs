@@ -79,6 +79,13 @@ pub(crate) struct Banner {
 }
 
 impl Banner {
+    pub(crate) fn info(text: impl Into<String>) -> Banner {
+        Banner {
+            class: "info",
+            ..Banner::err(text)
+        }
+    }
+
     pub(crate) fn err(text: impl Into<String>) -> Banner {
         Banner {
             class: "err",

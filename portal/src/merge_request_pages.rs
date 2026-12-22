@@ -1,12 +1,11 @@
 //! A merge request's Conversation page, `GET /r/{id}/mr/{mr}` (open to a visitor without a session on a public repository,
-//! who sees no form), and its forms: `POST /r/{id}/mr/{mr}/comment` (a
-//! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers`, `edit` and
-//! `delete-source-branch`. A merged or closed request still takes a reply and a resolve. A form
-//! checks the session's CSRF token before any call and sends its op once. An op that took it answers 303 to the page (its
-//! cursor kept), so a reload reads the page and never sends the op again; a refusal is the page read again with the
-//! op's refusal as a banner over the values sent.
+//! who sees no form). Its forms are [`crate::merge_request_forms`]'s (`POST /r/{id}/mr/{mr}/comment`, a comment or, with
+//! `thread_root`, a reply, `resolve`, `close`, `reopen`, `ready`, `reviewers`, `edit` and `delete-source-branch`) and
+//! [`crate::merge_request_review`]'s (the review and the draft comments). A merged or closed request still takes a reply
+//! and a resolve. A form checks the session's CSRF token before any call and sends its op once. An op that took it
+//! answers 303 to the page (its cursor kept), so a reload reads the page and never sends the op again; a refusal is the
+//! page read again with the op's refusal as a banner over the values sent.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
@@ -14,24 +13,23 @@ use std::time::Instant;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
-use axum::{Extension, Form, Router};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::checks;
-use crate::gateway::review::{
-    MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, SourceBranchDeletion, TimelineEvent,
-};
+use crate::gateway::review::{MergeRequest, MergeRequestView, ReviewComment, Reviewer, TimelineEvent};
 use crate::gateway::OpError;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
-use crate::manage_pages::{csrf_ok, Banner};
+use crate::manage_pages::Banner;
 use crate::merge_box::{self, MergeBox, Reads};
+use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Pop};
 use crate::merge_request_files::{compare, diff_pair};
 use crate::merge_request_panel::{head_revision, read_implements, HeadRevision, Implements};
 use crate::merge_request_revisions::source_history;
@@ -44,7 +42,12 @@ use crate::repository_names::{self, Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
 use crate::source_branch::{self, Notice, Segment};
 use crate::views::{initials, User, UNKNOWN_USER};
-use crate::{markdown, Portal};
+use crate::{markdown, merge_request_forms, merge_request_review, Portal};
+
+pub(crate) use crate::merge_request_forms::{checked, comma_list, refusal, sentence, Kept};
+#[cfg(test)]
+use crate::merge_request_threads::shown_comment;
+pub(crate) use crate::merge_request_threads::{read_only_threads, threads, Comment, Thread};
 
 /// Comments per page.
 const PAGE: u32 = 50;
@@ -55,98 +58,22 @@ pub(crate) fn public_routes() -> Router<Arc<Portal>> {
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/r/{id}/mr/{mr}/comment", post(comment))
-        .route("/r/{id}/mr/{mr}/resolve", post(resolve))
-        .route("/r/{id}/mr/{mr}/review", post(review))
-        .route("/r/{id}/mr/{mr}/close", post(close))
-        .route("/r/{id}/mr/{mr}/reopen", post(reopen))
-        .route("/r/{id}/mr/{mr}/ready", post(ready))
-        .route("/r/{id}/mr/{mr}/reviewers", post(reviewers))
-        .route("/r/{id}/mr/{mr}/edit", post(edit))
-        .route("/r/{id}/mr/{mr}/delete-source-branch", post(delete_source))
+        .merge(merge_request_forms::routes())
+        .merge(merge_request_review::routes())
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct PageParams {
     cursor: String,
+    /// The draft form that redirected here ([`merge_request_drafts::done`]).
+    done: String,
     /// The dialog to render open ([`crate::confirm_dialog`]).
     confirm: String,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct CommentForm {
-    csrf: Option<String>,
-    cursor: String,
-    body: String,
-    thread_root: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ResolveForm {
-    csrf: Option<String>,
-    cursor: String,
-    comment_id: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ReviewForm {
-    csrf: Option<String>,
-    cursor: String,
-    verdict: String,
-    body: String,
-    /// The source head the page showed; empty: unchecked.
-    head: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct PlainForm {
-    csrf: Option<String>,
-    cursor: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ReviewersForm {
-    csrf: Option<String>,
-    cursor: String,
-    reviewers: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct EditForm {
-    csrf: Option<String>,
-    cursor: String,
-    title: String,
-    description: String,
-}
-
-/// What a refused form sent, shown again in its form; `open` names the `<details>` form that stays open.
-#[derive(Default)]
-struct Kept {
-    comment: String,
-    reply_root: String,
-    reply: String,
-    review_body: String,
-    review_verdict: String,
-    reviewers: Option<String>,
-    edit: Option<(String, String)>,
-    open: &'static str,
-    /// Why the source branch was not deleted.
-    refused_delete: Option<SourceBranchDeletion>,
-    /// The reopen was refused because the source branch is gone.
-    source_gone: bool,
-}
-
 /// The dialog that confirms the delete of the source branch, and `?confirm=` naming it.
 const DELETE_DIALOG: &str = "delete-source";
-/// `reviewapi`'s Conflict reason for a reopen whose source branch was deleted.
-const REOPEN_SOURCE_DELETED: &str = "the source branch was deleted; bring it back before you reopen";
 
 /// The source branch of a merged merge request as the foot of its merge box says it.
 #[derive(Serialize)]
@@ -183,31 +110,6 @@ pub(crate) struct Head {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Comment {
-    pub(crate) author: String,
-    pub(crate) initials: String,
-    pub(crate) when: String,
-    pub(crate) file: String,
-    pub(crate) line: i64,
-    pub(crate) body: String,
-    /// `<agent type> · <model>`; none without provenance.
-    pub(crate) by: Option<String>,
-}
-
-/// A thread: its root comment and the replies on this page. A reply whose root is on an earlier page is a thread
-/// without a root, never answerable from here.
-#[derive(Serialize)]
-pub(crate) struct Thread {
-    pub(crate) root: Option<Comment>,
-    pub(crate) root_id: String,
-    pub(crate) replies: Vec<Comment>,
-    pub(crate) resolved: bool,
-    pub(crate) resolved_by_handle: String,
-    pub(crate) answerable: bool,
-    pub(crate) reply: String,
-}
-
-#[derive(Serialize)]
 pub(crate) struct ReviewerRow {
     pub(crate) handle: String,
     initials: String,
@@ -232,7 +134,6 @@ struct Person {
 pub(crate) struct May {
     edit: bool,
     ready: bool,
-    review: bool,
     close: bool,
     reopen: bool,
     /// Open a new thread.
@@ -294,20 +195,31 @@ struct ConversationPage {
     cleanup: Option<Cleanup>,
     comment: String,
     review_body: String,
-    review_verdict: String,
-    /// The source head the review form posts as `head`.
-    source_head: String,
+    /// The Review popover; none where the caller has none.
+    pop: Option<Pop>,
+    /// The caller may add drafts here: the reply forms have both buttons.
+    drafting: bool,
+    /// The drafts of a merged or closed request, listed to be deleted.
+    pending: Vec<Card>,
+    /// The drafts could not be read.
+    drafts_unreadable: bool,
+    /// Text whose form the page no longer draws.
+    lost: Option<String>,
     reviewers_text: String,
     edit_title: String,
     edit_description: String,
     open: &'static str,
 }
 
+pub(crate) async fn token(session: &Session) -> String {
+    session.login.lock().await.access_token.clone()
+}
+
 /// The page a form or a link names: repository `id` as the URL wrote it, merge request `mr` and the comment page.
-struct Shown<'a> {
-    id: &'a str,
-    mr: &'a str,
-    cursor: &'a str,
+pub(crate) struct Shown<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) mr: &'a str,
+    pub(crate) cursor: &'a str,
 }
 
 /// How long ago the RFC3339 `text` was; "—" for none.
@@ -336,7 +248,7 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
 }
 
 /// `handle`, or [`UNKNOWN_USER`] for the empty handle of an account review no longer names.
-fn named(handle: &str) -> String {
+pub(crate) fn named(handle: &str) -> String {
     if handle.is_empty() {
         UNKNOWN_USER.to_string()
     } else {
@@ -361,72 +273,6 @@ pub(crate) fn by(agent_type: &str, model: &str) -> Option<String> {
         .filter(|p| !p.is_empty())
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment {
-    Comment {
-        author: named(&comment.author_handle),
-        initials: initials(&comment.author_handle),
-        when: when(&comment.created_at, now),
-        file: comment.file.clone(),
-        line: comment.line,
-        body: markdown::render(&comment.body, repo_href, "", ""),
-        by: by(&comment.agent_type, &comment.model),
-    }
-}
-
-/// The threads of `comments` (oldest first) as a page that takes no reply or resolve shows them.
-pub(crate) fn read_only_threads(comments: &[ReviewComment], repo_href: &str, now: u64) -> Vec<Thread> {
-    threads(comments, false, &Kept::default(), repo_href, now)
-}
-
-/// `comments` (oldest first) grouped by their thread root; only an unresolved thread with its root on this page takes a
-/// reply or a resolve, from a caller who may (`answers`).
-fn threads(comments: &[ReviewComment], answers: bool, kept: &Kept, repo_href: &str, now: u64) -> Vec<Thread> {
-    let mut threads: Vec<Thread> = Vec::new();
-    let mut by_root: HashMap<String, usize> = HashMap::new();
-    for comment in comments {
-        let shown = shown_comment(comment, repo_href, now);
-        if comment.thread_root.is_empty() {
-            by_root.insert(comment.id.to_ascii_lowercase(), threads.len());
-            let reply = if kept.reply_root.eq_ignore_ascii_case(&comment.id) {
-                kept.reply.clone()
-            } else {
-                String::new()
-            };
-            threads.push(Thread {
-                root: Some(shown),
-                root_id: comment.id.clone(),
-                replies: Vec::new(),
-                resolved: comment.resolved,
-                resolved_by_handle: if comment.resolved {
-                    comment.resolved_by_handle.clone()
-                } else {
-                    String::new()
-                },
-                answerable: answers && !comment.resolved,
-                reply,
-            });
-            continue;
-        }
-        let root = comment.thread_root.to_ascii_lowercase();
-        match by_root.get(&root) {
-            Some(&at) => threads[at].replies.push(shown),
-            None => {
-                by_root.insert(root, threads.len());
-                threads.push(Thread {
-                    root: None,
-                    root_id: comment.thread_root.clone(),
-                    replies: vec![shown],
-                    resolved: false,
-                    resolved_by_handle: String::new(),
-                    answerable: false,
-                    reply: String::new(),
-                });
-            }
-        }
-    }
-    threads
 }
 
 /// The badge of `reviewer`'s verdict: its class and label, an approval of an older revision counted as pending.
@@ -488,6 +334,7 @@ struct Input<'a> {
     banner: Option<Banner>,
     /// The caller may delete the source branch of this merged request now ([`deletable`]).
     deletable: bool,
+    drafts: Drafts,
     now: u64,
 }
 
@@ -507,11 +354,30 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         kept,
         banner,
         deletable,
+        drafts,
         now,
     } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let may = may(mr, session);
+    let drawn = Drawn {
+        mr,
+        comments: &view.comments,
+        user: user.as_ref(),
+        repo_href: &repo_href,
+        now,
+        typed: &kept.typed,
+    };
+    let cards = drawn.cards(drafts.held());
+    let (rows, pending) = if mr.state == "open" {
+        (cards, Vec::new())
+    } else {
+        (Vec::new(), cards)
+    };
+    let pop = session.and_then(|session| {
+        let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
+        merge_request_drafts::pop(mr, author, &drafts, rows, &kept.typed)
+    });
     let head = head(mr, &ends, &repo_href, now);
     let threads = threads(&view.comments, may.reply, &kept, &repo_href, now);
     let source = Source {
@@ -598,26 +464,32 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         notice,
         cleanup,
         comment: kept.comment,
-        review_body: kept.review_body,
-        review_verdict: kept.review_verdict,
-        source_head: mr.source_head.clone(),
+        review_body: kept.typed.body,
+        drafting: mr.state == "open" && !matches!(drafts, Drafts::Absent),
+        drafts_unreadable: drafts.unreadable(),
+        lost: kept.typed.lost,
+        pop,
+        pending,
         reviewers_text: kept.reviewers.unwrap_or(current),
         edit_title,
         edit_description,
-        open: kept.open,
+        open: if kept.typed.open.is_empty() {
+            kept.open
+        } else {
+            kept.typed.open
+        },
         repo_href,
         href,
     }
 }
 
 /// The forms the caller of `session` may use on merge request `mr`: the author edits an open one and marks a draft
-/// ready, anyone else reviews it; without a session that may write, none.
+/// ready; without a session that may write, none. The Review popover is [`merge_request_drafts::pop`]'s.
 pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
     let Some(session) = session else {
         return May {
             edit: false,
             ready: false,
-            review: false,
             close: false,
             reopen: false,
             comment: false,
@@ -629,7 +501,6 @@ pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
     May {
         edit: author && open,
         ready: author && open && mr.draft,
-        review: !author && open,
         close: open,
         // Refused by review without its source branch.
         reopen: mr.state == "closed" && mr.source_deleted_at.is_empty(),
@@ -912,7 +783,7 @@ async fn counts(
 
 /// The page `at` names, read again, with `status`. Boxed: its reads make a future too large to nest in each form
 /// handler's, which overflows the stack.
-async fn render(
+pub(crate) async fn render(
     portal: &Portal,
     session: Option<&Session>,
     at: &Shown<'_>,
@@ -951,7 +822,7 @@ async fn render_page(
             None => false,
         }
     };
-    let (reads, counts, timeline, implements, deletable) = tokio::join!(
+    let (reads, counts, timeline, implements, deletable, drafts) = tokio::join!(
         merge_box::read(
             portal,
             session,
@@ -964,6 +835,7 @@ async fn render_page(
         read_timeline(portal, bearer.as_deref(), &view.merge_request.id),
         read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
         deletable,
+        merge_request_drafts::read(portal, writer.and(bearer.as_deref()), &view.merge_request.id),
     );
     let model = conversation(Input {
         session: session.filter(|_| bearer.is_some()),
@@ -980,6 +852,7 @@ async fn render_page(
         kept,
         banner,
         deletable,
+        drafts,
         now: now_ms(),
     });
     let mut response = page(portal, "merge-request.html", &model);
@@ -1014,450 +887,8 @@ async fn view(
             cursor: &cursor,
         },
         kept,
-        None,
+        merge_request_drafts::done(&params.done).map(Banner::info),
         StatusCode::OK,
-    )
-    .await
-}
-
-/// `reason` as a sentence: its first letter upper case, a full stop at its end.
-pub(crate) fn sentence(reason: &str) -> String {
-    let mut chars = reason.chars();
-    let mut text: String = chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default();
-    if !text.ends_with('.') {
-        text.push('.');
-    }
-    text
-}
-
-/// The banner and status of a refused write (`doing` names it in the retry text); `None` for an error that is a
-/// page of its own.
-fn refused(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
-    Some(match error {
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(sentence(reason))),
-        OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(sentence(reason))),
-        OpError::Forbidden(_) => (StatusCode::FORBIDDEN, Banner::err("Only the author may do that.")),
-        OpError::Unavailable(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Banner::err(format!("{doing} is unavailable right now. Try again later.")),
-        ),
-        OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => return None,
-    })
-}
-
-/// A write's refusal before any call: a form without the session's CSRF token, or a URL naming no repository.
-pub(crate) async fn checked(
-    portal: &Portal,
-    session: &Session,
-    csrf: Option<&str>,
-    id: &str,
-    what: &str,
-) -> Option<Response> {
-    if !csrf_ok(session, csrf) {
-        tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
-        return Some(StatusCode::FORBIDDEN.into_response());
-    }
-    if RepositoryId::parse(id).is_none() {
-        tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return Some(failed(portal, Some(session), &BrowseError::NotFound).await);
-    }
-    None
-}
-
-/// The answer to a write that answered `sent`: 303 to the page `at` names when the op took it, since review.comment
-/// and review.review are not safe to send twice; else the page with the refusal's banner.
-async fn answered(
-    portal: &Portal,
-    session: &Session,
-    at: Shown<'_>,
-    sent: Result<(), OpError>,
-    doing: &str,
-    kept: Kept,
-) -> Response {
-    let error = match sent {
-        Ok(()) => {
-            let repository = RepositoryId::parse(at.id).map_or_else(|| at.id.to_string(), |id| id.hex());
-            let mut href = format!("/r/{repository}/mr/{}", encode_path(at.mr));
-            if !at.cursor.is_empty() {
-                href = format!("{href}?cursor={}", query_value(at.cursor));
-            }
-            return Redirect::to(&href).into_response();
-        }
-        Err(error) => error,
-    };
-    match refusal(portal, session, error, doing, at.mr).await {
-        Ok((status, banner)) => render(portal, Some(session), &at, kept, Some(banner), status).await,
-        Err(page) => *page,
-    }
-}
-
-/// The banner and status of `error`, a write `doing` on merge request `mr` refused; the page of its own an error that
-/// is no refusal answers instead.
-pub(crate) async fn refusal(
-    portal: &Portal,
-    session: &Session,
-    error: OpError,
-    doing: &str,
-    mr: &str,
-) -> Result<(StatusCode, Banner), Box<Response>> {
-    let Some(refusal) = refused(&error, doing) else {
-        return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await));
-    };
-    tracing::warn!("{doing} on merge request {mr} refused: {error}");
-    Ok(refusal)
-}
-
-pub(crate) async fn token(session: &Session) -> String {
-    session.login.lock().await.access_token.clone()
-}
-
-async fn comment(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<CommentForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let new = NewComment {
-        body: &form.body,
-        thread_root: &form.thread_root,
-        ..NewComment::default()
-    };
-    let sent = portal.gateway.review(&token).comment(&mr, &new).await.map(drop);
-    let kept = if form.thread_root.is_empty() {
-        Kept {
-            comment: form.body,
-            ..Kept::default()
-        }
-    } else {
-        Kept {
-            reply_root: form.thread_root,
-            reply: form.body,
-            ..Kept::default()
-        }
-    };
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Commenting",
-        kept,
-    )
-    .await
-}
-
-async fn resolve(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<ResolveForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "resolve").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal.gateway.review(&token).resolve(&mr, &form.comment_id).await;
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Resolving",
-        Kept::default(),
-    )
-    .await
-}
-
-async fn review(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<ReviewForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "review").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal
-        .gateway
-        .review(&token)
-        .review(&mr, &form.verdict, &form.body, &form.head)
-        .await
-        .map(drop);
-    let kept = Kept {
-        review_body: form.body,
-        review_verdict: form.verdict,
-        open: "review",
-        ..Kept::default()
-    };
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Reviewing",
-        kept,
-    )
-    .await
-}
-
-async fn close(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<PlainForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "close").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal.gateway.review(&token).close(&mr).await.map(drop);
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Closing",
-        Kept::default(),
-    )
-    .await
-}
-
-async fn reopen(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<PlainForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "reopen").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal.gateway.review(&token).reopen(&mr).await.map(drop);
-    if matches!(&sent, Err(OpError::Conflict(reason)) if reason == REOPEN_SOURCE_DELETED) {
-        tracing::warn!("Reopening merge request {mr} refused: its source branch is deleted");
-        let kept = Kept {
-            source_gone: true,
-            ..Kept::default()
-        };
-        let at = Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        };
-        return render(&portal, Some(&session), &at, kept, None, StatusCode::CONFLICT).await;
-    }
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Reopening",
-        Kept::default(),
-    )
-    .await
-}
-
-/// Asks review to delete the source branch of a merged request, once. 303 to the page when the branch is gone; else the
-/// page with why it was not deleted, or that the portal cannot tell when the answer was lost.
-async fn delete_source(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<PlainForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "delete source branch").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal
-        .gateway
-        .review(&token)
-        .delete_source_branches(std::slice::from_ref(&mr))
-        .await;
-    let unanswered = |result: &str| SourceBranchDeletion {
-        merge_request_id: mr.clone(),
-        result: result.to_string(),
-        ..SourceBranchDeletion::default()
-    };
-    let answer = match sent {
-        Ok(answers) => answers
-            .into_iter()
-            .find(|a| a.merge_request_id.eq_ignore_ascii_case(&mr))
-            .unwrap_or_else(|| unanswered("unknown")),
-        // The request may have reached review: the branch may be deleted.
-        Err(error @ (OpError::Unavailable(_) | OpError::Failed(_))) => {
-            tracing::warn!("delete source branch of merge request {mr}: {error}");
-            unanswered("unknown")
-        }
-        Err(error @ OpError::Forbidden(_)) => {
-            tracing::warn!("delete source branch of merge request {mr} refused: {error}");
-            unanswered("forbidden")
-        }
-        Err(error) => {
-            let at = Shown {
-                id: &id,
-                mr: &mr,
-                cursor: &form.cursor,
-            };
-            return answered(
-                &portal,
-                &session,
-                at,
-                Err(error),
-                "Deleting the branch",
-                Kept::default(),
-            )
-            .await;
-        }
-    };
-    let at = Shown {
-        id: &id,
-        mr: &mr,
-        cursor: &form.cursor,
-    };
-    if source_branch::deleted(&answer.result) {
-        return answered(&portal, &session, at, Ok(()), "Deleting the branch", Kept::default()).await;
-    }
-    tracing::warn!("delete source branch of merge request {mr} refused: {}", answer.result);
-    let status = source_branch::refused(&answer, "", "").0;
-    let kept = Kept {
-        refused_delete: Some(answer),
-        ..Kept::default()
-    };
-    render(&portal, Some(&session), &at, kept, None, status).await
-}
-
-async fn ready(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<PlainForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "ready").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal.gateway.review(&token).ready(&mr).await.map(drop);
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Marking ready",
-        Kept::default(),
-    )
-    .await
-}
-
-/// The entries of a comma-separated list (labels, reviewer handles), each trimmed, empty ones dropped.
-pub(crate) fn comma_list(text: &str) -> Vec<String> {
-    text.split(',')
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-async fn reviewers(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<ReviewersForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "set reviewers").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal
-        .gateway
-        .review(&token)
-        .set_reviewers(&mr, &comma_list(&form.reviewers))
-        .await
-        .map(drop);
-    let kept = Kept {
-        reviewers: Some(form.reviewers),
-        open: "reviewers",
-        ..Kept::default()
-    };
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Changing reviewers",
-        kept,
-    )
-    .await
-}
-
-async fn edit(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-    Path((id, mr)): Path<(String, String)>,
-    Form(form): Form<EditForm>,
-) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "edit").await {
-        return refusal;
-    }
-    let token = token(&session).await;
-    let sent = portal
-        .gateway
-        .review(&token)
-        .edit(&mr, &form.title, &form.description)
-        .await
-        .map(drop);
-    let kept = Kept {
-        edit: Some((form.title, form.description)),
-        open: "edit",
-        ..Kept::default()
-    };
-    answered(
-        &portal,
-        &session,
-        Shown {
-            id: &id,
-            mr: &mr,
-            cursor: &form.cursor,
-        },
-        sent,
-        "Editing",
-        kept,
     )
     .await
 }

@@ -19,6 +19,8 @@ use serde_json::{json, Value};
 use super::{record, FakeGateway, Head};
 use crate::views::UNKNOWN_USER;
 
+#[path = "review_drafts.rs"]
+mod drafts;
 #[cfg(test)]
 #[path = "review_gate_tests.rs"]
 mod gate_tests;
@@ -49,6 +51,14 @@ pub(crate) struct Reviews {
     pub(crate) revision_comments: BTreeMap<(String, String), Vec<Value>>,
     /// Each merge request's `reviewapi::TimelineEvent` objects, oldest first, by merge request id.
     pub(crate) timeline_events: BTreeMap<String, Vec<Value>>,
+    /// Each user's draft comments (`reviewapi::DraftComment` objects), oldest first, by (user id, merge request id).
+    pub(crate) drafts: BTreeMap<(String, String), Vec<Value>>,
+    /// Answer as a gateway without draft comments: none of their ops, and no verdict `comment`.
+    pub(crate) without_drafts: bool,
+    /// What `review.drafts` answers instead of the list, when set.
+    pub(crate) drafts_status: Option<StatusCode>,
+    /// `review.drafts` answers after this long.
+    pub(crate) drafts_delay: Option<std::time::Duration>,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
@@ -106,6 +116,10 @@ impl Default for Reviews {
             comments: BTreeMap::new(),
             revision_comments: BTreeMap::new(),
             timeline_events: BTreeMap::new(),
+            drafts: BTreeMap::new(),
+            without_drafts: false,
+            drafts_status: None,
+            drafts_delay: None,
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             activity: Vec::new(),
@@ -569,6 +583,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests/{id}/timeline", post(timeline))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
         .merge(revisions::routes())
+        .merge(drafts::routes())
 }
 
 pub(super) fn answer(result: Answer) -> Response {

@@ -36,6 +36,7 @@
 {% macro check_sentence(s) %}{{ s.lead }} {% for name in s.names %}{% if not loop.first %}{% if loop.last %} and {% else %}, {% endif %}{% endif %}<span class="mono">{{ name }}</span>{% endfor %} {{ s.tail }}.{% endmacro %}
 {% block content %}
 {%- import "merge-request-actions.html" as actions %}
+{%- import "merge-request-drafts.html" as pending_drafts %}
       <div class="page-head mr-head">
         <div class="grow">
           <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">!{{ head.number }}</span></h1>
@@ -51,8 +52,8 @@
         {%- if may.edit %}
         {{ actions.edit_pop(href, user.csrf, cursor, edit_title, edit_description, open == "edit") }}
         {%- endif %}
-        {%- if may.review %}
-        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, open == "review", false, source_head) }}
+        {%- if pop %}
+        {{ actions.review_pop(pop, href, user.csrf, cursor, review_body, cancel, open == "review", false, "review") }}
         {%- endif %}
       </div>
       {% include "merge-request-tabs.html" %}
@@ -62,6 +63,7 @@
       {%- if notice %}
       <div class="banner {{ notice.class }}" style="margin-bottom: 12px"><div class="grow">{{ segments(notice.text) }}</div></div>
       {%- endif %}
+      {{- pending_drafts.notes(drafts_unreadable, pop, lost) }}
       <div class="grid g-21">
         <div class="stack">
           <div class="thread" style="max-width: none">
@@ -86,7 +88,7 @@
             {%- if thread.answerable %}
             <form class="thread-foot" method="post" action="{{ href }}/comment">
               <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="thread_root" value="{{ thread.root_id }}"><input type="hidden" name="comment_id" value="{{ thread.root_id }}">
-              <input class="input grow" name="body" placeholder="Reply" aria-label="Reply" value="{{ thread.reply }}"><button class="btn sm" type="submit">Reply</button><button class="btn sm" type="submit" formaction="{{ href }}/resolve">Resolve thread</button>
+              <input class="input grow" name="body" placeholder="Reply" aria-label="Reply" value="{{ thread.reply }}">{% if drafting %}<input type="hidden" name="from" value="conversation"><button class="btn sm primary" type="submit" formaction="{{ href }}/drafts">Add to review</button><button class="btn sm" type="submit">Comment now</button>{% else %}<button class="btn sm" type="submit">Reply</button>{% endif %}<button class="btn sm" type="submit" formaction="{{ href }}/resolve">Resolve thread</button>
             </form>
             {%- endif %}
           </div>
@@ -104,6 +106,9 @@
           </form>
           {%- elif not user %}
           <div class="thread" style="max-width: none"><div style="padding: 10px 12px"><a href="/login">Sign in to comment or review</a></div></div>
+          {%- endif %}
+          {%- if pending %}
+          {{ pending_drafts.pending_list(pending, href, user.csrf, cursor) }}
           {%- endif %}
           {%- if checks %}
           {% include "checks-panel.html" %}

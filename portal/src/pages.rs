@@ -20,7 +20,7 @@ use crate::transfers::RETRY_SECONDS;
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 40] = [
+pub(crate) const TEMPLATES: [(&str, &str); 41] = [
     ("checks-panel.html", include_str!("templates/checks-panel.html")),
     ("repositories.html", include_str!("templates/repositories.html")),
     ("explore.html", include_str!("templates/explore.html")),
@@ -55,6 +55,10 @@ pub(crate) const TEMPLATES: [(&str, &str); 40] = [
     (
         "merge-request-actions.html",
         include_str!("templates/merge-request-actions.html"),
+    ),
+    (
+        "merge-request-drafts.html",
+        include_str!("templates/merge-request-drafts.html"),
     ),
     (
         "merge-request-revisions.html",

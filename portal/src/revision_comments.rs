@@ -125,6 +125,7 @@ fn build_threads(
                 resolved_by_handle: String::new(),
                 answerable: signed_in,
                 reply,
+                drafts: Vec::new(),
             });
             continue;
         }
@@ -141,6 +142,7 @@ fn build_threads(
                     resolved_by_handle: String::new(),
                     answerable: false,
                     reply: String::new(),
+                    drafts: Vec::new(),
                 });
             }
         }

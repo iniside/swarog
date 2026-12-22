@@ -1,0 +1,33 @@
+{#- The caller's draft comments: the card drawn in place on Files changed, the list of a merged or closed request on
+    the Conversation page, and the notes both pages share. A page that draws them calls the `styles()` of
+    merge-request-actions.html in its head. -#}
+{% macro card(draft, href, csrf, editable) %}
+            <div class="cmt draft" id="d-{{ draft.id }}"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ draft.initials }}</span><div><div class="h"><b>{{ draft.author }}</b> · {{ draft.when }}
+              {%- if not draft.reply %}{% if draft.rev %}{% if draft.line %} · on line {{ draft.line }}{% else %} · on the whole file{% endif %} at <span class="mono">{{ draft.rev }}</span>{% elif draft.file %} · on <span class="mono">{{ draft.file }}</span>{% if draft.line %} line {{ draft.line }}{% endif %}{% endif %}{% endif %} <span class="badge warn plain">Pending, only you see it</span></div><div class="md">{{ draft.html | safe }}</div>
+              <div class="draft-acts">
+                {%- if editable %}<details{% if draft.edited %} open{% endif %}><summary class="btn sm">Edit</summary><form method="post" action="{{ href }}/drafts/edit"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="from" value="files"><input type="hidden" name="draft" value="{{ draft.id }}"><textarea class="textarea" name="body" style="min-height: 60px; font-family: var(--font-sans)" aria-label="Edit pending comment">{{ draft.text }}</textarea><button class="btn sm primary" type="submit">Save draft</button></form></details>{% endif %}<form method="post" action="{{ href }}/drafts/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="from" value="files"><input type="hidden" name="draft" value="{{ draft.id }}"><button class="btn sm danger-ghost" type="submit">Delete</button></form>
+              </div></div></div>
+{%- endmacro %}
+{% macro pending_list(drafts, href, csrf, cursor) %}
+          <div class="panel" aria-label="Your pending comments">
+            <div class="panel-head"><div class="panel-title">Your pending comments</div><div class="panel-meta"><span class="badge warn plain">Pending, only you see it</span></div></div>
+            <div class="panel-body">
+              <ul class="drafts whole">
+                {%- for draft in drafts %}
+                <li><div class="row"><span class="mono small grow">{{ draft.label }}</span></div><div class="excerpt">{{ draft.excerpt }}</div><div class="draft-acts"><form method="post" action="{{ href }}/drafts/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="from" value="conversation"><input type="hidden" name="draft" value="{{ draft.id }}"><button class="btn sm danger-ghost" type="submit">Delete</button></form></div></li>
+                {%- endfor %}
+              </ul>
+            </div>
+          </div>
+{%- endmacro %}
+{% macro notes(unreadable, pop, lost) %}
+      {%- if pop and pop.moved %}
+      <div class="banner err" style="margin-bottom: 12px"><div class="grow">The source branch has moved since this page was loaded. Look at the changes again: a review of the older revision is refused.</div></div>
+      {%- endif %}
+      {%- if unreadable %}
+      <div class="banner warn" style="margin-bottom: 12px"><div class="grow">Your pending comments could not be read right now. They are not shown{% if pop %}, and a review sends none of them{% endif %}.</div></div>
+      {%- endif %}
+      {%- if lost %}
+      <div class="thread" style="max-width: none; margin-bottom: 12px; padding: 10px 14px"><textarea class="textarea" style="min-height: 60px; font-family: var(--font-sans)" aria-label="Text that was not sent" readonly>{{ lost }}</textarea></div>
+      {%- endif %}
+{%- endmacro %}

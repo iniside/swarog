@@ -7,6 +7,19 @@
     .review-pop { position: absolute !important; right: 0; top: 40px; width: 380px; z-index: 5; }
     details > summary { list-style: none; }
     details > summary::-webkit-details-marker { display: none; }
+    .default-submit { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+    .cmt.draft { background: var(--warn-soft); }
+    .draft-acts { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-top: 6px; }
+    .draft-acts form { margin: 0; }
+    .draft-acts details > summary { display: inline-flex; }
+    .draft-acts details[open] { flex: 1 1 100%; }
+    .draft-acts details .textarea { margin: 6px 0; }
+    .drafts { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+    .drafts li { padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+    .drafts.whole { max-height: none; }
+    .drafts li:last-child { border-bottom: 0; }
+    .drafts .excerpt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dv tr.threads .thread + .thread, .above .thread + .thread { margin-top: 8px; }
   </style>
 {%- endmacro %}
 {% macro edit_pop(href, csrf, cursor, title, description, open) %}
@@ -23,17 +36,37 @@
           </form>
         </details>
 {%- endmacro %}
-{% macro review_pop(href, csrf, cursor, body, verdict, cancel, open, small, source_head) %}
+{% macro review_pop(pop, href, csrf, cursor, body, cancel, open, small, from) %}
         <details class="pop-anchor"{% if open %} open{% endif %}>
           <summary class="btn{{ " sm" if small else " primary" }}">Review<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
           <form class="popover review-pop" method="post" action="{{ href }}/review" role="dialog" aria-label="Finish your review">
+            {#- Enter on a radio presses the form's first submit button: this one, never a draft's. #}
+            <button class="default-submit" type="submit" tabindex="-1" aria-hidden="true"></button>
             <div class="popover-head">Finish your review</div>
-            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ source_head }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ pop.head }}"><input type="hidden" name="from" value="{{ from }}">
             <div style="padding: 10px 12px" class="stack">
+              {%- if pop.unreadable %}
+              <div class="banner warn" style="border-bottom: 0">Your pending comments could not be read. This review sends none of them.</div>
+              {%- elif pop.none %}
+              <div class="dim small">No pending comments.</div>
+              {%- elif pop.rows %}
+              <div class="row" style="gap: 8px"><b>{{ pop.heading }}</b></div><div class="row"><span class="badge warn plain">Pending, only you see it</span></div>
+              {%- if pop.full %}<div class="dim small">50 is the most one review takes.</div>{% endif %}
+              <ul class="drafts">
+                {%- for draft in pop.rows %}
+                <li><input type="hidden" name="draft_ids" value="{{ draft.id }}"><div class="row"><span class="mono small grow">{{ draft.label }}</span></div><div class="excerpt">{{ draft.excerpt }}</div><div class="draft-acts"><details{% if draft.edited %} open{% endif %}><summary class="btn sm">Edit</summary><textarea class="textarea" name="edit_{{ draft.id }}" style="min-height: 60px; font-family: var(--font-sans)" aria-label="Edit pending comment">{{ draft.text }}</textarea><div class="dim small" style="margin-bottom: 6px">Submit review sends the saved text: save your change first.</div><button class="btn sm primary" type="submit" name="draft" value="{{ draft.id }}" formaction="{{ href }}/drafts/edit">Save draft</button></details><button class="btn sm danger-ghost" type="submit" name="draft" value="{{ draft.id }}" formaction="{{ href }}/drafts/delete">Delete</button></div></li>
+                {%- endfor %}
+              </ul>
+              {%- endif %}
               <textarea class="textarea" name="body" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Review summary">{{ body }}</textarea>
               <div class="stack" style="gap: 6px; font-size: 12.5px">
-                <label class="row"><input type="radio" name="verdict" value="approve"{% if verdict != "request_changes" %} checked{% endif %}> <span><b>Approve</b></span></label>
-                <label class="row"><input type="radio" name="verdict" value="request_changes"{% if verdict == "request_changes" %} checked{% endif %}> <span><b>Request changes</b><span class="dim"> · blocks merge until you re-review</span></span></label>
+                {%- if pop.verdicts %}
+                <label class="row"><input type="radio" name="verdict" value="approve"{% if pop.choice == "approve" %} checked{% endif %}> <span><b>Approve</b></span></label>
+                <label class="row"><input type="radio" name="verdict" value="request_changes"{% if pop.choice == "request_changes" %} checked{% endif %}> <span><b>Request changes</b><span class="dim"> · blocks merge until you re-review</span></span></label>
+                {%- endif %}
+                {%- if pop.comment %}
+                <label class="row"><input type="radio" name="verdict" value="comment"{% if pop.choice == "comment" %} checked{% endif %}> <span><b>Comment</b><span class="dim"> · no verdict</span></span></label>
+                {%- endif %}
               </div>
             </div>
             <div class="modal-foot" style="border-radius: 0 0 8px 8px"><a class="btn" href="{{ cancel }}">Cancel</a><button class="btn primary" type="submit">Submit review</button></div>

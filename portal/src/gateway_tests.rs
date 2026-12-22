@@ -235,7 +235,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
         }]
     );
     fake.state.lock().unwrap().reviews.caller_id = "user-bob".to_string();
-    let approval = review.review(id, "approve", "Ship it", "").await.unwrap();
+    let approval = review.review(id, "approve", "Ship it", "", &[]).await.unwrap();
     assert_eq!(
         (approval.handle.as_str(), approval.state.as_str()),
         ("Bob#5678", "approved")
@@ -459,7 +459,7 @@ async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Resu
                 .map(drop),
         ),
         ("resolve", review.resolve(id, "c").await),
-        ("review", review.review(id, "approve", "", "").await.map(drop)),
+        ("review", review.review(id, "approve", "", "", &[]).await.map(drop)),
         ("viewed", review.viewed(id, "f", &"c".repeat(64), true).await),
         ("viewed_files", review.viewed_files(id, "", 0).await.map(drop)),
         ("close", review.close(id).await.map(drop)),
@@ -558,11 +558,11 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     ));
     assert!(matches!(review.edit(&theirs, "", "").await, Err(OpError::Invalid(_))));
     assert!(matches!(
-        review.review("mr-none", "maybe", "", "").await,
+        review.review("mr-none", "maybe", "", "", &[]).await,
         Err(OpError::NotFound)
     ));
     assert!(matches!(
-        review.review(MISSING, "maybe", "", "").await,
+        review.review(MISSING, "maybe", "", "", &[]).await,
         Err(OpError::Invalid(_))
     ));
     assert!(matches!(
@@ -585,7 +585,7 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     assert!(matches!(review.comment(&open, &orphan).await, Err(OpError::Invalid(_))));
     assert!(matches!(review.ready(&open).await, Err(OpError::Invalid(_))));
     assert!(matches!(
-        review.review(&open, "approve", "", "").await,
+        review.review(&open, "approve", "", "", &[]).await,
         Err(OpError::Invalid(_))
     ));
     let again = NewMergeRequest {

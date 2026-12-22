@@ -135,14 +135,19 @@ impl Reviews {
 
     pub(super) fn review(&mut self, id: &str, body: &Value) -> Answer {
         let state = match body["verdict"].as_str() {
-            Some("approve") => "approved",
-            Some("request_changes") => "changes_requested",
-            _ => return Err((INVALID, "verdict must be approve or request_changes")),
+            Some("approve") => Some("approved"),
+            Some("request_changes") => Some("changes_requested"),
+            Some("comment") if !self.without_drafts => None,
+            _ => return Err((INVALID, "verdict must be approve, request_changes or comment")),
         };
+        if state.is_none() && text(body, "body").is_empty() && texts(body, "draft_ids").is_empty() {
+            return Err((INVALID, "a review without a verdict needs a body or a draft"));
+        }
         let caller = self.caller_id.clone();
-        if self.find(id)?["author_id"] == caller.as_str() {
+        if state.is_some() && self.find(id)?["author_id"] == caller.as_str() {
             return Err((INVALID, "the author cannot review their own merge request"));
         }
+        let drafts = self.named_drafts(id, body)?;
         self.open(id)?;
         let source_head = self.find(id)?["source_head"].clone();
         let asked = text(body, "head");
@@ -151,6 +156,14 @@ impl Reviews {
         }
         let verdict = text(body, "verdict");
         let handle = self.handle_of(&caller);
+        let Some(state) = state else {
+            self.say(id, body);
+            self.send_drafts(id, &drafts);
+            let held = self.reviewers.get(id).into_iter().flatten();
+            let reviewer = held.clone().find(|r| r["user_id"] == caller.as_str()).cloned();
+            let empty = json!({ "user_id": caller, "handle": handle, "state": "", "rounds": 0 });
+            return Ok(Json(reviewer.unwrap_or(empty)).into_response());
+        };
         let reviewer = json!({
             "user_id": caller, "handle": handle, "state": state,
             "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
@@ -168,12 +181,18 @@ impl Reviews {
             event["model"] = json!(text(body, "model"));
             event["agent_type"] = json!(text(body, "agent_type"));
         }
+        self.say(id, body);
+        self.send_drafts(id, &drafts);
+        Ok(Json(reviewer).into_response())
+    }
+
+    /// Stores a review's non-empty body as a comment.
+    fn say(&mut self, id: &str, body: &Value) {
         if !text(body, "body").is_empty() {
             let by =
                 json!({ "body": body["body"], "model": text(body, "model"), "agent_type": text(body, "agent_type") });
             self.push_comment(id, &by, "");
         }
-        Ok(Json(reviewer).into_response())
     }
 
     /// reviewapi's order: the file, the revision, the flag, then the merge request (NotFound, else not open), then
@@ -353,6 +372,7 @@ impl Reviews {
             "comments" => return self.comment(id, body),
             "resolve" => return self.resolve(id, body),
             "review" => return self.review(id, body),
+            "drafts" => return self.save_draft(id, body),
             "viewed" => return self.viewed(id, body),
             "reviewers" => {
                 let handles = texts(body, "reviewers");

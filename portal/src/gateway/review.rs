@@ -5,6 +5,9 @@ use serde::{Deserialize, Deserializer};
 
 use super::{Gateway, OpError};
 
+mod drafts;
+pub(crate) use drafts::DraftComment;
+
 /// A `0`/`1` flag of the review wire (`draft`, `resolved`) as a bool.
 fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     Ok(i64::deserialize(deserializer)? != 0)
@@ -605,9 +608,21 @@ impl Review<'_> {
     }
 
     /// Records the caller's `verdict` (`approve` or `request_changes`) on `id`, `body` non-empty stored as a
-    /// comment, `head` the source head the verdict covers, empty for unchecked (`review.review`).
-    pub(crate) async fn review(&self, id: &str, verdict: &str, body: &str, head: &str) -> Result<Reviewer, OpError> {
-        let body = serde_json::json!({ "verdict": verdict, "body": body, "head": head });
+    /// comment, `head` the source head the verdict covers, empty for unchecked, `draft_ids` the drafts sent with it
+    /// (`review.review`). The verdict `comment` records none and needs a body or a draft.
+    pub(crate) async fn review(
+        &self,
+        id: &str,
+        verdict: &str,
+        body: &str,
+        head: &str,
+        draft_ids: &[String],
+    ) -> Result<Reviewer, OpError> {
+        let mut body = serde_json::json!({ "verdict": verdict, "body": body, "head": head });
+        // Without drafts the body is the one every gateway takes.
+        if !draft_ids.is_empty() {
+            body["draft_ids"] = serde_json::json!(draft_ids);
+        }
         self.call(&merge_request_path(id, "review")?, &body).await
     }
 

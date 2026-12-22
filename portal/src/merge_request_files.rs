@@ -10,7 +10,8 @@
 //! Its forms, each checking the session's CSRF token before any call and sending its op once: a row's "comment" link
 //! (`?file=F&line=N&side=old|new#c`) renders a comment form under that row, `line=0` one above the file, posting to
 //! `POST /r/{id}/mr/{mr}/files/comment` with the rendered source head as the revision; and per file a viewed toggle,
-//! `POST /r/{id}/mr/{mr}/files/viewed`, marking it viewed at that head or removing the mark. One `review.viewedFiles`
+//! `POST /r/{id}/mr/{mr}/files/viewed`, marking it viewed at that head or removing the mark. The caller's draft comments
+//! sit among the threads ([`crate::merge_request_drafts`]); their forms are [`crate::merge_request_review`]'s. One `review.viewedFiles`
 //! read per page shows each file viewed, changed since viewed (marked at another revision) or not. An op that took a
 //! form answers 303 to the page, so a reload never sends it again; a refusal is the page with its banner and the text.
 
@@ -30,7 +31,7 @@ use tonic::codegen::Bytes;
 use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, signed_in, COUNT_BUDGET};
 use crate::diff_images::{read_files, Files};
-use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
+use crate::gateway::review::{DraftComment, MergeRequest, NewComment, ReviewComment};
 use crate::gateway::{OpError, LOCK_PAGE};
 use crate::history_pages::READS_TIME;
 use crate::lock_rows::{held, Held, HeldRow};
@@ -38,6 +39,7 @@ use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
+use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Places, Pop, Typed};
 use crate::merge_request_pages::{
     checked, files_label, head, may, query_value, read_merge_request, read_only_threads, refusal, revision_count,
     revisions_text, token, when, Head, May, Read, Thread,
@@ -71,6 +73,8 @@ const VIEWED_PAGE: u32 = 100;
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct FilesParams {
+    /// The draft form that redirected here ([`merge_request_drafts::done`]).
+    done: String,
     file: String,
     line: String,
     side: String,
@@ -98,11 +102,11 @@ struct ViewedForm {
 }
 
 /// Where the page shows its comment form, with the text it holds.
-struct Target {
-    file: String,
-    line: i64,
-    side: String,
-    body: String,
+pub(crate) struct Target {
+    pub(crate) file: String,
+    pub(crate) line: i64,
+    pub(crate) side: String,
+    pub(crate) body: String,
 }
 
 /// One diffed file with the threads listed above it.
@@ -158,8 +162,15 @@ struct FilesPage {
     open: &'static str,
     edit_title: String,
     edit_description: String,
-    review_body: &'static str,
-    review_verdict: &'static str,
+    review_body: String,
+    /// The Review popover, drawn twice; none where the caller has none.
+    pop: Option<Pop>,
+    /// The caller may add drafts here: a line form has both buttons and a draft can be edited.
+    drafting: bool,
+    /// The drafts could not be read.
+    drafts_unreadable: bool,
+    /// Text whose form the page no longer draws.
+    lost: Option<String>,
     cancel: String,
     /// The source head the diff shows: the revision a comment or a viewed mark from this page names.
     revision: String,
@@ -455,6 +466,24 @@ fn lock_on(held: Option<&Held>, path: &str, from: &str, now: u64) -> (Option<Hel
     }
 }
 
+/// Puts each draft of `standalone` where [`place`] puts a comment of its place, on the rendered `source_head`.
+fn place_drafts(
+    standalone: Vec<(DraftComment, Card)>,
+    sections: &mut [Section],
+    paths: &[(String, String)],
+    source_head: &str,
+    elsewhere: &mut Vec<Thread>,
+) {
+    for (draft, card) in standalone {
+        let at = paths.iter().position(|(path, _)| *path == draft.file);
+        let places = at.and_then(|at| sections.get_mut(at)).map(|section| Places {
+            diff: &mut section.diff,
+            outdated: &mut section.outdated,
+        });
+        merge_request_drafts::place(&draft, card, places, source_head, elsewhere);
+    }
+}
+
 /// Places each thread with a file in `comments` on `sections` (whose new and old paths are `paths`), on the rendered
 /// `source_head`; answers the threads on files no section shows.
 fn place(
@@ -502,7 +531,9 @@ async fn view(
     Path((id, mr)): Path<(String, String)>,
     params: Result<Query<FilesParams>, QueryRejection>,
 ) -> Response {
-    let target = params.ok().and_then(|Query(params)| {
+    let params = params.ok().map(|Query(params)| params);
+    let done = params.as_ref().map(|params| params.done.clone());
+    let target = params.and_then(|params| {
         let line = params.line.parse().ok()?;
         Some(Target {
             file: params.file,
@@ -511,17 +542,45 @@ async fn view(
             body: String::new(),
         })
     });
-    render(&portal, session.as_deref(), &id, &mr, target, None, StatusCode::OK).await
+    let banner = done.and_then(|done| merge_request_drafts::done(&done).map(Banner::info));
+    render(
+        &portal,
+        session.as_deref(),
+        &id,
+        &mr,
+        target,
+        Typed::default(),
+        banner,
+        StatusCode::OK,
+    )
+    .await
 }
 
-/// The page of merge request `mr` of repository `id` (as the URL wrote it) with the comment form `target` and
-/// `banner`, answering `status`.
-async fn render(
+/// The page of merge request `mr` of repository `id` (as the URL wrote it) with the comment form `target`, what the
+/// draft forms held (`typed`) and `banner`, answering `status`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn render(
     portal: &Portal,
     session: Option<&Session>,
     id: &str,
     mr: &str,
     target: Option<Target>,
+    typed: Typed,
+    banner: Option<Banner>,
+    status: StatusCode,
+) -> Response {
+    // Boxed: inlined into a refused form's handler, its reads overflow the stack.
+    Box::pin(render_page(portal, session, id, mr, target, typed, banner, status)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn render_page(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    mr: &str,
+    target: Option<Target>,
+    typed: Typed,
     banner: Option<Banner>,
     status: StatusCode,
 ) -> Response {
@@ -545,7 +604,7 @@ async fn render(
     let review = portal.gateway.review_as(bearer.as_deref());
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
     let deadline = tokio::time::Instant::now() + READS_TIME;
-    let ((compared, revisions), marks, locks) = tokio::join!(
+    let ((compared, revisions), marks, locks, drafts) = tokio::join!(
         async {
             let opened = async {
                 let repo = Repo::open(portal, session, repository, Instant::now()).await?;
@@ -574,6 +633,7 @@ async fn render(
             &repository,
             source
         ),
+        merge_request_drafts::read(portal, writer.and(bearer.as_deref()), &mr.id),
     );
     let locks_failed = source.is_some() && locks.is_none();
     let locks_more = locks.as_ref().is_some_and(|held| held.more);
@@ -605,10 +665,25 @@ async fn render(
         Ok(compared) => build(compared).await,
         Err(error) => Err(error),
     };
-    let threads = read_only_threads(&view.comments, &repo_href, now);
+    let mut threads = read_only_threads(&view.comments, &repo_href, now);
+    let user = signed_in(portal, session).await;
+    let drawn = Drawn {
+        mr,
+        comments: &view.comments,
+        user: user.as_ref(),
+        repo_href: &repo_href,
+        now,
+        typed: &typed,
+    };
+    let cards = drawn.cards(drafts.held());
+    let pop = writer.and_then(|writer| {
+        let author = mr.author_id.eq_ignore_ascii_case(&writer.user_id);
+        merge_request_drafts::pop(mr, author, &drafts, cards.clone(), &typed)
+    });
+    let standalone = merge_request_drafts::replies(drafts.held(), cards, &mut threads);
     let model = FilesPage {
         title: format!("Files changed · {}", mr.title),
-        user: signed_in(portal, session).await,
+        user,
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),
@@ -620,11 +695,14 @@ async fn render(
         viewed_count: None,
         may: may(mr, writer),
         cursor: "",
-        open: "",
+        open: typed.open,
         edit_title: mr.title.clone(),
         edit_description: mr.description.clone(),
-        review_body: "",
-        review_verdict: "",
+        review_body: typed.body,
+        pop,
+        drafting: writer.is_some() && mr.state == "open" && !matches!(drafts, Drafts::Absent),
+        drafts_unreadable: drafts.unreadable(),
+        lost: typed.lost,
         cancel: format!("{repo_href}/mr/{}/files", encode_path(&mr.id)),
         repo_href,
         revision: mr.source_head.clone(),
@@ -693,7 +771,8 @@ async fn render(
                 })
                 .collect();
             linked.iter_mut().for_each(|row| row.size_pair = true);
-            let elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
+            let mut elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
+            place_drafts(standalone, &mut sections, &paths, &mr.source_head, &mut elsewhere);
             if let Some(target) = target {
                 aim(&mut sections, &paths, target);
             }
@@ -761,7 +840,10 @@ async fn answered(
         Err(error) => error,
     };
     match refusal(portal, session, error, doing, mr).await {
-        Ok((status, banner)) => render(portal, Some(session), id, mr, target, Some(banner), status).await,
+        Ok((status, banner)) => {
+            let typed = Typed::default();
+            render(portal, Some(session), id, mr, target, typed, Some(banner), status).await
+        }
         Err(page) => *page,
     }
 }

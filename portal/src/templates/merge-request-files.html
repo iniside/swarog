@@ -1,4 +1,5 @@
 {% extends "shell.html" %}
+{%- import "merge-request-drafts.html" as pending_drafts %}
 {% block head %}
 {%- import "merge-request-actions.html" as actions %}
   {{ actions.styles() }}
@@ -26,12 +27,15 @@
             {%- for reply in thread.replies %}
             <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ reply.initials }}</span><div><div class="h"><b>{{ reply.author }}</b>{% if reply.by %} <span class="prov">{{ reply.by }}</span>{% endif %} · {{ reply.when }}</div><div class="md">{{ reply.body | safe }}</div></div></div>
             {%- endfor %}
+            {%- for draft in thread.drafts %}
+            {{ pending_drafts.card(draft, href, user.csrf, drafting) }}
+            {%- endfor %}
           </div>
 {%- endmacro %}
 {% macro comment_form(diff, href, revision, csrf) %}
           <form id="c" method="post" action="{{ href }}/files/comment" aria-label="Comment on {{ diff.path }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="line" value="{{ diff.form.line }}"><input type="hidden" name="side" value="{{ diff.form.side }}"><input type="hidden" name="revision" value="{{ revision }}">
             <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="{{ "Comment on the whole file" if diff.form.line == 0 else "Comment on this line" }}" aria-label="Comment">{{ diff.form.body }}</textarea>
-            <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}/files">Cancel</a></div>
+            <div class="row" style="margin-top: 6px; gap: 8px">{% if drafting %}<input type="hidden" name="from" value="files"><button class="btn primary" type="submit" formaction="{{ href }}/drafts">Add to review</button><button class="btn" type="submit">Comment now</button>{% else %}<button class="btn primary" type="submit">Comment</button>{% endif %}<a class="btn" href="{{ href }}/files">Cancel</a></div>
           </form>
 {%- endmacro %}
 {% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">!{{ head.number }}</span>{% endblock %}
@@ -49,14 +53,15 @@
         {%- if may.edit %}
         {{ actions.edit_pop(href, user.csrf, cursor, edit_title, edit_description, false) }}
         {%- endif %}
-        {%- if may.review %}
-        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, false, revision) }}
+        {%- if pop %}
+        {{ actions.review_pop(pop, href, user.csrf, cursor, review_body, cancel, open == "head", false, "head") }}
         {%- endif %}
       </div>
       {% include "merge-request-tabs.html" %}
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
       {%- endif %}
+      {{- pending_drafts.notes(drafts_unreadable, pop, lost) }}
       {%- if failed %}
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The changes could not be read right now. Try again later.</div></div>
       {%- else %}
@@ -96,8 +101,8 @@
         {%- if viewed_count %}
         <span class="small muted">{{ viewed_count }}</span>
         {%- endif %}
-        {%- if may.review %}
-        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, true, revision) }}
+        {%- if pop %}
+        {{ actions.review_pop(pop, href, user.csrf, cursor, review_body, cancel, open == "bar", true, "bar") }}
         {%- endif %}
       </div>
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">

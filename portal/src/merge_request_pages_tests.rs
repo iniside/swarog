@@ -195,6 +195,16 @@ impl Fixture {
         self.send(Request::get(path), Body::empty()).await
     }
 
+    /// Where a form posted to `path` without a session is answered: the status and the Location.
+    pub(crate) async fn signed_out_post(&self, path: &str, form: &str) -> (StatusCode, Option<String>) {
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let request = request.body(Body::from(form.to_string())).unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let location = response.headers().get(header::LOCATION);
+        let location = location.map(|l| l.to_str().unwrap().to_string());
+        (response.status(), location)
+    }
+
     /// The status and body of `path` asked without the session's cookie.
     pub(crate) async fn signed_out_page(&self, path: &str) -> (StatusCode, String) {
         let response = self
@@ -209,7 +219,7 @@ impl Fixture {
     }
 
     /// Posts `form` with the session's CSRF token to op `op` of merge request `mr` in `REPO`.
-    async fn post(&self, mr: &str, op: &str, form: &str) -> (StatusCode, String) {
+    pub(crate) async fn post(&self, mr: &str, op: &str, form: &str) -> (StatusCode, String) {
         self.post_raw(
             &format!("/r/{REPO}/mr/{mr}/{op}"),
             &format!("csrf={}&{form}", self.session.csrf),
@@ -348,8 +358,8 @@ async fn the_page_shows_the_head_the_side_panel_and_the_author_forms() {
     );
     assert!(body.contains(&format!(r#"formaction="{mr}/close""#)), "Close: {body}");
     assert!(
-        !body.contains(&format!(r#"action="{mr}/review""#)),
-        "the author does not review: {body}"
+        !body.contains(r#"value="approve""#) && !body.contains(r#"value="request_changes""#),
+        "the author has no verdict: {body}"
     );
     assert!(
         !body.contains(&format!(r#"action="{mr}/ready""#)),

@@ -235,6 +235,18 @@ form of its own (`POST /r/{id}/branch-cleanup`, `review.setBranchCleanup`, loreh
 revision, as Required checks. It does not say whether the server may delete branches: that is the answer of a delete and
 the timeline line of the rule. From a gateway without these ops the pages draw none of it.
 
+**Review drafts** (`portal/src/merge_request_drafts.rs`, `merge_request_review.rs`). On an open request a new line comment
+and a reply offer **Add to review** and **Comment now** (`POST /r/{id}/mr/{mr}/drafts`, `review.saveDraft`). A draft
+shows to its author only: in place on Files changed and in the list of the **Finish your review** popover, with edit
+(body only) and delete (`/drafts/edit`, `/drafts/delete`). **Submit review** posts `draft_ids` with exactly the listed
+ids, the head the page showed and the stored texts; its verdicts are Approve, Request changes and Comment, the last one
+alone for the request's author. A refused review keeps the summary, the choice and the drafts. Every page drawn again
+with the popover's text keeps the head the reviewer was shown and says when the source branch has moved; only the refusal of
+a review for its old head gives the form the new one. A closed or merged request
+has no popover; the Conversation page lists the reader's drafts there with delete only. The read (`review.drafts`) has a
+2 s budget of its own: unreadable or late, the page says so and a review sends no drafts. From a gateway without the
+draft ops the pages are as without drafts.
+
 **Approvals per branch** (`portal/src/manage_pages/branch_approvals.rs`). Settings has an **Approvals per branch**
 form (`POST /r/{id}/branch-approvals`, `review.setBranchApprovals`, lorehub admin or owner): the listed branches with
 their number and a remove box, and one branch to add. A save sends the whole list the form holds with the revision it

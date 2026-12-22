@@ -57,7 +57,7 @@ pub(crate) fn modified(path: &str) -> RevisionDiffResponse {
 }
 
 /// `mine` with its source at revision 5, forked from main at 2, its base head 1, and `src/a.txt` modified.
-async fn setup() -> Fixture {
+pub(crate) async fn setup() -> Fixture {
     let f = fixture().await;
     f.source(5, Some(("main", 2)));
     f.set(&f.mine, "base_head", json!(sig_hex(1)));
@@ -84,7 +84,7 @@ async fn setup() -> Fixture {
 
 impl Fixture {
     /// A top-level comment by the user on `mine`'s `file` at `line` of `side` at `revision`.
-    fn line_comment(&self, body: &str, file: &str, line: i64, side: &str, revision: &str) {
+    pub(crate) fn line_comment(&self, body: &str, file: &str, line: i64, side: &str, revision: &str) {
         let mut state = self.gateway.state.lock().unwrap();
         let comments = state.reviews.comments.entry(self.mine.clone()).or_default();
         let id = format!("00000000-0000-4000-9000-{:012x}", comments.len() + 1);
@@ -94,12 +94,12 @@ impl Fixture {
         }));
     }
 
-    async fn files(&self) -> (StatusCode, String) {
+    pub(crate) async fn files(&self) -> (StatusCode, String) {
         self.page(&format!("{}/files", self.path(&self.mine))).await
     }
 
     /// The page with the comment form on `src/a.txt` that `query` (`line=..&side=..`) asks for.
-    async fn files_at(&self, query: &str) -> (StatusCode, String) {
+    pub(crate) async fn files_at(&self, query: &str) -> (StatusCode, String) {
         self.page(&format!(
             "{}/files?file={}&{query}",
             self.path(&self.mine),
@@ -109,7 +109,7 @@ impl Fixture {
     }
 
     /// The bodies of the review calls to `op` ("comments", "viewed") of `mine`.
-    fn sent(&self, op: &str) -> Vec<serde_json::Value> {
+    pub(crate) fn sent(&self, op: &str) -> Vec<serde_json::Value> {
         let path = format!("/review/merge-requests/{}/{op}", self.mine);
         self.gateway
             .calls()
@@ -1102,7 +1102,10 @@ async fn the_author_edits_and_anyone_else_reviews_from_the_files_page() {
         body.contains(r#"<input class="input" name="title" aria-label="Title" value="Mine open">"#),
         "{body}"
     );
-    assert!(!body.contains("/review\""), "the author does not review: {body}");
+    assert!(
+        !body.contains(r#"value="approve""#) && !body.contains(r#"value="request_changes""#),
+        "the author has no verdict: {body}"
+    );
 
     f.set(&f.mine, "author_id", json!(BOB));
     let (_, body) = f.files().await;
