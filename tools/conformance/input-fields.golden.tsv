@@ -359,6 +359,11 @@ store.listFamilies	cursor	external
 store.listProducts	cursor	external
 store.myOrders	cursor	external
 store.orderOwner	order_id	wire
+store.replaceMedia	external_ref	wire
+store.replaceMedia	media.alt.en	wire
+store.replaceMedia	media.alt.pl	wire
+store.replaceMedia	media.sha256	wire
+store.replaceMedia	source	wire
 store.reportFulfilled	fulfiller	wire
 store.reportFulfilled	idempotency_key	wire
 store.reportFulfilled	order_id	wire

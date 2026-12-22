@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ProductView;
+use crate::{CardImage, ProductMedia, ProductView};
 
 /// Byte cap on a group reference.
 pub const MAX_GROUP_REF_BYTES: usize = 128;
@@ -99,7 +99,7 @@ pub struct Spec {
 }
 
 /// One product of a family. `vat_rate_bp` is in basis points and information only: the offer's
-/// price is gross.
+/// price is gross. `media` is in the order the feeder gave, pictures and 3D models together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilyVariant {
     pub product: ProductView,
@@ -109,6 +109,8 @@ pub struct FamilyVariant {
     pub texts: ProductTexts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vat_rate_bp: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<ProductMedia>,
 }
 
 /// A family with its variants. A product in no group is a family of one whose `id` is the
@@ -166,7 +168,7 @@ pub struct CardVariant {
 }
 
 /// A family as a listing shows it, without its long texts. `variants` are the ones on sale, at
-/// least one, in product id order.
+/// least one, in product id order. `image` is the first picture of the first of them that has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilyCard {
     pub id: String,
@@ -182,6 +184,8 @@ pub struct FamilyCard {
     pub tags: Vec<LocalText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<Category>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<CardImage>,
     pub variants: Vec<CardVariant>,
 }
 

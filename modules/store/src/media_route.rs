@@ -11,13 +11,18 @@ use axum::routing::get;
 use axum::Router;
 use sqlx::postgres::PgRow;
 use sqlx::PgPool;
-use storeapi::MediaType;
+use storeapi::{MediaType, MEDIA_SHA256_BYTES};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use crate::service::{internal, Service};
 
 const PREFIX: &str = "/store/media/";
+
+/// Where a file is served, on the gateway as on the store's own origin.
+pub(crate) fn path_of(sha256: &str) -> String {
+    format!("{PREFIX}{sha256}")
+}
 
 pub(crate) const MEDIA_ROUTE: &str = "/store/media/{sha256}";
 
@@ -133,8 +138,8 @@ impl Sending {
 }
 
 /// The one spelling of a hash that is an address: 64 lowercase hex digits, not percent-encoded.
-fn is_address(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+pub(crate) fn is_address(s: &str) -> bool {
+    s.len() == MEDIA_SHA256_BYTES && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Whether an `If-None-Match` names `etag`, by the weak comparison RFC 9110 asks for.

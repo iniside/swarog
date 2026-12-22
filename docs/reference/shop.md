@@ -130,12 +130,13 @@ A caller that opened a product link tells the cases apart so:
 - The id is neither the answer's `id` nor in `variants`: the product exists and is not on sale; the family's others are.
 - `variants` is empty: nothing of the family is on sale. The name is still answered, so an old order's link can say so.
 
-Neither answer gives anything of a group's variant that is off sale (id, axis values, texts, category, VAT rate): the
+Neither answer gives anything of a group's variant that is off sale (id, axis values, texts, category, VAT rate, media): the
 browser key is public, and `GET /store/products/{id}` shows an unreleased product to whoever holds its id.
 
 `name` has no stated language. `names` and `description` per language come from the feed only for a product standing alone:
 a group's variants carry their own `texts`, and none of them speaks for the group. A family's category is that of its first
-variant on sale that has one, in product id order.
+variant on sale that has one, in product id order. Its card's `image` is the first picture of the first such variant that has
+one; `GET /store/families/{id}` gives every variant's whole `media` list.
 
 ### Refunds and chargebacks
 
@@ -151,6 +152,19 @@ A reversal can arrive before its paid event. If the provider's event names the o
 answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:56-71`).
 
 ### Media files
+
+A feeder gives a product its pictures and 3D model in two calls of `CatalogFeed`. `replace_media` sets one product's whole
+list by SHA-256 with an alt text per language (`modules/store/src/media_lists.rs`); `upload_media` stores one file. When the
+store lacks files, `replace_media` changes nothing and names all of them: the feeder uploads those and repeats the call.
+
+- A product has at most 8 pictures (2 MiB each) and one model (8 MiB); an alt text has at most 200 bytes per language, on one line. A
+  list that breaks a rule or repeats a file is `Invalid`, a product the source does not have `NotFound`. An empty list
+  removes all. A retired product is accepted and shows the list once it is declared again.
+- The store decides from the stored bytes what is a picture and what a model; the feeder does not say.
+- A file no product links is deleted 24 h after its last upload or unlink.
+- In the family reads an entry is `{path, kind, alt}` with `kind` `image` or `model`. `path` is `/store/media/<sha256>`, to be
+  resolved against the origin the client calls. A product without media has no such field, and the product reads
+  (`/store/products`) never have one.
 
 `GET` or `HEAD /store/media/{sha256}` answers one file a feeder uploaded (`modules/store/src/media_route.rs`). It needs no
 API key, serves any accepted file whether or not a product links it, and names no product. In the split gateway-svc

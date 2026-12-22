@@ -182,7 +182,7 @@ fn check_len(what: &str, value: &str, cap: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_line(what: &str, value: &str, cap: usize) -> Result<(), Error> {
+pub(crate) fn check_line(what: &str, value: &str, cap: usize) -> Result<(), Error> {
     check_len(what, value, cap)?;
     if value.chars().any(char::is_control) {
         return Err(Error::invalid(format!("{what} must not contain a control character")));
@@ -200,7 +200,7 @@ fn check_text(what: &str, value: &str, cap: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn each_language(
+pub(crate) fn each_language(
     text: &LocalText,
     what: &str,
     cap: usize,

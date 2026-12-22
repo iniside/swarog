@@ -37,7 +37,7 @@ fn method_names_are_distinct_across_the_four_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 12);
+    assert_eq!(count, 13);
 }
 
 #[test]
@@ -48,6 +48,7 @@ fn every_wire_only_method_is_retry_safe() {
         "store.setStock",
         "store.retire",
         "store.uploadMedia",
+        "store.replaceMedia",
         "store.orderOwner",
         "store.reportFulfilled",
     ] {
@@ -121,6 +122,33 @@ fn a_media_type_is_its_mime_type_on_the_wire() {
         assert_eq!(media_type.mime(), mime);
         assert_eq!(media_type.max_bytes(), cap);
     }
+}
+
+#[test]
+fn a_media_list_and_its_outcome_on_the_wire() {
+    round_trip(&MediaDecl {
+        sha256: "a".repeat(MEDIA_SHA256_BYTES),
+        alt: both("Nóż, render", "Knife, render"),
+    });
+    let bare: MediaDecl = serde_json::from_value(json!({"sha256": "a"})).unwrap();
+    assert!(bare.alt.is_empty());
+    for (outcome, wire) in [
+        (MediaListOutcome::Replaced, json!("replaced")),
+        (MediaListOutcome::Missing(vec!["a".into()]), json!({"missing": ["a"]})),
+    ] {
+        assert_eq!(serde_json::to_value(&outcome).unwrap(), wire);
+        round_trip(&outcome);
+    }
+    let media = ProductMedia {
+        path: "/store/media/a".into(),
+        kind: MediaKind::Model,
+        alt: LocalText::default(),
+    };
+    round_trip(&media);
+    assert_eq!(
+        serde_json::to_value(&media).unwrap(),
+        json!({"path": "/store/media/a", "kind": "model"})
+    );
 }
 
 #[test]
@@ -359,6 +387,9 @@ fn caps_are_positive() {
         MAX_CART_LINES,
         MAX_FEED_BATCH,
         MAX_CURSOR_BYTES,
+        MAX_PRODUCT_IMAGES,
+        MAX_PRODUCT_MODELS,
+        MAX_MEDIA_ALT_BYTES,
     ] {
         assert!(cap > 0);
     }

@@ -4,6 +4,9 @@ use storeapi::*;
 use testdb::test_pool;
 
 use crate::families_tests::{both, family_id, in_group};
+use crate::media::tests::b64;
+use crate::media_route::{path_of, router};
+use crate::media_types::tests::{glb_with, png_with};
 use crate::order_tests::level;
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 use crate::Service;
@@ -39,6 +42,22 @@ async fn ids_of(pool: &PgPool, source: &str, refs: &[&str]) -> Vec<String> {
     }
     ids.sort();
     ids
+}
+
+async fn picture(svc: &Service) -> String {
+    let png = png_with(unique("png-").as_bytes());
+    svc.upload_media(b64(&png)).await.unwrap().sha256
+}
+
+async fn show(svc: &Service, source: &str, external_ref: &str, files: &[(&str, LocalText)]) {
+    let media = files.iter().map(|(sha256, alt)| MediaDecl {
+        sha256: sha256.to_string(),
+        alt: alt.clone(),
+    });
+    let outcome = svc
+        .replace_media(source.into(), external_ref.into(), media.collect())
+        .await;
+    assert_eq!(outcome.unwrap(), MediaListOutcome::Replaced);
 }
 
 #[tokio::test]
@@ -159,11 +178,15 @@ async fn nothing_of_a_variant_off_sale_is_in_either_answer() {
     )
     .await
     .unwrap();
-    svc.retire(source.clone(), format!("{MARK}-retired")).await.unwrap();
     let mut hidden = Vec::new();
     for r in ["inactive", "future", "past", "retired"] {
-        hidden.push(id_of(&pool, &source, &format!("{MARK}-{r}")).await);
+        let r = format!("{MARK}-{r}");
+        hidden.push(id_of(&pool, &source, &r).await);
+        let picture = picture(&svc).await;
+        show(&svc, &source, &r, &[(&picture, both(MARK))]).await;
+        hidden.push(picture);
     }
+    svc.retire(source.clone(), format!("{MARK}-retired")).await.unwrap();
     let clean = |answer: String| {
         for secret in hidden
             .iter()
@@ -176,10 +199,11 @@ async fn nothing_of_a_variant_off_sale_is_in_either_answer() {
 
     let cards = walk(&svc, 50).await;
     assert_eq!((cards.len(), cards[0].variants.len()), (1, 1));
+    assert_eq!(cards[0].image, None, "never a picture of a variant off sale");
     let shown = id_of(&pool, &source, "shown").await;
     let family = cards[0].id.clone();
     clean(serde_json::to_string(&cards).unwrap());
-    for id in [&family, &shown].into_iter().chain(&hidden) {
+    for id in [&family, &shown].into_iter().chain(hidden.iter().step_by(2)) {
         let view = svc.get_family(id.clone()).await.unwrap();
         assert_eq!(variant_ids(&view), [shown.as_str()]);
         clean(serde_json::to_string(&view).unwrap());
@@ -187,6 +211,130 @@ async fn nothing_of_a_variant_off_sale_is_in_either_answer() {
 
     svc.retire(source, "shown".into()).await.unwrap();
     clean(serde_json::to_string(&svc.get_family(family).await.unwrap()).unwrap());
+}
+
+#[tokio::test]
+async fn a_card_shows_the_first_picture_of_the_first_variant_on_sale_that_has_one() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    retire_everything(&pool).await;
+    let source = unique("f");
+    let refs = ["a", "b", "c", "d", "e"];
+    let decls = refs.iter().map(|r| in_group(r, "g", r)).collect();
+    svc.upsert_products(source.clone(), decls).await.unwrap();
+    let mut by_id = Vec::new();
+    for r in refs {
+        by_id.push((id_of(&pool, &source, r).await, r));
+    }
+    by_id.sort();
+    let [off, bare, model_only, first, second] = by_id.iter().map(|(_, r)| *r).collect::<Vec<_>>()[..] else {
+        panic!("five products")
+    };
+
+    let glb = glb_with(&format!(r#"{{"asset":{{"version":"2.0"}},"x":"{}"}}"#, unique("glb-")));
+    let model = svc.upload_media(b64(&glb)).await.unwrap().sha256;
+    let (hidden, front, back, other) = (
+        picture(&svc).await,
+        picture(&svc).await,
+        picture(&svc).await,
+        picture(&svc).await,
+    );
+    let none = LocalText::default;
+    let polish = LocalText {
+        pl: Some("Przód".into()),
+        en: None,
+    };
+    show(&svc, &source, off, &[(&hidden, none())]).await;
+    show(&svc, &source, model_only, &[(&model, both("Model"))]).await;
+    let list = [
+        (model.as_str(), none()),
+        (front.as_str(), polish.clone()),
+        (back.as_str(), none()),
+    ];
+    show(&svc, &source, first, &list).await;
+    show(&svc, &source, second, &[(&other, none()), (&front, both("Again"))]).await;
+    svc.retire(source.clone(), off.into()).await.unwrap();
+
+    let cards = walk(&svc, 50).await;
+    let want = CardImage {
+        path: path_of(&front),
+        alt: polish.clone(),
+    };
+    assert_eq!(cards[0].image, Some(want));
+
+    let view = svc.get_family(cards[0].id.clone()).await.unwrap();
+    let media: Vec<(&str, Vec<ProductMedia>)> = view
+        .variants
+        .iter()
+        .map(|v| (v.product.product.external_ref.as_str(), v.media.clone()))
+        .collect();
+    let item = |sha256: &str, kind: MediaKind, alt: LocalText| ProductMedia {
+        path: path_of(sha256),
+        kind,
+        alt,
+    };
+    let want = [
+        (bare, vec![]),
+        (model_only, vec![item(&model, MediaKind::Model, both("Model"))]),
+        (
+            first,
+            vec![
+                item(&model, MediaKind::Model, none()),
+                item(&front, MediaKind::Image, polish),
+                item(&back, MediaKind::Image, none()),
+            ],
+        ),
+        (
+            second,
+            vec![
+                item(&other, MediaKind::Image, none()),
+                item(&front, MediaKind::Image, both("Again")),
+            ],
+        ),
+    ];
+    assert_eq!(media, want);
+}
+
+#[tokio::test]
+async fn the_path_of_a_card_image_is_served() {
+    use tower::ServiceExt as _;
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    retire_everything(&pool).await;
+    let source = unique("f");
+    svc.upsert_products(source.clone(), vec![decl("alone", 1)])
+        .await
+        .unwrap();
+    let front = picture(&svc).await;
+    show(&svc, &source, "alone", &[(&front, both("Front"))]).await;
+    let path = walk(&svc, 50).await.remove(0).image.unwrap().path;
+    let request = axum::http::Request::get(&path).body(axum::body::Body::empty()).unwrap();
+    let answer = router(svc).oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), axum::http::StatusCode::OK, "{path}");
+    assert_eq!(answer.headers()["content-type"], "image/png");
+}
+
+#[tokio::test]
+async fn a_product_without_media_reads_without_media_fields() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    retire_everything(&pool).await;
+    let source = unique("f");
+    svc.upsert_products(source.clone(), vec![in_group("a", "g", "s"), decl("alone", 1)])
+        .await
+        .unwrap();
+    let cards = walk(&svc, 50).await;
+    assert_eq!(cards.len(), 2);
+    for card in cards {
+        let view = svc.get_family(card.id.clone()).await.unwrap();
+        assert!(serde_json::to_value(&card).unwrap().get("image").is_none());
+        assert!(serde_json::to_value(&view).unwrap()["variants"][0]
+            .get("media")
+            .is_none());
+    }
 }
 
 #[tokio::test]
@@ -361,6 +509,10 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
         category: Some(Category {
             reference: two(MAX_CATEGORY_REF_BYTES),
             name: both(&two(MAX_CATEGORY_NAME_BYTES)),
+        }),
+        image: Some(CardImage {
+            path: path_of(&"a".repeat(MEDIA_SHA256_BYTES)),
+            alt: both(&two(MAX_MEDIA_ALT_BYTES)),
         }),
         variants: vec![variant; MAX_FAMILY_VARIANTS],
     };

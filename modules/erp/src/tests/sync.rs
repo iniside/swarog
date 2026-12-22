@@ -315,6 +315,9 @@ impl CatalogFeed for HungUpsert {
     async fn upload_media(&self, _: String) -> Result<MediaFile, Error> {
         panic!("the sync uploads no media")
     }
+    async fn replace_media(&self, _: String, _: String, _: Vec<MediaDecl>) -> Result<MediaListOutcome, Error> {
+        panic!("the sync sends no media")
+    }
 }
 
 #[tokio::test]
@@ -442,6 +445,9 @@ impl CatalogFeed for RejectedUpsert {
     }
     async fn upload_media(&self, _: String) -> Result<MediaFile, Error> {
         panic!("the sync uploads no media")
+    }
+    async fn replace_media(&self, _: String, _: String, _: Vec<MediaDecl>) -> Result<MediaListOutcome, Error> {
+        panic!("the sync sends no media")
     }
 }
 

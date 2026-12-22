@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    CartLine, CatalogFeed, CheckoutSession, FamilyPage, FamilyView, Fulfillment, Order, OrderPage, Orders, ProductDecl,
-    ProductPage, ProductView, StockLevel, Storefront,
+    CartLine, CatalogFeed, CheckoutSession, FamilyPage, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order,
+    OrderPage, Orders, ProductDecl, ProductPage, ProductView, StockLevel, Storefront,
 };
 
 use crate::service::Service;
@@ -74,6 +74,15 @@ impl CatalogFeed for Service {
 
     async fn upload_media(&self, data: String) -> Result<storeapi::MediaFile, Error> {
         Service::upload_media(self, data).await
+    }
+
+    async fn replace_media(
+        &self,
+        source: String,
+        external_ref: String,
+        media: Vec<MediaDecl>,
+    ) -> Result<MediaListOutcome, Error> {
+        Service::replace_media(self, source, external_ref, media).await
     }
 }
 

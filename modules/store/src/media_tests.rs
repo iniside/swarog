@@ -17,23 +17,23 @@ use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 const LINK_SQL: &str =
     "INSERT INTO store.product_media (product_id, position, sha256, kind) VALUES ($1, 0, $2, 'image')";
 
-fn b64(bytes: &[u8]) -> String {
+pub(crate) fn b64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
 
 /// A picture no other test and no earlier run uploads.
-async fn fresh_file(svc: &Service) -> String {
+pub(crate) async fn fresh_file(svc: &Service) -> String {
     let png = png_with(unique("png-").as_bytes());
     svc.upload_media(b64(&png)).await.unwrap().sha256
 }
 
-async fn product(svc: &Service, pool: &PgPool) -> String {
+pub(crate) async fn product(svc: &Service, pool: &PgPool) -> String {
     let r = unique("own-");
     svc.upsert_own_products(vec![decl(&r, 100)]).await.unwrap();
     id_of(pool, storeapi::SOURCE_OWN, &r).await
 }
 
-async fn idle_for(pool: &PgPool, sha256: &str, idle: &str) {
+pub(crate) async fn idle_for(pool: &PgPool, sha256: &str, idle: &str) {
     sqlx::query("UPDATE store.media_files SET idle_since = now() - $2::interval WHERE sha256 = $1")
         .bind(sha256)
         .bind(idle)
@@ -42,7 +42,7 @@ async fn idle_for(pool: &PgPool, sha256: &str, idle: &str) {
         .unwrap();
 }
 
-async fn stored(pool: &PgPool, sha256: &str) -> bool {
+pub(crate) async fn stored(pool: &PgPool, sha256: &str) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM store.media_files WHERE sha256 = $1)")
         .bind(sha256)
         .fetch_one(pool)
@@ -51,7 +51,7 @@ async fn stored(pool: &PgPool, sha256: &str) -> bool {
 }
 
 /// One fire of the store's schedule on `conn`, whose transaction the caller ends.
-async fn fire(conn: &mut PgConnection) {
+pub(crate) async fn fire(conn: &mut PgConnection) {
     let delivery = Delivery {
         event_id: "store:test",
         tx: AnyTx::new(conn),
@@ -60,7 +60,7 @@ async fn fire(conn: &mut PgConnection) {
     ReservationSweep.call(delivery, payload).await.unwrap();
 }
 
-async fn sweep(pool: &PgPool) {
+pub(crate) async fn sweep(pool: &PgPool) {
     let mut tx = pool.begin().await.unwrap();
     fire(&mut tx).await;
     tx.commit().await.unwrap();

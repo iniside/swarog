@@ -384,6 +384,28 @@ pub trait CatalogFeed: Send + Sync {
     /// starts the grace period again.
     #[retry_safe]
     async fn upload_media(&self, data: String) -> Result<MediaFile, Error>;
+
+    /// Gives the product exactly the files of `media`, in that order, in one transaction; an
+    /// empty list takes all of them away. The store tells a picture from a 3D model by the stored
+    /// bytes. A file taken off a product starts its grace period, as in `upload_media`.
+    ///
+    /// When the store lacks a file, the answer names every missing hash and nothing changes: the
+    /// feeder uploads those and repeats the call. An unknown product is `Status::NotFound`; a
+    /// retired one is accepted and shows its files when it is declared again. A hash that is not
+    /// `MEDIA_SHA256_BYTES` of lowercase hex or is in the list twice, more than
+    /// `MAX_PRODUCT_IMAGES` pictures or `MAX_PRODUCT_MODELS` models, and an alt text that is empty,
+    /// over `MAX_MEDIA_ALT_BYTES` or holds a control character are `Status::Invalid`. Every error
+    /// leaves the list as it was.
+    ///
+    /// Retry-safe because the list is the whole state: a replay writes nothing. A feeder sends one
+    /// call at a time, so a replay never overtakes a later call.
+    #[retry_safe]
+    async fn replace_media(
+        &self,
+        source: String,
+        external_ref: String,
+        media: Vec<MediaDecl>,
+    ) -> Result<MediaListOutcome, Error>;
 }
 
 /// Order facts other modules check without reading store's tables.

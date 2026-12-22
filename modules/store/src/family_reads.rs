@@ -2,24 +2,28 @@ use opsapi::Error;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 use storeapi::{
-    AxisValue, CardAxis, CardVariant, Category, FamilyCard, FamilyPage, FamilyVariant, FamilyView, LocalText,
-    ProductTexts, ProductView,
+    AxisValue, CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyPage, FamilyVariant, FamilyView,
+    LocalText, MediaKind, ProductMedia, ProductTexts, ProductView,
 };
 
 use crate::catalog::{decode_cursor, is_uuid_text, on_sale, product_columns, resolve_limit, view};
+use crate::media_route::path_of;
 use crate::service::{internal, Service};
 
 /// The members of the families whose ids the CTE `page (id)` holds, one row each; a family with
-/// no member is one row without a product.
+/// no member is one row without a product. `$media` is an expression over `p`, a JSON array of
+/// [`StoredMedia`] or null.
 macro_rules! family_select {
-    ($description:literal, $texts:literal) => {
+    ($description:literal, $texts:literal, $media:expr) => {
         concat!(
             "SELECT k.id AS family_id, f.id IS NOT NULL AS grouped, COALESCE(f.source, p.source) AS family_source, \
                     COALESCE(f.name, p.title) AS family_name, m.axes::text AS axes, \
                     d.vat_rate_bp, c.reference AS category, c.name_pl AS category_pl, c.name_en AS category_en, \
                     d.title_pl, d.title_en, ",
             $texts,
-            ", COALESCE(",
+            ", ",
+            $media,
+            "::text AS media, COALESCE(",
             on_sale!(),
             ", false) AS on_sale, ",
             product_columns!($description),
@@ -31,6 +35,14 @@ macro_rules! family_select {
              LEFT JOIN store.product_details d ON d.product_id = p.id \
              LEFT JOIN store.categories c ON c.id = d.category_id "
         )
+    };
+}
+
+/// One row of `store.product_media pm` as JSON.
+macro_rules! media_json {
+    () => {
+        "json_build_object('sha256', pm.sha256, 'kind', pm.kind, \
+                           'alt', json_build_object('pl', pm.alt_pl, 'en', pm.alt_en))"
     };
 }
 
@@ -53,7 +65,16 @@ const LIST_SQL: &str = concat!(
            ORDER BY p.id LIMIT $2) \
        ) u ORDER BY id LIMIT $2 \
      ) ",
-    family_select!("''", "NULL::text AS description_pl, NULL::text AS description_en"),
+    family_select!(
+        "''",
+        "NULL::text AS description_pl, NULL::text AS description_en",
+        concat!(
+            "(SELECT json_build_array(",
+            media_json!(),
+            ") FROM store.product_media pm WHERE pm.product_id = p.id AND pm.kind = 'image' \
+              ORDER BY pm.position LIMIT 1)"
+        )
+    ),
     "WHERE ",
     on_sale!(),
     " ORDER BY k.id, p.id"
@@ -65,17 +86,33 @@ const GET_SQL: &str = concat!(
                        (SELECT family_id FROM store.family_members WHERE product_id = $1), \
                        (SELECT id FROM store.products WHERE id = $1)) AS id \
      ) ",
-    family_select!("p.description", "d.description_pl, d.description_en"),
+    family_select!(
+        "p.description",
+        "d.description_pl, d.description_en",
+        concat!(
+            "(SELECT json_agg(",
+            media_json!(),
+            " ORDER BY pm.position) FROM store.product_media pm WHERE pm.product_id = p.id)"
+        )
+    ),
     "WHERE k.id IS NOT NULL ORDER BY p.id"
 );
 
-/// A product of a family that is on sale.
+#[derive(serde::Deserialize)]
+struct StoredMedia {
+    sha256: String,
+    kind: MediaKind,
+    alt: LocalText,
+}
+
+/// A product of a family that is on sale. For a card `media` is its first picture alone.
 struct Variant {
     product: ProductView,
     axes: Vec<AxisValue>,
     texts: ProductTexts,
     category: Option<Category>,
     vat_rate_bp: Option<u32>,
+    media: Vec<ProductMedia>,
 }
 
 /// `texts` are those of a product standing alone. A product of a group that is not on sale leaves
@@ -110,6 +147,11 @@ impl Family {
 
     fn into_card(self) -> FamilyCard {
         let shown = self.shown();
+        let mut media = self.variants.iter().flat_map(|v| &v.media);
+        let image = media.find(|m| m.kind == MediaKind::Image).map(|m| CardImage {
+            path: m.path.clone(),
+            alt: m.alt.clone(),
+        });
         FamilyCard {
             id: self.id,
             source: self.source,
@@ -119,6 +161,7 @@ impl Family {
             badge: shown.badge,
             tags: Vec::new(),
             category: shown.category,
+            image,
             variants: self.variants.into_iter().map(card_variant).collect(),
         }
     }
@@ -145,6 +188,7 @@ impl Family {
                     axes: v.axes,
                     texts: v.texts,
                     vat_rate_bp: v.vat_rate_bp,
+                    media: v.media,
                 })
                 .collect(),
         }
@@ -183,6 +227,16 @@ fn texts(row: &PgRow) -> Result<ProductTexts, sqlx::Error> {
     })
 }
 
+fn product_media(json: &str) -> Result<Vec<ProductMedia>, Error> {
+    let stored: Vec<StoredMedia> = serde_json::from_str(json).map_err(internal)?;
+    let shown = stored.into_iter().map(|m| ProductMedia {
+        path: path_of(&m.sha256),
+        kind: m.kind,
+        alt: m.alt,
+    });
+    Ok(shown.collect())
+}
+
 fn variant(row: &PgRow) -> Result<Variant, Error> {
     let get = || -> Result<_, sqlx::Error> {
         let product = (
@@ -205,9 +259,10 @@ fn variant(row: &PgRow) -> Result<Variant, Error> {
         let category = category.map(|reference| Category { reference, name });
         let axes: Option<String> = row.try_get("axes")?;
         let vat: Option<i32> = row.try_get("vat_rate_bp")?;
-        Ok((product, axes, texts(row)?, category, vat))
+        let media: Option<String> = row.try_get("media")?;
+        Ok((product, axes, texts(row)?, category, vat, media))
     };
-    let (product, axes, texts, category, vat) = get().map_err(internal)?;
+    let (product, axes, texts, category, vat, media) = get().map_err(internal)?;
     Ok(Variant {
         product: view(product)?,
         axes: match axes {
@@ -217,6 +272,10 @@ fn variant(row: &PgRow) -> Result<Variant, Error> {
         texts,
         category,
         vat_rate_bp: vat.map(u32::try_from).transpose().map_err(internal)?,
+        media: match media {
+            Some(json) => product_media(&json)?,
+            None => Vec::new(),
+        },
     })
 }
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use opsapi::{Identity, Status};
 use storeapi::{
-    AxisValue, CartLine, Category, LocalText, Offer, PriceSource, ProductDecl, ProductGroup, ProductKind, ProductTexts,
-    StockLevel,
+    AxisValue, CartLine, Category, LocalText, MediaDecl, Offer, PriceSource, ProductDecl, ProductGroup, ProductKind,
+    ProductTexts, StockLevel,
 };
 
 use crate::admin::{StoreAdmin, REFUND};
@@ -211,6 +211,25 @@ pub(crate) fn glb_base64_of(len: usize) -> String {
 #[doc(hidden)]
 pub fn conformance_upload_media_rejected(len: usize) -> bool {
     rejected(|svc| async move { svc.upload_media(glb_base64_of(len)).await })
+}
+
+/// Drives one text argument of `replace_media`, named by its path on the wire.
+#[doc(hidden)]
+pub fn conformance_replace_media_field_rejected(field: &str, len: usize) -> bool {
+    let (mut source, mut external_ref) = (FEED.to_owned(), "r".to_owned());
+    let mut entry = MediaDecl {
+        sha256: text(storeapi::MEDIA_SHA256_BYTES),
+        alt: LocalText::default(),
+    };
+    match field {
+        "source" => source = text(len),
+        "external_ref" => external_ref = text(len),
+        "media.sha256" => entry.sha256 = text(len),
+        "media.alt.pl" => entry.alt.pl = Some(text(len)),
+        "media.alt.en" => entry.alt.en = Some(text(len)),
+        other => panic!("no replace_media field {other:?}"),
+    }
+    rejected(|svc| async move { svc.replace_media(source, external_ref, vec![entry]).await })
 }
 
 #[doc(hidden)]

@@ -135,4 +135,4 @@ impl Service {
 
 #[cfg(test)]
 #[path = "media_tests.rs"]
-mod tests;
+pub(crate) mod tests;

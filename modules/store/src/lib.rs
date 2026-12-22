@@ -18,6 +18,7 @@ mod families;
 mod family_reads;
 mod fulfillment;
 mod media;
+mod media_lists;
 mod media_route;
 mod media_types;
 mod orders;
@@ -378,6 +379,7 @@ impl Module for StoreModule {
             .sql(families::FAMILY_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
+            .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
             .sql(prices::PRICE_TABLES_DDL)
             .sql(prices::PRICE_FUNCTIONS_DDL)
             .index(
