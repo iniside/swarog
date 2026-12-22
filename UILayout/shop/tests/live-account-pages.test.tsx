@@ -19,6 +19,13 @@ function shop({ book = [] as SavedAddress[], readOnly = true } = {}) {
     profile: { contact_email: 'ann@example.com', contact_email_read_only: readOnly, contact_email_verified_at: null, first_name: 'Ann', last_name: '', phone: '', language: 'pl', nickname: 'kept' } as Record<string, unknown>,
     /** The status the next write answers instead. */
     refuse: 0,
+    /** The server's words beside a refusal. */
+    words: '',
+    /** Holds the answer of the next write until released. */
+    hold: undefined as Promise<void> | undefined,
+    /** How many writes are carried out with their answer lost, and whether reads fail. */
+    lost: 0,
+    down: false,
     writes: [] as { method: string; url: string; body: unknown }[],
   };
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -26,13 +33,23 @@ function shop({ book = [] as SavedAddress[], readOnly = true } = {}) {
     if (url.startsWith('/accounts/session/')) return json({ user_id: 'ann', token: 'access', access_expires_in_secs: 900 });
     const method = init.method ?? 'GET';
     expect((init.headers as Record<string, string>)['X-Api-Key']).toBe('browser-key');
+    if (method === 'GET' && server.down) throw new TypeError('timed out');
     if (method === 'GET') return json(url === '/accounts/customer-profile' ? server.profile : server.book);
-    const body = init.body ? (JSON.parse(init.body as string) as { details?: object }) : undefined;
+    const body = init.body ? (JSON.parse(init.body as string) as { details?: object; entry?: object }) : undefined;
     server.writes.push({ method, url, body });
+    const held = server.hold;
+    server.hold = undefined;
+    await held;
     if (server.refuse) {
       const status = server.refuse;
       server.refuse = 0;
-      return json({}, status);
+      return json({ err: server.words }, status);
+    }
+    const entry = (body as { entry?: SavedAddress } | undefined)?.entry;
+    if (method === 'POST' && entry) server.book = [...server.book, { ...entry, id: `new-${server.writes.length}` }];
+    if (server.lost > 0) {
+      server.lost -= 1;
+      throw new TypeError('timed out');
     }
     if (body?.details) Object.assign(server.profile, body.details);
     if (method === 'DELETE') {
@@ -95,6 +112,130 @@ describe('the profile page', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.parentElement).toBe(document.activeElement);
     expect(field('Phone').value).toBe('+48 600');
+  });
+});
+
+describe('what arrives late', () => {
+  const later = () => {
+    let release = () => {};
+    return { held: new Promise<void>((done) => (release = done)), release: () => act(async () => release()) };
+  };
+  const fillAddress = () => {
+    for (const [label, value] of [['Recipient', 'Ann'], ['Street and number', 'Prosta 2'], ['Postal code', '00-002'], ['City', 'Lodz']] as const) fill(label, value);
+  };
+
+  it('a save that was cancelled leaves the next dialog and its typing alone', async () => {
+    const server = shop({ book: [saved('a', true)] });
+    await open('/account/addresses');
+    await screen.findByText('Label a');
+    press('Add address');
+    fillAddress();
+    const slow = later();
+    server.hold = slow.held;
+    press('Save');
+    press('Cancel');
+    press('Add address');
+    fill('Recipient', 'Bob');
+    await slow.release();
+    await screen.findByText('Ann');
+    expect(field('Recipient').value).toBe('Bob');
+  });
+
+  it('a delete that was cancelled leaves the next confirmation open', async () => {
+    const server = shop({ book: [saved('a', true), saved('b')] });
+    await open('/account/addresses');
+    await screen.findByText('Label b');
+    press('Delete the address Label a');
+    const slow = later();
+    server.hold = slow.held;
+    const dialog = () => screen.getByRole('dialog', { name: 'Delete this address?' });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    press('Delete the address Label b');
+    await slow.release();
+    await waitFor(() => expect(screen.queryByText('Label a')).toBeNull());
+    expect(dialog().textContent).toContain('Label b');
+  });
+
+  it('an add whose answer was lost is found in the list and not offered again', async () => {
+    const server = shop();
+    await open('/account/addresses');
+    await screen.findByText('No saved addresses yet');
+    press('Add address');
+    fillAddress();
+    server.lost = 1;
+    await act(async () => void press('Save'));
+    await screen.findByText('Ann');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.writes).toHaveLength(1);
+  });
+
+  it('an add in doubt is not sent again until the list can be read', async () => {
+    const server = shop();
+    await open('/account/addresses');
+    await screen.findByText('No saved addresses yet');
+    press('Add address');
+    fillAddress();
+    server.lost = 1;
+    server.down = true;
+    await act(async () => void press('Save'));
+    await screen.findByRole('alert');
+    await act(async () => void press('Save'));
+    expect(server.writes).toHaveLength(1);
+    server.down = false;
+    await act(async () => void press('Save'));
+    await screen.findByText('Ann');
+    expect(server.writes).toHaveLength(1);
+  });
+
+  it('an add in doubt is brought up to what the form says once it is found', async () => {
+    const server = shop();
+    await open('/account/addresses');
+    await screen.findByText('No saved addresses yet');
+    press('Add address');
+    fillAddress();
+    server.lost = 1;
+    server.down = true;
+    await act(async () => void press('Save'));
+    await screen.findByRole('alert');
+    fill('Street and number', 'Krzywa 9');
+    server.down = false;
+    await act(async () => void press('Save'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.writes.map((w) => w.method)).toEqual(['POST', 'PUT']);
+    expect(server.writes[1]).toMatchObject({ url: '/shipping/addresses/new-1', body: { entry: { address: { line1: 'Krzywa 9' } } } });
+  });
+
+  it('a saved profile keeps what was typed while it was on its way', async () => {
+    const server = shop();
+    await open('/account/profile');
+    await screen.findByLabelText('First name');
+    fill('First name', ' Anna ');
+    const slow = later();
+    server.hold = slow.held;
+    press('Save');
+    fill('Last name', 'Smith');
+    await slow.release();
+    await waitFor(() => expect(field('First name').value).toBe('Anna'));
+    expect(field('Last name').value).toBe('Smith');
+    expect(screen.queryByText('Your profile is saved.')).toBeNull();
+  });
+
+  it.each([
+    ['phone is not a phone number', 'Phone', 'Use only digits'],
+    ['contact email too long', 'Contact email', 'This is too long.'],
+    ['contact email is not an email address', 'Contact email', 'does not look like'],
+  ])('the refusal "%s" marks its field', async (words, label, said) => {
+    const server = shop({ readOnly: false });
+    await open('/account/profile');
+    await screen.findByLabelText('First name');
+    fill('Phone', '+-');
+    server.refuse = 400;
+    server.words = words;
+    await act(async () => void press('Save'));
+    await waitFor(() => expect(document.activeElement).toBe(field(label)));
+    expect(field(label).getAttribute('aria-invalid')).toBe('true');
+    expect(document.body.textContent).toContain(said);
   });
 });
 

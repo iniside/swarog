@@ -6,7 +6,7 @@ import { buttonClass } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { NotFound } from '../../app/StateView';
 import { useText } from '../../i18n/core';
-import { statusOf } from './api';
+import { Refused, statusOf } from './api';
 import { returnPath } from './rules';
 import { useAccount } from './session';
 import { useSignOut, SignOutButton } from './SignOut';
@@ -21,9 +21,10 @@ export type Errors = Partial<Record<string, string>>;
 
 /**
  * A form that stays on its page: a wrong field takes the focus, a refusal by the server takes it to the
- * alert, and what was typed stays. `save` rejects with the refusal.
+ * alert, and what was typed stays. `save` rejects with the refusal; `refused` may answer the fields it is
+ * about, and the first of them takes the focus instead of the alert.
  */
-export function useSaveForm({ check, save, saved, refused }: { check: () => Errors; save: () => Promise<unknown>; saved: () => void; refused: (status: number) => void }) {
+export function useSaveForm({ check, save, saved, refused }: { check: () => Errors; save: () => Promise<unknown>; saved: () => void; refused: (status: number, reason: string) => Errors | void }) {
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<number>();
   const [busy, setBusy] = useState(false);
@@ -50,8 +51,12 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
       await save();
     } catch (error) {
       setStatus(statusOf(error));
-      setAttempt((n) => n + 1);
-      refused(statusOf(error));
+      const about = refused(statusOf(error), error instanceof Refused ? error.reason : '') ?? {};
+      const wrong = Object.keys(about).find((id) => about[id]);
+      if (wrong) {
+        setErrors(about);
+        document.getElementById(wrong)?.focus();
+      } else setAttempt((n) => n + 1);
       return;
     } finally {
       setBusy(false);

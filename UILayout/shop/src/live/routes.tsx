@@ -2,6 +2,10 @@ import type { RouteObject } from 'react-router';
 import { NotFound } from '../app/StateView';
 import { Account, Overview } from './account/Account';
 import { AddressesPage } from './account/AddressesPage';
+import { DeletePage } from './account/DeletePage';
+import { Goodbye } from './account/Goodbye';
+import { PasswordPage } from './account/PasswordPage';
+import { SessionsPage } from './account/SessionsPage';
 import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
@@ -18,6 +22,7 @@ export const routes: RouteObject[] = [
       { path: '/product/:id', element: <Product /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },
+      { path: '/goodbye', element: <Goodbye /> },
       {
         path: '/account',
         element: <Account />,
@@ -25,6 +30,9 @@ export const routes: RouteObject[] = [
           { index: true, element: <Overview /> },
           { path: 'profile', element: <ProfilePage /> },
           { path: 'addresses', element: <AddressesPage /> },
+          { path: 'sessions', element: <SessionsPage /> },
+          { path: 'password', element: <PasswordPage /> },
+          { path: 'delete', element: <DeletePage /> },
         ],
       },
       { path: '*', element: <NotFound /> },

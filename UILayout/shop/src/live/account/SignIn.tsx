@@ -1,16 +1,20 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
+import { Banner } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
 import { useText } from '../../i18n/core';
 import { SignedOutOnly, useAuthForm } from './Form';
 import { AuthFrame, PasswordInput } from './Frame';
 import { isAddress } from './rules';
-import { session } from './session';
+import { securityText } from './securityText';
+import { session, useAccount } from './session';
 import { accountText } from './text';
 
 export function SignIn() {
   const text = useText(accountText);
+  const security = useText(securityText);
+  const { note } = useAccount();
   const { state } = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,6 +36,13 @@ export function SignIn() {
     <SignedOutOnly busy={form.busy}>
       <AuthFrame title={text.signIn} lead={text.signInLead}>
         <form noValidate onSubmit={(event) => void form.submit(event)} className="flex max-w-md flex-col gap-4">
+          {note === 'passwordUnanswered' && (
+            <div role="alert">
+              <Banner tone="warning" title={security.maybeChanged}>
+                {security.maybeChangedBody}
+              </Banner>
+            </div>
+          )}
           {form.alert}
           <Input id="email" name="email" type="email" autoComplete="username" required label={text.email} value={email} error={form.errors.email} onChange={(e) => setEmail(e.target.value)} />
           <PasswordInput id="password" name="password" autoComplete="current-password" required label={text.password} value={password} error={form.errors.password} onChange={(e) => setPassword(e.target.value)} />

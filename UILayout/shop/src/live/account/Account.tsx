@@ -8,6 +8,7 @@ import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
+import { securityText } from './securityText';
 import { session, useAccount } from './session';
 import { SignOutButton, useSignOut } from './SignOut';
 import { accountText } from './text';
@@ -15,10 +16,11 @@ import { accountText } from './text';
 /** The frame the account pages live in: only a signed-in customer gets past it. */
 export function Account() {
   const text = useText(accountText);
-  const { status, userId } = useAccount();
+  const { status, userId, note } = useAccount();
   const { pathname, search } = useLocation();
   if (status === 'off') return <NotFound />;
   if (status === 'checking') return <Skeleton className="h-64 w-full" label={text.checking} />;
+  if (status === 'signedOut' && (note === 'deleted' || note === 'deleteUnanswered')) return <Navigate to="/goodbye" replace state={{ note }} />;
   if (status === 'signedOut') return <Navigate to="/signin" replace state={{ from: pathname + search }} />;
   if (status === 'unreachable') {
     return (
@@ -32,12 +34,16 @@ export function Account() {
 
 function Pages() {
   const text = useText(pagesText);
+  const security = useText(securityText);
   const { pathname } = useLocation();
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
     { id: '/account/profile', label: text.profile },
     { id: '/account/addresses', label: text.addresses },
+    { id: '/account/sessions', label: security.sessions },
+    { id: '/account/password', label: security.password },
+    { id: '/account/delete', label: security.deletion },
   ].map((item) => ({ ...item, current: path === item.id }));
   return (
     <div className="grid gap-6 lg:grid-cols-4 lg:gap-10 xl:grid-cols-5">

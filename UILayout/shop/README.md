@@ -45,7 +45,8 @@ To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute p
 `/config.json` itself from `SHOP_APP_API_KEY` (default: the dev key).
 
 Sign-in and registration (`src/live/account/`) use the server's shop session routes
-(`docs/reference/accounts-oidc.md`); a server without them shows no sign-in link.
+(`docs/reference/accounts-oidc.md`); a server without them shows no sign-in link. A signed-in customer has pages for
+the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.

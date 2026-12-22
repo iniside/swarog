@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Input, Select } from '@kovan/ds/components/Field';
@@ -31,7 +31,10 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
   const text = useText(pagesText);
   const [details, setDetails] = useState(loaded.details);
   const [done, setDone] = useState(false);
+  // Whether anything was typed since the save that is on its way.
+  const typed = useRef(false);
   const change = (key: keyof Details) => (event: { target: { value: string } }) => {
+    typed.current = true;
     setDone(false);
     setDetails((now) => ({ ...now, [key]: event.target.value }));
   };
@@ -55,9 +58,23 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
         phone: tooLong(to.phone, 32) ? text.tooLong : /^[0-9 +\-./()]*$/.test(to.phone) ? undefined : text.phoneInvalid,
       };
     },
-    save: async () => setDetails((await saveProfile(cleaned())).details),
-    saved: () => setDone(true),
-    refused: () => {},
+    save: async () => {
+      const sent = details;
+      typed.current = false;
+      const held = (await saveProfile(cleaned())).details;
+      // What was typed meanwhile stays; every other field shows what the server holds.
+      setDetails((now) => Object.fromEntries(Object.entries(held).map(([key, value]) => [key, now[key as keyof Details] === sent[key as keyof Details] ? value : now[key as keyof Details]])) as unknown as Details);
+    },
+    saved: () => setDone(!typed.current),
+    // The server's words name the field first.
+    refused: (status, reason) => {
+      if (status !== 400) return;
+      const long = reason.endsWith('too long');
+      if (reason.startsWith('phone')) return { phone: long ? text.tooLong : text.phoneInvalid };
+      if (reason.startsWith('contact email') && !loaded.emailReadOnly) return { contact_email: long ? text.tooLong : text.emailInvalid };
+      if (reason.startsWith('first name')) return { first_name: long ? text.tooLong : text.rejectedBody };
+      if (reason.startsWith('last name')) return { last_name: long ? text.tooLong : text.rejectedBody };
+    },
   });
 
   return (

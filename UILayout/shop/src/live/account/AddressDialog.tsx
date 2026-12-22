@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Checkbox } from '@kovan/ds/components/Choice';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
 import { Modal } from '@kovan/ds/components/Overlay';
 import { useText } from '../../i18n/core';
-import { addAddress, updateAddress } from './addresses';
+import { addAddress, listAddresses, updateAddress } from './addresses';
 import type { Address, Entry, SavedAddress } from './addresses';
+import { Refused, statusOf } from './api';
 import { useSaveForm } from './Form';
 import { pagesText, refusalBody, tooLong } from './pagesText';
 import { clean } from './rules';
@@ -30,8 +31,13 @@ function draftOf(saved?: SavedAddress): Record<Key, string> {
   return Object.fromEntries(KEYS.map((key) => [key, (key === 'label' ? saved?.label : address[key]) ?? ''])) as Record<Key, string>;
 }
 
-/** `existing` is absent for a new address; `first` when the book is empty. */
-export function AddressDialog({ existing, first, onClose, onSaved, onRefused }: { existing?: SavedAddress; first: boolean; onClose: () => void; onSaved: () => void; onRefused: (status: number) => void }) {
+const lost = (error: unknown) => statusOf(error) === 0 || statusOf(error) >= 500;
+
+/** Whether `saved` holds what `sent` holds. */
+const holds = (saved: SavedAddress, sent: Entry) => saved.label === sent.label && KEYS.every((key) => key === 'label' || saved.address[key] === sent.address[key]);
+
+/** `existing` is absent for a new address; `known` are the ids listed when it opened; `first` when the book is empty. */
+export function AddressDialog({ existing, known, first, onClose, onSaved, onRefused }: { existing?: SavedAddress; known: string[]; first: boolean; onClose: () => void; onSaved: () => void; onRefused: (status: number) => void }) {
   const text = useText(pagesText);
   const [draft, setDraft] = useState(() => draftOf(existing));
   const [asDefault, setAsDefault] = useState(existing?.is_default ?? false);
@@ -52,6 +58,40 @@ export function AddressDialog({ existing, first, onClose, onSaved, onRefused }: 
     return { label, address: { ...address, country: address.country.toUpperCase() }, is_default: asDefault };
   };
 
+  // The form as it is now, for a save that goes on after the customer typed again.
+  const current = useRef(entry);
+  current.current = entry;
+  // An add without an answer may be in the book already: until a read says, it is not sent again.
+  const unanswered = useRef<{ entry: Entry; known: string[] }>(undefined);
+  /** The entry an unanswered add left in the book: from then on this dialog edits it. */
+  const landed = useRef<SavedAddress>(undefined);
+  const arrived = async () => {
+    const before = unanswered.current!;
+    landed.current = (await listAddresses()).find((saved) => !before.known.includes(saved.id) && holds(saved, before.entry));
+    unanswered.current = undefined;
+    return landed.current;
+  };
+  /** Nothing is reported saved until the book holds what the form says. */
+  const bringUpToDate = async (saved: SavedAddress) => {
+    const now = current.current();
+    if (!holds(saved, now) || (now.is_default && !saved.is_default)) await updateAddress(saved.id, now);
+  };
+  const add = async () => {
+    // A failed read leaves the add in doubt and unsent.
+    if (unanswered.current) await arrived().catch(() => Promise.reject(new Refused(0)));
+    if (landed.current) return bringUpToDate(landed.current);
+    const sent = { entry: entry(), known };
+    try {
+      await addAddress(sent.entry);
+    } catch (error) {
+      if (!lost(error)) throw error;
+      unanswered.current = sent;
+      const found = await arrived().catch(() => undefined);
+      if (!found) throw error;
+      await bringUpToDate(found);
+    }
+  };
+
   const form = useSaveForm({
     check: () =>
       Object.fromEntries(
@@ -63,9 +103,9 @@ export function AddressDialog({ existing, first, onClose, onSaved, onRefused }: 
           return [`address-${key}`, tooLong(value, bytes) ? text.tooLong : undefined];
         }),
       ),
-    save: () => (existing ? updateAddress(existing.id, entry()) : addAddress(entry())),
+    save: () => (existing ? updateAddress(existing.id, entry()) : add()),
     saved: onSaved,
-    refused: onRefused,
+    refused: (status) => onRefused(status),
   });
 
   return (

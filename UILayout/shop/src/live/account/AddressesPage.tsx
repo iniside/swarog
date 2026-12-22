@@ -1,62 +1,47 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Modal } from '@kovan/ds/components/Overlay';
 import { Empty, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
-import type { Async } from '../../lib/useAsync';
 import { AddressDialog } from './AddressDialog';
 import { deleteAddress, listAddresses, MAX_ADDRESSES, updateAddress } from './addresses';
 import type { SavedAddress } from './addresses';
 import { statusOf } from './api';
 import { pagesText, refusalBody } from './pagesText';
-
-/** The book; reading it again keeps the list on the page. */
-function useAddresses() {
-  const [state, setState] = useState<Async<SavedAddress[]>>({ status: 'loading' });
-  const read = useCallback(
-    () =>
-      listAddresses().then(
-        (data) => setState({ status: 'ready', data }),
-        (error) => setState((now) => (now.status === 'ready' ? now : { status: 'error', error })),
-      ),
-    [],
-  );
-  useEffect(() => void read(), [read]);
-  const retry = () => {
-    setState({ status: 'loading' });
-    void read();
-  };
-  return { state, read, retry };
-}
+import { useList } from './useList';
 
 const nameOf = (saved: SavedAddress) => saved.label || `${saved.address.line1}, ${saved.address.city}`;
 
 export function AddressesPage() {
   const text = useText(pagesText);
-  const { state, read, retry } = useAddresses();
-  const [editing, setEditing] = useState<SavedAddress | 'new'>();
-  const [removing, setRemoving] = useState<SavedAddress>();
+  const { state, read, retry } = useList(listAddresses);
+  // A dialog's answer may arrive after it was cancelled and another opened: each acts on its own `turn` only.
+  const turns = useRef(0);
+  const [editing, setEditing] = useState<{ what: SavedAddress | 'new'; turn: number }>();
+  const [removing, setRemoving] = useState<{ saved: SavedAddress; turn: number; busy: boolean }>();
   const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(0);
   const count = state.status === 'ready' ? state.data.length : 0;
 
   const open = (what: SavedAddress | 'new') => {
     setNotice('');
-    setEditing(what);
+    setEditing({ what, turn: ++turns.current });
   };
 
-  /** Another tab may have changed the book: after a NotFound it is read again. */
-  const refused = (status: number) => {
+  const closeEditing = (turn: number) => setEditing((now) => (now?.turn === turn ? undefined : now));
+
+  /** Another tab may have changed the book, and a save without an answer may have happened: it is read again. */
+  const refused = (turn: number, status: number) => {
     if (status === 404) {
-      setEditing(undefined);
+      closeEditing(turn);
       setNotice(text.gone);
     }
-    if (status === 404 || status === 409) void read();
+    if (status === 404 || status === 409 || status === 0 || status >= 500) void read();
   };
 
   async function change(action: () => Promise<unknown>) {
-    setBusy(true);
+    setBusy((n) => n + 1);
     setNotice('');
     try {
       await action();
@@ -66,8 +51,13 @@ export function AddressesPage() {
       else setNotice(`${text.changeFailed}. ${refusalBody(text, status)}`);
     }
     await read();
-    setBusy(false);
-    setRemoving(undefined);
+    setBusy((n) => n - 1);
+  }
+
+  async function remove({ saved, turn }: { saved: SavedAddress; turn: number }) {
+    setRemoving({ saved, turn, busy: true });
+    await change(() => deleteAddress(saved.id));
+    setRemoving((now) => (now?.turn === turn ? undefined : now));
   }
 
   const add = (
@@ -116,14 +106,14 @@ export function AddressesPage() {
                       {!saved.is_default && (
                         <Button
                           variant="ghost"
-                          disabled={busy}
+                          disabled={busy > 0}
                           aria-label={text.makeDefaultLabel(nameOf(saved))}
                           onClick={() => void change(() => updateAddress(saved.id, { label: saved.label, address: saved.address, is_default: true }))}
                         >
                           {text.makeDefault}
                         </Button>
                       )}
-                      <Button variant="ghost" aria-label={text.removeLabel(nameOf(saved))} onClick={() => setRemoving(saved)}>
+                      <Button variant="ghost" aria-label={text.removeLabel(nameOf(saved))} onClick={() => setRemoving({ saved, turn: ++turns.current, busy: false })}>
                         {text.remove}
                       </Button>
                     </div>
@@ -136,12 +126,14 @@ export function AddressesPage() {
       </StateView>
       {editing && (
         <AddressDialog
-          existing={editing === 'new' ? undefined : editing}
-          first={editing === 'new' && count === 0}
+          key={editing.turn}
+          existing={editing.what === 'new' ? undefined : editing.what}
+          known={state.status === 'ready' ? state.data.map((saved) => saved.id) : []}
+          first={editing.what === 'new' && count === 0}
           onClose={() => setEditing(undefined)}
-          onRefused={refused}
+          onRefused={(status) => refused(editing.turn, status)}
           onSaved={() => {
-            setEditing(undefined);
+            closeEditing(editing.turn);
             void read();
           }}
         />
@@ -156,7 +148,7 @@ export function AddressesPage() {
             <Button variant="ghost" onClick={() => setRemoving(undefined)}>
               {text.cancel}
             </Button>
-            <Button variant="danger" loading={busy} onClick={() => removing && void change(() => deleteAddress(removing.id))}>
+            <Button variant="danger" loading={removing?.busy} onClick={() => removing && void remove(removing)}>
               {text.remove}
             </Button>
           </>
@@ -164,7 +156,7 @@ export function AddressesPage() {
       >
         {removing && (
           <p>
-            {text.deleteBody(nameOf(removing))} {removing.is_default && count > 1 && text.deleteDefault}
+            {text.deleteBody(nameOf(removing.saved))} {removing.saved.is_default && count > 1 && text.deleteDefault}
           </p>
         )}
       </Modal>

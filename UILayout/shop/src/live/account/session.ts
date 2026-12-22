@@ -10,13 +10,23 @@ const TIMEOUT_MS = 15_000;
 // Short enough that a repeat still arrives inside the server's 30 s reuse grace.
 const REFRESH_TIMEOUT_MS = 8_000;
 const CHANNEL = 'kovan-session';
+// A flag only, nothing about the user: a deletion may have happened and this tab was not told.
+const DOUBT = 'kovan-delete-unanswered';
 
 /** `off`: this server has no accounts. `unreachable`: it did not say who the visitor is. */
 export type Status = 'checking' | 'signedOut' | 'signedIn' | 'off' | 'unreachable';
 
+/** Why this tab was signed out, for the page it lands on. */
+export type Note = 'deleted' | 'deleteUnanswered' | 'passwordUnanswered';
+
+export type Deletion = number | 'kept' | 'unknown';
+
 export interface AccountState {
   status: Status;
   userId: string;
+  /** The session this tab is signed in with, as `listSessions` names it. */
+  sid?: string;
+  note?: Note;
 }
 
 /** An answer of 0 is a request nobody answered. */
@@ -27,13 +37,23 @@ export class SessionError extends Error {
   }
 }
 
-type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout';
+type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout' | 'password';
 
-async function call(route: Route, body: object, timeout = TIMEOUT_MS): Promise<{ status: number; data: unknown }> {
+/** The access token is a JWT; its `sid` claim names the session. */
+function sidOf(access: string): string | undefined {
+  try {
+    const { sid } = JSON.parse(atob(access.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/'))) as { sid?: unknown };
+    return typeof sid === 'string' ? sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function call(route: Route, body: object, timeout = TIMEOUT_MS, bearer?: string): Promise<{ status: number; data: unknown }> {
   try {
     const response = await fetch(`/accounts/session/${route}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Swarog-Session': '1' },
+      headers: { 'Content-Type': 'application/json', 'X-Swarog-Session': '1', ...(bearer && { Authorization: `Bearer ${bearer}` }) },
       body: JSON.stringify(body),
       credentials: 'same-origin',
       signal: AbortSignal.timeout(timeout),
@@ -53,9 +73,28 @@ export function createSession() {
   let started = false;
   const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CHANNEL);
 
-  function drop(status: 'signedOut' | 'off') {
+  // Kept in the tab's storage too, so it outlives a reload.
+  let doubted = false;
+  function doubt(now?: boolean): boolean {
+    try {
+      if (now === true) sessionStorage.setItem(DOUBT, '1');
+      else if (now === false) sessionStorage.removeItem(DOUBT);
+      else doubted ||= sessionStorage.getItem(DOUBT) !== null;
+    } catch {
+      // Memory alone then.
+    }
+    if (now !== undefined) doubted = now;
+    return doubted;
+  }
+
+  function drop(status: 'signedOut' | 'off', note?: Note) {
+    // However the session is found gone while a deletion is in doubt, the page it lands on says so.
+    if (status === 'signedOut' && state.getState().status !== 'signedOut' && doubt()) {
+      note ??= 'deleteUnanswered';
+      doubt(false);
+    }
     token = '';
-    state.setState({ status, userId: '' });
+    state.setState({ status, userId: '', sid: undefined, ...(note && { note }) });
   }
 
   /** The status an answer stands for: a 200 without a session is a failed answer. */
@@ -64,27 +103,45 @@ export function createSession() {
     const { user_id: userId, token: access } = (answer.data ?? {}) as { user_id?: unknown; token?: unknown };
     if (typeof userId !== 'string' || userId === '' || typeof access !== 'string' || access === '') return 502;
     token = access;
-    state.setState({ status: 'signedIn', userId });
+    // A live session: the account was not deleted.
+    doubt(false);
+    state.setState({ status: 'signedIn', userId, sid: sidOf(access), note: undefined });
     return 200;
   }
 
-  const rotate = () =>
-    browserLock(async () => {
-      const ask = () => call('refresh', {}, REFRESH_TIMEOUT_MS);
-      let answer = await ask();
-      // A lost answer may have rotated the cookie: within the grace the old one gets the same successor, later it ends the session.
-      if (answer.status === 0) answer = await ask();
-      const status = adopt(answer);
-      if (status === 200) return status;
-      const wasSignedIn = state.getState().status === 'signedIn';
-      // Only these two answers say the session is gone; anything else keeps it.
-      if (status === 401) {
-        drop('signedOut');
-        if (wasSignedIn) channel?.postMessage('out');
-      } else if (status === 404) drop('off');
-      else if (!wasSignedIn) state.setState({ status: 'unreachable' });
-      return status;
+  /** One refresh, for a caller that holds the lock. `note` is kept when the server says the session is gone. */
+  async function renew(note?: Note): Promise<number> {
+    const ask = () => call('refresh', {}, REFRESH_TIMEOUT_MS);
+    let answer = await ask();
+    // A lost answer may have rotated the cookie: within the grace the old one gets the same successor, later it ends the session.
+    if (answer.status === 0) answer = await ask();
+    const status = adopt(answer);
+    if (status === 200) return status;
+    const wasSignedIn = state.getState().status === 'signedIn';
+    // Only these two answers say the session is gone; anything else keeps it.
+    if (status === 401) {
+      drop('signedOut', note);
+      if (wasSignedIn) channel?.postMessage('out');
+    } else if (status === 404) drop('off');
+    else if (!wasSignedIn) state.setState({ status: 'unreachable' });
+    return status;
+  }
+
+  const rotate = () => browserLock(() => renew());
+
+  /**
+   * For what ends the cookie's login: alone in the browser, so no late refresh with the old cookie
+   * clears the new one, and on a fresh session of the same user. A refresh that fails answers its
+   * status, and `task` does not run.
+   */
+  function alone<T>(task: (owner: string) => Promise<T>): Promise<T | number> {
+    const owner = state.getState().userId;
+    return browserLock(async () => {
+      const renewed = await renew();
+      if (renewed !== 200) return renewed;
+      return state.getState().userId === owner ? task(owner) : 401;
     });
+  }
 
   /** Calls within one tab share one refresh. */
   function refresh(): Promise<number> {
@@ -131,12 +188,72 @@ export function createSession() {
       return browserLock(async () => {
         const { status } = await call('logout', {});
         if (status === 204) {
+          doubt(false);
           drop('signedOut');
           channel?.postMessage('out');
         } else if (status === 404) drop('off');
         return status;
       });
     },
+
+    /**
+     * Answers the route's status; 200 is signed in with the new password. It is sent once: without an
+     * answer the old session may be dead and the new password may hold, so the tab signs out and says so.
+     */
+    changePassword(current: string, next: string, refused?: (reason: string) => void): Promise<number> {
+      return alone(async () => {
+        const answer = await call('password', { current_password: current, new_password: next }, TIMEOUT_MS, token);
+        const status = adopt(answer);
+        if (status === 200) channel?.postMessage('in');
+        // 503 is said before anything changes.
+        else if (status === 0 || status === 500 || status === 502 || status === 504) {
+          await call('logout', {});
+          drop('signedOut', 'passwordUnanswered');
+          channel?.postMessage('out');
+        } else {
+          refused?.(String((answer.data as { err?: unknown } | null | undefined)?.err ?? ''));
+          if (status === 401) await renew();
+        }
+        return status;
+      });
+    },
+
+    /**
+     * The one place that tells how a try at deleting the account ended. `request` erases it against the
+     * ticket; a number is the status of a try that ended before there was anything to send. 200 is signed
+     * out in every tab. Otherwise the status, or for a lost answer what the refresh after it told: `kept`,
+     * the account is still there. While a deletion is in doubt, every way to fail is `unknown`.
+     */
+    async deleteAccount(request: { key: string; ticket: string } | number): Promise<Deletion> {
+      const send = ({ key, ticket }: { key: string; ticket: string }) => alone<Deletion>(async (owner) => {
+        doubt(true);
+        let status = 0;
+        try {
+          const headers = { 'Content-Type': 'application/json', 'X-Api-Key': key, Authorization: `Bearer ${token}` };
+          const response = await fetch('/accounts/delete', { method: 'POST', headers, body: JSON.stringify({ ticket }), credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS) });
+          status = response.status;
+        } catch {
+          // No answer: the refresh below finds out.
+        }
+        if (status === 200) {
+          // The server refuses the erased user's cookie and clears it; a cookie of another sign-in since is left alone.
+          if ((await renew('deleted')) !== 401 && state.getState().userId === owner) {
+            drop('signedOut', 'deleted');
+            channel?.postMessage('out');
+          }
+        } else if (status === 0 || status >= 500) return (await renew()) === 200 ? 'kept' : 'unknown';
+        else {
+          doubt(false);
+          if (status === 401) await renew();
+        }
+        return status;
+      });
+      const outcome = typeof request === 'number' ? request : await send(request);
+      // An earlier deletion may have happened: the doubt is still kept, or this try has just spent it on signing out.
+      return outcome !== 200 && (doubt() || state.getState().note === 'deleteUnanswered') ? 'unknown' : outcome;
+    },
+
+    clearNote: () => state.setState({ note: undefined }),
 
     /** An operation as the signed-in user: a 401 refreshes once and repeats once. */
     async authorized(url: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {
