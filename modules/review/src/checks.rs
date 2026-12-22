@@ -42,6 +42,13 @@ pub(crate) const NOT_OPEN: &str = "merge request is not open";
 /// request, whether it names another merge request's or none.
 pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";
 
+/// What the draft ops answer for an id that is not a draft of the caller's on this merge request (NotFound):
+/// the same for another user's draft and for none.
+pub(crate) const NO_DRAFT: &str = "no draft with that id";
+
+/// What `save_draft` answers for a new draft past [`reviewapi::MAX_DRAFT_COMMENTS`] (Conflict).
+pub(crate) const DRAFTS_FULL: &str = "too many unsent draft comments on this merge request";
+
 pub(crate) const NO_REVISION_THREAD: &str = "no comment with that id on this revision";
 
 pub(crate) const REPLY_IS_NOT_A_THREAD: &str = "a reply does not start a thread";
@@ -241,6 +248,37 @@ pub(crate) fn comment_id(field: &str, id: &str) -> Result<String, Error> {
 
 pub(crate) fn revision_comment_id(field: &str, id: &str) -> Result<String, Error> {
     check_comment_id_with(field, id, NO_REVISION_THREAD)
+}
+
+/// Over [`MAX_ID_BYTES`] is Invalid; any other id that is not uuid text is [`NO_DRAFT`].
+pub(crate) fn draft_id(id: &str) -> Result<String, Error> {
+    if id.len() > MAX_ID_BYTES {
+        return Err(Error::invalid(id_over_cap("draft_id")));
+    }
+    if !is_uuid_text(id) {
+        return Err(Error::not_found(NO_DRAFT));
+    }
+    Ok(id.to_ascii_lowercase())
+}
+
+/// The input checks of a merge request comment, sent at once or saved as a draft; answers its canonical
+/// thread root, `None` for a top-level comment.
+pub(crate) fn check_comment(
+    body: &str,
+    file: &str,
+    line: i64,
+    side: &str,
+    revision: &str,
+    thread_root: &str,
+) -> Result<Option<String>, Error> {
+    check_comment_placement(body, file, line, side)?;
+    if !revision.is_empty() {
+        check_revision(revision)?;
+    }
+    if thread_root.is_empty() {
+        return Ok(None);
+    }
+    comment_id("thread_root", thread_root).map(Some)
 }
 
 pub(crate) fn check_comment_placement(body: &str, file: &str, line: i64, side: &str) -> Result<(), Error> {

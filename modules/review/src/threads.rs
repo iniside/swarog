@@ -5,8 +5,7 @@ use opsapi::Error;
 use reviewapi::{ReviewComment, TIMELINE_RESOLVED};
 
 use crate::checks::{
-    check_comment_placement, check_provenance, check_revision, comment_id as comment_id_of,
-    merge_request_id as merge_request_id_of, NOT_WRITER,
+    check_comment, check_provenance, comment_id as comment_id_of, merge_request_id as merge_request_id_of, NOT_WRITER,
 };
 use crate::internal;
 use crate::service::Service;
@@ -31,16 +30,8 @@ impl Service {
         agent_type: String,
     ) -> Result<ReviewComment, Error> {
         let id = merge_request_id_of(&merge_request_id)?;
-        check_comment_placement(&body, &file, line, &side)?;
+        let thread_root = check_comment(&body, &file, line, &side, &revision, &thread_root)?;
         check_provenance(&model, &agent_type)?;
-        if !revision.is_empty() {
-            check_revision(&revision)?;
-        }
-        let thread_root = if thread_root.is_empty() {
-            None
-        } else {
-            Some(comment_id_of("thread_root", &thread_root)?)
-        };
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;

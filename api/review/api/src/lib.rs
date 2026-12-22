@@ -25,11 +25,13 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 
 mod cleanup;
+mod drafts;
 mod rules;
 mod statuses;
 mod timeline;
 mod types;
 pub use cleanup::*;
+pub use drafts::*;
 pub use rules::*;
 pub use statuses::*;
 pub use timeline::*;
@@ -321,6 +323,55 @@ pub trait User: Send + Sync {
         model: String,
         agent_type: String,
     ) -> Result<ReviewComment, Error>;
+
+    /// Saves a comment only the caller sees, or with a `draft_id` replaces the body of that draft of theirs; an
+    /// edit ignores the other fields. A new draft's fields are checked as in [`User::comment`]. Nothing is
+    /// emitted and nobody is notified. Only an open merge request takes a draft or an edit, a reply included; on
+    /// a closed or merged one it is [`opsapi::Status::Conflict`], as is a new draft past
+    /// [`MAX_DRAFT_COMMENTS`]. A `draft_id` that is not one of the caller's on this merge request is
+    /// [`opsapi::Status::NotFound`], whoever asks.
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/drafts",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn save_draft(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        draft_id: String,
+        body: String,
+        file: String,
+        line: i64,
+        side: String,
+        revision: String,
+        thread_root: String,
+    ) -> Result<DraftComment, Error>;
+
+    /// Deletes a draft of the caller's, in every state of the merge request; one that is not theirs on this
+    /// merge request, or is gone, is [`opsapi::Status::NotFound`].
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/drafts/delete",
+        auth = "user",
+        success = 204,
+        path_args(merge_request_id = "id")
+    )]
+    async fn delete_draft(&self, identity: Identity, merge_request_id: String, draft_id: String) -> Result<(), Error>;
+
+    /// The caller's own drafts on one merge request, oldest first, in every state; at most
+    /// [`MAX_DRAFT_COMMENTS`], so there are no pages.
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/drafts/list",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    #[retry_safe]
+    async fn drafts(&self, identity: Identity, merge_request_id: String) -> Result<Vec<DraftComment>, Error>;
 
     /// Marks the thread started by `comment_id` resolved; resolving a resolved thread is Ok.
     /// A reply, or a comment of another merge request, is Invalid. The thread's author, the merge

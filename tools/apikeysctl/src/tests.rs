@@ -457,7 +457,7 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         review.overrideReview review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.stepScope tracker.stepEvents tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
         tracker.decisions tracker.comment tracker.commits tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.listRoadmaps tracker.getRoadmap tracker.listViews \
-        review.list review.openCounts review.get review.comment review.resolve \
+        review.list review.openCounts review.get review.comment review.saveDraft review.deleteDraft review.drafts review.resolve \
         review.review review.viewed review.viewedFiles review.rules \
         review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     // The ops each role is refused: one explicit deny list per role.
@@ -499,6 +499,9 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         "review.mergedBySource",
         "review.revisionStatuses",
         "review.review",
+        "review.saveDraft",
+        "review.deleteDraft",
+        "review.drafts",
         "review.activity",
     ];
     let deny_reviewer = [

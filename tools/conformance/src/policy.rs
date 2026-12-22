@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use crate::input_inventory::{Exposure, InputKey};
+#[path = "policy_review_drafts.rs"]
+mod policy_review_drafts;
 #[path = "policy_roadmaps.rs"]
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
@@ -873,6 +875,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.search", "req.module", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.search", "req.q", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
     ];
+    rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
     rows.extend(policy_store_families::input_policies());
@@ -6512,6 +6515,7 @@ fn tracker() -> Entry {
                             probe: Arc::new(tracker::conformance::conformance_cp_invoke_input_before_action_rejected),
                         },
                     ];
+                    cases.extend(policy_review_drafts::cap_cases());
                     cases.extend(policy_roadmaps::cap_cases());
                     cases.extend(policy_saved_views::cap_cases());
                     cases

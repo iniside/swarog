@@ -285,7 +285,7 @@ impl Store {
         Ok(deleted.rows_affected() as i64)
     }
 
-    /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
+    /// Deletes a purged user's viewed files, draft comments and the auto-opens they pushed, clears them as the last
     /// writer of merge rules, required checks, branch cleanup and approvals per branch and as who asked for a queued branch deletion,
     /// and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
@@ -294,6 +294,10 @@ impl Store {
         user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM review.viewed_files WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.draft_comments WHERE author_id = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

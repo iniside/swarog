@@ -423,6 +423,14 @@ absent while `review_required` is off.
 
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 
+**Draft comments.** `review.saveDraft` (`POST /review/merge-requests/{id}/drafts`) keeps a comment only its author
+sees, in `review.draft_comments`, a table no read of comments, counts, the timeline or the activity touches; it
+emits no event. A new draft is checked as a comment is; with a `draft_id` only the body changes. `review.drafts`
+(`.../drafts/list`) lists the caller's own, oldest first, and `review.deleteDraft` (`.../drafts/delete`) removes one.
+All three need `read`; another person's draft is NotFound, for an admin as well. A user keeps at most 50 per request
+(`MAX_DRAFT_COMMENTS`, then Conflict). Saving needs an open request, listing and deleting do not. A push leaves
+drafts with the revision they were written on. Deleting the user or unregistering the repository deletes them.
+
 ## Build checks from CI
 
 A CI job reports the state of a build on a revision with a personal access token. The merge request shows the statuses

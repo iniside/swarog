@@ -8,20 +8,18 @@ use bus::Bus;
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    BranchApproval, BranchApprovals, BranchCleanup, MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef,
-    MergedSource, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer,
-    RevisionComment, RevisionCommentPage, RevisionStatus, SourceBranchDeletion, TimelinePage, User, ViewedFilePage,
-    MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
-    REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
-    TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeRequest, MergeRequestPage, MergeRequestView,
+    MergeRevisionRef, MergedSource, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage,
+    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SourceBranchDeletion, TimelinePage,
+    User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED,
+    TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWERS,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
-    check_create_bounds, check_lore_id, check_merge_revisions, check_provenance, check_reviewer_handles,
-    check_revision, check_text, check_title_description, decode_file_cursor, encode_file_cursor, merge_request_id,
-    resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS,
-    SOURCE_DELETED, VIEWED_FULL,
+    check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles, check_revision, check_text,
+    check_title_description, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit, NOT_AUTHOR,
+    NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, SOURCE_DELETED, VIEWED_FULL,
 };
 use crate::internal;
 use crate::public_reads::WithoutUserIds;
@@ -29,7 +27,7 @@ use crate::revision_comments_store::NewRevisionComment;
 use crate::service_helpers::Reader;
 use crate::source_checks::{see_branch, Seen};
 use crate::statuses::Report;
-use crate::store::{is_open_pair_violation, NewComment, NewMergeRequest, ReviewerVerdict, Store};
+use crate::store::{is_open_pair_violation, NewMergeRequest, Store};
 use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
 
@@ -426,6 +424,43 @@ impl User for Service {
         .await
     }
 
+    async fn save_draft(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        draft_id: String,
+        body: String,
+        file: String,
+        line: i64,
+        side: String,
+        revision: String,
+        thread_root: String,
+    ) -> Result<DraftComment, Error> {
+        let caller = Self::caller(&identity)?;
+        self.store_draft(
+            caller,
+            merge_request_id,
+            draft_id,
+            body,
+            file,
+            line,
+            side,
+            revision,
+            thread_root,
+        )
+        .await
+    }
+
+    async fn delete_draft(&self, identity: Identity, merge_request_id: String, draft_id: String) -> Result<(), Error> {
+        let caller = Self::caller(&identity)?;
+        self.drop_draft(caller, merge_request_id, draft_id).await
+    }
+
+    async fn drafts(&self, identity: Identity, merge_request_id: String) -> Result<Vec<DraftComment>, Error> {
+        let caller = Self::caller(&identity)?;
+        self.own_drafts(caller, merge_request_id).await
+    }
+
     async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String) -> Result<(), Error> {
         let caller = Self::caller(&identity)?;
         self.resolve_thread(caller, merge_request_id, comment_id).await
@@ -442,92 +477,8 @@ impl User for Service {
         agent_type: String,
     ) -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
-        let id = self::merge_request_id(&merge_request_id)?;
-        let state = match verdict.as_str() {
-            VERDICT_APPROVE => REVIEWER_APPROVED,
-            VERDICT_REQUEST_CHANGES => REVIEWER_CHANGES_REQUESTED,
-            _ => return Err(Error::invalid("verdict must be approve or request_changes")),
-        };
-        check_text("body", &body, MAX_BODY_BYTES, false)?;
-        check_provenance(&model, &agent_type)?;
-        if !head.is_empty() {
-            check_revision(&head)?;
-        }
-        let merge_request = self.readable(Reader::User(&caller), &id).await?;
-        if merge_request.author_id.eq_ignore_ascii_case(&caller) {
-            return Err(Error::invalid("the author cannot review their own merge request"));
-        }
-        if !self.may_review(&caller, &merge_request.repository).await? {
-            return Err(Error::forbidden(NOT_REVIEWER));
-        }
-        let actor_handle = self.handle_of(&caller).await?;
-        let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
-
-        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let verdict_entry = ReviewerVerdict {
-            merge_request_id: &id,
-            user_id: &caller,
-            handle: &actor_handle,
-            state,
-            head: &head,
-            verdict_comment: &body,
-        };
-        // The timeline row and its provenance go first: the reviewer row read back joins them. A
-        // moved head rolls both back with the transaction.
-        let reviewed_event_id = self
-            .store
-            .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWED, Some(&caller), &actor_handle, &verdict)
+        self.record_verdict(caller, merge_request_id, verdict, body, head, model, agent_type)
             .await
-            .map_err(internal)?;
-        self.store
-            .insert_verdict_provenance_tx(&mut tx, &reviewed_event_id, &model, &agent_type)
-            .await
-            .map_err(internal)?;
-        let reviewer = self
-            .store
-            .set_reviewer_state_tx(&mut tx, &verdict_entry)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
-        let comment_id = if body.is_empty() {
-            String::new()
-        } else {
-            let new = NewComment {
-                merge_request_id: &id,
-                author_id: &caller,
-                author_handle: &actor_handle,
-                body: &body,
-                file: "",
-                line: 0,
-                side: "",
-                revision: "",
-                thread_root: None,
-            };
-            let comment_id = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?.id;
-            self.store
-                .insert_comment_provenance_tx(&mut tx, &comment_id, &model, &agent_type)
-                .await
-                .map_err(internal)?;
-            comment_id
-        };
-        let event = reviewevents::Reviewed {
-            merge_request_id: id,
-            repository: merge_request.repository,
-            number: merge_request.number,
-            title: merge_request.title,
-            author_id: merge_request.author_id,
-            actor_id: caller,
-            actor_handle,
-            verdict,
-            body,
-            comment_id,
-            mentioned_ids,
-        };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::REVIEWED, &event)
-            .await
-            .map_err(internal)?;
-        tx.commit().await.map_err(internal)?;
-        Ok(reviewer)
     }
 
     async fn viewed(

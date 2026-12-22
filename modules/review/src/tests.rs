@@ -46,6 +46,8 @@ mod branch_deletes;
 mod comment;
 #[path = "create_tests.rs"]
 mod create;
+#[path = "draft_tests.rs"]
+mod draft;
 #[path = "edit_tests.rs"]
 mod edit;
 #[path = "late_threads_tests.rs"]
@@ -576,8 +578,8 @@ fn lore_id() -> String {
     format!("{:016x}{:016x}", unique(), unique())
 }
 
-/// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), merge checks, auto-opens, tombstones, rules, build statuses, branch
+/// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers,
+/// comments and draft comments cascade), merge checks, auto-opens, tombstones, rules, build statuses, branch
 /// checks, marks and deletions, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(

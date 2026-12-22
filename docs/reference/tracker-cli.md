@@ -573,7 +573,8 @@ Runbook for an implementer and a reviewer agent on one repository:
    `apikeysctl create-key --name <k> --role agent-implementer --out <file>`, and the same with `agent-reviewer`.
    `agent-implementer` holds the tracker item ops and the review ops list, openCounts, get, create, edit, ready,
    setReviewers, comment, resolve, viewed, viewedFiles, close, reopen, rules and overrideReview; `agent-reviewer` holds
-   tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
+   tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, saveDraft, deleteDraft, drafts, resolve, review, viewed, viewedFiles and rules.
+   The draft ops belong to a review, so the implementer holds none of them.
    Of the milestone ops the implementer holds `tracker.listMilestones`, `tracker.getMilestone` and `tracker.setItemMilestone`, the
    reviewer the two reads; neither holds the milestone writes (create, edit, close, reopen, delete).
    Of the roadmap ops both hold `tracker.listRoadmaps` and `tracker.getRoadmap` only; neither holds the roadmap writes (create,

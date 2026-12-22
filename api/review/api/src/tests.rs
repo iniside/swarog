@@ -6,9 +6,10 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 11] = [
+const READS: [&str; 12] = [
     "review.activity",
     "review.byMergeRevisions",
+    "review.drafts",
     "review.get",
     "review.list",
     "review.mergedBySource",
@@ -37,11 +38,12 @@ const BRANCH_WRITES: [&str; 3] = [
     "review.setBranchCleanup",
 ];
 
-const MUTATIONS: [&str; 17] = [
+const MUTATIONS: [&str; 19] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
     "review.create",
+    "review.deleteDraft",
     "review.deleteSourceBranches",
     "review.edit",
     "review.overrideReview",
@@ -49,6 +51,7 @@ const MUTATIONS: [&str; 17] = [
     "review.reopen",
     "review.resolve",
     "review.review",
+    "review.saveDraft",
     "review.setBranchApprovals",
     "review.setBranchCleanup",
     "review.setRequiredChecks",
@@ -371,7 +374,9 @@ fn every_op_answers_its_success_code() {
         ("review.comment", 201),
         ("review.commentRevision", 201),
         ("review.create", 201),
+        ("review.deleteDraft", 204),
         ("review.deleteSourceBranches", 200),
+        ("review.drafts", 200),
         ("review.edit", 200),
         ("review.get", 200),
         ("review.list", 200),
@@ -391,6 +396,7 @@ fn every_op_answers_its_success_code() {
         ("review.revisionStatuses", 200),
         ("review.rules", 200),
         ("review.review", 200),
+        ("review.saveDraft", 200),
         ("review.setBranchApprovals", 200),
         ("review.setBranchCleanup", 200),
         ("review.setRequiredChecks", 200),

@@ -38,7 +38,9 @@ mod branch_deletes;
 mod checks;
 pub mod conformance;
 mod conformance_branches;
+mod conformance_drafts;
 mod conformance_revisions;
+mod drafts;
 mod merge_checks;
 mod override_review;
 mod provenance_store;
@@ -54,6 +56,7 @@ mod statuses;
 mod store;
 mod store_auto_open;
 mod store_branch_deletes;
+mod store_drafts;
 mod store_merge_checks;
 mod store_purge;
 mod store_rules;
@@ -63,6 +66,7 @@ mod store_statuses;
 mod tests;
 mod threads;
 mod timeline_store;
+mod verdicts;
 mod webhook_source;
 
 pub use service::Service;
@@ -93,6 +97,7 @@ use tokio::task::JoinHandle;
 /// `closed_by_*` and `closed_at` are written by `close` and cleared by `reopen`; `merged_by_*` name the
 /// pusher of the target push a merge was found in (a `merge_checks` row's `pushed_by`, set only on a
 /// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
+/// A `draft_comments` row is a comment only its author reads, apart from `comments` so that no read of those finds it.
 /// An `auto_opens` row is a draft to open from a new branch at its first push, claimed like a merge check.
 /// `merge_requests.number` comes from one identity sequence for every repository: never written by an insert,
 /// never reused, a purged row's number included. `override_*` is the author's last override of the
@@ -166,6 +171,18 @@ CREATE TABLE IF NOT EXISTS review.comments (
     resolved         boolean NOT NULL DEFAULT false,
     resolved_by_id   text,
     resolved_by_handle text NOT NULL DEFAULT '',
+    created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE IF NOT EXISTS review.draft_comments (
+    id               uuid PRIMARY KEY,
+    merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
+    author_id        text NOT NULL,
+    body             text NOT NULL,
+    file             text NOT NULL,
+    line             bigint NOT NULL,
+    side             text NOT NULL,
+    revision         text NOT NULL,
+    thread_root      uuid REFERENCES review.comments (id) ON DELETE CASCADE,
     created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE TABLE IF NOT EXISTS review.viewed_files (
@@ -557,6 +574,15 @@ impl Module for Review {
             .index(
                 "review.comments_page_idx",
                 "CREATE INDEX comments_page_idx ON review.comments (merge_request_id, created_at, id)",
+            )
+            .index(
+                "review.draft_comments_own_idx",
+                "CREATE INDEX draft_comments_own_idx \
+                 ON review.draft_comments (merge_request_id, author_id, created_at, id)",
+            )
+            .index(
+                "review.draft_comments_author_idx",
+                "CREATE INDEX draft_comments_author_idx ON review.draft_comments (author_id)",
             )
             .index(
                 "review.timeline_events_mr_idx",
