@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-18
+Last updated: 2026-12-22
 
 ## In progress
 
@@ -14,8 +14,6 @@ _None._
   The auto-open pass shares the merge-checks worker and its readiness check (modules/review/src/merge_checks.rs:385-390); when merge checks stall, no drafts open. Give it its own worker.
 - [ ] **Auto-open lost-claim paths untested**
   No test covers a claim lost to another worker, a generation moved between read and commit, or that the lease is renewed after each call.
-- [ ] **Lore branches planner test fails**
-  `tests::admin::the_branches_read_dates_each_row_through_the_branch_dated_index` fails locally (EXPLAIN does not pick the branch-dated index); not caused by step 18.
 
 ### Known limits (lore-portal-review step 17)
 

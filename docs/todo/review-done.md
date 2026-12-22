@@ -1,7 +1,9 @@
 # Review TODO (done)
 
-Last updated: 2026-12-18
+Last updated: 2026-12-22
 
+- [x] **Lore branches planner test fails** (2026-12-22, 0d3373e6)
+  The test depended on table statistics other tests left behind; it now brings its own rows and `ANALYZE` (SWG-702).
 - [x] **Conformance input golden red since step 8c hides new drift** (2026-12-18, 5924cd39)
   `tools/conformance/input-fields.golden.tsv:278` has the `review.openCounts` row; the golden was blessed again in 5924cd39, 92793b24 and 5ad19d9e.
 - [x] **Account names hidden from visitors** (2026-12-18, public-account-names step 2)
