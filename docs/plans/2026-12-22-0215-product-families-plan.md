@@ -1,5 +1,5 @@
 # Product families: variants, categories, attributes and store texts
-Version: 3
+Version: 4
 
 Priority: next
 Area: store
@@ -56,6 +56,8 @@ ratings and reviews (SWG-606).
   an empty one falls back to the feed. The answer is already merged and does not say which side a value came from.
   Texts written on a product standing alone are kept under its product id: when it joins a family without operator texts of
   its own, the read uses those of the member with the lowest product id that has some.
+  A member lends its texts only once it is released: not while its sale starts in the future, nor while it is switched off. A
+  member the ERP retired still lends them. Texts saved on the family itself always show.
 - **D5 Two public reads.** `Storefront::list_families` (paged by family) and `get_family` are `auth = "none"` and join the
   `dev-storefront` role. Not `dev-client`: its policy would pass the 4096-byte check on the live `apikeys.roles` table. `list_products` and `get_product` stay: `/shop` and the cart read one product.
 - **D6 A missing text is absent.** A text is Polish, English or both. The store returns what it has; the app shows the other
