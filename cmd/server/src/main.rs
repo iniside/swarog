@@ -102,7 +102,12 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "webui")]
     mods.push(Box::new(webui::WebUi::new())); // dev demo SPA at GET /; monolith-only (the one sanctioned fortress-svc exception)
     #[cfg(feature = "shop")]
-    mods.push(Box::new(shop::Shop::new())); // storefront demo SPA at GET /shop; monolith-only like webui
+    // Storefront demo page at GET /shop, and with SHOP_APP_DIR the built app at /kovan/;
+    // monolith-only like webui.
+    mods.push(Box::new(shop::Shop::new(
+        std::env::var_os("SHOP_APP_DIR").map(Into::into),
+        std::env::var("SHOP_APP_API_KEY").ok(),
+    )));
 
     // No internal edge server: every provider is in-process in the monolith, so no
     // cross-module call ever crosses the mTLS edge. The client QUIC front IS wired

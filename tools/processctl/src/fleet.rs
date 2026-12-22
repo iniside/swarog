@@ -104,7 +104,7 @@ const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// other than mail's — one process hosts accounts, so the provider keys are read from
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 27] = &[
+const MONOLITH_BASE_ENV: &[&str; 29] = &[
     "APIKEYS_DEV_SEED",
     "ACCOUNTS_DEV_SEED",
     "ACCOUNTS_OPEN_REGISTRATION",
@@ -134,29 +134,32 @@ const MONOLITH_BASE_ENV: &[&str; 27] = &[
     // store registers the fake payment provider only when this is set, so `devctl up monolith`
     // reaches `/shop` through the operator's shell exactly as the split `store-svc` does.
     "STORE_SECRETS_KEK",
+    // cmd/server hands these to `demos/shop`, which serves the built storefront app at `/kovan/`.
+    "SHOP_APP_DIR",
+    "SHOP_APP_API_KEY",
 ];
 
-/// Concatenates [`MONOLITH_BASE_ENV`] (27 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// Concatenates [`MONOLITH_BASE_ENV`] (29 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
 /// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
 /// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
 /// is monomorphic to the two callers' concrete sizes rather than generic; a length
 /// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_27_10(a: &[&'static str; 27], b: &[&'static str; 10]) -> [&'static str; 37] {
-    let mut out = [""; 37];
+const fn concat_env_29_10(a: &[&'static str; 29], b: &[&'static str; 10]) -> [&'static str; 39] {
+    let mut out = [""; 39];
     let mut i = 0;
-    while i < 27 {
+    while i < 29 {
         out[i] = a[i];
         i += 1;
     }
     let mut j = 0;
     while j < 10 {
-        out[27 + j] = b[j];
+        out[29 + j] = b[j];
         j += 1;
     }
     out
 }
 
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 37] = concat_env_27_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 39] = concat_env_29_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
 pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both

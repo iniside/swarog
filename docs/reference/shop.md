@@ -15,7 +15,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
 | `shipping` (`modules/shipping`) | Delivery address, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
-| `shop` (`demos/shop`) | One embedded page at `GET /shop` | none | none |
+| `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:225`.
@@ -124,6 +124,11 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the key `dev-key-storefront`, whose role `dev-storefront` allows only these two ops, for a key that sits in a browser; a
   real host makes its own role and key on the API keys admin page.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
+- **Built storefront app.** With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
+  files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
+  `{"api_key": SHOP_APP_API_KEY}`, a key visible to the browser. These routes ask for no key. Without
+  `SHOP_APP_DIR` they do not exist; with it, a missing directory or an unset or empty key fails startup. `devctl up
+  monolith` passes both variables through from the shell.
 
 ## Odoo setup
 

@@ -289,6 +289,20 @@ fn store_secrets_kek_reaches_the_development_monolith() {
     assert_eq!(without.env.get("STORE_SECRETS_KEK"), None);
 }
 
+/// `devctl up monolith` carries the operator's storefront app variables to the server, and adds
+/// neither when the shell has none.
+#[test]
+fn shop_app_env_reaches_the_development_monolith() {
+    let keys = ["SHOP_APP_DIR", "SHOP_APP_API_KEY"];
+    let ambient = EnvironmentSnapshot::from_values(keys.map(|key| (key.into(), "ambient".into())));
+    let with = game_backend_monolith(&inputs(), FleetFlavor::Development, &ambient);
+    let without = game_backend_monolith(&inputs(), FleetFlavor::Development, &EnvironmentSnapshot::from_values([]));
+    for key in keys {
+        assert_eq!(with.env.get(key).map(String::as_str), Some("ambient"), "{key}");
+        assert_eq!(without.env.get(key), None, "{key}");
+    }
+}
+
 /// The proof fleet trusts the webhook receivers' CA, minted beside the edge CA, as webhooks' one
 /// extra root in both topologies; the Development fleet trusts none, and an ambient value never
 /// reaches either (an extra root on a real host would let any holder of its key pose as a receiver).

@@ -311,6 +311,9 @@ tracing = "0.1"
 # It pulls tokio-tungstenite + sha1 + base64 and NO TLS stack (the WebSocket rides the
 # already-terminated HTTP connection), so the ring-only rustls pin is untouched.
 axum = { version = "0.8.9", features = ["ws"] }
+# `fs`: `demos/shop` serves the built storefront app from disk (`ServeDir`: content types by
+# extension, no path outside the directory).
+tower-http = { version = "0.7.1", features = ["fs"] }
 sqlx = { version = "0.9.1", features = ["postgres", "runtime-tokio", "tls-rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
