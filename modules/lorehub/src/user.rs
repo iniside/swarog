@@ -1,6 +1,6 @@
 //! The user-facing repository ops (`lorehubapi::User`): list, public_list (the rows lorehub's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
-//! set_visibility, the search of `search.rs`, the details edit of `details.rs`, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
+//! set_visibility, the search of `search.rs`, the details edit of `details.rs`, the member ops of `members.rs`, the reviewer list of `reviewer_candidates.rs`, the lock reads of `locks.rs` and the user names
 //! of `users.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the user's intent in
 //! `lorehub.repository_intents`; loreserver then registers or unregisters the repository with lore,
@@ -14,7 +14,8 @@ use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use lorehubapi::{
     ActivityPage, Created, LockPage, Marks, Member, Members, PublicUserHandles, Repository, RepositoryPage,
-    UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
+    ReviewerCandidates, UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES,
+    MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
@@ -396,6 +397,10 @@ impl lorehubapi::User for LorehubUser {
 
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error> {
         self.list_members(user(&identity)?, repository).await
+    }
+
+    async fn reviewer_candidates(&self, identity: Identity, repository: String) -> Result<ReviewerCandidates, Error> {
+        self.list_reviewer_candidates(user(&identity)?, repository).await
     }
 
     async fn add_member(

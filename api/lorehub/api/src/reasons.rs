@@ -65,6 +65,10 @@ pub const MAY_NOT_PROTECT: &str = "lorehub: protecting a branch needs set-protec
 pub const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
 /// Invalid: several branches of the repository have the name.
 pub const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
+/// Forbidden: the caller reads the repository but holds no `write` there.
+pub const MAY_NOT_LIST_REVIEWERS: &str = "lorehub: listing who may review needs write on the repository";
+/// Unavailable: a read of the repository, authz or accounts failed; the cause is only in lorehub's log.
+pub const REVIEWERS_UNREADABLE: &str = "lorehub: who may review could not be read";
 /// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
 pub const MAY_NOT_MANAGE: &str = "lorehub: managing members needs admin or owner on the repository";
 /// Forbidden: the role holds an action the caller does not hold on the repository.

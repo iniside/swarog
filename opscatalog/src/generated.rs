@@ -63,6 +63,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "lorehub.publicSearch", verb: "POST", path: "/lorehub/public/repositories/search", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "lorehub.publicUsers", verb: "POST", path: "/lorehub/public/repositories/{id}/users", auth: "none", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.removeMember", verb: "POST", path: "/lorehub/repositories/{id}/members/remove", auth: "user", success: 204, path_args: &[("repository", "id")] },
+    OpInfo { method: "lorehub.reviewerCandidates", verb: "POST", path: "/lorehub/repositories/{id}/reviewer-candidates/list", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.setStar", verb: "POST", path: "/lorehub/repositories/{id}/star", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.setVisibility", verb: "POST", path: "/lorehub/repositories/{id}/visibility", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.setWatch", verb: "POST", path: "/lorehub/repositories/{id}/watch", auth: "user", success: 204, path_args: &[("repository", "id")] },

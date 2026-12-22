@@ -116,6 +116,7 @@ mod metadata;
 mod pins;
 mod prune;
 mod reconcile;
+mod reviewer_candidates;
 mod revisions;
 mod search;
 mod service;

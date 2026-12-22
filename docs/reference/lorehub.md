@@ -261,6 +261,17 @@ signed in: the granted rows on which the anonymous client holds `read`, paged an
 default branch, last push with the pusher's handle, lock count), each with no actions and no pusher id
 (`last_push_by` is `None`, the handle stays). Without
 `LOREHUB_PUBLIC_CLIENT_ID` it answers an empty page.
+
+`lorehub.reviewerCandidates` (`POST /lorehub/repositories/{id}/reviewer-candidates/list`, `auth = "user"`;
+`modules/lorehub/src/reviewer_candidates.rs`) answers the handles of the other users who hold `write` or `review` through a
+role on the repository, by name, for the reviewer list of a new merge request. The caller needs `write` there, as
+for opening a request: a reader gets Forbidden, anyone else NotFound. It shows a writer more than `lorehub.members`
+does, which only an admin or owner reads; decided with the plan `open-merge-request-approvals` (D1), because a writer
+can already test a handle by naming it as a reviewer. No user id, role or count is answered. It reads one page of 500
+role holders and answers at most 100 handles; `more` is true when more qualify or the repository has further holders.
+A user with a global role alone, and one accounts no longer knows, is not listed; the first can still be typed. When
+authz or accounts cannot be read the answer is Unavailable with one fixed reason.
+
 `lorehub.publicSearch` (`POST /lorehub/public/repositories/search`, `auth = "none"` too) searches those same
 repositories, asked from authz on every call, so one made private is gone on the next. `query` (at most
 `MAX_QUERY_BYTES`, 256) matches a part of the name, the description or a topic, ignoring case, with `%` and `_` as

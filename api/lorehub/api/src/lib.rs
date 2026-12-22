@@ -1,7 +1,7 @@
 //! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver and archives a branch there for a trusted peer, and the client-facing [`User`] capability, which lists,
-//! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, names who may review, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorehubrpc`.
 //!
@@ -91,6 +91,8 @@ pub const STALE_LOCK_DAYS: u32 = 14;
 
 /// The most ids one [`User::users`] call takes; more is Invalid [`reasons::TOO_MANY_IDS`].
 pub const MAX_USER_IDS: usize = 256;
+/// The most handles one [`User::reviewer_candidates`] answers.
+pub const MAX_REVIEWER_CANDIDATES: usize = 100;
 
 /// The most repositories one user pins; a further [`User::pin`] is Invalid [`reasons::PIN_LIMIT`].
 pub const MAX_PINS: usize = 20;
@@ -265,6 +267,16 @@ pub struct Members {
     /// The roles the caller may give a member (those whose every action the caller holds there),
     /// presets first in catalog order, then the others by name.
     pub grantable: Vec<String>,
+}
+
+/// The answer of [`User::reviewer_candidates`]: handles only, no user id and no role.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewerCandidates {
+    /// `Name#1234` handles, each once, by name ignoring case, at most [`MAX_REVIEWER_CANDIDATES`].
+    pub handles: Vec<String>,
+    /// True when somebody who may review could be missing: more than the cap qualify, or the
+    /// repository has more role holders than one read answers.
+    pub more: bool,
 }
 
 /// A user [`User::users`] found.
@@ -571,6 +583,21 @@ pub trait User: Send + Sync {
     )]
     #[retry_safe]
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
+
+    /// The other users who may review a merge request in `repository`: those holding `write` or
+    /// `review` there through a role on it. A user with a global role alone is not listed, though
+    /// they may review too, nor is one accounts no longer knows. The caller needs `write` (else
+    /// Forbidden); a repository the caller cannot read is NotFound. Reads one page of role holders,
+    /// so [`ReviewerCandidates::more`] may be set with few handles. Needs no loreserver.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/reviewer-candidates/list",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    #[retry_safe]
+    async fn reviewer_candidates(&self, identity: Identity, repository: String) -> Result<ReviewerCandidates, Error>;
 
     /// Gives the user whose handle is `handle` the role `role` on `repository`, under the
     /// rules of [`User::members`]. A role with an action the caller does not hold there is
@@ -888,6 +915,7 @@ mod tests {
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
         assert_eq!(STALE_LOCK_DAYS, 14);
         assert_eq!(MAX_USER_IDS, 256);
+        assert_eq!(MAX_REVIEWER_CANDIDATES, 100);
         assert_eq!(MAX_PINS, 20);
         assert_eq!((MAX_TOPICS, MAX_TOPIC_BYTES, MAX_QUERY_BYTES), (10, 32, 256));
         assert!(reasons::TOO_MANY_TOPICS.contains(&MAX_TOPICS.to_string()));

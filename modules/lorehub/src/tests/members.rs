@@ -35,7 +35,7 @@ type CheckedRevoke = (String, String, String);
 /// that action on the resource where one did. Each principal is keyed by [`who`]. Also accounts'
 /// user directory over `users` (id, handle).
 #[derive(Default)]
-struct MemberAuthz {
+pub(super) struct MemberAuthz {
     roles: Mutex<Vec<RoleInfo>>,
     global: Mutex<HashMap<String, String>>,
     on: Mutex<HashMap<(String, String), String>>,
@@ -48,7 +48,13 @@ struct MemberAuthz {
     /// A resource another writer (the repository's delete) drops just before the next checked write.
     dropping: Mutex<Option<String>>,
     dropped: Mutex<Vec<String>>,
-    users: Vec<(String, String)>,
+    pub(super) users: Vec<(String, String)>,
+    /// A second role authz lists for a principal on a resource, as `(principal, resource, role)`.
+    pub(super) second: Mutex<Vec<(String, String, String)>>,
+    /// Every read but `actions`, in order; `users_by_id` with its number of ids.
+    pub(super) reads: Mutex<Vec<String>>,
+    /// The read (`actions`, `roles`, `holders` or `users_by_id`) that fails with this error.
+    pub(super) fails: Mutex<Option<(&'static str, Error)>>,
 }
 
 impl MemberAuthz {
@@ -76,8 +82,20 @@ impl MemberAuthz {
         }
     }
 
+    fn read(&self, method: &'static str, detail: String) -> Result<(), Error> {
+        self.reads.lock().unwrap().push(format!("{method}{detail}"));
+        self.failing(method)
+    }
+
+    fn failing(&self, method: &'static str) -> Result<(), Error> {
+        match &*self.fails.lock().unwrap() {
+            Some((failing, e)) if *failing == method => Err(e.clone()),
+            _ => Ok(()),
+        }
+    }
+
     /// Declares `name` with `actions`, replacing a role of that name.
-    fn role(&self, name: &str, actions: &[&str]) {
+    pub(super) fn role(&self, name: &str, actions: &[&str]) {
         let mut roles = self.roles.lock().unwrap();
         roles.retain(|r| r.name != name);
         roles.push(RoleInfo {
@@ -86,14 +104,14 @@ impl MemberAuthz {
         });
     }
 
-    fn grant_on(&self, principal: &str, id: &RepositoryId, role: &str) {
+    pub(super) fn grant_on(&self, principal: &str, id: &RepositoryId, role: &str) {
         self.on
             .lock()
             .unwrap()
             .insert((principal.into(), to_hex(id)), role.into());
     }
 
-    fn grant_globally(&self, principal: &str, role: &str) {
+    pub(super) fn grant_globally(&self, principal: &str, role: &str) {
         self.global.lock().unwrap().insert(principal.into(), role.into());
     }
 
@@ -189,6 +207,7 @@ fn principal_of(key: &str) -> Principal {
 impl AuthzQuery for MemberAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         assert_eq!(kind, KIND);
+        self.failing("actions")?;
         let key = who(&principal);
         let global = self.actions_of(self.global.lock().unwrap().get(&key));
         let on = resource.and_then(|resource| self.on.lock().unwrap().get(&(key, resource)).cloned());
@@ -211,11 +230,19 @@ impl AuthzQuery for MemberAuthz {
 
     async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
         assert_eq!(kind, KIND);
+        self.read("roles", String::new())?;
         Ok(self.roles.lock().unwrap().clone())
     }
 
-    async fn holders(&self, kind: String, resource: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+    async fn holders(
+        &self,
+        kind: String,
+        resource: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<HoldersPage, Error> {
         assert_eq!(kind, KIND);
+        self.read("holders", String::new())?;
         let on = self.on.lock().unwrap();
         let mut holders: Vec<Holder> = on
             .iter()
@@ -232,7 +259,23 @@ impl AuthzQuery for MemberAuthz {
             role: role.clone(),
             global: true,
         }));
-        Ok(HoldersPage { holders, next: None })
+        let second = self.second.lock().unwrap();
+        holders.extend(
+            second
+                .iter()
+                .filter(|(_, on, _)| *on == resource)
+                .map(|(key, _, role)| Holder {
+                    principal: principal_of(key),
+                    role: role.clone(),
+                    global: false,
+                }),
+        );
+        holders.sort_by_key(|h| (who(&h.principal), !h.global, h.role.clone()));
+        let from: usize = cursor.map_or(0, |cursor| cursor.parse().unwrap());
+        let to = holders.len().min(from + limit as usize);
+        let next = (to < holders.len()).then(|| to.to_string());
+        let holders = holders[from..to].to_vec();
+        Ok(HoldersPage { holders, next })
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
@@ -344,6 +387,12 @@ impl AuthzWrite for MemberAuthz {
 #[async_trait]
 impl Directory for MemberAuthz {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
+        assert!(
+            ids.len() <= accountsapi::MAX_LOOKUP_IDS,
+            "{} ids in one lookup",
+            ids.len()
+        );
+        self.read("users_by_id", format!(" {}", ids.len()))?;
         let found = self.users.iter().filter(|(id, _)| ids.contains(id));
         Ok(found.map(|(id, handle)| self.summary(id, handle)).collect())
     }
@@ -354,16 +403,16 @@ impl Directory for MemberAuthz {
     }
 }
 
-struct Ops {
-    pool: PgPool,
-    rows: Inserted,
-    authz: Arc<MemberAuthz>,
-    user: LorehubUser,
+pub(super) struct Ops {
+    pub(super) pool: PgPool,
+    pub(super) rows: Inserted,
+    pub(super) authz: Arc<MemberAuthz>,
+    pub(super) user: LorehubUser,
 }
 
 /// The user ops with no bridge over a migrated pool and `users` as accounts knows them; `None`
 /// without a local Postgres.
-async fn ops(users: &[(&str, &str)]) -> Option<Ops> {
+pub(super) async fn ops(users: &[(&str, &str)]) -> Option<Ops> {
     let pool = test_pool().await?;
     asyncevents::Plane::new(pool.clone(), dsn())
         .unwrap()
@@ -390,7 +439,7 @@ fn dsn() -> String {
 }
 
 /// The user ops with no bridge, their store over `store`.
-fn user_over(pool: &PgPool, store: PgPool, authz: &Arc<MemberAuthz>) -> LorehubUser {
+pub(super) fn user_over(pool: &PgPool, store: PgPool, authz: &Arc<MemberAuthz>) -> LorehubUser {
     LorehubUser {
         svc: Arc::new(Service::new(
             pool.clone(),

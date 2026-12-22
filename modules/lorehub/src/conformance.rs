@@ -286,6 +286,11 @@ pub fn conformance_members_repository_rejected(len: usize) -> bool {
     user_rejected(|p| async move { p.members(as_user(), hex(len)).await })
 }
 
+#[doc(hidden)]
+pub fn conformance_reviewer_candidates_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.reviewer_candidates(as_user(), hex(len)).await })
+}
+
 /// A `len`-digit repository id with a valid handle and role.
 #[doc(hidden)]
 pub fn conformance_add_member_repository_rejected(len: usize) -> bool {

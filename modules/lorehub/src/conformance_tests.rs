@@ -24,6 +24,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_merged_heads_candidate_rejected, REVISION_HEX_BYTES);
     exact(conformance_delete_repository_rejected, ID_HEX_BYTES);
     exact(conformance_members_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_reviewer_candidates_repository_rejected, ID_HEX_BYTES);
     exact(conformance_add_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_change_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_remove_member_repository_rejected, ID_HEX_BYTES);
