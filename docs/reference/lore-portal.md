@@ -407,6 +407,13 @@ expires.
   visitors share one address and its 8 transfers.
 - Every listing (repositories, branches, one folder level) keeps at most 1,000 entries and says when it was cut. A
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
+- The revision, compare and Files changed pages show an image pair (every side named PNG, JPEG, GIF or WebP) before and
+  after, each at its own revision, loaded when scrolled to, at most 20 pairs a page among the diffed files; an image
+  past them is a row that links its file, and a side over 32 MiB says so. No content is read for a pair: sizes come from
+  one scan of each folder that holds a side (`portal/src/diff_images.rs`), at most 40 scans a page, within 1 second and
+  half the time the page has left; a size not found by then is "unknown". With more than 20 changed files there is no
+  binary total, so the new merge request page reads the sizes of the 10 files it names and the Conversation page none.
+  Bytes that do not match the name show as a broken image whose file page gives the reason.
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
 - Lock state is shown read-only: from `lorehub.publicLocks` (the API key alone) when the page was opened with the

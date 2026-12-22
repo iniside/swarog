@@ -25,6 +25,7 @@ use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::checks;
 use crate::cursor_trail::trail_of;
+use crate::diff_images::{self, Files};
 use crate::gateway::review::{
     ListFilter, MergeRevisionRef, MergedSource, RevisionStatus, SourceBranchDeletion, MAX_BRANCH_DELETIONS,
     MAX_MERGE_REVISIONS,
@@ -36,9 +37,10 @@ use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::merge_request_pages::{checked, sentence};
 use crate::pages;
+use crate::pages_diff::{self, Read, DIFF_TIME, MAX_DIFFS};
 use crate::pages_history::{
-    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, ResultPanel,
-    ResultRow, RevisionInput, SourceOf, BRANCH_PAGE, DELETE_MERGED_DIALOG, DIFF_TIME, MAX_DIFFS,
+    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, ResultPanel, ResultRow,
+    RevisionInput, SourceOf, BRANCH_PAGE, DELETE_MERGED_DIALOG,
 };
 use crate::read_budget;
 use crate::revision_comments::{self, Kept, RevisionParams, Target};
@@ -49,7 +51,7 @@ use crate::Portal;
 /// Revisions on one history page.
 pub(crate) const PAGE: u32 = 30;
 /// How many diff pairs or branches one page reads at once.
-const READS_AT_ONCE: usize = 4;
+pub(crate) const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows
 /// what was read and says so.
 pub(crate) const READS_TIME: Duration = Duration::from_secs(15);
@@ -238,36 +240,34 @@ pub(crate) async fn render_revision(
             ),
             None => None,
         };
-        let changes = diff.as_ref().map(pages_history::file_changes).unwrap_or_default();
+        let changes = diff.as_ref().map(pages_diff::file_changes).unwrap_or_default();
         let paths: Vec<(String, String)> = changes
             .iter()
             .take(MAX_DIFFS)
             .map(|c| (c.path.clone(), c.path_from.clone()))
             .collect();
-        // Collected first: a lazy iterator held across the awaits would make the handler not Send.
-        let pairs: Vec<_> = changes
-            .into_iter()
-            .take(MAX_DIFFS)
-            .map(|change| async {
-                tokio::join!(
-                    read(&opened.repo, change.content_from.as_ref()),
-                    read(&opened.repo, change.content_to.as_ref())
-                )
-            })
-            .collect();
+        let from = revision.parent_self.as_ref().map(|parent| parent.signature.clone());
+        let from = from.unwrap_or_default();
         let accounts = opened.accounts(portal, session).await;
         let repository = RepositoryId::parse(id).map(|id| id.hex()).unwrap_or_default();
         let sig_hex = pages_history::hex(&revision.signature);
         // Read with the same token the page reads the repository with: publicly, the public op.
         let public = opened.repo.opened_publicly();
         let public_read = public || session.is_none();
-        let ((reads, late), names, merge_request, read_comments, statuses) = tokio::join!(
-            gather(pairs, deadline),
+        let (files, names, merge_request, read_comments, statuses) = tokio::join!(
+            diff_images::read_files(
+                &opened.repo,
+                (&from, &revision.signature),
+                &changes,
+                usize::MAX,
+                deadline
+            ),
             accounts.names([revision.created_by.as_str()]),
             merge_revision_of(portal, session, &opened, &repository, &revision, deadline),
             revision_comments::read(portal, session, &repository, &sig_hex, deadline),
             revision_statuses(portal, session.filter(|_| !public), &repository, &sig_hex, deadline),
         );
+        let Files { reads, late, linked } = files;
         if late {
             read_budget::late("the diffs of the revision's files", READS_TIME);
         }
@@ -304,6 +304,7 @@ pub(crate) async fn render_revision(
             });
             revision_comments::apply(&mut model, &paths, &comments, more_comments, kept, banner, signed, now);
             model.checks = checks;
+            model.linked = linked;
             model
         });
         page.await

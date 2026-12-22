@@ -106,6 +106,9 @@
           {%- for diff in diffs %}
           {%- include "file-diff.html" %}
           {%- endfor %}
+          {%- for diff in linked %}
+          {%- include "file-diff.html" %}
+          {%- endfor %}
           {%- if general_threads or user %}
           <div class="stack" style="gap: 12px" aria-label="Revision comments">
             {%- for thread in general_threads %}

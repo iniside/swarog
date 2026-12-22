@@ -174,6 +174,11 @@ pub(crate) struct Repo<'a> {
 }
 
 impl<'a> Repo<'a> {
+    /// The repository's page, `/r/<id>`.
+    pub(crate) fn href(&self) -> String {
+        format!("/r/{}", self.id.hex())
+    }
+
     /// `id` with a token for it at `now`: the session's, cached or freshly exchanged; the anonymous
     /// client's when the exchange is not found or there is no session.
     pub(crate) async fn open(

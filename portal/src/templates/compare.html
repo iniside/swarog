@@ -135,6 +135,9 @@
           {%- for diff in sections %}
           {%- include "file-diff.html" %}
           {%- endfor %}
+          {%- for diff in linked %}
+          {%- include "file-diff.html" %}
+          {%- endfor %}
         </div>
       </div>
       {%- endif %}

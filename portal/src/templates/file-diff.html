@@ -7,6 +7,7 @@
             {%- if diff.size_pair and diff.kind == "asset" and diff.before and diff.after and diff.before.size and diff.after.size %}<span class="sizechg">{{ diff.before.size }} → {{ diff.after.size }}</span>
             {%- elif diff.size_pair and diff.kind == "asset" and not diff.before and diff.after and diff.after.size %}<span class="sizechg chg"><span class="a">new · {{ diff.after.size }}</span></span>
             {%- else %}<span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span>{% endif %}
+            {%- if diff.open %}<a class="btn sm ghost" href="{{ diff.open }}">Open the file</a>{% endif %}
             {%- if diff.line_href %}<a class="btn sm ghost" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
             {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="revision" value="{{ revision }}">
               {%- if diff.viewed == "viewed" %}<input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px"><path d="M5 12l5 5 9-10"></path></svg>Viewed</button>
@@ -33,7 +34,9 @@
             {%- if diff.form and diff.form.line == 0 %}
             <div class="above line-form">{{ comment_form(diff, href, revision, user.csrf) }}</div>
             {%- endif %}
-            {%- if diff.kind == "text" %}
+            {%- if diff.open %}
+            {#- An image past the diffed files: its head is the whole row. #}
+            {%- elif diff.kind == "text" %}
             {%- if diff.note %}
             <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
             {%- endif %}
@@ -59,10 +62,20 @@
             {%- endif %}
             {%- elif diff.kind == "asset" %}
             <div class="adiff">
-              <div><div class="lbl">Before</div>{% if diff.before %}<dl class="props"><dt>Size</dt><dd>{{ diff.before.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.before.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
-              <div><div class="lbl">After</div>{% if diff.after %}<dl class="props"><dt>Size</dt><dd>{{ diff.after.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.after.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
+              {%- for label, side in [("Before", diff.before), ("After", diff.after)] %}
+              <div><div class="lbl">{{ label }}</div>
+                {%- if side and side.picture %}
+                {%- if side.picture.src %}<div style="text-align: center"><a href="{{ side.picture.open }}"><img src="{{ side.picture.src }}" alt="{{ side.picture.alt }}" loading="lazy" style="max-width: 100%; height: auto; vertical-align: top; border: 1px solid var(--border); border-radius: var(--radius)"></a></div>
+                {%- else %}<div class="state compact" style="border: 1px dashed var(--border); border-radius: var(--radius); min-height: 120px"><div class="state-title">No preview: larger than 32 MiB</div></div>
+                {%- endif %}<dl class="props" style="margin-top: 12px"><dt>Size</dt><dd>{{ side.size or "unknown" }}{% if not side.picture.src %} · <a href="{{ side.picture.open }}">Open the file</a>{% endif %}</dd><dt>Content hash</dt><dd><span class="mono">{{ side.hash }}</span></dd></dl>
+                {%- elif side %}<dl class="props"><dt>Size</dt><dd>{{ side.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ side.hash }}</span></dd></dl>
+                {%- else %}<div class="dim small">Not present.</div>
+                {%- endif %}</div>
+              {%- endfor %}
             </div>
+            {%- if diff.note %}
             <div style="padding: 8px 14px; border-top: 1px solid var(--border)" class="dim small">{{ diff.note }}</div>
+            {%- endif %}
             {%- else %}
             <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
             {%- endif %}

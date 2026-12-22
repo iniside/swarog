@@ -16,7 +16,7 @@ use crate::lore::browse::Repo;
 use crate::lore::history::{Count, History, HistoryQuery, RevisionRef, HISTORY_PAGE};
 use crate::merge_request_files::{build_by, compare_contents, Built, Shown};
 use crate::merge_request_revisions::source_history;
-use crate::pages_history::{binary_view, BinaryView, Diffs};
+use crate::pages_diff::{binary_view, BinaryView, Diffs};
 use crate::read_budget;
 
 /// The one deadline of the form's whole summary: history, diff, contents and line diffs.
@@ -48,8 +48,9 @@ async fn bounded<T, E: std::fmt::Display>(
 
 /// The [`Changes`] of `source` into `target`, read at once, each failing alone. `fork` is `source`'s fork point
 /// from `target`; without it the diff starts at `target`'s latest revision, and the history is read only for a page
-/// that `lists` the revisions, since it counts nothing "ahead". The content reads stop at `contents_by`; with
-/// `all_by` the history, the diff and the line diffs end by it too.
+/// that `lists` the revisions, since it counts nothing "ahead"; such a page also shows every file's size, another the
+/// first [`SUMMARY_FILES`]. The content reads stop at `contents_by`; with `all_by` the history, the diff and the line
+/// diffs end by it too.
 pub(crate) async fn changes(
     repo: &Repo<'_>,
     target: &Branch,
@@ -72,11 +73,13 @@ pub(crate) async fn changes(
     let files = async {
         let what = format!("the diff of {:?} from {:?}", source.name, target.name);
         let read = repo.diff(
-            RevisionRef::Signature(from),
+            RevisionRef::Signature(from.clone()),
             RevisionRef::Signature(source.latest.clone()),
         );
         let diff = bounded(all_by, &what, read).await?;
-        let compared = compare_contents(repo, diff, forked, contents_by).await;
+        let ends = (from, source.latest.clone());
+        let sized = if lists { usize::MAX } else { SUMMARY_FILES };
+        let compared = compare_contents(repo, diff, ends, forked, sized, contents_by).await;
         build_by(compared, all_by)
             .await
             .map_err(|error| read_budget::failed(&what, &error))

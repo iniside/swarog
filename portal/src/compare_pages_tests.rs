@@ -20,7 +20,7 @@ use crate::merge_request_pages::tests::{
     branch_id, change, conflict, fixture, linked_conflict, sig, Fixture, BOB, BOB_HANDLE, OTHER, REPO,
 };
 use crate::pages::size;
-use crate::pages_history::MAX_DIFFS;
+use crate::pages_diff::MAX_DIFFS;
 
 /// `text` as the templates write it into an attribute: `&` and `/` escaped.
 fn attr(text: &str) -> String {

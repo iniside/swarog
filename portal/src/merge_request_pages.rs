@@ -37,7 +37,8 @@ use crate::merge_request_panel::{head_revision, read_implements, HeadRevision, I
 use crate::merge_request_revisions::source_history;
 use crate::merge_request_timeline::{read_timeline, timeline_row, Source, TimelineRow};
 use crate::pages::{ago, encode_path, rfc3339_ms};
-use crate::pages_history::{binary_view, hex, BinaryView, DIFF_CAP_LABEL};
+use crate::pages_diff::{binary_view, BinaryView};
+use crate::pages_history::{hex, DIFF_CAP_LABEL};
 use crate::read_budget;
 use crate::repository_names::{self, Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
@@ -888,7 +889,7 @@ async fn counts(
         let source = pair.source.clone();
         let revisions = revision_count(&repo, ends, fork, source, deadline, &mr.id);
         let files = async {
-            let compared = counted(deadline, "files", &mr.id, compare(&repo, pair, deadline)).await;
+            let compared = counted(deadline, "files", &mr.id, compare(&repo, pair, 0, deadline)).await;
             compared.map_or((None, None), |compared| {
                 let (count, cut, binary) = compared.totals();
                 (Some(files_label(count, cut)), binary_view(binary))

@@ -29,7 +29,8 @@ use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, Row};
-use crate::pages_history::{binary_view, BinaryView, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
+use crate::pages_diff::{binary_view, BinaryView, Diffs, FileDiff, FileRow, MAX_DIFFS};
+use crate::pages_history::DIFF_CAP_LABEL;
 use crate::read_budget;
 use crate::session::Session;
 use crate::views::{Accounts, User};
@@ -112,6 +113,8 @@ struct ComparePage {
     removed: usize,
     files: Vec<FileRow>,
     sections: Vec<FileDiff>,
+    /// The image files past the diffed ones, each a row that links the file.
+    linked: Vec<FileDiff>,
     undiffed: usize,
     late: bool,
     max_diffs: usize,
@@ -340,6 +343,7 @@ async fn compared(
                             removed,
                             binary,
                         },
+                    linked,
                     count,
                     ..
                 },
@@ -355,6 +359,7 @@ async fn compared(
                 removed,
                 files,
                 sections: diffs,
+                linked,
                 undiffed,
                 late,
                 cut,

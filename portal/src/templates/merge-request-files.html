@@ -119,6 +119,9 @@
           {%- for diff in sections %}
           {%- include "file-diff.html" %}
           {%- endfor %}
+          {%- for diff in linked %}
+          {%- include "file-diff.html" %}
+          {%- endfor %}
           {%- if undiffed and not late %}
           <div class="panel"><div class="panel-body small muted">{{ undiffed }} more {{ "file" if undiffed == 1 else "files" }} below the first {{ max_diffs }}, listed in Changed files without a diff.</div></div>
           {%- endif %}

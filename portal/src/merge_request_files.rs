@@ -29,9 +29,10 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, signed_in, COUNT_BUDGET};
+use crate::diff_images::{read_files, Files};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
 use crate::gateway::{OpError, LOCK_PAGE};
-use crate::history_pages::{gather, read, READS_TIME};
+use crate::history_pages::READS_TIME;
 use crate::lock_rows::{held, Held, HeldRow};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
@@ -43,10 +44,10 @@ use crate::merge_request_pages::{
 };
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
-use crate::pages_history::{
-    self, binary_view, position, row_of, Binary, BinaryView, Diffs, FileDiff, FileRow, LineForm, DIFF_CAP_LABEL,
-    DIFF_TIME, MAX_DIFFS,
+use crate::pages_diff::{
+    self, binary_view, position, row_of, Binary, BinaryView, Diffs, FileDiff, FileRow, LineForm, DIFF_TIME, MAX_DIFFS,
 };
+use crate::pages_history::{self, DIFF_CAP_LABEL};
 use crate::read_budget;
 use crate::session::Session;
 use crate::views::User;
@@ -177,6 +178,8 @@ struct FilesPage {
     /// The changed files grouped by folder.
     tree: Vec<Folder>,
     sections: Vec<Section>,
+    /// The image files past the diffed ones, each a row that links the file.
+    linked: Vec<FileDiff>,
     /// Threads on files this page shows no diff of.
     elsewhere: Vec<Thread>,
     /// Changed files listed without a diff.
@@ -198,8 +201,9 @@ struct FilesPage {
 /// What was read for the page: the diff, both sides of its first files and whether it starts at a fork point.
 pub(crate) struct Compared {
     diff: Diff,
-    reads: Vec<(pages_history::Read, pages_history::Read)>,
+    reads: Vec<(pages_diff::Read, pages_diff::Read)>,
     late: bool,
+    linked: Vec<FileDiff>,
     pub(crate) forked: bool,
 }
 
@@ -228,42 +232,48 @@ pub(crate) async fn changed(repo: &Repo<'_>, pair: Pair) -> Result<(usize, bool)
     let diff = repo
         .diff(RevisionRef::Signature(pair.base), RevisionRef::Signature(pair.source))
         .await?;
-    Ok((pages_history::file_changes(&diff).len(), diff.cut))
+    Ok((pages_diff::file_changes(&diff).len(), diff.cut))
 }
 
-/// The diff of `pair` and the content of its first [`MAX_DIFFS`] changed files, both sides each, read until `deadline`.
+/// The diff of `pair` and the content of its first [`MAX_DIFFS`] changed files, both sides each, read until `deadline`;
+/// `sized` as in [`read_files`].
 pub(crate) async fn compare(
     repo: &Repo<'_>,
     pair: Pair,
+    sized: usize,
     deadline: tokio::time::Instant,
 ) -> Result<Compared, BrowseError> {
     let Pair { base, source, forked } = pair;
-    compare_from(repo, base, source, forked, deadline).await
+    compare_from(repo, base, source, forked, sized, deadline).await
 }
 
 impl Compared {
     /// The changed files the Files changed tab lists, whether the diff was cut at its cap, and the binary totals of the
-    /// asset files from the sizes read, with no line diff; none when a size is unknown (see [`pages_history::binary`]).
+    /// asset files from the sizes read, with no line diff; none when a size is unknown (see [`pages_diff::binary`]).
     pub(crate) fn totals(&self) -> (usize, bool, Option<Binary>) {
-        let changes = pages_history::file_changes(&self.diff);
-        let binary = pages_history::binary(&changes, &self.reads);
+        let changes = pages_diff::file_changes(&self.diff);
+        let binary = pages_diff::binary(&changes, &self.reads);
         (changes.len(), self.diff.cut, binary)
     }
 }
 
 /// The diff from `base` (the fork point when `forked`) to `source` and the content of its first [`MAX_DIFFS`] changed
-/// files, both sides each, read until `deadline`.
+/// files, both sides each, read until `deadline`; `sized` as in [`read_files`].
 pub(crate) async fn compare_from(
     repo: &Repo<'_>,
     base: Bytes,
     source: Bytes,
     forked: bool,
+    sized: usize,
     deadline: tokio::time::Instant,
 ) -> Result<Compared, BrowseError> {
     let diff = repo
-        .diff(RevisionRef::Signature(base), RevisionRef::Signature(source))
+        .diff(
+            RevisionRef::Signature(base.clone()),
+            RevisionRef::Signature(source.clone()),
+        )
         .await?;
-    Ok(compare_contents(repo, diff, forked, deadline).await)
+    Ok(compare_contents(repo, diff, (base, source), forked, sized, deadline).await)
 }
 
 /// [`compare_from`] over a diff already read: the contents of its first [`MAX_DIFFS`] changes, read until
@@ -271,21 +281,13 @@ pub(crate) async fn compare_from(
 pub(crate) async fn compare_contents(
     repo: &Repo<'_>,
     diff: Diff,
+    (from, to): (Bytes, Bytes),
     forked: bool,
+    sized: usize,
     deadline: tokio::time::Instant,
 ) -> Compared {
-    // Collected first: a lazy iterator held across the awaits would make the handler not Send.
-    let pairs: Vec<_> = pages_history::file_changes(&diff)
-        .into_iter()
-        .take(MAX_DIFFS)
-        .map(|change| async {
-            tokio::join!(
-                read(repo, change.content_from.as_ref()),
-                read(repo, change.content_to.as_ref())
-            )
-        })
-        .collect();
-    let (reads, late) = gather(pairs, deadline).await;
+    let changes = pages_diff::file_changes(&diff);
+    let Files { reads, late, linked } = read_files(repo, (&from, &to), &changes, sized, deadline).await;
     if late {
         read_budget::missed("the diffs of the files past the content reads' deadline");
     }
@@ -293,6 +295,7 @@ pub(crate) async fn compare_contents(
         diff,
         reads,
         late,
+        linked,
         forked,
     }
 }
@@ -307,6 +310,8 @@ fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
 pub(crate) struct Built {
     pub(crate) diffs: Diffs,
     pub(crate) paths: Vec<(String, String)>,
+    /// The rows of the image pairs past the diffed files.
+    pub(crate) linked: Vec<FileDiff>,
     /// The new path of every changed file, diffed or not, in the order of `diffs.files`.
     pub(crate) changed: Vec<String>,
     pub(crate) count: usize,
@@ -332,13 +337,14 @@ pub(crate) async fn build_by(compared: Compared, by: Option<tokio::time::Instant
         diff,
         reads,
         late,
+        linked,
         forked,
     } = compared;
     let cut = diff.cut;
     let built = tokio::task::spawn_blocking(move || {
-        let changes = pages_history::file_changes(&diff);
+        let changes = pages_diff::file_changes(&diff);
         let own = Instant::now() + DIFF_TIME;
-        let diffs = pages_history::diffs(&changes, &reads, by.map_or(own, |by| own.min(by.into_std())));
+        let diffs = pages_diff::diffs(&changes, &reads, by.map_or(own, |by| own.min(by.into_std())));
         let paths = changes
             .iter()
             .take(diffs.diffs.len())
@@ -348,6 +354,7 @@ pub(crate) async fn build_by(compared: Compared, by: Option<tokio::time::Instant
         Built {
             diffs,
             paths,
+            linked,
             changed,
             count: changes.len(),
         }
@@ -537,9 +544,9 @@ async fn render(
     let now = now_ms();
     let review = portal.gateway.review_as(bearer.as_deref());
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
+    let deadline = tokio::time::Instant::now() + READS_TIME;
     let ((compared, revisions), marks, locks) = tokio::join!(
         async {
-            let deadline = tokio::time::Instant::now() + READS_TIME;
             let opened = async {
                 let repo = Repo::open(portal, session, repository, Instant::now()).await?;
                 Ok::<_, BrowseError>((repo, diff_pair(mr, &ends)?))
@@ -549,7 +556,7 @@ async fn render(
                     let fork = pair.forked.then(|| pair.base.clone());
                     let counting = tokio::time::Instant::now() + COUNT_BUDGET;
                     let revisions = revision_count(&repo, &ends, fork, pair.source.clone(), counting, &mr.id);
-                    tokio::join!(compare(&repo, pair, deadline), revisions)
+                    tokio::join!(compare(&repo, pair, usize::MAX, deadline), revisions)
                 }
                 Err(error) => (Err(error), None),
             }
@@ -631,6 +638,7 @@ async fn render(
         removed: 0,
         tree: Vec::new(),
         sections: Vec::new(),
+        linked: Vec::new(),
         elsewhere: Vec::new(),
         undiffed: 0,
         late: false,
@@ -655,6 +663,7 @@ async fn render(
                             ..
                         },
                     paths,
+                    mut linked,
                     changed,
                     count,
                 },
@@ -683,6 +692,7 @@ async fn render(
                     }
                 })
                 .collect();
+            linked.iter_mut().for_each(|row| row.size_pair = true);
             let elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
             if let Some(target) = target {
                 aim(&mut sections, &paths, target);
@@ -710,6 +720,7 @@ async fn render(
                 removed,
                 tree,
                 sections,
+                linked,
                 elsewhere,
                 undiffed,
                 late,
