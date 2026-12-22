@@ -595,6 +595,7 @@ impl Fixture {
             model,
             distinct_because,
             claim_token,
+            milestone,
         } = new;
         let items: &dyn Items = &self.projects;
         items
@@ -613,6 +614,7 @@ impl Fixture {
                 model,
                 distinct_because,
                 claim_token,
+                milestone,
             )
             .await
     }
@@ -656,6 +658,7 @@ pub(crate) fn new_item(project: &str, title: &str) -> CreateItem {
         model: String::new(),
         distinct_because: String::new(),
         claim_token: String::new(),
+        milestone: None,
     }
 }
 

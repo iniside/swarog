@@ -7,7 +7,7 @@ use super::{next_uuid, texts, Tracker, CONFLICT, FORBIDDEN, INVALID, NOT_FOUND};
 use crate::fake_gateway::review::{is_lore_id, text, Answer, NOW};
 use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, STATES};
 
-const MILESTONE_LINK: &str = "kind: milestone is set by set_item_milestone and the merge only";
+const MILESTONE_LINK: &str = "kind: milestone is set by create_item, set_item_milestone and the merge only";
 
 const DEFAULT_FIELDS: [&str; 7] = [
     "title",

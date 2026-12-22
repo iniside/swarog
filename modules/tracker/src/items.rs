@@ -1,7 +1,7 @@
 //! The item create and read (`trackerapi::Items`; the other writes are `item_writes.rs`). Every
 //! handle a write names resolves, and its user's role on the project is checked, before the write's
 //! one statement (`tracker.create_item`), which locks the users, checks their tombstones, locks the
-//! project row and checks the vocabulary and the area. The item keys its body mentions are linked
+//! project row and the milestone it names and checks the vocabulary and the area. The item keys its body mentions are linked
 //! in that statement (`links.rs`); `get` adds the comments and links (`link_store.rs`) and the
 //! decisions (`decision_store.rs`).
 
@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::Error;
 use trackerapi::{
-    check_key, CommentPage, CreateResult, Item, ItemDetail, LinkPage, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS,
-    MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
+    check_key, CommentPage, CreateResult, Item, ItemDetail, ItemMilestone, LinkPage, AUTHZ_KIND, MAX_BODY_BYTES,
+    MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
@@ -23,6 +23,7 @@ use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::link_store;
 use crate::links::{comment_of, link_of};
 use crate::members::UNKNOWN_USER_NAME;
+use crate::milestones::{MALFORMED_MILESTONE, MILESTONE_CLOSED, UNKNOWN_MILESTONE};
 use crate::query::{check_cursor_cap, decode_ts_cursor, encode_ts_cursor, page_limit};
 use crate::service::{
     authz, holds, internal, is_project_action, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED,
@@ -55,6 +56,7 @@ pub(crate) struct CreateItem {
     pub(crate) model: String,
     pub(crate) distinct_because: String,
     pub(crate) claim_token: String,
+    pub(crate) milestone: Option<String>,
 }
 
 /// The item fields a write may give; an empty one is not given.
@@ -130,6 +132,9 @@ fn check_create(new: &CreateItem) -> Result<(), Error> {
         )));
     }
     check_token("claim_token", &new.claim_token)?;
+    if new.milestone.as_deref().is_some_and(|milestone| !is_uuid(milestone)) {
+        return Err(Error::invalid(MALFORMED_MILESTONE));
+    }
     let given = GivenFields {
         title: &new.title,
         body: &new.body,
@@ -367,9 +372,10 @@ impl Projects {
             distinct_because: new.distinct_because,
             mentions,
             claim_token: new.claim_token,
+            milestone: new.milestone.unwrap_or_default(),
         };
-        let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
-            Created::Item { id, key, at } => (id, key, at),
+        let (id, key, at, milestone) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
+            Created::Item { id, key, at, milestone } => (id, key, at, milestone),
             Created::Similar(candidates) => {
                 return Ok(CreateResult {
                     created: None,
@@ -387,6 +393,8 @@ impl Projects {
             Created::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
             Created::Pending => return Err(Error::unavailable(REGISTRATION_PENDING)),
             Created::NoClaim => return Err(Error::invalid(NO_ACTIVE_CLAIM)),
+            Created::NoMilestone => return Err(Error::not_found(UNKNOWN_MILESTONE)),
+            Created::MilestoneClosed => return Err(Error::invalid(MILESTONE_CLOSED)),
             Created::Refused { what, live } => return Err(refused(what, &live)),
             Created::Unexpected(status) => {
                 tracing::error!(status = %status, "tracker: create_item answered an unknown status");
@@ -418,7 +426,10 @@ impl Projects {
             claimed_for: String::new(),
             claim_model: String::new(),
             claim_expires_at: String::new(),
-            milestone: None,
+            milestone: milestone.map(|title| ItemMilestone {
+                id: stored.milestone,
+                title,
+            }),
         };
         Ok(CreateResult {
             created: Some(item),

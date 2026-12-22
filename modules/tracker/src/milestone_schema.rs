@@ -61,8 +61,9 @@ CREATE TABLE IF NOT EXISTS tracker.dedupe_runs (
     scanned_at timestamptz NOT NULL
 );"#;
 
-/// An item's milestone: `tracker.item_milestone` reads it beside the item's `tracker.item_columns`, and
-/// `tracker.set_item_milestone` sets it. A history row of an item's milestone change names each side as
+/// An item's milestone: `tracker.item_milestone` reads it beside the item's `tracker.item_columns`,
+/// `tracker.link_milestone` writes its link for `tracker.create_item` and `tracker.set_item_milestone`, and the latter
+/// moves or clears it. A history row of an item's milestone change names each side as
 /// `tracker.milestone_ref` reads it, so the title still reads once the milestone is deleted.
 pub(crate) const MILESTONE_ITEM_DDL: &str = r#"
 -- VOLATILE, so a write's answer that joins it reads the links as of after the write's locks, not as of the
@@ -81,6 +82,20 @@ CREATE OR REPLACE FUNCTION tracker.milestone_ref(p_id uuid)
 RETURNS jsonb
 LANGUAGE sql STABLE AS $$
     SELECT jsonb_build_object('id', m.id::text, 'title', m.title) FROM tracker.milestones m WHERE m.id = p_id
+$$;
+
+-- Writes the link of p_item, which is on no milestone, to p_milestone and answers its tracker.milestone_ref. The caller
+-- holds the milestone's row at least FOR SHARE and has checked its project and state.
+CREATE OR REPLACE FUNCTION tracker.link_milestone(
+    p_item uuid, p_milestone uuid, p_source text, p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
+    VALUES (gen_random_uuid(), 'item', p_item::text, 'milestone', 'milestone', p_milestone::text, p_source, p_actor,
+            p_on_behalf_of, p_model);
+    RETURN tracker.milestone_ref(p_milestone);
+END;
 $$;
 
 -- Puts p_item on p_milestone, NULL taking it off its milestone, in the D12 lock order: the users, the project row
@@ -102,6 +117,7 @@ DECLARE
     v_now uuid;
     v_version bigint;
     v_state text;
+    v_ref jsonb;
 BEGIN
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
     IF v_user IS NOT NULL THEN
@@ -137,12 +153,10 @@ BEGIN
     DELETE FROM tracker.links
     WHERE from_kind = 'item' AND from_id = p_item::text AND kind = 'milestone' AND to_kind = 'milestone';
     IF p_milestone IS NOT NULL THEN
-        INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
-        VALUES (gen_random_uuid(), 'item', p_item::text, 'milestone', 'milestone', p_milestone::text, 'manual', p_actor,
-                p_on_behalf_of, p_model);
+        v_ref := tracker.link_milestone(p_item, p_milestone, 'manual', p_actor, p_on_behalf_of, p_model);
     END IF;
     PERFORM tracker.link_history(p_item, p_actor, p_on_behalf_of, p_model, 'set-milestone',
-        jsonb_build_object('milestone', jsonb_build_array(tracker.milestone_ref(v_old), tracker.milestone_ref(p_milestone))));
+        jsonb_build_object('milestone', jsonb_build_array(tracker.milestone_ref(v_old), v_ref)));
     RETURN QUERY SELECT 'ok'::text, NULL::text, c.*, m.* FROM tracker.item_columns(p_item) c
                  LEFT JOIN LATERAL tracker.item_milestone(p_item) m ON true;
 END;

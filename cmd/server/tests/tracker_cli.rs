@@ -845,6 +845,31 @@ fn roadmap_run(cli: &Cli, key: &str, seeded_key: &str, filed_key: &str) {
         on_it.contains("Beta Launch  open  due 2027-04-15  0/1 done"),
         "roadmap with the item: {on_it}"
     );
+    let filed = cli.say(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "create",
+            "Paint the lighthouse",
+            "--type",
+            "chore",
+            "--project",
+            key,
+            "--milestone",
+            "beta launch",
+            "--no-claim",
+        ],
+    );
+    assert!(
+        filed.trim_end().ends_with("Paint the lighthouse  [Beta Launch]"),
+        "create --milestone: {filed}"
+    );
+    let both = cli.say(0, &["--profile", "parent", "milestone", "list"]);
+    assert!(
+        both.contains("Beta Launch  open  due 2027-04-15  0/2 done"),
+        "roadmap with the created item: {both}"
+    );
 
     let closed = cli.say(0, &["--profile", "parent", "milestone", "close", title, "--current"]);
     assert!(

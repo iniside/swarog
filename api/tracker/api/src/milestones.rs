@@ -1,7 +1,8 @@
 //! Milestones and duplicate pairs, the tracker's project-scoped objects of F2: the types and caps their
 //! ops on [`crate::User`] (milestones) and [`crate::Items`] (an item's milestone, the duplicate pairs and the
 //! merge) answer and check. An item is on a milestone through a [`crate::LINK_MILESTONE`] link, at most one
-//! per item, written only by [`crate::Items::set_item_milestone`] and the merge.
+//! per item, written only by [`crate::Items::create_item`], [`crate::Items::set_item_milestone`] and
+//! the merge.
 
 use std::collections::BTreeMap;
 

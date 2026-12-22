@@ -14,6 +14,11 @@
 //! projects never deadlock. The item keys of its body become `mentions` links (`link_schema.rs`)
 //! named in history row 1's changes as `"links": [null, added]`.
 //!
+//! A create on a milestone locks that milestone's row `FOR SHARE` right after the project row and before the
+//! claimed item, the order of every milestone writer (users, project, milestone, items), and reads its state under
+//! that lock: a concurrent close or delete either lands first and the create is refused, or waits and sees the
+//! item. The link is `tracker.link_milestone`'s, named in row 1's changes as `"milestone": [null, ref]`.
+//!
 //! A create without `distinct_because` reads the project's open items close to its title after it
 //! locks the project row, so of two creates of one title the second reads the first and answers it
 //! as a candidate; the open states, the similarity threshold (set local to the create's transaction)
@@ -203,11 +208,16 @@ LANGUAGE sql STABLE AS $$
     SELECT p_token IS NOT NULL AND coalesce(p_expires_at >= now(), false)
 $$;
 
+-- A new argument makes an overload, so the signature before p_milestone goes first.
+DROP FUNCTION IF EXISTS tracker.create_item(uuid, text, text, text, text, text[], uuid, uuid, uuid, uuid, uuid, text, text,
+                                            text[], real, integer, text[], bigint[], boolean, uuid[], uuid);
+
+-- 'ok' answers the title of the item's milestone as its detail, NULL for none.
 CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
     p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text,
     p_closed text[], p_threshold real, p_limit integer, p_keys text[], p_ns bigint[], p_all boolean,
-    p_readable uuid[], p_claim_token uuid)
+    p_readable uuid[], p_claim_token uuid, p_milestone uuid)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_key text, out_at text, out_title text,
               out_state text, out_score real)
 LANGUAGE plpgsql VOLATILE AS $$
@@ -223,6 +233,8 @@ DECLARE
     v_links jsonb;
     v_claimed uuid;
     v_claimed_project uuid;
+    v_milestone_state text;
+    v_milestone jsonb;
 BEGIN
     -- Of the users of the write the actor comes first, so a deleted caller is answered as such.
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
@@ -239,6 +251,15 @@ BEGIN
     IF NOT v_granted THEN
         RETURN QUERY SELECT 'pending'::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real;
         RETURN;
+    END IF;
+    IF p_milestone IS NOT NULL THEN
+        SELECT m.state INTO v_milestone_state FROM tracker.milestones m
+        WHERE m.id = p_milestone AND m.project_id = p_project FOR SHARE;
+        IF NOT FOUND OR v_milestone_state = 'closed' THEN
+            RETURN QUERY SELECT CASE WHEN v_milestone_state = 'closed' THEN 'closed-milestone' ELSE 'gone-milestone' END,
+                                NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real;
+            RETURN;
+        END IF;
     END IF;
     SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary(p_type, p_priority, p_flags, p_project, p_area) c;
     IF v_refusal IS NOT NULL THEN
@@ -290,6 +311,9 @@ BEGIN
         v_links := coalesce(v_links, '[]'::jsonb)
             || jsonb_build_array(tracker.link_entry('discovered-from', 'item', v_claimed::text, 'discovered', NULL));
     END IF;
+    IF p_milestone IS NOT NULL THEN
+        v_milestone := tracker.link_milestone(v_id, p_milestone, 'manual', p_actor, p_on_behalf_of, p_model);
+    END IF;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (v_id, 1, p_actor, p_on_behalf_of, p_model, v_at, 'create', jsonb_build_object(
         'title', jsonb_build_array(NULL::text, p_title),
@@ -304,8 +328,10 @@ BEGIN
         || CASE WHEN p_distinct_because IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('distinct_because', jsonb_build_array(NULL::text, p_distinct_because)) END
         || CASE WHEN v_links IS NULL THEN '{}'::jsonb
-                ELSE jsonb_build_object('links', jsonb_build_array(NULL::jsonb, v_links)) END);
-    RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, v_key || '-' || v_n, tracker.utc_text(v_at), NULL::text,
+                ELSE jsonb_build_object('links', jsonb_build_array(NULL::jsonb, v_links)) END
+        || CASE WHEN v_milestone IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('milestone', jsonb_build_array(NULL::jsonb, v_milestone)) END);
+    RETURN QUERY SELECT 'ok'::text, v_milestone ->> 'title', v_id::text, v_key || '-' || v_n, tracker.utc_text(v_at), NULL::text,
                         NULL::text, NULL::real;
 END;
 $$;

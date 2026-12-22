@@ -435,6 +435,7 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
         model: String::new(),
         distinct_because: String::new(),
         claim_token: String::new(),
+        milestone: None,
     };
     set(&mut new);
     invalid(|svc, id| async move {
@@ -452,6 +453,7 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
             model,
             distinct_because,
             claim_token,
+            milestone,
         } = new;
         svc.create_item(
             id,
@@ -468,6 +470,7 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
             model,
             distinct_because,
             claim_token,
+            milestone,
         )
         .await
     })

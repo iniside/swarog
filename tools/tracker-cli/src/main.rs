@@ -203,8 +203,8 @@ commands:
   unclaim [--claim <item>]
   renew [--claim <item>] [--ttl <secs>]
   mine [--cursor <cursor>] [--limit <n>]
-  create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>]
-         [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
+  create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--milestone <title|id>]
+         [--owner <h>] [--delegate <h>] [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
   doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
   doc sync <plan-file> [--project <key>] [--expected-version <n>] [--model <m>] [--on-behalf-of <u>]
          (syncs at the file's `Version:`, 0 when absent; writes new step keys and the new `Version:` into the file)
@@ -246,7 +246,7 @@ commands:
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
 --flag values are the whole new set and --clear (delegate, area, flags, body, priority or milestone) empties a field; --milestone puts the item on a milestone of its project
-(a second call after the fields, never together with --clear milestone). create exits 3 when it found likely duplicates and created nothing.
+(a second call after the fields, never together with --clear milestone). create --milestone creates the item on the milestone or not at all. create exits 3 when it found likely duplicates and created nothing.
 step commands exit 0 or with their state's code: 110 staged changes at start, or uncommitted work on the task branch
 without the session's baseline, or a newly taken slot with uncommitted changes, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),

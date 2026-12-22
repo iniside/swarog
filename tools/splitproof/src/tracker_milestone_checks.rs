@@ -2,7 +2,8 @@
 //! `gateway-svc` (split) and `cmd/server` (monolith parity), called with the `lore-portal` key policy of
 //! `scripts/lib/portal.sh` (the portal is the one client of these ops, plan D6).
 //!
-//! - `[TR9{tag}]`: `createMilestone`, `setItemMilestone` by a contributor, `listMilestones` / `getMilestone` /
+//! - `[TR9{tag}]`: `createMilestone`, `setItemMilestone` by a contributor, `createItem` naming the milestone (on it at
+//!   version 1, one link), `listMilestones` / `getMilestone` /
 //!   `publicMilestones` / `publicMilestone` counting only the items the caller reads (an item of a private
 //!   project planted on the milestone is counted for its admin, not for a contributor of the public project
 //!   alone, nor anonymously), and the public twins and `listMilestones` answering `404` for a private project.
@@ -173,6 +174,28 @@ async fn milestones(r: &Run<'_>, p: &mut Proof, project_ids: &mut Vec<String>) -
     .fetch_one(r.pool)
     .await?;
 
+    // The contributor creates an item on the milestone in one call.
+    let mut placed_body = new_item_body(
+        format!("Milestone placed item {}", r.nonce),
+        r.item_type,
+        "",
+        "splitproof F2 fixture",
+    );
+    placed_body["milestone"] = json!(ms_id);
+    let (placed_code, placed) = r
+        .user(r.writer, &format!("/tracker/projects/{}/items", r.pub_id), placed_body)
+        .await?;
+    let placed = placed.get("created").cloned().unwrap_or(placed);
+    let placed_shows = placed.get("version").and_then(Value::as_i64) == Some(1)
+        && placed.get("milestone").is_some_and(|m| str_of(m, "id") == ms_id);
+    let placed_db: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tracker.links WHERE from_kind = 'item' AND from_id = $1 AND kind = 'milestone' AND to_kind = 'milestone' AND to_id = $2",
+    )
+    .bind(str_of(&placed, "id"))
+    .bind(&ms_id)
+    .fetch_one(r.pool)
+    .await?;
+
     // An open item of the private project planted on the milestone, as the module's own read test does: no op
     // writes a cross-project milestone link, but the read must count only the items the caller reads.
     let (hid_item, hid_item_key) = r.item(&hid_id, "Milestone hidden item").await?;
@@ -249,29 +272,32 @@ async fn milestones(r: &Run<'_>, p: &mut Proof, project_ids: &mut Vec<String>) -
         .await?;
 
     p.check(
-        &format!("[TR9{tag}] createMilestone, setItemMilestone by a contributor, list/get/publicMilestones/publicMilestone count only readable items, private project 404 via the public twins"),
+        &format!("[TR9{tag}] createMilestone, setItemMilestone and createItem with a milestone by a contributor, list/get/publicMilestones/publicMilestone count only readable items, private project 404 via the public twins"),
         ms_db == Some((r.pub_id.to_string(), "open".to_string()))
             && set_code == 200
             && set_shows
             && link_db == 1
+            && placed_code == 200
+            && placed_shows
+            && placed_db == 1
             && wl_code == 200
             && al_code == 200
             && pl_code == 200
             && wg_code == 200
             && pg_code == 200
-            // The admin reads both items: the planted one is counted and listed, so the others' 1 is not vacuous.
-            && admin_counts == (2, 2, true)
-            && writer_counts == (1, 1, false)
-            && public_counts == (1, 1, false)
-            && wget_counts == (1, 1, false)
-            && pget_counts == (1, 1, false)
+            // The admin reads all three items: the planted one is counted and listed, so the others' 2 is not vacuous.
+            && admin_counts == (3, 3, true)
+            && writer_counts == (2, 2, false)
+            && public_counts == (2, 2, false)
+            && wget_counts == (2, 2, false)
+            && pget_counts == (2, 2, false)
             && !wget_leaks
             && !pget_leaks
             && pl_priv == 404
             && ag_priv == 200
             && pg_priv == 404
             && wl_priv == 404,
-        format!("create={mc_code} db={ms_db:?} set={set_code}/{set_shows} link_db={link_db} list={wl_code}/{al_code}/{pl_code} get={wg_code}/{pg_code} (total, open, top names hidden) admin={admin_counts:?} writer={writer_counts:?} public={public_counts:?} wget={wget_counts:?} pget={pget_counts:?} leaks={wget_leaks}/{pget_leaks} private={pl_priv}/{ag_priv}/{pg_priv}/{wl_priv}"),
+        format!("create={mc_code} db={ms_db:?} set={set_code}/{set_shows} link_db={link_db} placed={placed_code}/{placed_shows}/{placed_db} list={wl_code}/{al_code}/{pl_code} get={wg_code}/{pg_code} (total, open, top names hidden) admin={admin_counts:?} writer={writer_counts:?} public={public_counts:?} wget={wget_counts:?} pget={pget_counts:?} leaks={wget_leaks}/{pget_leaks} private={pl_priv}/{ag_priv}/{pg_priv}/{wl_priv}"),
     );
     Ok(())
 }

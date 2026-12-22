@@ -119,8 +119,8 @@ claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
 unclaim [--claim <item>]
 renew [--claim <item>] [--ttl <secs>]
 mine [--cursor <cursor>] [--limit <n>]
-create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>]
-       [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
+create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--milestone <title|id>]
+       [--owner <h>] [--delegate <h>] [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
 show <item>
 list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
 comment <item> (--body <text> | --body-file <path|->)
@@ -152,7 +152,9 @@ unlink <item> <kind> <to-kind> <to>
 
 - `create` requires `--type`. It links the new item to the session's claim: `--claim` (or `TRACKER_CLAIM`) names one,
   `--no-claim` sends none, else the claim file's one live claim; with no session key, no claim or several, nothing is
-  linked and nothing is refused.
+  linked and nothing is refused. `--milestone` (a title ignoring case, or an id) creates the item on that open milestone or
+  creates nothing; the output then ends `[<title>]`. A server older than the flag creates the item on no milestone: the command
+  exits 1 naming the item and the `set-fields` command that finishes the job.
 - Writes name the user they act for with `--on-behalf-of`, else `TRACKER_ON_BEHALF_OF`, else the profile's, and the
   model with `--model`, else `TRACKER_MODEL`.
 - `set-fields` sends only the fields given; the repeated `--flag` values are the item's whole new set, and `--clear`

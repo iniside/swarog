@@ -1,18 +1,15 @@
 //! The comment and link ops, the automatic mentions, link visibility and the project delete,
 //! against the local Postgres, the in-memory authz and the in-memory directory.
 
-use std::time::Duration;
-
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
-    Comment, Item, ItemDetail, Items, Link, CONTRIBUTOR_ROLE, LINK_ADDRESSES, LINK_PART_OF, MAX_DOC_MENTIONS,
-    MAX_MENTIONS, MAX_SHOWN, OBJECT_DOCUMENT, OBJECT_GIT_COMMIT, OBJECT_ITEM, SOURCE_MANUAL, SOURCE_MENTION,
-    SOURCE_SYNC, STATE_BLOCKED,
+    Comment, Item, ItemDetail, Items, Link, CONTRIBUTOR_ROLE, MAX_DOC_MENTIONS, MAX_MENTIONS, MAX_SHOWN,
+    OBJECT_GIT_COMMIT, SOURCE_MANUAL, SOURCE_MENTION, STATE_BLOCKED,
 };
 
 use crate::items::{AGENTS_UNAVAILABLE, AGENT_FOR_OWNER, UNKNOWN_ITEM};
-use crate::links::{mentioned, AUTOMATIC_LINK, LINK_EXISTS, MILESTONE_LINK, NO_LINK, SELF_LINK};
+use crate::links::{mentioned, LINK_EXISTS, MILESTONE_LINK, NO_LINK, SELF_LINK};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::purge::sweep_tx;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
@@ -25,11 +22,18 @@ fn items(f: &Fixture) -> &dyn Items {
     &f.projects
 }
 
-async fn get(f: &Fixture, user: &str, key: &str) -> ItemDetail {
+pub(crate) async fn get(f: &Fixture, user: &str, key: &str) -> ItemDetail {
     items(f).get_item(who(user), key.into()).await.unwrap()
 }
 
-async fn link(f: &Fixture, user: &str, from: &str, kind: &str, to_kind: &str, to: &str) -> Result<Link, Error> {
+pub(crate) async fn link(
+    f: &Fixture,
+    user: &str,
+    from: &str,
+    kind: &str,
+    to_kind: &str,
+    to: &str,
+) -> Result<Link, Error> {
     items(f)
         .link(
             who(user),
@@ -43,7 +47,14 @@ async fn link(f: &Fixture, user: &str, from: &str, kind: &str, to_kind: &str, to
         .await
 }
 
-async fn unlink(f: &Fixture, user: &str, from: &str, kind: &str, to_kind: &str, to: &str) -> Result<(), Error> {
+pub(crate) async fn unlink(
+    f: &Fixture,
+    user: &str,
+    from: &str,
+    kind: &str,
+    to_kind: &str,
+    to: &str,
+) -> Result<(), Error> {
     items(f)
         .unlink(
             who(user),
@@ -89,7 +100,7 @@ async fn set_body(f: &Fixture, user: &str, key: &str, body: &str) -> Item {
 }
 
 /// An item of `project` titled `title` with `body`, created by ALICE.
-async fn item(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
+pub(crate) async fn item(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
     let mut new = new_item(project, title);
     new.body = body.into();
     new.distinct_because = "a test item".into();
@@ -97,7 +108,7 @@ async fn item(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
 }
 
 /// `(kind, to, source)` of each link `get` shows.
-fn edges(detail: &ItemDetail) -> Vec<(String, String, String, String)> {
+pub(crate) fn edges(detail: &ItemDetail) -> Vec<(String, String, String, String)> {
     detail
         .links
         .iter()
@@ -105,13 +116,13 @@ fn edges(detail: &ItemDetail) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-fn edge(from: &str, kind: &str, to: &str, source: &str) -> (String, String, String, String) {
+pub(crate) fn edge(from: &str, kind: &str, to: &str, source: &str) -> (String, String, String, String) {
     (from.into(), kind.into(), to.into(), source.into())
 }
 
 /// `(reason, removed source, added source, added source_ref, added count)` of every history row of the
 /// item naming links, oldest first.
-async fn link_history(
+pub(crate) async fn link_history(
     pool: &PgPool,
     item_id: &str,
 ) -> Vec<(String, Option<String>, Option<String>, Option<String>, i32)> {
@@ -126,33 +137,11 @@ async fn link_history(
     .unwrap()
 }
 
-async fn link_rows(pool: &PgPool) -> i64 {
+pub(crate) async fn link_rows(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM tracker.links")
         .fetch_one(pool)
         .await
         .unwrap()
-}
-
-/// Waits until the backend `pid` waits on a lock while `task` runs.
-async fn wait_for_lock<T>(pool: &PgPool, pid: i32, task: &tokio::task::JoinHandle<T>) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let wait: Option<String> = sqlx::query_scalar("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1")
-            .bind(pid)
-            .fetch_optional(pool)
-            .await
-            .unwrap()
-            .flatten();
-        if wait.as_deref() == Some("Lock") {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the write never waited on a lock"
-        );
-        assert!(!task.is_finished(), "the write finished without waiting");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 #[test]
@@ -477,160 +466,6 @@ async fn a_project_delete_leaves_no_link_rows() {
         .await
         .unwrap();
     assert_eq!(comments, 0);
-}
-
-/// A link and a create naming an item of a project being deleted, and a create, comment and link
-/// in that project itself, wait on that project's row lock and, once the delete commits, store no
-/// item, comment or link in or to it: the create's `FOR NO KEY UPDATE` and the item writes' `FOR KEY
-/// SHARE` of their own project both wait for the delete's `FOR UPDATE`.
-#[tokio::test]
-async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
-    let f = fixture().await;
-    let pool = pool().await;
-    let keep = f.create(ALICE, "KEEP", false).await.unwrap().id;
-    let kept = item(&f, &keep, "kept", "").await;
-
-    for write in ["link", "create", "own-create", "own-comment", "own-link"] {
-        let gone = f.create(ALICE, "GONE", false).await.unwrap().id;
-        let doomed = item(&f, &gone, "doomed", "").await;
-        assert_eq!(doomed.key, "GONE-1");
-        let mut delete = pool.begin().await.unwrap();
-        sqlx::query("SELECT tracker.delete_project($1::uuid)")
-            .bind(&gone)
-            .execute(&mut *delete)
-            .await
-            .unwrap();
-        let gone_id = gone.clone();
-        let (racer, from, keep) = (pool.clone(), kept.id.clone(), keep.clone());
-        let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(async move {
-            let mut conn = racer.acquire().await.unwrap();
-            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-                .fetch_one(&mut *conn)
-                .await
-                .unwrap();
-            pid_tx.send(pid).unwrap();
-            let sql = match write {
-                "link" => "SELECT out_status FROM tracker.add_link($1::uuid, $2::uuid, 'blocks', 'item', $3, $4::uuid, \
-                           $5::uuid, NULL, '')",
-                "create" => "SELECT out_status FROM tracker.create_item($2::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
-                             $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY['GONE'], ARRAY[1::bigint], \
-                             false, ARRAY[$4::uuid], NULL::uuid) WHERE $1::text <> $3::text",
-                "own-create" => "SELECT out_status FROM tracker.create_item($4::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
-                                 $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, '{}', '{}', false, '{}', NULL::uuid) \
-                                 WHERE $1::text <> $2::text AND $3::text <> ''",
-                "own-comment" => "SELECT out_status FROM tracker.add_comment($3::uuid, $4::uuid, 'racer', $5::uuid, NULL, '', \
-                                  ARRAY['KEEP'], ARRAY[1::bigint], false, ARRAY[$2::uuid]) WHERE $1::text <> ''",
-                _ => "SELECT out_status FROM tracker.add_link($3::uuid, $4::uuid, 'blocks', 'item', $1, $2::uuid, $5::uuid, \
-                      NULL, '')",
-            };
-            let status: String = sqlx::query_scalar(sql)
-                .bind(&from)
-                .bind(&keep)
-                .bind(&doomed.id)
-                .bind(&gone)
-                .bind(ALICE)
-                .fetch_one(&mut *conn)
-                .await
-                .unwrap();
-            status
-        });
-        let pid = pid_rx.await.unwrap();
-        wait_for_lock(&pool, pid, &task).await;
-        delete.commit().await.unwrap();
-        let status = task.await.unwrap();
-        let expected = match write {
-            "link" => "gone-to",
-            "create" => "ok",
-            _ => "gone",
-        };
-        assert_eq!(status, expected, "{write}");
-        assert_eq!(link_rows(&pool).await, 0, "{write} left a link to a deleted item");
-        let (items, comments): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM tracker.items WHERE project_id = $1::uuid), (SELECT count(*) FROM tracker.comments)",
-        )
-        .bind(&gone_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            (items, comments),
-            (0, 0),
-            "{write} left an item or comment in a deleted project"
-        );
-    }
-}
-
-/// A create in project `$1` by `$3` whose body mentions item 1 of the project keyed `$2`, read through global read.
-const MENTIONING_CREATE: &str =
-    "SELECT out_status FROM tracker.create_item($1::uuid, 'mentioner', 'see', 'bug', NULL, '{}', NULL, \
-                                 $3::uuid, NULL, $3::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY[$2::text], \
-                                 ARRAY[1::bigint], true, '{}', NULL::uuid)";
-
-/// Two creates whose bodies mention an item of each other's project never wait on each other: the
-/// first, still open, holds its own project `FOR NO KEY UPDATE` and the other's `FOR KEY SHARE`, and the
-/// second takes the same locks the other way round without a lock wait. The creators differ: two
-/// writes of one user queue on that user's lock before any project lock.
-#[tokio::test]
-async fn creates_mentioning_each_others_projects_do_not_wait_on_each_other() {
-    let f = fixture().await;
-    let pool = pool().await;
-    let east = f.create(ALICE, "EAST", false).await.unwrap().id;
-    let west = f.create(ALICE, "WEST", false).await.unwrap().id;
-    item(&f, &east, "east", "").await;
-    item(&f, &west, "west", "").await;
-
-    let mut first = pool.begin().await.unwrap();
-    let status: String = sqlx::query_scalar(MENTIONING_CREATE)
-        .bind(&east)
-        .bind("WEST")
-        .bind(ALICE)
-        .fetch_one(&mut *first)
-        .await
-        .unwrap();
-    assert_eq!(status, "ok");
-
-    let (racer, west_id) = (pool.clone(), west.clone());
-    let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
-    let second = tokio::spawn(async move {
-        let mut conn = racer.acquire().await.unwrap();
-        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        pid_tx.send(pid).unwrap();
-        let status: String = sqlx::query_scalar(MENTIONING_CREATE)
-            .bind(&west_id)
-            .bind("EAST")
-            .bind(BOB)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        status
-    });
-    let pid = pid_rx.await.unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !second.is_finished() {
-        let wait: Option<String> = sqlx::query_scalar("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1")
-            .bind(pid)
-            .fetch_optional(&pool)
-            .await
-            .unwrap()
-            .flatten();
-        assert_ne!(
-            wait.as_deref(),
-            Some("Lock"),
-            "the second create waited on the first one's lock"
-        );
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the second create never finished"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(second.await.unwrap(), "ok");
-    first.commit().await.unwrap();
-    assert_eq!(link_rows(&pool).await, 2);
 }
 
 /// Plants `count` items of `project` (numbered from 1000), each with a `blocks` link to `to`, created
@@ -1047,90 +882,7 @@ async fn a_lore_revision_is_linked_and_unlinked_only_as_repository_and_signature
         .unwrap();
 }
 
-/// A document of `project` with `slug`, as a document sync stores it.
-async fn document(pool: &PgPool, project: &str, slug: &str) -> String {
-    sqlx::query_scalar(
-        "INSERT INTO tracker.documents (id, project_id, slug, doc_type, title, created_by) \
-         VALUES (gen_random_uuid(), $1::uuid, $2, 'plan', 't', $3::uuid) RETURNING id::text",
-    )
-    .bind(project)
-    .bind(slug)
-    .bind(ALICE)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-/// `tracker.add_doc_mentions` of the keys `text` names, capped as a document body is, in scope `(all, readable)`.
-async fn doc_mentions(pool: &PgPool, doc: &str, text: &str, all: bool, readable: &[String]) -> i32 {
-    let (keys, ns) = mentioned(text, MAX_DOC_MENTIONS);
-    sqlx::query_scalar(
-        "SELECT tracker.add_doc_mentions($1::uuid, $2::text[], $3::bigint[], $4, $5::text[]::uuid[], $6::uuid, NULL, '')",
-    )
-    .bind(doc)
-    .bind(keys)
-    .bind(ns)
-    .bind(all)
-    .bind(readable)
-    .bind(ALICE)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-/// `(to_id, source)` of every `addresses` link of `doc`, ordered by `to_id`.
-async fn doc_links(pool: &PgPool, doc: &str) -> Vec<(String, String)> {
-    sqlx::query_as(
-        "SELECT to_id, source FROM tracker.links \
-         WHERE from_kind = 'document' AND from_id = $1 AND kind = 'addresses' AND to_kind = 'item' ORDER BY to_id",
-    )
-    .bind(doc)
-    .fetch_all(pool)
-    .await
-    .unwrap()
-}
-
-/// The kinds of `DOC_LINK_PAIRS` are a document sync's own: link and unlink refuse them before any statement,
-/// and a document end with a kind of `LINK_PAIRS` is no pair at all.
-#[tokio::test]
-async fn link_and_unlink_refuse_the_document_link_kinds_and_a_document_end() {
-    let f = fixture().await;
-    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
-    let a = item(&f, &swg, "a", "").await;
-    let b = item(&f, &swg, "b", "").await;
-    assert_refused(
-        link(&f, ALICE, &a.key, LINK_PART_OF, OBJECT_DOCUMENT, "a-plan").await,
-        Status::Invalid,
-        AUTOMATIC_LINK,
-    );
-    assert_refused(
-        unlink(&f, ALICE, &a.key, LINK_PART_OF, OBJECT_DOCUMENT, "a-plan").await,
-        Status::Invalid,
-        AUTOMATIC_LINK,
-    );
-    assert_refused(
-        link(&f, ALICE, &a.key, LINK_ADDRESSES, "", &b.key).await,
-        Status::Invalid,
-        AUTOMATIC_LINK,
-    );
-    assert_refused(
-        unlink(&f, ALICE, &a.key, LINK_ADDRESSES, OBJECT_ITEM, &b.key).await,
-        Status::Invalid,
-        AUTOMATIC_LINK,
-    );
-    for kind in ["mentions", "blocks", "originates-from"] {
-        let err = link(&f, ALICE, &a.key, kind, OBJECT_DOCUMENT, "a-plan")
-            .await
-            .unwrap_err();
-        assert!(
-            err.status == Status::Invalid && err.msg.starts_with("kind: with this to_kind not one of "),
-            "{err:?}"
-        );
-    }
-    assert_eq!(get(&f, ALICE, &a.key).await.item.version, a.version);
-}
-
-/// An item's milestone link is written by `set_item_milestone` and the merge only: link and unlink refuse its
+/// An item's milestone link is written by `create_item`, `set_item_milestone` and the merge only: link and unlink refuse its
 /// kind before any statement, whatever the far end, and write nothing.
 #[tokio::test]
 async fn link_and_unlink_refuse_the_milestone_kind() {
@@ -1160,106 +912,4 @@ async fn link_and_unlink_refuse_the_milestone_kind() {
             .unwrap();
     assert_eq!(written, 0);
     assert_eq!(get(&f, ALICE, &a.key).await.item.version, a.version);
-}
-
-/// An item shows the plan it is part of and the documents that address it, each by slug; a document in a project
-/// the caller cannot read hides both ways. Neither link bumps the item's version or writes its history.
-#[tokio::test]
-async fn a_document_end_shows_as_its_slug_and_hides_from_a_non_member() {
-    let f = fixture().await;
-    let pool = pool().await;
-    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
-    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
-    let shown = item(&f, &public, "shown", "").await;
-    let doc = document(&pool, &private, "secret-plan").await;
-    sqlx::query(
-        "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source) \
-         VALUES (gen_random_uuid(), 'item', $1, 'part-of', 'document', $2, 'sync')",
-    )
-    .bind(&shown.id)
-    .bind(&doc)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        doc_mentions(&pool, &doc, &format!("Step 1 fixes {}.", shown.key), true, &[]).await,
-        1
-    );
-
-    let member = get(&f, ALICE, &shown.key).await;
-    assert_eq!(
-        edges(&member),
-        [
-            edge(&shown.key, LINK_PART_OF, "secret-plan", SOURCE_SYNC),
-            edge("secret-plan", LINK_ADDRESSES, &shown.key, SOURCE_MENTION),
-        ]
-    );
-    assert_eq!(member.links[0].to_kind, OBJECT_DOCUMENT);
-    assert_eq!(member.item.version, shown.version);
-    assert!(link_history(&pool, &shown.id).await.is_empty());
-    let outsider = get(&f, CAROL, &shown.key).await;
-    assert!(outsider.links.is_empty() && !outsider.more_links, "{outsider:?}");
-    assert!(!format!("{outsider:?}").contains("secret-plan"), "{outsider:?}");
-}
-
-/// A refresh replaces the document's body mentions: a key that left the text loses its link, a key in a project
-/// the writer cannot read gets none, a link with another source stays, and no item's version moves.
-#[tokio::test]
-async fn a_document_mention_refresh_drops_a_key_that_left_the_text() {
-    let f = fixture().await;
-    let pool = pool().await;
-    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
-    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
-    let a = item(&f, &public, "a", "").await;
-    let b = item(&f, &public, "b", "").await;
-    let c = item(&f, &private, "c", "").await;
-    let doc = document(&pool, &public, "a-plan").await;
-    let mention = |id: &str| (id.to_string(), SOURCE_MENTION.to_string());
-    let mut want = vec![mention(&a.id), mention(&b.id)];
-    want.sort();
-
-    let text = format!("{} and {}, also {}", a.key, b.key, c.key);
-    assert_eq!(doc_mentions(&pool, &doc, &text, false, &[]).await, 2);
-    assert_eq!(doc_links(&pool, &doc).await, want);
-    assert_eq!(
-        doc_mentions(&pool, &doc, &text, false, &[]).await,
-        0,
-        "an unchanged text writes nothing"
-    );
-    sqlx::query(
-        "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source) \
-         VALUES (gen_random_uuid(), 'document', $1, 'addresses', 'item', $2, 'manual')",
-    )
-    .bind(&doc)
-    .bind(&c.id)
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    assert_eq!(
-        doc_mentions(&pool, &doc, &format!("only {} now", b.key), false, &[]).await,
-        1
-    );
-    let mut want = vec![mention(&b.id), (c.id.clone(), SOURCE_MANUAL.to_string())];
-    want.sort();
-    assert_eq!(doc_links(&pool, &doc).await, want);
-    for it in [&a, &b] {
-        assert_eq!(get(&f, ALICE, &it.key).await.item.version, it.version);
-        assert!(link_history(&pool, &it.id).await.is_empty());
-    }
-}
-
-/// The SQL that keeps or deletes a document's links names the contract's strings.
-#[test]
-fn document_link_sql_names_the_contract_strings() {
-    let delete = format!("from_kind = '{OBJECT_DOCUMENT}' AND from_id = ANY(v_documents)");
-    assert!(crate::schema::SCHEMA_DDL.contains(&delete), "delete_project: {delete}");
-    let to = format!("to_kind = '{OBJECT_DOCUMENT}' AND to_id = ANY(v_documents)");
-    assert!(crate::schema::SCHEMA_DDL.contains(&to), "delete_project: {to}");
-    let insert =
-        format!("'{OBJECT_DOCUMENT}', p_document::text, '{LINK_ADDRESSES}', '{OBJECT_ITEM}', t, '{SOURCE_MENTION}'");
-    assert!(
-        crate::link_schema::LINK_DDL.contains(&insert),
-        "add_doc_mentions: {insert}"
-    );
 }

@@ -183,6 +183,22 @@ fn an_item_shows_its_milestone_only_when_it_has_one() {
     );
 }
 
+/// A client that predates the argument sends no `milestone` key: the create reads it as none.
+#[test]
+fn a_create_takes_a_missing_milestone_as_none() {
+    let without: items_rpc::CreateItemRequest =
+        serde_json::from_value(serde_json::json!({"project": "SWG", "title": "t", "item_type": "bug"})).unwrap();
+    assert_eq!(without.milestone, None);
+    let with: items_rpc::CreateItemRequest = serde_json::from_value(serde_json::json!({
+        "project": "SWG",
+        "title": "t",
+        "item_type": "bug",
+        "milestone": "00000000-0000-0000-0000-000000000001"
+    }))
+    .unwrap();
+    assert_eq!(with.milestone.as_deref(), Some("00000000-0000-0000-0000-000000000001"));
+}
+
 /// The id arguments the contract checks as a canonical lowercase uuid before any I/O travel under these wire
 /// names, so a rename of one is a contract change this test names.
 #[test]
@@ -194,6 +210,7 @@ fn the_uuid_checked_ids_are_wire_arguments_of_their_ops() {
         ("tracker.setMilestoneState", "milestone"),
         ("tracker.deleteMilestone", "milestone"),
         ("tracker.setItemMilestone", "milestone"),
+        ("tracker.createItem", "milestone"),
         ("tracker.resolvePair", "pair"),
     ];
     let ops: Vec<_> = user_rpc::describe()

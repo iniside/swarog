@@ -9,12 +9,13 @@ use crate::config::{write_json, Env, Settings};
 use crate::test_support::{profile, run, stub, Seen, TempDir};
 
 const WAIT: Duration = Duration::from_secs(5);
-const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
+pub(super) const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
 const TOKEN_A: &str = "11111111-1111-4111-8111-111111111111";
 const TOKEN_B: &str = "22222222-2222-4222-8222-222222222222";
 const AREA: &str = "3c3c3c3c-0000-4000-8000-000000000009";
 const AREAS: &str = r#"{"areas":[{"id":"3c3c3c3c-0000-4000-8000-000000000009","name":"tracker","archived":false},{"id":"4d4d4d4d-0000-4000-8000-000000000001","name":"old","archived":true},{"id":"5e5e5e5e-0000-4000-8000-000000000002","name":"portal","archived":false}]}"#;
-const CREATED: &str = r#"{"created":{"key":"TRK-7","title":"Fix it","state":"open","version":1},"candidates":[]}"#;
+pub(super) const CREATED: &str =
+    r#"{"created":{"key":"TRK-7","title":"Fix it","state":"open","version":1},"candidates":[]}"#;
 const DUPLICATES: &str =
     r#"{"created":null,"candidates":[{"key":"TRK-3","title":"Fix the thing","state":"open","score":0.81}]}"#;
 const DETAIL: &str = r#"{"item":{"key":"TRK-7","title":"Fix it","body":"Details","state":"open","priority":"high","version":4,"owner":"Boss#0001"},"comments":[{"body":"first"}],"links":[],"more_comments":false,"more_links":false}"#;
@@ -22,7 +23,7 @@ const ITEM: &str = r#"{"key":"TRK-7","title":"Fix it","state":"in_progress","ver
 const PAGE: &str = r#"{"items":[{"key":"TRK-7","title":"Fix it","state":"open","priority":"high"}],"next":"c2"}"#;
 
 /// A config root whose default profile `me` is logged in against `base` with project TRK cached.
-fn caller(base: &str, on_behalf_of: Option<&str>) -> TempDir {
+pub(super) fn caller(base: &str, on_behalf_of: Option<&str>) -> TempDir {
     let dir = TempDir::new();
     let store = dir.store();
     let mut stored = profile(base);
@@ -64,7 +65,7 @@ fn hold(dir: &TempDir, session: &str, claims: &[(&str, &str)]) {
     write_json(&dir.store().claim_path("me", session), &ClaimFile { claims }).unwrap();
 }
 
-fn next(seen: &Receiver<Seen>) -> (String, Value) {
+pub(super) fn next(seen: &Receiver<Seen>) -> (String, Value) {
     let seen = seen.recv_timeout(WAIT).unwrap();
     assert_eq!(seen.header("authorization"), Some("Bearer access"));
     assert_eq!(seen.header("x-api-key"), Some("key-1"));
@@ -109,7 +110,7 @@ fn create_sends_every_field_and_the_one_live_claims_token() {
     let expected = json!({
         "title": "Fix it", "body": "Details", "item_type": "bug", "priority": "high", "flags": ["a", "b"], "area": AREA,
         "owner": "Own#1", "delegate": "Del#2", "on_behalf_of": "Boss#0001", "model": "opus", "distinct_because": "other",
-        "claim_token": TOKEN_A,
+        "claim_token": TOKEN_A, "milestone": null,
     });
     assert_eq!(
         next(&seen),
@@ -140,7 +141,7 @@ fn create_without_one_live_claim_or_with_no_claim_sends_no_token() {
     assert_eq!(next(&seen).1["claim_token"], TOKEN_B);
 }
 
-fn next_none(seen: &Receiver<Seen>) {
+pub(super) fn next_none(seen: &Receiver<Seen>) {
     assert!(seen.try_recv().is_err());
 }
 
@@ -747,8 +748,8 @@ fn an_unknown_or_archived_area_name_is_a_usage_error_listing_the_live_areas() {
     next_none(&seen);
 }
 
-const M_OPEN: &str = "7a7a7a7a-0000-4000-8000-000000000001";
-const MILESTONES: &str = r#"{"milestones":[{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","due_date":"","version":3},"done":0,"total":1,"not_done":[],"top":[]},{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000002","title":"Alpha","state":"closed","due_date":"","version":7},"done":1,"total":1,"not_done":[],"top":[]}],"unassigned_open":0}"#;
+pub(super) const M_OPEN: &str = "7a7a7a7a-0000-4000-8000-000000000001";
+pub(super) const MILESTONES: &str = r#"{"milestones":[{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch","state":"open","due_date":"","version":3},"done":0,"total":1,"not_done":[],"top":[]},{"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000002","title":"Alpha","state":"closed","due_date":"","version":7},"done":1,"total":1,"not_done":[],"top":[]}],"unassigned_open":0}"#;
 const ON_BETA: &str = r#"{"key":"TRK-7","title":"Fix it","state":"open","version":6,"milestone":{"id":"7a7a7a7a-0000-4000-8000-000000000001","title":"Beta Launch"}}"#;
 const OFF_BETA: &str =
     r#"{"key":"TRK-7","title":"Fix it","state":"open","version":6,"milestone":{"id":"","title":""}}"#;

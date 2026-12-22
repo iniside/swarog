@@ -40,7 +40,7 @@ paths:
   extensions in `step_extensions` (`recordStepEvent`, one transaction; read by `stepEvents`): `docs/reference/tracker-cli.md` Step commands.
   Milestones (`milestone_schema.rs`, `milestones.rs`): `tracker.milestones` per project (unique title ignoring case, at most
   `MAX_MILESTONES_PER_PROJECT`) with `milestone_history`; an item is on at most one through a `tracker.links` row of kind
-  `milestone`, written only by `setItemMilestone` and the merge (`link`/`unlink` refuse it). The milestone ops (`listMilestones`,
+  `milestone`, written only by `createItem` (its `milestone` argument, on the milestone from version 1), `setItemMilestone` and the merge (`link`/`unlink` refuse it; the first two insert it through `tracker.link_milestone`). The milestone ops (`listMilestones`,
   `getMilestone`, their `public*` twins, `createMilestone`, `editMilestone`, `setMilestoneState`, `deleteMilestone`) are in the `User`
   trait; `setItemMilestone`, `duplicatePairs`, `resolvePair` and `mergeItems` in `Items`. Writes need project `write`, the duplicate
   ops `admin`; counts cover only items the caller reads. Dedupe job (`dedupe.rs`, `dedupe_schema.rs`, subscription

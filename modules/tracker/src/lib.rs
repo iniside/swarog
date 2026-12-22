@@ -51,6 +51,8 @@ mod commits;
 mod commits_tests;
 pub mod conformance;
 #[cfg(test)]
+mod create_milestone_tests;
+#[cfg(test)]
 mod create_repository_tests;
 mod decision_schema;
 mod decision_store;
@@ -62,6 +64,8 @@ mod dedupe_pairs;
 mod dedupe_schema;
 #[cfg(test)]
 mod dedupe_tests;
+#[cfg(test)]
+mod document_links_tests;
 mod document_reads;
 #[cfg(test)]
 mod document_reads_tests;
@@ -97,6 +101,8 @@ mod items;
 mod items_service;
 #[cfg(test)]
 mod items_tests;
+#[cfg(test)]
+mod link_races_tests;
 mod link_schema;
 mod link_store;
 mod linked_items;

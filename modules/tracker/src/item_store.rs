@@ -32,6 +32,8 @@ pub(crate) struct NewItem {
     pub(crate) mentions: Mentions,
     /// The token of a claim the actor holds, whose item the new one is discovered from; empty for none.
     pub(crate) claim_token: String,
+    /// The milestone the item is created on; empty for none.
+    pub(crate) milestone: String,
 }
 
 /// What [`create`] answers.
@@ -41,6 +43,8 @@ pub(crate) enum Created {
         id: String,
         key: String,
         at: String,
+        /// The title of its milestone.
+        milestone: Option<String>,
     },
     /// Open items the new one may duplicate; nothing was written.
     Similar(Vec<Candidate>),
@@ -52,6 +56,9 @@ pub(crate) enum Created {
     Pending,
     /// The claim token names no unlapsed claim of the actor on an item it reads.
     NoClaim,
+    /// The project has no such milestone.
+    NoMilestone,
+    MilestoneClosed,
     /// `what` is no live row; `live` lists the live ones, empty when there are none.
     Refused {
         what: Refusal,
@@ -385,7 +392,8 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
                FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
                $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''), \
-               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[], NULLIF($21, '')::uuid)";
+               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[], NULLIF($21, '')::uuid, \
+               NULLIF($22, '')::uuid)";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
@@ -412,6 +420,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
                 (&new.mentions.scope.all, Type::BOOL),
                 (&new.mentions.scope.readable, Type::TEXT_ARRAY),
                 (&new.claim_token, Type::TEXT),
+                (&new.milestone, Type::TEXT),
             ],
         )
         .await?;
@@ -425,6 +434,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
             id: row.get(2),
             key: row.get(3),
             at: row.get(4),
+            milestone: detail,
         },
         "similar" => Created::Similar(
             rows.iter()
@@ -440,6 +450,8 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
         "gone" => Created::Gone,
         "pending" => Created::Pending,
         "claim" => Created::NoClaim,
+        "gone-milestone" => Created::NoMilestone,
+        "closed-milestone" => Created::MilestoneClosed,
         other => match refusal(other) {
             Some(what) => Created::Refused {
                 what,

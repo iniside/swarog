@@ -152,6 +152,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "priority",
         "flag",
         "area",
+        "milestone",
         "owner",
         "delegate",
         "distinct-because",
@@ -168,6 +169,10 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let area = area_id(&session, &project, args.value("area")?.unwrap_or_default())?;
+    let milestone = args
+        .value("milestone")?
+        .map(|given| milestones::resolve_open(&session, &project, given))
+        .transpose()?;
     let request = json!({
         "title": title,
         "body": text,
@@ -181,6 +186,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "model": model(ctx, args)?,
         "distinct_because": args.value("distinct-because")?.unwrap_or_default(),
         "claim_token": claim_token(ctx, args, &session)?,
+        "milestone": milestone.as_ref().map(|(id, _)| id),
     });
     let answer = projects::call(&session, &project, route("tracker.createItem"), &request)?;
     if answer["created"].is_null() {
@@ -203,12 +209,20 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         });
     }
     let item = &output::shown(&answer["created"]);
-    emit(
-        ctx,
-        out,
-        &format!("created {}  {}", text_of(item, "key"), text_of(item, "title")),
-        &answer,
-    )
+    let key = text_of(item, "key");
+    let mut line = format!("created {key}  {}", text_of(item, "title"));
+    if let Some((id, row)) = &milestone {
+        // A server older than the field ignores it and creates the item on no milestone.
+        if milestone_id(item) != *id {
+            return Err(Fail::failed(format!(
+                "created {key}, but the server did not put it on milestone {}; finish with: \
+                 tracker set-fields {key} --current --milestone {id}",
+                output::line(&row.title)
+            )));
+        }
+        line.push_str(&format!("  [{}]", milestone_label(item, id)));
+    }
+    emit(ctx, out, &line, &answer)
 }
 
 fn render(detail: &Value) -> String {
@@ -436,13 +450,7 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
     let project = key.rsplit_once('-').map_or(key, |(project, _)| project);
     let area = area_id(&session, project, args.value("area")?.unwrap_or_default())?;
     let wanted = match milestone {
-        Some(given) => {
-            let resolved = milestones::resolve(&session, project, given)?;
-            if milestones::row(&session, project, &resolved)?.state == "closed" {
-                return Err(Fail::usage(format!("milestone `{given}` is closed in {project}")));
-            }
-            Some(resolved.id)
-        }
+        Some(given) => Some(milestones::resolve_open(&session, project, given)?.0),
         None if clear_milestone => Some(String::new()),
         None => None,
     };
@@ -647,3 +655,7 @@ fn decision_subject(decision: &Value) -> String {
 #[cfg(test)]
 #[path = "items_tests.rs"]
 mod items_tests;
+
+#[cfg(test)]
+#[path = "items_milestone_tests.rs"]
+mod items_milestone_tests;

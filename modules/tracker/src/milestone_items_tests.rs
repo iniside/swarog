@@ -31,7 +31,7 @@ impl Fixture {
     }
 }
 
-async fn milestone_links(pool: &PgPool, item: &str) -> i64 {
+pub(crate) async fn milestone_links(pool: &PgPool, item: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM tracker.links WHERE kind = 'milestone' AND from_kind = 'item' AND from_id = $1",
     )
@@ -42,7 +42,7 @@ async fn milestone_links(pool: &PgPool, item: &str) -> i64 {
 }
 
 /// The item's stored history as (reason, changes), oldest first.
-async fn stored_history(pool: &PgPool, item: &str) -> Vec<(String, serde_json::Value)> {
+pub(crate) async fn stored_history(pool: &PgPool, item: &str) -> Vec<(String, serde_json::Value)> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT reason, changes::text FROM tracker.item_history WHERE item_id = $1::uuid ORDER BY version",
     )

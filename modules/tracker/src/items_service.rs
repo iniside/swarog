@@ -111,6 +111,7 @@ impl Items for Projects {
         model: String,
         distinct_because: String,
         claim_token: String,
+        milestone: Option<String>,
     ) -> Result<CreateResult, Error> {
         let new = CreateItem {
             project,
@@ -126,6 +127,7 @@ impl Items for Projects {
             model,
             distinct_because,
             claim_token,
+            milestone,
         };
         self.item_create(user(&identity)?, new).await
     }

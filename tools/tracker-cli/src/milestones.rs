@@ -89,6 +89,16 @@ pub(crate) fn row(session: &Session, project: &str, resolved: &Resolved) -> Resu
         .unwrap_or_else(|| Err(Fail::usage(format!("no milestone {} in {project}", resolved.id))))
 }
 
+/// `given` resolved to a milestone that takes items: a closed one is a usage error, as an unknown one is.
+pub(crate) fn resolve_open(session: &Session, project: &str, given: &str) -> Result<(String, Row), Fail> {
+    let resolved = resolve(session, project, given)?;
+    let row = row(session, project, &resolved)?;
+    if row.state == "closed" {
+        return Err(Fail::usage(format!("milestone `{given}` is closed in {project}")));
+    }
+    Ok((resolved.id, row))
+}
+
 /// A milestone a write targets and the version it expects: `--expected-version` as given, else the row's.
 struct Target {
     id: String,

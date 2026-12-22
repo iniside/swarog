@@ -67,83 +67,6 @@ pub const MAX_MENTIONS: usize = 20;
 /// Comments, and links, [`Items::get_item`] answers at most.
 pub const MAX_SHOWN: usize = 200;
 
-pub const LINK_DUPLICATES: &str = "duplicates";
-pub const LINK_BLOCKS: &str = "blocks";
-pub const LINK_MENTIONS: &str = "mentions";
-pub const LINK_DISCOVERED_FROM: &str = "discovered-from";
-pub const LINK_ORIGINATES_FROM: &str = "originates-from";
-/// A link from an item to the revision or merge request that names it, written only from a push
-/// ([`SOURCE_COMMIT`]) or a merge request ([`SOURCE_REVIEW`]); [`Items::link`] refuses it, [`Items::unlink`]
-/// removes one.
-pub const LINK_IMPLEMENTED_BY: &str = "implemented-by";
-/// A link from a plan step's task item to its document, written by a document sync ([`SOURCE_SYNC`]) only.
-pub const LINK_PART_OF: &str = "part-of";
-/// A link from a document to an item its body names ([`SOURCE_MENTION`]), written by a document sync only.
-pub const LINK_ADDRESSES: &str = "addresses";
-/// A link from an item to the milestone it is on ([`OBJECT_MILESTONE`]), at most one per item, written only by
-/// [`Items::set_item_milestone`] and [`Items::merge_items`].
-pub const LINK_MILESTONE: &str = "milestone";
-/// Every link kind.
-pub const LINK_KINDS: [&str; 9] = [
-    LINK_DUPLICATES,
-    LINK_BLOCKS,
-    LINK_MENTIONS,
-    LINK_DISCOVERED_FROM,
-    LINK_ORIGINATES_FROM,
-    LINK_IMPLEMENTED_BY,
-    LINK_PART_OF,
-    LINK_ADDRESSES,
-    LINK_MILESTONE,
-];
-
-/// An item of the tracker, named by its key.
-pub const OBJECT_ITEM: &str = "item";
-pub const OBJECT_LORE_REVISION: &str = "lore-revision";
-pub const OBJECT_LORE_REVIEW: &str = "lore-review";
-pub const OBJECT_GIT_COMMIT: &str = "git-commit";
-/// A document of the tracker, stored by id and shown by its slug.
-pub const OBJECT_DOCUMENT: &str = "document";
-/// A milestone of the item's project, stored by id ([`crate::Milestone`]).
-pub const OBJECT_MILESTONE: &str = "milestone";
-/// Every kind a link end may be: an item, a document, a milestone, or an external value stored as given and
-/// never resolved.
-pub const OBJECT_KINDS: [&str; 6] = [
-    OBJECT_ITEM,
-    OBJECT_LORE_REVISION,
-    OBJECT_LORE_REVIEW,
-    OBJECT_GIT_COMMIT,
-    OBJECT_DOCUMENT,
-    OBJECT_MILESTONE,
-];
-/// Every (from kind, link kind, to kind) a link with a document end takes. A document sync writes them;
-/// [`Items::link`] and [`Items::unlink`] refuse their kinds, which no pair of [`LINK_PAIRS`] names.
-pub const DOC_LINK_PAIRS: [(&str, &str, &str); 2] = [
-    (OBJECT_ITEM, LINK_PART_OF, OBJECT_DOCUMENT),
-    (OBJECT_DOCUMENT, LINK_ADDRESSES, OBJECT_ITEM),
-];
-/// Every (link kind, `to` kind) a link from an item may take.
-pub const LINK_PAIRS: [(&str, &str); 13] = [
-    (LINK_DUPLICATES, OBJECT_ITEM),
-    (LINK_BLOCKS, OBJECT_ITEM),
-    (LINK_MENTIONS, OBJECT_ITEM),
-    (LINK_DISCOVERED_FROM, OBJECT_ITEM),
-    (LINK_ORIGINATES_FROM, OBJECT_LORE_REVISION),
-    (LINK_ORIGINATES_FROM, OBJECT_LORE_REVIEW),
-    (LINK_ORIGINATES_FROM, OBJECT_GIT_COMMIT),
-    (LINK_MENTIONS, OBJECT_LORE_REVISION),
-    (LINK_MENTIONS, OBJECT_LORE_REVIEW),
-    (LINK_MENTIONS, OBJECT_GIT_COMMIT),
-    (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION),
-    (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW),
-    (LINK_MILESTONE, OBJECT_MILESTONE),
-];
-
-/// Bytes of a list query.
-pub const MAX_QUERY_BYTES: usize = 512;
-/// Whitespace-separated tokens of a list query.
-pub const MAX_QUERY_TOKENS: usize = 16;
-/// Bytes of a list cursor.
-pub const MAX_CURSOR_BYTES: usize = 256;
 /// Bytes of a value a commit's trailers declare (`agent_type`, `kind`, `session`, the task key, the
 /// plan and step) and of its subject; the model is at most [`MAX_MODEL_BYTES`].
 pub const MAX_TRAILER_VALUE_BYTES: usize = 256;
@@ -153,106 +76,6 @@ pub const MAX_CLAIM_TTL_SECS: i64 = 3600;
 pub const DEFAULT_CLAIM_TTL_SECS: i64 = 900;
 /// Bytes of a claim token: a uuid.
 pub const MAX_CLAIM_TOKEN_BYTES: usize = 36;
-/// The fields a list query filters on as `field:value`; `owner`, `delegate`, `claimed_for` and
-/// `on_behalf_of` take a handle, `area` an area id or name, `milestone` a milestone title, `plan` the slug
-/// of a plan document.
-pub const QUERY_FIELDS: [&str; 12] = [
-    "state",
-    "type",
-    "priority",
-    "flag",
-    "area",
-    "owner",
-    "delegate",
-    "claimed_for",
-    "on_behalf_of",
-    "model",
-    "milestone",
-    "plan",
-];
-/// The fields a list query excludes a value of as `-field:value`.
-pub const NEGATABLE_FIELDS: [&str; 12] = QUERY_FIELDS;
-/// The orders a list query names in `sort:`: newest first (the default), last updated first, and by priority
-/// position with the items of no priority last. Ties run newest first.
-pub const SORTS: [&str; 3] = ["new", "updated", "priority"];
-/// The fields a list query names in `no:field` and `has:field`.
-pub const PRESENCE_FIELDS: [&str; 10] = [
-    "priority",
-    "flag",
-    "area",
-    "owner",
-    "delegate",
-    "claimed_for",
-    "on_behalf_of",
-    "model",
-    "milestone",
-    "plan",
-];
-/// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
-pub const SUMMARY_FIELDS: [&str; 23] = [
-    "id",
-    "title",
-    "body",
-    "item_type",
-    "priority",
-    "flags",
-    "area",
-    "state",
-    "decision_subject",
-    "owner",
-    "delegate",
-    "version",
-    "created_by",
-    "on_behalf_of",
-    "model",
-    "created_at",
-    "updated_at",
-    "claimed_by",
-    "claimed_for",
-    "claim_model",
-    "claim_expires_at",
-    "milestone",
-    "plan",
-];
-/// The fields a list that selects none answers.
-pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = [
-    "title",
-    "item_type",
-    "priority",
-    "state",
-    "owner",
-    "delegate",
-    "updated_at",
-];
-/// The fields [`Items::ready`] and [`Items::my_claims`] answer.
-pub const CLAIM_SUMMARY_FIELDS: [&str; 12] = [
-    "title",
-    "item_type",
-    "priority",
-    "state",
-    "owner",
-    "delegate",
-    "version",
-    "updated_at",
-    "claimed_by",
-    "claimed_for",
-    "claim_model",
-    "claim_expires_at",
-];
-
-/// A link written by [`Items::link`].
-pub const SOURCE_MANUAL: &str = "manual";
-/// A link written for an item key in an item body or a comment.
-pub const SOURCE_MENTION: &str = "mention";
-/// A link written by the tracker for what it discovered.
-pub const SOURCE_DISCOVERED: &str = "discovered";
-/// A link written for an item key in the message of a pushed revision.
-pub const SOURCE_COMMIT: &str = "commit";
-/// A link written for an item key in a merge request's title or description.
-pub const SOURCE_REVIEW: &str = "review";
-/// A part-of link written by a document sync.
-pub const SOURCE_SYNC: &str = "sync";
-
 /// The client-facing item capability, under the rules of [`crate::User`]: every op is `POST` with
 /// its arguments in the body, needs a user identity, and is Unavailable while authz or the accounts
 /// directory is unreachable; the `public_*` reads need no identity and never ask authz, only the
@@ -281,6 +104,11 @@ pub trait Items: Send + Sync {
     /// Invalid) names an unlapsed claim the caller holds
     /// on an item they read, and the new item gets a [`LINK_DISCOVERED_FROM`] link to that item with
     /// source [`SOURCE_DISCOVERED`]; a token naming no such claim is Invalid.
+    ///
+    /// `milestone` (none, or a missing key on the wire, is no milestone) is the id of a milestone of the project, and the
+    /// item is on it from version 1: the first history entry holds `{"milestone": [null, {"id", "title"}]}`. Anything but a
+    /// canonical lowercase uuid is Invalid before any I/O, a milestone the project lacks NotFound and a closed one
+    /// Invalid; each comes before the candidates and creates nothing.
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/items",
@@ -304,6 +132,7 @@ pub trait Items: Send + Sync {
         model: String,
         distinct_because: String,
         claim_token: String,
+        milestone: Option<String>,
     ) -> Result<CreateResult, Error>;
 
     /// The item `key` (`SWG-12`) with its comments and links; one the caller cannot read, or no
