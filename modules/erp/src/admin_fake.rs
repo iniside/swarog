@@ -31,14 +31,17 @@ pub(super) fn fake_actions() -> Vec<ActionDecl> {
                 Then::Form(form(product_fields(None), "Add product", "Add product")),
             )
         },
-        action(
-            LOAD_DEMO,
-            ActionPoint::PanelTool(FAKE_PRODUCTS.to_string()),
-            "Load demo catalogue",
-            "box",
-            15,
-            Then::Invoke,
-        ),
+        ActionDecl {
+            when_empty: true,
+            ..action(
+                LOAD_DEMO,
+                ActionPoint::PanelTool(FAKE_PRODUCTS.to_string()),
+                "Load demo catalogue",
+                "box",
+                15,
+                Then::Invoke,
+            )
+        },
         ActionDecl {
             prepare: true,
             ..action(

@@ -507,6 +507,16 @@ async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_
     }
 }
 
+#[test]
+fn an_empty_fake_erp_offers_both_ways_to_get_products() {
+    let shown: Vec<String> = super::fake_controls::fake_actions()
+        .into_iter()
+        .filter(|a| a.when_empty)
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(shown, [ADD_PRODUCT, LOAD_DEMO]);
+}
+
 #[tokio::test]
 async fn the_notes_are_listed_apart_from_the_skipped_products() {
     let Some(pool) = test_pool().await else { return };
