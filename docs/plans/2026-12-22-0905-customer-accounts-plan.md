@@ -1,5 +1,5 @@
 # Customer accounts in the shop: sign-in, profile, addresses and password reset
-Version: 4
+Version: 5
 
 Priority: next
 Area: store
@@ -141,8 +141,17 @@ Done when typecheck, `npm test` and both builds pass and the flow works in a bro
 
 ### Step 6 (SWG-753): Account pages in the live app [core-implementer, sonnet, medium]
 
-Profile, addresses, sessions, password change and the two-step deletion, on steps 2 to 5, in both languages, with loading, empty and
-error states. The dev server proxies `/shipping`.
+Profile, addresses and the account navigation, on steps 2 to 5, in both languages, with loading, empty and error states, and the fixes the
+review of step 5 asked for. The dev server proxies `/shipping`; the served page sends protective headers. Sessions, password and
+deletion are step 6b.
+
+Done when typecheck, `npm test` and both builds pass and the pages work in a browser on a local shop.
+
+### Step 6b (SWG-760): Sessions, password and deletion in the live app [core-implementer, sonnet, medium]
+
+The rest of step 6, on its merge: the list of sessions with the caller's own marked and revoked ones gone, the password change of D6a under the
+page lock, and the two-step deletion with a warning that says what is lost and what is kept. Tests: a wrong current password, an account
+without a password, too many tries, a second tab during a change, ending the own session, and a deletion ticket that ran out.
 
 Done when typecheck, `npm test` and both builds pass and the pages work in a browser on a local shop.
 
