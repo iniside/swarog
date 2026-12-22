@@ -351,15 +351,12 @@ impl Service {
 
     async fn retire_ref(&self, source: &str, external_ref: &str) -> Result<(), Error> {
         check_external_ref(external_ref)?;
-        sqlx::query(
-            "UPDATE store.products SET retired_at = now(), updated_at = now() \
-              WHERE source = $1 AND external_ref = $2 AND retired_at IS NULL",
-        )
-        .bind(source)
-        .bind(external_ref)
-        .execute(&self.pool)
-        .await
-        .map_err(internal)?;
+        sqlx::query("SELECT store.retire_product($1, $2)")
+            .bind(source)
+            .bind(external_ref)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
         Ok(())
     }
 }

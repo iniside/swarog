@@ -20,6 +20,7 @@ mod media;
 mod media_types;
 mod orders;
 mod payments;
+mod prices;
 mod providers;
 mod reconcile;
 mod refunds;
@@ -375,6 +376,12 @@ impl Module for StoreModule {
             .sql(families::FAMILY_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
+            .sql(prices::PRICE_TABLES_DDL)
+            .sql(prices::PRICE_FUNCTIONS_DDL)
+            .index(
+                "store.price_history_open_key",
+                "CREATE UNIQUE INDEX price_history_open_key ON store.price_history (product_id) WHERE ended_at IS NULL",
+            )
             .index(
                 "store.media_files_idle_idx",
                 "CREATE INDEX media_files_idle_idx ON store.media_files (idle_since)",

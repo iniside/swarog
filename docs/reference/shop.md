@@ -126,6 +126,29 @@ A reversal can arrive before its paid event. If the provider's event names the o
 `modules/store/src/orders.rs:461-478`). If it names only the payment and no order holds that payment yet, the webhook
 answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:56-71`).
 
+## Price history and reductions
+
+- `store.price_history` has one row per product and period: price, currency, price source, sale window, whether the
+  product could be bought, and when the period began and ended. `store.price_claims` has at most one row per product: the
+  lowest price of the 30 days before its last reduction, and the 30 days during which that reduction may be shown.
+- `store.record_prices` writes both. `store.declare_families` calls it for every product of a feed call, and
+  `store.retire_product` for a retired one (`modules/store/src/prices.rs`). The same values again write no row.
+- A claim needs a complete record: every day of the 30, or every day since the recorder saw the product being created.
+  A product older than the recorder has none until 30 full days are recorded. A price in another currency inside
+  the 30 days, or no price on sale in them, also leaves no claim.
+- Not recorded: a price written by direct SQL, a retirement made by a release older than the recorder, and any price
+  written after such a release boots.
+
+**Booting an older release.** Every boot replaces the store's functions with its own, so a release older than the recorder
+turns it off for every process on the database, and the history then names prices that no longer apply. A process
+of the older release that was already running calls the new function, so only its retirements go unrecorded. After such
+a boot, in this order:
+
+1. Stop the older release.
+2. Empty both tables: `TRUNCATE store.price_history, store.price_claims`. On the live host this needs the owner's go: it
+   deletes the record of past prices.
+3. Start the new release. No product shows a reduction until 30 full days are recorded again, except one created after that.
+
 ## Environment
 
 | Variable | Process | Default | Meaning |

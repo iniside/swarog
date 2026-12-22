@@ -132,6 +132,8 @@ BEGIN
 	          JOIN store.family_members x ON x.family_id = f.id
 	          JOIN store.products p ON p.id = x.product_id) r
 	 WHERE r.place > p_max_variants AND m.product_id = r.product_id;
+
+	PERFORM store.record_prices(v_products);
 END
 $fn$;
 "#;
