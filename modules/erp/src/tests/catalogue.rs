@@ -193,10 +193,11 @@ async fn a_rate_is_sent_only_for_one_active_percentage_included_in_the_price() {
         .tax(11, "percent", json!(-5.0), true)
         .tax(12, "percent", json!(0.07), true)
         .tax(13, "percent", json!(8.0), false)
-        .tax(14, "percent", json!(100.01), true);
+        .tax(14, "percent", json!(100.01), true)
+        .tax(15, "percent", json!(-5.0), false);
     // An archived tax is not one Odoo applies.
     shop.taxes[12].4 = false;
-    let cases: [(&[i64], Option<u32>, &str); 16] = [
+    let cases: [(&[i64], Option<u32>, &str); 17] = [
         (&[], None, ""),
         (&[1], Some(2_300), ""),
         (&[2], Some(0), ""),
@@ -207,6 +208,7 @@ async fn a_rate_is_sent_only_for_one_active_percentage_included_in_the_price() {
         (&[11], None, "whole number of basis points"),
         (&[14], None, "over 10000 basis points"),
         (&[5], None, ADDS),
+        (&[15], None, "Odoo takes it off"),
         (&[6], None, ""),
         (&[7], None, "is a group"),
         (&[8], None, ""),

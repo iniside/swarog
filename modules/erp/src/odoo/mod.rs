@@ -3,6 +3,7 @@
 
 mod client;
 mod details;
+mod pictures;
 mod taxes;
 mod words;
 
@@ -16,7 +17,7 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::adapter::{
-    wrong_currency, DonePicking, ErpAdapter, ErpDetails, ErpError, ErpProduct, NewSalesOrder, SalesOrder,
+    wrong_currency, DonePicking, ErpAdapter, ErpDetails, ErpError, ErpMedia, ErpProduct, NewSalesOrder, SalesOrder,
     SalesOrderState, ANONYMIZED_NAME,
 };
 use crate::config::{OdooSettings, ODOO_PROVIDER, ODOO_URL_ENV, PROVIDER_ENV, SECRETS_KEK_ENV};
@@ -60,6 +61,11 @@ pub(crate) async fn connect(pool: &PgPool, settings: OdooSettings) -> anyhow::Re
         settings.allowlist,
         ApiKey::new(key),
     )))
+}
+
+/// The products the shop sells.
+fn storable() -> Value {
+    json!([["is_storable", "=", true]])
 }
 
 fn unexpected(what: &str) -> ErpError {
@@ -504,7 +510,7 @@ impl ErpAdapter for OdooErp {
             .search_read(
                 "product.product",
                 json!({
-                    "domain": [["is_storable", "=", true]],
+                    "domain": storable(),
                     "fields": ["id", "default_code", "name", "description_sale", "lst_price",
                                "free_qty", "virtual_available", "currency_id", "sale_ok"],
                     "order": "id",
@@ -544,6 +550,14 @@ impl ErpAdapter for OdooErp {
 
     async fn product_details(&self, products: &[ErpProduct]) -> Result<BTreeMap<String, ErpDetails>, ErpError> {
         self.begin().product_details(products).await
+    }
+
+    async fn product_media(&self) -> Result<BTreeMap<String, Vec<ErpMedia>>, ErpError> {
+        self.begin().product_media().await
+    }
+
+    async fn media_file(&self, key: &str) -> Result<Vec<u8>, ErpError> {
+        self.begin().media_file(key).await
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {

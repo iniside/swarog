@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -11,19 +12,19 @@ use crate::demo_media::{DemoFile, DemoMedia};
 use crate::media::{sha256_hex, MediaReport, MEDIA_CLAIM};
 
 #[derive(Default)]
-struct StoreState {
-    files: HashSet<String>,
+pub(super) struct StoreState {
+    pub(super) files: HashSet<String>,
     uploads: Vec<String>,
-    lists: BTreeMap<String, Vec<MediaDecl>>,
+    pub(super) lists: BTreeMap<String, Vec<MediaDecl>>,
     replaces: Vec<String>,
     unknown: HashSet<String>,
-    stock: HashSet<String>,
+    pub(super) stock: HashSet<String>,
 }
 
 /// Store's media rules as far as a feeder sees them; a file starting with `bad` is refused.
 #[derive(Default)]
-struct MediaStore {
-    state: Mutex<StoreState>,
+pub(super) struct MediaStore {
+    pub(super) state: Mutex<StoreState>,
     hang_upload: AtomicBool,
 }
 
@@ -87,18 +88,22 @@ impl CatalogFeed for MediaStore {
     }
 }
 
-struct MediaKit {
-    k: Kit,
-    store: Arc<MediaStore>,
-    svc: Service,
+pub(super) struct MediaKit {
+    pub(super) k: Kit,
+    pub(super) store: Arc<MediaStore>,
+    pub(super) svc: Service,
     refs: Mutex<Vec<String>>,
 }
 
 async fn media_kit(pool: &PgPool) -> MediaKit {
+    media_kit_of(pool, Arc::new(FakeErp::new(pool.clone()))).await
+}
+
+pub(super) async fn media_kit_of(pool: &PgPool, adapter: Arc<dyn ErpAdapter>) -> MediaKit {
     let k = kit(pool).await;
     let store = Arc::new(MediaStore::default());
     let svc = Service::new(pool.clone());
-    let _ = svc.adapter.set(Arc::new(FakeErp::new(pool.clone())));
+    let _ = svc.adapter.set(adapter);
     let _ = svc.shipments.set(k.shipments.clone());
     let _ = svc.catalog.set(store.clone());
     release_media_claim(pool).await;
@@ -165,31 +170,31 @@ impl MediaKit {
         r
     }
 
-    async fn sync(&self) {
+    pub(super) async fn sync(&self) {
         self.k.make_sync_due().await;
         assert!(matches!(self.svc.run_sync().await.unwrap(), SyncRun::Ran(_)));
     }
 
-    async fn media(&self) -> MediaReport {
+    pub(super) async fn media(&self) -> MediaReport {
         self.svc.run_media().await.unwrap().expect("the media pass is due")
     }
 
-    async fn pass(&self) -> MediaReport {
+    pub(super) async fn pass(&self) -> MediaReport {
         self.sync().await;
         self.media().await
     }
 
-    fn list(&self, external_ref: &str) -> Option<Vec<String>> {
+    pub(super) fn list(&self, external_ref: &str) -> Option<Vec<String>> {
         let s = self.store.state.lock().unwrap();
         s.lists.get(external_ref).map(|l| hashes(l))
     }
 
-    fn uploads_of(&self, bytes: &[u8]) -> usize {
+    pub(super) fn uploads_of(&self, bytes: &[u8]) -> usize {
         let s = self.store.state.lock().unwrap();
         s.uploads.iter().filter(|h| **h == sha256_hex(bytes)).count()
     }
 
-    fn replaces_of(&self, external_ref: &str) -> usize {
+    pub(super) fn replaces_of(&self, external_ref: &str) -> usize {
         let s = self.store.state.lock().unwrap();
         s.replaces.iter().filter(|r| *r == external_ref).count()
     }
@@ -310,6 +315,35 @@ async fn a_hung_media_call_leaves_the_stock_sync_running() {
     assert!(hung.error.expect("the call timed out").contains("timed out"));
     assert!(stock, "the next pass still sends stock");
     assert_eq!(claimed, None, "the media claim outlives the timed-out call");
+    m.end().await;
+}
+
+#[tokio::test]
+async fn products_that_keep_failing_do_not_make_the_next_pass_due() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = SYNC_SERIAL.lock().await;
+    let m = media_kit(&pool).await;
+    let a = m.product(&[file("img")]).await;
+    let due = async || {
+        sqlx::query_scalar::<_, bool>("SELECT due FROM erp.sync_state WHERE source = $1")
+            .bind(MEDIA_CLAIM)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    m.sync().await;
+    m.svc.run_media_within(Duration::ZERO).await.unwrap().unwrap();
+    assert!(due().await, "a product no pass has tried waits one tick");
+
+    sqlx::query("DELETE FROM erp.fake_media_files WHERE key IN (SELECT key FROM erp.fake_product_media WHERE external_ref = $1)")
+        .bind(&a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(m.media().await.error.expect("the file is gone").contains(&a));
+    m.sync().await;
+    m.svc.run_media_within(Duration::ZERO).await.unwrap().unwrap();
+    assert!(!due().await, "a failed one waits for the next sync");
     m.end().await;
 }
 

@@ -39,13 +39,16 @@ pub(super) fn apply(taxes: &[&Tax], details: &mut ErpDetails) {
             "the sales tax is a group: Odoo adds each part not included in the price on top of its orders".into(),
         );
     }
-    if active
-        .iter()
-        .any(|t| !t.is("group") && !t.included && t.amount != Some(0.0))
-    {
+    let mut excluded = active.iter().filter(|t| !t.is("group") && !t.included);
+    if excluded.clone().any(|t| t.amount.is_none_or(|a| a > 0.0)) {
         details
             .notes
             .push("a sales tax is not included in the price: Odoo adds it on top of its orders".into());
+    }
+    if excluded.any(|t| t.amount.is_some_and(|a| a < 0.0)) {
+        details
+            .notes
+            .push("a negative sales tax is not included in the price: Odoo takes it off its orders".into());
     }
     let [tax] = active[..] else { return };
     if !tax.is("percent") || !tax.included {

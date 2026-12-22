@@ -97,6 +97,9 @@ pub(crate) struct ErpMedia {
     /// the bytes for every ERP.
     pub(crate) key: String,
     pub(crate) alt: LocalText,
+    /// Why the store cannot take the file, when the ERP's list alone tells: its bytes are not asked
+    /// for.
+    pub(crate) unusable: Option<String>,
 }
 
 /// A done outgoing picking of the sales order whose reference is `reference`.

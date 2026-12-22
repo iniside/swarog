@@ -25,6 +25,9 @@ use crate::worker::CALL_TIMEOUT;
 /// The row of `erp.sync_state` that holds the media pass's claim and last error.
 pub(crate) const MEDIA_CLAIM: &str = "erp-media";
 
+/// The place of a product no pass has tried, before every other.
+const NEVER_TRIED: usize = 0;
+
 /// A pass starts no further product after this long; the rest wait for the next tick.
 pub(crate) const MEDIA_BUDGET: Duration = Duration::from_secs(60);
 
@@ -120,10 +123,14 @@ fn declarations(list: &[ErpMedia], files: &Files) -> Vec<MediaDecl> {
 impl Service {
     /// One media pass when it is due and no other holds its claim; `None` otherwise.
     pub(crate) async fn run_media(&self) -> Result<Option<MediaReport>, Error> {
+        self.run_media_within(MEDIA_BUDGET).await
+    }
+
+    pub(crate) async fn run_media_within(&self, budget: Duration) -> Result<Option<MediaReport>, Error> {
         let Some(lease) = self.claim(MEDIA_CLAIM, Instant::now()).await? else {
             return Ok(None);
         };
-        let result = self.media_pass(&lease).await;
+        let result = self.media_pass(&lease, budget).await;
         let error = match &result {
             Ok(report) => report.error.clone(),
             Err(e) => Some(e.msg.clone()),
@@ -141,7 +148,7 @@ impl Service {
         Ok(())
     }
 
-    async fn media_pass(&self, lease: &Lease) -> Result<MediaReport, Error> {
+    async fn media_pass(&self, lease: &Lease, budget: Duration) -> Result<MediaReport, Error> {
         let lists = lease
             .call("list media", async {
                 self.adapter().product_media().await.map_err(erp_error)
@@ -156,9 +163,13 @@ impl Service {
             .map_err(internal)?;
 
         let mut report = MediaReport::default();
-        for (external_ref, list) in self.changed_lists(&lists).await? {
-            if lease.elapsed() >= MEDIA_BUDGET {
-                self.mark_media_due().await?;
+        for (place, external_ref, list) in self.changed_lists(&lists).await? {
+            if lease.elapsed() >= budget {
+                // A pass that sent nothing and has only failed products left would repeat every
+                // tick: they wait for the next sync.
+                if report.sent > 0 || place == NEVER_TRIED {
+                    self.mark_media_due().await?;
+                }
                 break;
             }
             match self.send_media(lease, &external_ref, list, &mut report).await {
@@ -180,11 +191,11 @@ impl Service {
     }
 
     /// The synced products whose list the store has not taken: the never tried first, then the one
-    /// tried longest ago, so a failing product holds up no other.
+    /// tried longest ago, so a failing product holds up no other. Each comes with its place there.
     async fn changed_lists<'a>(
         &self,
         lists: &'a BTreeMap<String, Vec<ErpMedia>>,
-    ) -> Result<Vec<(String, &'a [ErpMedia])>, Error> {
+    ) -> Result<Vec<(usize, String, &'a [ErpMedia])>, Error> {
         let synced: Vec<String> = sqlx::query_scalar(SYNCED_SQL)
             .fetch_all(&self.pool)
             .await
@@ -205,14 +216,14 @@ impl Service {
             let place = match tried.get(external_ref.as_str()) {
                 // A product that never had media has nothing to clear.
                 None if list.is_empty() => continue,
-                None => 0,
+                None => NEVER_TRIED,
                 Some((_, Some(taken))) if *taken == fingerprint(list)? => continue,
                 Some((place, _)) => *place,
             };
             changed.push((place, external_ref.clone(), list.as_slice()));
         }
         changed.sort_by_key(|(place, ..)| *place);
-        Ok(changed.into_iter().map(|(_, r, l)| (r, l)).collect())
+        Ok(changed)
     }
 
     async fn send_media(
@@ -245,10 +256,16 @@ impl Service {
                 (key, stored)
             })
             .collect();
-        for key in keys {
-            if !files.contains_key(key) {
-                let stored = self.upload(lease, key, report).await?;
-                files.insert(key.to_owned(), stored);
+        for m in list {
+            if !files.contains_key(&m.key) {
+                let stored = match &m.unusable {
+                    Some(why) => {
+                        let refusal = Err(why.clone());
+                        self.keep_file(external_ref, &m.key, refusal, report).await?
+                    }
+                    None => self.upload(lease, external_ref, &m.key, report).await?,
+                };
+                files.insert(m.key.clone(), stored);
             }
         }
 
@@ -256,7 +273,7 @@ impl Service {
             for m in list {
                 let gone = files[&m.key].as_ref().is_some_and(|f| missing.contains(&f.sha256));
                 if gone {
-                    let stored = self.upload(lease, &m.key, report).await?;
+                    let stored = self.upload(lease, external_ref, &m.key, report).await?;
                     files.insert(m.key.clone(), stored);
                 }
             }
@@ -291,7 +308,13 @@ impl Service {
     }
 
     /// Fetches one file from the ERP and sends it; `None` when the store refuses it.
-    async fn upload(&self, lease: &Lease, key: &str, report: &mut MediaReport) -> Result<Option<Stored>, Error> {
+    async fn upload(
+        &self,
+        lease: &Lease,
+        external_ref: &str,
+        key: &str,
+        report: &mut MediaReport,
+    ) -> Result<Option<Stored>, Error> {
         let bytes = lease
             .call("media file", async {
                 self.adapter().media_file(key).await.map_err(erp_error)
@@ -304,24 +327,38 @@ impl Service {
             let data = STANDARD.encode(&bytes);
             lease.call("upload media", self.catalog()?.upload_media(data)).await
         };
-        let (stored, refused) = match answer {
+        let taken = match answer {
             Ok(file) => {
                 report.uploaded += 1;
-                let model = file.media_type == MediaType::Glb;
-                (
-                    Some(Stored {
-                        sha256: file.sha256,
-                        model,
-                    }),
-                    None,
-                )
+                Ok(Stored {
+                    model: file.media_type == MediaType::Glb,
+                    sha256: file.sha256,
+                })
             }
-            Err(e) if e.status == Status::Invalid => {
-                tracing::warn!(%key, error = %e.msg, "erp: the store refused a media file");
-                report.error.get_or_insert_with(|| format!("file {key}: {}", e.msg));
-                (None, Some(e.msg))
-            }
+            Err(e) if e.status == Status::Invalid => Err(e.msg),
             Err(e) => return Err(e),
+        };
+        self.keep_file(external_ref, key, taken, report).await
+    }
+
+    /// Remembers what became of a file: how the store knows it, or why it is not to be asked for
+    /// again.
+    async fn keep_file(
+        &self,
+        external_ref: &str,
+        key: &str,
+        taken: Result<Stored, String>,
+        report: &mut MediaReport,
+    ) -> Result<Option<Stored>, Error> {
+        if let Err(why) = &taken {
+            tracing::warn!(%external_ref, %key, error = %why, "erp: a media file is refused");
+            report
+                .error
+                .get_or_insert_with(|| format!("{external_ref}: file {key}: {why}"));
+        }
+        let (stored, refused) = match taken {
+            Ok(stored) => (Some(stored), None),
+            Err(why) => (None, Some(why)),
         };
         sqlx::query(KEEP_FILE_SQL)
             .bind(SOURCE)

@@ -57,7 +57,7 @@ impl Languages {
 }
 
 /// One text of a record: `plain` for the store's fields of no stated language, Polish before English
-/// before the API user's own language, and `local` per language, a text equal in both only as English.
+/// before the untranslated one, and `local` per language, a text equal in both only as English.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Words {
     pub(super) plain: Option<String>,
@@ -129,8 +129,8 @@ impl Call<'_> {
         Ok(Languages::pick(&active))
     }
 
-    /// The records `ids` names, archived ones included, in `lang` or the API user's own language;
-    /// an error when Odoo leaves one out.
+    /// The records `ids` names, archived ones included, in `lang`, else with the `en_US` text Odoo
+    /// stores whatever its languages; an error when Odoo leaves one out.
     pub(super) async fn records(
         &self,
         model: &str,
@@ -141,7 +141,7 @@ impl Call<'_> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut context = json!({"active_test": false});
+        let mut context = json!({"active_test": false, "display_default_code": false});
         if let Some(lang) = lang {
             context["lang"] = json!(lang);
         }

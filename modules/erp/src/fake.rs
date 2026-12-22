@@ -334,6 +334,7 @@ impl ErpAdapter for FakeErp {
                 list.push(ErpMedia {
                     key,
                     alt: LocalText { pl, en },
+                    unusable: None,
                 });
             }
         }

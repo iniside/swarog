@@ -74,7 +74,7 @@ Order states (`api/store/api/src/lib.rs:82-89`): `pending`, `paid`, `fulfilled`,
 ### Stock
 
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
-level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:122-124`). A paid order whose product level is below its committed paid lines stays `paid` and gets
+level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:128-130`). A paid order whose product level is below its committed paid lines stays `paid` and gets
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
 requests the refund after that many hours on the `store-reconcile` schedule.
 
@@ -264,7 +264,8 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   changed (`modules/erp/src/media.rs`): a hung or failed media call delays no product or stock. It uploads only files the
   store does not have yet. A product the store answers `NotFound` for is tried again. A file the store refuses is left
   out of its list and not sent again until the ERP gives it another key; the ERP page shows "Last media error" and "Media
-  files refused". The Odoo adapter lists no media.
+  files refused". A list the ERP cannot give changes no picture in the store. A pass starts no further product after 60 s; the
+  rest follow at the next tick, or at the next sync when the pass sent nothing and only products that failed before are left.
 - **What a sync leaves out.** A product with a bad reference, title or currency, or a price that is missing or out of range, is listed under "Skipped invalid
   products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
   says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later
@@ -298,25 +299,31 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
 1. In Odoo, the products to sell are storable (`is_storable`), `sale_ok` set, and carry an internal reference
    (`default_code`), which is the product's external reference. The price read is `lst_price`, Odoo's price of the variant (the template's sales
    price plus the variant's extras), before pricelists; a product whose answer holds no number for it is skipped
-   (`modules/erp/src/odoo/mod.rs:501-543`).
+   (`modules/erp/src/odoo/mod.rs:507-549`).
    The variants of a product template are one family, with an axis per attribute that creates variants and has more than
    one value; a template that lists an attribute twice or has more than three axes leaves its variants on their own. A
    variant's title is the product's name with its values after it (`modules/erp/src/odoo/details.rs`).
    Texts are read in Polish and English when those languages are active in Odoo (for English `en_US`, else `en_GB`, else
    the first active one by code); the title, description and family name of no stated language are Polish, else English,
-   else the API user's language. The category is the product's own (`categ_id`), without its parents.
+   else the text Odoo stores as `en_US`, which it keeps for every translated field whether or not English is active. The category is the product's own (`categ_id`), without its parents.
    A VAT rate is sent only for exactly one active percentage tax included in the price (`modules/erp/src/odoo/taxes.rs`).
+   A product has at most one picture: the variant's own, else its template's (`modules/erp/src/odoo/pictures.rs`). The
+   full size (1920 pixels) is used up to the store's 2 MiB, else the 1024-pixel one; when that is too big as well, the
+   product has no picture and the file counts as refused. PNG, JPEG and WebP are taken; Odoo also keeps other types, such as GIF
+   and SVG, which the store refuses. The alt text is the variant's name with its values, in Polish and English. The API
+   user must be an internal user who can read the products: Odoo's attachments follow the access to their record, and
+   one it hides looks like a product without a picture.
 2. The company currency must equal the shop's order currency: the adapter refuses an order in another currency
-   (`modules/erp/src/odoo/mod.rs:339-348`).
+   (`modules/erp/src/odoo/mod.rs:345-354`).
 3. **Product prices must be tax-included.** The adapter sends the price the customer paid, gross, as `price_unit` of each
-   sales order line (`modules/erp/src/odoo/mod.rs:385`) and sends no tax of its own. Set the products' taxes to
+   sales order line (`modules/erp/src/odoo/mod.rs:391`) and sends no tax of its own. Set the products' taxes to
    price-included (or none) so Odoo does not add tax on top of it. Checked on 2026-12-21 against a local Odoo 19: with a price-included tax the Odoo total equals the paid total; with a price-excluded tax Odoo adds the tax on top.
 4. Create an API key for the Odoo user the shop acts as (Preferences, Account Security).
 5. Set `ERP_PROVIDER=odoo`, `ERP_ODOO_URL`, `ERP_ODOO_DATABASE`, `ERP_SECRETS_KEK` (and `ERP_OUTBOUND_ALLOWLIST` for a
    local or LAN Odoo).
 6. Store the key, with the env erp runs with (`ERP_SECRETS_KEK`, `DATABASE_URL`):
    `printf '%s' "$ODOO_KEY" | erpctl set-odoo-key` (`tools/erpctl`). It reads stdin, drops one trailing newline and never
-   prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:49-58`).
+   prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:50-59`).
 7. To replace the key later use Shop → ERP → Odoo API key (admin role): it takes effect at once in the erp process
    that handled the form (`modules/erp/src/admin.rs:722-752`); other erp replicas keep the old key until restart. `erpctl` does not reach a running process; it applies at the next start.
 
@@ -325,7 +332,7 @@ Also in Odoo:
 - An active pricelist in the shop's currency, in one of the API user's companies or company-less: Odoo lets a user
   see the pricelists of every company they belong to, so give the API user only the shop's company (see the last point
   below). The adapter creates each sales order with the first such pricelist in Odoo's own pricelist order
-  (`sequence, id`) as `pricelist_id` (`modules/erp/src/odoo/mod.rs:349-375`, `:447`), so the company's and the
+  (`sequence, id`) as `pricelist_id` (`modules/erp/src/odoo/mod.rs:355-381`, `:453`), so the company's and the
   customer's default pricelists do not matter. With none, the order job parks with "the ERP
   has no active pricelist in <currency>" and nothing is created. After the create the adapter reads the order's
   currency back; an order in another currency is cancelled and the job parks (`:454-477`). When that read-back fails

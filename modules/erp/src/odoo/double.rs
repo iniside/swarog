@@ -20,6 +20,9 @@ pub(crate) struct Recorded {
     pub(crate) body: Value,
 }
 
+/// What a standing answer makes of a request's body; `None` never answers.
+type Answer = Arc<dyn Fn(&Value) -> Option<(u16, Value)> + Send + Sync>;
+type Answers = Arc<Mutex<HashMap<String, Answer>>>;
 type Replies = Arc<Mutex<HashMap<String, VecDeque<(u16, Value)>>>>;
 
 /// A plain-HTTP Odoo on 127.0.0.1 that answers each path with the answers queued for it, in
@@ -27,6 +30,7 @@ type Replies = Arc<Mutex<HashMap<String, VecDeque<(u16, Value)>>>>;
 pub(crate) struct OdooDouble {
     addr: SocketAddr,
     replies: Replies,
+    answers: Answers,
     seen: Arc<Mutex<Vec<Recorded>>>,
     delay: Arc<Mutex<Duration>>,
 }
@@ -38,16 +42,18 @@ impl OdooDouble {
         let replies: Replies = Arc::default();
         let seen: Arc<Mutex<Vec<Recorded>>> = Arc::default();
         let delay: Arc<Mutex<Duration>> = Arc::default();
-        let (r, s, d) = (replies.clone(), seen.clone(), delay.clone());
+        let answers = Answers::default();
+        let (r, a, s, d) = (replies.clone(), answers.clone(), seen.clone(), delay.clone());
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let wait = *d.lock().unwrap();
-                tokio::spawn(serve(stream, r.clone(), s.clone(), wait));
+                tokio::spawn(serve(stream, r.clone(), a.clone(), s.clone(), wait));
             }
         });
         OdooDouble {
             addr,
             replies,
+            answers,
             seen,
             delay,
         }
@@ -66,6 +72,12 @@ impl OdooDouble {
             .entry(format!("/json/2/{model}/{method}"))
             .or_default()
             .push_back((status, body));
+    }
+
+    /// Answers every `model.search_read` that has no queued answer.
+    pub(crate) fn answer(&self, model: &str, answer: impl Fn(&Value) -> Option<(u16, Value)> + Send + Sync + 'static) {
+        let path = format!("/json/2/{model}/search_read");
+        self.answers.lock().unwrap().insert(path, Arc::new(answer));
     }
 
     pub(crate) fn seen(&self) -> Vec<Recorded> {
@@ -90,7 +102,13 @@ impl OdooDouble {
     }
 }
 
-async fn serve(mut stream: TcpStream, replies: Replies, seen: Arc<Mutex<Vec<Recorded>>>, delay: Duration) {
+async fn serve(
+    mut stream: TcpStream,
+    replies: Replies,
+    answers: Answers,
+    seen: Arc<Mutex<Vec<Recorded>>>,
+    delay: Duration,
+) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     let head_end = loop {
@@ -121,20 +139,23 @@ async fn serve(mut stream: TcpStream, replies: Replies, seen: Arc<Mutex<Vec<Reco
         }
     }
     let body = serde_json::from_slice(&buf[head_end..head_end + length]).unwrap_or(Value::Null);
+    let standing = answers.lock().unwrap().get(&path).cloned();
+    let standing = standing.map(|answer| answer(&body));
     seen.lock().unwrap().push(Recorded {
         path: path.clone(),
         headers,
         body,
     });
-    let (status, answer) = replies
-        .lock()
-        .unwrap()
-        .get_mut(&path)
-        .and_then(VecDeque::pop_front)
-        .unwrap_or((
+    let queued = replies.lock().unwrap().get_mut(&path).and_then(VecDeque::pop_front);
+    let (status, answer) = match (queued, standing) {
+        (Some(queued), _) => queued,
+        (None, Some(Some(answer))) => answer,
+        (None, Some(None)) => std::future::pending().await,
+        (None, None) => (
             404,
             json!({"name": "werkzeug.exceptions.NotFound", "message": "no recorded answer"}),
-        ));
+        ),
+    };
     tokio::time::sleep(delay).await;
     let answer = answer.to_string();
     let response = format!(
