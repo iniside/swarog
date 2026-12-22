@@ -73,6 +73,18 @@ pub(crate) const MAY_NOT_SET_RULES: &str = "only a repository admin or owner may
 /// What `set_rules` answers when the stored rules moved past the revision it was given (Conflict).
 pub(crate) const RULES_MOVED: &str = "the merge rules changed; reload them";
 
+/// What `set_required_checks` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
+pub(crate) const MAY_NOT_SET_CHECKS: &str = "only a repository admin or owner may change its required checks";
+
+/// What `set_required_checks` answers when the stored list moved past the revision it was given (Conflict).
+pub(crate) const CHECKS_MOVED: &str = "the required checks changed; reload them";
+
+/// What `report_status` answers for a new context on a revision that holds the most it may (Conflict).
+pub(crate) const REVISION_FULL: &str = "too many different checks reported on this revision";
+
+/// What `report_status` answers when the repository is at its cap and no status can go (Conflict).
+pub(crate) const REPOSITORY_FULL: &str = "the repository holds too many build statuses on open merge requests";
+
 /// What `override_review` answers when the repository's rules turn overrides off (Forbidden).
 pub(crate) const OVERRIDE_NOT_ALLOWED: &str = "this repository does not allow merging despite changes requested";
 

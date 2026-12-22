@@ -346,6 +346,7 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
             approvals_required: 1,
             override_allowed: true,
             revision: 0,
+            required_checks: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), one_round, 0)
@@ -364,7 +365,11 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
             )
             .await
             .unwrap();
-        let asked = (0, false, vec!["Rex#0003 requested changes at the current head".to_string()]);
+        let asked = (
+            0,
+            false,
+            vec!["Rex#0003 requested changes at the current head".to_string()],
+        );
         assert_eq!(
             gates(&f, &author, &limited.id).await,
             [asked.clone(), asked.clone()],
@@ -382,8 +387,16 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
             [asked.clone(), asked],
             "write again, the changes requested count again"
         );
-        super::merge_checks::push_by(&f, &p, &repository, &limited.source_branch, &limited.source_head, &rev('f'), None)
-            .await;
+        super::merge_checks::push_by(
+            &f,
+            &p,
+            &repository,
+            &limited.source_branch,
+            &limited.source_head,
+            &rev('f'),
+            None,
+        )
+        .await;
         let at_limit = (0, true, Vec::new());
         assert_eq!(
             gates(&f, &author, &limited.id).await,

@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use accountsapi::{AgentParent, Agents, Directory, UserSummary, MAX_HANDLE_BYTES};
+use accountsapi::{AgentParent, Agents, Directory, ReportTokens, UserSummary, MAX_HANDLE_BYTES, REPORT_TOKEN_REFUSED};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
@@ -70,6 +70,10 @@ mod rules;
 mod schema;
 #[path = "state_tests.rs"]
 mod state;
+#[path = "status_limits_tests.rs"]
+mod status_limits;
+#[path = "statuses_tests.rs"]
+mod statuses;
 #[path = "timeline_tests.rs"]
 mod timeline;
 #[path = "viewed_tests.rs"]
@@ -588,6 +592,25 @@ impl Agents for FakeAgents {
     }
 }
 
+/// accounts' check of a report token: `(token, resource id)` to its owner.
+#[derive(Default)]
+struct FakeReportTokens {
+    owners: Mutex<HashMap<(String, String), String>>,
+    /// What every check answers instead.
+    failure: Mutex<Option<fn() -> Error>>,
+}
+
+#[async_trait]
+impl ReportTokens for FakeReportTokens {
+    async fn check_report_token(&self, token: String, resource_id: String) -> Result<String, Error> {
+        if let Some(failure) = *self.failure.lock().unwrap() {
+            return Err(failure());
+        }
+        let owner = self.owners.lock().unwrap().get(&(token, resource_id)).cloned();
+        owner.ok_or_else(|| Error::unauthorized(REPORT_TOKEN_REFUSED))
+    }
+}
+
 // ---- harness ----
 
 async fn ensure_schema(pool: &PgPool) {
@@ -609,6 +632,7 @@ struct Fixture {
     lore: Arc<FakeLore>,
     directory: Arc<FakeDirectory>,
     agents: Arc<FakeAgents>,
+    report_tokens: Arc<FakeReportTokens>,
 }
 
 fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
@@ -625,12 +649,18 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     svc.directory.set(directory.clone()).ok().expect("directory set once");
     let agents = Arc::new(FakeAgents::default());
     svc.agents.set(agents.clone()).ok().expect("agents set once");
+    let report_tokens = Arc::new(FakeReportTokens::default());
+    svc.report_tokens
+        .set(report_tokens.clone())
+        .ok()
+        .expect("report tokens set once");
     Fixture {
         svc,
         authz,
         lore,
         directory,
         agents,
+        report_tokens,
     }
 }
 
@@ -672,7 +702,7 @@ fn lore_id() -> String {
 }
 
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), merge checks, auto-opens, tombstones, merge rules, and the events named by those merge requests' ids.
+/// comments cascade), merge checks, auto-opens, tombstones, merge rules, required checks, build statuses, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE topic = 'webhooks.dispatch_requested' \
@@ -692,30 +722,18 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .bind(repositories)
         .execute(pool)
         .await;
-    let _ = sqlx::query("DELETE FROM review.merge_checks WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM review.auto_opens WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM review.purged_repositories WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM review.repository_generations WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM review.repository_rules WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM review.revision_comments WHERE repository = ANY($1)")
-        .bind(repositories)
-        .execute(pool)
-        .await;
+    for sql in [
+        "DELETE FROM review.merge_checks WHERE repository = ANY($1)",
+        "DELETE FROM review.auto_opens WHERE repository = ANY($1)",
+        "DELETE FROM review.purged_repositories WHERE repository = ANY($1)",
+        "DELETE FROM review.repository_generations WHERE repository = ANY($1)",
+        "DELETE FROM review.repository_rules WHERE repository = ANY($1)",
+        "DELETE FROM review.required_checks WHERE repository = ANY($1)",
+        "DELETE FROM review.revision_statuses WHERE repository = ANY($1)",
+        "DELETE FROM review.revision_comments WHERE repository = ANY($1)",
+    ] {
+        let _ = sqlx::query(sql).bind(repositories).execute(pool).await;
+    }
 }
 
 /// Runs `body` on its own task, cleans up even when it panicked, then re-raises the panic.

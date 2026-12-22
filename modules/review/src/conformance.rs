@@ -13,6 +13,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use accountsapi::ReportTokens;
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
@@ -23,6 +24,8 @@ use sqlx::PgPool;
 
 use crate::checks::{cursor_over_cap, id_over_cap};
 use crate::Service;
+
+pub use crate::conformance_revisions::*;
 
 /// A repository or branch id has exactly this many bytes.
 #[doc(hidden)]
@@ -110,6 +113,16 @@ impl Revisions for DownRevisions {
     }
 }
 
+/// An accounts that answers every call Unavailable, as an unreachable accounts-svc does.
+struct DownReportTokens;
+
+#[async_trait]
+impl ReportTokens for DownReportTokens {
+    async fn check_report_token(&self, _: String, _: String) -> Result<String, Error> {
+        Err(Error::unavailable("conformance: accounts down"))
+    }
+}
+
 fn dead_pool() -> PgPool {
     sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(250))
@@ -118,11 +131,11 @@ fn dead_pool() -> PgPool {
 }
 
 /// `len` lowercase hex digits.
-fn hex(len: usize) -> String {
+pub(crate) fn hex(len: usize) -> String {
     "a".repeat(len)
 }
 
-fn id() -> String {
+pub(crate) fn id() -> String {
     hex(ID_HEX_BYTES)
 }
 
@@ -130,7 +143,7 @@ fn other_id() -> String {
     "b".repeat(ID_HEX_BYTES)
 }
 
-fn user() -> Identity {
+pub(crate) fn user() -> Identity {
     Identity::user("00000000-0000-4000-8000-0000000000aa")
 }
 
@@ -430,7 +443,7 @@ fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
     )
 }
 
-fn invalid(e: &Error) -> bool {
+pub(crate) fn invalid(e: &Error) -> bool {
     e.status == Status::Invalid
 }
 
@@ -767,7 +780,7 @@ pub fn conformance_edit_description_rejected(len: usize) -> bool {
     )
 }
 
-fn revision() -> String {
+pub(crate) fn revision() -> String {
     hex(reviewapi::REVISION_LEN)
 }
 
@@ -899,127 +912,6 @@ pub fn conformance_public_timeline_cursor_rejected(len: usize) -> bool {
     )
 }
 
-#[doc(hidden)]
-pub fn conformance_revision_comments_repository_rejected(len: usize) -> bool {
-    outcome(
-        |svc| async move {
-            svc.revision_comments(user(), hex(len), revision(), String::new(), 0)
-                .await
-        },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_revision_comments_revision_rejected(len: usize) -> bool {
-    outcome(
-        |svc| async move { svc.revision_comments(user(), id(), hex(len), String::new(), 0).await },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_revision_comments_cursor_rejected(len: usize) -> bool {
-    outcome(
-        |svc| async move { svc.revision_comments(user(), id(), revision(), hex(len), 0).await },
-        |e| cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES)),
-    )
-}
-
-struct CommentRevision {
-    repository: String,
-    revision: String,
-    body: String,
-    file: String,
-    thread_root: String,
-}
-
-impl Default for CommentRevision {
-    fn default() -> CommentRevision {
-        CommentRevision {
-            repository: id(),
-            revision: revision(),
-            body: "conformance".into(),
-            file: String::new(),
-            thread_root: String::new(),
-        }
-    }
-}
-
-fn comment_revision_refused(input: CommentRevision, refused: impl Fn(&Error) -> bool) -> bool {
-    outcome(
-        |svc| async move {
-            svc.comment_revision(
-                user(),
-                input.repository,
-                input.revision,
-                input.body,
-                input.file,
-                0,
-                String::new(),
-                input.thread_root,
-            )
-            .await
-        },
-        refused,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_comment_revision_repository_rejected(len: usize) -> bool {
-    comment_revision_refused(
-        CommentRevision {
-            repository: hex(len),
-            ..CommentRevision::default()
-        },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_comment_revision_revision_rejected(len: usize) -> bool {
-    comment_revision_refused(
-        CommentRevision {
-            revision: hex(len),
-            ..CommentRevision::default()
-        },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_comment_revision_body_rejected(len: usize) -> bool {
-    comment_revision_refused(
-        CommentRevision {
-            body: "b".repeat(len),
-            ..CommentRevision::default()
-        },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_comment_revision_file_rejected(len: usize) -> bool {
-    comment_revision_refused(
-        CommentRevision {
-            file: "f".repeat(len),
-            ..CommentRevision::default()
-        },
-        invalid,
-    )
-}
-
-#[doc(hidden)]
-pub fn conformance_comment_revision_thread_root_rejected(len: usize) -> bool {
-    comment_revision_refused(
-        CommentRevision {
-            thread_root: hex(len),
-            ..CommentRevision::default()
-        },
-        |e| cap_verdict(e, id_over_cap("thread_root")),
-    )
-}
-
 /// `list` of a valid repository with authz unreachable; the conformance tool expects
 /// Unavailable.
 #[doc(hidden)]
@@ -1058,7 +950,7 @@ pub async fn conformance_authz_outage_cross_list() -> Result<(), Error> {
     .map(|_| ())
 }
 
-fn cap_verdict(e: &Error, cap_message: String) -> bool {
+pub(crate) fn cap_verdict(e: &Error, cap_message: String) -> bool {
     e.status == Status::Invalid && e.msg == cap_message
 }
 
@@ -1067,6 +959,9 @@ fn service() -> Service {
     svc.query
         .set(Arc::new(DownAuthz) as Arc<dyn AuthzQuery>)
         .unwrap_or_else(|_| panic!("authz OnceLock set once"));
+    svc.report_tokens
+        .set(Arc::new(DownReportTokens) as Arc<dyn ReportTokens>)
+        .unwrap_or_else(|_| panic!("report tokens OnceLock set once"));
     svc.revisions
         .set(Arc::new(DownRevisions) as Arc<dyn Revisions>)
         .unwrap_or_else(|_| panic!("revisions OnceLock set once"));
@@ -1074,7 +969,7 @@ fn service() -> Service {
 }
 
 /// Runs `op` on [`service`]; true iff it fails and `refused` holds for the error.
-fn outcome<T, F, Fut>(op: F, refused: impl Fn(&Error) -> bool) -> bool
+pub(crate) fn outcome<T, F, Fut>(op: F, refused: impl Fn(&Error) -> bool) -> bool
 where
     F: FnOnce(Service) -> Fut,
     Fut: Future<Output = Result<T, Error>>,

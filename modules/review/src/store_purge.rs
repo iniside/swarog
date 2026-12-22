@@ -67,7 +67,8 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules, revision comments and up to
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, build statuses, revision
+    /// comments and up to
     /// `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
@@ -86,6 +87,14 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.repository_rules WHERE repository = $1")
+            .bind(repository)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.required_checks WHERE repository = $1")
+            .bind(repository)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.revision_statuses WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
             .await?;
@@ -148,7 +157,8 @@ impl Store {
     }
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
-    /// still carries a handle, a comment `user_id` resolved, a timeline event of `user_id`, or a
+    /// still carries a handle, a build status `user_id` reported, a comment `user_id` resolved, a timeline event of
+    /// `user_id`, or a
     /// merge request `user_id` closed or merged, on merge requests not authored by `user_id`.
     pub(crate) async fn handle_repositories_tx(
         &self,
@@ -165,7 +175,9 @@ impl Store {
                     OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
                     OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1)) \
                 UNION \
-                SELECT repository FROM review.revision_comments WHERE author_id = $1 AND author_handle <> ''\
+                SELECT repository FROM review.revision_comments WHERE author_id = $1 AND author_handle <> '' \
+                UNION \
+                SELECT repository FROM review.revision_statuses WHERE reporter_id = $1\
              ) AS repos \
              ORDER BY 1 LIMIT $2",
         )
@@ -176,8 +188,8 @@ impl Store {
     }
 
     /// Clears `user_id`'s handle on their comments and reviewer rows in `repositories` (the ids
-    /// stay), and their id and handle as the resolver of a comment or closer or merger of a merge
-    /// request there. The caller holds those repositories' locks.
+    /// stay), and their id and handle as the resolver of a comment, the closer or merger of a merge
+    /// request or the reporter of a build status there. The caller holds those repositories' locks.
     pub(crate) async fn clear_handles_tx(
         &self,
         conn: &mut PgConnection,
@@ -240,6 +252,14 @@ impl Store {
         )
         .bind(user_id)
         .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.revision_statuses SET reporter_id = NULL, reporter_handle = '' \
+             WHERE repository = ANY($2) AND reporter_id = $1",
+        )
+        .bind(user_id)
+        .bind(repositories)
         .execute(conn)
         .await?;
         Ok(())
@@ -258,7 +278,7 @@ impl Store {
     }
 
     /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
-    /// writer of merge rules, and stamps the tombstone swept.
+    /// writer of merge rules and required checks, and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
         &self,
         conn: &mut PgConnection,
@@ -273,6 +293,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("UPDATE review.repository_rules SET updated_by = '' WHERE updated_by = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE review.required_checks SET updated_by = '' WHERE updated_by = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

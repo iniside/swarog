@@ -222,13 +222,15 @@ async fn each_write_requests_one_dispatch_with_the_public_payload_in_its_transac
             .await
             .unwrap();
         // The override posts a comment: the one `commented` webhook that has no caller-given text.
-        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
+        f.authz
+            .grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
         let wide = reviewapi::RepositoryRules {
             review_required: true,
             round_limit: 3,
             approvals_required: 1,
             override_allowed: true,
             revision: 0,
+            required_checks: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), wide, 0)
@@ -327,8 +329,16 @@ async fn each_write_requests_one_dispatch_with_the_public_payload_in_its_transac
         assert_eq!(data(7)["added_reviewer_ids"][0].as_str(), Some(gus.as_str()));
         assert_eq!(data(8)["comment_id"].as_str(), Some(overridden.id.as_str()));
         assert_eq!(
-            (data(8)["body"].as_str(), data(8)["actor_id"].as_str(), data(8)["file"].as_str()),
-            (Some("merged despite changes requested: away"), Some(author.as_str()), Some(""))
+            (
+                data(8)["body"].as_str(),
+                data(8)["actor_id"].as_str(),
+                data(8)["file"].as_str()
+            ),
+            (
+                Some("merged despite changes requested: away"),
+                Some(author.as_str()),
+                Some("")
+            )
         );
         assert_eq!(data(8)["actor_handle"], "Ann#0001");
         assert!(
@@ -405,5 +415,8 @@ fn only_the_webhook_source_emits() {
         "emit through webhook_source::emit, which requests the webhook in the same transaction: {bare:?}"
     );
     let own = std::fs::read_to_string(&helper).unwrap();
-    assert!(own.contains(needles[0].as_str()), "the needle matches the helper's own emit");
+    assert!(
+        own.contains(needles[0].as_str()),
+        "the needle matches the helper's own emit"
+    );
 }

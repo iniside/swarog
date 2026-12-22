@@ -1,8 +1,8 @@
 //! Purge (R4, R5). `user.deleted` and `lorehub.repository_changed` only write tombstones, in the
 //! delivery transaction; the `user-purge` fire drains them, at most [`MRS_PER_FIRE`] merge
-//! requests a fire. A repository sweep deletes the repository's merge requests and merge checks
-//! under its lock; a user sweep deletes the user's merge requests and viewed files and clears
-//! the handle on their comments and reviewer rows, under the user's lock and the locks of the
+//! requests a fire. A repository sweep deletes the repository's merge requests, merge checks and build statuses
+//! under its lock; a user sweep deletes the user's merge requests and viewed files, clears
+//! the handle on their comments and reviewer rows and their name on build statuses, under the user's lock and the locks of the
 //! repositories it writes in.
 
 use std::sync::Arc;

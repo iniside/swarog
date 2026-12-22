@@ -111,11 +111,22 @@ fn dev_client_policy_entries_exist_in_the_op_catalog() {
 
 /// User-facing ops deliberately OUTSIDE the dev-client role, each with the reason the
 /// reverse containment below demands instead of a silent omission.
-const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[(
-    "match.report",
-    "the trusted-server op: dev-key-client must be DENIED it, which is the split-proof \
-     harness's real api-key negative case (K-series)",
-)];
+const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
+    (
+        "match.report",
+        "the trusted-server op: dev-key-client must be DENIED it, which is the split-proof \
+         harness's real api-key negative case (K-series)",
+    ),
+    (
+        "review.reportStatus",
+        "a CI job reports with a key of its own, limited to this op",
+    ),
+    ("review.setRequiredChecks", PORTAL_ONLY),
+    ("review.revisionStatuses", PORTAL_ONLY),
+    ("review.publicRevisionStatuses", PORTAL_ONLY),
+];
+
+const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 
 /// The converse of the containment above, and the drift this module could not otherwise
 /// see: a NEW `#[http]` op is reachable through the gateway the moment it is contributed

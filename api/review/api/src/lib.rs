@@ -3,11 +3,12 @@
 //! generates the transport-free surface into the child `user_rpc` module; the
 //! edge-dependent glue lives in the sibling `reviewrpc`.
 //!
-//! Every op but the `public_*` reads takes its caller `Identity` as the leading param and needs
+//! Every op but the `public_*` reads and `report_status` takes its caller `Identity` as the leading param and needs
 //! `read` on the repository (authz kind `lorehub`). A merge request in a repository the caller cannot read
 //! is [`opsapi::Status::NotFound`]; authz unreachable is [`opsapi::Status::Unavailable`].
 //! `create` and `review` also need `write`; `close`, `reopen` and `resolve` need the author or
-//! `write`; a reader without it gets [`opsapi::Status::Forbidden`].
+//! `write`; a reader without it gets [`opsapi::Status::Forbidden`]. `report_status` is authorised by the
+//! token in its body.
 //!
 //! Ids are lowercase hex as in `lorehubapi`: a repository and a branch are [`LORE_ID_LEN`]
 //! characters, a revision is its [`REVISION_LEN`]-character signature. Merge request and
@@ -23,6 +24,13 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod rules;
+mod statuses;
+mod timeline;
+pub use rules::*;
+pub use statuses::*;
+pub use timeline::*;
 
 /// Length of a repository or branch id.
 pub const LORE_ID_LEN: usize = 32;
@@ -100,36 +108,6 @@ pub const MAX_TIMELINE_LIMIT: i64 = 100;
 
 /// Upper bound on a [`User::revision_comments`] `limit`; a larger value is clamped to it.
 pub const MAX_REVISION_COMMENTS_LIMIT: i64 = 100;
-
-/// [`TimelineEvent::kind`] when a merge request is opened.
-pub const TIMELINE_OPENED: &str = "opened";
-/// [`TimelineEvent::kind`] when a draft merge request is marked ready.
-pub const TIMELINE_READY: &str = "ready";
-/// [`TimelineEvent::kind`] when the title or description is edited.
-pub const TIMELINE_EDITED: &str = "edited";
-/// [`TimelineEvent::kind`] when reviewers are updated.
-pub const TIMELINE_REVIEWERS: &str = "reviewers";
-/// [`TimelineEvent::kind`] when new revisions are pushed to the source branch.
-pub const TIMELINE_PUSHED: &str = "pushed";
-/// [`TimelineEvent::kind`] when a reviewer submits a verdict.
-pub const TIMELINE_REVIEWED: &str = "reviewed";
-/// [`TimelineEvent::kind`] when a comment thread is resolved.
-pub const TIMELINE_RESOLVED: &str = "resolved";
-/// [`TimelineEvent::kind`] when a merge request is closed.
-pub const TIMELINE_CLOSED: &str = "closed";
-/// [`TimelineEvent::kind`] when a closed merge request is reopened.
-pub const TIMELINE_REOPENED: &str = "reopened";
-/// [`TimelineEvent::kind`] when a merge request is merged.
-pub const TIMELINE_MERGED: &str = "merged";
-/// [`TimelineEvent::kind`] when the author overrides review blockers.
-pub const TIMELINE_OVERRIDDEN: &str = "overridden";
-
-/// [`ReviewActivityEvent::actor_kind`] of an agent account, named with its owner in `agent_of_handle`.
-pub const ACTOR_AGENT: &str = "agent";
-/// [`ReviewActivityEvent::actor_kind`] of a person, set only when accounts answered both lookups.
-pub const ACTOR_PERSON: &str = "person";
-/// [`ReviewActivityEvent::actor_kind`] when accounts did not answer, or the actor is no longer a user.
-pub const ACTOR_UNKNOWN: &str = "unknown";
 
 /// The most events one [`User::activity`] page carries; `limit == 0` uses [`DEFAULT_PAGE_LIMIT`].
 pub const MAX_ACTIVITY_LIMIT: i64 = 50;
@@ -223,7 +201,7 @@ pub struct MergeRequestPage {
 }
 
 /// The review state of one [`MergeRequestPage`] item, as [`User::get`] answers it for the caller now:
-/// its reviewers, [`MergeRequestView::approvals`] and [`MergeRequestView::merge_allowed`].
+/// its reviewers, [`MergeRequestView::approvals`] and [`MergeRequestView::merge_allowed`], required checks included.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListReviewState {
     pub merge_request_id: String,
@@ -334,8 +312,12 @@ pub struct MergeRequestView {
     /// fewer current approvals than [`RepositoryRules::approvals_required`] while no reviewer's
     /// `rounds` reached [`RepositoryRules::round_limit`].
     /// Only a reviewer who holds `write` on the repository now counts, in each of these.
-    /// Only the first two remain while `override_head` is the current source head. A reviewer is
+    /// The review sentences go while `override_head` is the current source head. A reviewer is
     /// named by handle, `unknown user` when the handle was cleared, never by user id.
+    /// Then, on an open merge request, one sentence for each of `required_checks` that is not
+    /// [`STATUS_SUCCESS`] at the source head: missing, pending, failed or in error. Neither an override nor
+    /// `review_required` off lifts those. The sentences are for people: a program reads `review_blocked`,
+    /// `required_checks` and `statuses`.
     #[serde(default)]
     pub merge_blockers: Vec<String>,
     /// The source head the author last overrode the review at ([`User::override_review`]),
@@ -349,48 +331,18 @@ pub struct MergeRequestView {
     /// The user id of the author who recorded that override, empty when never.
     #[serde(default)]
     pub override_by: String,
-}
-
-/// [`RepositoryRules::round_limit`] of a repository without stored rules.
-pub const DEFAULT_ROUND_LIMIT: i64 = 2;
-
-/// [`RepositoryRules::approvals_required`] of a repository without stored rules.
-pub const DEFAULT_APPROVALS_REQUIRED: i64 = 1;
-
-/// Highest [`RepositoryRules::round_limit`]; the lowest is `1`.
-pub const MAX_ROUND_LIMIT: i64 = 20;
-
-/// Highest [`RepositoryRules::approvals_required`]; the lowest is `0`.
-pub const MAX_APPROVALS_REQUIRED: i64 = 10;
-
-/// The merge rules of one repository. A repository without stored rules answers
-/// [`RepositoryRules::default`]: review required, [`DEFAULT_ROUND_LIMIT`],
-/// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepositoryRules {
-    /// Whether a merge needs `approvals_required` approvals at the current head.
-    pub review_required: bool,
-    /// The verdicts one reviewer may give before the gate stops waiting for approvals: once the
-    /// [`Reviewer::rounds`] of any reviewer holding `write` reach it, missing approvals no longer
-    /// block. Changes requested at the current head still block at any round.
-    pub round_limit: i64,
-    pub approvals_required: i64,
-    /// Whether the author may merge despite changes requested.
-    pub override_allowed: bool,
-    /// Raised by every [`User::set_rules`]; `0` while the repository has no stored rules.
-    pub revision: i64,
-}
-
-impl Default for RepositoryRules {
-    fn default() -> Self {
-        RepositoryRules {
-            review_required: true,
-            round_limit: DEFAULT_ROUND_LIMIT,
-            approvals_required: DEFAULT_APPROVALS_REQUIRED,
-            override_allowed: true,
-            revision: 0,
-        }
-    }
+    /// Whether the review blocks the merge: changes requested or missing approvals are among
+    /// `merge_blockers`. A draft, a merge request that is not open and a required check do not set it.
+    /// False from a server without checks too, which answers no `required_checks`.
+    #[serde(default)]
+    pub review_blocked: bool,
+    /// The contexts the repository requires now ([`RequiredChecks::contexts`]). One without an entry in
+    /// `statuses` was never reported at the source head.
+    #[serde(default)]
+    pub required_checks: Vec<String>,
+    /// Every status of [`MergeRequest::source_head`], required or not, in byte order of the context.
+    #[serde(default)]
+    pub statuses: Vec<RevisionStatus>,
 }
 
 /// A file the caller marked viewed by [`User::viewed`], at the `revision` of its latest
@@ -416,64 +368,6 @@ pub struct MergeRevisionRef {
     pub merge_request_id: String,
     pub number: i64,
     pub target_branch: String,
-}
-
-/// One lifecycle event on a merge request's timeline ([`User::timeline`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TimelineEvent {
-    pub id: String,
-    pub kind: String,
-    pub actor_id: String,
-    pub actor_handle: String,
-    pub detail: String,
-    /// RFC3339.
-    pub created_at: String,
-    /// The model slug the reviewer declared with a [`TIMELINE_REVIEWED`] event, empty when none
-    /// was and on every other kind.
-    #[serde(default)]
-    pub model: String,
-    /// The agent type declared with the same event as `model`, empty under the same rule.
-    #[serde(default)]
-    pub agent_type: String,
-}
-
-/// One page of [`User::timeline`], oldest first. `next_cursor` is opaque and EMPTY on the last page.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TimelinePage {
-    pub items: Vec<TimelineEvent>,
-    pub next_cursor: String,
-}
-
-/// One lifecycle event of [`User::activity`]: its merge request, what happened and who did it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewActivityEvent {
-    pub merge_request_id: String,
-    pub number: i64,
-    pub title: String,
-    pub repository: String,
-    /// [`TIMELINE_OPENED`], [`TIMELINE_READY`], [`TIMELINE_REVIEWED`], [`TIMELINE_MERGED`],
-    /// [`TIMELINE_CLOSED`], [`TIMELINE_REOPENED`] or [`TIMELINE_OVERRIDDEN`].
-    pub kind: String,
-    /// The reviewer's verdict on a [`TIMELINE_REVIEWED`] event, else empty.
-    pub verdict: String,
-    /// Empty once the actor's account is purged.
-    pub actor_id: String,
-    /// Empty when neither the event nor accounts name the actor.
-    pub actor_handle: String,
-    /// [`ACTOR_AGENT`], [`ACTOR_PERSON`] or [`ACTOR_UNKNOWN`].
-    pub actor_kind: String,
-    /// The owner's handle of an [`ACTOR_AGENT`].
-    #[serde(default)]
-    pub agent_of_handle: Option<String>,
-    /// RFC3339.
-    pub at: String,
-}
-
-/// One page of [`User::activity`], newest first. `next_cursor` is opaque and EMPTY on the last page.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewActivityPage {
-    pub items: Vec<ReviewActivityEvent>,
-    pub next_cursor: String,
 }
 
 /// A comment on a specific revision outside a merge request ([`User::comment_revision`]).
@@ -502,7 +396,7 @@ pub struct RevisionCommentPage {
 
 /// The client-facing review capability. Reads carry their cursor in the REQUEST BODY, so
 /// they are `POST`: the `#[http]` grammar has no query-parameter source. Reads are
-/// `#[retry_safe]`; no write is, since a replayed `edit` could undo a newer one.
+/// `#[retry_safe]`; no write is, since a replayed `edit` or `report_status` could undo a newer one.
 #[rpc(prefix = "review")]
 #[async_trait]
 #[allow(clippy::too_many_arguments)]
@@ -802,7 +696,7 @@ pub trait User: Send + Sync {
     /// repository: a reader without either is [`opsapi::Status::Forbidden`], a caller without
     /// `read` NotFound. `revision` is the one [`User::rules`] answered (`0` for none stored);
     /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes
-    /// nothing. `rules.revision` is ignored. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
+    /// nothing. `rules.revision` and `rules.required_checks` are ignored; the answer carries the stored list. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
     /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
     /// Invalid. An unregistered repository is NotFound as soon as its tombstone is planted.
     #[http(
@@ -822,7 +716,7 @@ pub trait User: Send + Sync {
 
     /// The author records "merge despite changes requested" at `head` with `reason`; while
     /// `head` stays the source head the merge gate of [`User::get`] passes the review, a later
-    /// push voids it. The reason is posted as a top-level comment ("merged despite changes
+    /// push voids it. It never lifts a required check. The reason is posted as a top-level comment ("merged despite changes
     /// requested: <reason>") with its `review.commented` event, in the same transaction, which
     /// answers that comment. A repeat at the same head replaces the reason and posts another
     /// comment. Anyone but the author, an author without `write` on the repository, or a
@@ -916,7 +810,8 @@ pub trait User: Send + Sync {
     /// [`User::get`] for anyone who may read the merge request's repository without signing in, as
     /// in [`User::public_list`]; else NotFound, as for an unknown merge request. Every user id in the
     /// answer is empty (`author_id`, each reviewer's `user_id`, each comment's `author_id`,
-    /// `override_by`); handles, bodies, verdicts and the merge gate stay.
+    /// `override_by`); handles, bodies, verdicts and the merge gate stay. The statuses are those of
+    /// [`User::public_revision_statuses`].
     #[http(
         verb = "POST",
         path = "/review/public/merge-requests/{id}/get",
@@ -988,6 +883,95 @@ pub trait User: Send + Sync {
         side: String,
         thread_root: String,
     ) -> Result<RevisionComment, Error>;
+
+    /// Replaces the required checks of `repository` and answers them with the new revision; an empty list
+    /// requires none. Every merge request needs each of `contexts` to be [`STATUS_SUCCESS`] at its source
+    /// head. Needs lorehub `admin` or `owner` as [`User::set_rules`] does. `revision` is the
+    /// [`RequiredChecks::revision`] of the list the caller saw (`0` for none stored); when the stored list
+    /// moved past it the call is [`opsapi::Status::Conflict`] and writes nothing. More than
+    /// [`MAX_REQUIRED_CHECKS`] contexts, one named twice, one [`User::report_status`] would refuse or a
+    /// negative `revision` is Invalid.
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{id}/required-checks",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    async fn set_required_checks(
+        &self,
+        identity: Identity,
+        repository: String,
+        contexts: Vec<String>,
+        revision: i64,
+    ) -> Result<RequiredChecks, Error>;
+
+    /// Reports the state of the build `context` on `revision`; the last report of a context on a revision
+    /// replaces the one before. No signed-in user: `token` is a personal access token limited to
+    /// `repository` with the right to report (`accountsapi::ReportTokens`), whose owner holds `write` there
+    /// now. Any other token, and any repository it cannot report to, is [`opsapi::Status::Unauthorized`]
+    /// with one text for every reason; accounts or authz unreachable, or a repository being removed, is
+    /// Unavailable. The token is never stored, logged or answered.
+    ///
+    /// `revision` is not looked up in Lore: a status counts only for a merge request of this repository
+    /// whose source head it is. `context` is 1 to [`MAX_STATUS_CONTEXT_BYTES`] printable bytes without a
+    /// leading or trailing space, `state` one of the four `STATUS_` states, `description` at most
+    /// [`MAX_STATUS_DESCRIPTION_BYTES`] bytes without a control, invisible or text-direction
+    /// character, `url` empty or at most [`MAX_STATUS_URL_BYTES`] bytes of `http` or `https` with a host and no
+    /// user info; else Invalid. A new context past [`MAX_REVISION_STATUSES`] on the revision, or past
+    /// [`MAX_REPOSITORY_STATUSES`] when every stored status is on the source head of an open merge request, is
+    /// [`opsapi::Status::Conflict`].
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{repository}/revisions/{revision}/statuses",
+        auth = "none",
+        success = 204,
+        path_args(repository = "repository", revision = "revision")
+    )]
+    async fn report_status(
+        &self,
+        token: String,
+        repository: String,
+        revision: String,
+        context: String,
+        state: String,
+        description: String,
+        url: String,
+    ) -> Result<(), Error>;
+
+    /// Every status of `revision` in `repository`, in byte order of the context; empty when none was
+    /// reported. A repository the caller cannot read is [`opsapi::Status::NotFound`].
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{repository}/revisions/{revision}/statuses/list",
+        auth = "user",
+        success = 200,
+        path_args(repository = "repository", revision = "revision")
+    )]
+    #[retry_safe]
+    async fn revision_statuses(
+        &self,
+        identity: Identity,
+        repository: String,
+        revision: String,
+    ) -> Result<Vec<RevisionStatus>, Error>;
+
+    /// [`User::revision_statuses`] for anyone who may read `repository` without signing in, as in
+    /// [`User::public_list`]. Only the context, the state and the time are filled: a description or an
+    /// address can name an internal machine, and the reporter is a member.
+    #[http(
+        verb = "POST",
+        path = "/review/public/repositories/{repository}/revisions/{revision}/statuses/list",
+        auth = "none",
+        success = 200,
+        path_args(repository = "repository", revision = "revision")
+    )]
+    #[retry_safe]
+    async fn public_revision_statuses(
+        &self,
+        repository: String,
+        revision: String,
+    ) -> Result<Vec<RevisionStatus>, Error>;
 }
 
 #[cfg(test)]

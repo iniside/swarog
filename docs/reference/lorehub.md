@@ -326,9 +326,90 @@ counts approved reviewers who are `current`; only reviewers who hold `write` or 
 a draft; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
 current approvals than required (with it off only not-open and draft block). Missing approvals stop blocking once any counted
 reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. An author's override at
-the current head lifts both. The gate is advisory: the merge is a Lore push that review only observes.
+the current head lifts both. On an open request each required check (below) that is not `success` at the source head adds
+one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is
+among the blockers, since `merge_blockers` is text for people. The gate is advisory: the merge is a Lore push that review only observes.
 
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
+
+## Build checks from CI
+
+A CI job reports the state of a build on a revision with a personal access token. The merge request shows the statuses
+of its source head, and a repository can require named checks before a merge is allowed.
+
+1. **The token.** A user who holds `write` on the repository creates a personal access token on their profile page
+   (`accounts.createPat`) limited to that repository (`resource` `urc-<32 hex id>`) with `report: true`; `read` access is
+   enough to clone. It is shown once: keep it as a CI secret. The right to report ends when the token expires or is
+   revoked, or when its owner loses `write` ([accounts-oidc](accounts-oidc.md) **Personal access tokens**).
+2. **The API key.** The gateway asks for an `X-Api-Key` on every operation, so on the report but not on the token
+   endpoint. Give CI a role of its own and keep the key as a CI secret too:
+
+   ```sh
+   apikeysctl create-role --name ci --policy review.reportStatus
+   apikeysctl create-key --name ci-builds --role ci --out ci.key
+   ```
+
+Below, `CI_TOKEN` and `CI_API_KEY` are exported environment variables that the CI fills from its secrets. Every secret goes
+to a command by stdin, environment or a private file, never as an argument: other users of the build machine can read
+the arguments of a running process.
+
+3. **The clone.** Exchange the token for a Lore token of the repository, valid at most 15 minutes, and give it to the
+   client. `CLIENT` is the Lore CLI's client id and `RESOURCE` is `LORE_RESOURCE_TEMPLATE` with the repository's id. The
+   client reads `LORE_ACCESS_TOKEN` (never pass `--access-token`) and must take it without a login.
+
+   ```sh
+   LORE_ACCESS_TOKEN=$(printf %s "$CI_TOKEN" | curl -fsS "https://$HOST/accounts/oidc/token" \
+     --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+     --data-urlencode "client_id=$CLIENT" \
+     --data-urlencode "subject_token@-" \
+     --data-urlencode "subject_token_type=urn:swarog:params:oauth:token-type:pat" \
+     --data-urlencode "resource=$RESOURCE" | jq -r '.access_token // empty')
+   [ -n "$LORE_ACCESS_TOKEN" ] || exit 1
+   export LORE_ACCESS_TOKEN
+   lore repository clone "lore://$LORE_HOST/$NAME"
+   ```
+
+4. **The report.** `review.reportStatus` answers 204. Send `pending` when the build starts and the result when it ends:
+
+   ```sh
+   headers=$(mktemp) # readable by its owner only
+   trap 'rm -f "$headers"' EXIT
+   printf 'X-Api-Key: %s\n' "$CI_API_KEY" > "$headers"
+   jq -n --arg url "$RUN_URL" \
+     '{token: env.CI_TOKEN, context: "build/win64", state: "success", description: "12 min", url: $url}' |
+   curl -fsS "https://$HOST/review/repositories/$REPOSITORY/revisions/$REVISION/statuses" \
+     -H "@$headers" -H "Content-Type: application/json" --data-binary @-
+   ```
+
+`$REPOSITORY` is the 32 hex repository id and `$REVISION` the 64 hex revision signature. The token travels in the body, never in the path, so no access log holds it; review
+passes it to accounts and neither stores nor logs it.
+
+- `context` names the check: 1 to 100 printable bytes, no outer space. `state` is `pending`, `success`, `failure` or `error`.
+  `description` is at most 256 bytes on one line without invisible or text-direction characters, `url` at most 1,024 bytes of `http` or `https` with a host and no user
+  name or password; both may be left out. Anything else answers 400.
+- The last report of a context on a revision wins.
+- 401 is the one answer for a token that is unknown, expired, revoked, without the report right or of another repository,
+  and for an owner without `write`. 503 means accounts or authz did not answer, or the repository is being removed: send
+  it again.
+- 409: a revision takes 50 different contexts. A repository keeps 20,000 statuses; past that the oldest one not on the
+  head of an open merge request goes, and a report is refused only when none can.
+- The revision is not looked up in Lore: a status on a revision that is no merge request's head is stored and never read
+  by the gate.
+- A status goes 90 days after its last report, unless its revision is the head of an open merge request
+  (`review.status-prune.v1`, up to 5,000 on each `user-purge` fire), and with the repository.
+
+`review.setRequiredChecks` (`POST /review/repositories/{id}/required-checks`, lorehub `admin` or `owner`) sets the list of up
+to 20 contexts; `review.rules` answers it as `required_checks` with a `revision` of its own, which the write compares
+against, and `review.setRules` never changes it. A push moves the head, so every required check is missing again until
+CI reports on the new revision.
+
+`review.get` carries `statuses` (every status of the source head), `required_checks` and `review_blocked`;
+`review.revisionStatuses` answers one revision's statuses to a caller with `read`. `review.publicGet` and
+`review.publicRevisionStatuses` answer a public repository's with the context, the state and the time only. A signed-in
+reader also sees the reporter's handle, which the user purge clears.
+
+Anyone who holds `write`, the author too, can make a token and report any context: a required check guards against
+mistakes, not against a writer.
 
 ## Activity, pins, stars and watches
 

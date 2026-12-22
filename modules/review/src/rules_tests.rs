@@ -14,8 +14,7 @@ fn rules_of(review_required: bool, round_limit: i64, approvals_required: i64) ->
         review_required,
         round_limit,
         approvals_required,
-        override_allowed: true,
-        revision: 0,
+        ..RepositoryRules::default()
     }
 }
 
@@ -148,7 +147,8 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
                 round_limit: 3,
                 approvals_required: 0,
                 override_allowed: false,
-                revision: 1
+                revision: 1,
+                required_checks: Default::default(),
             }
         );
         assert_eq!(
@@ -415,7 +415,10 @@ async fn the_round_limit_lifts_only_the_approvals_and_an_override_lifts_changes_
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         set(&f, &admin, &repository, rules_of(true, 1, 1), 0).await.unwrap();
-        let asked = (false, vec!["Rex#0002 requested changes at the current head".to_string()]);
+        let asked = (
+            false,
+            vec!["Rex#0002 requested changes at the current head".to_string()],
+        );
 
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         verdict(&f, &rex, &mr.id, VERDICT_REQUEST_CHANGES).await;
@@ -528,7 +531,7 @@ fn a_reviewer_without_a_handle_is_named_unknown_user_in_the_blockers() {
         rounds: 1,
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0), "");
+    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0), "", &[]).lines;
     assert_eq!(
         blockers,
         vec!["unknown user requested changes at the current head".to_string()]
@@ -544,14 +547,14 @@ fn an_override_never_lifts_the_draft_or_state_blockers() {
         source_head: head.clone(),
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&open_draft, &[], &rules_of(true, 2, 1), &head);
+    let blockers = crate::rules::merge_blockers(&open_draft, &[], &rules_of(true, 2, 1), &head, &[]).lines;
     assert_eq!(blockers, vec!["the merge request is a draft".to_string()]);
     let closed = reviewapi::MergeRequest {
         state: "closed".into(),
         source_head: head.clone(),
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&closed, &[], &rules_of(true, 2, 1), &head);
+    let blockers = crate::rules::merge_blockers(&closed, &[], &rules_of(true, 2, 1), &head, &[]).lines;
     assert_eq!(blockers, vec!["the merge request is closed".to_string()]);
 }
 

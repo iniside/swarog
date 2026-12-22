@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Agents, Directory};
+use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use bus::Bus;
@@ -9,25 +9,25 @@ use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
-    ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User,
-    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_OVERRIDE_REASON_BYTES,
-    MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED,
-    TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS,
-    VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus,
+    TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES,
+    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY,
+    TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE,
+    VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
     check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_provenance,
-    check_reviewer_handles, check_revision, check_revision_comments_limit, check_text, check_title_description,
-    comment_id, decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit,
-    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS,
-    OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
+    check_reviewer_handles, check_revision, check_text, check_title_description, comment_id, decode_file_cursor,
+    encode_file_cursor, merge_request_id, resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER,
+    NO_REPOSITORY, OPEN_EXISTS, VIEWED_FULL,
 };
 use crate::internal;
 use crate::public_reads::WithoutUserIds;
 use crate::revision_comments_store::NewRevisionComment;
 use crate::service_helpers::Reader;
+use crate::statuses::Report;
 use crate::store::{is_open_pair_violation, NewComment, NewMergeRequest, ReviewerVerdict, Store};
 use crate::webhook_source;
 
@@ -39,6 +39,7 @@ pub struct Service {
     pub(crate) revisions: OnceLock<Arc<dyn Revisions>>,
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
     pub(crate) agents: OnceLock<Arc<dyn Agents>>,
+    pub(crate) report_tokens: OnceLock<Arc<dyn ReportTokens>>,
 }
 
 impl Service {
@@ -50,6 +51,7 @@ impl Service {
             revisions: OnceLock::new(),
             directory: OnceLock::new(),
             agents: OnceLock::new(),
+            report_tokens: OnceLock::new(),
         }
     }
 
@@ -73,6 +75,12 @@ impl Service {
         self.agents
             .get()
             .expect("review.init must resolve accounts' agents before any op")
+    }
+
+    pub(crate) fn report_tokens(&self) -> &Arc<dyn ReportTokens> {
+        self.report_tokens
+            .get()
+            .expect("review.init must resolve accounts' report tokens before any op")
     }
 }
 
@@ -765,8 +773,6 @@ impl User for Service {
         self.set_repository_rules(&caller, &repository, &rules, revision).await
     }
 
-    /// The rules are read under the repository's lock, which `set_rules` takes too, and the head
-    /// is compared in the write, after the row lock a push's update waits on.
     async fn override_review(
         &self,
         identity: Identity,
@@ -775,85 +781,7 @@ impl User for Service {
         reason: String,
     ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
-        let id = self::merge_request_id(&merge_request_id)?;
-        check_revision(&head)?;
-        check_text("reason", &reason, MAX_OVERRIDE_REASON_BYTES, true)?;
-        let merge_request = self.readable(Reader::User(&caller), &id).await?;
-        if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
-            return Err(Error::forbidden(NOT_AUTHOR));
-        }
-        if !self.may_write(&caller, &merge_request.repository).await? {
-            return Err(Error::forbidden(NOT_WRITER));
-        }
-        let actor_handle = self.handle_of(&caller).await?;
-
-        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        if !self
-            .store
-            .rules_tx(&mut tx, &merge_request.repository)
-            .await
-            .map_err(internal)?
-            .override_allowed
-        {
-            return Err(Error::forbidden(OVERRIDE_NOT_ALLOWED));
-        }
-        let (draft, reviewer_ids) = self
-            .store
-            .draft_and_reviewer_ids_tx(&mut tx, &id)
-            .await
-            .map_err(internal)?;
-        if draft != 0 {
-            return Err(Error::invalid(OVERRIDE_OF_DRAFT));
-        }
-        if !self
-            .store
-            .set_override_tx(&mut tx, &id, &head, &caller, &reason)
-            .await
-            .map_err(internal)?
-        {
-            return Err(Error::conflict(OVERRIDE_HEAD_MOVED));
-        }
-        self.store
-            .insert_timeline_tx(&mut tx, &id, TIMELINE_OVERRIDDEN, Some(&caller), &actor_handle, &head)
-            .await
-            .map_err(internal)?;
-        let body = format!("{OVERRIDE_COMMENT_PREFIX}{reason}");
-        let new = NewComment {
-            merge_request_id: &id,
-            author_id: &caller,
-            author_handle: &actor_handle,
-            body: &body,
-            file: "",
-            line: 0,
-            side: "",
-            revision: "",
-            thread_root: None,
-        };
-        let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
-        let event = reviewevents::Commented {
-            merge_request_id: id,
-            repository: merge_request.repository,
-            number: merge_request.number,
-            title: merge_request.title,
-            author_id: merge_request.author_id,
-            comment_id: comment.id.clone(),
-            thread_root: comment.thread_root.clone(),
-            actor_id: caller,
-            actor_handle,
-            body: comment.body.clone(),
-            file: comment.file.clone(),
-            line: comment.line,
-            revision: comment.revision.clone(),
-            draft,
-            reviewer_ids,
-            mentioned_ids: Vec::new(),
-            side: comment.side.clone(),
-        };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::COMMENTED, &event)
-            .await
-            .map_err(internal)?;
-        tx.commit().await.map_err(internal)?;
-        Ok(comment)
+        self.override_at_head(caller, &merge_request_id, &head, &reason).await
     }
 
     async fn by_merge_revisions(
@@ -949,17 +877,8 @@ impl User for Service {
         limit: i64,
     ) -> Result<RevisionCommentPage, Error> {
         let caller = Self::caller(&identity)?;
-        check_lore_id("repository", &repository)?;
-        check_revision(&revision)?;
-        let after = decode_cursor(&cursor)?;
-        let limit = check_revision_comments_limit(limit)?;
-        if !self.may_read(&caller, &repository).await? {
-            return Err(Error::not_found(NO_REPOSITORY));
-        }
-        self.store
-            .list_revision_comments(&repository, &revision, after.as_ref(), limit)
+        self.revision_comment_page(&caller, &repository, &revision, &cursor, limit)
             .await
-            .map_err(internal)
     }
 
     async fn comment_revision(
@@ -974,47 +893,73 @@ impl User for Service {
         thread_root: String,
     ) -> Result<RevisionComment, Error> {
         let caller = Self::caller(&identity)?;
-        check_lore_id("repository", &repository)?;
-        check_revision(&revision)?;
-        check_comment_placement(&body, &file, line, &side)?;
-        let thread_root = if thread_root.is_empty() {
-            None
-        } else {
-            Some(revision_comment_id("thread_root", &thread_root)?)
-        };
-        let generation = self
-            .store
-            .registration_generation(&self.store.pool, &repository)
-            .await
-            .map_err(internal)?;
-        if !self.may_read(&caller, &repository).await? {
-            return Err(Error::not_found(NO_REPOSITORY));
-        }
-        let author_handle = self.handle_of(&caller).await?;
-
-        let mut tx = self.begin_open(&repository, &caller, &[], generation).await?;
-        if let Some(root) = &thread_root {
-            self.store
-                .check_revision_thread_root_tx(&mut tx, &repository, &revision, root)
-                .await?;
-        }
         let new = NewRevisionComment {
             repository: &repository,
             revision: &revision,
             author_id: &caller,
-            author_handle: &author_handle,
+            author_handle: "",
             body: &body,
             file: &file,
             line,
             side: &side,
-            thread_root: thread_root.as_deref(),
+            thread_root: Some(thread_root.as_str()).filter(|root| !root.is_empty()),
         };
-        let comment = self
-            .store
-            .insert_revision_comment_tx(&mut tx, &new)
+        self.add_revision_comment(new).await
+    }
+
+    async fn set_required_checks(
+        &self,
+        identity: Identity,
+        repository: String,
+        contexts: Vec<String>,
+        revision: i64,
+    ) -> Result<RequiredChecks, Error> {
+        let caller = Self::caller(&identity)?;
+        self.set_repository_checks(&caller, &repository, &contexts, revision)
             .await
-            .map_err(internal)?;
-        tx.commit().await.map_err(internal)?;
-        Ok(comment)
+    }
+
+    async fn report_status(
+        &self,
+        token: String,
+        repository: String,
+        revision: String,
+        context: String,
+        state: String,
+        description: String,
+        url: String,
+    ) -> Result<(), Error> {
+        let report = Report {
+            repository: &repository,
+            revision: &revision,
+            context: &context,
+            state: &state,
+            description: &description,
+            url: &url,
+        };
+        self.store_report(token, report).await
+    }
+
+    async fn revision_statuses(
+        &self,
+        identity: Identity,
+        repository: String,
+        revision: String,
+    ) -> Result<Vec<RevisionStatus>, Error> {
+        let caller = Self::caller(&identity)?;
+        self.statuses_as(Reader::User(&caller), &repository, &revision).await
+    }
+
+    async fn public_revision_statuses(
+        &self,
+        repository: String,
+        revision: String,
+    ) -> Result<Vec<RevisionStatus>, Error> {
+        Ok(self
+            .statuses_as(Reader::Public, &repository, &revision)
+            .await?
+            .into_iter()
+            .map(WithoutUserIds::without_user_ids)
+            .collect())
     }
 }

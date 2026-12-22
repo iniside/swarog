@@ -47,6 +47,8 @@ webhooksevents = { workspace = true }
 # The webhook payloads are review's own serde structs, never the `reviewevents` ones.
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The address of a reported build is parsed before it is stored.
+url = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

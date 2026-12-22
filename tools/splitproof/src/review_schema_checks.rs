@@ -1,8 +1,9 @@
-//! `[RV12]`-`[RV16]` (tag `m` in the monolith): review schema-wave parity across topologies —
+//! `[RV12]`-`[RV17]` (tag `m` in the monolith): review schema-wave parity across topologies —
 //! `merge_revision` + `review.byMergeRevisions`, `verdict_comment`, `resolved_by_handle`,
-//! `review.timeline`, and `review.commentRevision` + `review.revisionComments`.
+//! `review.timeline`, `review.commentRevision` + `review.revisionComments`, and `review.reportStatus` with a token
+//! accounts checks.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use reqwest::Method;
 use reviewapi::{
     REVIEWER_CHANGES_REQUESTED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_MERGED, TIMELINE_OPENED, TIMELINE_REOPENED,
@@ -320,6 +321,101 @@ pub(super) async fn assertions(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str,
             && b_unread_rc_list_code == 200
             && b_unread_rc_list["items"] == json!([]),
         format!("root={rc_root_code} {rc_root_body} reply={rc_reply_code} {rc_reply_body} list={rc_list_code} {rc_list_body} unread={unread_rc_write_code}/{unread_rc_list_code}/{b_unread_rc_list_code}"),
+    );
+    required_check(ctx, p, front, tag, &r).await
+}
+
+/// `method` with `dev-key-server`: the ops of the checks are outside the dev-client role.
+async fn server_call(ctx: &Ctx, front: &str, bearer: Option<&str>, path: &str, body: Value) -> Result<(u16, Value)> {
+    for _ in 0..15 {
+        let mut request = ctx
+            .http
+            .post(format!("{front}{path}"))
+            .header("X-Api-Key", "dev-key-server")
+            .json(&body);
+        if let Some(bearer) = bearer {
+            request = request.bearer_auth(bearer);
+        }
+        let response = request.send().await?;
+        let code = response.status().as_u16();
+        if code != 429 {
+            return Ok((code, response.json().await.unwrap_or(Value::Null)));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    bail!("{path} rate-limited out")
+}
+
+/// `[RV17]`: MR2, with review off, waits only for a required check, and one report with a token of accounts
+/// turns it mergeable. In the split review reaches accounts and authz over the edge.
+async fn required_check(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str, r: &ReviewContext<'_>) -> Result<()> {
+    let repository = format!("/review/repositories/{}", r.repo);
+    let report_path = format!("{repository}/revisions/{}/statuses", hex(r.s2));
+    let get_path = format!("/review/merge-requests/{}/get", r.mr2);
+    let get = json!({ "cursor": "", "limit": 0 });
+    let a = Some(r.a.token.as_str());
+
+    let rules = json!({
+        "review_required": false, "round_limit": 2, "approvals_required": 1, "override_allowed": true, "revision": 0,
+    });
+    let (rules_code, _) = server_call(
+        ctx,
+        front,
+        a,
+        &format!("{repository}/rules"),
+        json!({ "rules": rules, "revision": 0 }),
+    )
+    .await?;
+    let (checks_code, checks) = server_call(
+        ctx,
+        front,
+        a,
+        &format!("{repository}/required-checks"),
+        json!({ "contexts": ["splitproof/build"], "revision": 0 }),
+    )
+    .await?;
+    let mut tokens = Vec::new();
+    for report in [true, false] {
+        let (code, created) = server_call(
+            ctx,
+            front,
+            a,
+            "/accounts/pats",
+            json!({
+                "name": format!("rv17-{report}"), "access": "read", "resource": format!("urc-{}", r.repo),
+                "expires_in_days": 1, "report": report,
+            }),
+        )
+        .await?;
+        if code != 201 {
+            bail!("createPat with report {report} answered {code}");
+        }
+        tokens.push(text(&created, "/token").to_string());
+    }
+    let report = |token: &str| json!({ "token": token, "context": "splitproof/build", "state": "success", "description": "", "url": "" });
+    let (_, before) = server_call(ctx, front, a, &get_path, get.clone()).await?;
+    let (refused_code, _) = server_call(ctx, front, None, &report_path, report(&tokens[1])).await?;
+    let (_, still) = server_call(ctx, front, a, &get_path, get.clone()).await?;
+    let (report_code, _) = server_call(ctx, front, None, &report_path, report(&tokens[0])).await?;
+    let (_, after) = server_call(ctx, front, a, &get_path, get).await?;
+    p.check(
+        &format!("[RV17{tag}] MR2 waits for a required check nobody reported; a token without the report right gets 401 and changes nothing, one with it 204, and review.get turns merge_allowed true"),
+        rules_code == 200
+            && checks_code == 200
+            && checks["revision"] == json!(1)
+            && before["merge_allowed"] == json!(false)
+            && before["review_blocked"] == json!(false)
+            && before["required_checks"] == json!(["splitproof/build"])
+            && refused_code == 401
+            && still["merge_allowed"] == json!(false)
+            && still["statuses"] == json!([])
+            && report_code == 204
+            && after["merge_allowed"] == json!(true)
+            && text(&after, "/statuses/0/reporter_handle") == r.a.handle,
+        format!(
+            "rules={rules_code} checks={checks_code} {checks} before={} refused={refused_code} still={} report={report_code} after={} {}",
+            before["merge_blockers"], still["merge_blockers"], after["merge_blockers"], after["statuses"]
+        ),
     );
     Ok(())
 }

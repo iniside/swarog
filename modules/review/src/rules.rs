@@ -1,16 +1,18 @@
-//! Per-repository merge rules (`review.repository_rules`) and the merge gate `get` computes
-//! from them.
+//! Per-repository merge rules (`review.repository_rules`), required checks (`review.required_checks`) and the
+//! merge gate `get` and `list` compute from them.
 
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
 use opsapi::Error;
 use reviewapi::{
-    MergeRequest, RepositoryRules, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT, REVIEWER_APPROVED,
-    REVIEWER_CHANGES_REQUESTED, STATE_OPEN,
+    MergeRequest, RepositoryRules, RequiredChecks, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT,
+    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_OPEN, STATUS_FAILURE, STATUS_PENDING, STATUS_SUCCESS,
 };
+use sqlx::{Postgres, Transaction};
 
-use crate::checks::{check_lore_id, MAY_NOT_SET_RULES, NO_REPOSITORY, RULES_MOVED};
+use crate::checks::{check_lore_id, CHECKS_MOVED, MAY_NOT_SET_CHECKS, MAY_NOT_SET_RULES, NO_REPOSITORY, RULES_MOVED};
 use crate::internal;
 use crate::service::Service;
+use crate::statuses::check_required;
 
 impl Service {
     pub(crate) async fn repository_rules(&self, caller: &str, repository: &str) -> Result<RepositoryRules, Error> {
@@ -32,6 +34,49 @@ impl Service {
     ) -> Result<RepositoryRules, Error> {
         check_lore_id("repository", repository)?;
         check_rules(rules, revision)?;
+        let mut tx = self.begin_settings(caller, repository, MAY_NOT_SET_RULES).await?;
+        if !self
+            .store
+            .set_rules_tx(&mut tx, repository, rules, revision, caller)
+            .await
+            .map_err(internal)?
+        {
+            return Err(Error::conflict(RULES_MOVED));
+        }
+        let stored = self.store.rules_tx(&mut tx, repository).await.map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(stored)
+    }
+
+    /// Compare-and-set on `revision`, as [`Service::set_repository_rules`].
+    pub(crate) async fn set_repository_checks(
+        &self,
+        caller: &str,
+        repository: &str,
+        contexts: &[String],
+        revision: i64,
+    ) -> Result<RequiredChecks, Error> {
+        check_lore_id("repository", repository)?;
+        check_required(contexts, revision)?;
+        let mut tx = self.begin_settings(caller, repository, MAY_NOT_SET_CHECKS).await?;
+        let stored = self
+            .store
+            .set_required_checks_tx(&mut tx, repository, contexts, revision, caller)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::conflict(CHECKS_MOVED))?;
+        tx.commit().await.map_err(internal)?;
+        Ok(stored)
+    }
+
+    /// Opens the transaction of a settings write: `caller` holds lorehub `admin` or `owner` (Forbidden
+    /// `refusal` for another reader), then the caller's and the repository's locks and tombstones.
+    async fn begin_settings(
+        &self,
+        caller: &str,
+        repository: &str,
+        refusal: &str,
+    ) -> Result<Transaction<'static, Postgres>, Error> {
         let held = self.held_actions(caller, repository).await?;
         if !held.iter().any(|action| action == READ_ACTION) {
             return Err(Error::not_found(NO_REPOSITORY));
@@ -40,7 +85,7 @@ impl Service {
             .iter()
             .any(|action| action == ADMIN_ACTION || action == OWNER_ACTION)
         {
-            return Err(Error::forbidden(MAY_NOT_SET_RULES));
+            return Err(Error::forbidden(refusal));
         }
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
@@ -60,16 +105,7 @@ impl Service {
         {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        let Some(stored) = self
-            .store
-            .set_rules_tx(&mut tx, repository, rules, revision, caller)
-            .await
-            .map_err(internal)?
-        else {
-            return Err(Error::conflict(RULES_MOVED));
-        };
-        tx.commit().await.map_err(internal)?;
-        Ok(stored)
+        Ok(tx)
     }
 }
 
@@ -109,37 +145,59 @@ pub(crate) fn user_label(handle: &str) -> &str {
     }
 }
 
-/// Why the author may not merge yet under `rules`; empty when the merge is allowed. `reviewers` are
-/// the rows that count, the reviewers who may review now (`Service::gates`). Review blocks only
-/// while `review_required` is on and the author's `override_head` is not the current source head;
-/// then a counting reviewer's changes requested at the current head block at any round, and a
-/// counting reviewer whose rounds reached the round limit lifts only the approvals requirement.
+/// Why the author may not merge yet.
+#[derive(Debug, Default)]
+pub(crate) struct MergeBlockers {
+    /// Empty when the merge is allowed.
+    pub(crate) lines: Vec<String>,
+    /// Whether the review is among them.
+    pub(crate) review: bool,
+}
+
+/// Why the author may not merge yet under `rules`. `reviewers` are the rows that count, the reviewers who may
+/// review now (`Service::gates`); `states` holds the `(context, state)` pairs of the current source head.
+/// Review blocks only while `review_required` is on and the author's `override_head` is not the current source
+/// head; the required checks of an open merge request block whatever the review says.
 pub(crate) fn merge_blockers(
     merge_request: &MergeRequest,
     reviewers: &[Reviewer],
     rules: &RepositoryRules,
     override_head: &str,
-) -> Vec<String> {
+    states: &[(String, String)],
+) -> MergeBlockers {
     if merge_request.state != STATE_OPEN {
-        return vec![format!("the merge request is {}", merge_request.state)];
+        return MergeBlockers {
+            lines: vec![format!("the merge request is {}", merge_request.state)],
+            review: false,
+        };
     }
-    let mut blockers = Vec::new();
+    let mut lines = Vec::new();
     if merge_request.draft != 0 {
-        blockers.push("the merge request is a draft".to_string());
+        lines.push("the merge request is a draft".to_string());
     }
     let overridden = !override_head.is_empty() && override_head == merge_request.source_head;
-    if overridden || !rules.review_required {
-        return blockers;
+    let review = if overridden || !rules.review_required {
+        Vec::new()
+    } else {
+        review_blockers(reviewers, rules)
+    };
+    let review_blocks = !review.is_empty();
+    lines.extend(review);
+    lines.extend(check_blockers(&rules.required_checks.contexts, states));
+    MergeBlockers {
+        lines,
+        review: review_blocks,
     }
-    for reviewer in reviewers
+}
+
+/// A counting reviewer's changes requested at the current head block at any round; a counting reviewer whose
+/// rounds reached the round limit lifts only the approvals requirement.
+fn review_blockers(reviewers: &[Reviewer], rules: &RepositoryRules) -> Vec<String> {
+    let mut blockers: Vec<String> = reviewers
         .iter()
         .filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED)
-    {
-        blockers.push(format!(
-            "{} requested changes at the current head",
-            user_label(&reviewer.handle)
-        ));
-    }
+        .map(|reviewer| format!("{} requested changes at the current head", user_label(&reviewer.handle)))
+        .collect();
     let at_round_limit = reviewers.iter().any(|r| r.rounds >= rules.round_limit);
     let approvals = approvals_at_head(reviewers);
     if !at_round_limit && approvals < rules.approvals_required {
@@ -149,4 +207,22 @@ pub(crate) fn merge_blockers(
         ));
     }
     blockers
+}
+
+/// One line per required context whose state at the head is not success.
+fn check_blockers(required: &[String], states: &[(String, String)]) -> Vec<String> {
+    required
+        .iter()
+        .filter_map(|context| {
+            let state = states.iter().find(|(c, _)| c == context).map(|(_, s)| s.as_str());
+            let why = match state {
+                Some(STATUS_SUCCESS) => return None,
+                None => "is missing",
+                Some(STATUS_PENDING) => "is pending",
+                Some(STATUS_FAILURE) => "failed",
+                Some(_) => "reported an error",
+            };
+            Some(format!("required check {context} {why} at the current head"))
+        })
+        .collect()
 }

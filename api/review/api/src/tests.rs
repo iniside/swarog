@@ -6,21 +6,30 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 9] = [
+const READS: [&str; 10] = [
     "review.activity",
     "review.byMergeRevisions",
     "review.get",
     "review.list",
     "review.openCounts",
     "review.revisionComments",
+    "review.revisionStatuses",
     "review.rules",
     "review.timeline",
     "review.viewedFiles",
 ];
 
-const PUBLIC_READS: [&str; 3] = ["review.publicGet", "review.publicList", "review.publicTimeline"];
+const PUBLIC_READS: [&str; 4] = [
+    "review.publicGet",
+    "review.publicList",
+    "review.publicRevisionStatuses",
+    "review.publicTimeline",
+];
 
-const MUTATIONS: [&str; 13] = [
+/// The one write without a signed-in user: a token in the body authorises it.
+const TOKEN_WRITE: &str = "review.reportStatus";
+
+const MUTATIONS: [&str; 14] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -31,6 +40,7 @@ const MUTATIONS: [&str; 13] = [
     "review.reopen",
     "review.resolve",
     "review.review",
+    "review.setRequiredChecks",
     "review.setReviewers",
     "review.setRules",
     "review.viewed",
@@ -54,7 +64,11 @@ fn describe_covers_exactly_the_user_ops() {
         .collect();
     assert_eq!(
         public,
-        PUBLIC_READS.iter().map(|m| m.to_string()).collect::<BTreeSet<_>>()
+        PUBLIC_READS
+            .iter()
+            .chain([&TOKEN_WRITE])
+            .map(|m| m.to_string())
+            .collect::<BTreeSet<_>>()
     );
     let routed: BTreeSet<String> = user_rpc::route_bindings()
         .into_iter()
@@ -78,7 +92,12 @@ fn only_reads_are_retry_safe() {
         .iter()
         .chain(PUBLIC_READS.iter())
         .map(|m| (m.to_string(), RetryMode::OnceAfterReconnect))
-        .chain(MUTATIONS.iter().map(|m| (m.to_string(), RetryMode::Never)))
+        .chain(
+            MUTATIONS
+                .iter()
+                .chain([&TOKEN_WRITE])
+                .map(|m| (m.to_string(), RetryMode::Never)),
+        )
         .collect();
     assert_eq!(by_method, expected);
 }
@@ -86,6 +105,9 @@ fn only_reads_are_retry_safe() {
 #[test]
 fn every_op_is_a_user_post_and_ids_ride_the_path() {
     for op in user_rpc::describe().ops {
+        if op.method.ends_with("evisionStatuses") || op.method == TOKEN_WRITE {
+            continue;
+        }
         if op.auth == AuthReq::None {
             assert!(PUBLIC_READS.contains(&op.method.as_str()), "{}", op.method);
             assert_eq!(op.verb, "POST", "{}", op.method);
@@ -188,6 +210,11 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             assert_eq!(op.path, "/review/merge-requests/{merge_request_id}/timeline");
             continue;
         }
+        if op.method == "review.setRequiredChecks" {
+            assert_eq!(path_args[0].param, "repository");
+            assert_eq!(op.path, "/review/repositories/{id}/required-checks");
+            continue;
+        }
         if ["review.rules", "review.setRules"].contains(&op.method.as_str()) {
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
             assert_eq!(
@@ -211,6 +238,49 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
 }
 
 #[test]
+fn a_status_op_is_a_post_with_the_repository_and_revision_on_the_path_and_the_token_in_the_body() {
+    let ops: BTreeMap<String, _> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|op| (op.method.clone(), op))
+        .collect();
+    let on_revision = "review/repositories/{repository}/revisions/{revision}/statuses";
+    for (method, path) in [
+        (TOKEN_WRITE, format!("/{on_revision}")),
+        ("review.revisionStatuses", format!("/{on_revision}/list")),
+        (
+            "review.publicRevisionStatuses",
+            "/review/public/repositories/{repository}/revisions/{revision}/statuses/list".to_string(),
+        ),
+    ] {
+        let op = &ops[method];
+        assert_eq!((op.verb.as_str(), op.path.as_str()), ("POST", path.as_str()));
+        let on_path: Vec<&str> = op
+            .args
+            .iter()
+            .filter(|a| matches!(a.source, ArgSource::Path { .. }))
+            .map(|a| a.param.as_str())
+            .collect();
+        assert_eq!(on_path, ["repository", "revision"], "{method}");
+    }
+}
+
+/// An older server answers neither the checks nor `review_blocked`; a newer client still reads it.
+#[test]
+fn answers_without_checks_still_read() {
+    let mut view = serde_json::to_value(crate::MergeRequestView::default()).unwrap();
+    for field in ["review_blocked", "required_checks", "statuses"] {
+        view.as_object_mut().unwrap().remove(field).expect(field);
+    }
+    let view: crate::MergeRequestView = serde_json::from_value(view).unwrap();
+    assert_eq!(view, crate::MergeRequestView::default());
+    let mut rules = serde_json::to_value(crate::RepositoryRules::default()).unwrap();
+    rules.as_object_mut().unwrap().remove("required_checks").unwrap();
+    let rules: crate::RepositoryRules = serde_json::from_value(rules).unwrap();
+    assert_eq!(rules, crate::RepositoryRules::default());
+}
+
+#[test]
 fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> = user_rpc::describe()
         .ops
@@ -231,13 +301,17 @@ fn every_op_answers_its_success_code() {
         ("review.overrideReview", 200),
         ("review.publicGet", 200),
         ("review.publicList", 200),
+        ("review.publicRevisionStatuses", 200),
         ("review.publicTimeline", 200),
         ("review.ready", 200),
         ("review.reopen", 200),
+        ("review.reportStatus", 204),
         ("review.resolve", 204),
         ("review.revisionComments", 200),
+        ("review.revisionStatuses", 200),
         ("review.rules", 200),
         ("review.review", 200),
+        ("review.setRequiredChecks", 200),
         ("review.setReviewers", 200),
         ("review.setRules", 200),
         ("review.timeline", 200),

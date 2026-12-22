@@ -23,25 +23,34 @@
 //!
 //! `review.repository_rules` keeps one row of merge rules per repository (`rules`); `get`
 //! computes the merge gate from it, the reviewers' verdicts at the current head and the author's
-//! override (`override_review`) when it was recorded at that head.
+//! override (`override_review`) when it was recorded at that head, then the required checks
+//! (`review.required_checks`) against the build statuses of that head (`review.revision_statuses`), which no
+//! override lifts. `report_status` has no signed-in user: accounts names the owner of the token in its body
+//! (`accountsapi::ReportTokens`) and authz is asked for that owner's `write`. The token is neither stored nor
+//! logged.
 
 mod activity;
 mod auto_open;
 mod checks;
 pub mod conformance;
+mod conformance_revisions;
 mod merge_checks;
+mod override_review;
 mod provenance_store;
 mod public_reads;
 mod purge;
+mod revision_comments;
 mod revision_comments_store;
 mod rules;
 mod service;
 mod service_helpers;
+mod statuses;
 mod store;
 mod store_auto_open;
 mod store_merge_checks;
 mod store_purge;
 mod store_rules;
+mod store_statuses;
 #[cfg(test)]
 mod tests;
 mod timeline_store;
@@ -51,7 +60,7 @@ pub use service::Service;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use accountsapi::{Agents, Directory};
+use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
@@ -80,7 +89,7 @@ use tokio::task::JoinHandle;
 /// never reused, a purged row's number included. `override_*` is the author's last override of the
 /// review, written by `override_review` and kept through later pushes (the gate compares
 /// `override_head` with `source_head`); `override_by` is always the author, so the author's purge
-/// deletes it with the row.
+/// deletes it with the row. `revision_statuses` keeps the last report of a context on a revision, and no token.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -191,6 +200,26 @@ CREATE TABLE IF NOT EXISTS review.repository_rules (
     revision           bigint NOT NULL,
     updated_by         text NOT NULL,
     updated_at         timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.required_checks (
+    repository text PRIMARY KEY,
+    contexts   text[] NOT NULL,
+    revision   bigint NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.revision_statuses (
+    repository      text NOT NULL,
+    revision        text NOT NULL,
+    context         text COLLATE "C" NOT NULL,
+    state           text NOT NULL,
+    description     text NOT NULL,
+    url             text NOT NULL,
+    reporter_id     text,
+    reporter_handle text NOT NULL,
+    updated_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (repository, revision, context),
+    CONSTRAINT revision_statuses_state_check CHECK (state IN ('pending','success','failure','error'))
 );
 CREATE TABLE IF NOT EXISTS review.auto_opens (
     id            uuid PRIMARY KEY,
@@ -349,7 +378,7 @@ impl Module for Review {
     }
 
     /// Sync dependencies: authz answers every op, lorehub the heads and merged detection, accounts the
-    /// handles and the agents' owners.
+    /// handles, the agents' owners and the check of a report token.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "lorehub".into(), "accounts".into()]
     }
@@ -441,6 +470,15 @@ impl Module for Review {
                 "CREATE INDEX revision_comments_repo_rev_idx \
                  ON review.revision_comments (repository, revision, created_at, id)",
             )
+            .index(
+                "review.revision_statuses_updated_idx",
+                "CREATE INDEX revision_statuses_updated_idx ON review.revision_statuses (updated_at)",
+            )
+            .index(
+                "review.revision_statuses_reporter_idx",
+                "CREATE INDEX revision_statuses_reporter_idx \
+                 ON review.revision_statuses (reporter_id) WHERE reporter_id IS NOT NULL",
+            )
             .run()
             .await?;
         Ok(())
@@ -461,6 +499,9 @@ impl Module for Review {
         let _ = svc
             .agents
             .set(registry.require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY));
+        let _ = svc
+            .report_tokens
+            .set(registry.require::<dyn ReportTokens>(accountsapi::report_tokens_rpc::REGISTRY_KEY));
 
         for op in reviewapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
@@ -508,6 +549,12 @@ impl Module for Review {
             purge::PURGE_SWEEP_SUB,
             &schedulerevents::FIRED,
             move |delivery, e: schedulerevents::Fired| purge::on_fired(sweeper.clone(), delivery, e),
+        );
+        let pruner = self.svc();
+        ctx.bus().on_tx(
+            statuses::STATUS_PRUNE_SUB,
+            &schedulerevents::FIRED,
+            move |delivery, e: schedulerevents::Fired| statuses::on_fired(pruner.clone(), delivery, e),
         );
         let liveness = self.liveness.clone();
         ctx.contribute(

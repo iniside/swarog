@@ -68,6 +68,7 @@ async fn an_override_at_the_head_passes_the_gate_until_the_next_push() {
             approvals_required: 1,
             override_allowed: true,
             revision: 0,
+            required_checks: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), wide, 0)
@@ -233,6 +234,7 @@ async fn an_override_is_the_authors_at_the_head_where_the_rules_allow_it() {
             approvals_required: 1,
             override_allowed: false,
             revision: 0,
+            required_checks: Default::default(),
         };
         f.svc
             .set_rules(Identity::user(&admin), repository.clone(), off.clone(), 0)
