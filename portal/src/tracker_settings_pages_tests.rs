@@ -166,7 +166,7 @@ async fn settings_requires_session_and_admin_action_and_404s_unknown() {
         .post_anon("/t/ASH/settings/visibility", "visibility=private&shown_public=true")
         .await;
     assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&anon_post), "/login?next=%2Ft%2FASH%2Fsettings%2Fvisibility");
+    assert_eq!(location(&anon_post), "/login?next=%2F");
 
     // Unknown project returns 404.
     let missing = f.get("/t/NOPE/settings").await;

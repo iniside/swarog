@@ -2,11 +2,12 @@
 //! request without a live session to `/login`, the other serves it as an anonymous visitor.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use axum::body::to_bytes;
 use axum::extract::{Query, Request, State};
 use axum::http::header::{RETRY_AFTER, SET_COOKIE};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -18,7 +19,9 @@ use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::browse_pages::COUNT_BUDGET;
 use crate::config::CALLBACK_PATH;
+use crate::lore::RepositoryId;
 use crate::pages::Failure;
+use crate::pin_pages::is_back;
 use crate::request_id;
 use crate::session::{random_token, Login, PreLogin, ProfileCache, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::visitor::Visitor;
@@ -229,9 +232,43 @@ pub(crate) fn landing(return_to: &str) -> Option<&str> {
     (path != "/r" && !path.starts_with("/r/")).then_some(path)
 }
 
+/// The most of a form's body [`return_page`] reads, and for how long: the client has no session.
+const FORM_LIMIT: usize = 64 * 1024;
+const FORM_BUDGET: Duration = Duration::from_secs(5);
+
+/// The page a sign-in returns to from `request`: the requested page of a GET. A form's address may answer POST alone,
+/// so a form returns to its `back` field when [`is_back`] allows it, else to the repository its path names, else home.
+async fn return_page(request: Request) -> String {
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        return request.uri().path_and_query().map_or("/", |p| p.as_str()).to_string();
+    }
+    let id = request
+        .uri()
+        .path()
+        .strip_prefix("/r/")
+        .and_then(|rest| rest.split('/').next());
+    let base = id
+        .and_then(RepositoryId::parse)
+        .map_or_else(|| "/".to_string(), |id| format!("/r/{}", id.hex()));
+    let read = tokio::time::timeout(FORM_BUDGET, to_bytes(request.into_body(), FORM_LIMIT)).await;
+    let Ok(Ok(form)) = read else {
+        return base;
+    };
+    let back = url::form_urlencoded::parse(&form).find(|(name, _)| name == "back");
+    match back {
+        Some((_, back)) if is_back(&back, &base) => back.into_owned(),
+        _ => base,
+    }
+}
+
+async fn to_login(request: Request) -> Response {
+    let target = return_page(request).await;
+    Redirect::to(&format!("/login?next={}", encode(&target))).into_response()
+}
+
 /// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and both
-/// `Some(Arc<Session>)` and `Arc<Session>` in its extensions; any other goes to `/login`, which returns to the
-/// requested page. An issuer outage with an expired login answers the retry page.
+/// `Some(Arc<Session>)` and `Arc<Session>` in its extensions; any other goes to `/login`, which returns to
+/// [`return_page`]. An issuer outage with an expired login answers the retry page.
 pub(crate) async fn require_session(
     State(portal): State<Arc<Portal>>,
     jar: CookieJar,
@@ -239,13 +276,11 @@ pub(crate) async fn require_session(
     next: Next,
 ) -> Response {
     let now = Instant::now();
-    let target = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_string();
-    let to_login = Redirect::to(&format!("/login?next={}", encode(&target)));
     let Some(id) = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()) else {
-        return to_login.into_response();
+        return to_login(request).await;
     };
     let Some(session) = portal.sessions.get(&id, now) else {
-        return to_login.into_response();
+        return to_login(request).await;
     };
     match keep_fresh(&portal, &id, &session, Instant::now).await {
         Fresh::Ready => {
@@ -255,9 +290,9 @@ pub(crate) async fn require_session(
         }
         Fresh::Ended => {
             let clear = AppendHeaders([(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)))]);
-            (clear, to_login).into_response()
+            (clear, to_login(request).await).into_response()
         }
-        Fresh::Unavailable(error) => failed(&portal, &error, &target),
+        Fresh::Unavailable(error) => failed(&portal, &error, &return_page(request).await),
     }
 }
 

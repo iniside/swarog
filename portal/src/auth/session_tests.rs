@@ -121,6 +121,55 @@ async fn a_refused_refresh_ends_the_session() {
     assert_eq!(portal.sessions.len(), 0);
 }
 
+/// `POST path` of `form` with the session cookie `id`.
+async fn post(app: &Router, path: &str, id: &str, form: &str) -> Response {
+    let request = Request::post(path)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={id}"))
+        .body(Body::from(form.to_string()))
+        .unwrap();
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn a_form_whose_refresh_is_refused_or_unanswered_returns_to_a_page_not_to_its_own_address() {
+    for (path, form, next) in [
+        (
+            format!("/r/{REPO}/pin"),
+            "back=%2F%3Fshow%3Dpins",
+            "%2F%3Fshow%3Dpins".to_string(),
+        ),
+        (format!("/r/{REPO}/details"), "description=x", format!("%2Fr%2F{REPO}")),
+        ("/r/nope/star".to_string(), "back=%2Fr%2Fnope", "%2F".to_string()),
+        ("/agents/create".to_string(), "display_name=x", "%2F".to_string()),
+    ] {
+        for ends in [true, false] {
+            let issuer = FakeIssuer::start().await;
+            issuer.set_faults(Faults {
+                expires_in: Some(0),
+                ..Faults::default()
+            });
+            let (app, _portal) = app(&issuer);
+            let id = sign_in(&app).await;
+            issuer.set_faults(Faults {
+                refuse_refresh: ends,
+                token_status: (!ends).then_some((StatusCode::SERVICE_UNAVAILABLE, None)),
+                ..Faults::default()
+            });
+            let response = post(&app, &path, &id, form).await;
+            if ends {
+                assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+                assert_eq!(location(&response), format!("/login?next={next}"), "{path}");
+                assert_eq!(set_cookie(&response, SESSION_COOKIE).as_deref(), Some(""), "{path}");
+            } else {
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+                let page = super::tests::body(response).await;
+                assert!(page.contains(&format!(r#"login?next={next}""#)), "{path}: {page}");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn sign_out_revokes_the_refresh_token_and_drops_the_session() {
     let issuer = FakeIssuer::start().await;

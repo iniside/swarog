@@ -402,7 +402,7 @@ async fn new_item_csrf_duplicates_override_and_refusal_banners() {
     assert_eq!(location(&anon_get), "/login?next=%2Ft%2FASH%2Fitems%2Fnew");
     let anon_post = f.post_anon("/t/ASH/items/new", "title=Hello&item_type=bug").await;
     assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&anon_post), "/login?next=%2Ft%2FASH%2Fitems%2Fnew");
+    assert_eq!(location(&anon_post), "/login?next=%2F");
 
     // Signed-in GET renders form with CSRF, live vocabulary, and area UUID options.
     let get_res = f.get("/t/ASH/items/new").await;

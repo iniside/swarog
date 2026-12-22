@@ -593,10 +593,7 @@ async fn doc_decision_post_enforces_auth_csrf_refusal_banners_and_redirects_303(
     // Anonymous POST redirects to /login.
     let anon_post = f.post_anon("/t/ASH/docs/fog-plan/decision", "what=Ship+it").await;
     assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        location(&anon_post),
-        "/login?next=%2Ft%2FASH%2Fdocs%2Ffog-plan%2Fdecision"
-    );
+    assert_eq!(location(&anon_post), "/login?next=%2F");
 
     // Missing CSRF is refused 403 before calling gateway.
     let bad_csrf = f.post("/t/ASH/docs/fog-plan/decision", "what=Ship+it").await;
@@ -863,10 +860,7 @@ async fn an_anonymous_decision_under_the_repository_is_sent_to_sign_in() {
     let post_url = format!("/r/{REPO_ID}/docs/fog-plan/decision");
     let anon = f.post_anon(&post_url, "what=Ship+it").await;
     assert_eq!(anon.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        location(&anon),
-        format!("/login?next=%2Fr%2F{REPO_ID}%2Fdocs%2Ffog-plan%2Fdecision")
-    );
+    assert_eq!(location(&anon), format!("/login?next=%2Fr%2F{REPO_ID}"));
     assert!(f
         .tracker_calls()
         .iter()

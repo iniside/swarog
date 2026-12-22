@@ -676,7 +676,7 @@ async fn mutations_enforce_csrf_surface_400_and_409_with_kept_inputs_and_redirec
     // Anonymous POST redirects to /login.
     let anon_post = f.post_anon("/t/ASH/i/ASH-1/comment", "body=hi").await;
     assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&anon_post), "/login?next=%2Ft%2FASH%2Fi%2FASH-1%2Fcomment");
+    assert_eq!(location(&anon_post), "/login?next=%2F");
 
     // Missing CSRF refused 403 before calling gateway.
     let bad_csrf = f.post("/t/ASH/i/ASH-1/comment", "body=hi").await;

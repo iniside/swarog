@@ -242,7 +242,7 @@ async fn new_project_requires_session_and_csrf_and_surfaces_refusals_with_preser
         .post_anon("/tracker/new", "key=ASH&name=Ashfall&visibility=private")
         .await;
     assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&anon_post), "/login?next=%2Ftracker%2Fnew");
+    assert_eq!(location(&anon_post), "/login?next=%2F");
 
     let get_res = f.get("/tracker/new").await;
     assert_eq!(get_res.status(), StatusCode::OK);
@@ -350,7 +350,7 @@ async fn my_agents_requires_session_lists_claims_with_pagination_and_releases() 
 
     let anon_release = f.post_anon("/tracker/my-agents/release", "key=ASH-1").await;
     assert_eq!(anon_release.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&anon_release), "/login?next=%2Ftracker%2Fmy-agents%2Frelease");
+    assert_eq!(location(&anon_release), "/login?next=%2F");
 
     {
         let mut state = f.gateway.state.lock().unwrap();

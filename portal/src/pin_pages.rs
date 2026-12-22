@@ -35,8 +35,9 @@ struct PinForm {
     back: String,
 }
 
-/// Whether `back` is a page a pin form may go back to: the home (`/`) or the repository's page at `base` (`/r/<hex>`),
-/// each with any query; printable ASCII alone, as a `Location` carries it.
+/// Whether `back` is a page a pin form, or the sign-in after a form sent without a live session, may go back to: the
+/// home (`/`) or the repository's page at `base` (`/r/<hex>`), each with any query; printable ASCII alone, as a
+/// `Location` carries it.
 pub(crate) fn is_back(back: &str, base: &str) -> bool {
     let on = |page: &str| back == page || back.strip_prefix(page).is_some_and(|rest| rest.starts_with('?'));
     (on("/") || on(base)) && back.bytes().all(|byte| byte.is_ascii_graphic())

@@ -179,6 +179,54 @@ async fn a_back_elsewhere_goes_to_the_repository_page() {
 }
 
 #[tokio::test]
+async fn a_form_sent_with_an_ended_session_signs_in_to_a_page_and_sends_nothing() {
+    let f = fixture().await;
+    let base = format!("/r/{REPO}");
+    let branch = format!("{base}?branch=release&tab=files");
+    let foreign = format!("/r/{PUBLIC_ONLY}");
+    let big = format!("{base}?{}", "x".repeat(64 * 1024));
+    let backs = [
+        (Some(base.as_str()), base.as_str()),
+        (Some(branch.as_str()), branch.as_str()),
+        (Some("/?show=pins"), "/?show=pins"),
+        (None, base.as_str()),
+        (Some(""), base.as_str()),
+        (Some("https://elsewhere.example/"), base.as_str()),
+        (Some("//elsewhere.example/"), base.as_str()),
+        (Some("/\\elsewhere.example/"), base.as_str()),
+        (Some("/\t/elsewhere.example/"), base.as_str()),
+        (Some("javascript:alert(1)"), base.as_str()),
+        (Some("/logout"), base.as_str()),
+        (Some(foreign.as_str()), base.as_str()),
+        (Some(big.as_str()), base.as_str()),
+    ];
+    for action in ["star", "watch", "pin", "unpin"] {
+        let path = format!("{base}/{action}");
+        for (back, page) in backs {
+            let mut form = vec![("csrf", f.csrf.as_str()), ("starred", "true"), ("watching", "true")];
+            form.extend(back.map(|back| ("back", back)));
+            let (status, location) = post(&f.app, "ended", &path, &encoded(&form)).await;
+            let next = encoded(&[("next", page)]);
+            assert_eq!(
+                (status, location),
+                (StatusCode::SEE_OTHER, format!("/login?{next}")),
+                "{path}: {:?}",
+                back.map(|back| &back[..back.len().min(80)])
+            );
+        }
+    }
+    let calls = f.gateway.calls();
+    assert!(
+        !calls.iter().any(|c| ["/star", "/watch", "/pin", "/unpin"]
+            .iter()
+            .any(|w| c.path.ends_with(w))),
+        "{calls:?}"
+    );
+    let (status, _) = page(&f.app, &base, &f.cookie).await;
+    assert_eq!(status, StatusCode::OK, "the page the sign-in returns to answers a GET");
+}
+
+#[tokio::test]
 async fn a_failed_marks_read_draws_the_counts_alone_on_a_page_not_marked_partial() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().marks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));

@@ -310,6 +310,9 @@ expires.
 - The access token is refreshed 60 s before it expires. A refresh the issuer refuses with an OAuth error, or answers
   unusably, ends the session; a timeout, an outage, a 5xx, a 429, a 4xx with no OAuth error, or
   `temporarily_unavailable`/`slow_down` keeps it.
+- A form sent without a live session is not replayed: after the sign-in the user lands on the form's `back` page when
+  the pin forms' check allows it (home or the repository's page), else on the repository's page, else on home
+  (`return_page` in `portal/src/auth/routes.rs`).
 - Sign-out is a `POST /logout` with the session's CSRF token; it revokes the refresh token and drops the session.
 - Every issuer and loreserver call is bounded: 5 s to connect, 10 s for the call.
 
