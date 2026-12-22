@@ -279,6 +279,49 @@
             </div>
             <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
           </div>
+          <!-- The form also carries, hidden, the CSRF token and the list as it was drawn, so a changed list is refused -->
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Required checks</div><div class="panel-meta">2 of 20</div></div>
+            <div class="panel-body">
+              <form class="form" method="post" action="#" style="margin: 0">
+                <label class="fl" for="rc">Check names</label>
+                <div><textarea id="rc" class="input mono" style="width: 100%; min-height: 76px" placeholder="build/win64">build/win64
+tests/unit</textarea><div class="help">One check name per line, up to 20: the name the CI job reports, for example build/win64. A merge needs each one to pass at the current head. Neither the author's override nor turning review off lifts it. Leave it empty to require none.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form>
+            </div>
+            <div class="panel-foot"><span class="dim small">A build reports with a <a href="profile.html">personal access token</a> limited to this repository with "Report build statuses". Anyone with write access can make one, so a required check guards against mistakes, not against a writer. Only lore admin or owner may save.</span></div>
+            <div class="panel-body stack" style="gap: 14px; border-top: 1px solid var(--border)">
+              <div class="dim small">Error states of Required checks</div>
+              <div class="stack" style="gap: 6px"><div class="dim small">No check is required (the start)</div><form class="form" method="post" action="#" style="margin: 0">
+                <label class="fl" for="rc0">Check names</label>
+                <div><textarea id="rc0" class="input mono" style="width: 100%; min-height: 76px" placeholder="build/win64"></textarea><div class="help">One check name per line, up to 20: the name the CI job reports, for example build/win64. A merge needs each one to pass at the current head. Neither the author's override nor turning review off lifts it. Leave it empty to require none.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form></div>
+              <div class="stack" style="gap: 6px"><div class="dim small">A name that is not allowed</div><form class="form" method="post" action="#" style="margin: 0">
+                <label class="fl" for="rc1">Check names</label>
+                <div><textarea id="rc1" class="input mono invalid" style="width: 100%; min-height: 76px" placeholder="build/win64" aria-invalid="true" aria-describedby="rc1e">build/win64
+ tests/unit</textarea><div class="err-msg" id="rc1e">Line 2: a name has no space at either end and is 1 to 100 bytes of printable text.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form></div>
+              <div class="stack" style="gap: 6px"><div class="dim small">More than 20 names (cut here)</div><form class="form" method="post" action="#" style="margin: 0">
+                <label class="fl" for="rc2">Check names</label>
+                <div><textarea id="rc2" class="input mono invalid" style="width: 100%; min-height: 76px" placeholder="build/win64" aria-invalid="true" aria-describedby="rc2e">build/win64
+tests/unit
+…</textarea><div class="err-msg" id="rc2e">At most 20 checks can be required; this list has 21.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form></div>
+              <div class="stack" style="gap: 6px"><div class="dim small">Conflict: the list changed since it was shown. Nothing was written; the form holds the stored list</div><div class="banner err"><div class="grow">Someone changed the required checks since you opened this page. Nothing was saved. The form now shows the stored list: make your change again and save.</div></div><form class="form" method="post" action="#" style="margin: 0">
+                <label class="fl" for="rc3">Check names</label>
+                <div><textarea id="rc3" class="input mono" style="width: 100%; min-height: 76px" placeholder="build/win64">build/win64
+tests/unit
+tests/integration</textarea><div class="help">One check name per line, up to 20: the name the CI job reports, for example build/win64. A merge needs each one to pass at the current head. Neither the author's override nor turning review off lifts it. Leave it empty to require none.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save required checks</button></div>
+              </form></div>
+              <div class="stack" style="gap: 6px"><div class="dim small">Forbidden: the role changed after the page was opened</div><div class="banner err"><div class="grow">Only a lore admin or owner may change the required checks.</div></div></div>
+              <div class="stack" style="gap: 6px"><div class="dim small">Unavailable</div><div class="banner err"><div class="grow">Required checks are unavailable right now. Try again later.</div></div></div>
+            </div>
+          </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>
             <div class="panel-body">

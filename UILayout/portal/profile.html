@@ -140,7 +140,7 @@
             <table class="tbl">
               <thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th>Last used</th><th class="act"></th></tr></thead>
               <tbody>
-                <tr><td><b>build-agent-frostreach</b><div class="dim small mono">pat:7Q2M…</div></td><td>read <span class="mono">ashfall-game</span></td><td>in 62 d</td><td>41 min ago</td><td class="act"><button class="btn sm danger-ghost" type="button">Revoke</button></td></tr>
+                <tr><td><b>build-agent-frostreach</b><div class="dim small mono">pat:7Q2M…</div></td><td>read <span class="mono">ashfall-game</span><div class="dim small">reports builds</div></td><td>in 62 d</td><td>41 min ago</td><td class="act"><button class="btn sm danger-ghost" type="button">Revoke</button></td></tr>
                 <tr><td><b>bake-stats-script</b><div class="dim small mono">pat:K9FD…</div></td><td>read all</td><td><span style="color: var(--warn)">in 4 d</span></td><td>3 d ago</td><td class="act"><button class="btn sm danger-ghost" type="button">Revoke</button></td></tr>
               </tbody>
             </table>
@@ -155,8 +155,8 @@
             <div class="form">
               <label class="fl">Name</label><input class="input" value="nightly-lightmap-check" aria-label="Token name">
               <label class="fl">Repositories</label><select class="select" aria-label="Repositories"><option>ashfall-game</option></select>
-              <label class="fl">Access</label><div class="seg"><button type="button" class="on">Read</button><button type="button">Write</button></div>
-              <div class="help">Write lets the token push and lock files as you.</div>
+              <label class="fl">Access</label><div><div class="seg"><button type="button" class="on">Read</button><button type="button">Write</button></div><div class="help">Write lets the token push and lock files as you.</div></div>
+              <label class="fl">Checks</label><div><label class="row" style="gap: 8px"><input type="checkbox"><span>Report build statuses</span></label><div class="help">Off by default. Lets a CI job report build results on the one repository chosen above. You need write access to it. The token can then hold Read only.</div></div>
               <label class="fl">Expires</label><select class="select" aria-label="Expires"><option>In 90 d</option></select>
             </div>
           </div>
@@ -168,10 +168,21 @@
           <div class="modal-body">
             <div class="banner warn"><div class="grow">Copy the token now. Lore shows it only once and stores only a hash.</div></div>
             <div class="secret" style="margin-top: 10px"><span class="secret-value mono grow">lore_pat_R4tW8nQ2xV7mKc9ZpL3sJd6Hf0YbA1eT</span><button class="btn sm" type="button">Copy</button></div>
-            <dl class="props" style="margin-top: 10px"><dt>Id</dt><dd class="mono">pat:R4TW…</dd><dt>Scope</dt><dd>read <span class="mono">ashfall-game</span></dd><dt>Expires</dt><dd>2027-02-21 · in 90 d</dd></dl>
+            <dl class="props" style="margin-top: 10px"><dt>Id</dt><dd class="mono">pat:R4TW…</dd><dt>Scope</dt><dd>read <span class="mono">ashfall-game</span>, report build statuses</dd><dt>Expires</dt><dd>2027-02-21 · in 90 d</dd></dl>
           </div>
           <div class="modal-foot"><span class="grow"></span><button class="btn primary" type="button">I have copied it</button></div>
         </div>
+      </div>
+
+      <div class="modal" role="dialog" aria-label="Create token: build statuses without one repository" style="position: static; margin: 12px 0 0; max-width: 520px">
+        <div class="modal-head"><div class="grow"><b>Create personal access token</b><div class="dim small">Refused: "Report build statuses" needs one repository</div></div></div>
+        <div class="modal-body">
+          <div class="form">
+            <label class="fl" for="tr">Repositories</label><select id="tr" class="select invalid" aria-invalid="true" aria-describedby="tre"><option>All repositories</option><option>ashfall-game</option></select>
+            <label class="fl">Checks</label><div><label class="row" style="gap: 8px"><input type="checkbox" checked><span>Report build statuses</span></label><div class="err-msg" id="tre">Choose one repository to report build statuses, or clear this box.</div></div>
+          </div>
+        </div>
+        <div class="modal-foot"><span class="grow"></span><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create token</button></div>
       </div>
 
       <div class="modal" role="dialog" aria-label="Revoke session" style="position: static; margin: 12px 0 0; max-width: 520px">
