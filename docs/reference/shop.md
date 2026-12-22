@@ -204,6 +204,32 @@ product never has one. If the ERP stops reflecting orders, they pile up: with 30
 over the variants alone went from about 17 to 70 ms for 3,000 products, and from about 60 to 125-200 ms for 9,000. The cure is the ERP sync. If so many must ever be normal, the way out is a
 table of committed totals per product, kept in the transactions that set and release the lines; it needs a one-time fill.
 
+### Delivery methods
+
+An operator keeps them on Shop → Delivery methods (role operator or admin; `modules/store/src/admin_delivery.rs`), in the table
+`store.delivery_methods` (`modules/store/src/delivery.rs`). The store checks every rule itself, not only the form.
+
+| Setting | Rule |
+|---|---|
+| Key | 1 to 32 lowercase letters, digits and hyphens, not starting with a hyphen; it never changes |
+| Name (Polish), name (English) | both required, 80 bytes each |
+| Price, currency | minor units, tax included, 0 to 1,000,000,000; an ISO 4217 code |
+| Free from | optional, minor units, at least 1; empty is never free |
+| Estimated days | 0 to 90, counted from the payment |
+| ERP product | optional, 128 bytes: the reference of the ERP product the delivery is sold as. No public read answers it |
+| On | a new method starts switched off |
+
+- **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
+  order** (step 4 of [the cart and checkout plan](../plans/2026-12-22-1605-cart-checkout-plan.md)). An older process would send the ERP
+  an order without the delivery the customer paid for.
+- A method is switched off, never deleted, and the store holds at most 50.
+- `DeliveryMethod::price_for` in `storeapi` is the one rule of free delivery: a sum of the lines equal to the amount or above it
+  makes the price 0. The amount is in the method's currency.
+- The save names the revision its form was opened at, so the second of two operators is refused. The row keeps who saved it last and
+  when; the audit log records each action and its operator, not the values.
+- `GET /store/delivery-methods` (`store.listDeliveryMethods`) answers the methods that are on, by currency, price and key: key,
+  `names` in both languages, `price`, `currency`, `free_from` when there is one, and `estimated_days`.
+
 ### Refunds and chargebacks
 
 A refund request goes to a store refund queue and a worker; the order becomes `refunded` only on a verified provider
@@ -327,11 +353,11 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 - **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
-- **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list` and
-  `GET /store/families/{id}` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
-  the key `dev-key-storefront`, whose role `dev-storefront` allows only these four ops, for a key that sits in a browser.
-  `dev-key-client` does not reach the two family reads: its role's policy is at the 4096-byte cap. A
-  real host makes its own role and key on the API keys admin page.
+- **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
+  `GET /store/families/{id}` and `GET /store/delivery-methods` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  the key `dev-key-storefront`, whose role `dev-storefront` allows only these five ops and the customer's own account and address book, for a key that sits in a browser.
+  `dev-key-client` does not reach the family reads and the delivery methods: its role's policy is at the 4096-byte cap. A
+  real host makes its own role and key on the API keys admin page, and adds `store.listDeliveryMethods` to it for the checkout pages.
 - The page `GET /shop` (`profile-shop`, monolith) walks catalog, cart, address, the provider page and my orders.
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

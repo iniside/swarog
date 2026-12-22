@@ -1,0 +1,39 @@
+//! Delivery methods: what an order can be delivered by and what that costs the customer.
+
+use serde::{Deserialize, Serialize};
+
+use crate::LocalText;
+
+/// Byte cap on a delivery method's key.
+pub const MAX_DELIVERY_KEY_BYTES: usize = 32;
+/// Byte cap on a delivery method's name, per language.
+pub const MAX_DELIVERY_NAME_BYTES: usize = 80;
+/// Longest estimated delivery in days.
+pub const MAX_DELIVERY_DAYS: u32 = 90;
+/// Most delivery methods the store holds, switched off ones included.
+pub const MAX_DELIVERY_METHODS: usize = 50;
+
+/// A delivery method a customer can choose. `key` names it for good; `names` holds both languages.
+/// `price` and `free_from` are in minor units of `currency` (ISO 4217); without a `free_from` it is
+/// never free. `estimated_days` counts from the payment, 0 being the same day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryMethod {
+    pub key: String,
+    pub names: LocalText,
+    pub price: i64,
+    pub currency: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_from: Option<i64>,
+    pub estimated_days: u32,
+}
+
+impl DeliveryMethod {
+    /// What delivery costs an order whose lines, in the method's currency, sum to `lines_total`:
+    /// nothing from `free_from` on, `price` below it.
+    pub fn price_for(&self, lines_total: i64) -> i64 {
+        match self.free_from {
+            Some(from) if lines_total >= from => 0,
+            _ => self.price,
+        }
+    }
+}

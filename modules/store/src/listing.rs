@@ -66,7 +66,7 @@ pub(crate) struct Place {
     id: String,
 }
 
-fn check_currency(code: &str) -> Result<(), Error> {
+pub(crate) fn check_currency(code: &str) -> Result<(), Error> {
     if code.len() != CURRENCY_CODE_BYTES || !code.bytes().all(|c| c.is_ascii_uppercase()) {
         return Err(Error::invalid("currency must be an ISO 4217 code such as PLN"));
     }

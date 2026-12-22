@@ -1,0 +1,235 @@
+//! The delivery methods an operator keeps: the table, the one statement that saves a method, and the
+//! public read of those that are on.
+
+use std::collections::BTreeMap;
+
+use opsapi::Error;
+use storeapi::{
+    DeliveryMethod, LocalText, MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_METHODS,
+    MAX_DELIVERY_NAME_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_PRICE,
+};
+
+use crate::families::check_line;
+use crate::listing::check_currency;
+use crate::service::{internal, Service};
+
+/// A method is switched off, never deleted: an order keeps its key. `erp_ref` is the reference of the
+/// ERP product the delivery is sold as; it is the operator's and no public read answers it.
+pub(crate) const DELIVERY_TABLES_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.delivery_methods (
+	key            text        CONSTRAINT delivery_methods_pkey PRIMARY KEY
+		CHECK (key ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+	name_pl        text        NOT NULL CHECK (octet_length(name_pl) BETWEEN 1 AND 80),
+	name_en        text        NOT NULL CHECK (octet_length(name_en) BETWEEN 1 AND 80),
+	price          bigint      NOT NULL CHECK (price BETWEEN 0 AND 1000000000),
+	currency       text        NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+	free_from      bigint      CHECK (free_from BETWEEN 1 AND 1000000000),
+	estimated_days integer     NOT NULL CHECK (estimated_days BETWEEN 0 AND 90),
+	erp_ref        text        CHECK (octet_length(erp_ref) BETWEEN 1 AND 128),
+	active         boolean     NOT NULL,
+	revision       bigint      NOT NULL DEFAULT 1,
+	updated_by     text        NOT NULL,
+	updated_at     timestamptz NOT NULL DEFAULT now()
+);
+"#;
+
+/// Without `p_expected` it adds the method, with it the method is replaced if it is still at that revision.
+pub(crate) const DELIVERY_FUNCTIONS_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION store.save_delivery_method(
+	p_key text, p_expected bigint, p_name_pl text, p_name_en text, p_price bigint, p_currency text,
+	p_free_from bigint, p_estimated_days integer, p_erp_ref text, p_active boolean, p_by text, p_most bigint
+) RETURNS TABLE (outcome text, current_revision bigint)
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_revision bigint;
+BEGIN
+	IF p_expected IS NULL THEN
+		IF EXISTS (SELECT 1 FROM store.delivery_methods m WHERE m.key = p_key) THEN
+			RETURN QUERY SELECT 'taken'::text, 0::bigint;
+			RETURN;
+		END IF;
+		IF (SELECT count(*) FROM store.delivery_methods) >= p_most THEN
+			RETURN QUERY SELECT 'full'::text, 0::bigint;
+			RETURN;
+		END IF;
+		INSERT INTO store.delivery_methods AS m
+		       (key, name_pl, name_en, price, currency, free_from, estimated_days, erp_ref, active, updated_by)
+		VALUES (p_key, p_name_pl, p_name_en, p_price, p_currency, p_free_from, p_estimated_days, p_erp_ref,
+		        p_active, p_by)
+		ON CONFLICT (key) DO NOTHING
+		RETURNING m.revision INTO v_revision;
+		RETURN QUERY SELECT CASE WHEN v_revision IS NULL THEN 'taken' ELSE 'saved' END, COALESCE(v_revision, 0);
+		RETURN;
+	END IF;
+
+	UPDATE store.delivery_methods m
+	   SET name_pl = p_name_pl, name_en = p_name_en, price = p_price, currency = p_currency,
+	       free_from = p_free_from, estimated_days = p_estimated_days, erp_ref = p_erp_ref, active = p_active,
+	       revision = m.revision + 1, updated_by = p_by, updated_at = now()
+	 WHERE m.key = p_key AND m.revision = p_expected
+	RETURNING m.revision INTO v_revision;
+	IF v_revision IS NOT NULL THEN
+		RETURN QUERY SELECT 'saved'::text, v_revision;
+		RETURN;
+	END IF;
+	SELECT m.revision INTO v_revision FROM store.delivery_methods m WHERE m.key = p_key;
+	RETURN QUERY SELECT CASE WHEN v_revision IS NULL THEN 'unknown' ELSE 'stale' END, COALESCE(v_revision, 0);
+END
+$fn$;
+"#;
+
+const SAVE_SQL: &str = "SELECT outcome, current_revision \
+  FROM store.save_delivery_method($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
+
+const ACTIVE_SQL: &str = "\
+SELECT key, name_pl, name_en, price, currency, free_from, estimated_days FROM store.delivery_methods \
+ WHERE active ORDER BY currency, price, key";
+
+type MethodRow = (String, String, String, i64, String, Option<i64>, i32);
+
+/// All an operator sets on a method beside its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MethodSettings {
+    pub(crate) name_pl: String,
+    pub(crate) name_en: String,
+    pub(crate) price: i64,
+    pub(crate) currency: String,
+    pub(crate) free_from: Option<i64>,
+    pub(crate) estimated_days: i64,
+    pub(crate) erp_ref: Option<String>,
+    pub(crate) active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MethodSaved {
+    Saved,
+    /// Another save came first; the method is as it left it, at this revision.
+    Stale(u64),
+    /// A method with the key exists already.
+    Taken,
+}
+
+pub(crate) fn check_key(key: &str) -> Result<(), Error> {
+    let allowed = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+    if key.is_empty() || key.len() > MAX_DELIVERY_KEY_BYTES || key.starts_with('-') || !key.bytes().all(allowed) {
+        return Err(Error::invalid(format!(
+            "the key must be 1..={MAX_DELIVERY_KEY_BYTES} lowercase letters, digits and hyphens, and not start with a hyphen"
+        )));
+    }
+    Ok(())
+}
+
+fn check_range(what: &str, value: i64, min: i64, max: i64) -> Result<(), Error> {
+    if !(min..=max).contains(&value) {
+        return Err(Error::invalid(format!("{what} must be {min}..={max}")));
+    }
+    Ok(())
+}
+
+impl MethodSettings {
+    /// Every setting that breaks a rule, by its column.
+    pub(crate) fn problems(&self) -> BTreeMap<&'static str, String> {
+        let checks = [
+            (
+                "name_pl",
+                check_line("the name", &self.name_pl, MAX_DELIVERY_NAME_BYTES),
+            ),
+            (
+                "name_en",
+                check_line("the name", &self.name_en, MAX_DELIVERY_NAME_BYTES),
+            ),
+            ("price", check_range("the price", self.price, 0, MAX_PRICE)),
+            ("currency", check_currency(&self.currency)),
+            (
+                "free_from",
+                self.free_from
+                    .map_or(Ok(()), |from| check_range("the amount", from, 1, MAX_PRICE)),
+            ),
+            (
+                "estimated_days",
+                check_range("the days", self.estimated_days, 0, MAX_DELIVERY_DAYS.into()),
+            ),
+            (
+                "erp_ref",
+                self.erp_ref
+                    .as_ref()
+                    .map_or(Ok(()), |r| check_line("the ERP product", r, MAX_EXTERNAL_REF_BYTES)),
+            ),
+        ];
+        let broken = checks
+            .into_iter()
+            .filter_map(|(column, c)| Some((column, c.err()?.msg)));
+        broken.collect()
+    }
+}
+
+impl Service {
+    /// Adds the method `key` when `expected` is `None`, else replaces its settings if it is still at
+    /// that revision.
+    pub(crate) async fn save_delivery_method(
+        &self,
+        key: &str,
+        expected: Option<u64>,
+        settings: &MethodSettings,
+        operator: &str,
+    ) -> Result<MethodSaved, Error> {
+        check_key(key)?;
+        if let Some((column, problem)) = settings.problems().into_iter().next() {
+            return Err(Error::invalid(format!("{column}: {problem}")));
+        }
+        let out_of_range = |_| Error::invalid("the revision is out of range");
+        let expected = expected.map(i64::try_from).transpose().map_err(out_of_range)?;
+        let (outcome, revision): (String, i64) = sqlx::query_as(SAVE_SQL)
+            .bind(key)
+            .bind(expected)
+            .bind(&settings.name_pl)
+            .bind(&settings.name_en)
+            .bind(settings.price)
+            .bind(&settings.currency)
+            .bind(settings.free_from)
+            .bind(settings.estimated_days as i32)
+            .bind(&settings.erp_ref)
+            .bind(settings.active)
+            .bind(operator)
+            .bind(MAX_DELIVERY_METHODS as i64)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal)?;
+        match outcome.as_str() {
+            "saved" => Ok(MethodSaved::Saved),
+            "stale" => Ok(MethodSaved::Stale(revision.max(0) as u64)),
+            "taken" => Ok(MethodSaved::Taken),
+            "full" => Err(Error::conflict(format!(
+                "the store holds at most {MAX_DELIVERY_METHODS} delivery methods; reuse one that is off"
+            ))),
+            _ => Err(Error::not_found("no such delivery method")),
+        }
+    }
+
+    pub(crate) async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        let rows: Vec<MethodRow> = sqlx::query_as(ACTIVE_SQL)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(key, name_pl, name_en, price, currency, free_from, days)| DeliveryMethod {
+                    key,
+                    names: LocalText {
+                        pl: Some(name_pl),
+                        en: Some(name_en),
+                    },
+                    price,
+                    currency,
+                    free_from,
+                    estimated_days: days.max(0) as u32,
+                },
+            )
+            .collect())
+    }
+}
+
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+pub(crate) mod tests;

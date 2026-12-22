@@ -17,8 +17,8 @@ const LIMITED_KEY: &str = "limited-key";
 
 /// A [`KeyVerifier`] over a fixed key → policy map — the front-door tests' stand-in
 /// for the `apikeys.keys` capability (no store, no TTL cache).
-struct FakeKeyVerifier {
-    keys: HashMap<String, String>,
+pub(super) struct FakeKeyVerifier {
+    pub(super) keys: HashMap<String, String>,
 }
 
 #[async_trait::async_trait]
@@ -41,7 +41,7 @@ fn demo_keys() -> Arc<dyn KeyVerifier> {
 
 /// Builds a `FrontDoor` over `slots` with the standard dev session verifier and an
 /// injectable key verifier — the single construction seam every test funnels through.
-fn front_door_with_keys(slots: Arc<Slots>, keys: Arc<dyn KeyVerifier>) -> Arc<FrontDoor> {
+pub(super) fn front_door_with_keys(slots: Arc<Slots>, keys: Arc<dyn KeyVerifier>) -> Arc<FrontDoor> {
     Arc::new(FrontDoor::new(
         slots,
         Arc::new(DevSessionVerifier::new()),
@@ -982,7 +982,7 @@ fn demo_router() -> Router {
     demo_front_door().router()
 }
 
-async fn body_string(resp: Response) -> (StatusCode, String) {
+pub(super) async fn body_string(resp: Response) -> (StatusCode, String) {
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     (status, String::from_utf8(bytes.to_vec()).unwrap())

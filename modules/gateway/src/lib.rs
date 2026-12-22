@@ -565,4 +565,6 @@ impl Module for Gateway {
 // Tests
 // ===========================================================================
 #[cfg(test)]
+mod store_key_tests;
+#[cfg(test)]
 mod tests;

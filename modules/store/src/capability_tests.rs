@@ -88,6 +88,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
         cursor = page.next_cursor;
     }
     assert!(listed);
+    c.front.list_delivery_methods().await.unwrap();
 
     let o = c
         .front

@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    CartLine, CatalogFeed, CheckoutSession, FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl,
-    MediaListOutcome, Order, OrderPage, Orders, ProductDecl, ProductPage, ProductView, StockLevel, Storefront,
+    CartLine, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView,
+    Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, ProductDecl, ProductPage, ProductView,
+    StockLevel, Storefront,
 };
 
 use crate::service::Service;
@@ -31,6 +32,10 @@ impl Storefront for Service {
 
     async fn get_family(&self, family_id: String) -> Result<FamilyView, Error> {
         Service::get_family(self, family_id).await
+    }
+
+    async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        Service::list_delivery_methods(self).await
     }
 
     async fn start_checkout(

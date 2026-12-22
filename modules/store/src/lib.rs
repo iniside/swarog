@@ -13,6 +13,7 @@ mod admin;
 mod capabilities;
 mod catalog;
 pub mod conformance;
+mod delivery;
 mod facets;
 mod fake;
 mod families;
@@ -406,6 +407,8 @@ impl Module for StoreModule {
             .sql(families::FAMILY_FUNCTIONS_DDL)
             .sql(shop_texts::SHOP_TEXTS_TABLES_DDL)
             .sql(shop_texts::SHOP_TEXTS_FUNCTIONS_DDL)
+            .sql(delivery::DELIVERY_TABLES_DDL)
+            .sql(delivery::DELIVERY_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)

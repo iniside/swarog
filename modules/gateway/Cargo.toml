@@ -91,3 +91,5 @@ axum-server = { workspace = true }
 # The request-timeout proof serves the front door through `app::run`, the layers every
 # process gets; `lifecycle::Module` mounts it there.
 app = { workspace = true }
+# The contract of a public store operation, to prove the key check refuses it by its real name and route.
+storeapi = { workspace = true }

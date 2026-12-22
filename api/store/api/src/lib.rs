@@ -11,10 +11,12 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod delivery;
 mod families;
 mod listing;
 mod media;
 
+pub use delivery::*;
 pub use families::*;
 pub use listing::*;
 pub use media::*;
@@ -315,6 +317,12 @@ pub trait Storefront: Send + Sync {
     )]
     #[retry_safe]
     async fn get_family(&self, family_id: String) -> Result<FamilyView, Error>;
+
+    /// The delivery methods that are switched on, in every currency, by currency, price and key; at
+    /// most `MAX_DELIVERY_METHODS`. Empty when the shop has none.
+    #[http(verb = "GET", path = "/store/delivery-methods", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error>;
 
     /// Reserves the lines and creates the caller's pending order. All lines must be products
     /// of one source (one shipment, one fulfiller per order) whose offers share one currency

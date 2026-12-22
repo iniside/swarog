@@ -1,5 +1,5 @@
-//! The store control-plane provider: the Shop section's Products & offers, Orders and Payment
-//! providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
+//! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods
+//! and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,12 +24,15 @@ use crate::service::{internal, Service};
 use crate::webhooks::WEBHOOK_ROUTE;
 use crate::{arm_fake, arm_stripe, SECRETS_KEK_ENV};
 
+#[path = "admin_delivery.rs"]
+mod delivery;
 #[path = "admin_families.rs"]
 mod families;
 #[path = "admin_orders.rs"]
 mod orders;
 #[path = "admin_products.rs"]
 mod products;
+use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
@@ -311,6 +314,7 @@ pub(crate) fn manifest() -> Manifest {
         entries: vec![
             entry(PRODUCTS_PAGE, "Products & offers", "box", 10),
             entry(ORDERS_PAGE, "Orders", "coins", 20),
+            entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
             entry(PROVIDERS_PAGE, "Payment providers", "server", 30),
         ],
         pages: vec![
@@ -328,6 +332,14 @@ pub(crate) fn manifest() -> Manifest {
                 "Orders, the attention queue and refunds by payment ref.",
                 Vec::new(),
                 &[ORDERS, MISMATCHES, REFUNDS],
+                &[],
+            ),
+            page(
+                DELIVERY_PAGE,
+                "Delivery methods",
+                "What an order can be delivered by, its price and from what amount it is free.",
+                Vec::new(),
+                &[DELIVERY],
                 &[],
             ),
             page(
@@ -362,6 +374,10 @@ pub(crate) fn manifest() -> Manifest {
                 "Payment mismatches",
             ),
             contribution(REFUNDS, Point::Page(ORDERS_PAGE.to_string()), 30, "Refund history"),
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(DELIVERY, Point::Page(DELIVERY_PAGE.to_string()), 10, "Delivery methods")
+            },
             contribution(
                 FAKE_PROVIDER,
                 Point::Page(PROVIDERS_PAGE.to_string()),
@@ -465,7 +481,10 @@ pub(crate) fn manifest() -> Manifest {
                     Then::Invoke,
                 )
             },
-        ],
+        ]
+        .into_iter()
+        .chain(delivery_actions())
+        .collect(),
         search: Vec::new(),
         writes: true,
     }
@@ -685,6 +704,7 @@ impl Provider for StoreAdmin {
             ORDERS => self.orders(&req).await,
             MISMATCHES => self.mismatches().await,
             REFUNDS => self.refunds().await,
+            DELIVERY => self.delivery_methods().await,
             FAKE_PROVIDER => self.fake_provider().await,
             FAKE_SECRET => self.fake_secret().await,
             STRIPE_PROVIDER => self.stripe_provider().await,
@@ -715,6 +735,8 @@ impl Provider for StoreAdmin {
                 Ok(done(format!("Refund of {payment_ref} requested")))
             }
             REFUND_BY_REF => self.refund_by_ref(&req).await,
+            NEW_DELIVERY => self.new_delivery(&req).await,
+            EDIT_DELIVERY => self.edit_delivery(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
@@ -725,6 +747,7 @@ impl Provider for StoreAdmin {
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
         match req.action.as_str() {
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
+            EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
             REFUND => {
                 let order_id = order_item(req.item.as_deref())?;
                 let target = self.refund_target(order_id).await?;
