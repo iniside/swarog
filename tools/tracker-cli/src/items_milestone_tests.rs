@@ -68,7 +68,9 @@ fn an_answer_without_the_milestone_fails_with_the_key_and_the_command_that_finis
     assert_eq!((code, out.as_str()), (crate::EXIT_FAILED, ""), "{err}");
     assert!(err.contains("created TRK-7"), "{err}");
     assert!(
-        err.contains(&format!("tracker set-fields TRK-7 --current --milestone {M_OPEN}")),
+        err.contains(&format!(
+            "tracker --profile me set-fields TRK-7 --current --milestone {M_OPEN}"
+        )),
         "{err}"
     );
 }

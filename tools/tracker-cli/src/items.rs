@@ -216,8 +216,9 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         if milestone_id(item) != *id {
             return Err(Fail::failed(format!(
                 "created {key}, but the server did not put it on milestone {}; finish with: \
-                 tracker set-fields {key} --current --milestone {id}",
-                output::line(&row.title)
+                 tracker --profile {} set-fields {key} --current --milestone {id}",
+                output::line(&row.title),
+                session.name()
             )));
         }
         line.push_str(&format!("  [{}]", milestone_label(item, id)));
