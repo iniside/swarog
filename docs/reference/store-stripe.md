@@ -53,6 +53,9 @@ within 300 s. The checks run before the body is parsed. These events are acted o
 | `charge.refunded`, full refund only | refund (reversal ref: the charge id) |
 | `charge.dispute.created` | chargeback (reversal ref: the dispute id) |
 
+Partial refunds are not supported yet: the adapter refuses one before it calls Stripe, and the refund becomes
+`failed` ([shop](shop.md), Refunds and chargebacks).
+
 A charge or a dispute without `metadata.order_id` is matched to its order by the payment
 intent id, which the paid order holds as its payment ref.
 

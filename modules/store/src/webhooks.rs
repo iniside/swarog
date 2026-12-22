@@ -10,6 +10,7 @@ use axum::Router;
 use opsapi::{Error, Status};
 
 use crate::fake::{FakeAction, FakeProvider, HostedPage};
+use crate::partial_refund_worker::record_standing_on;
 use crate::payments::{provider_error, ProviderFact, SignedWebhook, WebhookSink};
 use crate::service::{internal, Service};
 
@@ -73,14 +74,18 @@ impl Service {
             }
         }
         let order_id = match &event.fact {
-            ProviderFact::Paid(p) => &p.order_id,
-            ProviderFact::Reversed(r) => &r.order_id,
+            ProviderFact::Paid(p) => p.order_id.clone(),
+            ProviderFact::Reversed(r) => r.order_id.clone(),
+            ProviderFact::Refund(r) => match self.order_of_refund(provider, r).await? {
+                Some(order_id) => order_id,
+                None => return Ok(WebhookOutcome::Ignored),
+            },
         };
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let fresh = sqlx::query(INBOX_SQL)
             .bind(provider)
             .bind(&event.event_id)
-            .bind(order_id)
+            .bind(&order_id)
             .execute(&mut *tx)
             .await
             .map_err(internal)?
@@ -92,6 +97,10 @@ impl Service {
         let applied = match &event.fact {
             ProviderFact::Paid(p) => self.mark_paid_on(&mut tx, p).await.map(|_| ()),
             ProviderFact::Reversed(r) => self.apply_reversal_on(&mut tx, r).await.map(|_| ()),
+            ProviderFact::Refund(r) => {
+                let refund_id = r.refund_id.as_deref().unwrap_or_default();
+                record_standing_on(&mut tx, &order_id, refund_id, r).await
+            }
         };
         let outcome = match applied {
             Ok(()) => WebhookOutcome::Applied,

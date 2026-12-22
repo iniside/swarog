@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use storeevents::RefundReason;
 
+use crate::fake_parts::Switches;
 use crate::orders::VerifiedPayment;
 use crate::payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
-    SignedWebhook, StatusQuery, VerifiedEvent, VerifiedReversal, WebhookSink,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
+    ProviderSession, RefundQuery, RefundRequest, RefundStanding, SignedWebhook, StatusQuery, VerifiedEvent,
+    VerifiedReversal, WebhookSink,
 };
 use crate::service::internal;
 
@@ -21,7 +23,7 @@ pub(crate) const SIGNATURE_HEADER: &str = "fake-signature";
 
 const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 
-const PAYMENT_PREFIX: &str = "fp_";
+pub(crate) const PAYMENT_PREFIX: &str = "fp_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FakeAction {
@@ -39,36 +41,44 @@ pub enum HostedPage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum EventType {
+pub(crate) enum EventType {
     Paid,
     Refunded,
     Chargeback,
+    RefundMade,
+    RefundFailed,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Payload {
-    event_id: String,
+pub(crate) struct Payload {
+    pub(crate) event_id: String,
     #[serde(rename = "type")]
-    kind: EventType,
-    order_id: String,
-    payment_ref: String,
-    amount: i64,
-    currency: String,
+    pub(crate) kind: EventType,
+    pub(crate) order_id: String,
+    pub(crate) payment_ref: String,
+    pub(crate) amount: i64,
+    pub(crate) currency: String,
+    /// The provider's id of the reversal or the refund.
     #[serde(default)]
-    reversal_ref: Option<String>,
+    pub(crate) reversal_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) refund_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<String>,
 }
 
 /// A simulated hosted checkout: sessions live in `store.fake_sessions`, the hosted page marks
 /// one paid, and every state change goes out as a webhook signed with HMAC-SHA256 over
 /// `<unix seconds>.<body>`, in the `fake-signature` header as `t=<secs>,v1=<hex>`.
 pub struct FakeProvider {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
+    pub(crate) switches: RwLock<Switches>,
     key: RwLock<Option<hmac::Key>>,
     base_url: String,
     sink: RwLock<Option<Arc<dyn WebhookSink>>>,
 }
 
-type SessionRow = (String, String, i64, String, String, bool);
+pub(crate) type SessionRow = (String, String, i64, String, String, bool);
 
 type HostedRow = (String, String, i64, String, String, bool, Option<String>);
 
@@ -117,7 +127,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn unavailable(e: sqlx::Error) -> ProviderError {
+pub(crate) fn unavailable(e: sqlx::Error) -> ProviderError {
     ProviderError::Unavailable(e.to_string())
 }
 
@@ -131,7 +141,7 @@ fn payment(row: &SessionRow) -> VerifiedPayment {
     }
 }
 
-fn reversal(row: &SessionRow, reason: RefundReason) -> VerifiedReversal {
+pub(crate) fn reversal(row: &SessionRow, reason: RefundReason) -> VerifiedReversal {
     let prefix = match reason {
         RefundReason::Refund => "fr_",
         RefundReason::Chargeback => "fc_",
@@ -155,6 +165,7 @@ impl FakeProvider {
     pub fn unkeyed(pool: PgPool, base_url: impl Into<String>) -> FakeProvider {
         FakeProvider {
             pool,
+            switches: RwLock::new(Switches::default()),
             key: RwLock::new(None),
             base_url: base_url.into(),
             sink: RwLock::new(None),
@@ -277,6 +288,7 @@ impl FakeProvider {
                     EventType::Paid => "paid",
                     EventType::Refunded => "refunded",
                     EventType::Chargeback => "chargeback",
+                    EventType::RefundMade | EventType::RefundFailed => "refund",
                 },
                 row.0
             ),
@@ -286,8 +298,14 @@ impl FakeProvider {
             amount: row.2,
             currency: row.3.clone(),
             reversal_ref,
+            refund_id: None,
+            failure: None,
         };
-        let body = serde_json::to_vec(&payload).unwrap_or_default();
+        self.dispatch(&payload).await
+    }
+
+    pub(crate) async fn dispatch(&self, payload: &Payload) -> Option<SignedWebhook> {
+        let body = serde_json::to_vec(payload).unwrap_or_default();
         let Some(hook) = self.sign(&body, now_secs()) else {
             tracing::warn!("store: the fake provider has no webhook secret; its webhook was not sent");
             return None;
@@ -416,6 +434,20 @@ impl PaymentProvider for FakeProvider {
                     RefundReason::Chargeback
                 },
             }),
+            EventType::RefundMade | EventType::RefundFailed => ProviderFact::Refund(ProviderRefund {
+                refund_id: p.refund_id,
+                provider_ref: p
+                    .reversal_ref
+                    .ok_or_else(|| ProviderError::Rejected("a refund without its reference".into()))?,
+                payment_ref: p.payment_ref,
+                amount: p.amount,
+                currency: p.currency,
+                standing: if p.kind == EventType::RefundMade {
+                    RefundStanding::Made
+                } else {
+                    RefundStanding::Failed(p.failure.unwrap_or_default())
+                },
+            }),
         };
         Ok(Some(VerifiedEvent {
             event_id: p.event_id,
@@ -443,9 +475,17 @@ impl PaymentProvider for FakeProvider {
                 (None, rejected) => Err(ProviderError::Rejected(rejected.unwrap_or_default())),
             };
         }
+        // A partial refund holds this lock too; the update is a statement after it and sees the parts it made.
+        sqlx::query("SELECT 1 FROM store.fake_sessions WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let refunded: Option<SessionRow> = sqlx::query_as(
-            "UPDATE store.fake_sessions SET state = 'refunded', updated_at = now() \
+            "UPDATE store.fake_sessions s SET state = 'refunded', updated_at = now() \
               WHERE id = $1 AND state = 'paid' AND amount = $2 AND currency = $3 \
+                AND NOT EXISTS (SELECT 1 FROM store.fake_partial_refunds p \
+                                 WHERE p.session_id = s.id AND p.state <> 'failed') \
              RETURNING id, order_id, amount, currency, state, true",
         )
         .bind(id)
@@ -463,7 +503,7 @@ impl PaymentProvider for FakeProvider {
                     .await
                     .map_err(unavailable)?;
                 Err(match state {
-                    Some(state) => format!("the payment is {state}, or the amount differs"),
+                    Some(state) => format!("the payment is {state}, or the amount is not what is left of it"),
                     None => "no such payment".to_owned(),
                 })
             }
@@ -484,6 +524,18 @@ impl PaymentProvider for FakeProvider {
             self.send(&row, EventType::Refunded, Some(reversal_ref.clone())).await;
         }
         Ok(reversal_ref)
+    }
+
+    async fn refund_part(&self, request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        self.make_part(request).await
+    }
+
+    async fn find_refund(&self, query: &RefundQuery) -> Result<Option<ProviderRefund>, ProviderError> {
+        self.part_of(query).await
+    }
+
+    async fn list_refunds(&self, payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
+        self.parts_of(payment_ref).await
     }
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {

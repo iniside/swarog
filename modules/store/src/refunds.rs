@@ -8,8 +8,10 @@ use storeevents::RefundReason;
 
 use crate::order_read::event_lines_on;
 use crate::orders::{flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
-use crate::partial_refunds::stop_for_chargeback_on;
+use crate::partial_refund_worker::lock_order_on;
+use crate::partial_refunds::{settle_attention_on, stop_for_chargeback_on};
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
+use crate::returned_payments::note_returned_on;
 use crate::service::{internal, Service};
 
 /// Hours an `out_of_stock` paid order waits before the store requests its refund; unset or
@@ -45,6 +47,8 @@ pub enum ReversalOutcome {
     Unchanged,
     NotThisPayment,
     Deferred,
+    /// The order has partial refunds: the report was kept for a lookup of them and the order did not move.
+    InParts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,6 +396,10 @@ impl Service {
             JobOutcome::Retry(m) | JobOutcome::InFlight(m) => ("pending", Some(m.clone())),
             JobOutcome::Park(m) => ("parked", Some(m.clone())),
         };
+        if state == "parked" && job.kind == "refund" {
+            // Taken before the job's row, as `store.queue_refund` does, and excludes `settle_refund_attention`.
+            lock_order_on(&mut tx, &job.order_id).await?;
+        }
         let won = sqlx::query(FINISH_JOB_SQL)
             .bind(&job.id)
             .bind(job.generation)
@@ -423,7 +431,7 @@ impl Service {
         Ok(outcome)
     }
 
-    /// The one refund and chargeback transition: emits `store.order_refunded` at most once per
+    /// The one refund and chargeback transition of a whole payment: emits `store.order_refunded` at most once per
     /// `(order, reason)` and releases the order's committed lines.
     pub async fn apply_reversal_on(
         &self,
@@ -481,6 +489,9 @@ impl Service {
         {
             return Ok(ReversalOutcome::NotThisPayment);
         }
+        if matches!(fact.reason, RefundReason::Refund) && state != "refunded" && note_returned_on(conn, fact).await? {
+            return Ok(ReversalOutcome::InParts);
+        }
         let inserted = sqlx::query(
             "INSERT INTO store.order_reversals (order_id, reason, provider, reversal_ref) \
              VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -512,16 +523,15 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
-        sqlx::query(
-            "DELETE FROM store.order_attention WHERE order_id = $1 AND reason IN ('out_of_stock', 'refund_failed')",
-        )
-        .bind(&fact.order_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(internal)?;
+        sqlx::query("DELETE FROM store.order_attention WHERE order_id = $1 AND reason = 'out_of_stock'")
+            .bind(&fact.order_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
         if matches!(fact.reason, RefundReason::Chargeback) {
             stop_for_chargeback_on(conn, &fact.order_id).await?;
         }
+        settle_attention_on(conn, &fact.order_id).await?;
         let refunded = storeevents::OrderRefunded {
             order_id: fact.order_id.clone(),
             reason: fact.reason,

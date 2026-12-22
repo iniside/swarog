@@ -1,5 +1,6 @@
 //! Partial refunds: asked for under a key and kept within what the order paid. `store.request_partial_refund`
 //! decides under the order's lock; `store.queue_refund` (`refunds.rs`) refuses a whole refund beside one.
+//! `partial_refund_worker.rs` sends them and records the provider's word.
 
 use std::collections::BTreeSet;
 
@@ -139,21 +140,58 @@ BEGIN
 	outcome := 'asked';
 END
 $fn$;
+
+-- Sets or clears `refund_failed` from everything that needs it. The caller holds the order's lock, also where a
+-- refund is parked: without it a parking that commits meanwhile would lose its flag.
+CREATE OR REPLACE FUNCTION store.settle_refund_attention(p_order text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_order store.orders%ROWTYPE;
+BEGIN
+	SELECT o.* INTO v_order FROM store.orders o WHERE o.id = p_order;
+	IF EXISTS (SELECT 1 FROM store.partial_refunds r
+	            WHERE r.order_id = p_order
+	              AND (r.state = 'parked' OR (r.state = 'sent' AND v_order.state = 'chargeback')))
+	   OR (v_order.state IN ('paid', 'fulfilled') AND EXISTS (
+	           SELECT 1 FROM store.payment_jobs j
+	            WHERE j.kind = 'refund' AND j.provider = v_order.paid_provider AND j.ref = v_order.payment_ref
+	              AND j.state = 'parked'))
+	   OR EXISTS (SELECT 1 FROM store.payment_mismatches m
+	                JOIN store.payment_jobs j ON j.kind = 'refund' AND j.provider = m.provider AND j.ref = m.payment_ref
+	               WHERE m.order_id = p_order AND j.state = 'parked')
+	   OR (v_order.state <> 'refunded' AND EXISTS (
+	           SELECT 1 FROM store.returned_payments t
+	            WHERE t.provider = v_order.paid_provider AND t.payment_ref = v_order.payment_ref
+	              AND (t.outside_amount > 0 OR t.state = 'unclear')))
+	   -- A failed refund is shown until a later one for the same lines was made, or a whole refund was asked for.
+	   OR (v_order.state IN ('paid', 'fulfilled')
+	       AND NOT EXISTS (SELECT 1 FROM store.payment_jobs j
+	                        WHERE j.kind = 'refund' AND j.provider = v_order.paid_provider AND j.ref = v_order.payment_ref)
+	       AND EXISTS (
+	           SELECT 1 FROM store.partial_refunds f
+	            WHERE f.order_id = p_order AND f.state = 'failed' AND NOT EXISTS (
+	                  SELECT 1 FROM store.partial_refunds n
+	                   WHERE n.order_id = p_order AND n.state = 'done' AND n.created_at > f.updated_at
+	                     AND NOT EXISTS (
+	                         SELECT 1 FROM store.partial_refund_lines fl WHERE fl.refund_id = f.id AND NOT EXISTS (
+	                                SELECT 1 FROM store.partial_refund_lines nl
+	                                 WHERE nl.refund_id = n.id AND nl.idx = fl.idx)))))
+	THEN
+		INSERT INTO store.order_attention (order_id, reason) VALUES (p_order, 'refund_failed') ON CONFLICT DO NOTHING;
+	ELSE
+		DELETE FROM store.order_attention a WHERE a.order_id = p_order AND a.reason = 'refund_failed';
+	END IF;
+END
+$fn$;
 "#;
 
 const REQUEST_SQL: &str =
     "SELECT outcome, refund_id, refund_state FROM store.request_partial_refund($1, $2, $3, $4, $5, $6)";
 
 const STOP_FOR_CHARGEBACK_SQL: &str = "\
-WITH stopped AS ( \
-  UPDATE store.partial_refunds SET state = 'failed', generation = generation + 1, updated_at = now(), \
-         last_error = 'the payment was charged back before this refund was sent' \
-   WHERE order_id = $1 AND state = 'pending' \
-) \
-INSERT INTO store.order_attention (order_id, reason) \
-SELECT $1, 'refund_failed' WHERE EXISTS ( \
-  SELECT 1 FROM store.partial_refunds WHERE order_id = $1 AND state IN ('sent', 'parked')) \
-ON CONFLICT DO NOTHING";
+UPDATE store.partial_refunds SET state = 'failed', generation = generation + 1, updated_at = now(), \
+       last_error = 'the payment was charged back before this refund was sent' \
+ WHERE order_id = $1 AND state = 'pending'";
 
 /// Pieces of one order line, named by its index in the order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,7 +226,7 @@ pub(crate) struct PartialRefund {
     pub(crate) state: PartialRefundState,
 }
 
-fn parse_state(s: &str) -> Result<PartialRefundState, Error> {
+pub(crate) fn parse_state(s: &str) -> Result<PartialRefundState, Error> {
     Ok(match s {
         "pending" => PartialRefundState::Pending,
         "sent" => PartialRefundState::Sent,
@@ -260,8 +298,8 @@ pub(crate) async fn request_partial_refund_on(
     })
 }
 
-/// Fails the order's partial refunds that were never sent and flags the order when one may have been. The caller
-/// holds the order's lock.
+/// Fails the order's partial refunds that were never sent. The caller holds the order's lock and settles its
+/// attention.
 pub(crate) async fn stop_for_chargeback_on(conn: &mut PgConnection, order_id: &str) -> Result<(), Error> {
     sqlx::query(STOP_FOR_CHARGEBACK_SQL)
         .bind(order_id)
@@ -271,7 +309,25 @@ pub(crate) async fn stop_for_chargeback_on(conn: &mut PgConnection, order_id: &s
     Ok(())
 }
 
+/// Brings the order's `refund_failed` in line with what still needs an operator. The caller holds the order's
+/// lock.
+pub(crate) async fn settle_attention_on(conn: &mut PgConnection, order_id: &str) -> Result<(), Error> {
+    sqlx::query("SELECT store.settle_refund_attention($1)")
+        .bind(order_id)
+        .execute(conn)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
 impl Service {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only the tests ask for a partial refund; the store has no operation for it"
+        )
+    )]
     pub(crate) async fn request_partial_refund(&self, request: &PartialRefundRequest) -> Result<PartialRefund, Error> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         request_partial_refund_on(&mut conn, request).await

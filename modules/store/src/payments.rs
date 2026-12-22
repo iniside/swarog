@@ -53,6 +53,7 @@ pub struct VerifiedReversal {
 pub enum ProviderFact {
     Paid(VerifiedPayment),
     Reversed(VerifiedReversal),
+    Refund(ProviderRefund),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +69,41 @@ pub struct RefundRequest {
     pub amount: i64,
     pub currency: String,
     pub idempotency_key: String,
+}
+
+/// How one refund stands at the provider. `Pending` was accepted and may still be made or fail; a refund that
+/// was `Made` can still turn `Failed`, which is final.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefundStanding {
+    Pending,
+    Made,
+    Failed(String),
+}
+
+/// One refund the provider holds. `refund_id` is the store's id it was asked for with, `None` for a refund the
+/// store did not ask for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderRefund {
+    pub refund_id: Option<String>,
+    pub provider_ref: String,
+    pub payment_ref: String,
+    pub amount: i64,
+    pub currency: String,
+    pub standing: RefundStanding,
+}
+
+/// Why a partial refund has no answer. `Refused` says that this one request moved no money and never will, and
+/// nothing of an earlier request under the same id; everything else, a lost answer included, is `Unclear`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartRefusal {
+    Refused(String),
+    Unclear(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefundQuery {
+    pub refund_id: String,
+    pub payment_ref: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +131,10 @@ pub trait WebhookSink: Send + Sync {
     async fn deliver(&self, provider: &str, hook: &SignedWebhook) -> Result<(), Error>;
 }
 
+fn parts_unsupported(provider: &str) -> String {
+    format!("{provider}: partial refunds are not supported yet")
+}
+
 /// One payment provider. `create_checkout` is idempotent per order id while the order's session
 /// there is open, `refund` per `idempotency_key`: a replay returns the first answer.
 #[async_trait]
@@ -117,6 +157,25 @@ pub trait PaymentProvider: Send + Sync {
     ) -> Result<Option<VerifiedEvent>, ProviderError>;
 
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
+
+    /// Refunds part of a payment. `idempotency_key` is the store's id of the refund: the provider keeps it with
+    /// the refund, and a repeat under it answers the refund it already holds. A refusal binds this request only:
+    /// an earlier one under the same id whose answer was lost may still land after it, so a refused repeat does not
+    /// say that the refund was not made.
+    async fn refund_part(&self, _request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        Err(PartRefusal::Refused(parts_unsupported(self.name())))
+    }
+
+    /// The refund the provider holds under the store's id. `Ok(None)` only when it surely holds none; any doubt
+    /// is an error.
+    async fn find_refund(&self, _query: &RefundQuery) -> Result<Option<ProviderRefund>, ProviderError> {
+        Err(ProviderError::Rejected(parts_unsupported(self.name())))
+    }
+
+    /// Every refund of the payment, whoever asked for it.
+    async fn list_refunds(&self, _payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
+        Err(ProviderError::Rejected(parts_unsupported(self.name())))
+    }
 
     /// With `payment_ref` `None`, the order's combined answer over all its sessions at this
     /// provider: `Paid` when any session is paid, else `Reversed` when any was reversed, else

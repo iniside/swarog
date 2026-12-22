@@ -1,0 +1,168 @@
+//! A payment the provider reports as wholly returned while its order has partial refunds. The parts can add up to
+//! the whole, so the report never runs the whole refund: the provider is asked for every refund of the payment, the
+//! store's own are recorded, and the money returned outside them is kept for an operator.
+
+use opsapi::Error;
+use sqlx::PgConnection;
+
+use crate::partial_refund_worker::{lock_order_on, looked_up, record_standing_on, REFUND_LEASE};
+use crate::partial_refunds::settle_attention_on;
+use crate::payments::{ProviderRefund, RefundStanding, VerifiedReversal};
+use crate::refunds::{backoff_secs, MAX_JOB_ATTEMPTS};
+use crate::service::{internal, Service};
+
+/// `open` waits for the lookup, `unclear` failed it often enough to be shown and is still retried, `settled` has
+/// its answer in `outside_amount`, in minor units of the payment's currency.
+pub(crate) const RETURNED_PAYMENTS_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.returned_payments (
+	provider        text        NOT NULL,
+	payment_ref     text        NOT NULL,
+	order_id        text        NOT NULL REFERENCES store.orders (id),
+	reversal_ref    text        NOT NULL,
+	state           text        NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'unclear', 'settled')),
+	outside_amount  bigint      NOT NULL DEFAULT 0 CHECK (outside_amount >= 0),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT returned_payments_pkey PRIMARY KEY (provider, payment_ref)
+);
+"#;
+
+const NOTE_SQL: &str = "\
+INSERT INTO store.returned_payments (provider, payment_ref, order_id, reversal_ref) \
+SELECT $1, $2, $3, $4 WHERE EXISTS ( \
+  SELECT 1 FROM store.partial_refunds \
+   WHERE order_id = $3 AND provider = $1 AND payment_ref = $2 AND state <> 'failed') \
+ON CONFLICT (provider, payment_ref) DO UPDATE SET state = 'open', attempts = 0, \
+       generation = returned_payments.generation + 1, next_attempt_at = now(), updated_at = now()";
+
+const CLAIM_SQL: &str = "\
+WITH due AS ( \
+  SELECT provider, payment_ref FROM store.returned_payments WHERE state <> 'settled' AND next_attempt_at <= now() \
+   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+) \
+UPDATE store.returned_payments t SET attempts = t.attempts + 1, generation = t.generation + 1, \
+       next_attempt_at = now() + make_interval(secs => $1) \
+  FROM due WHERE t.provider = due.provider AND t.payment_ref = due.payment_ref \
+RETURNING t.provider, t.payment_ref, t.order_id, t.attempts, t.generation";
+
+const SETTLE_SQL: &str = "\
+UPDATE store.returned_payments SET state = 'settled', outside_amount = $4, last_error = NULL, updated_at = now() \
+ WHERE provider = $1 AND payment_ref = $2 AND generation = $3";
+
+const RETRY_SQL: &str = "\
+UPDATE store.returned_payments SET state = CASE WHEN $4 THEN 'unclear' ELSE state END, last_error = $5, \
+       next_attempt_at = now() + make_interval(secs => $6), updated_at = now() \
+ WHERE provider = $1 AND payment_ref = $2 AND generation = $3";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReturnedPayment {
+    provider: String,
+    payment_ref: String,
+    pub(crate) order_id: String,
+    attempts: i32,
+    generation: i32,
+}
+
+/// Keeps the report for the worker and answers true when the order has a partial refund that has not failed. The
+/// caller holds the order's lock.
+pub(crate) async fn note_returned_on(conn: &mut PgConnection, fact: &VerifiedReversal) -> Result<bool, Error> {
+    let noted = sqlx::query(NOTE_SQL)
+        .bind(&fact.provider)
+        .bind(&fact.payment_ref)
+        .bind(&fact.order_id)
+        .bind(&fact.reversal_ref)
+        .execute(conn)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+    Ok(noted == 1)
+}
+
+impl Service {
+    /// Asks for the refunds of each due payment and records the answer, until none is due or `max` ran.
+    pub(crate) async fn drain_returned_payments(&self, max: usize) -> Result<usize, Error> {
+        let mut ran = 0;
+        while ran < max {
+            let Some(returned) = self.claim_returned_payment().await? else {
+                break;
+            };
+            let answer = match self.provider(&returned.provider) {
+                None => Err(format!("payment provider {:?} is not registered", returned.provider)),
+                Some(provider) => looked_up(provider.list_refunds(&returned.payment_ref)).await,
+            };
+            self.record_returned_payment(&returned, answer).await?;
+            ran += 1;
+        }
+        Ok(ran)
+    }
+
+    pub(crate) async fn claim_returned_payment(&self) -> Result<Option<ReturnedPayment>, Error> {
+        let row: Option<(String, String, String, i32, i32)> = sqlx::query_as(CLAIM_SQL)
+            .bind(REFUND_LEASE.as_secs_f64())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(row.map(
+            |(provider, payment_ref, order_id, attempts, generation)| ReturnedPayment {
+                provider,
+                payment_ref,
+                order_id,
+                attempts,
+                generation,
+            },
+        ))
+    }
+
+    pub(crate) async fn record_returned_payment(
+        &self,
+        returned: &ReturnedPayment,
+        answer: Result<Vec<ProviderRefund>, String>,
+    ) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        lock_order_on(&mut tx, &returned.order_id).await?;
+        match answer {
+            Ok(refunds) => {
+                let ours: Vec<String> = sqlx::query_scalar("SELECT id FROM store.partial_refunds WHERE order_id = $1")
+                    .bind(&returned.order_id)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+                let mut outside: i64 = 0;
+                for held in &refunds {
+                    match held.refund_id.as_ref().filter(|id| ours.contains(id)) {
+                        Some(id) => record_standing_on(&mut tx, &returned.order_id, id, held).await?,
+                        None if matches!(held.standing, RefundStanding::Failed(_)) => {}
+                        None => outside = outside.saturating_add(held.amount.max(0)),
+                    }
+                }
+                sqlx::query(SETTLE_SQL)
+                    .bind(&returned.provider)
+                    .bind(&returned.payment_ref)
+                    .bind(returned.generation)
+                    .bind(outside)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            }
+            Err(m) => {
+                tracing::warn!(order_id = %returned.order_id, error = %m, "store: listing a payment's refunds failed; retrying");
+                sqlx::query(RETRY_SQL)
+                    .bind(&returned.provider)
+                    .bind(&returned.payment_ref)
+                    .bind(returned.generation)
+                    .bind(returned.attempts >= MAX_JOB_ATTEMPTS)
+                    .bind(&m)
+                    .bind(backoff_secs(returned.attempts))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            }
+        }
+        settle_attention_on(&mut tx, &returned.order_id).await?;
+        tx.commit().await.map_err(internal)
+    }
+}

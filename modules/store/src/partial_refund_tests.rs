@@ -16,7 +16,7 @@ use crate::payment_tests::job_state;
 use crate::tests::{unique, DB_LOCK};
 use crate::{PaidOutcome, ReversalOutcome, VerifiedPayment, VerifiedReversal};
 
-const TOTAL: i64 = 3 * UNIT + PRICE;
+pub(crate) const TOTAL: i64 = 3 * UNIT + PRICE;
 
 /// A paid order of two lines, two pieces and one, with a delivery it pays for.
 async fn paid(s: &Shop) -> (Order, VerifiedPayment) {
@@ -28,7 +28,7 @@ async fn paid(s: &Shop) -> (Order, VerifiedPayment) {
     (o, fact)
 }
 
-fn ask(o: &Order, lines: &[(i32, i64)], lines_amount: i64, delivery_amount: i64) -> PartialRefundRequest {
+pub(crate) fn ask(o: &Order, lines: &[(i32, i64)], lines_amount: i64, delivery_amount: i64) -> PartialRefundRequest {
     PartialRefundRequest {
         order_id: o.id.clone(),
         key: unique("rk-"),
@@ -41,11 +41,11 @@ fn ask(o: &Order, lines: &[(i32, i64)], lines_amount: i64, delivery_amount: i64)
     }
 }
 
-fn status<T: std::fmt::Debug>(result: Result<T, Error>) -> Status {
+pub(crate) fn status<T: std::fmt::Debug>(result: Result<T, Error>) -> Status {
     result.unwrap_err().status
 }
 
-async fn asked(s: &Shop, r: &PartialRefundRequest) -> PartialRefund {
+pub(crate) async fn asked(s: &Shop, r: &PartialRefundRequest) -> PartialRefund {
     let refund = s.svc().request_partial_refund(r).await.unwrap();
     assert_eq!(refund.state, PartialRefundState::Pending);
     refund
@@ -61,7 +61,7 @@ async fn set_state(pool: &PgPool, refund: &PartialRefund, state: &str) {
     assert_eq!(done.rows_affected(), 1);
 }
 
-async fn state_of(pool: &PgPool, refund: &PartialRefund) -> String {
+pub(crate) async fn state_of(pool: &PgPool, refund: &PartialRefund) -> String {
     sqlx::query_scalar("SELECT state FROM store.partial_refunds WHERE id = $1")
         .bind(&refund.id)
         .fetch_one(pool)
@@ -97,11 +97,16 @@ async fn auto_refund(s: &Shop) {
 }
 
 /// Leaves no row a worker of another test could take up.
-async fn done_with(pool: &PgPool, order_id: &str) {
+pub(crate) async fn done_with(pool: &PgPool, order_id: &str) {
     for sql in [
         "DELETE FROM store.partial_refund_lines WHERE refund_id IN \
          (SELECT id FROM store.partial_refunds WHERE order_id = $1)",
+        "DELETE FROM store.partial_refund_sends WHERE refund_id IN \
+         (SELECT id FROM store.partial_refunds WHERE order_id = $1)",
         "DELETE FROM store.partial_refunds WHERE order_id = $1",
+        "DELETE FROM store.returned_payments WHERE order_id = $1",
+        "DELETE FROM store.fake_partial_refunds WHERE session_id IN \
+         (SELECT id FROM store.fake_sessions WHERE order_id = $1)",
         "DELETE FROM store.payment_jobs WHERE order_id = $1",
         "DELETE FROM store.order_attention WHERE order_id = $1",
     ] {

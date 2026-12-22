@@ -2,7 +2,7 @@
 //! offer each, the families a feeder groups them in, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
-//! job outbox (refunds, checkout expiry), the limits of partial refunds, the webhook ingress with its inbox, and the
+//! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, and the
 //! reconciliation worker.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
@@ -16,6 +16,7 @@ pub mod conformance;
 mod delivery;
 mod facets;
 mod fake;
+mod fake_parts;
 mod families;
 mod family_cards;
 mod family_reads;
@@ -30,13 +31,7 @@ mod order_delivery;
 mod order_number;
 mod order_read;
 mod orders;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the tests ask for a partial refund; the store has no operation for it"
-    )
-)]
+mod partial_refund_worker;
 mod partial_refunds;
 mod payments;
 mod prices;
@@ -45,6 +40,7 @@ mod providers;
 mod reconcile;
 mod refunds;
 mod return_url;
+mod returned_payments;
 mod rfc3339;
 mod search;
 mod secrets;
@@ -55,10 +51,12 @@ mod sweep;
 mod webhooks;
 
 pub use fake::{FakeAction, FakeProvider, HostedPage, FAKE};
+pub use fake_parts::RefundAnswers;
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
 pub use payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
-    SignedWebhook, StatusQuery, VerifiedEvent, VerifiedReversal, WebhookSink,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
+    ProviderSession, RefundQuery, RefundRequest, RefundStanding, SignedWebhook, StatusQuery, VerifiedEvent,
+    VerifiedReversal, WebhookSink,
 };
 pub use providers::stripe::{StripeProvider, STRIPE};
 pub use refunds::{JobOutcome, ReversalOutcome, AUTO_REFUND_AFTER_ENV};
@@ -424,6 +422,9 @@ impl Module for StoreModule {
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_number::ORDER_NUMBER_TABLES_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_TABLES_DDL)
+            .sql(partial_refund_worker::REFUND_SENDS_DDL)
+            .sql(returned_payments::RETURNED_PAYMENTS_DDL)
+            .sql(fake_parts::FAKE_PARTS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
             .sql(refunds::REFUND_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
@@ -488,6 +489,15 @@ impl Module for StoreModule {
                 "store.partial_refunds_due_idx",
                 "CREATE INDEX partial_refunds_due_idx ON store.partial_refunds (next_attempt_at) \
                  WHERE state IN ('pending', 'sent')",
+            )
+            .index(
+                "store.returned_payments_due_idx",
+                "CREATE INDEX returned_payments_due_idx ON store.returned_payments (next_attempt_at) \
+                 WHERE state <> 'settled'",
+            )
+            .index(
+                "store.fake_partial_refunds_session_idx",
+                "CREATE INDEX fake_partial_refunds_session_idx ON store.fake_partial_refunds (session_id)",
             )
             .index(
                 "store.order_attention_reason_idx",
@@ -662,9 +672,13 @@ mod order_tests;
 #[cfg(test)]
 mod partial_refund_tests;
 #[cfg(test)]
+mod partial_refund_worker_tests;
+#[cfg(test)]
 mod payment_tests;
 #[cfg(test)]
 mod return_url_tests;
+#[cfg(test)]
+mod returned_payments_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

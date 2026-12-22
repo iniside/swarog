@@ -112,9 +112,12 @@ impl TxHandler for ReconcileSweep {
 }
 
 impl Service {
-    /// One worker pass: due payment jobs, payment checks and session take-overs.
+    /// One worker pass: due payment jobs, partial refunds, payments returned beside them, payment checks and
+    /// session take-overs.
     pub async fn reconcile_pass(&self, max: usize) -> Result<(), Error> {
         self.drain_payment_jobs(max).await?;
+        self.drain_partial_refunds(max).await?;
+        self.drain_returned_payments(max).await?;
         self.drain_payment_checks(max).await?;
         self.drain_takeovers(max).await?;
         Ok(())
