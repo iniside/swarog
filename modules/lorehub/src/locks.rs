@@ -33,7 +33,7 @@ fn lock_after(cursor: &str) -> Result<Option<LockAfter>, Error> {
 }
 
 /// `limit` 0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped.
-fn page_limit(limit: u32) -> Result<i64, Error> {
+pub(crate) fn page_limit(limit: u32) -> Result<i64, Error> {
     if limit == 0 {
         return Err(Error::invalid(ZERO_LIMIT));
     }

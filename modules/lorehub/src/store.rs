@@ -5,7 +5,8 @@
 //! `lorehub.repository_changed` beside them. It also reads and deletes the `lorehub.repository_intents`
 //! rows a user op writes before it calls loreserver with the bridge's token.
 
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgExecutor, PgPool, Row as _};
 
 /// A repository id: Lore's 16-byte `Partition`.
 pub(crate) type RepositoryId = [u8; 16];
@@ -56,17 +57,67 @@ pub(crate) struct Listing {
     pub(crate) last_push_at: Option<String>,
     pub(crate) last_push_by: Option<String>,
     pub(crate) locks: i64,
+    pub(crate) topics: Vec<String>,
+    /// RFC3339 in UTC.
+    pub(crate) registered_at: String,
 }
 
-type ListingRow = (
-    Vec<u8>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    i64,
-);
+/// The columns of [`Listing`], read from `lorehub.repositories r` by [`listing_of`].
+macro_rules! listing_columns {
+    () => {
+        "r.id, r.name, r.description, r.default_branch, r.last_push_by, COALESCE(r.topics, '{}') AS topics,
+         to_char(r.last_push_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS last_push_at,
+         to_char(r.registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS registered_at,
+         (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id) AS locks"
+    };
+}
+
+fn listing_of(row: &PgRow) -> Result<Listing, sqlx::Error> {
+    Ok(Listing {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        default_branch: row.try_get("default_branch")?,
+        last_push_at: row.try_get("last_push_at")?,
+        last_push_by: row.try_get("last_push_by")?,
+        locks: row.try_get("locks")?,
+        topics: row.try_get("topics")?,
+        registered_at: row.try_get("registered_at")?,
+    })
+}
+
+/// What [`Store::search`] matches: `query` a part of the name, description or a topic, `topic` a
+/// whole topic, each empty for all; `readable` the repositories searched, every one for `None`.
+pub(crate) struct Search<'a> {
+    pub(crate) query: &'a str,
+    pub(crate) topic: &'a str,
+    pub(crate) readable: Option<&'a [RepositoryId]>,
+}
+
+/// A row's place in the search order: its last push in microseconds since the epoch, `None` when
+/// never pushed, then its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SearchKey {
+    pub(crate) pushed_us: Option<i64>,
+    pub(crate) id: RepositoryId,
+}
+
+/// A description and topics.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Details<'a> {
+    pub(crate) description: Option<&'a str>,
+    pub(crate) topics: &'a [String],
+}
+
+/// What [`Store::update_details`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edited {
+    Now,
+    /// The stored details are not the shown ones; nothing was written.
+    Changed,
+    /// No granted row of the id.
+    Gone,
+}
 
 /// One registered repository. `granted` is set once `registered_by` holds the creator grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,32 +321,91 @@ impl Store {
     /// `lorehub.locks` rows, in one statement.
     pub(crate) async fn listing(&self, ids: &[RepositoryId]) -> Result<Vec<Listing>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-        let rows: Vec<ListingRow> = sqlx::query_as(
-            "SELECT r.id, r.name, r.description, r.default_branch,
-                    to_char(r.last_push_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-                    r.last_push_by,
-                    (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id)
-               FROM lorehub.repositories r WHERE r.granted AND r.id = ANY($1)",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            listing_columns!(),
+            " FROM lorehub.repositories r WHERE r.granted AND r.id = ANY($1)"
+        ))
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(
-                |(id, name, description, default_branch, last_push_at, last_push_by, locks)| {
-                    Some(Listing {
-                        id: id.try_into().ok()?,
-                        name,
-                        description,
-                        default_branch,
-                        last_push_at,
-                        last_push_by,
-                        locks,
-                    })
-                },
-            )
-            .collect())
+        rows.iter().map(listing_of).collect()
+    }
+
+    /// Up to `limit` granted rows `search` matches after `after`, the latest push first, those never
+    /// pushed last, in one statement. `strpos` compares literally, where `LIKE` would read `%` and `_`.
+    pub(crate) async fn search(
+        &self,
+        search: &Search<'_>,
+        after: Option<&SearchKey>,
+        limit: i64,
+    ) -> Result<Vec<(SearchKey, Listing)>, sqlx::Error> {
+        let readable: Option<Vec<Vec<u8>>> = search.readable.map(|ids| ids.iter().map(|id| id.to_vec()).collect());
+        let rows = sqlx::query(concat!(
+            "SELECT k.pushed_us, ",
+            listing_columns!(),
+            " FROM lorehub.repositories r
+              CROSS JOIN LATERAL (SELECT (EXTRACT(EPOCH FROM r.last_push_at) * 1000000)::bigint AS pushed_us) k
+              WHERE r.granted AND ($1::bytea[] IS NULL OR r.id = ANY($1))
+                AND ($2::text = ''
+                     OR strpos(lower(r.name), lower($2)) > 0
+                     OR strpos(lower(r.description), lower($2)) > 0
+                     OR EXISTS (SELECT 1 FROM unnest(r.topics) AS t (topic) WHERE strpos(t.topic, lower($2)) > 0))
+                AND ($3::text = '' OR $3 = ANY(r.topics))
+                AND ($4::bytea IS NULL
+                     OR CASE WHEN $5::bigint IS NULL THEN k.pushed_us IS NULL AND r.id > $4
+                             ELSE k.pushed_us IS NULL OR k.pushed_us < $5 OR (k.pushed_us = $5 AND r.id > $4) END)
+              ORDER BY k.pushed_us DESC NULLS LAST, r.id LIMIT $6"
+        ))
+        .bind(readable)
+        .bind(search.query)
+        .bind(search.topic)
+        .bind(after.map(|key| &key.id[..]))
+        .bind(after.and_then(|key| key.pushed_us))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let listing = listing_of(row)?;
+                let key = SearchKey {
+                    pushed_us: row.try_get("pushed_us")?,
+                    id: listing.id,
+                };
+                Ok((key, listing))
+            })
+            .collect()
+    }
+
+    /// Writes `new` to the granted row `id` while it still holds `shown`, a stored line ending read
+    /// as LF. The comparison is the UPDATE's own, so of two edits over the same details the one that
+    /// waits on the row lock compares the first one's values and answers [`Edited::Changed`].
+    pub(crate) async fn update_details(
+        &self,
+        id: &RepositoryId,
+        shown: Details<'_>,
+        new: Details<'_>,
+    ) -> Result<Edited, sqlx::Error> {
+        let (found, edited): (bool, bool) = sqlx::query_as(
+            "WITH edited AS (
+                 UPDATE lorehub.repositories SET description = $2, topics = $3
+                  WHERE id = $1 AND granted AND COALESCE(topics, '{}') = $5
+                    AND replace(replace(description, E'\\r\\n', E'\\n'), E'\\r', E'\\n') IS NOT DISTINCT FROM $4
+                 RETURNING id)
+             SELECT EXISTS (SELECT 1 FROM lorehub.repositories WHERE id = $1 AND granted), EXISTS (SELECT 1 FROM edited)",
+        )
+        .bind(&id[..])
+        .bind(new.description)
+        .bind(new.topics)
+        .bind(shown.description)
+        .bind(shown.topics)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(match (found, edited) {
+            (_, true) => Edited::Now,
+            (true, false) => Edited::Changed,
+            (false, false) => Edited::Gone,
+        })
     }
 
     /// Writes `user`'s `action` intent for `id`, live for ten minutes. A repeat replaces the

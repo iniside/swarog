@@ -1,4 +1,4 @@
-//! `[LP1]`-`[LP9]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
+//! `[LP1]`-`[LP10]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lorehub's `#[http]` routes from
@@ -52,6 +52,12 @@
 //!   before its lookup, so an answer in sorted order starts with "" and fails every run; on
 //!   Q, which only the decoy client and A read -> 404 [`UNKNOWN_REPOSITORY`]: the op asked authz
 //!   (authz-svc in the split) for the configured anonymous client's read, not any client's.
+//! - [LP10] `lorehub.updateDetails` on R and on Q as A, over the never set description and no topics
+//!   -> 204; the same edit of R again -> 409 [`DETAILS_CHANGED`]; as B, who cannot read R -> 404
+//!   [`UNKNOWN_REPOSITORY`]. Then `lorehub.publicSearch` (`auth = "none"`) with [LP9]'s key and NO
+//!   bearer, for a part of the description in another case and the topic only this pass's R and Q
+//!   have -> 200 with exactly R, its description and topics as edited, no actions and no
+//!   `last_push_by`: a search that skipped the anonymous client's read (authz-svc in the split) finds Q too.
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
 //! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
@@ -63,7 +69,7 @@ use std::time::Duration;
 use accountsapi::grant_types::AUTHORIZATION_CODE;
 use anyhow::{bail, Context as _, Result};
 use authzapi::CREATOR_ROLE;
-use lorehubapi::reasons::{MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
+use lorehubapi::reasons::{DETAILS_CHANGED, MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
 use processctl::PROOF_LOREHUB_PUBLIC_CLIENT_ID;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -89,7 +95,7 @@ const API_KEY: &str = "dev-key-client";
 /// (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
 const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-/// `[LP1{tag}]`-`[LP9{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
+/// `[LP1{tag}]`-`[LP10{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
 /// A transport or setup error is ONE named failing check, `[LP0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
@@ -565,6 +571,49 @@ async fn checks(
             && qu_code == 404
             && is_reason(&qu, UNKNOWN_REPOSITORY),
         format!("r={pu_code} {pu} want={want_handles} q={qu_code} {qu}"),
+    );
+
+    // ---- [LP10] updateDetails, then publicSearch ------------------------------------------------
+    // R is public since [LP6]; Q stays readable only by A and the decoy client.
+    let topic = format!("lp-{}", &repo[..24]);
+    let edit = json!({
+        "description": "Splitproof Details",
+        "topics": [topic, "proof"],
+        "shown_description": null,
+        "shown_topics": [],
+    });
+    let details_of = |on: &str| format!("/lorehub/repositories/{on}/details");
+    let (denied_code, denied) = post(ctx, front, true, Some(&b.token), &details_of(&repo), edit.clone()).await?;
+    let (edit_code, edited) = post(ctx, front, true, Some(&a.token), &details_of(&repo), edit.clone()).await?;
+    let (q_edit_code, q_edited) = post(ctx, front, true, Some(&a.token), &details_of(&q_repo), edit.clone()).await?;
+    let (stale_code, stale) = post(ctx, front, true, Some(&a.token), &details_of(&repo), edit).await?;
+    let (search_code, found) = post_as(
+        ctx,
+        front,
+        Some(&secret),
+        None,
+        "/lorehub/public/repositories/search",
+        json!({"query": "PROOF det", "topic": topic, "cursor": "", "limit": 100}),
+    )
+    .await?;
+    let found_rows = found.get("repositories").and_then(Value::as_array).map_or(0, Vec::len);
+    p.check(
+        &format!("[LP10{tag}] lorehub.updateDetails through {front}: B, who cannot read R -> 404 {UNKNOWN_REPOSITORY:?}; A on R and on Q -> 204; A again over the old values -> 409 {DETAILS_CHANGED:?}; lorehub.publicSearch with a lore-portal policy key and no bearer -> 200 with R alone (only the decoy client and A read Q), its new description and topics, no actions and no last_push_by"),
+        denied_code == 404
+            && is_reason(&denied, UNKNOWN_REPOSITORY)
+            && edit_code == 204
+            && q_edit_code == 204
+            && stale_code == 409
+            && is_reason(&stale, DETAILS_CHANGED)
+            && search_code == 200
+            && found_rows == 1
+            && row(&found, &repo).is_some_and(|r| {
+                r.get("description").and_then(Value::as_str) == Some("Splitproof Details")
+                    && r.get("topics") == Some(&json!([topic, "proof"]))
+                    && r.get("actions").and_then(Value::as_array).is_some_and(Vec::is_empty)
+                    && r.get("last_push_by").is_none_or(Value::is_null)
+            }),
+        format!("b={denied_code} {denied} r={edit_code} {edited} q={q_edit_code} {q_edited} stale={stale_code} {stale} search={search_code} {found}"),
     );
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------

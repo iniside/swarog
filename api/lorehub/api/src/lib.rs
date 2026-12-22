@@ -1,7 +1,7 @@
 //! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the client-facing [`User`] capability, which lists,
-//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorehubrpc`.
 //!
@@ -70,6 +70,15 @@ pub const MAX_USER_IDS: usize = 256;
 /// The most repositories one user pins; a further [`User::pin`] is Invalid [`reasons::PIN_LIMIT`].
 pub const MAX_PINS: usize = 20;
 
+/// The most topics a repository has; more is Invalid [`reasons::TOO_MANY_TOPICS`].
+pub const MAX_TOPICS: usize = 10;
+
+/// Bytes of a topic, all ASCII; an empty or longer one is Invalid [`reasons::MALFORMED_TOPIC`].
+pub const MAX_TOPIC_BYTES: usize = 32;
+
+/// Bytes of a [`User::public_search`] query; a longer one is Invalid [`reasons::MALFORMED_QUERY`].
+pub const MAX_QUERY_BYTES: usize = 256;
+
 /// The most rows one [`User::activity`] page holds; a larger `limit` is clamped to it.
 pub const MAX_ACTIVITY_LIMIT: u32 = 50;
 
@@ -101,10 +110,12 @@ pub struct Repository {
     pub name: String,
     /// The caller's lorehub actions on the repository, global and on it, in catalog order.
     pub actions: Vec<String>,
-    /// The description given to [`User::create`]; `None` for a repository created another way
-    /// (Lore's CLI, the admin page).
+    /// The description given to [`User::create`] or last set by [`User::update_details`], empty when
+    /// cleared; `None` when neither ever set one (a repository created by Lore's CLI or the admin
+    /// page).
     pub description: Option<String>,
-    /// The default branch's name as [`User::create`] made it; `None` as for `description`.
+    /// The default branch's name as [`User::create`] made it; `None` for a repository created
+    /// another way.
     pub default_branch: Option<String>,
     /// When lorehub's event bridge last heard a push on Lore's notification stream, RFC3339 in UTC;
     /// `None` before the first push it heard, and always without the bridge. A push made while
@@ -118,6 +129,13 @@ pub struct Repository {
     pub last_push_handle: Option<String>,
     /// The locks held in the repository as the bridge last saw them; `None` without the bridge.
     pub locks: Option<u32>,
+    /// The topics [`User::update_details`] set, in the order given.
+    #[serde(default)]
+    pub topics: Vec<String>,
+    /// When lorehub registered the repository, RFC3339 in UTC; `None` only from a peer older than
+    /// the field.
+    #[serde(default)]
+    pub registered_at: Option<String>,
 }
 
 /// One page of [`User::list`]. `next` is opaque and EMPTY when the page is the last one.
@@ -353,9 +371,9 @@ pub trait Revisions: Send + Sync {
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and every op but `public_list`, `public_locks` and `public_users` needs a user identity. Without a configured
-/// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
-/// the member ops, `set_visibility`, `users` and `public_users` need none.
+/// and every op but `public_list`, `public_search`, `public_locks` and `public_users` needs a user identity. Without a configured
+/// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`, `public_search`,
+/// the member ops, `update_details`, `set_visibility`, `users` and `public_users` need none.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait User: Send + Sync {
@@ -382,6 +400,30 @@ pub trait User: Send + Sync {
     )]
     #[retry_safe]
     async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
+
+    /// One page of the repositories [`User::public_list`] lists that match, asked from authz on
+    /// every call, with its fields: the latest push first, those never pushed last. `query` matches a
+    /// part of the name, the stored description or a topic, ignoring case, every character taken
+    /// literally; `topic` is one whole topic. A repository matches both; an empty one matches all.
+    /// A `query` over [`MAX_QUERY_BYTES`] or holding a NUL is Invalid [`reasons::MALFORMED_QUERY`],
+    /// a `topic` [`User::update_details`] would refuse Invalid [`reasons::MALFORMED_TOPIC`]. An
+    /// empty `cursor` starts at the first page; a `next` belongs to the `query` and `topic` that
+    /// answered it. `limit` 0 is Invalid, a larger one is clamped to 100. Needs no identity, only the
+    /// gateway's API key. With no anonymous client configured the page is empty.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/public/repositories/search",
+        auth = "none",
+        success = 200
+    )]
+    #[retry_safe]
+    async fn public_search(
+        &self,
+        query: String,
+        topic: String,
+        cursor: String,
+        limit: u32,
+    ) -> Result<RepositoryPage, Error>;
 
     /// Creates a repository on loreserver with a default branch `main`; the caller needs lorehub's
     /// global `create-repo` (else Forbidden) and becomes its creator. `public` also makes it
@@ -482,6 +524,35 @@ pub trait User: Send + Sync {
         repository: String,
         user: String,
         shown_role: String,
+    ) -> Result<(), Error>;
+
+    /// Sets the description and the topics of `repository` together. The caller needs `admin` or
+    /// `owner` there, global actions included (else Forbidden [`reasons::MAY_NOT_EDIT_DETAILS`]); a
+    /// repository the caller cannot read is NotFound. `shown_description` and `shown_topics` are
+    /// the [`Repository`] fields the edit was made over, `None` for a description never set: when
+    /// the stored ones differ the answer is Conflict [`reasons::DETAILS_CHANGED`] and nothing is
+    /// written. Line endings become LF, in the description written and in the comparison. A
+    /// description over [`MAX_DESCRIPTION_BYTES`] after that, or holding a NUL, is Invalid
+    /// [`reasons::MALFORMED_DESCRIPTION`]. A topic is 1 to [`MAX_TOPIC_BYTES`] letters `a` to `z`,
+    /// digits and `-`, no `-` first or last, else Invalid [`reasons::MALFORMED_TOPIC`]; upper case is
+    /// lowered and a repeat dropped, and more than [`MAX_TOPICS`] left is Invalid
+    /// [`reasons::TOO_MANY_TOPICS`]. The shown values meet the same limits. Needs no loreserver, and
+    /// loreserver's own description is not changed.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/details",
+        auth = "user",
+        success = 204,
+        path_args(repository = "id")
+    )]
+    async fn update_details(
+        &self,
+        identity: Identity,
+        repository: String,
+        description: String,
+        topics: Vec<String>,
+        shown_description: Option<String>,
+        shown_topics: Vec<String>,
     ) -> Result<(), Error>;
 
     /// Protects (`protected`) or unprotects the branch named `branch` of `repository` on
@@ -674,6 +745,8 @@ mod tests {
         assert_eq!(STALE_LOCK_DAYS, 14);
         assert_eq!(MAX_USER_IDS, 256);
         assert_eq!(MAX_PINS, 20);
+        assert_eq!((MAX_TOPICS, MAX_TOPIC_BYTES, MAX_QUERY_BYTES), (10, 32, 256));
+        assert!(reasons::TOO_MANY_TOPICS.contains(&MAX_TOPICS.to_string()));
         assert_eq!(MAX_ACTIVITY_LIMIT, 50);
         assert_eq!(
             [ACTIVITY_PUSHED, ACTIVITY_BRANCH_CREATED, ACTIVITY_BRANCH_DELETED],
@@ -684,6 +757,18 @@ mod tests {
             ["agent", "person", "unknown"]
         );
         assert!(reasons::PIN_LIMIT.contains(&MAX_PINS.to_string()));
+    }
+
+    /// A peer older than `topics` and `registered_at` sends a row without them.
+    #[test]
+    fn a_repository_row_parses_without_the_added_fields() {
+        let old = serde_json::json!({
+            "id": "a", "name": "games/old", "actions": ["read"], "description": "d", "default_branch": "main",
+            "last_push_at": null, "last_push_by": null, "last_push_handle": null, "locks": 1
+        });
+        let row: Repository = serde_json::from_value(old).unwrap();
+        assert_eq!((row.topics, row.registered_at), (Vec::<String>::new(), None));
+        assert_eq!((row.name.as_str(), row.locks), ("games/old", Some(1)));
     }
 
     #[test]

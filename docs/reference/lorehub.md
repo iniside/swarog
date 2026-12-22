@@ -239,7 +239,7 @@ the record.
 
 The other user ops (`lorehubapi::User`, `api/lorehub/api/src/lib.rs`) take a user token: `lorehub.list`, `lorehub.create`
 and `lorehub.delete` (the last two each write a `lorehub.repository_intents` row first), the member ops, `lorehub.protect` (needs
-`set-protected`) and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the twenty-five review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
+`set-protected`) `lorehub.updateDetails` and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the twenty-five review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
 
 The user op `lorehub.publicList` (`POST /lorehub/public/repositories/list`, `auth = "none"`: no user token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
@@ -247,11 +247,28 @@ signed in: the granted rows on which the anonymous client holds `read`, paged an
 default branch, last push with the pusher's handle, lock count), each with no actions and no pusher id
 (`last_push_by` is `None`, the handle stays). Without
 `LOREHUB_PUBLIC_CLIENT_ID` it answers an empty page.
+`lorehub.publicSearch` (`POST /lorehub/public/repositories/search`, `auth = "none"` too) searches those same
+repositories, asked from authz on every call, so one made private is gone on the next. `query` (at most
+`MAX_QUERY_BYTES`, 256) matches a part of the name, the description or a topic, ignoring case, with `%` and `_` as
+themselves; `topic` is one whole topic; a repository matches both, and an empty one matches all. The latest push comes
+first, never pushed repositories last. The cursor is the `next` of the previous page (`<microseconds>.<repository id>`,
+`-` for never pushed) and belongs to the same `query` and `topic`; `limit` 0 is Invalid, over 100 is clamped. Only
+lorehub's own description is searched and shown: a repository made with Lore's CLI or the admin page is found by
+its name until someone sets its details.
 `lorehub.publicLocks` (`POST /lorehub/public/repositories/{id}/locks/list`, `auth = "none"` too) answers `lorehub.locks`' page
 for a repository the anonymous client reads, each lock with the owner's handle and no owner id (`owner_id` is empty:
 a signed-out reader gets the handle, never the user id); any other repository, and every one without
 `LOREHUB_PUBLIC_CLIENT_ID`, is NotFound (without a configured loreserver every repository is Unavailable first).
 `lorehub.publicUsers` (`POST /lorehub/public/repositories/{id}/users`, `auth = "none"`) answers `lorehub.users`' question for a repository the anonymous client reads, by the same check: one handle per id sent, in the order sent (`""` for an id naming no user), from one accounts lookup, no user id in the answer; any other repository, and every one without `LOREHUB_PUBLIC_CLIENT_ID`, is NotFound. It shares `lorehub.users`' body, so the id checks (at most 256 ids, none empty or over-long) are the same, and the default client policy names it.
+
+`lorehub.updateDetails` (`POST /lorehub/repositories/{id}/details`, `admin` or `owner`) sets the description and the
+topics together, in `lorehub.repositories` only; loreserver's description stays as it was. The call carries the
+description and topics the form was drawn with (`null` for a description never set): the UPDATE compares them with the
+stored ones, so an edit over someone else's change is Conflict and writes nothing. Line endings become LF, in the
+stored text and in the comparison. At most 10 topics, each 1 to 32 of `a` to `z`, `0` to `9` and `-` (not first or last), kept in lower
+case without repeats, in the order given. A `NULL` description was never set; an empty one was cleared. The `list` rows
+carry `topics` and `registered_at`.
+
 `lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
@@ -267,7 +284,7 @@ Operations:
 - A repository registered before the bridge existed emits its whole current state once, on its first reconcile.
 - Schema change: `lorehub.branch_heads`, `lorehub.locks` (with `locked_at`, Lore's lock time), `lorehub.events` and
   `lorehub.billing_snapshots` are created by `migrate`; a local database is dropped and booted fresh, the live host needs a forward migration
-  with the owner's go. `migrate` refuses a `lorehub.locks` without `locked_at` (remedy string: `DROP SCHEMA lorehub CASCADE`, local databases only).
+  with the owner's go. `migrate` refuses a `lorehub.locks` without `locked_at` (remedy string: `DROP SCHEMA lorehub CASCADE`, local databases only). `lorehub.repositories.topics` is added in place by `migrate` (`REPOSITORY_MIGRATIONS`, one `ADD COLUMN IF NOT EXISTS`).
 - Every emitted `lorehub.*` event is also a `lorehub.events` row (repository, topic, branch, actor, the payload as
   `summary`) written in the same transaction; the table has no foreign key, so an unregister keeps its event.
 

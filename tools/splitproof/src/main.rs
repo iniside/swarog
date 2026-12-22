@@ -626,7 +626,7 @@ async fn monolith_parity(
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [WH1m]-[WH8m] webhooks: both sources' declarations, the user ops, fan-out and the worker in-process.
     Box::pin(webhooks_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
-    // [LP1m]-[LP9m] lorehub's user ops on the monolith's own router, every call in-process.
+    // [LP1m]-[LP10m] lorehub's user ops on the monolith's own router, every call in-process.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [AP1m]-[AP3m] profile display settings, own-sessions, and PAT exchange/revocation.
     Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
@@ -6525,7 +6525,7 @@ async fn assertions(
     // webhooks-svc fans them out and its worker checks the creator over authz-svc before it dials.
     Box::pin(webhooks_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
-    // --- [LP1]-[LP9] lorehub's user ops through gateway-svc's describe routes into lorehub-svc, which
+    // --- [LP1]-[LP10] lorehub's user ops through gateway-svc's describe routes into lorehub-svc, which
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList
     // with the API key alone; the lock reads over the fake loreserver's locks the bridge copied.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &g, "")).await;

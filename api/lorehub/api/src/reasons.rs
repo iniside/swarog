@@ -16,6 +16,20 @@ pub const ZERO_LIMIT: &str = "lorehub: zero limit";
 pub const MALFORMED_CURSOR: &str = "lorehub: malformed cursor";
 /// Invalid: the description is over [`crate::MAX_DESCRIPTION_BYTES`] or holds a NUL.
 pub const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository description";
+/// Invalid: a topic that is not 1 to [`crate::MAX_TOPIC_BYTES`] of `a` to `z`, digits and `-`, or that
+/// starts or ends with `-`.
+pub const MALFORMED_TOPIC: &str =
+    "lorehub: a topic is 1 to 32 letters a to z, digits and '-', with no '-' first or last";
+/// Invalid: more than [`crate::MAX_TOPICS`] different topics.
+pub const TOO_MANY_TOPICS: &str = "lorehub: a repository has at most 10 topics";
+/// Invalid: the search query is over [`crate::MAX_QUERY_BYTES`] or holds a NUL.
+pub const MALFORMED_QUERY: &str = "lorehub: malformed search query";
+/// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
+pub const MAY_NOT_EDIT_DETAILS: &str =
+    "lorehub: editing a repository's description and topics needs admin or owner on the repository";
+/// Conflict: the stored description or topics are not the ones the caller was shown.
+pub const DETAILS_CHANGED: &str = "This repository's description or topics changed since the form was shown; \
+     reload it and try again.";
 /// Forbidden: the caller's global role on lorehub lacks `create-repo`.
 pub const MAY_NOT_REGISTER: &str = "lorehub: may not register a repository";
 /// Forbidden: the caller lacks `owner` on the repository.

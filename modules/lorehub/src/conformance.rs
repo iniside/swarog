@@ -11,9 +11,9 @@
 //! Every `lorehubapi::User` probe runs the op on a `LorehubUser` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a user: within the cap `create`,
 //! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
-//! missing loreserver and `list` and `public_list` (as the
+//! missing loreserver and `list`, `public_list` and `public_search` (the last two as the
 //! anonymous client, with no identity) reach authz, each answering
-//! Unavailable, and the member ops, `set_visibility`, `users` and `public_users` (as the anonymous
+//! Unavailable, and the member ops, `update_details`, `set_visibility`, `users` and `public_users` (as the anonymous
 //! client) reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
 
@@ -50,7 +50,16 @@ pub const MAX_NAME_BYTES: usize = lorehubapi::MAX_NAME_BYTES;
 /// A repository description `create` takes.
 #[doc(hidden)]
 pub const MAX_DESCRIPTION_BYTES: usize = lorehubapi::MAX_DESCRIPTION_BYTES;
-/// A `list` and `public_list` cursor.
+/// A topic `update_details` stores and `public_search` filters by.
+#[doc(hidden)]
+pub const MAX_TOPIC_BYTES: usize = lorehubapi::MAX_TOPIC_BYTES;
+/// The most topics one `update_details` call sets.
+#[doc(hidden)]
+pub const MAX_TOPICS: usize = lorehubapi::MAX_TOPICS;
+/// A `public_search` query.
+#[doc(hidden)]
+pub const MAX_QUERY_BYTES: usize = lorehubapi::MAX_QUERY_BYTES;
+/// A `list`, `public_list` and `public_search` cursor.
 #[doc(hidden)]
 pub const MAX_CURSOR_BYTES: usize = lorehubapi::MAX_CURSOR_BYTES;
 /// A handle `add_member` takes.
@@ -171,6 +180,89 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_public_list_cursor_rejected(len: usize) -> bool {
     user_rejected(|p| async move { p.public_list(format!("o:{}", "a".repeat(len - 2)), 10).await })
+}
+
+/// A `len`-byte query with every other field valid.
+#[doc(hidden)]
+pub fn conformance_public_search_query_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.public_search("a".repeat(len), String::new(), String::new(), 10).await })
+}
+
+/// A `len`-byte topic with every other field valid.
+#[doc(hidden)]
+pub fn conformance_public_search_topic_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.public_search(String::new(), "a".repeat(len), String::new(), 10).await })
+}
+
+/// A `len`-byte cursor that parses: a push time padded with zeros and a repository id.
+#[doc(hidden)]
+pub fn conformance_public_search_cursor_rejected(len: usize) -> bool {
+    let cursor = format!("{}.{}", "0".repeat(len.saturating_sub(ID_HEX_BYTES + 1)), id());
+    user_rejected(|p| async move { p.public_search(String::new(), String::new(), cursor, 10).await })
+}
+
+/// `update_details` with valid fields but those given; within every cap it reaches the unreachable
+/// database.
+fn details_rejected(
+    repository: String,
+    description: String,
+    topics: Vec<String>,
+    shown_description: Option<String>,
+    shown_topics: Vec<String>,
+) -> bool {
+    user_rejected(|p| async move {
+        p.update_details(
+            as_user(),
+            repository,
+            description,
+            topics,
+            shown_description,
+            shown_topics,
+        )
+        .await
+    })
+}
+
+/// `count` different valid topics.
+fn distinct_topics(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("t{n}")).collect()
+}
+
+#[doc(hidden)]
+pub fn conformance_update_details_repository_rejected(len: usize) -> bool {
+    details_rejected(hex(len), String::new(), Vec::new(), None, Vec::new())
+}
+
+#[doc(hidden)]
+pub fn conformance_update_details_description_rejected(len: usize) -> bool {
+    details_rejected(id(), "a".repeat(len), Vec::new(), None, Vec::new())
+}
+
+/// One topic of `len` letters.
+#[doc(hidden)]
+pub fn conformance_update_details_topic_rejected(len: usize) -> bool {
+    details_rejected(id(), String::new(), vec!["a".repeat(len)], None, Vec::new())
+}
+
+#[doc(hidden)]
+pub fn conformance_update_details_topic_count_rejected(count: usize) -> bool {
+    details_rejected(id(), String::new(), distinct_topics(count), None, Vec::new())
+}
+
+#[doc(hidden)]
+pub fn conformance_update_details_shown_description_rejected(len: usize) -> bool {
+    details_rejected(id(), String::new(), Vec::new(), Some("a".repeat(len)), Vec::new())
+}
+
+/// One shown topic of `len` letters.
+#[doc(hidden)]
+pub fn conformance_update_details_shown_topic_rejected(len: usize) -> bool {
+    details_rejected(id(), String::new(), Vec::new(), None, vec!["a".repeat(len)])
+}
+
+#[doc(hidden)]
+pub fn conformance_update_details_shown_topic_count_rejected(count: usize) -> bool {
+    details_rejected(id(), String::new(), Vec::new(), None, distinct_topics(count))
 }
 
 /// A `len`-digit repository id; at [`ID_HEX_BYTES`] `members` reaches the unreachable database.

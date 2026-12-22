@@ -26,6 +26,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_remove_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_protect_repository_rejected, ID_HEX_BYTES);
     exact(conformance_set_visibility_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_update_details_repository_rejected, ID_HEX_BYTES);
     exact(conformance_pin_repository_rejected, ID_HEX_BYTES);
     exact(conformance_unpin_repository_rejected, ID_HEX_BYTES);
     exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
@@ -46,6 +47,18 @@ fn every_user_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_create_description_rejected, MAX_DESCRIPTION_BYTES);
     capped(conformance_delete_confirm_name_rejected, MAX_NAME_BYTES);
     capped(conformance_list_cursor_rejected, MAX_CURSOR_BYTES);
+    capped(conformance_public_search_query_rejected, MAX_QUERY_BYTES);
+    capped(conformance_public_search_topic_rejected, MAX_TOPIC_BYTES);
+    capped(conformance_public_search_cursor_rejected, MAX_CURSOR_BYTES);
+    capped(conformance_update_details_description_rejected, MAX_DESCRIPTION_BYTES);
+    capped(conformance_update_details_topic_rejected, MAX_TOPIC_BYTES);
+    capped(conformance_update_details_topic_count_rejected, MAX_TOPICS);
+    capped(
+        conformance_update_details_shown_description_rejected,
+        MAX_DESCRIPTION_BYTES,
+    );
+    capped(conformance_update_details_shown_topic_rejected, MAX_TOPIC_BYTES);
+    capped(conformance_update_details_shown_topic_count_rejected, MAX_TOPICS);
     capped(conformance_add_member_handle_rejected, MAX_HANDLE_BYTES);
     capped(conformance_add_member_role_rejected, MAX_ROLE_BYTES);
     capped(conformance_change_member_user_rejected, MAX_USER_ID_BYTES);

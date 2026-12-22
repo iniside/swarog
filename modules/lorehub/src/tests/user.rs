@@ -417,6 +417,18 @@ pub(super) async fn insert_named(rows: &Inserted, id: &RepositoryId, name: &str)
     rows.insert(id, name, true).await;
 }
 
+/// When the row `id` was registered, as a listing answers it.
+pub(super) async fn registered_at(pool: &PgPool, id: &RepositoryId) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT to_char(registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+         FROM lorehub.repositories WHERE id = $1",
+    )
+    .bind(&id[..])
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 /// `count` locks held in `id` on distinct paths.
 async fn lock_rows(pool: &PgPool, id: &RepositoryId, count: u8) {
     for n in 0..count {
@@ -508,6 +520,8 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
         last_push_by: None,
         last_push_handle: None,
         locks: None,
+        topics: Vec::new(),
+        registered_at: registered_at(&t.pool, &mine).await,
     };
     let page_want = RepositoryPage {
         repositories: vec![want],
@@ -580,6 +594,8 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
         last_push_by: Some("p9".into()),
         last_push_handle: Some("Pusher#0009".into()),
         locks: Some(3),
+        topics: Vec::new(),
+        registered_at: registered_at(&t.pool, &pushed).await,
     };
     assert_eq!(row(&pushed), want);
     let deleted = row(&gone);
@@ -674,6 +690,8 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
         last_push_by: None,
         last_push_handle: Some("Pusher#0009".into()),
         locks: Some(2),
+        topics: Vec::new(),
+        registered_at: registered_at(&t.pool, &public).await,
     };
     assert_eq!(
         page,

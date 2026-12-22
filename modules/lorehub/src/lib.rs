@@ -52,7 +52,8 @@
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
 //! The user op `lorehub.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
 //! rows that client reads, with `lorehub.list`'s fields but no actions and no pusher id (the handle
-//! stays); unset, it answers an empty page. `lorehub.publicLocks` (`auth = "none"` too) pages the locks of
+//! stays); unset, it answers an empty page. `lorehub.publicSearch` (`auth = "none"` too) searches the same rows
+//! (`search.rs`). `lorehub.publicLocks` (`auth = "none"` too) pages the locks of
 //! one repository that client reads; unset, every repository is NotFound. The user op `lorehub.users`
 //! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup;
 //! `lorehub.publicUsers` (`auth = "none"`) answers only their handles, for a repository that client reads.
@@ -71,6 +72,7 @@
 //!
 //! `lorehub.repositories.description` and `default_branch` are copied from the create intent by the
 //! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
+//! `lorehub.updateDetails` (`details.rs`) rewrites the description with the `topics`;
 //! `last_push_at` and `last_push_by` are written from the bridge's stream: the latest push event's
 //! user, kept as the stream hears it, is written with now() before the stream's next reconcile (the
 //! last write wins), never by the reconcile itself, so a first sighting and
@@ -85,6 +87,7 @@
 //! `default_branch`, `last_push_at`, `last_push_by` and `generation` columns, a `lorehub.repository_intents` without
 //! `description` and `default_branch`, and a `lorehub.locks` without `locked_at` (`CREATE TABLE IF NOT
 //! EXISTS` keeps an older table): the remedy is `DROP SCHEMA lorehub CASCADE` and a fresh boot, no data migration.
+//! `topics` is added to an older table in place ([`REPOSITORY_MIGRATIONS`]); `NULL` reads as none.
 
 pub mod conformance;
 
@@ -96,6 +99,7 @@ mod bridge;
 mod catalog;
 mod client;
 mod default_role;
+mod details;
 mod event_log;
 mod grpc;
 mod leader;
@@ -106,6 +110,7 @@ mod pins;
 mod prune;
 mod reconcile;
 mod revisions;
+mod search;
 mod service;
 mod store;
 mod streams;
@@ -141,7 +146,8 @@ CREATE TABLE IF NOT EXISTS lorehub.repositories (
 	default_branch text,
 	last_push_at  timestamptz,
 	last_push_by  text,
-	generation    bigint      NOT NULL DEFAULT nextval('lorehub.repository_generation')
+	generation    bigint      NOT NULL DEFAULT nextval('lorehub.repository_generation'),
+	topics        text[]      DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS lorehub.repository_intents (
@@ -253,6 +259,10 @@ BEGIN
 END;
 $$;"#;
 
+/// Columns added to a live table, which [`SCHEMA_DDL`]'s `CREATE TABLE IF NOT EXISTS` leaves as it is.
+const REPOSITORY_MIGRATIONS: &str =
+    "ALTER TABLE lorehub.repositories ADD COLUMN IF NOT EXISTS topics text[] DEFAULT '{}'";
+
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
 const CLONE_HOST_VAR: &str = "LOREHUB_CLONE_HOST";
@@ -352,6 +362,7 @@ impl Module for Lorehub {
         refuse_stale_tables(pool, "lorehub").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .migration(REPOSITORY_MIGRATIONS)
             .index(
                 "lorehub.events_at_idx",
                 "CREATE INDEX events_at_idx ON lorehub.events (at)",

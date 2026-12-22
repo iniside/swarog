@@ -1,6 +1,6 @@
 //! The user-facing repository ops (`lorehubapi::User`): list, public_list (the rows lorehub's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
-//! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
+//! set_visibility, the search of `search.rs`, the details edit of `details.rs`, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
 //! of `users.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the user's intent in
 //! `lorehub.repository_intents`; loreserver then registers or unregisters the repository with lore,
@@ -26,11 +26,12 @@ use crate::admin::{
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
+use crate::details::Given;
 use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Listed, Page, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID,
     MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, READ, SET_PROTECTED, UNKNOWN_REPOSITORY, ZERO_LIMIT,
 };
-use crate::store::{Creating, Store, CREATE_INTENT, DELETE_INTENT};
+use crate::store::{Creating, Listing, Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
 use lorehubapi::OWNER_ACTION;
 
@@ -164,7 +165,7 @@ impl LorehubUser {
     }
 
     /// `page` as the list ops answer it: each row with what lorehub's own tables keep of it, read in
-    /// one query, and the last pusher's handle from one accounts lookup per page.
+    /// one query.
     pub(crate) async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
         let mut rows: HashMap<_, _> = self
@@ -175,7 +176,18 @@ impl LorehubUser {
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-        let mut pushers: Vec<String> = rows.values().filter_map(|row| row.last_push_by.clone()).collect();
+        let rows = page
+            .repositories
+            .into_iter()
+            .filter_map(|listed| Some((rows.remove(&listed.id)?, listed.permissions)))
+            .collect();
+        Ok(self.shown(rows, page.next.unwrap_or_default()).await)
+    }
+
+    /// `rows`, each with the caller's actions there, as a page: the last pusher's handle comes from
+    /// one accounts lookup per page.
+    pub(crate) async fn shown(&self, rows: Vec<(Listing, Vec<String>)>, next: String) -> RepositoryPage {
+        let mut pushers: Vec<String> = rows.iter().filter_map(|(row, _)| row.last_push_by.clone()).collect();
         pushers.sort();
         pushers.dedup();
         // The list stands without accounts: a failed lookup leaves every handle `None`.
@@ -188,35 +200,40 @@ impl LorehubUser {
                 .ok()
         };
         let bridged = self.bridge.is_some();
-        let repositories = page
-            .repositories
+        let repositories = rows
             .into_iter()
-            .filter_map(|listed| {
-                let row = rows.remove(&listed.id)?;
+            .map(|(row, actions)| {
                 let last_push_handle = row.last_push_by.as_ref().zip(handles.as_ref()).map(|(by, handles)| {
                     handles
                         .get(by)
                         .cloned()
                         .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
                 });
-                Some(Repository {
-                    id: to_hex(&listed.id),
+                Repository {
+                    id: to_hex(&row.id),
                     name: row.name,
-                    actions: listed.permissions,
+                    actions,
                     description: row.description,
                     default_branch: row.default_branch,
                     last_push_at: row.last_push_at,
                     last_push_by: row.last_push_by,
                     last_push_handle,
                     locks: bridged.then(|| u32::try_from(row.locks).unwrap_or(u32::MAX)),
-                })
+                    topics: row.topics,
+                    registered_at: Some(row.registered_at),
+                }
             })
             .collect();
-        Ok(RepositoryPage {
-            repositories,
-            next: page.next.unwrap_or_default(),
-        })
+        RepositoryPage { repositories, next }
     }
+}
+
+/// `page` for a signed-out visitor, who sees the pusher's handle, never the user id behind it.
+pub(crate) fn without_pusher_ids(mut page: RepositoryPage) -> RepositoryPage {
+    for row in &mut page.repositories {
+        row.last_push_by = None;
+    }
+    page
 }
 
 /// A list op's cursor: over [`MAX_CURSOR_BYTES`] is Invalid, an empty one starts at the first page.
@@ -259,12 +276,17 @@ impl lorehubapi::User for LorehubUser {
                 permissions: Vec::new(),
             })
             .collect();
-        let mut page = self.rows(Page { repositories, next }).await?;
-        // A signed-out visitor sees the pusher's handle, never the user id behind it.
-        for row in &mut page.repositories {
-            row.last_push_by = None;
-        }
-        Ok(page)
+        Ok(without_pusher_ids(self.rows(Page { repositories, next }).await?))
+    }
+
+    async fn public_search(
+        &self,
+        query: String,
+        topic: String,
+        cursor: String,
+        limit: u32,
+    ) -> Result<RepositoryPage, Error> {
+        self.search_public(query, topic, cursor, limit).await
     }
 
     async fn create(
@@ -403,6 +425,26 @@ impl lorehubapi::User for LorehubUser {
         shown_role: String,
     ) -> Result<(), Error> {
         self.remove(user(&identity)?, repository, user_id, shown_role).await
+    }
+
+    async fn update_details(
+        &self,
+        identity: Identity,
+        repository: String,
+        description: String,
+        topics: Vec<String>,
+        shown_description: Option<String>,
+        shown_topics: Vec<String>,
+    ) -> Result<(), Error> {
+        let new = Given {
+            description: Some(description),
+            topics,
+        };
+        let shown = Given {
+            description: shown_description,
+            topics: shown_topics,
+        };
+        self.edit_details(user(&identity)?, repository, new, shown).await
     }
 
     /// Mirrors the admin Protection form: the branch is looked up by name in

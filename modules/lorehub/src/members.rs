@@ -17,6 +17,7 @@ use opsapi::Error;
 use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_USER_NAME};
 use crate::catalog::KIND;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
+use crate::store::RepositoryId;
 use crate::user::LorehubUser;
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
 
@@ -45,11 +46,19 @@ fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     })
 }
 
+/// Whether `held` manages the repository's members and details.
+pub(crate) fn may_manage(held: &Actions) -> bool {
+    holds(held, ADMIN_ACTION) || holds(held, OWNER_ACTION)
+}
+
 impl LorehubUser {
-    /// The caller's actions on `repository` (global ones included) and every role of the kind as
-    /// authz stores it, the ones never offered included ([`offered`] picks a role choice).
-    /// NotFound unless the caller reads a granted repository; Forbidden without admin or owner.
-    async fn managed(&self, caller: &Principal, repository: &str) -> Result<(Actions, Vec<RoleInfo>), Error> {
+    /// The id of `repository` and the caller's actions there, global ones included; NotFound unless
+    /// the caller reads a granted repository.
+    pub(crate) async fn held_by_reader(
+        &self,
+        caller: &Principal,
+        repository: &str,
+    ) -> Result<(RepositoryId, Actions), Error> {
         let id = from_hex(repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         let registration = self.store.registration(&id).await.map_err(internal)?;
         if !registration.is_some_and(|r| r.granted) {
@@ -62,7 +71,15 @@ impl LorehubUser {
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
-        if !holds(&held, ADMIN_ACTION) && !holds(&held, OWNER_ACTION) {
+        Ok((id, held))
+    }
+
+    /// The caller's actions on `repository` (global ones included) and every role of the kind as
+    /// authz stores it, the ones never offered included ([`offered`] picks a role choice).
+    /// NotFound unless the caller reads a granted repository; Forbidden without admin or owner.
+    async fn managed(&self, caller: &Principal, repository: &str) -> Result<(Actions, Vec<RoleInfo>), Error> {
+        let (_, held) = self.held_by_reader(caller, repository).await?;
+        if !may_manage(&held) {
             return Err(Error::forbidden(MAY_NOT_MANAGE));
         }
         let roles = self.query.roles(KIND.to_string()).await?;
