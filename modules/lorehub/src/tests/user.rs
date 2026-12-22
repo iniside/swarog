@@ -59,6 +59,8 @@ pub(super) struct UserAuthz {
     actions_asked: Mutex<usize>,
     /// Set: `actions` answers it.
     pub(super) actions_fail: Mutex<Option<Error>>,
+    /// Set: every `actions` notifies the first and waits for the second before it answers.
+    actions_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
 }
 
 impl UserAuthz {
@@ -70,6 +72,13 @@ impl UserAuthz {
     pub(super) fn holds_on(&self, principal: &str, id: &RepositoryId, actions: &[&str]) {
         let actions = actions.iter().map(|action| action.to_string()).collect();
         self.on.lock().unwrap().insert((principal.into(), to_hex(id)), actions);
+    }
+
+    /// Parks every later `actions` call: `asked` fires inside it, `answer` lets it go on.
+    pub(super) fn park_actions(&self) -> (Arc<Notify>, Arc<Notify>) {
+        let gate = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *self.actions_gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     pub(super) fn actions_asked(&self) -> usize {
@@ -187,6 +196,11 @@ impl AuthzQuery for UserAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         assert_eq!(kind, KIND);
         *self.actions_asked.lock().unwrap() += 1;
+        let gate = self.actions_gate.lock().unwrap().clone();
+        if let Some((asked, answer)) = gate {
+            asked.notify_one();
+            answer.notified().await;
+        }
         if let Some(e) = self.actions_fail.lock().unwrap().clone() {
             return Err(e);
         }

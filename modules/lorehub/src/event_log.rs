@@ -1,7 +1,8 @@
 //! The one writer of `lorehub.events`: each `lorehub.*` event lorehub emits is also a row of that table,
 //! written in the transaction that emits it, so the admin pages read the history from lorehub's own
 //! schema, and the webhook the event sends (`webhook_source.rs`) is requested in that transaction
-//! too. `record` is the only place that emits besides the webhooks source declaration; a test fails
+//! too. `record` is the only place that emits besides the webhooks source declaration and the watch notices
+//! (`watch_notices.rs`); a test fails
 //! on an emit anywhere else in `src` (`tests/event_log.rs`).
 //!
 //! The table has no foreign key to `lorehub.repositories`: an unregister deletes the row and emits in

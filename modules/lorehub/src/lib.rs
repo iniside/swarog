@@ -70,6 +70,11 @@
 //! for `lorehub.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).
 //! `lorehub.billing_snapshots` holds the seat counts the billing page reads.
 //!
+//! A push to the default branch and a merge request opened or made ready (`review.opened`,
+//! `review.updated`) queue a `lorehub.watch_notices` row when the repository is watched; a worker
+//! turns it into `lorehub.watch_notified` for the watchers who read the repository then
+//! (`watch_notices.rs`). The `/readyz` check `lorehub-watch-notices` is red when its loop died.
+//!
 //! `lorehub.repositories.description` and `default_branch` are copied from the create intent by the
 //! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
 //! `lorehub.updateDetails` (`details.rs`) rewrites the description with the `topics`;
@@ -118,6 +123,7 @@ mod streams;
 mod token;
 mod user;
 mod users;
+mod watch_notices;
 mod webhook_source;
 
 use std::ffi::OsString;
@@ -231,6 +237,24 @@ CREATE TABLE IF NOT EXISTS lorehub.repository_watches (
 	CONSTRAINT repository_watches_pkey PRIMARY KEY (repository, user_id)
 );
 
+-- What watchers are still to hear of; after_user is the last watcher a sent page covered.
+CREATE TABLE IF NOT EXISTS lorehub.watch_notices (
+	id          text        CONSTRAINT watch_notices_pkey PRIMARY KEY,
+	repository  bytea       NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
+	kind        text        NOT NULL,
+	actor       text,
+	subject     text        NOT NULL,
+	number      bigint      NOT NULL,
+	title       text        NOT NULL,
+	branch_name text        NOT NULL,
+	excluded    text[]      NOT NULL,
+	after_user  text        NOT NULL DEFAULT '',
+	queued_at   timestamptz NOT NULL DEFAULT now(),
+	not_before  timestamptz NOT NULL DEFAULT now(),
+	attempts    integer     NOT NULL DEFAULT 0,
+	claim       uuid
+);
+
 -- Never deleted: an access token issued before the deletion can still call pin or mark after the purge.
 CREATE TABLE IF NOT EXISTS lorehub.purged_users (
 	user_id text CONSTRAINT purged_users_pkey PRIMARY KEY
@@ -331,6 +355,10 @@ pub struct Lorehub {
     /// The pool and bus the webhooks source declaration is emitted on, set by `init`.
     webhooks: OnceLock<(sqlx::PgPool, Arc<bus::Bus>)>,
     webhooks_state: Arc<CatalogState>,
+    /// The watch notice worker, built by `init` and run by `start`.
+    notices: OnceLock<Arc<watch_notices::Notices>>,
+    notices_state: Arc<CatalogState>,
+    notifying: Mutex<Option<JoinHandle<()>>>,
     /// The task re-declaring the webhooks source; apart from `declaring`, which ends once authz
     /// has the declarations, because this one never ends.
     redeclaring: Mutex<Option<JoinHandle<()>>>,
@@ -363,6 +391,9 @@ impl Lorehub {
             default_role_state: Arc::new(CatalogState::new("lorehub default global role not checked yet".into())),
             webhooks: OnceLock::new(),
             webhooks_state: Arc::new(CatalogState::new("lorehub webhooks source not declared yet".into())),
+            notices: OnceLock::new(),
+            notices_state: Arc::new(CatalogState::new("lorehub watch notice loop not started yet".into())),
+            notifying: Mutex::new(None),
             redeclaring: Mutex::new(None),
         }
     }
@@ -562,6 +593,28 @@ impl Module for Lorehub {
             edge::EdgeReg::new(move |server| lorehubrpc::user_rpc::register_server(server, user.clone())),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, lorehubrpc::user_rpc::describe());
+        let _ = self.notices.set(Arc::new(watch_notices::Notices {
+            pool: pool.clone(),
+            bus: ctx.bus().clone(),
+            query: query.clone(),
+            users: directory.clone(),
+            public_client: public_client.clone(),
+            renew_after: watch_notices::RENEW_AFTER,
+        }));
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            catalog::readiness_check(watch_notices::READY_CHECK, self.notices_state.clone()),
+        );
+        ctx.bus().on_tx(
+            watch_notices::REVIEW_OPENED_SUB,
+            &reviewevents::OPENED,
+            watch_notices::on_review_opened,
+        );
+        ctx.bus().on_tx(
+            watch_notices::REVIEW_UPDATED_SUB,
+            &reviewevents::UPDATED,
+            watch_notices::on_review_updated,
+        );
         let default_role_query = query.clone();
         let access = admin::AccessDeps {
             query,
@@ -672,6 +725,13 @@ impl Module for Lorehub {
             webhook_source::keep_declared(&webhooks_state, tokio::time::sleep, declare).await;
         });
         *self.redeclaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(webhooks);
+        let notices = self
+            .notices
+            .get()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("lorehub.init must run before start"))?;
+        let notifying = watch_notices::spawn(notices, self.notices_state.clone());
+        *self.notifying.lock().unwrap_or_else(|e| e.into_inner()) = Some(notifying);
         if let Some(bridge) = self.bridge.get() {
             bridge.start();
         }
@@ -682,8 +742,8 @@ impl Module for Lorehub {
         if let Some(bridge) = self.bridge.get() {
             bridge.stop().await;
         }
-        let tasks =
-            [&self.declaring, &self.redeclaring].map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let tasks = [&self.declaring, &self.redeclaring, &self.notifying]
+            .map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).take());
         for task in tasks.into_iter().flatten() {
             task.abort();
             let _ = task.await;

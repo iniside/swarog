@@ -92,6 +92,11 @@ const NOT_LOGGED: &[(&str, &str)] = &[
          producer's own fact, which that producer's topic already logs",
     ),
     (
+        "lorehub.watch_notified",
+        "names who watches a repository, which is private to them; the push or merge \
+         request it repeats is logged from its own topic",
+    ),
+    (
         "client.deleted",
         "audit was not asked to log client deletes; the topic is a purge signal for \
          the client's grants, not a ledger fact",

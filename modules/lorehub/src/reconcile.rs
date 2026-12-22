@@ -592,6 +592,7 @@ async fn apply_branches(
                     actor: pushed.pushed_by.as_deref(),
                 };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;
+                crate::watch_notices::queue_push_tx(conn, repository, &pushed).await?;
                 emitted += 1;
             }
         }

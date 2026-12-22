@@ -364,6 +364,20 @@ caller's own or the anonymous client's, so any signed-in user stars a public rep
 wanted state, a repeat is Ok, and undoing never needs `read`. Every `Repository` row carries the counts `stars` and
 `watchers`; a user who lost `read` since is still counted, and no answer names who starred or watches.
 
+A watcher gets an inbox row for a push to the default branch and for a merge request opened, or a draft made ready
+(`modules/lorehub/src/watch_notices.rs`). Never for a draft, another branch, their own action, or a merge request they
+author or are a named reviewer of; there is no "merged" notice, since the merge is a push. The reconcile transaction that emits the
+push, or the delivery of `review.opened`/`review.updated` (`lorehub.review-opened.v1`, `lorehub.review-updated.v1`),
+queues one `lorehub.watch_notices` row when the repository has a watcher. A worker (5 s poll, a 60 s lease under a claim
+token) takes the watchers in pages of 100, asks authz who reads the repository now (the anonymous client first: one call
+answers for all) and emits `lorehub.watch_notified` in the transaction that moves the row past the page or deletes it, so
+a crash or a second worker repeats no page. While authz is unreachable the row waits with a backoff (5 s to 5 min) and
+is dropped with a log line after 24 hours. A push whose default branch or whose pusher could not be read gives no notice, or
+one that names no actor and reaches every watcher. The event is private: not in the audit ledger, `lorehub.events` or a
+webhook. `notifications` writes the rows (`repository.pushed`, `repository.merge_request_opened`), deduped on the
+event's `notice_id`, for a merge request its own id. `/readyz` check `lorehub-watch-notices` is red once the
+worker's loop died.
+
 ## Webhooks
 
 lorehub and [review](../../modules/review/src/webhook_source.rs) are webhook sources for kind `lorehub`

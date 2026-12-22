@@ -12,6 +12,9 @@
 //! no pusher, has its first head change emitted with [`BranchPushed::first_push`] set. Both carry
 //! the revisions the change put on the branch ([`PushedRevision`]) and whether the branch is the
 //! repository's default.
+//!
+//! [`WATCH_NOTIFIED`] is addressed to users, not a fact about a repository: it names who watches one, so
+//! nothing but the inbox takes it.
 
 use std::sync::LazyLock;
 
@@ -179,6 +182,42 @@ pub struct RepositoryChanged {
     pub by: String,
 }
 
+/// [`WatchNotified::kind`] of a push to the repository's default branch: `subject` is the new head.
+pub const WATCH_PUSHED: &str = "pushed";
+/// [`WatchNotified::kind`] of a merge request opened or made ready: `subject` is its id.
+pub const WATCH_MERGE_REQUEST_OPENED: &str = "merge_request_opened";
+
+/// The most recipients one [`WatchNotified`] names; a repository with more watchers gets several.
+pub const MAX_WATCH_RECIPIENTS: usize = 100;
+
+/// Something happened in a repository that `recipient_ids` watch. lorehub asked authz for each one's
+/// `read` right before it emitted this, so a consumer writes the inbox rows and calls nobody. Emitted
+/// by the notice worker and never by the change itself, so it reaches no webhook and no activity feed.
+/// A consumer must accept a `kind` it does not know: the set grows additively.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchNotified {
+    /// The notice, the same in every event it is split into and in any repeat of it: a merge request's
+    /// id, or one drawn for the push. With `kind` and the recipient it is a consumer's dedup key.
+    pub notice_id: String,
+    /// [`WATCH_PUSHED`] or [`WATCH_MERGE_REQUEST_OPENED`].
+    pub kind: String,
+    pub repository: String,
+    pub repository_name: String,
+    /// Who did it, never a recipient; empty when unknown.
+    pub actor_handle: String,
+    pub subject: String,
+    /// The merge request's number; 0 for a push.
+    pub number: i64,
+    /// The merge request's title; empty for a push.
+    pub title: String,
+    /// The pushed branch; empty for a merge request.
+    pub branch_name: String,
+    /// At most [`MAX_WATCH_RECIPIENTS`], never empty.
+    pub recipient_ids: Vec<String>,
+}
+
 /// `MinRetention { days: 30 }` on every lorehub topic: the durable log is the DELIVERY path, not
 /// the archive — the authority is the Lore server and `lorehub.repositories`. The history policy
 /// is IMMUTABLE after the first emit.
@@ -205,6 +244,10 @@ pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> = LazyLock
         HistoryPolicy::MinRetention { days: 30 },
     )
 });
+
+/// Retention as [`BRANCH_PUSHED`].
+pub static WATCH_NOTIFIED: LazyLock<EventType<WatchNotified>> =
+    LazyLock::new(|| define("lorehub.watch_notified", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
@@ -338,6 +381,23 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 by: "user-1".to_string(),
             })
             .expect("RepositoryChanged serializes to json"),
+        ),
+        (
+            "lorehub.watch_notified",
+            1,
+            serde_json::to_value(WatchNotified {
+                notice_id: "0b5c1c1e-6a53-4b7e-9d0a-6f3f0f6a1c11".to_string(),
+                kind: WATCH_MERGE_REQUEST_OPENED.to_string(),
+                repository: REPOSITORY.to_string(),
+                repository_name: "games/ashfall".to_string(),
+                actor_handle: "ann#0001".to_string(),
+                subject: "0b5c1c1e-6a53-4b7e-9d0a-6f3f0f6a1c11".to_string(),
+                number: 12,
+                title: "Fix the door".to_string(),
+                branch_name: "main".to_string(),
+                recipient_ids: vec!["user-1".to_string()],
+            })
+            .expect("WatchNotified serializes to json"),
         ),
     ]
 }

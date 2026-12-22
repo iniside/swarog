@@ -96,6 +96,9 @@ pub(crate) struct Fan {
     pub(crate) body: String,
     pub(crate) file: String,
     pub(crate) line: i64,
+    /// What the dedup key names instead of the event, for a fact one user may be sent in more than
+    /// one event; empty for the event id.
+    pub(crate) dedup: String,
 }
 
 impl Fan {
@@ -193,6 +196,7 @@ pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
         body: e.body,
         file: e.file,
         line: e.line,
+        ..Fan::default()
     }
 }
 
@@ -260,7 +264,7 @@ pub(crate) fn merged_fan(e: reviewevents::Merged) -> Fan {
 }
 
 /// One `deliver_or_skip` per recipient, in [`Fan::recipients`] order, all in the handed
-/// transaction. The dedup key `"{event_id}:{user_id}"` makes a redelivery insert nothing,
+/// transaction. The dedup key `"{event_id}:{user_id}"` ([`Fan::dedup`] first when set) makes a redelivery insert nothing,
 /// and stays disjoint from the operator keys (`admin-send-mail-` prefix).
 pub(crate) fn deliver_fan<'a>(
     svc: Arc<Service>,
@@ -268,10 +272,14 @@ pub(crate) fn deliver_fan<'a>(
     fan: Fan,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
-        let event_id = delivery.event_id;
+        let source = if fan.dedup.is_empty() {
+            delivery.event_id
+        } else {
+            &fan.dedup
+        };
         let conn = delivery.tx.downcast::<PgConnection>()?;
         for (user_id, kind) in fan.recipients() {
-            let key = format!("{event_id}:{user_id}");
+            let key = format!("{source}:{user_id}");
             deliver_or_skip(
                 &svc,
                 conn,

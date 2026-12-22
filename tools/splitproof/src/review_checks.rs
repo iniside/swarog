@@ -1,4 +1,4 @@
-//! `[RV1]`-`[RV11]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! `[RV1]`-`[RV11]` and `[RV18]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
 //! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
@@ -60,6 +60,9 @@
 //!   reviewer, edits MR2 -> 403; B's `get` reads back the author's title and description.
 //! - [RV11] B comments on MR2's line 3 on side `old` -> 201; `review.comments` holds `new` for
 //!   RV2's comment and `old` for this one, and the author's `get` of each merge request reads it back.
+//! - [RV18] (`review_watch_checks.rs`) B watches the repository once lorehub's `lorehub.review-opened.v1`
+//!   cursor passed RV1's two merge requests and before RV5's move, which is on its
+//!   default branch, and gets one `repository.pushed` inbox row; A, who does not watch, none.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -498,9 +501,17 @@ async fn checks(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    // A review.opened lorehub takes later would queue B, by then a watcher, a notice of MR2.
+    for (event_id, _) in &opened {
+        if inbox_delivered(pool, "lorehub.review-opened.v1", event_id).await != 1 {
+            bail!("lorehub.review-opened.v1 did not pass review.opened {event_id} within {WAIT:?}");
+        }
+    }
+    let watched = crate::review_watch_checks::watch(ctx, front, &b, &repo).await?;
     fake.set(
         repository,
         Repo {
+            default_branch: Some(main.clone()),
             branches: vec![
                 wire_branch(&main, "main", &m.0),
                 wire_branch(&feature, "feature", &s1.0),
@@ -572,6 +583,9 @@ async fn checks(
         opened_delivered == 1 && b_code == 200 && requested == vec![&want_requested],
         format!("delivered={opened_delivered} code={b_code} rows={b_rows:?}"),
     );
+
+    let head = hex(&m.0);
+    crate::review_watch_checks::assertions(ctx, pool, p, front, tag, (&a, &b), (&repo, &head, watched)).await?;
 
     // ---- [RV7] A mentions B in a comment on MR2 ---------------------------------------------
     // A is MR2's author, so the comment's fan names A as a participant: only the actor rule keeps
@@ -871,11 +885,11 @@ async fn checks(
 }
 
 /// `(kind, subject, actor_handle, repository, title, body)` of one inbox row.
-type Row = (String, String, String, String, String, String);
+pub(super) type Row = (String, String, String, String, String, String);
 
 /// Every row of `user`'s inbox, read as that user through `front`'s `/notifications/list`
 /// (one page: the pass's users hold a handful of rows), with the status.
-async fn inbox(ctx: &Ctx, front: &str, user: &FriendUser) -> Result<(u16, Vec<Row>)> {
+pub(super) async fn inbox(ctx: &Ctx, front: &str, user: &FriendUser) -> Result<(u16, Vec<Row>)> {
     let (code, items, _) = inbox_page(ctx, front, &user.token, "", 50).await?;
     let field = |item: &Value, key: &str| item[key].as_str().unwrap_or_default().to_string();
     let rows = items
@@ -894,10 +908,10 @@ async fn inbox(ctx: &Ctx, front: &str, user: &FriendUser) -> Result<(u16, Vec<Ro
     Ok((code, rows))
 }
 
-/// 1 once notifications' `subscription_id` cursor is at or past `event_id`, else what
+/// 1 once the `subscription_id` cursor (notifications' or lorehub's) is at or past `event_id`, else what
 /// [`cursor_at_or_past`] answers after [`WAIT`]. A delivery commits its inbox rows in the
 /// transaction that moves the cursor, so a 1 means every row of that event is readable.
-async fn inbox_delivered(pool: &PgPool, subscription_id: &str, event_id: &str) -> i64 {
+pub(super) async fn inbox_delivered(pool: &PgPool, subscription_id: &str, event_id: &str) -> i64 {
     let deadline = Instant::now() + WAIT;
     loop {
         let at = cursor_at_or_past(pool, subscription_id, event_id).await;

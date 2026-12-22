@@ -417,6 +417,7 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
 }
 
 mod pushed_revisions;
+mod watched;
 mod webhooks;
 
 /// A created branch is no `lorehub.branch_pushed` event, and no reconcile writes the row's last push:

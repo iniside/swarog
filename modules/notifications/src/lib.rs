@@ -23,6 +23,9 @@ mod service;
 mod store;
 #[cfg(test)]
 mod tests;
+mod watch;
+#[cfg(test)]
+mod watch_tests;
 
 use store::*;
 
@@ -289,6 +292,13 @@ impl Module for NotificationsModule {
             move |delivery, e: reviewevents::Merged| {
                 review::deliver_fan(review_merged_svc.clone(), delivery, review::merged_fan(e))
             },
+        );
+
+        let watch_svc = svc.clone();
+        ctx.bus().on_tx(
+            watch::WATCH_NOTIFIED_SUB,
+            &lorehubevents::WATCH_NOTIFIED,
+            move |delivery, e: lorehubevents::WatchNotified| watch::on_watch_notified(watch_svc.clone(), delivery, e),
         );
 
         let prune: Arc<dyn bus::TxHandler> = Arc::new(projection::PruneHandler { retention_days });

@@ -44,6 +44,9 @@ webhooksevents = { workspace = true }
 accountsevents = { workspace = true }
 # The scheduler EVENT contract only: the `lorehub.events` prune is a raw sink on `scheduler.fired`.
 schedulerevents = { workspace = true }
+# The review EVENT contract only: `review.opened` and `review.updated` queue a notice for the
+# repository's watchers (`watch_notices.rs`); review itself asks lorehub, never the reverse.
+reviewevents = { workspace = true }
 # `lorehub.events` keeps each emitted event's payload as its summary (`event_log.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
