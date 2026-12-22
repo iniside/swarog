@@ -24,6 +24,7 @@
     .tbl td.mr { padding-top: 6px; padding-bottom: 6px; height: auto; white-space: normal; }
     .lbl-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); color: var(--text-2); background: var(--panel-2); }
     .mr-head h1 { font-size: 18px; letter-spacing: -.01em; }
+    .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 6px; display: flex; gap: 8px; }
     .side-sec { padding: 12px 14px; border-bottom: 1px solid var(--border); }
     .side-sec:last-child { border-bottom: 0; }
     .side-sec .k { font-size: 11.5px; color: var(--text-3); font-weight: 500; margin-bottom: 6px; display: flex; }
@@ -142,6 +143,10 @@ lore push</pre></div></div>
             </dl>
           </div>
         </div>
+      </div>
+      <h2 style="margin: 28px 0 8px; font-size: 15px">Merge box states, signed out</h2>
+      <div class="stack" style="gap: 14px">
+        <div><div class="state-label">Waiting for code owners<span class="dim" style="text-transform: none; letter-spacing: 0">a public request, signed out</span></div><div class="mbox"><div class="mbox-head"><span class="mbox-ico warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg></span><div class="grow"><div class="mbox-title">Not ready to merge</div><div class="mbox-detail">Waiting for code owners.</div></div></div><div class=mbox-checks><div class="mbox-check ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg><span class="grow" style="min-width: 0">No conflicts with <span class=ref>main</span></span></div><div class="mbox-check ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg><span class="grow" style="min-width: 0">1 approval</span></div><div class="mbox-check warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg><span class="grow" style="min-width: 0">Code owners are awaited</span></div><div class="mbox-check ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg><span class="grow" style="min-width: 0">No changes requested</span></div></div></div></div>
       </div>
       <h2 style="margin: 28px 0 8px; font-size: 15px">Checks panel states</h2>
       <div class="stack" style="gap: 14px">
