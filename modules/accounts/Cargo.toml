@@ -28,6 +28,8 @@ accountsevents = { workspace = true }
 mailevents = { workspace = true }
 # The unread-mail counter rides core/metrics' registry.
 metrics = { workspace = true }
+# The characters a profile, an email and a public name refuse because no reader sees them.
+invisiblechars = { workspace = true }
 prometheus = { workspace = true }
 # The shape of a repository's `resource_id`, which a personal access token that reports must name.
 lorehubapi = { workspace = true }

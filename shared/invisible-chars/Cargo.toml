@@ -6,6 +6,6 @@ license.workspace = true
 publish = false
 
 # Which characters show nothing or reorder the text around them, read by the modules that refuse them
-# in input (review, shipping). A shared/ crate: no workspace crate, no tokio, tonic or sqlx (archcheck
+# in input (accounts, review, shipping). A shared/ crate: no workspace crate, no tokio, tonic or sqlx (archcheck
 # rule 24).
 [dependencies]

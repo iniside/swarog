@@ -7,22 +7,34 @@ use sqlx::PgConnection;
 use super::agents::suspended_sql;
 use super::Store;
 
-/// What a one-time token may be spent on. The table accepts `email_verification` too.
+/// What a one-time token may be spent on.
 #[derive(Clone, Copy)]
 pub(crate) enum Purpose {
     PasswordReset,
+    EmailVerification,
 }
 
 impl Purpose {
     const fn name(self) -> &'static str {
         match self {
             Purpose::PasswordReset => "password_reset",
+            Purpose::EmailVerification => "email_verification",
         }
     }
 
     pub(crate) const fn ttl_minutes(self) -> i32 {
         match self {
             Purpose::PasswordReset => 30,
+            Purpose::EmailVerification => 24 * 60,
+        }
+    }
+
+    /// Up to how many mails of a window one of this purpose may be. A verification leaves the last place to a
+    /// reset, so nobody can spend an address's quota without a reset link reaching its owner.
+    pub(crate) const fn quota(self) -> i32 {
+        match self {
+            Purpose::PasswordReset => QUOTA,
+            Purpose::EmailVerification => QUOTA - 1,
         }
     }
 }
@@ -53,6 +65,11 @@ CREATE TABLE IF NOT EXISTS accounts.address_quotas (
 	requests          integer     NOT NULL
 );"#;
 
+/// Ends the user's older token of the same purpose.
+const REPLACE_TOKEN_SQL: &str = "ON CONFLICT (user_id, purpose) DO UPDATE \
+    SET token_digest = EXCLUDED.token_digest, email = EXCLUDED.email, \
+        created_at = now(), expires_at = EXCLUDED.expires_at";
+
 fn token_digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
@@ -72,10 +89,15 @@ pub(crate) struct Admitted {
 }
 
 impl Store {
-    /// Counts one request for a mail to `email` (normalised); `None` when its quota is spent. The row stays
+    /// Counts one request for a mail to `email` (normalised); `None` when `purpose` has no quota left. The row stays
     /// locked until the caller's transaction ends, so requests for one address run one by one. It is the first
     /// lock of that transaction, before any user row.
-    pub async fn admit_mail_tx(&self, conn: &mut PgConnection, email: &str) -> Result<Option<Admitted>, sqlx::Error> {
+    pub async fn admit_mail_tx(
+        &self,
+        conn: &mut PgConnection,
+        purpose: Purpose,
+        email: &str,
+    ) -> Result<Option<Admitted>, sqlx::Error> {
         let contract = mailevents::SEND_REQUESTED.contract();
         let mail_is_read: Option<bool> = sqlx::query_scalar(
             "INSERT INTO accounts.address_quotas AS q (address_digest, window_started_at, requests) \
@@ -89,7 +111,7 @@ impl Store {
              RETURNING asyncevents.has_subscriber($4, $5)",
         )
         .bind(address_digest(email))
-        .bind(QUOTA)
+        .bind(purpose.quota())
         .bind(QUOTA_WINDOW_MINUTES)
         .bind(contract.topic)
         .bind(contract.version as i32)
@@ -114,9 +136,7 @@ impl Store {
                     FOR KEY SHARE OF u) \
              INSERT INTO accounts.one_time_tokens AS t (user_id, purpose, token_digest, email, expires_at) \
              SELECT id, $3, $4, $2, now() + make_interval(mins => $5) FROM account \
-             ON CONFLICT (user_id, purpose) DO UPDATE \
-                SET token_digest = EXCLUDED.token_digest, email = EXCLUDED.email, \
-                    created_at = now(), expires_at = EXCLUDED.expires_at \
+             {REPLACE_TOKEN_SQL} \
              RETURNING coalesce((SELECT c.language FROM accounts.customer_profiles c \
                                   WHERE c.user_id = t.user_id), '')",
             suspended = suspended_sql("u.id"),
@@ -129,6 +149,29 @@ impl Store {
             .bind(Purpose::PasswordReset.ttl_minutes())
             .fetch_optional(conn)
             .await
+    }
+
+    /// Stores `token` as the one that verifies `email` for `user_id`, whose row the caller has locked.
+    pub async fn put_verification_token_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        email: &str,
+        token: &str,
+    ) -> Result<(), sqlx::Error> {
+        let sql = format!(
+            "INSERT INTO accounts.one_time_tokens (user_id, purpose, token_digest, email, expires_at) \
+             VALUES ($1::uuid, $2, $3, $4, now() + make_interval(mins => $5)) {REPLACE_TOKEN_SQL}"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(user_id)
+            .bind(Purpose::EmailVerification.name())
+            .bind(token_digest(token))
+            .bind(email)
+            .bind(Purpose::EmailVerification.ttl_minutes())
+            .execute(conn)
+            .await?;
+        Ok(())
     }
 
     /// Whose live token this is, with the emails that user signs in with, spending nothing.

@@ -1,8 +1,9 @@
 //! The shop page's session routes under `/accounts/session`: register, sign in, guest, refresh, sign
-//! out, change the password and set a forgotten one by mail. A session is answered as its access token only; the
+//! out, change the password, set a forgotten one and verify the contact email by mail. A session is answered as its access token only; the
 //! refresh token is an HttpOnly cookie scoped to these routes, so no script ever holds it. They exist only when `ACCOUNTS_SHOP_*` is set
 //! ([`ShopConfig`]). [`guard`] wraps every route of [`router`].
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,13 +19,13 @@ use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use opsapi::{Error, Status};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::revoke::end_login;
 use super::token::has_content_type;
 use super::{cookie_at, security_headers, well_formed_token, LoginLimiter};
 use crate::epic_oauth::bearer;
-use crate::service_customer::is_email;
+use crate::service_customer::{is_email, is_hidden};
 use crate::service_reset::dead_link;
 use crate::{guest, normalize_email, oidc, store, LoginClient, RefreshPresenter, Service, INVALID_CLIENT};
 
@@ -36,9 +37,9 @@ pub(crate) const MARKER_HEADER: &str = "x-swarog-session";
 const MAX_BODY_BYTES: usize = 8 * 1024;
 /// A link in a mail stays well inside a mail's own limits.
 const MAX_BASE_URL_BYTES: usize = 1024;
-/// How many reset requests are worked on at once, and how long one may take.
-const RESET_SLOTS: usize = 8;
-const RESET_BUDGET: Duration = Duration::from_secs(10);
+/// How many mails of one kind are worked on at once, and how long one may take.
+const MAIL_SLOTS: usize = 8;
+const MAIL_BUDGET: Duration = Duration::from_secs(10);
 
 const CLIENT_ID_ENV: &str = "ACCOUNTS_SHOP_CLIENT_ID";
 const ORIGINS_ENV: &str = "ACCOUNTS_SHOP_ORIGINS";
@@ -135,6 +136,7 @@ struct Shop {
     limiter: Arc<LoginLimiter>,
     config: ShopConfig,
     reset_slots: Arc<Semaphore>,
+    verification_slots: Arc<Semaphore>,
 }
 
 /// Every session route, behind [`guard`]. A layer wraps only the routes added before it, so a new route goes
@@ -145,7 +147,8 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         cookie_secure,
         limiter,
         config,
-        reset_slots: Arc::new(Semaphore::new(RESET_SLOTS)),
+        reset_slots: Arc::new(Semaphore::new(MAIL_SLOTS)),
+        verification_slots: Arc::new(Semaphore::new(MAIL_SLOTS)),
     });
     Router::new()
         .route("/accounts/session/register", post(register))
@@ -156,6 +159,11 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         .route("/accounts/session/password", post(change_password))
         .route("/accounts/session/password/reset-request", post(request_reset))
         .route("/accounts/session/password/reset", post(reset_password))
+        .route(
+            "/accounts/session/email/verification-request",
+            post(request_verification),
+        )
+        .route("/accounts/session/email/verification", post(verify_email))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(shop.clone(), guard))
         .layer(middleware::from_fn(security_headers))
@@ -242,6 +250,26 @@ fn held_token(jar: &CookieJar) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Runs `work`, which writes a mail, after the answer that started it: nothing it finds can delay or change that
+/// answer. A task lost to a restart sends nothing, and the customer asks again.
+fn mail_later(
+    slot: OwnedSemaphorePermit,
+    what: &'static str,
+    work: impl Future<Output = Result<(), Error>> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        let _slot = slot;
+        match tokio::time::timeout(MAIL_BUDGET, work).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if e.status == Status::Internal => {
+                tracing::error!(err = %e, "shop {what} failed: no mail was sent");
+            }
+            Ok(Err(e)) => tracing::info!(reason = %e, "shop {what}: no mail was sent"),
+            Err(_) => tracing::error!("shop {what} took over {MAIL_BUDGET:?}: no mail was sent"),
+        }
+    });
+}
+
 /// The answer to a sign-in or a refresh: the session without its refresh token.
 #[derive(Serialize)]
 struct SignedIn {
@@ -296,6 +324,26 @@ impl Shop {
         self.answer(session)
     }
 
+    /// The user whose access token the request bears.
+    async fn caller(&self, what: &str, headers: &HeaderMap) -> Result<String, Error> {
+        let not_signed_in = || Error::unauthorized("not signed in");
+        let token = bearer(headers).ok_or_else(not_signed_in)?;
+        match self.svc.tokens.verify_access(&token).await {
+            Ok(claims) => Ok(claims.ok_or_else(not_signed_in)?.sub),
+            Err(e) => {
+                tracing::error!("shop {what}: access token verification failed: {e:#}");
+                Err(Error::unavailable("try again"))
+            }
+        }
+    }
+
+    fn mail_verification_later(self: &Arc<Self>, slot: OwnedSemaphorePermit, what: &'static str, user_id: String) {
+        let shop = self.clone();
+        mail_later(slot, what, async move {
+            shop.svc.mail_verification_link(&user_id, &shop.config.base_url).await
+        });
+    }
+
     /// Mints through `mint` for the shop's client, recording the caller's browser and address.
     async fn mint<F>(&self, what: &str, peer: SocketAddr, headers: &HeaderMap, jar: &CookieJar, mint: F) -> Response
     where
@@ -347,7 +395,15 @@ struct ResetBody {
 }
 
 #[derive(Deserialize)]
+struct VerifyBody {
+    token: String,
+}
+
+#[derive(Deserialize)]
 struct EmptyBody {}
+
+/// Part of many emoji, and the one invisible character a public name may hold.
+const EMOJI_JOINER: char = '\u{200d}';
 
 /// The public name of a new customer: the one given, else a neutral one. A name holding the email is
 /// refused, since other users see it.
@@ -356,15 +412,23 @@ fn public_name(given: &str, email: &str) -> Result<String, Error> {
     if name.is_empty() {
         return Ok(format!("customer:{}", oidc::short_id(&guest::new_subject())));
     }
-    if name.chars().any(char::is_control) {
-        return Err(Error::invalid("display name cannot contain control characters"));
+    if name.chars().any(|c| c != EMOJI_JOINER && is_hidden(c)) {
+        return Err(Error::invalid(
+            "display name cannot contain control or invisible characters",
+        ));
     }
-    if name.to_ascii_lowercase().contains(email) {
+    let seen = name.replace(EMOJI_JOINER, "");
+    if seen.trim().is_empty() {
+        return Err(Error::invalid("display name cannot be invisible"));
+    }
+    if seen.to_ascii_lowercase().contains(email) {
         return Err(Error::invalid("display name cannot contain the email"));
     }
     Ok(name.to_string())
 }
 
+/// Registers and signs in. The contact email's verification mail is written after the account is, by a task of
+/// its own, so it can neither fail nor delay the registration.
 async fn register(
     State(shop): State<Arc<Shop>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -388,7 +452,13 @@ async fn register(
         Err(e) => return refused("register", e),
     };
     shop.mint("register", peer, &headers, &jar, async |client| {
-        shop.svc.register_for(email, form.password, name, client).await
+        let session = shop.svc.register_for(email, form.password, name, client).await?;
+        const MAIL: &str = "registration mail";
+        match shop.verification_slots.clone().try_acquire_owned() {
+            Ok(slot) => shop.mail_verification_later(slot, MAIL, session.user_id.clone()),
+            Err(_) => tracing::warn!("shop {MAIL}: too many at once, no mail was sent"),
+        }
+        Ok(session)
     })
     .await
 }
@@ -489,16 +559,9 @@ async fn change_password(
     if !shop.limiter.allow(peer, &headers) {
         return limited();
     }
-    let Some(token) = bearer(&headers) else {
-        return not_signed_in();
-    };
-    let caller = match shop.svc.tokens.verify_access(&token).await {
-        Ok(Some(claims)) => claims.sub,
-        Ok(None) => return not_signed_in(),
-        Err(e) => {
-            tracing::error!("shop {WHAT}: access token verification failed: {e:#}");
-            return refusal(StatusCode::SERVICE_UNAVAILABLE, Status::Unavailable, "try again");
-        }
+    let caller = match shop.caller(WHAT, &headers).await {
+        Ok(caller) => caller,
+        Err(e) => return refused(WHAT, e),
     };
     let form: PasswordBody = match parse(&body) {
         Ok(form) => form,
@@ -513,8 +576,7 @@ async fn change_password(
 }
 
 /// Asks for a mail with a reset link. The answer is the same for every address, and it is given before any work on
-/// the address starts: a task does that work, so nothing about an account can delay or change the answer. A task
-/// lost to a restart sends nothing, and the customer asks again.
+/// the address starts.
 async fn request_reset(
     State(shop): State<Arc<Shop>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -536,16 +598,63 @@ async fn request_reset(
     let Ok(slot) = shop.reset_slots.clone().try_acquire_owned() else {
         return refused(WHAT, Error::unavailable("too many reset requests"));
     };
-    tokio::spawn(async move {
-        let _slot = slot;
-        let work = shop.svc.mail_reset_link(&email, &shop.config.base_url);
-        match tokio::time::timeout(RESET_BUDGET, work).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::error!(err = %e, "shop {WHAT} failed: no mail was sent"),
-            Err(_) => tracing::error!("shop {WHAT} took over {RESET_BUDGET:?}: no mail was sent"),
-        }
+    mail_later(slot, WHAT, async move {
+        shop.svc.mail_reset_link(&email, &shop.config.base_url).await
     });
     StatusCode::ACCEPTED.into_response()
+}
+
+/// Asks for a mail that verifies the bearer's contact email. A refusal is about the bearer's own profile. That the
+/// address has no quota left is not told: it would show that someone else, its owner perhaps, asked for mails.
+async fn request_verification(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "verification request";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let caller = match shop.caller(WHAT, &headers).await {
+        Ok(caller) => caller,
+        Err(e) => return refused(WHAT, e),
+    };
+    if let Err(e) = parse::<EmptyBody>(&body) {
+        return refused(WHAT, e);
+    }
+    if let Err(e) = shop.svc.check_verifiable(&caller).await {
+        return refused(WHAT, e);
+    }
+    let Ok(slot) = shop.verification_slots.clone().try_acquire_owned() else {
+        return refused(WHAT, Error::unavailable("too many verification requests"));
+    };
+    shop.mail_verification_later(slot, WHAT, caller);
+    StatusCode::ACCEPTED.into_response()
+}
+
+/// Verifies a contact email through a mailed token. It needs no session: the link may open in another browser.
+async fn verify_email(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "email verification";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let form: VerifyBody = match parse(&body) {
+        Ok(form) => form,
+        Err(e) => return refused(WHAT, e),
+    };
+    if !well_formed_token(&form.token) {
+        return refused(WHAT, dead_link());
+    }
+    match shop.svc.verify_email_by_token(&form.token).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => refused(WHAT, e),
+    }
 }
 
 /// Sets a new password through a mailed token and signs nobody in. The cookie stays as it is: it may be another

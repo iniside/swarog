@@ -89,7 +89,7 @@ async fn a_password_the_rule_would_refuse_still_signs_in() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let mut statuses = Vec::new();
     for stored in ["pw", "AbcdefghijKlmnopqrst"] {
         store_password(&svc, &user, stored).await;
@@ -107,7 +107,7 @@ async fn a_change_ends_every_session_and_answers_a_new_one() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
     let elsewhere = svc.login(email.clone(), PW.into(), test_client()).await.unwrap();
     let browser = svc.store.create_browser_session(&user).await.unwrap().unwrap();
@@ -144,7 +144,7 @@ async fn a_refused_change_says_why_and_changes_nothing() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
     let guest = post(&base, "guest", None, json!({})).await;
     let token = here.field("token");
@@ -196,7 +196,7 @@ async fn a_wrong_current_password_spends_the_sign_in_bucket() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve_for(&svc, TEST_CLIENT_ID, 3).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let token = here.field("token");
     let mut statuses = Vec::new();
     for _ in 0..3 {
@@ -214,7 +214,7 @@ async fn an_account_with_two_sign_in_emails_gets_one_password() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let (first, second) = (email(), email());
-    let here = register(&base, &first).await;
+    let here = register(&pool, &base, &first).await;
     let user = here.field("user_id");
     sqlx::query(
         "INSERT INTO accounts.identities (provider, subject, user_id, secret_hash) \
@@ -244,7 +244,7 @@ async fn a_change_never_overwrites_a_reset() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
 
     let mut reset = pool.begin().await.unwrap();
@@ -282,7 +282,7 @@ async fn a_refresh_and_a_sign_in_beside_a_change_leave_no_session() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
     let verified = svc.verify_password(&email, PW.into()).await.unwrap();
 

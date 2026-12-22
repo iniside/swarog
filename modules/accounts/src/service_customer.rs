@@ -7,12 +7,8 @@ use opsapi::{Error, Identity};
 use crate::store::customer::CustomerRow;
 use crate::{account_suspended, email_within_cap, internal, normalize_email, store, Service};
 
-/// Whether `c` is a control character or one that shows nothing or reorders the text around it, such as a
-/// zero-width space or a right-to-left override.
-fn is_hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+pub(crate) fn is_hidden(c: char) -> bool {
+    c.is_control() || invisiblechars::is_invisible(c)
 }
 
 /// Whether `s`, already normalised, is one bare email address: no name, list, quoting or space.
@@ -81,6 +77,13 @@ impl CustomerRow {
     pub(crate) fn contact(&self) -> &str {
         self.sign_in_email().unwrap_or(&self.contact_email)
     }
+
+    /// When the contact email was verified. The saved time is about the saved address, which may be another one.
+    pub(crate) fn verified_at(&self) -> Option<&str> {
+        self.email_verified_at
+            .as_deref()
+            .filter(|_| self.contact() == self.contact_email)
+    }
 }
 
 impl Service {
@@ -128,7 +131,7 @@ impl accountsapi::CustomerProfile for Service {
         let row = self.customer_row(&self.store.pool, pid).await?;
         let read_only = row.sign_in_email().is_some();
         let contact_email = row.contact().to_string();
-        let verified_at = row.email_verified_at.filter(|_| contact_email == row.contact_email);
+        let verified_at = row.verified_at().map(str::to_string);
         let details = CustomerDetails {
             contact_email,
             first_name: row.first_name,

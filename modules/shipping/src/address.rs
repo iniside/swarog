@@ -34,6 +34,9 @@ fn required(value: &str, field: &str, cap: usize) -> Result<(), Error> {
     if value.is_empty() || value.len() > cap {
         return Err(Error::invalid(format!("{field} must be 1..={cap} bytes")));
     }
+    if value.trim().is_empty() {
+        return Err(Error::invalid(format!("{field} must not be blank")));
+    }
     visible(value, field)
 }
 

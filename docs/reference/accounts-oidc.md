@@ -264,7 +264,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /accounts/session/register` | `email`, `password`, optional `display_name` | 200 and the cookie; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email |
+| `POST /accounts/session/register` | `email`, `password`, optional `display_name` | 200 and the cookie; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email. A verification mail follows on its own (below) |
 | `POST /accounts/session/login` | `email`, `password` | 200 and the cookie; one 401 for an unknown email and a wrong password |
 | `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
@@ -272,6 +272,8 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer or a suspended account, 403 for a wrong current password, 409 for an account without a password |
 | `POST /accounts/session/password/reset-request` | `email` | 202 with no body, whoever the address belongs to; 400 for what is not an email |
 | `POST /accounts/session/password/reset` | `token`, `new_password` | 204 and no session. 400 for a password the rule refuses, which leaves the token usable; 404 for a token that is used, replaced, expired or unknown |
+| `POST /accounts/session/email/verification-request` | `{}`, and the access token as the bearer | 202 with no body, also when the address has had its mails. 400 for a profile without a contact email or with one no mail can go to, 401 for the bearer or a suspended account, 403 for an agent, 409 when it is verified already |
+| `POST /accounts/session/email/verification` | `token` | 204; needs no bearer, so the link works in any browser. One 404 for every token that verifies nothing |
 
 - A 200 is `{user_id, token, access_expires_in_secs}`; an error is the operations' `{status, err}`.
 - A request needs one `Origin` from the list and the header `X-Swarog-Session: 1` (else 403), and
@@ -285,7 +287,8 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 - A new sign-in ends the session the browser held. The page finds its own session in `listSessions` by the `sid` of its
   access token.
 - No answer of the password routes clears the cookie; after a reset `refresh` does, since the session is over.
-- Without a `display_name` the public name is `customer:<random>`; one that contains the email is refused.
+- Without a `display_name` the public name is `customer:<random>`; one that contains the email, or a control or invisible
+  character other than the emoji joiner (U+200D), is refused.
 
 ### Reset by mail
 
@@ -297,12 +300,26 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 - The request is answered before its work starts, so neither the answer nor its time tells whether the address has an account.
   The work counts the address, stores the token (`accounts.one_time_tokens`, a digest) and appends `mail.send_requested` in one
   transaction. Only an account that signs in with that email and a password, and is not suspended, gets a mail.
-- One address may be asked for 3 mails in 30 minutes, known or not (`accounts.address_quotas`, a digest of the address);
-  a request over that is answered alike and sends nothing. `accounts-sessions-prune` removes old tokens and counts.
+- One address may be asked for 3 mails in 30 minutes, resets and verifications together, known or not
+  (`accounts.address_quotas`, a digest of the address). A verification is sent only as one of the first 2, so the last place
+  is always a reset's and nobody can lock an owner out of theirs by asking for verifications. A request over that is answered alike and sends nothing. `accounts-sessions-prune` removes old tokens and counts.
 - The mail is plain text in the profile's language, English when none is set.
 - The deployment needs the `mail` module (`profile-shop` has it, `mail-svc` in a split). When no module reads the command,
   the answer stays the same and nothing is sent: every counted request logs an error and adds to `accounts_mail_unread_total`. With `mail`
   but no `MAIL_PROVIDER`, `/readyz` is red.
+
+### Email verification by mail
+
+- The link in the mail is `<ACCOUNTS_SHOP_BASE_URL>#/verify?token=<43 characters>`, for example
+  `https://shop.example/kovan/#/verify?token=...`: the hash route `/verify`, whose page posts the token.
+- The shop's `register` route sends one after the account exists, and a signed-in customer asks for one. The registration
+  neither waits for the mail nor fails with it. The `register` operation, which other hosts use, sends none.
+- A token lives 24 hours and works once. A newer one ends it, and so does every write of the password: a customer who changes
+  or resets the password before opening the link asks for a new mail, unless the reset verified the address itself.
+- It verifies the address only while that is still the contact email of the profile, also when the profile has no row yet.
+- Any customer may verify the contact email of their profile, a guest included. It proves who reads the mailbox and nothing
+  else: the address does not become a sign-in email, and another account that signs in with it is neither told nor changed.
+- The limit per address, the mail's language and a deployment without `mail` are as for a reset.
 
 ## Customer profile
 
@@ -311,7 +328,8 @@ replace the caller's own contact email, first and last name, phone and language 
 empty, an account without a row included.
 
 - An account that signs in with an email has that one as its contact email (the oldest of several) and cannot change it here:
-  `contact_email_read_only`. Any other account, a guest or one made through Google, sets its own, which is not verified.
+  `contact_email_read_only`. Any other account, a guest or one made through Google, sets its own, which is not
+  verified until a mailed link proves it.
 - `contact_email_verified_at` is the time the owner proved the address; a changed address loses it.
 - A body without `details`, a control character and one that is invisible or changes the text direction are a 400.
 - An agent has no profile (403). Deleting the account deletes the row.

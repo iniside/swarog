@@ -151,7 +151,7 @@ async fn a_malformed_entry_is_refused_and_changes_nothing() {
     let me = user();
     let saved = add(&k, &me, "home", false).await;
 
-    let cases: [fn(&mut AddressEntry); 8] = [
+    let cases: [fn(&mut AddressEntry); 10] = [
         |e| e.label = "a".repeat(MAX_ADDRESS_LABEL_BYTES + 1),
         |e| e.label = "ho\u{200b}me".into(),
         |e| e.label = "ho\nme".into(),
@@ -160,6 +160,8 @@ async fn a_malformed_entry_is_refused_and_changes_nothing() {
         |e| e.address.city = "\u{202e}awazsraW".into(),
         |e| e.address.line2 = "\u{feff}".into(),
         |e| e.address.country = "pl".into(),
+        |e| e.address.line1 = "   ".into(),
+        |e| e.address.postal_code = " ".into(),
     ];
     for (i, spoil) in cases.into_iter().enumerate() {
         let mut bad = entry("new", true);

@@ -6,13 +6,14 @@ use accountsapi::Profile as _;
 use serde_json::json;
 
 use super::hosted_login::{client, set_cookie};
+use super::password_reset::{forget, until_counted};
 use super::refresh::set_used_at_offset;
 use super::*;
 use crate::web::shop::{self, ShopConfig, MARKER_HEADER, REFRESH_COOKIE};
 
 const ORIGIN: &str = "https://shop.test";
 const AGENT: &str = "KovanBrowser/1.0";
-const ROUTES: [&str; 8] = [
+const ROUTES: [&str; 10] = [
     "register",
     "login",
     "guest",
@@ -21,6 +22,8 @@ const ROUTES: [&str; 8] = [
     "password",
     "password/reset-request",
     "password/reset",
+    "email/verification-request",
+    "email/verification",
 ];
 
 fn config(client_id: &str) -> ShopConfig {
@@ -133,7 +136,9 @@ pub(super) fn email() -> String {
     format!("shop-{}@test.local", suffix()).to_lowercase()
 }
 
-pub(super) async fn register(base: &str, email: &str) -> Answer {
+/// Registers `email` through the route and waits for the mail that follows, then removes every trace of it, so a
+/// test starts with an account nobody asked a mail for.
+pub(super) async fn register(pool: &PgPool, base: &str, email: &str) -> Answer {
     let answer = post(
         base,
         "register",
@@ -142,6 +147,13 @@ pub(super) async fn register(base: &str, email: &str) -> Answer {
     )
     .await;
     assert_eq!(answer.status, 200, "{}", answer.text);
+    until_counted(pool, email).await;
+    forget(pool, email).await;
+    sqlx::query("DELETE FROM accounts.one_time_tokens WHERE user_id = $1::uuid")
+        .bind(answer.field("user_id"))
+        .execute(pool)
+        .await
+        .unwrap();
     answer
 }
 
@@ -240,7 +252,7 @@ async fn the_guard_refuses_a_foreign_origin_a_missing_marker_and_a_form() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await;
+    let user = register(&pool, &base, &email).await;
     let body = json!({ "email": email, "password": PW }).to_string();
     let send = |route: &str, headers: Vec<(&'static str, &'static str)>, body: String| {
         let mut req = client().post(format!("{base}/accounts/session/{route}")).body(body);
@@ -333,7 +345,7 @@ async fn a_sign_in_sets_the_cookie_and_the_session_says_what_it_is() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let registered = register(&base, &email).await;
+    let registered = register(&pool, &base, &email).await;
     let login = post(&base, "login", None, json!({ "email": email, "password": PW })).await;
     let guest = post(&base, "guest", None, json!({})).await;
     let user = registered.field("user_id");
@@ -378,7 +390,7 @@ async fn an_unknown_email_and_a_wrong_password_answer_alike() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let wrong = post(&base, "login", None, json!({ "email": email, "password": "no" })).await;
     let unknown = post(
         &base,
@@ -400,7 +412,15 @@ async fn the_email_never_becomes_the_public_name() {
     let base = serve(&svc).await;
     let email = email();
     let mut refused = Vec::new();
-    for name in [email.to_uppercase(), format!("me <{email}>"), "a\u{7}b".into()] {
+    for name in [
+        email.to_uppercase(),
+        format!("me <{email}>"),
+        email.replace('@', "\u{200d}@"),
+        "a\u{7}b".into(),
+        "a\u{200b}b".into(),
+        "\u{202e}nnA".into(),
+        "\u{200d}".into(),
+    ] {
         let body = json!({ "email": email, "password": PW, "display_name": name });
         refused.push(post(&base, "register", None, body).await.status);
     }
@@ -419,8 +439,21 @@ async fn the_email_never_becomes_the_public_name() {
     let taken = post(&base, "register", None, json!({ "email": email, "password": PW })).await;
     let user = unnamed.field("user_id");
     let handle = handle_of(&svc, &user).await;
+    until_counted(&pool, &email).await;
+    forget(&pool, &email).await;
     cleanup_user(&pool, &user).await;
-    assert_eq!(refused, [400, 400, 400]);
+    let other = self::email();
+    let body = json!({ "email": other, "password": PW, "display_name": "\u{1f469}\u{200d}\u{1f680} Ann" });
+    let emoji = post(&base, "register", None, body).await;
+    let emoji_handle = handle_of(&svc, &emoji.field("user_id")).await;
+    until_counted(&pool, &other).await;
+    forget(&pool, &other).await;
+    cleanup_user(&pool, &emoji.field("user_id")).await;
+    assert_eq!(refused, [400; 7]);
+    assert!(
+        emoji_handle.starts_with("\u{1f469}\u{200d}\u{1f680} Ann"),
+        "{emoji_handle}"
+    );
     assert_eq!(not_emails, [400, 400, 400]);
     assert!(handle.starts_with("customer:"), "{handle}");
     assert_eq!(taken.status, 409);
@@ -440,7 +473,7 @@ async fn two_refreshes_at_once_answer_the_same_successor() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
-    let first = register(&base, &email()).await;
+    let first = register(&pool, &base, &email()).await;
     let cookie = first.refresh();
     let (a, b) = tokio::join!(
         post(&base, "refresh", Some(&cookie), json!({})),
@@ -459,7 +492,7 @@ async fn reuse_after_the_grace_ends_the_session_and_clears_the_cookie() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
-    let first = register(&base, &email()).await;
+    let first = register(&pool, &base, &email()).await;
     let next = post(&base, "refresh", Some(&first.refresh()), json!({})).await;
     set_used_at_offset(&pool, &first.refresh(), -31.0).await;
     let replay = post(&base, "refresh", Some(&first.refresh()), json!({})).await;
@@ -478,7 +511,7 @@ async fn signing_out_ends_the_session_and_a_revoked_one_cannot_refresh() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let first = register(&base, &email).await;
+    let first = register(&pool, &base, &email).await;
     let user = first.field("user_id");
     let second = post(&base, "login", None, json!({ "email": email, "password": PW })).await;
     let revoked = svc.revoke_session(Identity::user(&user), second.sid()).await.unwrap();
@@ -519,7 +552,7 @@ async fn a_new_sign_in_ends_the_session_the_browser_held() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await;
+    let user = register(&pool, &base, &email).await;
     let guest = post(&base, "guest", None, json!({})).await;
     let held = guest.refresh();
     let wrong = post(&base, "login", Some(&held), json!({ "email": email, "password": "no" })).await;
@@ -557,7 +590,7 @@ async fn the_routes_share_the_sign_in_bucket() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve_for(&svc, TEST_CLIENT_ID, 3).await;
-    let first = register(&base, &email()).await;
+    let first = register(&pool, &base, &email()).await;
     let mut cookie = first.refresh();
     let mut free = Vec::new();
     for _ in 0..5 {
@@ -679,7 +712,9 @@ async fn no_answer_and_no_log_holds_a_refresh_token() {
     let again = post(&base, "login", None, json!({ "email": email, "password": password })).await;
     let changed = request(&base, "password", Some(&again.refresh()), body).bearer_auth(again.field("token"));
     let changed = Answer::read(changed.send().await.unwrap()).await;
+    until_counted(&pool, &email).await;
     drop(subscriber);
+    forget(&pool, &email).await;
     cleanup_user(&pool, &registered.field("user_id")).await;
     cleanup_user(&pool, &guest.field("user_id")).await;
 

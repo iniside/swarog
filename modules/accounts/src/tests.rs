@@ -16,6 +16,7 @@ mod device;
 mod device_codes;
 mod device_pages;
 mod directory;
+mod email_verification;
 mod epic_browser;
 mod exchange;
 mod google_browser;

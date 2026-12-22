@@ -10,7 +10,7 @@ use prometheus::IntCounter;
 use url::Url;
 
 use crate::service_customer::is_email;
-use crate::store::one_time::Purpose;
+use crate::store::one_time::{Admitted, Purpose};
 use crate::{internal, store, Service};
 
 /// A subject and a plain-text body in the reader's language.
@@ -60,6 +60,39 @@ pub(crate) fn reset_mail(shop: &Url, language: &str, token: &str) -> Mail {
     }
 }
 
+/// Its reader may be a stranger whose address a customer mistyped, so it claims no account. English unless
+/// `language` is `pl`.
+pub(crate) fn verification_mail(shop: &Url, language: &str, token: &str) -> Mail {
+    let link = shop_link(shop, "verify", token);
+    let host = shop.host_str().unwrap_or_default();
+    let hours = Purpose::EmailVerification.ttl_minutes() / 60;
+    let (subject, body) = match language {
+        "pl" => (
+            "Potwierdź adres e-mail",
+            format!(
+                "Ktoś podał ten adres e-mail w sklepie {host}. Jeśli to Ty, potwierdź go tutaj:\n{link}\n\n\
+                 Link działa przez {hours} godziny i tylko raz. Nowsza wiadomość albo zmiana hasła lub adresu \
+                 unieważnia ten link; w profilu możesz poprosić o nowy.\n\n\
+                 Jeśli to nie Ty, zignoruj tę wiadomość: bez tego linku adres nie zostanie potwierdzony.\n"
+            ),
+        ),
+        _ => (
+            "Confirm your email address",
+            format!(
+                "Someone gave this email address at {host}. If it was you, confirm it here:\n{link}\n\n\
+                 The link works for {hours} hours and only once. A newer message, or a change of the password or \
+                 the address, ends it; you can ask for a new one in your profile.\n\n\
+                 If it was not you, ignore this message: without the link the address is not confirmed.\n"
+            ),
+        ),
+    };
+    Mail {
+        kind: "email-verification",
+        subject: subject.to_string(),
+        body,
+    }
+}
+
 /// Whether `mail` takes `email`, already normalised, as a recipient: [`is_email`] and the length limits and
 /// characters of RFC 5321 and 5322.
 pub(crate) fn mailable(email: &str) -> bool {
@@ -77,7 +110,7 @@ pub(crate) fn mailable(email: &str) -> bool {
 }
 
 /// Mails written while no module subscribes to the command: nothing will send them.
-fn unread_mails() -> &'static IntCounter {
+pub(crate) fn unread_mails() -> &'static IntCounter {
     static C: OnceLock<IntCounter> = OnceLock::new();
     C.get_or_init(|| {
         let c = IntCounter::new(
@@ -90,13 +123,18 @@ fn unread_mails() -> &'static IntCounter {
     })
 }
 
-/// Tells the operator that the shop's settings are on in a deployment without the `mail` module.
-pub(crate) fn report_unread() {
-    unread_mails().inc();
-    tracing::error!(
-        "ACCOUNTS_SHOP_* is set but no module consumes mail.send_requested, so password reset mails are never \
-         sent: add the mail module (mail-svc in a split) or unset ACCOUNTS_SHOP_*"
-    );
+impl Admitted {
+    /// Tells the operator when the shop's settings are on in a deployment without the `mail` module.
+    pub(crate) fn report_if_unread(&self) {
+        if self.mail_is_read {
+            return;
+        }
+        unread_mails().inc();
+        tracing::error!(
+            "ACCOUNTS_SHOP_* is set but no module consumes mail.send_requested, so password reset and \
+             verification mails are never sent: add the mail module (mail-svc in a split) or unset ACCOUNTS_SHOP_*"
+        );
+    }
 }
 
 impl Service {

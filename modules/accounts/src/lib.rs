@@ -69,6 +69,7 @@ mod service_password;
 mod service_pats;
 mod service_profile;
 mod service_reset;
+mod service_verify;
 mod signing_keys;
 mod store;
 mod web;

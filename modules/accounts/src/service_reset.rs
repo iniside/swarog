@@ -3,12 +3,12 @@
 use opsapi::Error;
 use url::Url;
 
-use crate::account_mail::{mailable, report_unread, reset_mail};
+use crate::account_mail::{mailable, reset_mail};
 use crate::service_password::check_chosen_password;
 use crate::store::one_time::Purpose;
 use crate::{internal, store, Service};
 
-/// The one answer to a token that sets no password, whatever the reason.
+/// The one answer to a mailed token that does nothing, whatever the reason.
 pub(crate) fn dead_link() -> Error {
     Error::not_found("this link is not valid any more")
 }
@@ -19,7 +19,8 @@ impl Service {
     /// together. What it did is for the caller's log only, never for the person who asked.
     pub(crate) async fn mail_reset_link(&self, email: &str, shop: &Url) -> Result<(), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let Some(admitted) = self.store.admit_mail_tx(&mut tx, email).await.map_err(internal)? else {
+        let admitted = self.store.admit_mail_tx(&mut tx, Purpose::PasswordReset, email).await;
+        let Some(admitted) = admitted.map_err(internal)? else {
             return Ok(());
         };
         if mailable(email) {
@@ -35,9 +36,7 @@ impl Service {
             }
         }
         tx.commit().await.map_err(internal)?;
-        if !admitted.mail_is_read {
-            report_unread();
-        }
+        admitted.report_if_unread();
         Ok(())
     }
 

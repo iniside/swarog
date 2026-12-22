@@ -14,12 +14,12 @@ use crate::store::one_time::{address_digest, QUOTA, QUOTA_WINDOW_MINUTES};
 const NEW: &str = "Another-1-pass";
 const MAIL_TOPIC: &str = "mail.send_requested";
 
-fn shop() -> url::Url {
+pub(super) fn shop() -> url::Url {
     "https://shop.test/kovan/".parse().unwrap()
 }
 
 /// The commands written for `email`, oldest first.
-async fn mails(pool: &PgPool, email: &str) -> Vec<mailevents::SendRequested> {
+pub(super) async fn mails(pool: &PgPool, email: &str) -> Vec<mailevents::SendRequested> {
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'to' = $2 \
           ORDER BY producer_xid, tie_breaker",
@@ -43,7 +43,7 @@ async fn mailed_token(svc: &Service, email: &str) -> String {
     token_in(mails(&svc.store.pool, email).await.last().expect("a mail was written"))
 }
 
-async fn tokens_of(pool: &PgPool, user_id: &str) -> i64 {
+pub(super) async fn tokens_of(pool: &PgPool, user_id: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM accounts.one_time_tokens WHERE user_id = $1::uuid")
         .bind(user_id)
         .fetch_one(pool)
@@ -52,7 +52,7 @@ async fn tokens_of(pool: &PgPool, user_id: &str) -> i64 {
 }
 
 /// The requests counted for `email` in its window.
-async fn counted(pool: &PgPool, email: &str) -> Option<i32> {
+pub(super) async fn counted(pool: &PgPool, email: &str) -> Option<i32> {
     sqlx::query_scalar("SELECT requests FROM accounts.address_quotas WHERE address_digest = $1")
         .bind(address_digest(email))
         .fetch_optional(pool)
@@ -60,7 +60,7 @@ async fn counted(pool: &PgPool, email: &str) -> Option<i32> {
         .unwrap()
 }
 
-async fn forget(pool: &PgPool, email: &str) {
+pub(super) async fn forget(pool: &PgPool, email: &str) {
     sqlx::query("DELETE FROM accounts.address_quotas WHERE address_digest = $1")
         .bind(address_digest(email))
         .execute(pool)
@@ -69,12 +69,12 @@ async fn forget(pool: &PgPool, email: &str) {
     asyncevents::testing::cleanup_events(pool, "to", email).await.unwrap();
 }
 
-async fn clean(pool: &PgPool, user_id: &str, email: &str) {
+pub(super) async fn clean(pool: &PgPool, user_id: &str, email: &str) {
     cleanup_user(pool, user_id).await;
     forget(pool, email).await;
 }
 
-async fn suspend(pool: &PgPool, user_id: &str) {
+pub(super) async fn suspend(pool: &PgPool, user_id: &str) {
     sqlx::query("INSERT INTO accounts.suspensions (user_id, suspended_by) VALUES ($1::uuid, 'operator:test')")
         .bind(user_id)
         .execute(pool)
@@ -82,16 +82,16 @@ async fn suspend(pool: &PgPool, user_id: &str) {
         .unwrap();
 }
 
-async fn ask(base: &str, email: &str) -> Answer {
+pub(super) async fn ask(base: &str, email: &str) -> Answer {
     post(base, "password/reset-request", None, json!({ "email": email })).await
 }
 
-async fn complete(base: &str, token: &str, password: &str) -> Answer {
+pub(super) async fn complete(base: &str, token: &str, password: &str) -> Answer {
     let body = json!({ "token": token, "new_password": password });
     post(base, "password/reset", None, body).await
 }
 
-async fn sign_in(base: &str, email: &str, password: &str) -> u16 {
+pub(super) async fn sign_in(base: &str, email: &str, password: &str) -> u16 {
     post(base, "login", None, json!({ "email": email, "password": password }))
         .await
         .status
@@ -106,7 +106,7 @@ async fn sessions(pool: &PgPool, user_id: &str) -> i64 {
 }
 
 /// Polls until the task behind a request has counted `email`, whose commit carries all its writes.
-async fn until_counted(pool: &PgPool, email: &str) {
+pub(super) async fn until_counted(pool: &PgPool, email: &str) {
     for _ in 0..2000 {
         if counted(pool, email).await.is_some() {
             return;
@@ -117,7 +117,7 @@ async fn until_counted(pool: &PgPool, email: &str) {
 }
 
 /// The transaction that holds `user`'s row, and its backend's pid.
-async fn hold_user(svc: &Service, user: &str) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+pub(super) async fn hold_user(svc: &Service, user: &str) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
     let mut gate = svc.store.pool.begin().await.unwrap();
     let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *gate)
@@ -128,7 +128,7 @@ async fn hold_user(svc: &Service, user: &str) -> (sqlx::Transaction<'static, sql
 }
 
 /// Waits until `n` backends wait, directly or behind each other, for the transaction of `holder`.
-async fn until_waiting(pool: &PgPool, holder: i32, n: i64) {
+pub(super) async fn until_waiting(pool: &PgPool, holder: i32, n: i64) {
     for _ in 0..4000 {
         let waiting: i64 = sqlx::query_scalar(
             "WITH RECURSIVE w(pid) AS ( \
@@ -213,7 +213,7 @@ async fn a_request_mails_a_link_in_the_profiles_language() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let details = CustomerDetails {
         language: "pl".into(),
         ..Default::default()
@@ -255,7 +255,7 @@ async fn a_request_answers_alike_and_mails_only_a_live_password_account() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let [real, unknown, guests, providers, suspended, limited] = [(); 6].map(|()| email());
-    let user = register(&base, &real).await.field("user_id");
+    let user = register(&pool, &base, &real).await.field("user_id");
     let guest = post(&base, "guest", None, json!({})).await.field("user_id");
     let provider_only = post(&base, "guest", None, json!({})).await.field("user_id");
     sqlx::query("UPDATE accounts.identities SET provider = 'google', secret_hash = NULL WHERE user_id = $1::uuid")
@@ -272,9 +272,9 @@ async fn a_request_answers_alike_and_mails_only_a_live_password_account() {
             .await
             .unwrap();
     }
-    let barred = register(&base, &suspended).await.field("user_id");
+    let barred = register(&pool, &base, &suspended).await.field("user_id");
     suspend(&pool, &barred).await;
-    let spent = register(&base, &limited).await.field("user_id");
+    let spent = register(&pool, &base, &limited).await.field("user_id");
     for _ in 0..QUOTA {
         svc.mail_reset_link(&limited, &shop()).await.unwrap();
     }
@@ -324,7 +324,7 @@ async fn a_request_is_answered_before_its_work_is_done() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let (gate, pid) = hold_user(&svc, &user).await;
     let answer = ask(&base, &email).await;
     until_waiting(&pool, pid, 1).await;
@@ -360,7 +360,7 @@ async fn the_limit_holds_for_requests_at_once_and_ends_with_its_window() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let shop = shop();
     let asks = (0..8).map(|_| svc.mail_reset_link(&email, &shop));
     let all_ran = futures::future::join_all(asks).await.iter().all(Result::is_ok);
@@ -397,7 +397,7 @@ async fn a_token_sets_the_password_once_and_signs_nobody_in() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
     let browser = svc.store.create_browser_session(&user).await.unwrap().unwrap();
     let token = mailed_token(&svc, &email).await;
@@ -445,7 +445,7 @@ async fn a_dead_token_sets_nothing() {
         "after an operator",
     ] {
         let email = email();
-        let here = register(&base, &email).await;
+        let here = register(&pool, &base, &email).await;
         let user = here.field("user_id");
         let token = mailed_token(&svc, &email).await;
         let update = match what {
@@ -492,7 +492,7 @@ async fn two_completions_at_once_spend_a_token_once() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let token = mailed_token(&svc, &email).await;
     let (gate, pid) = hold_user(&svc, &user).await;
     let both = tokio::spawn({
@@ -528,7 +528,7 @@ async fn nothing_beside_a_completion_outlives_it() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let here = register(&base, &email).await;
+    let here = register(&pool, &base, &email).await;
     let user = here.field("user_id");
     let token = mailed_token(&svc, &email).await;
     let verified = svc.verify_password(&email, PW.into()).await.unwrap();
@@ -590,7 +590,7 @@ async fn a_deletion_beside_a_completion_leaves_no_account_and_no_token() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let email = email();
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let token = mailed_token(&svc, &email).await;
     let (mut gate, pid) = hold_user(&svc, &user).await;
     let completing = tokio::spawn({
@@ -614,7 +614,7 @@ async fn only_the_contact_email_is_verified() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let (email, other) = (email(), email());
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     sqlx::query(
         "INSERT INTO accounts.identities (provider, subject, user_id, secret_hash, created_at) \
          SELECT provider, $2, user_id, secret_hash, now() + interval '1 minute' \
@@ -641,8 +641,8 @@ async fn the_session_prune_removes_old_tokens_and_quotas() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let (old, live) = (email(), email());
-    let old_user = register(&base, &old).await.field("user_id");
-    let live_user = register(&base, &live).await.field("user_id");
+    let old_user = register(&pool, &base, &old).await.field("user_id");
+    let live_user = register(&pool, &base, &live).await.field("user_id");
     for address in [&old, &live] {
         svc.mail_reset_link(address, &shop()).await.unwrap();
     }
@@ -675,7 +675,7 @@ async fn no_log_line_holds_a_token_an_address_or_a_password() {
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
     let (email, password) = (email(), format!("New-Pw1-{}", suffix()));
-    let user = register(&base, &email).await.field("user_id");
+    let user = register(&pool, &base, &email).await.field("user_id");
     let (logs, subscriber) = captured_logs();
     ask(&base, &email).await;
     until_counted(&pool, &email).await;

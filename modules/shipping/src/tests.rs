@@ -311,6 +311,11 @@ async fn set_address_checks_the_address_and_the_caller() {
             ..address("x")
         },
         address("Jan\u{202e}"),
+        address("  "),
+        Address {
+            city: "\u{a0} ".into(),
+            ..address("x")
+        },
     ];
     for a in bad {
         let e = k.delivery.set_address(owner.clone(), id.clone(), a).await.unwrap_err();
