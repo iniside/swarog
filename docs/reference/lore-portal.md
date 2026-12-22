@@ -293,6 +293,16 @@ file. An owner who lost the right to review, and a rule nobody can meet, are mar
 save. An owner with `right_unread` is only said to be unread, never to have lost the right. When the rules cannot be read there is no form, so that an empty list is never saved over the rules; from a
 gateway without the field there is no panel.
 
+**Code owners in the merge box** (`portal/src/merge_box_owners.rs`). The box draws `code_owners` of the view: a line per
+touched rule (met, waiting with its owners, nobody can meet it, or not awaited once the override, the round limit or
+"Review required" off lifted it), or that the changed files are still being read or could not be read. While no missing
+approval holds the review beside them, the head says what is awaited. An owner is marked "may no longer review" only on
+`may_review: false`. The author, and nobody else, has **Ask the owners for a review** (`POST /r/{id}/mr/{mr}/ask-owners`,
+`review.askOwners`, CSRF) while a waiting rule has an owner who is not a reviewer yet and may be asked; the page is
+answered directly, not redirected, with a banner naming who was asked and who was not and why, and when nobody is named
+it takes from `code_owners.awaited` whether the merge still waits. A visitor or a public reader is told only that code
+owners are awaited: no pattern, no name, no button. From a gateway without `code_owners` the box is as without owners.
+
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
 for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not
 read. Reviewers are check boxes over

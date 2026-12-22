@@ -11,7 +11,7 @@ use axum::{Extension, Form, Router};
 use serde::Deserialize;
 
 use crate::browse_pages::failed;
-use crate::gateway::review::{NewComment, SourceBranchDeletion};
+use crate::gateway::review::{NewComment, OwnersAsked, SourceBranchDeletion};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -31,6 +31,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/mr/{mr}/reopen", post(reopen))
         .route("/r/{id}/mr/{mr}/ready", post(ready))
         .route("/r/{id}/mr/{mr}/reviewers", post(reviewers))
+        .route("/r/{id}/mr/{mr}/ask-owners", post(ask_owners))
         .route("/r/{id}/mr/{mr}/edit", post(edit))
         .route("/r/{id}/mr/{mr}/delete-source-branch", post(delete_source))
 }
@@ -94,6 +95,8 @@ pub(crate) struct Kept {
     pub(crate) refused_delete: Option<SourceBranchDeletion>,
     /// The reopen was refused because the source branch is gone.
     pub(crate) source_gone: bool,
+    /// What `review.askOwners` answered.
+    pub(crate) owners_asked: Option<OwnersAsked>,
 }
 
 /// `reason` as a sentence: its first letter upper case, a full stop at its end.
@@ -459,6 +462,50 @@ async fn reviewers(
         kept,
     )
     .await
+}
+
+/// Asks review to add the owners of the unmet rules, once, and draws the page with who was and was not asked; the
+/// answer lives only in this response, so it is not redirected.
+async fn ask_owners(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<PlainForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "ask owners").await {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).ask_owners(&mr).await;
+    let at = Shown {
+        id: &id,
+        mr: &mr,
+        cursor: &form.cursor,
+    };
+    match sent {
+        Ok(answer) => {
+            let kept = Kept {
+                owners_asked: Some(answer),
+                ..Kept::default()
+            };
+            render(&portal, Some(&session), &at, kept, None, StatusCode::OK).await
+        }
+        // Review refuses a non-author and an author without write; its reason says which.
+        Err(OpError::Forbidden(reason)) => {
+            tracing::warn!("asking the owners of merge request {mr} refused: {reason}");
+            let banner = Banner::err(sentence(&reason));
+            render(
+                &portal,
+                Some(&session),
+                &at,
+                Kept::default(),
+                Some(banner),
+                StatusCode::FORBIDDEN,
+            )
+            .await
+        }
+        Err(error) => answered(&portal, &session, at, Err(error), "Asking the owners", Kept::default()).await,
+    }
 }
 
 async fn edit(

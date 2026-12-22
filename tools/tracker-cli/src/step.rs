@@ -192,7 +192,10 @@ impl Step {
             StepState::SourceDeleted => format!(
                 "the source branch of merge request !{number} was deleted: report to the owner; a push of a new revision brings it back"
             ),
-            StepState::WaitingForReview => format!("merge request !{number} has no verdict at its head"),
+            StepState::WaitingForReview => match self.view.as_ref().and_then(owners_wait) {
+                Some(why) => format!("merge request !{number} {why}"),
+                None => format!("merge request !{number} has no verdict at its head"),
+            },
             StepState::ChangesRequested => format!("changes requested on merge request !{number}"),
             StepState::WaitingForChecks => format!(
                 "merge request !{number} waits for required checks: {}",
@@ -222,6 +225,40 @@ impl Step {
             message: self.message(),
         })
     }
+}
+
+/// What `view` waits for when the code owners hold it: a rule nobody can meet whatever else is short, else their
+/// approval once no approval is missing. None from a server without them.
+fn owners_wait(view: &Value) -> Option<&'static str> {
+    let owners = &view["code_owners"];
+    if owners["awaited"].as_bool() != Some(true) {
+        return None;
+    }
+    let rules = |state: &str| {
+        let mut rules = owners["rules"].as_array().into_iter().flatten();
+        rules.any(|rule| rule["state"] == state)
+    };
+    if rules("unmeetable") {
+        return Some(if rules("waiting") {
+            "waits for a code owner to approve its head, and nobody can meet another code owner rule: an admin or owner \
+             has to change the code owners list, report to the owner"
+        } else {
+            "cannot be approved by a code owner: nobody can meet a code owner rule, an admin or owner has to change the \
+             code owners list, report to the owner"
+        });
+    }
+    let approvals = view["approvals"].as_i64().unwrap_or(0);
+    if view["approvals_required"]
+        .as_i64()
+        .is_some_and(|required| approvals < required)
+    {
+        return None;
+    }
+    Some(match owners["state"].as_str() {
+        Some("reading") => "waits for the code owners: the changed files are still being read",
+        Some("unreadable") => "waits for the code owners: the changed files could not be read",
+        _ => "waits for a code owner to approve its head",
+    })
 }
 
 fn text(value: &Value, name: &str) -> String {

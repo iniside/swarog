@@ -188,6 +188,9 @@ pub(crate) struct MergeRequestView {
     /// Why not, one sentence each.
     #[serde(default)]
     pub(crate) merge_blockers: Vec<String>,
+    /// What the code owners have to do with it; defaults from a gateway without the gate.
+    #[serde(default)]
+    pub(crate) code_owners: CodeOwnersGate,
     /// The source head the author overrode the review at; counts only while it is the source head.
     #[serde(default)]
     pub(crate) override_head: String,
@@ -290,6 +293,58 @@ pub(crate) struct OwnerRule {
 pub(crate) struct PathOwners {
     pub(crate) rules: Vec<OwnerRule>,
     pub(crate) revision: i64,
+}
+
+/// What the code owners have to do with one merge request (`reviewapi::CodeOwnersGate`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct CodeOwnersGate {
+    /// `reading`, `unreadable` or `known`; empty without rules and for a request that is not open.
+    pub(crate) state: String,
+    /// The code owners are among the merge blockers.
+    pub(crate) awaited: bool,
+    /// Why nothing waits for them: `override`, `review_not_required` or `round_limit`; empty while they count.
+    pub(crate) lifted: String,
+    /// The touched rules; empty in a public answer.
+    pub(crate) rules: Vec<TouchedRule>,
+}
+
+/// A rule that matches a changed path (`reviewapi::TouchedRule`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct TouchedRule {
+    pub(crate) pattern: String,
+    /// `met`, `waiting` or `unmeetable`.
+    pub(crate) state: String,
+    pub(crate) owners: Vec<TouchedRuleOwner>,
+}
+
+/// One owner of a [`TouchedRule`] (`reviewapi::TouchedRuleOwner`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct TouchedRuleOwner {
+    pub(crate) handle: String,
+    pub(crate) author: bool,
+    pub(crate) reviewer: bool,
+    pub(crate) approved: bool,
+    /// Absent when not asked for or not read; only `Some(false)` says the right is lost.
+    pub(crate) may_review: Option<bool>,
+}
+
+/// The answer of `review.askOwners` (`reviewapi::OwnersAsked`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct OwnersAsked {
+    pub(crate) asked: Vec<String>,
+    pub(crate) not_asked: Vec<OwnerNotAsked>,
+}
+
+/// An owner `review.askOwners` did not add; `reason` is `reviewer`, `no_right`, `right_unread` or `full`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct OwnerNotAsked {
+    pub(crate) handle: String,
+    pub(crate) reason: String,
 }
 
 /// One rule as `review.setPathOwners` takes it (`reviewapi::SetOwnerRule`).
@@ -606,6 +661,12 @@ impl Review<'_> {
     /// Marks draft `id` ready for review (`review.ready`, author only).
     pub(crate) async fn ready(&self, id: &str) -> Result<MergeRequest, OpError> {
         self.call(&merge_request_path(id, "ready")?, &serde_json::json!({}))
+            .await
+    }
+
+    /// Adds the owners of the unmet code owner rules of `id` as reviewers (`review.askOwners`, author only).
+    pub(crate) async fn ask_owners(&self, id: &str) -> Result<OwnersAsked, OpError> {
+        self.call(&merge_request_path(id, "ask-owners")?, &serde_json::json!({}))
             .await
     }
 

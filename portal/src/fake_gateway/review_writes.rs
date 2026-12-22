@@ -412,6 +412,11 @@ impl Reviews {
                 }
                 Ok(Json(reviewers).into_response())
             }
+            "ask-owners" => match &self.owners_asked {
+                Some(Ok(answer)) => Ok(Json(answer.clone()).into_response()),
+                Some(Err(refusal)) => Err(*refusal),
+                None => Err((StatusCode::NOT_FOUND, "")),
+            },
             "ready" => {
                 let caller = self.caller_id.clone();
                 let handle = self.handle_of(&caller);

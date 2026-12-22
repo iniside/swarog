@@ -284,6 +284,10 @@ fn rules_text(repository: &str, rules: &Value) -> String {
         rendered.push('\n');
         rendered.push_str(&line);
     }
+    for line in mr_owners::rules_lines(rules) {
+        rendered.push('\n');
+        rendered.push_str(&line);
+    }
     if let Some(line) = mr_checks::rules_line(rules) {
         rendered.push('\n');
         rendered.push_str(&line);
@@ -914,6 +918,10 @@ pub use mr_drafts::{drafts, send_drafts};
 #[path = "mr_approvals.rs"]
 mod mr_approvals;
 pub use mr_approvals::set_approvals;
+
+#[path = "mr_owners.rs"]
+mod mr_owners;
+pub use mr_owners::set_owners;
 
 #[path = "mr_checks.rs"]
 mod mr_checks;

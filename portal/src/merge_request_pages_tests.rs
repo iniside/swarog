@@ -1236,6 +1236,8 @@ mod box_tests;
 mod checks_tests;
 #[path = "merge_request_counts_tests.rs"]
 mod counts_tests;
+#[path = "merge_request_owners_tests.rs"]
+mod owners_tests;
 #[path = "merge_request_panel_tests.rs"]
 mod panel_tests;
 

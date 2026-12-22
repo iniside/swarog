@@ -12,7 +12,7 @@ use tonic::codegen::Bytes;
 use crate::branch_names::Ends;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::checks::{self, State};
-use crate::gateway::review::{MergeRequest, MergeRequestView, Reviewer};
+use crate::gateway::review::{CodeOwnersGate, MergeRequest, MergeRequestView, Reviewer};
 use crate::gateway::LOCK_PAGE;
 use crate::history_pages::gather;
 use crate::lock_rows::{held, merged_paths, plural, Held, HeldRow};
@@ -224,6 +224,11 @@ pub(crate) async fn read(
     })
 }
 
+#[path = "merge_box_owners.rs"]
+mod owners;
+pub(crate) use owners::asked_notice;
+use owners::Owners;
+
 #[derive(Serialize)]
 struct Check {
     class: &'static str,
@@ -344,6 +349,7 @@ pub(crate) struct Gate {
     review_clear: bool,
     /// Each required check with where it stands at the source head.
     required: Vec<(String, State)>,
+    code_owners: CodeOwnersGate,
     /// The approvals given at the source head and the number asked of the target branch; none while review is not
     /// required and from a gateway without the number.
     asked: Option<(i64, i64)>,
@@ -359,6 +365,7 @@ impl Gate {
             overridden: active.then(|| view.override_reason.clone()),
             review_clear: view.required_checks.is_some() && !view.review_blocked,
             asked: view.approvals_required.map(|required| (view.approvals, required)),
+            code_owners: view.code_owners.clone(),
             required: view.required_checks.as_deref().map_or_else(Vec::new, |required| {
                 checks::required(required, view.statuses.as_deref().unwrap_or_default())
             }),
@@ -467,6 +474,7 @@ pub(crate) struct MergeBox {
     /// whole branch's.
     held_side: bool,
     commands: Vec<Line>,
+    pub(crate) owners: Owners,
 }
 
 /// What `templates/mergeability.html` draws of a [`Mergeability`]: `mergeable` is `clean`, `conflicts` or `unknown`
@@ -789,6 +797,7 @@ pub(crate) fn merge_box(
         mine: Vec::new(),
         held_side: false,
         commands: Vec::new(),
+        owners: Owners::default(),
     };
     match mr.state.as_str() {
         "merged" => {
@@ -836,6 +845,7 @@ pub(crate) fn merge_box(
         return shown;
     };
     let conflicts = matches!(mergeability, Mergeability::Conflicts { .. });
+    shown.owners = Owners::of(&gate.code_owners, !gate.awaits_approvals());
     shown.mergeable = Mergeable {
         kinds,
         ..Mergeable::from(mergeability)
@@ -914,6 +924,13 @@ pub(crate) fn merge_box(
     } else {
         ("ready", "ok")
     };
+    if let Some(icon) = shown
+        .owners
+        .icon()
+        .filter(|_| shown.kind == "blocked" && !required.failed)
+    {
+        shown.icon = icon;
+    }
     // The approvals check warns only when approvals are short: an approval of an older revision stands apart, or none
     // is current while the gate blocks and no current change request explains it.
     let short = !shown.stale.is_empty() || (shown.approved.is_empty() && gate.review() && !changes_requested);
@@ -949,6 +966,23 @@ pub(crate) fn merge_box(
             if shown.kind == "blocked" {
                 (shown.needs, shown.has) = (Some(approvals_of(required)), given);
             }
+        }
+    }
+    // Code owners that were lifted are said instead of the override of change requests nobody made.
+    if shown.owners.shown() {
+        let lifted = gate.code_owners.lifted.as_str();
+        if lifted == "override" && shown.changes.is_empty() {
+            shown.overridden = String::new();
+            shown.overridden_line = String::new();
+            shown.owners.lifted(lifted, gate.overridden.as_deref());
+            if shown.approved.is_empty() {
+                shown.approvals = Check {
+                    class: "ok",
+                    text: "No approvals: overridden".to_string(),
+                };
+            }
+        } else if lifted == "round_limit" && shown.lifted.is_none() {
+            shown.owners.lifted(lifted, None);
         }
     }
     if !matches!(shown.kind, "draft" | "changes" | "blocked") {

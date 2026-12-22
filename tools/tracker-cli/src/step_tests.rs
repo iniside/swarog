@@ -892,6 +892,42 @@ fn status_waits_for_checks_only_when_the_review_does_not_block() {
     }
 }
 
+#[test]
+fn a_step_held_by_a_code_owner_says_so_and_keeps_the_code_of_waiting_for_review() {
+    let approved = Some(("approved", true));
+    let waits = "waits for a code owner to approve its head";
+    let stuck = "nobody can meet a code owner rule, an admin or owner has to change the code owners list";
+    let both = "approve its head, and nobody can meet another code owner rule: an admin or owner has to change";
+    for (state, rules, approvals, what) in [
+        ("known", &["waiting"][..], 1, waits),
+        ("known", &["met", "unmeetable"], 1, stuck),
+        ("known", &["unmeetable"], 0, stuck),
+        ("known", &["unmeetable", "waiting"], 1, both),
+        (
+            "reading",
+            &[],
+            1,
+            "waits for the code owners: the changed files are still being read",
+        ),
+        (
+            "unreadable",
+            &[],
+            1,
+            "waits for the code owners: the changed files could not be read",
+        ),
+        ("known", &["waiting"], 0, "has no verdict at its head"),
+    ] {
+        let mut owned: Value = serde_json::from_str(view("open", 0, false, approved)).unwrap();
+        let rules: Vec<Value> = rules.iter().map(|state| json!({ "state": state })).collect();
+        owned["code_owners"] = json!({ "state": state, "awaited": true, "rules": rules });
+        (owned["approvals"], owned["approvals_required"]) = (json!(approvals), json!(1));
+        let answers = vec![(200, item("in-progress", "", "", true)), (200, leak(owned))];
+        let (code, out, err) = status(answers, &NoGit, false);
+        assert_eq!(code, 120, "{out}{err}");
+        assert!(err.contains(what) && err.contains("merge request !9 "), "{what}: {err}");
+    }
+}
+
 /// The request with the required checks `a`, `b`, ... in the states given, none for one never reported.
 fn required(states: &[Option<&str>]) -> &'static str {
     let names = ["a", "b", "c"];

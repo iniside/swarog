@@ -314,6 +314,42 @@ async fn a_visitor_reads_a_public_merge_request_through_the_public_ops() {
 }
 
 #[tokio::test]
+async fn a_public_reader_is_told_code_owners_are_awaited_and_no_name_even_if_the_answer_carried_one() {
+    let v = visit(true).await;
+    let owners = json!({
+        "state": "known", "awaited": true, "lifted": "",
+        "rules": [{ "pattern": "Content/Maps/", "state": "waiting", "owners": [{ "handle": "elena.r", "may_review": true }] }],
+    });
+    let lines = vec!["waiting for code owners".to_string()];
+    for mr in [&v.shared, &v.denied] {
+        let mut state = v.gateway.state.lock().unwrap();
+        let reviews = &mut state.reviews;
+        reviews.code_owners.insert(mr.clone(), (owners.clone(), lines.clone()));
+        for request in reviews.merge_requests.iter_mut() {
+            request["draft"] = json!(0);
+        }
+    }
+    for (path, signed_in) in [
+        (format!("/r/{SHARED}/mr/{}", v.shared), false),
+        (format!("/r/{REPO_DENIED}/mr/{}", v.denied), true),
+    ] {
+        let (status, body) = v.page(&path, signed_in).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = &body[body.find(r#"<div class="mbox""#).expect("a merge box")..];
+        assert!(shown.contains("Code owners are awaited"), "{shown}");
+        for hidden in [
+            "elena.r",
+            "Content",
+            "Ask the owners",
+            "ask-owners",
+            "approval at this revision meets",
+        ] {
+            assert!(!shown.contains(hidden), "{hidden} shown: {shown}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_signed_in_user_without_a_grant_reads_a_public_merge_request_the_same_way() {
     let v = visit(true).await;
     let path = format!("/r/{REPO_DENIED}/mr/{}", v.denied);

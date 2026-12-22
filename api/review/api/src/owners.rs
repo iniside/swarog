@@ -150,7 +150,8 @@ pub const NOT_ASKED_RIGHT_UNREAD: &str = "right_unread";
 pub const NOT_ASKED_FULL: &str = "full";
 
 /// The answer of [`crate::User::ask_owners`]: each owner of the unmet rules once, by the handle the list has. Both are
-/// empty when nothing waits for an owner.
+/// empty when there is no owner to ask, which does not say that nothing waits: an unmet rule a purge emptied still
+/// holds the merge, see [`CodeOwnersGate::awaited`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnersAsked {
     /// The owners added as reviewers.

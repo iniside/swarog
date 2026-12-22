@@ -103,6 +103,10 @@ pub(crate) struct Reviews {
     pub(crate) approvals_refusal: Option<(StatusCode, &'static str)>,
     /// Answer as a gateway without the numbers: no list in the rules, no number in a view, not the op.
     pub(crate) without_approvals: bool,
+    /// What `get` answers as `code_owners` of a merge request and the blocker lines it adds, by id.
+    pub(crate) code_owners: BTreeMap<String, (Value, Vec<String>)>,
+    /// The answer of `review.askOwners`, or its refusal.
+    pub(crate) owners_asked: Option<Result<Value, (StatusCode, &'static str)>>,
     /// The code owners and their revision.
     pub(crate) owners: (Vec<FakeRule>, i64),
     /// Owners whose right the gateway could not read, by handle.
@@ -152,6 +156,8 @@ impl Default for Reviews {
             approvals: (Vec::new(), 0),
             approvals_refusal: None,
             without_approvals: false,
+            code_owners: BTreeMap::new(),
+            owners_asked: None,
             owners: (Vec::new(), 0),
             owners_unread: Vec::new(),
             owners_refusal: None,
@@ -466,6 +472,10 @@ impl Reviews {
         if override_head.is_some() {
             blockers.clear();
         }
+        let owners = self.code_owners.get(id);
+        if let Some((_, lines)) = owners {
+            blockers.extend(lines.clone());
+        }
         let review_blocked = merge_request["state"] == "open" && blockers.iter().any(|b| !b.ends_with("draft"));
         let statuses = self.statuses_of(
             &text(&merge_request, "repository"),
@@ -491,6 +501,9 @@ impl Reviews {
             "comments": comments,
             "next_cursor": next_cursor,
         });
+        if let Some((owners, _)) = owners {
+            view["code_owners"] = owners.clone();
+        }
         if let Some(head) = override_head {
             view["override_head"] = head;
             view["override_reason"] = json!("verified by hand");

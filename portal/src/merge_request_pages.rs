@@ -357,6 +357,11 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         drafts,
         now,
     } = input;
+    let mut view = view;
+    // Review names no rule in a public answer; a page for nobody signed in here shows none either.
+    if session.is_none() {
+        view.code_owners.rules.clear();
+    }
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let may = may(mr, session);
@@ -393,7 +398,11 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         .refused_delete
         .as_ref()
         .map(|answer| source_branch::refused(answer, &source.name, &mr.source_head).1)
-        .or_else(|| kept.source_gone.then(|| reopen_refused(&source)));
+        .or_else(|| kept.source_gone.then(|| reopen_refused(&source)))
+        .or_else(|| {
+            let answer = kept.owners_asked.as_ref()?;
+            Some(merge_box::asked_notice(answer, view.code_owners.awaited))
+        });
     let cleanup = (mr.state == "merged").then(|| cleanup(mr, &ends, &source.name, deletable));
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
@@ -426,7 +435,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         )
     });
     let gate = merge_box::Gate::of(&view);
-    let merge = merge_box::merge_box(
+    let mut merge = merge_box::merge_box(
         mr,
         &ends,
         &view.reviewers,
@@ -436,6 +445,8 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         &repo_href,
         |text| when(text, now),
     );
+    let author = session.is_some_and(|session| mr.author_id.eq_ignore_ascii_case(&session.user_id));
+    merge.owners.seen_by(session.is_some(), author);
     ConversationPage {
         title: mr.title.clone(),
         user,
