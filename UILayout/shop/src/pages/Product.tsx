@@ -4,7 +4,7 @@ import { Skeleton } from '@kovan/ds/components/Feedback';
 import { Breadcrumbs } from '@kovan/ds/components/Structure';
 import { catalog } from '../api/catalog';
 import type { Family } from '../api/contract/catalog';
-import { ApiError } from '../api/mock/control';
+import { ApiError } from '../api/error';
 import { categories } from '../api/mock/seed/catalog';
 import { NotFound, StateView } from '../app/StateView';
 import { AskAgent } from '../features/agent/slots';

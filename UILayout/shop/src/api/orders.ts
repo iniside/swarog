@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { IssueChoice, Order, OrderHistoryEntry, OrdersApi, ReturnRequest, ReturnsApi } from './contract/orders';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import { seedOrders, seedReturns } from './mock/seed/orders';
 
 interface OrderStore {

@@ -9,7 +9,7 @@ import type { LinkRender, NavGroup } from '@kovan/ds/components/Navigation';
 import { Drawer } from '@kovan/ds/components/Overlay';
 import { ImageSlot } from '@kovan/ds/components/Product';
 import { Icon } from '@kovan/ds/icons';
-import { minPrice } from '../../api/catalog';
+import { minPrice } from '../../lib/family';
 import { categories, families } from '../../api/mock/seed/catalog';
 import { ChatLauncher } from '../../features/agent/slots';
 import { useT, useText } from '../../i18n';

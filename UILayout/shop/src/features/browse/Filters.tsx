@@ -9,6 +9,7 @@ import { useT, useText } from '../../i18n';
 import { browseText } from '../../i18n/browse';
 import { parseIntent } from '../intent';
 import type { Intent } from '../intent';
+import { PriceFilter, StockFilter } from './PlainFilters';
 
 export type ListingSort = NonNullable<CatalogQuery['sort']>;
 
@@ -113,12 +114,7 @@ export function FilterPanel({ filters }: { filters: ListingParams }) {
           <Radio key={c.id} name="f-category" label={category(c.id)} checked={values.category === c.id} onChange={() => set('category', c.id)} />
         ))}
       </FilterGroup>
-      <FilterGroup legend={t.list.price}>
-        <Radio name="f-max" label={t.list.any} checked={!values.max} onChange={() => set('max')} />
-        {PRICE_STEPS.map((p) => (
-          <Radio key={p} name="f-max" label={text.priceUpTo(money(p))} checked={values.max === p} onChange={() => set('max', String(p))} />
-        ))}
-      </FilterGroup>
+      <PriceFilter steps={PRICE_STEPS} value={values.max} format={money} onChange={(max) => set('max', max === undefined ? undefined : String(max))} />
       <FilterGroup legend={t.list.wood}>
         <Radio name="f-wood" label={t.list.any} checked={!values.wood} onChange={() => set('wood')} />
         {woodOptions.map((o) => (
@@ -132,7 +128,7 @@ export function FilterPanel({ filters }: { filters: ListingParams }) {
         ))}
       </FilterGroup>
       <FilterGroup legend={t.list.filters} className="border-b-0">
-        <Checkbox label={t.list.stock} checked={values.stock} onChange={(event) => set('stock', event.target.checked ? '1' : undefined)} />
+        <StockFilter checked={values.stock} onChange={(checked) => set('stock', checked ? '1' : undefined)} />
         <Checkbox label={text.engravable} checked={values.engr} onChange={(event) => set('engr', event.target.checked ? '1' : undefined)} />
       </FilterGroup>
     </form>

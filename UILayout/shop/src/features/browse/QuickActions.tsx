@@ -3,7 +3,7 @@ import { GitCompareArrows, Heart, Plus } from 'lucide-react';
 import { useToast } from '@kovan/ds/components/Overlay';
 import { cx } from '@kovan/ds/lib/cx';
 import { Link } from 'react-router';
-import { totalStock } from '../../api/catalog';
+import { totalStock } from '../../lib/family';
 import type { Family } from '../../api/contract/catalog';
 import { useT, useText } from '../../i18n';
 import { browseText } from '../../i18n/browse';

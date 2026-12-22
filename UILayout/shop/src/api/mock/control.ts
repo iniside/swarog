@@ -1,11 +1,4 @@
-export class ApiError extends Error {
-  constructor(
-    public kind: 'NotFound' | 'Invalid' | 'Conflict' | 'Unavailable',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { ApiError } from '../error';
 
 export type Fault = 'none' | 'empty' | 'unavailable' | 'slow';
 

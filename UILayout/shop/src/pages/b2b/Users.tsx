@@ -11,7 +11,7 @@ import type { Column } from '@kovan/ds/components/Structure';
 import { Icon } from '@kovan/ds/icons';
 import { b2b, useB2b } from '../../api/b2b';
 import type { CompanyRole, CompanyUser, UserStatus } from '../../api/contract/b2b';
-import { ApiError } from '../../api/mock/control';
+import { ApiError } from '../../api/error';
 import { Empty, StateView } from '../../app/StateView';
 import { moreText } from '../../features/b2b/moreText';
 import { b2bText } from '../../i18n/b2b';

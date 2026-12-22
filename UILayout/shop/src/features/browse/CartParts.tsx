@@ -10,7 +10,8 @@ import { Input, Textarea } from '@kovan/ds/components/Field';
 import { useToast } from '@kovan/ds/components/Overlay';
 import { ImageSlot, Price, StockIndicator } from '@kovan/ds/components/Product';
 import { browse } from '../../api/browse';
-import { findVariantSync, minPrice, totalStock } from '../../api/catalog';
+import { findVariantSync } from '../../api/catalog';
+import { minPrice, totalStock } from '../../lib/family';
 import type { AxisOption, Family, Text, Variant } from '../../api/contract/catalog';
 import { services } from '../../api/mock/seed/catalog';
 import { useT, useText } from '../../i18n';
@@ -20,7 +21,7 @@ import { useAsync } from '../../lib/useAsync';
 import { FREE_SHIPPING_FROM, giftCardBalances, promoCodes, quote, useCart } from '../../state/cart';
 import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
-import { usePrice, useStock } from '../FamilyCard';
+import { usePrice, useStock } from '../priceStock';
 import { useQuickAdd, useSourceRefusal } from './quickAdd';
 
 export const GIFT_MESSAGE_MAX = 200;

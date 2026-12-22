@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { clock } from '../state/clock';
 import type { Approval, B2bApi, CompanyUser, Invoice, InvoiceStatus } from './contract/b2b';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import * as seed from './mock/seed/b2b';
 
 export { COMPANY_DISCOUNT, COMPANY_VAT, companyNet } from './mock/seed/b2b';

@@ -1,3 +1,4 @@
+import { fold } from '../lib/fold';
 import { clock } from '../state/clock';
 import type { BrowseApi, Drop, PersonalRow, SearchResult } from './contract/browse';
 import type { CategoryId, Family, Text } from './contract/catalog';
@@ -11,10 +12,6 @@ const anchor = clock.now();
 export type DropMode = 'live' | 'sold_out' | 'upcoming';
 
 export const dropControl = { mode: 'live' as DropMode };
-
-export function fold(text: string): string {
-  return [...text.toLowerCase()].map((c) => (c === 'ł' ? 'l' : c.normalize('NFD').replace(/\p{M}/gu, '').charAt(0) || c)).join('');
-}
 
 const byId = (id: string) => families.find((f) => f.id === id);
 const pickAll = (ids: string[], skip: string[]) => ids.filter((id) => !skip.includes(id)).map(byId).filter((f): f is Family => Boolean(f));

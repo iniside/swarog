@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Skeleton } from '@kovan/ds/components/Feedback';
 import { AgentBlock, Thinking } from '@kovan/ds/components/AgentUI';
-import { ApiError } from '../../api/catalog';
+import { ApiError } from '../../api/error';
 import type { Order } from '../../api/contract/orders';
 import { orders } from '../../api/orders';
 import { StateView } from '../../app/StateView';

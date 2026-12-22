@@ -1,6 +1,7 @@
 import { clock } from '../state/clock';
 import type { ContactMessage, ContactReceipt, FaqGroup, HelpApi } from './contract/help';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import { contactSeed, faqSeed } from './mock/seed/help';
 
 let sent = 0;

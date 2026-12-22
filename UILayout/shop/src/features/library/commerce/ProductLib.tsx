@@ -10,7 +10,7 @@ import { LibSection, Specimen, StateRow } from '../kit';
 import { commerceText } from '../text/commerce';
 import { fam, priceOf, productLink, roundUp } from './data';
 
-const SHAPES: SilhouetteShape[] = ['knife', 'pan', 'axe', 'tool', 'hook', 'candle', 'bottle'];
+const SHAPES: SilhouetteShape[] = ['knife', 'pan', 'axe', 'tool', 'hook', 'candle', 'bottle', 'neutral'];
 const RATIOS = ['square', 'portrait', 'wide'] as const;
 
 function Cell({ children }: { children: ReactNode }) {

@@ -6,7 +6,7 @@ import { Button } from '@kovan/ds/components/Button';
 import { Input } from '@kovan/ds/components/Field';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { authApi } from '../../api/account';
-import { ApiError } from '../../api/mock/control';
+import { ApiError } from '../../api/error';
 import { AuthFrame, PasswordInput, isEmail, useSignInAs } from '../../features/account/auth';
 import { useText } from '../../i18n';
 import { accountText, authText } from '../../i18n/account';

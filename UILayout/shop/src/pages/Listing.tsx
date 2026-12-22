@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Segmented } from '@kovan/ds/components/Choice';
 import { Chip } from '@kovan/ds/components/Feedback';
-import { Select } from '@kovan/ds/components/Field';
 import { Drawer } from '@kovan/ds/components/Overlay';
 import { Breadcrumbs } from '@kovan/ds/components/Structure';
 import { Icon } from '@kovan/ds/icons';
@@ -13,6 +12,7 @@ import { categories } from '../api/mock/seed/catalog';
 import { Empty, GridSkeleton, StateView } from '../app/StateView';
 import { ActiveFilters, FilterPanel, useListingParams } from '../features/browse/Filters';
 import type { FilterValues, ListingSort } from '../features/browse/Filters';
+import { SortSelect } from '../features/browse/PlainFilters';
 import { FamilyCard } from '../features/FamilyCard';
 import { useT, useText } from '../i18n';
 import { browseText } from '../i18n/browse';
@@ -101,10 +101,9 @@ export function Listing() {
                   { value: 'list', label: <span className="flex items-center gap-1"><Icon name="list" size="sm" />{text.list}</span> },
                 ]}
               />
-              <Select
-                label={t.list.sort}
+              <SortSelect<ListingSort>
                 value={values.sort}
-                onChange={(event) => set('sort', event.target.value === 'featured' ? undefined : (event.target.value as ListingSort))}
+                onChange={(sort) => set('sort', sort === 'featured' ? undefined : sort)}
                 options={[
                   { value: 'featured', label: t.list.featured },
                   { value: 'price_asc', label: t.list.priceAsc },

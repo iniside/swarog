@@ -3,7 +3,7 @@ import { cx } from '../lib/cx';
 import { Badge, toneDot, toneText } from './Feedback';
 import type { Tone } from './Feedback';
 
-export type SilhouetteShape = 'knife' | 'pan' | 'axe' | 'tool' | 'hook' | 'candle' | 'bottle';
+export type SilhouetteShape = 'knife' | 'pan' | 'axe' | 'tool' | 'hook' | 'candle' | 'bottle' | 'neutral';
 export type SlotRatio = 'square' | 'portrait' | 'wide';
 
 const ratios: Record<SlotRatio, string> = {
@@ -59,6 +59,13 @@ const shapes: Record<SilhouetteShape, ReactNode> = {
       <rect x="42" y="44" width="36" height="62" rx="6" className="fill-current" />
       <rect x="52" y="22" width="16" height="24" rx="2" className="fill-current opacity-80" />
       <rect x="50" y="14" width="20" height="10" rx="2" className="fill-accent" />
+    </>
+  ),
+  // No product silhouette: for a piece whose kind the shop does not know.
+  neutral: (
+    <>
+      <rect x="28" y="28" width="64" height="64" rx="8" className="fill-current" />
+      <rect x="28" y="54" width="64" height="12" className="fill-accent" />
     </>
   ),
 };

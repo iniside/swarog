@@ -4,7 +4,8 @@ import { clock } from '../state/clock';
 import { findVariantSync } from './catalog';
 import { RESERVATION_MS } from './contract/checkout';
 import type { CheckoutApi, CheckoutSession, DeliveryOption, StartInput } from './contract/checkout';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import { lockers, savedAddresses } from './mock/seed/orders';
 
 interface SessionStore {

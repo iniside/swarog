@@ -8,7 +8,7 @@ import { catalog } from '../../api/catalog';
 import { content } from '../../api/content';
 import type { Family } from '../../api/contract/catalog';
 import type { CareGuideSummary, CareGuideView } from '../../api/contract/content';
-import { ApiError } from '../../api/mock/control';
+import { ApiError } from '../../api/error';
 import { Illustration } from '@kovan/ds/components/Illustration';
 import { cx } from '@kovan/ds/lib/cx';
 import { StateView } from '../../app/StateView';

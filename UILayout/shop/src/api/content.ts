@@ -1,5 +1,6 @@
 import type { CareGuideSummary, ContentApi } from './contract/content';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import { about, guides } from './mock/seed/content';
 
 const summary = ({ id, title, lead, minutes, shape, applies_to }: CareGuideSummary): CareGuideSummary => ({ id, title, lead, minutes, shape, applies_to });

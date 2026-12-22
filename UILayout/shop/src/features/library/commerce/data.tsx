@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Family } from '../../../api/contract/catalog';
 import { families } from '../../../api/mock/seed/catalog';
-import { minPrice } from '../../../api/catalog';
+import { minPrice } from '../../../lib/family';
 
 export function fam(id: string): Family {
   return families.find((family) => family.id === id) ?? families[0]!;

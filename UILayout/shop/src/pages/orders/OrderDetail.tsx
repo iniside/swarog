@@ -5,7 +5,7 @@ import { useToast } from '@kovan/ds/components/Overlay';
 import { HoodMarker } from '@kovan/ds/components/Platform';
 import { Icon } from '@kovan/ds/icons';
 import type { Order } from '../../api/contract/orders';
-import { ApiError } from '../../api/mock/control';
+import { ApiError } from '../../api/error';
 import { orders, useOrderStore } from '../../api/orders';
 import { Empty, StateView } from '../../app/StateView';
 import { OrderExplain } from '../../features/agent/OrderExplain';

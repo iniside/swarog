@@ -9,7 +9,7 @@ import { HoodMarker, SourceCitation } from '@kovan/ds/components/Platform';
 import { ImageSlot, Price, StockIndicator } from '@kovan/ds/components/Product';
 import { Icon } from '@kovan/ds/icons';
 import { agentSearch } from '../../api/agent';
-import { minPrice, totalStock } from '../../api/catalog';
+import { minPrice, totalStock } from '../../lib/family';
 import type { RankedFamily, RetrievedPassage, SearchResult } from '../../api/contract/agent';
 import { families } from '../../api/mock/seed/catalog';
 import { useT, useText } from '../../i18n';
@@ -18,7 +18,7 @@ import { useAsync } from '../../lib/useAsync';
 import { useCart } from '../../state/cart';
 import { emit } from '../../state/hood';
 import { useSettings } from '../../state/settings';
-import { usePrice, useStock } from '../FamilyCard';
+import { usePrice, useStock } from '../priceStock';
 import { useThinking } from './useStream';
 
 type X = (typeof agentSearchText)['en'];

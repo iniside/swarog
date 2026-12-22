@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import type { AgentAccount, AgentActivity, AgentSearchApi, MyAgentApi, MyAgentView } from './contract/agent';
 import type { Text } from './contract/catalog';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import { priceOf, seedView } from './mock/seed/agent';
 import { search } from '../features/agent/rag';
 import { clock } from '../state/clock';

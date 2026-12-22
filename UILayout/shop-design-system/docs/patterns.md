@@ -116,7 +116,7 @@ are in `UILayout/shop` unless they say otherwise.
 
 - The shop uses no photographs. Product imagery is an `ImageSlot`: a silhouette
   of the product's `shape` (`knife`, `pan`, `axe`, `tool`, `hook`, `candle`,
-  `bottle`) in the chosen `ratio`, with real `alt` text. `lit` adds the skin's
+  `bottle`, or `neutral` when the kind is unknown) in the chosen `ratio`, with real `alt` text. `lit` adds the skin's
   glow to the one element being acted on.
 - Empty and error states use `Illustration` line art.
 - A real photograph would make the demo look like a real catalog of real goods;

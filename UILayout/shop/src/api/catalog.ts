@@ -1,19 +1,13 @@
 import { clock } from '../state/clock';
 import type { Bundle, CatalogApi, CatalogQuery, Family, Question } from './contract/catalog';
-import { ApiError, respond } from './mock/control';
+import { minPrice, totalStock } from '../lib/family';
+import { ApiError } from './error';
+import { respond } from './mock/control';
 import { categories, families } from './mock/seed/catalog';
 import { bundles as bundleSeed, recommendationsByFamily } from './mock/seed/catalog-extras';
 import { seedQuestions } from './mock/seed/catalog-questions';
 
-export { ApiError, mockControl, respond } from './mock/control';
-
-export function minPrice(family: Family): number {
-  return Math.min(...family.variants.map((v) => v.price));
-}
-
-export function totalStock(family: Family): number {
-  return family.variants.reduce((sum, v) => sum + v.stock, 0);
-}
+export { mockControl, respond } from './mock/control';
 
 function matches(family: Family, query: CatalogQuery): boolean {
   if (query.category && family.category !== query.category) return false;

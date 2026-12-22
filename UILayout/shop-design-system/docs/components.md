@@ -130,7 +130,7 @@ router link.
 ## Product
 
 - `ImageSlot` — the product image placeholder: a silhouette, never a photo.
-  Props: `shape` (`knife`, `pan`, `axe`, `tool`, `hook`, `candle`, `bottle`),
+  Props: `shape` (`knife`, `pan`, `axe`, `tool`, `hook`, `candle`, `bottle`, `neutral`),
   `ratio` (`square`, `portrait`, `wide`), `alt`, `lit` (glow), `caption`.
 - `Price` — Props: `amount`, `secondary` (for example net beside gross), `was`,
   `lowest30` (lowest price of the last 30 days), `hidden`, `size`.

@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import type { AccountApi, AlertTargets, AuthApi, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, Subscription } from './contract/account';
 import { findVariantSync } from './catalog';
-import { ApiError, respond } from './mock/control';
+import { respond } from './mock/control';
+import { ApiError } from './error';
 import {
   POINT_VALUE,
   REDEEM_STEP,
