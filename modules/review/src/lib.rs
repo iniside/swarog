@@ -39,6 +39,7 @@ mod checks;
 pub mod conformance;
 mod conformance_branches;
 mod conformance_drafts;
+mod conformance_lorehub;
 mod conformance_revisions;
 mod drafts;
 mod merge_checks;

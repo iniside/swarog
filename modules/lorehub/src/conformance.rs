@@ -44,6 +44,12 @@ pub const REVISION_HEX_BYTES: usize = 64;
 /// The most candidates one `merged_heads` call takes.
 #[doc(hidden)]
 pub const MAX_CANDIDATES: usize = lorehubapi::MAX_CANDIDATES;
+/// One pattern `touched_patterns` takes.
+#[doc(hidden)]
+pub const MAX_PATH_PATTERN_BYTES: usize = lorehubapi::MAX_PATH_PATTERN_BYTES;
+/// The most patterns one `touched_patterns` call takes.
+#[doc(hidden)]
+pub const MAX_PATH_PATTERNS: usize = lorehubapi::MAX_PATH_PATTERNS;
 /// A repository name, as `create` takes it and `delete` compares it.
 #[doc(hidden)]
 pub const MAX_NAME_BYTES: usize = lorehubapi::MAX_NAME_BYTES;
@@ -158,6 +164,38 @@ pub fn conformance_merged_heads_candidate_count_rejected(count: usize) -> bool {
         r.merged_heads(id(), revision(), revision(), vec![revision(); count])
             .await
     })
+}
+
+/// `touched_patterns` with valid fields but those given.
+fn touched_rejected(repository: String, target_head: String, source_head: String, patterns: Vec<String>) -> bool {
+    rejected(|r| async move { r.touched_patterns(repository, target_head, source_head, patterns).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_touched_patterns_repository_rejected(len: usize) -> bool {
+    touched_rejected(hex(len), revision(), revision(), vec![hex(1)])
+}
+
+#[doc(hidden)]
+pub fn conformance_touched_patterns_target_head_rejected(len: usize) -> bool {
+    touched_rejected(id(), hex(len), revision(), vec![hex(1)])
+}
+
+#[doc(hidden)]
+pub fn conformance_touched_patterns_source_head_rejected(len: usize) -> bool {
+    touched_rejected(id(), revision(), hex(len), vec![hex(1)])
+}
+
+/// One pattern of `len` letters.
+#[doc(hidden)]
+pub fn conformance_touched_patterns_pattern_rejected(len: usize) -> bool {
+    touched_rejected(id(), revision(), revision(), vec![hex(len)])
+}
+
+/// `count` valid patterns.
+#[doc(hidden)]
+pub fn conformance_touched_patterns_pattern_count_rejected(count: usize) -> bool {
+    touched_rejected(id(), revision(), revision(), vec![hex(1); count])
 }
 
 /// A `len`-byte name; within the cap `create` answers Unavailable from the missing loreserver.

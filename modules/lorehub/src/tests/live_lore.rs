@@ -1,6 +1,7 @@
-//! `Revisions::archive_branch` against a real loreserver. `#[ignore]`d: `scripts/lore-live-test/loreserver.sh`
-//! starts a stock loreserver on throwaway data and runs it. It pins loreserver's words, which
-//! `archive.rs` reads refusals from, so run it when the pinned Lore version changes.
+//! `Revisions::archive_branch` and `touched_patterns` against a real loreserver. `#[ignore]`d:
+//! `scripts/lore-live-test/loreserver.sh` starts a stock loreserver on throwaway data, pushes the revisions
+//! they read and runs them. They pin loreserver's words, which `archive.rs` reads refusals from, and
+//! the shape of its diffs, which `touched.rs` reads, so run them when the pinned Lore version changes.
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::token_cache::{token, Mint};
@@ -21,6 +22,7 @@ use lore_wire::lore::revision::v1::BranchCreateRequest;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{LockRequest, Resource};
 use lorehubapi::{ArchiveOutcome, ArchiveRefusal, Revisions};
+use tonic::codegen::Bytes;
 use tonic::metadata::BinaryMetadataValue;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request};
@@ -38,6 +40,32 @@ fn var(name: &str) -> String {
 }
 
 impl Live {
+    async fn connect() -> Live {
+        let url = var("LORE_TEST_URL");
+        let channel = Endpoint::from_shared(url.clone()).unwrap().connect().await.unwrap();
+        Live {
+            url,
+            admin: var("LORE_TEST_ADMIN_TOKEN"),
+            channel,
+        }
+    }
+
+    /// The script's repository: its id and its default branch's.
+    async fn repository(&self) -> (RepositoryId, Bytes) {
+        let by_name = RepositoryGetRequest {
+            query: Some(Query::Name(var("LORE_TEST_REPOSITORY"))),
+        };
+        let found = RepositoryServiceClient::new(self.channel.clone())
+            .repository_get(self.request(by_name, None))
+            .await
+            .unwrap();
+        let repository = found.into_inner().repository.unwrap();
+        (
+            RepositoryId::try_from(&repository.id[..]).unwrap(),
+            repository.default_branch_id,
+        )
+    }
+
     fn request<M>(&self, message: M, repository: Option<&RepositoryId>) -> Request<M> {
         let mut request = Request::new(message);
         let bearer = format!("Bearer {}", self.admin).parse().unwrap();
@@ -101,27 +129,8 @@ async fn refusal(lore: &LoreClient, repository: &RepositoryId, branch: &[u8]) ->
 #[tokio::test]
 #[ignore = "needs a real loreserver: scripts/lore-live-test/loreserver.sh starts one and runs this"]
 async fn a_real_loreserver_archives_refuses_and_restores() {
-    let url = var("LORE_TEST_URL");
-    let channel = Endpoint::from_shared(url.clone()).unwrap().connect().await.unwrap();
-    let live = Live {
-        url,
-        admin: var("LORE_TEST_ADMIN_TOKEN"),
-        channel,
-    };
-    let by_name = RepositoryGetRequest {
-        query: Some(Query::Name(var("LORE_TEST_REPOSITORY"))),
-    };
-    let repository = RepositoryServiceClient::new(live.channel.clone())
-        .repository_get(live.request(by_name, None))
-        .await
-        .unwrap()
-        .into_inner()
-        .repository
-        .unwrap();
-    let (repo, main) = (
-        RepositoryId::try_from(&repository.id[..]).unwrap(),
-        repository.default_branch_id,
-    );
+    let live = Live::connect().await;
+    let (repo, main) = live.repository().await;
     let (pool, _, authz, _) = super::reconcile::bridge().await.expect("a test database");
     let rows = Inserted::new(&pool);
     insert_row(&rows, &repo).await;
@@ -208,4 +217,44 @@ async fn a_real_loreserver_archives_refuses_and_restores() {
     let restored = lore.branch_get(&repo, &topic).await.unwrap().unwrap();
     assert_eq!((restored.name.as_str(), &restored.head), ("topic", &head));
     assert_eq!(archive(topic.to_vec(), head).await.unwrap(), archived);
+}
+
+/// The script names each head after what was pushed: `FORK` holds the files, `SOURCE` edits a map and
+/// `TARGET` a text since, `MERGED` is `SOURCE` with `TARGET` merged in, `TARGET_LATER` edits another text
+/// after that, `MOVED` renames `Content` to `content` and deletes `Docs`.
+#[tokio::test]
+#[ignore = "needs a real loreserver: scripts/lore-live-test/loreserver.sh starts one and runs this"]
+async fn a_real_loreserver_tells_what_a_merge_touches() {
+    let live = Live::connect().await;
+    let (repo, _) = live.repository().await;
+    let (pool, _, authz, _) = super::reconcile::bridge().await.expect("a test database");
+    let revisions = live.revisions(&live.admin, &pool, &authz);
+    let patterns = ["content/maps/", "Docs/", "**/*.umap", "Texts/"];
+    let touches = |target: String, source: String| {
+        let patterns = patterns.map(String::from).to_vec();
+        let asked = revisions.touched_patterns(to_hex(&repo), target, source, patterns);
+        async {
+            asked
+                .await
+                .map(|answer| answer.patterns.iter().map(|touch| touch.count).collect::<Vec<_>>())
+        }
+    };
+    let head = |name: &str| var(&format!("LORE_TEST_{name}"));
+
+    let answers = [
+        ("a target that did not move", "FORK", "SOURCE", [1, 0, 1, 0]),
+        ("a target that moved", "TARGET", "SOURCE", [1, 0, 1, 0]),
+        ("a target merged into the source", "TARGET", "MERGED", [1, 0, 1, 0]),
+        ("one that moved again after", "TARGET_LATER", "MERGED", [1, 0, 1, 0]),
+        ("equal heads", "SOURCE", "SOURCE", [0, 0, 0, 0]),
+    ];
+    for (what, target, source, counts) in answers {
+        assert_eq!(touches(head(target), head(source)).await.unwrap(), counts, "{what}");
+    }
+    let moved = touches(head("FORK"), head("MOVED")).await.unwrap();
+    assert!(moved[0] > 0 && moved[1] > 0 && moved[2] > 0, "{moved:?}");
+    assert_eq!(moved[3], 0);
+
+    let unknown = touches(head("FORK"), "ab".repeat(32)).await.unwrap_err();
+    assert_eq!(unknown.status, Status::Internal, "{unknown:?}");
 }

@@ -123,6 +123,7 @@ mod service;
 mod store;
 mod streams;
 mod token;
+mod touched;
 mod user;
 mod users;
 mod watch_notices;

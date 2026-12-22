@@ -79,6 +79,7 @@ paths:
   `init` also serves `lorehubapi::Revisions` (wire-only, `modules/lorehub/src/revisions.rs`) on lorehub's internal edge face:
   `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lorehub/src/ancestry.rs`) and
   `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch) and `public_read` (true when the anonymous client holds `read` on the repository, false with no anonymous client or no granted row, Invalid for a malformed id, Unavailable when authz is unreachable),
+  `touched_patterns` (`modules/lorehub/src/touched.rs`: which of at most 50 path patterns a merge of two heads touches, matched while `RevisionDiff` streams, from the merge base when both heads moved; its own 45 s deadline, never NotFound, a diff not read to its end is an error),
   and the one write, `archive_branch` (`modules/lorehub/src/archive.rs`: Lore's `BranchDelete` at an expected head; it checks no user permission, the
   caller does; refusals are the typed `ArchiveRefusal`, and Unavailable may hide a delete that went through). It refuses a repository with no granted row, sends no delete
   unless the default branch is known, asks loreserver for the

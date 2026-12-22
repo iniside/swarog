@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use lorehubapi::{
-    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, NO_HEAD,
-    UNKNOWN_BRANCH,
+    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, TouchedPatterns,
+    NO_HEAD, UNKNOWN_BRANCH,
 };
 use opsapi::Error;
 use tokio::sync::Notify;
@@ -145,6 +145,16 @@ impl Revisions for FakeLore {
             return Err(Error::unavailable("fake lorehub down"));
         }
         Ok(self.public.lock().unwrap().contains(&repository))
+    }
+
+    async fn touched_patterns(
+        &self,
+        _: String,
+        _: String,
+        _: String,
+        _: Vec<String>,
+    ) -> Result<TouchedPatterns, Error> {
+        Err(Error::unavailable("fake lorehub: no diff scripted"))
     }
 
     async fn archive_branch(

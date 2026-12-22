@@ -3158,6 +3158,7 @@ dependencies = [
  "lorehubrpc",
  "lz4_flex",
  "opsapi",
+ "pathpatterns",
  "rand 0.8.6",
  "rcgen",
  "registry",

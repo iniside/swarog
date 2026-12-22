@@ -1,6 +1,6 @@
 //! A fake loreserver for the client's tests: lore-wire's server side of `RevisionService`,
 //! `LockService`, `NotificationService`, `RepositoryService`, `urc.rpc.AdminService` and the legacy
-//! `urc.rpc.RevisionService`, with `StorageService` from `fake_storage.rs`, on a loopback HTTP/2 listener, in clear or over TLS. It records each
+//! `urc.rpc.RevisionService`, with `StorageService` from `fake_storage.rs` and `ThinClientService` from `fake_diff.rs`, on a loopback HTTP/2 listener, in clear or over TLS. It records each
 //! call's scheme, partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED` to a bearer
 //! other than the accepted one, except on `ServerInfo`, which needs no token.
 
@@ -144,6 +144,12 @@ pub(super) struct FakeState {
     pub(super) break_after: Option<usize>,
     /// The address of each storage `Get` request, in arrival order.
     pub(super) got: Vec<lore_wire::lore::model::v1::Address>,
+    /// What `RevisionDiff` answers for a pair of revisions ([`super::fake_diff`]).
+    pub(super) diffs: HashMap<super::fake_diff::Pair, super::fake_diff::FakeDiff>,
+    /// The pair of each `RevisionDiff`, in arrival order.
+    pub(super) diffed: Vec<super::fake_diff::Pair>,
+    /// The diff being answered ends without its trailers.
+    pub(super) cut_diffs: bool,
 }
 
 #[derive(Clone, Default)]
@@ -340,6 +346,7 @@ impl FakeLore {
                 &format!("/{STORAGE}/{{*method}}"),
                 StorageServiceServer::new(self.clone()),
             )
+            .merge(super::fake_diff::router(self))
     }
 
     /// Serves the fake on a loopback port, over TLS when `tls` is set.

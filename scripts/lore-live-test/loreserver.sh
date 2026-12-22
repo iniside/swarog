@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs an ignored test against a real, stock loreserver on throwaway data, then removes the container
+# Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
 # and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk).
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
@@ -99,6 +99,56 @@ if [ "$suite" = portal ]; then
     cargo run -q -p verifyctl -- test -- -p portal a_real_loreserver -- --ignored --nocapture
   exit
 fi
+
+# The revisions a merge is asked about, as the test's own comment describes them.
+heads="$work/heads"
+(
+  cd "$work/repo"
+  save() {
+    lore stage --scan --case rename . >/dev/null
+    lore commit "$1" >/dev/null
+    lore push >/dev/null
+  }
+  branch() {
+    lore branch switch "$1" >/dev/null
+    lore branch create "$2" >/dev/null
+    lore push >/dev/null
+  }
+  mark() {
+    local head
+    head=$(lore --json revision info | sed -n 's/.*"revision":"\([0-9a-f]\{64\}\)".*/\1/p' | head -n 1)
+    [ -n "$head" ] || { echo "lore-live-test: no head for $1" >&2; return 1; }
+    echo "export LORE_TEST_$1=$head" >>"$heads"
+  }
+  mkdir -p Content/Maps Docs Texts
+  for f in Content/Maps/a.umap Content/Maps/b.umap Docs/read.md Texts/one.txt Texts/two.txt; do echo base >"$f"; done
+  branch main fork
+  save files
+  mark FORK
+  branch fork source
+  echo edited >Content/Maps/a.umap
+  save source
+  mark SOURCE
+  branch fork target
+  echo edited >Texts/one.txt
+  save target
+  mark TARGET
+  lore branch switch source >/dev/null
+  lore branch merge target --message "merge target" >/dev/null
+  lore push >/dev/null
+  mark MERGED
+  lore branch switch target >/dev/null
+  echo edited >Texts/two.txt
+  save later
+  mark TARGET_LATER
+  branch fork moved
+  mv Content between && mv between content
+  rm -r Docs
+  save moved
+  mark MOVED
+)
+# shellcheck disable=SC1090
+. "$heads"
 
 cd "$here/../.."
 LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_REPOSITORY=live \

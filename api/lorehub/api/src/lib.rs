@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 mod history;
 pub mod reasons;
 
-pub use history::{ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch};
+pub use history::{
+    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, TouchedPatterns,
+};
 
 /// The authz kind lorehub declares: a repository is a resource of it, named by its 32-character id.
 pub const AUTHZ_KIND: &str = "lorehub";
@@ -64,6 +66,12 @@ pub const ADMIN_ACTION: &str = "admin";
 
 /// The most candidates one [`Revisions::merged_heads`] call takes; more is Invalid.
 pub const MAX_CANDIDATES: usize = 100;
+
+/// The most patterns one [`Revisions::touched_patterns`] call takes; more, or none, is Invalid.
+pub const MAX_PATH_PATTERNS: usize = 50;
+
+/// Bytes of one path pattern; an empty or longer one is Invalid.
+pub const MAX_PATH_PATTERN_BYTES: usize = 256;
 
 /// loreserver knows no live branch of that id in that repository.
 pub const UNKNOWN_BRANCH: &str = "lorehub: unknown branch";
@@ -385,6 +393,31 @@ pub trait Revisions: Send + Sync {
     /// Unavailable, never `true`. Needs no loreserver.
     #[retry_safe]
     async fn public_read(&self, repository: String) -> Result<bool, Error>;
+
+    /// Which `patterns` a merge of `source_head` into `target_head` touches: per pattern, whether a
+    /// path the source changed matches it. When both moved since their merge base, the source's
+    /// changes are read from that base; otherwise they are the difference between the two heads,
+    /// which for a source the target already holds can name too much, never too little.
+    ///
+    /// The patterns are repository paths in the syntax of `shared/path-patterns`, matched ignoring case;
+    /// none, more than [`MAX_PATH_PATTERNS`], one over [`MAX_PATH_PATTERN_BYTES`] or one that is no
+    /// pattern is Invalid, as is a malformed id or an all-zero head. Both paths of a move count. A
+    /// renamed or deleted folder touches every pattern that could match something below it. So
+    /// does a changed link for what lies below its mount, besides its mount path; links and
+    /// entries below a mount do not count by themselves.
+    ///
+    /// The whole diff is read or the call fails: a stream that breaks, or one that takes over 45
+    /// seconds, is Unavailable; a head loreserver does not know and an answer lorehub cannot read are
+    /// Internal. It is **never NotFound**, so a NotFound here is a lorehub without this method
+    /// and says nothing about the patterns.
+    #[retry_safe]
+    async fn touched_patterns(
+        &self,
+        repository: String,
+        target_head: String,
+        source_head: String,
+        patterns: Vec<String>,
+    ) -> Result<TouchedPatterns, Error>;
 
     /// Archives `branch` of `repository` on loreserver, Lore's branch delete: the revisions stay and
     /// `lore branch create --id` brings it back under its id. It runs as lorehub's service client.
@@ -824,6 +857,7 @@ mod tests {
         assert_eq!(NO_HEAD, "lorehub: the branch has no revision");
         assert_eq!(UNKNOWN_BRANCH, "lorehub: unknown branch");
         assert_eq!(MAX_CANDIDATES, 100);
+        assert_eq!((MAX_PATH_PATTERNS, MAX_PATH_PATTERN_BYTES), (50, 256));
         assert_eq!(AUTHZ_KIND, "lorehub");
         assert_eq!(READ_ACTION, "read");
         assert_eq!(OWNER_ACTION, "owner");

@@ -71,6 +71,8 @@ tracing = { workspace = true }
 rand = { workspace = true }
 # A blob read over storage `Get`: the fragment leaf decoder shared with the portal.
 lorefragment = { workspace = true }
+# The path patterns of `Revisions::touched_patterns`: their syntax and matching.
+pathpatterns = { workspace = true }
 
 [dev-dependencies]
 # The blob tests' LZ4 payloads.

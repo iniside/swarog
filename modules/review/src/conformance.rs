@@ -17,12 +17,13 @@ use accountsapi::ReportTokens;
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
-use lorehubapi::{ArchiveOutcome, BranchHead, DefaultBranch, MergedHeads, Revisions};
+use lorehubapi::Revisions;
 use opsapi::{Error, Identity, Status};
 use reviewapi::{User as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
 
 use crate::checks::{cursor_over_cap, id_over_cap};
+use crate::conformance_lorehub::DownRevisions;
 use crate::Service;
 
 pub use crate::conformance_branches::*;
@@ -90,32 +91,6 @@ impl AuthzQuery for DownAuthz {
 
     async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         Err(Error::unavailable("conformance: authz down"))
-    }
-}
-
-/// A lorehub that answers every call Unavailable, as an unreachable lorehub-svc does.
-struct DownRevisions;
-
-#[async_trait]
-impl Revisions for DownRevisions {
-    async fn branch_head(&self, _: String, _: String) -> Result<BranchHead, Error> {
-        Err(Error::unavailable("conformance: lorehub down"))
-    }
-
-    async fn merged_heads(&self, _: String, _: String, _: String, _: Vec<String>) -> Result<MergedHeads, Error> {
-        Err(Error::unavailable("conformance: lorehub down"))
-    }
-
-    async fn default_branch(&self, _: String) -> Result<Option<DefaultBranch>, Error> {
-        Err(Error::unavailable("conformance: lorehub down"))
-    }
-
-    async fn public_read(&self, _: String) -> Result<bool, Error> {
-        Err(Error::unavailable("conformance: lorehub down"))
-    }
-
-    async fn archive_branch(&self, _: String, _: String, _: String) -> Result<ArchiveOutcome, Error> {
-        Err(Error::unavailable("conformance: lorehub down"))
     }
 }
 

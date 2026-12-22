@@ -41,6 +41,25 @@ pub struct MergedHeads {
     pub truncated: bool,
 }
 
+/// The answer of [`crate::Revisions::touched_patterns`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TouchedPatterns {
+    /// One entry per pattern asked, in the order sent.
+    pub patterns: Vec<PatternTouch>,
+}
+
+/// What a merge changes that one pattern covers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatternTouch {
+    /// How many changes touch the pattern; 0 when none does. A renamed folder is one change however
+    /// much it holds, since Lore does not list what is below it.
+    pub count: u32,
+    /// A path of the first of them, ending in `/` for a renamed or deleted folder or a link that
+    /// only could have held a match; `None` exactly when `count` is 0. It names a file of the repository, so
+    /// it is not for a log.
+    pub example: Option<String>,
+}
+
 /// What [`crate::Revisions::archive_branch`] did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

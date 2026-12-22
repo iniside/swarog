@@ -1,7 +1,8 @@
 //! The `lorehubapi::Revisions` capability over the bridge's loreserver client: `branch_head` reads
 //! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`); `default_branch` reads
 //! `RepositoryGet`; `public_read` asks authz whether the anonymous client reads a granted repository;
-//! `archive_branch` deletes a branch of a granted repository on loreserver (`archive.rs`).
+//! `archive_branch` deletes a branch of a granted repository on loreserver (`archive.rs`);
+//! `touched_patterns` matches path patterns against `RevisionDiff` (`touched.rs`).
 //! Without a configured bridge every method but `public_read` answers Unavailable.
 
 use std::sync::{Arc, OnceLock};
@@ -9,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lorehubapi::{
-    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES,
-    NO_HEAD, UNKNOWN_BRANCH,
+    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, TouchedPatterns,
+    MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH,
 };
 use opsapi::Error;
 
@@ -21,6 +22,7 @@ use crate::client::{LazyClient, LoreClient};
 use crate::locks::{anonymous, reads_granted};
 use crate::service::{from_hex, hex_array, to_hex};
 use crate::store::{RepositoryId, Store};
+use crate::touched;
 
 /// What `public_read`, `archive_branch` (the rows only) and the gRPC user lookups' partition check read: the registry rows, authz and
 /// `LOREHUB_PUBLIC_CLIENT_ID`.
@@ -170,6 +172,26 @@ impl Revisions for LorehubRevisions {
         let access = self.access()?;
         let caller = anonymous(access.public_client.as_ref());
         reads_granted(&access.store, &*access.query, caller, &id, repository).await
+    }
+
+    async fn touched_patterns(
+        &self,
+        repository: String,
+        target_head: String,
+        source_head: String,
+        patterns: Vec<String>,
+    ) -> Result<TouchedPatterns, Error> {
+        let repository = repository_id(&repository)?;
+        let target = revision("target_head", &target_head)?;
+        let source = revision("source_head", &source_head)?;
+        if target == NONE || source == NONE {
+            return Err(Error::invalid("lorehub: a head is all zero, no revision"));
+        }
+        let until = tokio::time::Instant::now() + touched::DIFF_DEADLINE;
+        let compiled = touched::compile(&patterns)?;
+        let asked = (&compiled, patterns.len());
+        let patterns = touched::touched(self.lore()?, &repository, (&target, &source), asked, until).await?;
+        Ok(TouchedPatterns { patterns })
     }
 
     async fn archive_branch(

@@ -296,6 +296,22 @@ carry `topics` and `registered_at`.
 
 `lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
 
+`lorehubapi::Revisions::touched_patterns` (wire-only; `modules/lorehub/src/touched.rs`) tells which of 1 to 50 path patterns
+(at most 256 bytes each, the syntax of `shared/path-patterns`, case ignored) a merge of a source head into a target head
+touches: per pattern, in the order sent, a count of changes and one example path. The rules:
+
+- It reads Lore's `RevisionDiff` from the target head to the source head. When both moved, that stream names their merge
+  base and leaves out what only the source changed, so lorehub drops it after its header and reads base to source.
+- Both paths of a move count. A renamed or deleted folder touches every pattern that could match below it, since Lore does
+  not list what a renamed folder holds; an added folder's files are listed. A folder kept in place is no change.
+- A changed link (added, re-pinned, moved or removed) counts by its mount path and, like a renamed folder, touches every
+  pattern that could match below the mount. Links and entries below a mount do not count by themselves.
+- Paths are matched as they arrive, so no list of paths leaves lorehub. The example names a file of the repository: do not log it.
+- One deadline of 45 s (`DIFF_DEADLINE`) covers the token, both diffs and the matching. A diff not read to its end is an
+  error, never a short answer: Unavailable for a stream that broke or ran late, Internal for a head loreserver does not
+  know or a message lorehub cannot read.
+- It never answers NotFound: a NotFound is a lorehub without the method, not "nothing touched".
+
 `lorehubapi::Revisions::archive_branch` (wire-only, no HTTP and no gateway route; `modules/lorehub/src/archive.rs`)
 archives a branch at an expected head with Lore's `BranchDelete`: no revision is deleted, and a `BranchCreate` with the
 old id brings the branch back. **It checks no user permission**: the caller checks `write` on the repository and its

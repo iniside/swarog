@@ -1,7 +1,7 @@
 //! lorehub's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
 //! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList`, `RepositoryGet`, lock `Query` of
 //! one branch and `BranchDelete`; storage `Get` of
-//! whole blobs; the admin
+//! whole blobs; `RevisionDiff`, whose stream `touched.rs` reads; the admin
 //! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
 //! `ServerInfo`. Every call but
 //! `ServerInfo` carries the service token as its bearer, and every call on a repository names it in
@@ -37,6 +37,8 @@ use lore_wire::lore::revision::v1::{
 };
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
 use lore_wire::lore::storage::v1::GetResponse;
+use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
+use lore_wire::lore::thin_client::v1::{revision_diff_request, RevisionDiffRequest, RevisionDiffResponse};
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{QueryRequest, Resource, UnlockRequest};
 use lore_wire::urc::model::{BranchProtectRequest, BranchUnprotectRequest};
@@ -431,6 +433,32 @@ impl LoreClient {
         }))
     }
 
+    /// The stream of what changed from revision `from` to revision `to` of `repository`, once
+    /// loreserver answered its headers. `within` bounds that wait and is the `grpc-timeout` of the
+    /// whole stream; the caller bounds its own reading. Dropping the stream cancels the call.
+    pub(crate) async fn revision_diff(
+        &self,
+        repository: &RepositoryId,
+        from: &[u8],
+        to: &[u8],
+        within: Duration,
+    ) -> anyhow::Result<Streaming<RevisionDiffResponse>> {
+        self.authorized_within("RevisionDiff", within, |token| async move {
+            let (from, to) = (Bytes::copy_from_slice(from), Bytes::copy_from_slice(to));
+            let message = RevisionDiffRequest {
+                autoresolve: false,
+                query_from: Some(revision_diff_request::QueryFrom::SignatureFrom(from)),
+                query_to: Some(revision_diff_request::QueryTo::SignatureTo(to)),
+            };
+            let request = self.request(message, Some(repository), &token, Some(within))?;
+            Ok(ThinClientServiceClient::new(self.channel.clone())
+                .revision_diff(request)
+                .await?
+                .into_inner())
+        })
+        .await
+    }
+
     /// The content of the blob `hash` of `repository`, as [`Self::fetch_blobs`] reads it.
     #[cfg(test)]
     pub(crate) async fn fetch_blob(&self, repository: &RepositoryId, hash: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
@@ -594,10 +622,19 @@ impl LoreClient {
         Ok(request)
     }
 
-    /// Runs `call` with the cached token, and once more with a renewed one when loreserver answers
-    /// `UNAUTHENTICATED`; the whole of it, the mint included, within the deadline. A renewed token
-    /// refused again is a setup error: the cache answers it without minting until the sweep period.
+    /// [`Self::authorized_within`] the client's deadline.
     async fn authorized<T, F, Fut>(&self, what: &str, call: F) -> anyhow::Result<T>
+    where
+        F: Fn(Secret) -> Fut,
+        Fut: Future<Output = Result<T, tonic::Status>>,
+    {
+        self.authorized_within(what, self.deadline, call).await
+    }
+
+    /// Runs `call` with the cached token, and once more with a renewed one when loreserver answers
+    /// `UNAUTHENTICATED`; the whole of it, the mint included, within `within`. A renewed token
+    /// refused again is a setup error: the cache answers it without minting until the sweep period.
+    async fn authorized_within<T, F, Fut>(&self, what: &str, within: Duration, call: F) -> anyhow::Result<T>
     where
         F: Fn(Secret) -> Fut,
         Fut: Future<Output = Result<T, tonic::Status>>,
@@ -626,7 +663,7 @@ impl LoreClient {
                 }
             }
         };
-        tokio::time::timeout(self.deadline, attempts)
+        tokio::time::timeout(within, attempts)
             .await
             .map_err(|_| anyhow::anyhow!("lorehub: {what} past its deadline"))?
     }
