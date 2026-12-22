@@ -27,6 +27,8 @@ export interface LiveOrder {
   linesTotal: number;
   delivery?: { key: string; names: LocalText; price: number };
   createdAt?: number;
+  /** A refund was asked for and is not made yet. */
+  refunding: boolean;
   /** Why the shop has to look at it (`api/store`: AttentionReason). */
   attention: string[];
 }
@@ -65,6 +67,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0 } }),
     ...(Number.isFinite(made) && { createdAt: made }),
+    refunding: typeof body.refund_requested_at === 'string' && typeof body.refunded_at !== 'string' && known !== 'refunded' && known !== 'chargeback',
     attention: list(body.attention).map((item) => String(item.reason)),
   };
 }
@@ -87,6 +90,15 @@ export async function getOrder(id: string, as?: string): Promise<LiveOrder | und
     if (error instanceof Refused && error.status === 404) return undefined;
     throw error;
   }
+}
+
+const ORDERS_PER_PAGE = 10;
+
+/** The user's orders, one page, newest first; an empty `next` says there is no other. */
+export async function listOrders(cursor: string, as: string): Promise<{ orders: LiveOrder[]; next: string }> {
+  const { items, next_cursor: next } = fields(await send('POST', '/store/orders/list', { cursor, limit: ORDERS_PER_PAGE }, as));
+  if (!Array.isArray(items) || typeof next !== 'string') throw new Refused(0);
+  return { orders: items.map((item) => toOrder(item)), next };
 }
 
 export const cancelOrder = (id: string, as: string) => send('POST', `${path(id)}/cancel`, {}, as);

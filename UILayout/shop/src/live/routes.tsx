@@ -7,6 +7,7 @@ import { ResetPage } from './account/ResetPage';
 import { VerifyPage } from './account/VerifyPage';
 import { DeletePage } from './account/DeletePage';
 import { Goodbye } from './account/Goodbye';
+import { OrdersPage } from './account/OrdersPage';
 import { PasswordPage } from './account/PasswordPage';
 import { SessionsPage } from './account/SessionsPage';
 import { ProfilePage } from './account/ProfilePage';
@@ -46,6 +47,7 @@ export const routes: RouteObject[] = [
         element: <Account />,
         children: [
           { index: true, element: <Overview /> },
+          { path: 'orders', element: <OrdersPage /> },
           { path: 'profile', element: <ProfilePage /> },
           { path: 'addresses', element: <AddressesPage /> },
           { path: 'sessions', element: <SessionsPage /> },

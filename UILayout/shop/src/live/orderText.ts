@@ -1,3 +1,5 @@
+import type { LiveOrder } from './orders';
+
 export const orderText = {
   en: {
     title: (name: string) => `Order ${name}`,
@@ -52,6 +54,17 @@ export const orderText = {
     delivery: 'Delivery',
     free: 'Free',
     total: 'Total',
+    refunding: 'Refund in progress',
+    mine: 'My orders',
+    mineLead: 'Your orders, the newest first.',
+    listFailed: 'Your orders did not load',
+    emptyTitle: 'No orders yet',
+    emptyBody: 'What you order shows up here.',
+    listLabel: 'Your orders',
+    payUntil: (date: string) => `You can pay until ${date}.`,
+    moreLines: (count: number) => `and ${count} more`,
+    showMore: 'Show more',
+    showMoreFailed: 'More orders did not load',
   },
   pl: {
     title: (name: string) => `Zamówienie ${name}`,
@@ -106,5 +119,23 @@ export const orderText = {
     delivery: 'Dostawa',
     free: 'Za darmo',
     total: 'Razem',
+    refunding: 'Zwrot pieniędzy w toku',
+    mine: 'Moje zamówienia',
+    mineLead: 'Twoje zamówienia, od najnowszego.',
+    listFailed: 'Zamówienia się nie wczytały',
+    emptyTitle: 'Nie masz jeszcze zamówień',
+    emptyBody: 'Tu pojawi się to, co zamówisz.',
+    listLabel: 'Twoje zamówienia',
+    payUntil: (date: string) => `Można zapłacić do ${date}.`,
+    moreLines: (count: number) => `i ${count} więcej`,
+    showMore: 'Pokaż więcej',
+    showMoreFailed: 'Nie wczytały się kolejne zamówienia',
   },
 };
+
+/** An order's state in a few words, the order page's own. */
+export function stateName(x: (typeof orderText)['en'], order: Pick<LiveOrder, 'state' | 'payable' | 'refunding'>): string {
+  if (order.refunding) return x.refunding;
+  if (order.state === 'pending') return order.payable ? x.unconfirmed : x.expired;
+  return x[order.state];
+}

@@ -6,6 +6,7 @@ import { PageBoundary } from '../../app/PageBoundary';
 import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
+import { orderText } from '../orderText';
 import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
 import { securityText } from './securityText';
@@ -35,10 +36,12 @@ export function Account() {
 function Pages() {
   const text = useText(pagesText);
   const security = useText(securityText);
+  const orders = useText(orderText);
   const { pathname } = useLocation();
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
+    { id: '/account/orders', label: orders.mine },
     { id: '/account/profile', label: text.profile },
     { id: '/account/addresses', label: text.addresses },
     { id: '/account/sessions', label: security.sessions },
