@@ -99,7 +99,9 @@ Done when the `store`, `gateway` and `gateway-svc` tests and `archcheck` pass.
 ### Step 4 (SWG-699): Demo media through the fake ERP [core-implementer, sonnet, medium]
 
 A script in `UILayout/shop` renders the demo products to small WebP files, which are committed with one GLB. The fake ERP's
-demo button loads them, and the sync sends them as D3b says, skipping what the store has.
+demo button loads them, and the sync sends them as D3b says, skipping what the store has. The adapter lists an opaque version
+key per file, not its SHA-256, because Odoo only tells its own checksum (odoo-catalogue plan, D8); for the fake ERP the key may
+be the hash itself.
 
 Done when the `erp` tests pass, among them one bad file that leaves the rest syncing and a hung media call
 after which the next stock sync still runs, and a second sync sends no bytes.

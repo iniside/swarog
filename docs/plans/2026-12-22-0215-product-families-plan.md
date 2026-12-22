@@ -98,12 +98,17 @@ Done when the `store`, `storeapi`, `apikeys` and `opscatalog-gen` tests, `confor
 
 ### Step 3 (SWG-671): Fake ERP with variants and a demo catalogue [core-implementer, sonnet, medium]
 
-The fake ERP keeps group, axis values, category, VAT and texts in its own new table and feeds them. The sync checks the new
-limits and duplicate axis values over the whole list and records offenders in `skipped_products`. One button on its admin
-page loads a small KOVAN catalogue: several families, one of them with two axes, one product alone, one variant sold out;
-`UILayout/redesign/erp.html` shows it. Tests: invariant 2's sync half, with one duplicate while the rest syncs.
+The fake ERP keeps group, axis values, category, VAT and texts in its own new table and feeds them. The ERP's neutral product
+type carries them. The sync checks the store's limits and duplicate axis values over the whole list. A product whose reference,
+title, price or currency is bad is skipped as today, in `skipped_products`. A bad optional detail never skips a product:
+it is shortened or dropped, the product syncs with its price and stock, and a new `erp` table keeps a note the ERP page
+lists apart from the skipped ones. Of products with the same axis values, and of a family over its limit, the extra ones go
+alone, with a note. One button on the fake ERP's admin page loads a small KOVAN catalogue: several families, one of them with
+two axes, one product alone, one variant sold out; `UILayout/redesign/erp.html` shows it. Tests: invariant 2's sync half, with
+one duplicate and each limit while the rest syncs, and a NUL byte in an existing text field.
 
-Done when the `erp` tests pass and a sync after the button gives those families through `list_families`.
+Done when the `erp` tests, `conformancecheck` and `archcheck` pass and a sync after the button stores those families. Reading them
+through `list_families` is checked once SWG-670 is merged, in step 4 at the latest.
 
 ### Step 4 (SWG-672): Live app on families [core-implementer, sonnet, medium]
 
