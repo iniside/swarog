@@ -7,19 +7,35 @@ use tokio::task::JoinHandle;
 
 use crate::adapter::ErpError;
 use crate::service::{internal, Service};
-use crate::worker::{backoff_secs, CALL_TIMEOUT};
+use crate::worker::{backoff_secs, BACKOFF_MAX_SECS, CALL_TIMEOUT};
 
 const ANONYMIZE_LEASE: Duration = Duration::from_secs(60);
 const ANONYMIZE_TICK: Duration = Duration::from_secs(30);
 const ANONYMIZE_BATCH: usize = 16;
 
-const _: () = assert!(CALL_TIMEOUT.as_secs() < ANONYMIZE_LEASE.as_secs());
+/// How long after the last run of a job that sent a customer's data the ERP may still be writing the
+/// record: a request whose answer was lost runs on there (Odoo's default request limit is 120 s).
+const SETTLE: Duration = Duration::from_secs(180);
 
+const _: () = assert!(CALL_TIMEOUT.as_secs() < ANONYMIZE_LEASE.as_secs());
+// A job that keeps failing leaves a pause long enough to anonymize in.
+const _: () = assert!(SETTLE.as_secs() + ANONYMIZE_TICK.as_secs() < BACKOFF_MAX_SECS as u64);
+
+/// Each order job that may have created a record (`sent_at` is written before the create) makes the
+/// user due once it has rested for `SETTLE`, also when an earlier pass is done: a create still running,
+/// or one whose worker died, is always followed by a pass, and a job that keeps being touched holds up
+/// no other.
 const CLAIM_SQL: &str = "\
 WITH due AS ( \
   SELECT p.user_id FROM erp.purged_users p \
     LEFT JOIN erp.anonymize_attempts a ON a.user_id = p.user_id \
-   WHERE p.anonymized_at IS NULL AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= now()) \
+    CROSS JOIN LATERAL (SELECT count(*) > 0 AS sent, \
+                               max(updated_at) FILTER (WHERE updated_at <= now() - make_interval(secs => $2)) \
+                                 + make_interval(secs => $2) AS settled_at \
+                          FROM erp.order_jobs WHERE user_id = p.user_id AND sent_at IS NOT NULL) j \
+   WHERE (p.anonymized_at < j.settled_at \
+          OR (p.anonymized_at IS NULL AND (j.settled_at IS NOT NULL OR NOT j.sent))) \
+     AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= now()) \
    ORDER BY p.created_at LIMIT 1 FOR UPDATE OF p SKIP LOCKED \
 ) \
 INSERT INTO erp.anonymize_attempts AS a (user_id, attempts, generation, next_attempt_at) \
@@ -28,9 +44,13 @@ ON CONFLICT (user_id) DO UPDATE SET attempts = a.attempts + 1, generation = a.ge
        next_attempt_at = EXCLUDED.next_attempt_at \
 RETURNING a.user_id, a.attempts, a.generation";
 
+/// `anonymized_at` is the time of the claim, before the ERP was asked: a job touched since counts as later.
 const DONE_SQL: &str = "\
-WITH ok AS (DELETE FROM erp.anonymize_attempts WHERE user_id = $1 AND generation = $2 RETURNING user_id) \
-UPDATE erp.purged_users p SET anonymized_at = now() FROM ok WHERE p.user_id = ok.user_id";
+WITH ok AS ( \
+  DELETE FROM erp.anonymize_attempts WHERE user_id = $1 AND generation = $2 \
+  RETURNING user_id, next_attempt_at - make_interval(secs => $3) AS claimed_at \
+) \
+UPDATE erp.purged_users p SET anonymized_at = ok.claimed_at FROM ok WHERE p.user_id = ok.user_id";
 
 const FAILED_SQL: &str = "\
 UPDATE erp.anonymize_attempts SET next_attempt_at = now() + make_interval(secs => $3), last_error = $4 \
@@ -43,6 +63,7 @@ impl Service {
         while ran < max {
             let claimed: Option<(String, i32, i32)> = sqlx::query_as(CLAIM_SQL)
                 .bind(ANONYMIZE_LEASE.as_secs_f64())
+                .bind(SETTLE.as_secs_f64())
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(internal)?;
@@ -55,7 +76,10 @@ impl Service {
                 Ok(Ok(())) => None,
             };
             match error {
-                None => sqlx::query(DONE_SQL).bind(&user_id).bind(generation),
+                None => sqlx::query(DONE_SQL)
+                    .bind(&user_id)
+                    .bind(generation)
+                    .bind(ANONYMIZE_LEASE.as_secs_f64()),
                 Some(e) => {
                     tracing::warn!(error = %e, "erp: anonymizing a deleted user's ERP customer failed");
                     sqlx::query(FAILED_SQL)

@@ -15,7 +15,7 @@ pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most calls one job makes: search, address, create, confirm; each ends, all its HTTP
 /// requests included, within `CALL_TIMEOUT`.
 pub(crate) const CALLS_PER_JOB: u32 = 4;
-const BACKOFF_MAX_SECS: f64 = 300.0;
+pub(crate) const BACKOFF_MAX_SECS: f64 = 300.0;
 const WORKER_TICK: Duration = Duration::from_secs(5);
 const WORKER_BATCH: usize = 64;
 const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
@@ -66,6 +66,8 @@ ON CONFLICT (order_id, reason) DO NOTHING";
 const MARK_SENT_SQL: &str = "\
 UPDATE erp.order_jobs SET sent_at = COALESCE(sent_at, now()), updated_at = now() \
  WHERE order_id = $1 AND generation = $2";
+
+const TOUCH_JOB_SQL: &str = "UPDATE erp.order_jobs SET updated_at = now() WHERE order_id = $1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct JobDelivery {
@@ -367,7 +369,7 @@ impl Service {
                 ("parked", None, Some(e))
             }
         };
-        sqlx::query(FINISH_JOB_SQL)
+        let finished = sqlx::query(FINISH_JOB_SQL)
             .bind(&job.order_id)
             .bind(job.generation)
             .bind(state)
@@ -377,7 +379,17 @@ impl Service {
             .bind(job.refunded)
             .execute(&self.pool)
             .await
-            .map_err(internal)?;
+            .map_err(internal)?
+            .rows_affected();
+        if finished == 0 {
+            // Claimed again meanwhile, yet this run may have created a customer record just now: the
+            // anonymize job counts from the last touch.
+            sqlx::query(TOUCH_JOB_SQL)
+                .bind(&job.order_id)
+                .execute(&self.pool)
+                .await
+                .map_err(internal)?;
+        }
         Ok(())
     }
 }

@@ -282,6 +282,10 @@ impl ErpAdapter for PickedBeforeCancel {
 /// `erp.attention` row, run one at a time.
 pub(crate) static ATTENTION_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The tests that drain the anonymize job, which takes every deleted user, or read a tombstone's
+/// `anonymized_at` run one at a time.
+static ANONYMIZE_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) struct Kit {
     pub(crate) pool: PgPool,
     pub(crate) svc: Arc<Service>,
@@ -690,6 +694,7 @@ async fn replayed_facts_queue_one_job_and_other_sources_none() {
 #[tokio::test]
 async fn user_deleted_plants_one_tombstone() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = ANONYMIZE_SERIAL.lock().await;
     let _k = kit(&pool).await;
     let user = uuid();
     let mut conn = pool.acquire().await.unwrap();
@@ -762,6 +767,7 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
     assert!(!k.run(&order).await, "a parked job is not claimed again");
 }
 
+mod anonymize;
 pub(crate) mod catalogue;
 mod delivery;
 pub(crate) mod details;

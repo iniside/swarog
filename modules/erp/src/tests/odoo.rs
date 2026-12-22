@@ -272,7 +272,7 @@ impl ErpAdapter for AnonymizeDown {
     }
 }
 
-async fn anonymized(pool: &PgPool, user: &str) -> bool {
+pub(super) async fn anonymized(pool: &PgPool, user: &str) -> bool {
     sqlx::query_scalar("SELECT anonymized_at IS NOT NULL FROM erp.purged_users WHERE user_id = $1")
         .bind(user)
         .fetch_one(pool)
@@ -283,6 +283,7 @@ async fn anonymized(pool: &PgPool, user: &str) -> bool {
 #[tokio::test]
 async fn a_deleted_users_erp_customer_is_anonymized_once_and_a_failure_backs_off() {
     let Some(pool) = test_pool().await else { return };
+    let _serial = ANONYMIZE_SERIAL.lock().await;
     let k = kit(&pool).await;
     let (order, user) = (uuid(), uuid());
     k.fake

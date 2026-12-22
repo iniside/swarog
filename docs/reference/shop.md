@@ -503,6 +503,8 @@ masked (SWG-525).
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
   worker anonymize the customer records it created in the ERP, the email included. The ERP keeps its sales documents.
+  An order job that sent the user's data counts 3 minutes after its last run, and the worker runs again for each one
+  that comes to count later, so a record created while the user was being deleted is anonymized too.
 
 ## Proof
 

@@ -5,7 +5,7 @@
 //! add up to the amount paid, cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
-//! customers. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
+//! customers, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
 //! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
 //! A media worker of its own then sends the pictures and 3D models that changed.
 //! One adapter per process, chosen by `ERP_PROVIDER`: `fake` or `odoo` (JSON-2).
@@ -334,6 +334,10 @@ impl Module for ErpModule {
             .index(
                 "erp.order_jobs_due_idx",
                 "CREATE INDEX order_jobs_due_idx ON erp.order_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "erp.order_jobs_sent_user_idx",
+                "CREATE INDEX order_jobs_sent_user_idx ON erp.order_jobs (user_id) WHERE sent_at IS NOT NULL",
             )
             .index(
                 "erp.fake_sales_orders_reference_idx",
