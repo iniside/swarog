@@ -1,5 +1,6 @@
 //! lorehub's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
-//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList` and `RepositoryGet`; storage `Get` of
+//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList`, `RepositoryGet`, lock `Query` of
+//! one branch and `BranchDelete`; storage `Get` of
 //! whole blobs; the admin
 //! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
 //! `ServerInfo`. Every call but
@@ -31,8 +32,8 @@ use lore_wire::lore::repository::v1::{
 };
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{
-    branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse,
-    RevisionListRequest,
+    branch_get_request, revision_list_request, BranchDeleteRequest, BranchGetRequest, BranchListRequest,
+    BranchListResponse, RevisionListRequest,
 };
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
 use lore_wire::lore::storage::v1::GetResponse;
@@ -84,6 +85,8 @@ pub(crate) const HEALTH_DEADLINE: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub(crate) struct Answered {
     pub(crate) code: Code,
+    /// loreserver's own words.
+    pub(crate) message: String,
     shown: String,
 }
 
@@ -318,6 +321,17 @@ impl LoreClient {
     /// `branch` of `repository` as `BranchGet` answers it by id, or `None` when loreserver knows no
     /// such branch (`NOT_FOUND`) or answers it deleted.
     pub(crate) async fn branch_get(&self, repository: &RepositoryId, branch: &[u8]) -> anyhow::Result<Option<Branch>> {
+        let found = self.branch_record(repository, branch).await?;
+        Ok(found.filter(|(_, deleted)| !deleted).map(|(branch, _)| branch))
+    }
+
+    /// `branch` of `repository`, archived ones included, and whether it is archived; `None` when
+    /// loreserver knows no such branch (`NOT_FOUND`).
+    pub(crate) async fn branch_record(
+        &self,
+        repository: &RepositoryId,
+        branch: &[u8],
+    ) -> anyhow::Result<Option<(Branch, bool)>> {
         let found = self
             .authorized("BranchGet", |token| async move {
                 let query = branch_get_request::Query::Id(Bytes::copy_from_slice(branch));
@@ -333,12 +347,53 @@ impl LoreClient {
                 }
             })
             .await?;
-        Ok(found.filter(|branch| !branch.deleted).map(|branch| Branch {
-            fork_point: fork_point(&branch),
-            id: branch.id.to_vec(),
-            name: branch.name,
-            head: branch.latest.to_vec(),
+        Ok(found.map(|branch| {
+            let deleted = branch.deleted;
+            let branch = Branch {
+                fork_point: fork_point(&branch),
+                id: branch.id.to_vec(),
+                name: branch.name,
+                head: branch.latest.to_vec(),
+            };
+            (branch, deleted)
         }))
+    }
+
+    /// Whether loreserver holds a lock naming `branch` of `repository`: a lock names the one branch
+    /// it was taken on.
+    pub(crate) async fn branch_locked(&self, repository: &RepositoryId, branch: &[u8]) -> anyhow::Result<bool> {
+        self.authorized("lock Query", |token| async move {
+            let message = QueryRequest {
+                branch: Some(Bytes::copy_from_slice(branch)),
+                owner: None,
+                description: None,
+            };
+            let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+            let held = LockServiceClient::new(self.channel.clone()).query(request).await?;
+            Ok(!held.into_inner().result.is_empty())
+        })
+        .await
+    }
+
+    /// Archives `branch` of `repository`, which needs `write` there, and answers the head loreserver
+    /// names after it (empty when it names none). loreserver answers a branch already archived the
+    /// same way and compares no head. A call past its deadline may have archived the branch.
+    pub(crate) async fn delete_branch(&self, repository: &RepositoryId, branch: &[u8]) -> anyhow::Result<Vec<u8>> {
+        self.authorized("BranchDelete", |token| async move {
+            let message = BranchDeleteRequest {
+                id: Bytes::copy_from_slice(branch),
+            };
+            let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+            let answer = RevisionServiceClient::new(self.channel.clone())
+                .branch_delete(request)
+                .await?;
+            Ok(answer
+                .into_inner()
+                .branch
+                .map(|branch| branch.latest.to_vec())
+                .unwrap_or_default())
+        })
+        .await
     }
 
     /// The `RevisionList` page of `repository` anchored at the revision `signature`, newest first,
@@ -670,6 +725,7 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
 pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),
+        message: status.message().to_owned(),
         shown: format!(
             "lorehub: {what}: {:?}: {}{}",
             status.code(),

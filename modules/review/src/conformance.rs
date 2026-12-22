@@ -17,7 +17,7 @@ use accountsapi::ReportTokens;
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
-use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, Revisions};
+use lorehubapi::{ArchiveOutcome, BranchHead, DefaultBranch, MergedHeads, Revisions};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{User as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
@@ -109,6 +109,10 @@ impl Revisions for DownRevisions {
     }
 
     async fn public_read(&self, _: String) -> Result<bool, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
+    }
+
+    async fn archive_branch(&self, _: String, _: String, _: String) -> Result<ArchiveOutcome, Error> {
         Err(Error::unavailable("conformance: lorehub down"))
     }
 }

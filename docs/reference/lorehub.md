@@ -185,8 +185,10 @@ read failed). All three fields are additive (`#[serde(default)]`).
 
 Setup, on the process hosting lorehub (monolith or lorehub-svc):
 
-1. Create in the portal a confidential client holding `client_credentials` and give it a global lorehub role holding
-   `read`; its token for `LORE_AUDIENCE` then carries `urc-*`, which covers every repository. loreserver's gRPC
+1. Create in the portal a confidential client holding `client_credentials` and give it a global lorehub role; its
+   token for `LORE_AUDIENCE` then carries `urc-*`, which covers every repository. The bridge alone needs `read`;
+   [what the client needs](#what-the-service-client-needs) lists the rest, and authz's `creator` role, which
+   `scripts/lore-install.sh` gives, holds it all. loreserver's gRPC
    listener must be reachable from lorehub; a TLS certificate on it is optional (see `LORE_GRPC_URL`).
 2. Set the variables below. With none of the first three set there is no bridge and no `lorehub-bridge` check.
 
@@ -202,10 +204,22 @@ The token comes from `accounts.service_tokens` (wire-only, no HTTP), so lorehub 
 renewed when under 2 minutes remain. A wrong or revoked secret, or a client without access to the audience, is a
 setup error: the bridge logs it, stays red and asks the mint again only on the next sweep.
 
-The portal's writes (force unlock, branch protection, New repository) are made with the bridge client's service
-token, so that client's global lorehub role must hold `admin` and `create-repo` besides `read`: `admin` lets loreserver
-release another owner's lock and protect a branch, `create-repo` lets lorehub register a new repository. A
-repository made by New repository is registered under the service client, so the creator grant goes to that client,
+### What the service client needs
+
+lorehub makes every loreserver call with the bridge client's service token, whoever asked for it, so the actions of
+that client's **global** lorehub role decide what works:
+
+| Action | What it is for |
+|---|---|
+| `read` | The event bridge and every read. |
+| `write` | Archiving a branch (`Revisions::archive_branch`, below). |
+| `admin` | Releasing another owner's lock and protecting a branch. |
+| `create-repo` | Registering a repository made by New repository. |
+
+A client without `write` breaks nothing else: archiving a branch answers `not_set_up` and lorehub logs a warning. A
+role widened on the authz page counts from the client's next token, after at most its lifetime.
+
+A repository made by New repository is registered under the service client, so the creator grant goes to that client,
 not to the operator. Operators grant per-repository access on the repository's Access tab (Add User… / Change
 role… / Remove, with the preset roles viewer, developer, lead and admin, authz's
 creator and any other role on the kind; `repo-creator` acts only globally and `public-viewer` belongs to the
@@ -270,6 +284,28 @@ case without repeats, in the order given. A `NULL` description was never set; an
 carry `topics` and `registered_at`.
 
 `lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
+
+`lorehubapi::Revisions::archive_branch` (wire-only, no HTTP and no gateway route; `modules/lorehub/src/archive.rs`)
+archives a branch at an expected head with Lore's `BranchDelete`: no revision is deleted, and a `BranchCreate` with the
+old id brings the branch back. **It checks no user permission**: the caller checks `write` on the repository and its
+own rules first, and records who asked. The answer is typed, so no caller reads a message:
+
+| Answer | Meaning |
+|---|---|
+| `archived` | Archived by this call. `head` is the head loreserver named afterwards: another than the expected one is a push that landed during the call and is archived with the branch; none means it is not known. |
+| `already_archived` | Archived before this call, whatever the expected head. A repeated call answers this. |
+| `refused` `unknown_branch` | Nothing was archived: no such branch, or the repository is unknown to loreserver or has no granted row in lorehub. |
+| `refused` `default_branch`, `no_head` (no revision was pushed to it), `head_moved` (with the head), `locked`, `protected` | Nothing was archived. |
+| error Internal | Nothing was archived: loreserver named a head or a default branch id that is none. |
+| `refused` `not_set_up` | Nothing was archived: the service client lacks `write`. |
+| `refused` `by_server` | Nothing was archived: loreserver refused in words lorehub does not know (a server hook's, or a newer version's); they are in lorehub's log. |
+| error Unavailable | **Open**: loreserver was not reached, or its answer was lost after it archived the branch. Ask again with the same arguments. |
+
+lorehub asks loreserver for the locks naming the branch (`lorehub.locks` can be a sweep period old, and Lore itself
+deletes a locked branch); a lock on another branch does not count. A push or a lock taken between that read and the
+delete cannot be refused. loreserver tells its refusals apart only by their words, which
+`modules/lorehub/src/tests/live_lore.rs` pins against a real one ([testing.md](testing.md)). The next reconcile emits
+the one `lorehub.branch_deleted`, as for a delete made with the Lore CLI; it names no one.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lorehub/src/token.rs`).

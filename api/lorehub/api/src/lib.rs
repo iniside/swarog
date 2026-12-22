@@ -1,6 +1,6 @@
 //! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
-//! loreserver for a trusted peer, and the client-facing [`User`] capability, which lists,
+//! loreserver and archives a branch there for a trusted peer, and the client-facing [`User`] capability, which lists,
 //! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorehubrpc`.
@@ -364,7 +364,52 @@ pub struct MergedHeads {
     pub truncated: bool,
 }
 
-/// A Lore repository's branches and history, read from loreserver with lorehub's service token.
+/// What [`Revisions::archive_branch`] did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveOutcome {
+    /// loreserver archived the branch in this call.
+    Archived {
+        name: String,
+        /// The head loreserver named once the branch was archived. Another than the `expected_head`
+        /// asked for is a push that landed between lorehub's read and the delete: that push is
+        /// archived with the branch. `None` when loreserver named no head, so it may have moved.
+        head: Option<String>,
+    },
+    /// The branch was archived before this call, whatever head was expected; so is the answer to a
+    /// repeat of a call whose answer was lost. `head` is the head it was archived at, `None` when
+    /// loreserver named none.
+    AlreadyArchived { name: String, head: Option<String> },
+    /// Nothing was archived.
+    Refused(ArchiveRefusal),
+}
+
+/// Why [`Revisions::archive_branch`] left the branch as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveRefusal {
+    /// loreserver knows no such branch or no such repository, or lorehub does not have the
+    /// repository registered; whatever loreserver still answers for that one is left alone.
+    UnknownBranch,
+    /// It is the repository's default branch.
+    DefaultBranch,
+    /// The branch has no revision, so it is not at `expected_head`.
+    NoHead,
+    /// The branch is at `head`, not at `expected_head`.
+    HeadMoved { head: String },
+    /// loreserver holds a lock on a path of this branch.
+    Locked,
+    /// The branch is protected.
+    Protected,
+    /// lorehub's service client may not do it: its lorehub role lacks `write`
+    /// (`docs/reference/lorehub.md`).
+    NotSetUp,
+    /// loreserver refused for a reason lorehub does not know; lorehub logs its words.
+    ByServer,
+}
+
+/// A Lore repository's branches and history, read from loreserver with lorehub's service token, and
+/// the one write a peer asks for, [`Revisions::archive_branch`].
 /// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method but
 /// `public_read` is Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
 #[rpc(prefix = "lorehub")]
@@ -406,6 +451,29 @@ pub trait Revisions: Send + Sync {
     /// Unavailable, never `true`. Needs no loreserver.
     #[retry_safe]
     async fn public_read(&self, repository: String) -> Result<bool, Error>;
+
+    /// Archives `branch` of `repository` on loreserver, Lore's branch delete: the revisions stay and
+    /// `lore branch create --id` brings it back under its id. It runs as lorehub's service client.
+    ///
+    /// **Checks no permission.** The caller owes the check that whoever asks holds `write` on the
+    /// repository, and any rule of its own; lorehub names no user in the branch's deletion, so
+    /// the caller records who asked too.
+    ///
+    /// lorehub reads the branch, the default branch and the branch's locks from loreserver, then
+    /// deletes: loreserver itself refuses only a protected and the default branch. A push or a lock
+    /// between the read and the delete is not refused; [`ArchiveOutcome::Archived`] shows the push.
+    ///
+    /// Invalid is a malformed id or `expected_head` (64 lowercase hex characters, not all zero) and
+    /// Internal a head or a default branch id of loreserver's that is none: both archived nothing. **Unavailable
+    /// leaves it open**: loreserver may have been asked and its answer lost, and loreserver ends a
+    /// delete it started, so never tell anyone that nothing was deleted. Asking again with the same
+    /// arguments is safe: it answers `AlreadyArchived` when the first call went through.
+    async fn archive_branch(
+        &self,
+        repository: String,
+        branch: String,
+        expected_head: String,
+    ) -> Result<ArchiveOutcome, Error>;
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,
@@ -868,6 +936,42 @@ mod tests {
         }
         for bad in [id, &format!(" {resource}"), &format!("URC-{id}")] {
             assert!(!is_repository_resource_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_archive_outcome_is_pinned_on_the_wire() {
+        let refused = |refusal| serde_json::to_value(ArchiveOutcome::Refused(refusal)).unwrap();
+        assert_eq!(
+            serde_json::to_value(ArchiveOutcome::Archived {
+                name: "topic".into(),
+                head: Some("ab".into())
+            })
+            .unwrap(),
+            serde_json::json!({"archived": {"name": "topic", "head": "ab"}})
+        );
+        assert_eq!(
+            serde_json::to_value(ArchiveOutcome::AlreadyArchived {
+                name: "topic".into(),
+                head: None
+            })
+            .unwrap(),
+            serde_json::json!({"already_archived": {"name": "topic", "head": null}})
+        );
+        assert_eq!(
+            refused(ArchiveRefusal::HeadMoved { head: "cd".into() }),
+            serde_json::json!({"refused": {"head_moved": {"head": "cd"}}})
+        );
+        for (refusal, wire) in [
+            (ArchiveRefusal::UnknownBranch, "unknown_branch"),
+            (ArchiveRefusal::DefaultBranch, "default_branch"),
+            (ArchiveRefusal::NoHead, "no_head"),
+            (ArchiveRefusal::Locked, "locked"),
+            (ArchiveRefusal::Protected, "protected"),
+            (ArchiveRefusal::NotSetUp, "not_set_up"),
+            (ArchiveRefusal::ByServer, "by_server"),
+        ] {
+            assert_eq!(refused(refusal), serde_json::json!({ "refused": wire }));
         }
     }
 

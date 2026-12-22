@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicUsize;
 use tokio::sync::Semaphore;
 
 /// Serializes these tests, so one test's reconciles never take another's permits.
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The bound the tests' reconciles share, as the streams and the sweep share theirs.
 static BOUND: Semaphore = Semaphore::const_new(CONCURRENT_RECONCILES);
@@ -290,7 +290,7 @@ fn pushed_event(
     )
 }
 
-fn deleted(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
+pub(super) fn deleted(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
     let deleted = BranchDeleted {
         repository: to_hex(id),
         branch: to_hex(&b.id),

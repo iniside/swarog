@@ -116,6 +116,21 @@ pub fn conformance_public_read_repository_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_archive_branch_repository_rejected(len: usize) -> bool {
+    rejected(|r| async move { r.archive_branch(hex(len), id(), revision()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_archive_branch_branch_rejected(len: usize) -> bool {
+    rejected(|r| async move { r.archive_branch(id(), hex(len), revision()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_archive_branch_expected_head_rejected(len: usize) -> bool {
+    rejected(|r| async move { r.archive_branch(id(), id(), hex(len)).await })
+}
+
+#[doc(hidden)]
 pub fn conformance_merged_heads_repository_rejected(len: usize) -> bool {
     rejected(|r| async move { r.merged_heads(hex(len), revision(), revision(), vec![revision()]).await })
 }

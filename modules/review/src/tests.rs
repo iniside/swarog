@@ -464,6 +464,10 @@ impl Revisions for FakeLore {
         Ok(self.public.lock().unwrap().contains(&repository))
     }
 
+    async fn archive_branch(&self, _: String, _: String, _: String) -> Result<lorehubapi::ArchiveOutcome, Error> {
+        Err(Error::unavailable("fake lorehub archives nothing"))
+    }
+
     async fn merged_heads(
         &self,
         repository: String,

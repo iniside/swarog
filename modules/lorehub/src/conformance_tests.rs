@@ -16,6 +16,9 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_merged_heads_repository_rejected, ID_HEX_BYTES);
     exact(conformance_default_branch_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_read_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_archive_branch_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_archive_branch_branch_rejected, ID_HEX_BYTES);
+    exact(conformance_archive_branch_expected_head_rejected, REVISION_HEX_BYTES);
     exact(conformance_merged_heads_head_rejected, REVISION_HEX_BYTES);
     exact(conformance_merged_heads_stop_at_rejected, REVISION_HEX_BYTES);
     exact(conformance_merged_heads_candidate_rejected, REVISION_HEX_BYTES);

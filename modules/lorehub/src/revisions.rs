@@ -1,6 +1,7 @@
 //! The `lorehubapi::Revisions` capability over the bridge's loreserver client: `branch_head` reads
 //! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`); `default_branch` reads
-//! `RepositoryGet`; `public_read` asks authz whether the anonymous client reads a granted repository.
+//! `RepositoryGet`; `public_read` asks authz whether the anonymous client reads a granted repository;
+//! `archive_branch` deletes a branch of a granted repository on loreserver (`archive.rs`).
 //! Without a configured bridge every method but `public_read` answers Unavailable.
 
 use std::sync::{Arc, OnceLock};
@@ -8,18 +9,20 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lorehubapi::{
-    BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH,
+    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES,
+    NO_HEAD, UNKNOWN_BRANCH,
 };
 use opsapi::Error;
 
 use crate::ancestry::{self, Budget, Signature, NONE};
+use crate::archive;
 use crate::bridge::Bridge;
 use crate::client::{LazyClient, LoreClient};
 use crate::locks::{anonymous, reads_granted};
 use crate::service::{from_hex, hex_array, to_hex};
 use crate::store::{RepositoryId, Store};
 
-/// What `public_read` and the gRPC user lookups' partition check read: the registry rows, authz and
+/// What `public_read`, `archive_branch` (the rows only) and the gRPC user lookups' partition check read: the registry rows, authz and
 /// `LOREHUB_PUBLIC_CLIENT_ID`.
 pub(crate) struct PublicAccess {
     pub(crate) store: Store,
@@ -43,11 +46,17 @@ impl LorehubRevisions {
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
     }
 
-    /// Sets what `public_read` reads.
+    /// Sets what `public_read` and `archive_branch` read.
     pub(crate) fn wire_access(&self, access: PublicAccess) -> anyhow::Result<()> {
         self.access
             .set(access)
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
+    }
+
+    fn access(&self) -> Result<&PublicAccess, Error> {
+        self.access
+            .get()
+            .ok_or_else(|| Error::unavailable("lorehub: init has not run"))
     }
 
     fn lore(&self) -> Result<&LoreClient, Error> {
@@ -60,6 +69,11 @@ fn repository_id(hex: &str) -> Result<RepositoryId, Error> {
     from_hex(hex).ok_or_else(|| Error::invalid("lorehub: a repository id is 32 lowercase hex characters"))
 }
 
+/// The branch `hex` names, Invalid unless it is 32 lowercase hex characters.
+fn branch_id(hex: &str) -> Result<RepositoryId, Error> {
+    from_hex(hex).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))
+}
+
 /// The revision `hex` names, Invalid unless it is 64 lowercase hex characters.
 fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
     hex_array(hex).ok_or_else(|| Error::invalid(format!("lorehub: {what} is not 64 lowercase hex characters")))
@@ -69,8 +83,7 @@ fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
 impl Revisions for LorehubRevisions {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
         let repository = repository_id(&repository)?;
-        let branch =
-            from_hex(&branch).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))?;
+        let branch = branch_id(&branch)?;
         let found = match self.lore()?.branch_get(&repository, &branch).await {
             Ok(Some(found)) => found,
             Ok(None) => return Err(Error::not_found(UNKNOWN_BRANCH)),
@@ -154,11 +167,34 @@ impl Revisions for LorehubRevisions {
 
     async fn public_read(&self, repository: String) -> Result<bool, Error> {
         let id = repository_id(&repository)?;
-        let access = self
-            .access
-            .get()
-            .ok_or_else(|| Error::unavailable("lorehub: init has not run"))?;
+        let access = self.access()?;
         let caller = anonymous(access.public_client.as_ref());
         reads_granted(&access.store, &*access.query, caller, &id, repository).await
+    }
+
+    async fn archive_branch(
+        &self,
+        repository: String,
+        branch: String,
+        expected_head: String,
+    ) -> Result<ArchiveOutcome, Error> {
+        let repository = repository_id(&repository)?;
+        let branch = branch_id(&branch)?;
+        let expected = revision("expected_head", &expected_head)?;
+        if expected == NONE {
+            return Err(Error::invalid("lorehub: expected_head is all zero, no revision"));
+        }
+        let lore = self.lore()?;
+        // An unregistered repository has no holders left to ask for the archive.
+        let registered = self
+            .access()?
+            .store
+            .registration(&repository)
+            .await
+            .map_err(|e| Error::unavailable(format!("lorehub: reading the registration: {e}")))?;
+        if !registered.is_some_and(|row| row.granted) {
+            return Ok(ArchiveOutcome::Refused(ArchiveRefusal::UnknownBranch));
+        }
+        archive::archive(lore, &repository, &branch, expected).await
     }
 }

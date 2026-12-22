@@ -66,6 +66,12 @@ pub(super) struct FakeState {
     pub(super) locks: Vec<WireLock>,
     /// The one token the fake accepts; `None` accepts any bearer.
     pub(super) accept: Option<String>,
+    /// This method answers this code and these words, and does nothing.
+    pub(super) refusal: Option<(&'static str, tonic::Code, &'static str)>,
+    /// The next `BranchDelete` finds this head, pushed since the caller read the branch.
+    pub(super) push_before_delete: Option<Vec<u8>>,
+    /// `BranchDelete` archives the branch and answers `UNAVAILABLE`.
+    pub(super) lose_delete: bool,
     /// `BranchList` never answers.
     pub(super) stall: bool,
     /// `Subscribe` never answers its headers.
@@ -258,10 +264,12 @@ impl FakeLore {
 
     /// Records the call and refuses a bearer other than the accepted one.
     pub(super) fn check<M>(&self, method: &'static str, request: &Request<M>) -> Result<(), GrpcStatus> {
-        if self.record(method, request) {
-            Ok(())
-        } else {
-            Err(GrpcStatus::unauthenticated("the fake refuses this bearer"))
+        if !self.record(method, request) {
+            return Err(GrpcStatus::unauthenticated("the fake refuses this bearer"));
+        }
+        match self.state.lock().unwrap().refusal {
+            Some((refused, code, words)) if refused == method => Err(GrpcStatus::new(code, words)),
+            _ => Ok(()),
         }
     }
 
@@ -374,8 +382,29 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn branch_delete(&self, _: Request<BranchDeleteRequest>) -> Answer<BranchDeleteResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn branch_delete(&self, request: Request<BranchDeleteRequest>) -> Answer<BranchDeleteResponse> {
+        self.check("BranchDelete", &request)?;
+        let id = request.into_inner().id;
+        let mut state = self.state.lock().unwrap();
+        let (pushed, lose) = (state.push_before_delete.take(), state.lose_delete);
+        let Some(branch) = state
+            .branches
+            .iter_mut()
+            .filter_map(|listed| listed.branch.as_mut())
+            .find(|branch| branch.id == id)
+        else {
+            return Err(GrpcStatus::not_found("the fake knows no such branch"));
+        };
+        if let Some(head) = pushed {
+            branch.latest = head.into();
+        }
+        branch.deleted = true;
+        if lose {
+            return Err(GrpcStatus::unavailable("the fake loses this answer"));
+        }
+        Ok(Response::new(BranchDeleteResponse {
+            branch: Some(branch.clone()),
+        }))
     }
 
     async fn branch_get(&self, request: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
@@ -399,6 +428,7 @@ impl RevisionService for FakeLore {
 
     async fn branch_list(&self, request: Request<BranchListRequest>) -> Answer<Self::BranchListStream> {
         self.check("BranchList", &request)?;
+        let include_deleted = request.get_ref().include_deleted;
         let (stall, hold) = {
             let mut state = self.state.lock().unwrap();
             if state.fail_branch_list > 0 {
@@ -411,7 +441,8 @@ impl RevisionService for FakeLore {
             entered.notify_one();
             release.notified().await;
         }
-        let branches = self.state.lock().unwrap().branches.clone();
+        let mut branches = self.state.lock().unwrap().branches.clone();
+        branches.retain(|listed| include_deleted || listed.branch.as_ref().is_none_or(|branch| !branch.deleted));
         if stall {
             std::future::pending::<()>().await;
         }
@@ -458,9 +489,12 @@ impl LockService for FakeLore {
 
     async fn query(&self, request: Request<QueryRequest>) -> Answer<QueryResponse> {
         self.check("Query", &request)?;
-        Ok(Response::new(QueryResponse {
-            result: self.state.lock().unwrap().locks.clone(),
-        }))
+        let branch = request.into_inner().branch;
+        let mut result = self.state.lock().unwrap().locks.clone();
+        if let Some(branch) = branch {
+            result.retain(|lock| lock.resource.as_ref().is_some_and(|resource| resource.branch == branch));
+        }
+        Ok(Response::new(QueryResponse { result }))
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Answer<StatusResponse> {

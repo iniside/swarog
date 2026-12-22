@@ -313,6 +313,9 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("groups.roleOf", "user_id", Wire), Opaque { rationale: "opaque user UUID passed between domain capabilities, bound as $1::uuid alongside the caller's own user_id in the statements groups::store runs for the roster predicate; every one of those helpers folds the 22P02 a non-uuid raises into the ABSENT-row answer (Ok(None)/empty rows), so a malformed id gets the same NotFound an unknown id gets and is never persisted, interpolated or echoed" }),
         (key("inventory.grant", "item_id", External), Opaque { rationale: "opaque catalog identifier accepted only when it exactly resolves to an existing inventory item" }),
         (key("inventory.listCharacter", "character_id", External), Opaque { rationale: "opaque character UUID authorized through characters::Ownership" }),
+        (key("lorehub.archiveBranch", "branch", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::archive_branch refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub archive branch branch\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.archiveBranch", "expected_head", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lorehub's Revisions::archive_branch refuses this expected head with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub archive branch expected head\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.archiveBranch", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::archive_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub archive branch repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.branchHead", "branch", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head branch\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.branchHead", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.defaultBranch", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::default_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub default branch repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
@@ -2701,6 +2704,33 @@ fn lorehub() -> Entry {
                 // (and, for an id of one admitted length, one byte under it) the field's own check
                 // answers Invalid.
                 Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "lorehub archive branch branch",
+                        cap: lorehub::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lorehub.archiveBranch", "branch")],
+                        probe: Arc::new(lorehub::conformance::conformance_archive_branch_branch_rejected),
+                    },
+                    CapCase {
+                        name: "lorehub archive branch expected head",
+                        cap: lorehub::conformance::REVISION_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lorehub.archiveBranch", "expected_head")],
+                        probe: Arc::new(lorehub::conformance::conformance_archive_branch_expected_head_rejected),
+                    },
+                    CapCase {
+                        name: "lorehub archive branch repository",
+                        cap: lorehub::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lorehub.archiveBranch", "repository")],
+                        probe: Arc::new(lorehub::conformance::conformance_archive_branch_repository_rejected),
+                    },
                     CapCase {
                         name: "lorehub branch head repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,

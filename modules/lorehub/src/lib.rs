@@ -100,6 +100,7 @@ mod activity;
 mod admin;
 mod admin_reads;
 mod ancestry;
+mod archive;
 mod bridge;
 mod catalog;
 mod client;

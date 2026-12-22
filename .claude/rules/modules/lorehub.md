@@ -77,7 +77,11 @@ paths:
   `docs/reference/lorehub.md`. Open limits: `docs/todo/lorehub.md`.
   `init` also serves `lorehubapi::Revisions` (wire-only, `modules/lorehub/src/revisions.rs`) on lorehub's internal edge face:
   `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lorehub/src/ancestry.rs`) and
-  `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch) and `public_read` (true when the anonymous client holds `read` on the repository, false with no anonymous client or no granted row, Invalid for a malformed id, Unavailable when authz is unreachable).
+  `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch) and `public_read` (true when the anonymous client holds `read` on the repository, false with no anonymous client or no granted row, Invalid for a malformed id, Unavailable when authz is unreachable),
+  and the one write, `archive_branch` (`modules/lorehub/src/archive.rs`: Lore's `BranchDelete` at an expected head; it checks no user permission, the
+  caller does; refusals are the typed `ArchiveRefusal`, and Unavailable may hide a delete that went through). It refuses a repository with no granted row, sends no delete
+  unless the default branch is known, asks loreserver for the
+  branch's locks, never `lorehub.locks`, needs `write` on the service client, and its refusal words are pinned by `scripts/lore-live-test/loreserver.sh`.
   Without a configured loreserver every method but `public_read` answers Unavailable. `lorehub.branch_created` carries `pushed_by` when the stream
   heard that branch's push before the reconcile that first saw it, and `seeded` when that reconcile is the
   repository's first committed one (`lorehub.reconciled_repositories`, written in its transaction; a first reconcile

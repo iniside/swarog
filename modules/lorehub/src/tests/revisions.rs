@@ -304,7 +304,12 @@ async fn register_provides_revisions_under_its_key() {
         reg.apply(&mut server);
     }
     let methods = server.methods();
-    for method in ["lorehub.branchHead", "lorehub.mergedHeads", "lorehub.defaultBranch"] {
+    for method in [
+        "lorehub.branchHead",
+        "lorehub.mergedHeads",
+        "lorehub.defaultBranch",
+        "lorehub.archiveBranch",
+    ] {
         assert!(
             methods.iter().any(|m| m == method),
             "init serves {method} on the internal edge: {methods:?}"
