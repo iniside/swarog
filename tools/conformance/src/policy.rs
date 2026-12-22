@@ -519,6 +519,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("shipping.setAddress", "address.postal_code", External), Validated { cap: shippingapi::MAX_POSTAL_CODE_BYTES, basis: "shipping::address::check_address caps postal code in Service::set_address before the transaction opens. The \"shipping set address postal code\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("shipping.setAddress", "address.recipient", External), Validated { cap: shippingapi::MAX_RECIPIENT_BYTES, basis: "shipping::address::check_address caps recipient in Service::set_address before the transaction opens. The \"shipping set address recipient\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("shipping.setAddress", "email", External), Validated { cap: shippingapi::MAX_EMAIL_BYTES, basis: "shipping::address::checked_email caps the trimmed email in Service::set_address before the transaction opens. The \"shipping set address email\" CapCase drives Service::set_address ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("shipping.setAddress", "language", External), Opaque { rationale: "a closed vocabulary, not free text: shipping::address::check_language admits only a name in shippingapi::ORDER_LANGUAGES and answers Invalid for anything else before the transaction opens, so only a listed name is ever stored" }),
         (key("shipping.setAddress", "order_id", External), Opaque { rationale: SHIPPING_UUID_RATIONALE }),
         (key("storage.delete", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address is the SAME authority the put rows state — User::delete calls it as its second statement, after the identity is read and before any store work, so the collection bound and its wording are shared, not restated. The \"storage delete collection\" CapCase drives User::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("storage.delete", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call User::delete makes before any store work; one helper words the collection and key verdicts identically. The \"storage delete key\" CapCase drives User::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
@@ -4972,7 +4973,21 @@ fn shipping() -> Entry {
     Entry {
         module: "shipping",
         stances: vec![
-            (Convention::EnvValidation, na("shipping reads no environment variables")),
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "SHIPPING_SHOP_BASE_URL",
+                        bad_value: "shop.example/kovan/",
+                        expect: "invalid SHIPPING_SHOP_BASE_URL: must be an absolute http or https URL",
+                    },
+                    EnvCase {
+                        var: "SHIPPING_SHOP_BASE_URL",
+                        bad_value: "ftp://shop.example/",
+                        expect: "invalid SHIPPING_SHOP_BASE_URL: must be an absolute http or https URL",
+                    },
+                ])),
+            ),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(policy_address_book::with_cap_cases(vec![

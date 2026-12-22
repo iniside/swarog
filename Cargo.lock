@@ -5279,6 +5279,7 @@ dependencies = [
  "testdb",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ publish = false
 category = "economy"
 
 # The shipping impl module: owns schema `shipping` (shipments, delivery addresses, status
-# records, the fulfil outbox and purge tombstones). An impl crate — no OTHER module imports it;
+# records, the fulfil outbox, the mail jobs and purge tombstones). An impl crate — no OTHER module imports it;
 # consumers use `shippingapi`.
 [dependencies]
 lifecycle = { workspace = true }
@@ -43,6 +43,8 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+# The shop's public address, which turns order mail on.
+url = { workspace = true }
 # The fulfil worker's task, ticker and stop signal.
 tokio = { workspace = true }
 

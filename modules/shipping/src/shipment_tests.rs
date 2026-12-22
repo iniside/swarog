@@ -35,6 +35,7 @@ async fn an_unpaid_order_with_an_address_is_answered_without_its_email() {
             id.clone(),
             address("Jan"),
             Some("jan@example.com".into()),
+            None,
         )
         .await
         .unwrap();

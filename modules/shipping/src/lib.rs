@@ -6,7 +6,8 @@
 //! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows. The
 //! address book (`saved_addresses`) is the user's own list; an order keeps a copy of its address.
 //! An order's email (`order_emails`) is part of its address: written and deleted with it, and read
-//! only through the wire-only `Shipments::address_for`.
+//! only through the wire-only `Shipments::address_for`. The language of its mails (`order_languages`) is
+//! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer.
 
 mod address;
 mod address_book;
@@ -14,6 +15,7 @@ mod admin;
 mod capabilities;
 pub mod conformance;
 mod fulfil;
+mod order_mail;
 mod projection;
 mod service;
 mod shipment;
@@ -56,6 +58,11 @@ CREATE TABLE IF NOT EXISTS shipping.addresses (
 CREATE TABLE IF NOT EXISTS shipping.order_emails (
 	order_id text CONSTRAINT order_emails_pkey PRIMARY KEY REFERENCES shipping.addresses (order_id) ON DELETE CASCADE,
 	email    text NOT NULL CHECK (octet_length(email) BETWEEN 1 AND 320)
+);
+
+CREATE TABLE IF NOT EXISTS shipping.order_languages (
+	order_id text CONSTRAINT order_languages_pkey PRIMARY KEY REFERENCES shipping.addresses (order_id) ON DELETE CASCADE,
+	language text NOT NULL CHECK (octet_length(language) BETWEEN 1 AND 16)
 );
 
 CREATE TABLE IF NOT EXISTS shipping.saved_addresses (
@@ -102,6 +109,20 @@ CREATE TABLE IF NOT EXISTS shipping.fulfil_jobs (
 	CONSTRAINT fulfil_jobs_order_key UNIQUE (order_id)
 );
 
+CREATE TABLE IF NOT EXISTS shipping.order_mail_jobs (
+	order_id        text        NOT NULL,
+	kind            text        NOT NULL CHECK (kind IN ('paid', 'shipped', 'delivered', 'refunded')),
+	user_id         text        NOT NULL,
+	state           text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'closed')),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	updated_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT order_mail_jobs_pkey PRIMARY KEY (order_id, kind)
+);
+
 CREATE TABLE IF NOT EXISTS shipping.purged_users (
 	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
 	created_at timestamptz NOT NULL DEFAULT now(),
@@ -143,6 +164,12 @@ impl Module for ShippingModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?
             .clone();
+        if order_mail::shop_base_url()?.is_some() {
+            tracing::warn!(
+                "shipping: {} is set, but this release sends no order mail",
+                order_mail::SHOP_BASE_URL_ENV
+            );
+        }
         let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
         self.svc
             .set(svc.clone())
@@ -175,6 +202,14 @@ impl Module for ShippingModule {
                 "CREATE INDEX fulfil_jobs_due_idx ON shipping.fulfil_jobs (next_attempt_at) WHERE state = 'pending'",
             )
             .index(
+                "shipping.order_mail_jobs_due_idx",
+                "CREATE INDEX order_mail_jobs_due_idx ON shipping.order_mail_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "shipping.order_mail_jobs_user_idx",
+                "CREATE INDEX order_mail_jobs_user_idx ON shipping.order_mail_jobs (user_id)",
+            )
+            .index(
                 "shipping.purged_users_pending_idx",
                 "CREATE INDEX purged_users_pending_idx ON shipping.purged_users (user_id) WHERE swept_at IS NULL",
             )
@@ -192,13 +227,15 @@ impl Module for ShippingModule {
                 .require::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY),
         );
 
+        let payments = svc.clone();
         ctx.bus().on_tx(
             projection::ORDER_PAID_SUB,
             &storeevents::ORDER_PAID,
             move |mut delivery, e: storeevents::OrderPaid| {
+                let payments = payments.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    projection::on_order_paid(conn, &e).await
+                    payments.on_order_paid(conn, &e).await
                 })
             },
         );
@@ -275,6 +312,8 @@ impl Module for ShippingModule {
 mod address_book_tests;
 #[cfg(test)]
 mod email_tests;
+#[cfg(test)]
+mod order_mail_tests;
 #[cfg(test)]
 mod shipment_tests;
 #[cfg(test)]

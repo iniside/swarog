@@ -356,12 +356,17 @@ review.saveDraft	thread_root	external
 review.setBranchApprovals	branches.branch	external
 review.setBranchApprovals	repository	external
 review.setBranchCleanup	repository	external
+review.setPathOwners	repository	external
+review.setPathOwners	rules.owners	external
+review.setPathOwners	rules.pattern	external
 review.setRequiredChecks	contexts	external
 review.setRequiredChecks	repository	external
 review.setReviewers	merge_request_id	external
 review.setReviewers	reviewers	external
 review.setRules	repository	external
 review.setRules	rules.branch_approvals.branches.branch	external
+review.setRules	rules.path_owners.rules.owners.handle	external
+review.setRules	rules.path_owners.rules.pattern	external
 review.setRules	rules.required_checks.contexts	external
 review.timeline	cursor	external
 review.timeline	merge_request_id	external
@@ -395,6 +400,7 @@ shipping.setAddress	address.phone	external
 shipping.setAddress	address.postal_code	external
 shipping.setAddress	address.recipient	external
 shipping.setAddress	email	external
+shipping.setAddress	language	external
 shipping.setAddress	order_id	external
 shipping.updateAddress	address_id	external
 shipping.updateAddress	entry.address.city	external

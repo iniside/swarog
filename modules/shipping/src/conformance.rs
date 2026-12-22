@@ -76,7 +76,7 @@ fn address() -> Address {
 
 fn address_rejected(a: Address) -> bool {
     rejected(|svc| async move {
-        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None)
+        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None, None)
             .await
     })
 }
@@ -146,8 +146,14 @@ pub fn conformance_address_phone_rejected(len: usize) -> bool {
 pub fn conformance_address_email_rejected(len: usize) -> bool {
     let email = format!("{:a>len$}", "@x.io");
     rejected(|svc| async move {
-        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), Some(email))
-            .await
+        svc.set_address(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            address(),
+            Some(email),
+            None,
+        )
+        .await
     })
 }
 
@@ -233,7 +239,7 @@ pub async fn conformance_orders_outage() -> Result<(), Error> {
     svc.orders
         .set(Arc::new(UnavailableOrders) as Arc<dyn Orders>)
         .unwrap_or_else(|_| panic!("orders OnceLock set once"));
-    svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None)
+    svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None)
         .await
         .map(|_| ())
 }

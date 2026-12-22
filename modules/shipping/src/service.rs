@@ -11,6 +11,8 @@ pub(crate) struct Service {
     pub(crate) bus: Arc<Bus>,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
     pub(crate) fulfillment: OnceLock<Arc<dyn Fulfillment>>,
+    /// The shop whose orders get mail; while it is not set no mail job is queued.
+    pub(crate) order_mail_shop: OnceLock<url::Url>,
 }
 
 impl Service {
@@ -20,6 +22,7 @@ impl Service {
             bus,
             orders: OnceLock::new(),
             fulfillment: OnceLock::new(),
+            order_mail_shop: OnceLock::new(),
         }
     }
 

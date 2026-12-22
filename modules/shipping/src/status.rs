@@ -1,6 +1,7 @@
 use opsapi::Error;
 use shippingapi::{ShipmentStatus, MAX_IDEMPOTENCY_KEY_BYTES, MAX_SOURCE_BYTES, MAX_TRACKING_BYTES, SHIPMENT_SOURCES};
 
+use crate::order_mail::MailKind;
 use crate::service::{emit_status, internal, parse_status, status_text, Service};
 
 pub(crate) fn check_record(tracking: &str, source: &str, idempotency_key: &str) -> Result<(), Error> {
@@ -110,6 +111,16 @@ impl Service {
             emit_status(&self.bus, &mut tx, &order_id, &user_id, status, &next_tracking)
                 .await
                 .map_err(internal)?;
+            let mail = match status {
+                ShipmentStatus::Shipped => Some(MailKind::Shipped),
+                ShipmentStatus::Delivered => Some(MailKind::Delivered),
+                ShipmentStatus::Awaiting | ShipmentStatus::Cancelled => None,
+            };
+            if let Some(kind) = mail {
+                self.queue_order_mail(&mut tx, &order_id, Some(&user_id), kind)
+                    .await
+                    .map_err(internal)?;
+            }
         }
         if moved && status == ShipmentStatus::Delivered {
             sqlx::query("INSERT INTO shipping.fulfil_jobs (order_id) VALUES ($1) ON CONFLICT (order_id) DO NOTHING")

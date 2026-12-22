@@ -10,7 +10,7 @@ use crate::service::{internal, Service};
 /// The fulfiller name shipping reports to store.
 pub const FULFILLER: &str = "shipping";
 
-const JOB_LEASE: Duration = Duration::from_secs(60);
+pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
 const BACKOFF_MAX_SECS: f64 = 300.0;
 const WORKER_TICK: Duration = Duration::from_secs(5);
 const WORKER_BATCH: usize = 64;

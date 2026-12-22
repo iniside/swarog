@@ -6,171 +6,11 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::fleet_env::{
+    ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, MAIL_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV,
+    SERVICE_ENV_ALLOWLIST, SHIPPING_SHOP_BASE_URL_ENV,
+};
 use crate::fleet_shop::{clear_shop_session_env, DEV_SHOP_SESSION_ENV, PROOF_SHOP_SESSION_ENV};
-
-pub const BUILD_ENV_ALLOWLIST: &[&str] = &[
-    "ALL_PROXY",
-    "APPDATA",
-    "CARGO_HOME",
-    "CARGO_HTTP_CAINFO",
-    "CARGO_HTTP_PROXY",
-    "CARGO_NET_GIT_FETCH_WITH_CLI",
-    "CARGO_TARGET_DIR",
-    "COMSPEC",
-    "DEVELOPER_DIR",
-    "GIT_SSL_CAINFO",
-    "HOME",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "PATH",
-    "PATHEXT",
-    "RUSTFLAGS",
-    "ProgramFiles",
-    "ProgramFiles(x86)",
-    "RUSTUP_HOME",
-    "SDKROOT",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "USERPROFILE",
-    "WINDIR",
-    "all_proxy",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-];
-
-pub const SERVICE_ENV_ALLOWLIST: &[&str] = &[
-    "COMSPEC",
-    "HOME",
-    "PATH",
-    "PATHEXT",
-    "RUST_BACKTRACE",
-    "RUST_LOG",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "USERPROFILE",
-    "WINDIR",
-];
-
-/// The accounts credential-provider configuration an operator may hand a fleet.
-/// `runtime_environment` is allowlist-filtered, so a value absent from this list is a
-/// value `EPIC_*`/`GOOGLE_*` in the operator's shell can never reach accounts with.
-pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
-    "ACCOUNTS_DEV_SEED",
-    "ACCOUNTS_OPEN_REGISTRATION",
-    "ACCOUNTS_COOKIE_SECURE",
-    "TRUSTED_PROXY_CIDRS",
-    "ACCOUNTS_SIGNING_KEK",
-    "ACCOUNTS_OIDC_ISSUER",
-    "ACCOUNTS_SHOP_CLIENT_ID",
-    "ACCOUNTS_SHOP_ORIGINS",
-    "ACCOUNTS_SHOP_BASE_URL",
-    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
-    "EPIC_CLIENT_ID",
-    "EPIC_JWKS_URL",
-    "EPIC_ISSUER_PREFIX",
-    "EPIC_CLIENT_SECRET",
-    "EPIC_REDIRECT_URI",
-    "EPIC_AUTHORIZE_URL",
-    "EPIC_TOKEN_URL",
-    "GOOGLE_CLIENT_IDS",
-    "GOOGLE_JWKS_URL",
-    "GOOGLE_CLIENT_SECRET",
-    "GOOGLE_OAUTH_CLIENT_ID",
-    "GOOGLE_REDIRECT_URI",
-    "GOOGLE_AUTHORIZE_URL",
-    "GOOGLE_TOKEN_URL",
-];
-
-/// Every `MAIL_*` key an operator's shell may reach `mail-svc` with — the SOLE source
-/// list for both the split `mail-svc` and (composed below into
-/// [`MONOLITH_OVERRIDEABLE_ENV`]) the monolith, so a new mail knob added here reaches
-/// both topologies by construction rather than by remembering to edit two lists.
-const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
-    "MAIL_PROVIDER",
-    "MAIL_FROM",
-    "MAIL_SEND_TIMEOUT_MS",
-    "MAIL_MAX_ATTEMPTS",
-    "MAIL_SMTP_HOST",
-    "MAIL_SMTP_PORT",
-    "MAIL_SMTP_USERNAME",
-    "MAIL_SMTP_PASSWORD",
-    "MAIL_SMTP_TLS",
-    "MAIL_RETENTION_DAYS",
-];
-
-/// The monolith's twin of [`ACCOUNTS_OVERRIDEABLE_ENV`] plus the process-wide knobs
-/// other than mail's — one process hosts accounts, so the provider keys are read from
-/// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
-/// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 33] = &[
-    "APIKEYS_DEV_SEED",
-    "ACCOUNTS_DEV_SEED",
-    "ACCOUNTS_OPEN_REGISTRATION",
-    "ACCOUNTS_COOKIE_SECURE",
-    "ACCOUNTS_SIGNING_KEK",
-    "ACCOUNTS_OIDC_ISSUER",
-    "ACCOUNTS_SHOP_CLIENT_ID",
-    "ACCOUNTS_SHOP_ORIGINS",
-    "ACCOUNTS_SHOP_BASE_URL",
-    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
-    "INVENTORY_DEV_GRANT",
-    "WALLET_DEV_SEED",
-    "ADMIN_COOKIE_SECURE",
-    "TRUSTED_PROXY_CIDRS",
-    "NOTIFICATIONS_RETENTION_DAYS",
-    "EPIC_CLIENT_ID",
-    "EPIC_JWKS_URL",
-    "EPIC_ISSUER_PREFIX",
-    "EPIC_CLIENT_SECRET",
-    "EPIC_REDIRECT_URI",
-    "EPIC_AUTHORIZE_URL",
-    "EPIC_TOKEN_URL",
-    "GOOGLE_CLIENT_IDS",
-    "GOOGLE_JWKS_URL",
-    "GOOGLE_CLIENT_SECRET",
-    "GOOGLE_OAUTH_CLIENT_ID",
-    "GOOGLE_REDIRECT_URI",
-    "GOOGLE_AUTHORIZE_URL",
-    "GOOGLE_TOKEN_URL",
-    "ADMIN_DEPLOYMENT_NAME",
-    // store registers the fake payment provider only when this is set, so `devctl up monolith`
-    // reaches it through the operator's shell exactly as the split `store-svc` does.
-    "STORE_SECRETS_KEK",
-    // cmd/server hands these to `demos/shop`, which serves the built storefront app at `/kovan/`.
-    "SHOP_APP_DIR",
-    "SHOP_APP_API_KEY",
-];
-
-/// Concatenates [`MONOLITH_BASE_ENV`] (33 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
-/// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
-/// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
-/// is monomorphic to the two callers' concrete sizes rather than generic; a length
-/// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_33_10(a: &[&'static str; 33], b: &[&'static str; 10]) -> [&'static str; 43] {
-    let mut out = [""; 43];
-    let mut i = 0;
-    while i < 33 {
-        out[i] = a[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < 10 {
-        out[33 + j] = b[j];
-        j += 1;
-    }
-    out
-}
-
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 43] = concat_env_33_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
-pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
 /// `Proof` overlays drop every key under it ([`clear_provider_env`]) so no ambient shell
@@ -1261,6 +1101,7 @@ pub fn game_backend_fleet_with_environment(
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
     store.overrideable_env = &["STORE_SECRETS_KEK"];
+    shipping.overrideable_env = &[SHIPPING_SHOP_BASE_URL_ENV];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());
@@ -1294,6 +1135,7 @@ pub fn game_backend_fleet_with_environment(
         &mut notifications,
         &mut mail,
         &mut store,
+        &mut shipping,
     ] {
         for key in service.overrideable_env {
             if let Some(value) = environment.value(key) {
@@ -1333,6 +1175,7 @@ pub fn game_backend_fleet_with_environment(
             .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
         clear_provider_env(&mut accounts.env);
         clear_shop_session_env(&mut accounts.env);
+        shipping.env.remove(SHIPPING_SHOP_BASE_URL_ENV);
         for (key, value) in PROOF_SHOP_SESSION_ENV {
             accounts.env.insert(key.into(), value.into());
         }
@@ -1486,6 +1329,7 @@ pub fn game_backend_monolith(
         // unconfigured provider's 503 arm is proven. Epic is cleared, then pinned below.
         clear_provider_env(&mut env);
         clear_shop_session_env(&mut env);
+        env.remove(SHIPPING_SHOP_BASE_URL_ENV);
         for key in PROOF_CLEARED_MAIL_SMTP_ENV {
             env.remove(*key);
         }

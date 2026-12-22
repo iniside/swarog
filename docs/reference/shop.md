@@ -334,6 +334,15 @@ checkout with the total shown, sets the address with the email and begins the pa
 - Both adapters write it to the ERP's customer record of the order (Odoo: `email` of the `res.partner`). It is read when the
   sales order is made; a later change does not reach the ERP.
 
+### The language of an order and its mail jobs
+
+- `PUT /shipping/orders/{id}/address` also takes `language`, `pl` or `en`; anything else is `400`. Like the email it is replaced by each
+  call, and a call without it leaves the order without one, which means English. No page may send it before every gateway and
+  shipping process runs the release that added it: an older process drops it. It is kept in `shipping.order_languages`.
+- **Nothing sends order mail yet.** `shipping.order_mail_jobs` holds the mails owed, at most one per order and kind: `paid`, `shipped`,
+  `delivered` and `refunded`. A corrected tracking number and a chargeback owe none, nor does the refund of an order without a shipment. A job is
+  added in the transaction of the change it tells about, and only when order mail is on. This release never turns it on, so the table stays empty.
+
 ### Refunds and chargebacks
 
 A refund request goes to a store refund queue and a worker; the order becomes `refunded` only on a verified provider
@@ -426,6 +435,7 @@ a boot, in this order:
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:22-31`). |
+| `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. A valid one only logs a warning, as no order mail is sent yet. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -552,7 +562,8 @@ masked (SWG-525).
 ## Personal data
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
-  user's addresses, those of the orders with their emails and those of the address book; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
+  user's addresses, those of the orders with their emails and languages and those of the address book, and the user's
+  mail jobs; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

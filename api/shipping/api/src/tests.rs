@@ -145,13 +145,15 @@ fn wire_types_round_trip() {
 }
 
 #[test]
-fn an_address_set_without_an_email_still_decodes() {
+fn an_address_set_without_an_email_or_a_language_still_decodes() {
     let mut wire = json!({"address": Address::default()});
     let old: delivery_rpc::SetAddressRequest = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(old.email, None);
+    assert_eq!((old.email, old.language), (None, None));
     wire["email"] = json!("ann@x.io");
+    wire["language"] = json!("pl");
     let new: delivery_rpc::SetAddressRequest = serde_json::from_value(wire).unwrap();
     assert_eq!(new.email.as_deref(), Some("ann@x.io"));
+    assert_eq!(new.language.as_deref(), Some("pl"));
 }
 
 #[test]

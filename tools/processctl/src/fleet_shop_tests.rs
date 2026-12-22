@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use accountsapi::DEV_GAME_CLIENT_ID;
 
+use crate::fleet_env::SHIPPING_SHOP_BASE_URL_ENV;
 use crate::fleet_shop::{DEV_SHOP_SESSION_ENV, PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV};
 use crate::fleet_tests::{ambient, inputs};
 use crate::{game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor};
@@ -67,4 +68,27 @@ fn proof_pins_the_shop_session_env_in_the_split_and_clears_it_in_the_monolith() 
     assert_eq!(proof["ACCOUNTS_SHOP_CLIENT_ID"], DEV_GAME_CLIENT_ID);
     // accounts refuses to start on a base URL outside the listed origins.
     assert!(proof["ACCOUNTS_SHOP_BASE_URL"].starts_with(&format!("{PROOF_SHOP_ORIGIN}/")));
+}
+
+/// Order mail is off unless the operator's shell turns it on, in the monolith and in shipping-svc alone, and
+/// a `Proof` fleet ignores the shell.
+#[test]
+fn the_order_mail_setting_reaches_the_monolith_and_shipping_only() {
+    const KEY: &str = SHIPPING_SHOP_BASE_URL_ENV;
+    let shell = ambient(&[KEY]);
+    let set = shell.value(KEY);
+    assert!(set.is_some());
+    for (flavor, environment, want) in [
+        (FleetFlavor::Development, EnvironmentSnapshot::from_values([]), None),
+        (FleetFlavor::Development, shell.clone(), set),
+        (FleetFlavor::Proof, shell.clone(), None),
+    ] {
+        let monolith = game_backend_monolith(&inputs(), flavor, &environment);
+        assert_eq!(monolith.env.get(KEY).map(String::as_str), want, "{flavor:?} monolith");
+        let split = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
+        for svc in split.services() {
+            let want = want.filter(|_| svc.name == "shipping-svc");
+            assert_eq!(svc.env.get(KEY).map(String::as_str), want, "{flavor:?} {}", svc.name);
+        }
+    }
 }

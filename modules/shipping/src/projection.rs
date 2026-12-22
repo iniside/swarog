@@ -5,6 +5,7 @@ use futures::future::BoxFuture;
 use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
 
+use crate::order_mail::MailKind;
 use crate::service::{emit_status, lock_user, Service};
 
 pub(crate) const ORDER_PAID_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -37,19 +38,25 @@ struct FiredName {
     name: String,
 }
 
-pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &storeevents::OrderPaid) -> Result<(), bus::Error> {
-    sqlx::query(
-        "INSERT INTO shipping.order_facts (order_id, paid_at) VALUES ($1, now()) \
-         ON CONFLICT (order_id) DO UPDATE SET paid_at = COALESCE(order_facts.paid_at, EXCLUDED.paid_at)",
-    )
-    .bind(&e.order_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(bus::Error::transport)?;
-    Ok(())
-}
-
 impl Service {
+    pub(crate) async fn on_order_paid(
+        &self,
+        conn: &mut PgConnection,
+        e: &storeevents::OrderPaid,
+    ) -> Result<(), bus::Error> {
+        sqlx::query(
+            "INSERT INTO shipping.order_facts (order_id, paid_at) VALUES ($1, now()) \
+             ON CONFLICT (order_id) DO UPDATE SET paid_at = COALESCE(order_facts.paid_at, EXCLUDED.paid_at)",
+        )
+        .bind(&e.order_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(bus::Error::transport)?;
+        self.queue_order_mail(conn, &e.order_id, Some(&e.user_id), MailKind::Paid)
+            .await
+            .map_err(bus::Error::transport)
+    }
+
     pub(crate) async fn on_order_refunded(
         &self,
         conn: &mut PgConnection,
@@ -82,6 +89,11 @@ impl Service {
             )
             .await?;
         }
+        if e.reason == storeevents::RefundReason::Refund {
+            self.queue_order_mail(conn, &e.order_id, None, MailKind::Refunded)
+                .await
+                .map_err(bus::Error::transport)?;
+        }
         Ok(())
     }
 
@@ -104,6 +116,11 @@ impl Service {
             .await
             .map_err(bus::Error::transport)?;
             sqlx::query("DELETE FROM shipping.saved_addresses WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(bus::Error::transport)?;
+            sqlx::query("DELETE FROM shipping.order_mail_jobs WHERE user_id = $1")
                 .bind(user_id)
                 .execute(&mut *conn)
                 .await

@@ -1,0 +1,171 @@
+//! The environment a launcher passes on from its own shell: to builds, to every service, and the settings an
+//! operator may override in a fleet.
+
+pub const BUILD_ENV_ALLOWLIST: &[&str] = &[
+    "ALL_PROXY",
+    "APPDATA",
+    "CARGO_HOME",
+    "CARGO_HTTP_CAINFO",
+    "CARGO_HTTP_PROXY",
+    "CARGO_NET_GIT_FETCH_WITH_CLI",
+    "CARGO_TARGET_DIR",
+    "COMSPEC",
+    "DEVELOPER_DIR",
+    "GIT_SSL_CAINFO",
+    "HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "PATH",
+    "PATHEXT",
+    "RUSTFLAGS",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "RUSTUP_HOME",
+    "SDKROOT",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "WINDIR",
+    "all_proxy",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+];
+
+pub const SERVICE_ENV_ALLOWLIST: &[&str] = &[
+    "COMSPEC",
+    "HOME",
+    "PATH",
+    "PATHEXT",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "WINDIR",
+];
+
+/// The accounts credential-provider configuration an operator may hand a fleet.
+/// `runtime_environment` is allowlist-filtered, so a value absent from this list is a
+/// value `EPIC_*`/`GOOGLE_*` in the operator's shell can never reach accounts with.
+pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
+    "ACCOUNTS_DEV_SEED",
+    "ACCOUNTS_OPEN_REGISTRATION",
+    "ACCOUNTS_COOKIE_SECURE",
+    "TRUSTED_PROXY_CIDRS",
+    "ACCOUNTS_SIGNING_KEK",
+    "ACCOUNTS_OIDC_ISSUER",
+    "ACCOUNTS_SHOP_CLIENT_ID",
+    "ACCOUNTS_SHOP_ORIGINS",
+    "ACCOUNTS_SHOP_BASE_URL",
+    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
+    "EPIC_CLIENT_ID",
+    "EPIC_JWKS_URL",
+    "EPIC_ISSUER_PREFIX",
+    "EPIC_CLIENT_SECRET",
+    "EPIC_REDIRECT_URI",
+    "EPIC_AUTHORIZE_URL",
+    "EPIC_TOKEN_URL",
+    "GOOGLE_CLIENT_IDS",
+    "GOOGLE_JWKS_URL",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_REDIRECT_URI",
+    "GOOGLE_AUTHORIZE_URL",
+    "GOOGLE_TOKEN_URL",
+];
+
+/// The shop's public address, which turns order mail on (`shipping::order_mail::SHOP_BASE_URL_ENV`, spelled
+/// out here because a tool does not depend on a module crate).
+pub(crate) const SHIPPING_SHOP_BASE_URL_ENV: &str = "SHIPPING_SHOP_BASE_URL";
+
+/// Every `MAIL_*` key an operator's shell may reach `mail-svc` with — the SOLE source
+/// list for both the split `mail-svc` and (composed below into
+/// [`MONOLITH_OVERRIDEABLE_ENV`]) the monolith, so a new mail knob added here reaches
+/// both topologies by construction rather than by remembering to edit two lists.
+pub(crate) const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
+    "MAIL_PROVIDER",
+    "MAIL_FROM",
+    "MAIL_SEND_TIMEOUT_MS",
+    "MAIL_MAX_ATTEMPTS",
+    "MAIL_SMTP_HOST",
+    "MAIL_SMTP_PORT",
+    "MAIL_SMTP_USERNAME",
+    "MAIL_SMTP_PASSWORD",
+    "MAIL_SMTP_TLS",
+    "MAIL_RETENTION_DAYS",
+];
+
+/// The monolith's twin of [`ACCOUNTS_OVERRIDEABLE_ENV`] plus the process-wide knobs
+/// other than mail's — one process hosts accounts, so the provider keys are read from
+/// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
+/// this at compile time, so the mail keys themselves are written out exactly once.
+const MONOLITH_BASE_ENV: &[&str; 34] = &[
+    "APIKEYS_DEV_SEED",
+    "ACCOUNTS_DEV_SEED",
+    "ACCOUNTS_OPEN_REGISTRATION",
+    "ACCOUNTS_COOKIE_SECURE",
+    "ACCOUNTS_SIGNING_KEK",
+    "ACCOUNTS_OIDC_ISSUER",
+    "ACCOUNTS_SHOP_CLIENT_ID",
+    "ACCOUNTS_SHOP_ORIGINS",
+    "ACCOUNTS_SHOP_BASE_URL",
+    "ACCOUNTS_SHOP_VERIFICATION_MAILS_PER_HOUR",
+    "INVENTORY_DEV_GRANT",
+    "WALLET_DEV_SEED",
+    "ADMIN_COOKIE_SECURE",
+    "TRUSTED_PROXY_CIDRS",
+    "NOTIFICATIONS_RETENTION_DAYS",
+    "EPIC_CLIENT_ID",
+    "EPIC_JWKS_URL",
+    "EPIC_ISSUER_PREFIX",
+    "EPIC_CLIENT_SECRET",
+    "EPIC_REDIRECT_URI",
+    "EPIC_AUTHORIZE_URL",
+    "EPIC_TOKEN_URL",
+    "GOOGLE_CLIENT_IDS",
+    "GOOGLE_JWKS_URL",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_REDIRECT_URI",
+    "GOOGLE_AUTHORIZE_URL",
+    "GOOGLE_TOKEN_URL",
+    "ADMIN_DEPLOYMENT_NAME",
+    // store registers the fake payment provider only when this is set, so `devctl up monolith`
+    // reaches it through the operator's shell exactly as the split `store-svc` does.
+    "STORE_SECRETS_KEK",
+    SHIPPING_SHOP_BASE_URL_ENV,
+    // cmd/server hands these to `demos/shop`, which serves the built storefront app at `/kovan/`.
+    "SHOP_APP_DIR",
+    "SHOP_APP_API_KEY",
+];
+
+/// Concatenates [`MONOLITH_BASE_ENV`] (34 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
+/// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
+/// is monomorphic to the two callers' concrete sizes rather than generic; a length
+/// mismatch at either input is a compile error here, never a silent truncation.
+const fn concat_env_34_10(a: &[&'static str; 34], b: &[&'static str; 10]) -> [&'static str; 44] {
+    let mut out = [""; 44];
+    let mut i = 0;
+    while i < 34 {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < 10 {
+        out[34 + j] = b[j];
+        j += 1;
+    }
+    out
+}
+
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 44] = concat_env_34_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;

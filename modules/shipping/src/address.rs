@@ -2,7 +2,7 @@ use opsapi::{Error, Identity};
 use shippingapi::{
     Address, OrderAddress, Shipment, ShipmentPage, ShipmentStatus, COUNTRY_CODE_BYTES, DEFAULT_PAGE_LIMIT,
     MAX_ADDRESS_LINE_BYTES, MAX_CITY_BYTES, MAX_CURSOR_BYTES, MAX_EMAIL_BYTES, MAX_PAGE_LIMIT, MAX_PHONE_BYTES,
-    MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES,
+    MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES, ORDER_LANGUAGES,
 };
 
 use crate::service::{caller, emit_status, internal, is_uuid_text, lock_live_user, parse_status, Service};
@@ -26,6 +26,11 @@ ON CONFLICT (order_id) DO UPDATE SET recipient = EXCLUDED.recipient, line1 = EXC
 RETURNING order_id \
 ), cleared AS ( \
 DELETE FROM shipping.order_emails WHERE order_id = $1 AND $9::text IS NULL \
+), spoken AS ( \
+INSERT INTO shipping.order_languages (order_id, language) SELECT order_id, $10 FROM kept WHERE $10::text IS NOT NULL \
+ON CONFLICT (order_id) DO UPDATE SET language = EXCLUDED.language \
+), unspoken AS ( \
+DELETE FROM shipping.order_languages WHERE order_id = $1 AND $10::text IS NULL \
 ) \
 INSERT INTO shipping.order_emails (order_id, email) SELECT order_id, $9 FROM kept WHERE $9::text IS NOT NULL \
 ON CONFLICT (order_id) DO UPDATE SET email = EXCLUDED.email";
@@ -97,6 +102,15 @@ pub(crate) fn checked_email(email: Option<String>) -> Result<Option<String>, Err
     Ok(Some(email))
 }
 
+fn check_language(language: Option<&str>) -> Result<(), Error> {
+    match language {
+        Some(l) if !ORDER_LANGUAGES.contains(&l) => {
+            Err(Error::invalid(format!("language must be one of {ORDER_LANGUAGES:?}")))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<&str>, Error> {
     if cursor.is_empty() {
         return Ok(None);
@@ -122,10 +136,12 @@ impl Service {
         order_id: String,
         address: Address,
         email: Option<String>,
+        language: Option<String>,
     ) -> Result<Shipment, Error> {
         let user = caller(&identity, "set a delivery address")?;
         check_address(&address)?;
         let email = checked_email(email)?;
+        check_language(language.as_deref())?;
         if !is_uuid_text(&order_id) {
             return Err(Error::not_found("no such order"));
         }
@@ -192,6 +208,7 @@ impl Service {
             .bind(&address.country)
             .bind(&address.phone)
             .bind(&email)
+            .bind(&language)
             .execute(&mut *tx)
             .await
             .map_err(internal)?;

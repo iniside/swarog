@@ -37,6 +37,8 @@ pub const COUNTRY_CODE_BYTES: usize = 2;
 pub const MAX_PHONE_BYTES: usize = 32;
 /// Byte cap on the email of `Delivery::set_address`, trimmed.
 pub const MAX_EMAIL_BYTES: usize = 320;
+/// The languages an order's mail can be in; the `language` of `Delivery::set_address` is one of them.
+pub const ORDER_LANGUAGES: [&str; 2] = ["pl", "en"];
 /// Byte cap on a tracking number.
 pub const MAX_TRACKING_BYTES: usize = 128;
 /// Byte cap on an idempotency key.
@@ -194,8 +196,11 @@ pub trait Delivery: Send + Sync {
     /// are lowered; one that is not a bare email address, or is longer than `MAX_EMAIL_BYTES`, is
     /// `Status::Invalid`. No operation of this trait answers it.
     ///
-    /// Retry-safe because each call replaces the address and the email together: without an `email`, or
-    /// with a blank one, the order keeps none.
+    /// `language` is the one to write to the customer in, one of `ORDER_LANGUAGES`; any other value is
+    /// `Status::Invalid`. An order without one is written to in English.
+    ///
+    /// Retry-safe because each call replaces the address, the email and the language together: without an
+    /// `email`, or with a blank one, the order keeps no email, and without a `language` no language.
     #[http(
         verb = "PUT",
         path = "/shipping/orders/{id}/address",
@@ -210,6 +215,7 @@ pub trait Delivery: Send + Sync {
         order_id: String,
         address: Address,
         email: Option<String>,
+        language: Option<String>,
     ) -> Result<Shipment, Error>;
 
     /// The shipment of one of the caller's orders, paid or not. An order without an address,
