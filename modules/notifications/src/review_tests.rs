@@ -220,6 +220,67 @@ fn a_review_tells_the_author_its_verdict_and_the_mentioned() {
 }
 
 #[test]
+fn a_comment_sent_with_a_review_names_nobody() {
+    let mut e = commented(REVIEWER, 0, &[OTHER_REVIEWER], &[MENTIONED]);
+    e.review_id = "rv-1".into();
+    assert!(rows(&commented_fan(e)).is_empty());
+}
+
+#[test]
+fn a_review_tells_the_named_reviewers_and_the_author_of_a_comment_verdict() {
+    let mut e = reviewed(reviewapi::VERDICT_APPROVE, &[MENTIONED]);
+    e.reviewer_ids = ids(&[REVIEWER, OTHER_REVIEWER, MENTIONED]);
+    assert_eq!(
+        rows(&reviewed_fan(e)),
+        vec![
+            row(AUTHOR, KIND_REVIEW_APPROVED),
+            row(OTHER_REVIEWER, KIND_REVIEW_COMMENTED),
+            row(MENTIONED, KIND_REVIEW_MENTIONED),
+        ],
+        "the acting reviewer gets nothing and a mention wins"
+    );
+    // The author sends drafts without judging: the reviewers hear, the author does not.
+    let mut own = reviewed(reviewapi::VERDICT_COMMENT, &[]);
+    own.actor_id = AUTHOR.into();
+    own.reviewer_ids = ids(&[REVIEWER, OTHER_REVIEWER]);
+    assert_eq!(
+        rows(&reviewed_fan(own)),
+        vec![
+            row(REVIEWER, KIND_REVIEW_COMMENTED),
+            row(OTHER_REVIEWER, KIND_REVIEW_COMMENTED)
+        ]
+    );
+    // On a draft request review names no reviewers.
+    assert_eq!(
+        rows(&reviewed_fan(reviewed(reviewapi::VERDICT_COMMENT, &[MENTIONED]))),
+        vec![
+            row(AUTHOR, KIND_REVIEW_COMMENTED),
+            row(MENTIONED, KIND_REVIEW_MENTIONED)
+        ]
+    );
+}
+
+#[test]
+fn events_without_the_review_fields_notify_as_before() {
+    let mut old = serde_json::to_value(commented(REVIEWER, 0, &[OTHER_REVIEWER], &[])).unwrap();
+    old.as_object_mut().unwrap().remove("review_id");
+    let fan = commented_fan(serde_json::from_value(old).unwrap());
+    assert_eq!(
+        rows(&fan),
+        vec![
+            row(AUTHOR, KIND_REVIEW_COMMENTED),
+            row(OTHER_REVIEWER, KIND_REVIEW_COMMENTED)
+        ]
+    );
+    let mut old = serde_json::to_value(reviewed(reviewapi::VERDICT_APPROVE, &[])).unwrap();
+    for field in ["review_id", "comment_count", "reviewer_ids"] {
+        old.as_object_mut().unwrap().remove(field);
+    }
+    let fan = reviewed_fan(serde_json::from_value(old).unwrap());
+    assert_eq!(rows(&fan), vec![row(AUTHOR, KIND_REVIEW_APPROVED)]);
+}
+
+#[test]
 fn merged_closed_and_reopened_tell_the_author() {
     let merged = merged_fan(reviewevents::Merged {
         merge_request_id: "mr-1".into(),
@@ -485,6 +546,81 @@ async fn emit<T: serde::Serialize>(ctx: &crate::Context, pool: &PgPool, topic: &
     let mut tx = pool.begin().await.unwrap();
     ctx.bus().emit_tx(AnyTx::new(&mut *tx), topic, e).await.unwrap();
     tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_redelivered_review_inserts_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let author = unique_user(&pool).await;
+    let actor = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
+    let event_id = unique_user(&pool).await;
+
+    let mut e = reviewed(reviewapi::VERDICT_COMMENT, &[]);
+    e.author_id = author.clone();
+    e.actor_id = actor.clone();
+    e.reviewer_ids = vec![other.clone()];
+    deliver(&svc, &pool, &event_id, reviewed_fan(e.clone())).await;
+    deliver(&svc, &pool, &event_id, reviewed_fan(e)).await;
+
+    assert_eq!(review_rows(&pool, &author).await.len(), 1);
+    assert_eq!(review_rows(&pool, &other).await.len(), 1);
+
+    cleanup(&pool, &[&author, &actor, &other]).await;
+}
+
+/// The events of one review with three drafts, as review emits them, through the plane: one
+/// row each for the author, the other reviewer and the mentioned user, on the review's own
+/// event.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_review_with_drafts_writes_one_row_per_recipient() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    for sub in [REVIEW_COMMENTED_SUB, REVIEW_REVIEWED_SUB] {
+        reset_subscription(&pool, sub.id).await;
+    }
+    let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
+    let author = unique_user(&pool).await;
+    let actor = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
+    let mentioned = unique_user(&pool).await;
+    let reviewers = [actor.as_str(), other.as_str()];
+
+    for _ in 0..3 {
+        let mut e = commented(&actor, 0, &reviewers, &[mentioned.as_str()]);
+        e.author_id = author.clone();
+        e.review_id = "rv-3".into();
+        emit(&ctx, &pool, &reviewevents::COMMENTED, &e).await;
+    }
+    // No body: the rows carry no quote and no file, so the portal links the merge request.
+    let mut e = reviewed(reviewapi::VERDICT_REQUEST_CHANGES, &[mentioned.as_str()]);
+    e.author_id = author.clone();
+    e.actor_id = actor.clone();
+    e.body = String::new();
+    e.comment_id = String::new();
+    e.review_id = "rv-3".into();
+    e.comment_count = 3;
+    e.reviewer_ids = ids(&reviewers);
+    emit(&ctx, &pool, &reviewevents::REVIEWED, &e).await;
+    transport.deliver_all().await.unwrap();
+
+    for (user, kind) in [
+        (&author, KIND_REVIEW_CHANGES_REQUESTED),
+        (&other, KIND_REVIEW_COMMENTED),
+        (&mentioned, KIND_REVIEW_MENTIONED),
+    ] {
+        let rows = review_rows(&pool, user).await;
+        let got: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .map(|r| (r.0.as_str(), r.2.as_str(), r.7.as_str()))
+            .collect();
+        assert_eq!(got, vec![(kind, "", "")]);
+    }
+    assert!(review_rows(&pool, &actor).await.is_empty(), "the actor gets nothing");
+
+    cleanup(&pool, &[&author, &actor, &other, &mentioned]).await;
 }
 
 /// Each of the seven `review.*` topics, emitted once through the plane, lands as its own row:

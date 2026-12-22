@@ -176,18 +176,24 @@ pub(crate) fn updated_fan(e: reviewevents::Updated) -> Fan {
 }
 
 /// The mentioned users first, then the author and, unless the merge request is a draft,
-/// the reviewers.
+/// the reviewers. A comment sent with a review (`review_id` set) names nobody: the
+/// review's own `review.reviewed` tells each of them once.
 pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
-    let mut participants = vec![e.author_id];
-    if e.draft == 0 {
-        participants.extend(e.reviewer_ids);
-    }
-    Fan {
-        actor_id: e.actor_id,
-        roles: vec![
+    let roles = if e.review_id.is_empty() {
+        let mut participants = vec![e.author_id];
+        if e.draft == 0 {
+            participants.extend(e.reviewer_ids);
+        }
+        vec![
             (KIND_REVIEW_MENTIONED, e.mentioned_ids),
             (KIND_REVIEW_COMMENTED, participants),
-        ],
+        ]
+    } else {
+        Vec::new()
+    };
+    Fan {
+        actor_id: e.actor_id,
+        roles,
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
@@ -200,18 +206,23 @@ pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
     }
 }
 
-/// The mentioned users first, then the author with the verdict's kind. A verdict outside
-/// review's vocabulary gives the author no row: the kind would be a guess.
+/// The mentioned users first, then the author with the verdict's kind (a comment for the
+/// verdict `comment`), then the reviewers the event names, as a comment. review names them
+/// only for a review sent with drafts or with the verdict `comment`, never on a draft
+/// request, and may include the actor. A verdict outside review's vocabulary gives the
+/// author no row: the kind would be a guess.
 pub(crate) fn reviewed_fan(e: reviewevents::Reviewed) -> Fan {
     let mut roles = vec![(KIND_REVIEW_MENTIONED, e.mentioned_ids)];
     match e.verdict.as_str() {
         reviewapi::VERDICT_APPROVE => roles.push((KIND_REVIEW_APPROVED, vec![e.author_id])),
         reviewapi::VERDICT_REQUEST_CHANGES => roles.push((KIND_REVIEW_CHANGES_REQUESTED, vec![e.author_id])),
+        reviewapi::VERDICT_COMMENT => roles.push((KIND_REVIEW_COMMENTED, vec![e.author_id])),
         other => tracing::warn!(
             verdict = other,
             "notifications: review.reviewed carried an unknown verdict — no author row"
         ),
     }
+    roles.push((KIND_REVIEW_COMMENTED, e.reviewer_ids));
     Fan {
         actor_id: e.actor_id,
         roles,

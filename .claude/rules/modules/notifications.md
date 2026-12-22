@@ -15,7 +15,9 @@ paths:
   `scheduler.fired{notifications-prune}`. A review event writes one row per recipient review named in the
   payload (actor never; sorted ids; dedup key `{event_id}:{user_id}`; kinds `review.requested/mentioned/commented/
   approved/changes_requested/merged/closed/reopened`; a user in several roles gets the first kind of the table in
-  `modules/notifications/src/review.rs`), carrying `actor_handle`, `repository`, `subject` (the merge request id),
+  `modules/notifications/src/review.rs`). One review is one row per recipient: `review.commented` with a `review_id`
+  writes none, and `review.reviewed` adds the `reviewer_ids` it names and gives the author of a `comment` verdict
+  `review.commented`. Rows carry `actor_handle`, `repository`, `subject` (the merge request id),
   `number` (its `!number`, `0` on a row of another kind), `file` and `line`; `profile-lorehub` hosts the module. `lorehub.watch_notified` (`modules/notifications/src/watch.rs`) writes one row per recipient it names, dedup key
   `{kind}:{notice_id}:{user_id}` and never the event id, since lorehub may repeat a notice in another event: `repository.pushed` (title the branch name,
   subject the new head) or `repository.merge_request_opened` (title, id and `number` of the merge request); `actor_handle` is empty when unknown. `list` filters by `unread_only`, `repository` and `kind` and

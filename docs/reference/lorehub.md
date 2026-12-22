@@ -442,6 +442,12 @@ head. `review.commented` and `review.reviewed` carry the same `review_id` (empty
 request that is not a draft, names the reviewers (`reviewer_ids`). Its `mentioned_ids` cover the body and every
 comment; each handle is looked up once per review, before the transaction.
 
+**One notification per review.** `notifications` writes no inbox row for a `review.commented` with a `review_id`; the
+review's `review.reviewed` gives each recipient one, by the first role that fits: `review.mentioned`, then for the
+author the verdict's kind (`review.commented` for `comment`), then `review.commented` for the other named reviewers.
+The sender gets none. The row quotes the review's body only, so a review with comments and no body has no quote and
+links the merge request. An older `notifications` process sends a row per comment, so deploy it together with `review`.
+
 ## Build checks from CI
 
 A CI job reports the state of a build on a revision with a personal access token. The merge request shows the statuses
