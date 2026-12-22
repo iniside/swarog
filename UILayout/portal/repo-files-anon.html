@@ -53,6 +53,8 @@
           <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge info">Public</span></h1>
           <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
         </div>
+        <a class="btn" href="sign-in.html" title="Sign in to star this repository"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"></path></svg>Star <span class="dim">12</span></a>
+        <a class="btn" href="sign-in.html" title="Sign in to watch this repository"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>Watch <span class="dim">4</span></a>
         <a class="btn" href="branches.html">23 branches</a>
       </div>
       <div class="tabs">
@@ -141,6 +143,11 @@
                 <dt>Lead</dt><dd>jonas.l</dd>
                 <dt>Protected branches</dt><dd class="mono">main, release/*</dd>
               </dl>
+              <div class="stack" style="gap: 8px">
+                <div class="dim small">Languages</div>
+                <div role="img" aria-label="Languages: C++ 62.4%, C# 14.1%, Python 9.6%, HLSL 6.8%, C 3.9%, Lua 1.7%, Other 1.5%" style="display: flex; gap: 2px; height: 8px; border-radius: var(--radius-pill); overflow: hidden"><span title="C++ 62.4%" style="flex: 62.4 1 0; min-width: 3px; background: var(--chart-1)"></span><span title="C# 14.1%" style="flex: 14.1 1 0; min-width: 3px; background: var(--chart-2)"></span><span title="Python 9.6%" style="flex: 9.6 1 0; min-width: 3px; background: var(--info)"></span><span title="HLSL 6.8%" style="flex: 6.8 1 0; min-width: 3px; background: var(--warn)"></span><span title="C 3.9%" style="flex: 3.9 1 0; min-width: 3px; background: var(--ok)"></span><span title="Lua 1.7%" style="flex: 1.7 1 0; min-width: 3px; background: var(--err)"></span><span title="Other 1.5%" style="flex: 1.5 1 0; min-width: 3px; background: var(--text-3)"></span></div>
+                <ul class="legend" style="flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0; padding: 0"><li><i style="background: var(--chart-1); height: 10px" aria-hidden="true"></i>C++ <span class="dim">62.4%</span></li><li><i style="background: var(--chart-2); height: 10px" aria-hidden="true"></i>C# <span class="dim">14.1%</span></li><li><i style="background: var(--info); height: 10px" aria-hidden="true"></i>Python <span class="dim">9.6%</span></li><li><i style="background: var(--warn); height: 10px" aria-hidden="true"></i>HLSL <span class="dim">6.8%</span></li><li><i style="background: var(--ok); height: 10px" aria-hidden="true"></i>C <span class="dim">3.9%</span></li><li><i style="background: var(--err); height: 10px" aria-hidden="true"></i>Lua <span class="dim">1.7%</span></li><li><i style="background: var(--text-3); height: 10px" aria-hidden="true"></i>Other <span class="dim">1.5%</span></li></ul>
+              </div>
             </div>
           </div>
           <div class="panel">
@@ -160,7 +167,7 @@
       </div>
       <h2 style="margin: 28px 0 8px; font-size: 15px">About panel states</h2>
       <div class="grid g-2">
-        <div class="stack" style="gap: 6px"><div class="dim small">No description, topics or license: those rows are left out (the same happens to contributors when their read fails)</div><div class="panel">
+        <div class="stack" style="gap: 6px"><div class="dim small">No description, topics or license: those rows are left out (the same happens to contributors when their read fails). No Languages bar either when there is no result: the scan is still running, the repository is too large, the scan failed, or no file is in a counted language</div><div class="panel">
             <div class="panel-head"><div class="panel-title">About</div></div>
             <div class="panel-body stack" style="gap: 12px">
               <dl class="props">
