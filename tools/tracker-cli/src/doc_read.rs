@@ -8,6 +8,7 @@ use crate::args::{self, Args};
 use crate::commits::row;
 use crate::http::Session;
 use crate::items::{model, on_behalf_of, shell_word, text_of};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
 
@@ -17,6 +18,7 @@ fn array(value: &Value) -> &[Value] {
 
 /// `<slug>  <status>  v<version>  <title>`, the steps with key, state and claim, then the recent commits.
 fn render(detail: &Value) -> String {
+    let detail = &output::shown(detail);
     let document = &detail["document"];
     let mut lines = vec![format!(
         "{}  {}  v{}  {}",
@@ -102,15 +104,16 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let answer = projects::call(&session, &project, route("tracker.listDocuments"), &request)?;
     let mut lines: Vec<String> = array(&answer["documents"])
         .iter()
+        .map(output::shown)
         .map(|d| {
             format!(
                 "{}  {}  {}  v{}  {}  {}",
-                text_of(d, "slug"),
-                text_of(d, "doc_type"),
-                text_of(d, "status"),
+                text_of(&d, "slug"),
+                text_of(&d, "doc_type"),
+                text_of(&d, "status"),
                 d["version"],
-                text_of(d, "updated_at"),
-                text_of(d, "title")
+                text_of(&d, "updated_at"),
+                text_of(&d, "title")
             )
         })
         .collect();
@@ -140,8 +143,9 @@ pub fn history(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     let answer = projects::call(&session, &project, route("tracker.documentRevisions"), &request)?;
     let mut lines: Vec<String> = array(&answer["revisions"])
         .iter()
+        .map(output::shown)
         .map(|r| {
-            let behalf = text_of(r, "on_behalf_of");
+            let behalf = text_of(&r, "on_behalf_of");
             let behalf = if behalf.is_empty() {
                 String::new()
             } else {
@@ -150,10 +154,10 @@ pub fn history(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             format!(
                 "v{}  {}  {}{behalf}  {}  {}",
                 r["version"],
-                text_of(r, "at"),
-                text_of(r, "author"),
-                text_of(r, "model"),
-                text_of(r, "title")
+                text_of(&r, "at"),
+                text_of(&r, "author"),
+                text_of(&r, "model"),
+                text_of(&r, "title")
             )
         })
         .collect();
@@ -166,7 +170,7 @@ pub fn history(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
 
 fn more(lines: &mut Vec<String>, answer: &Value, again: &str) {
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
+        lines.push(format!("more: {again} --cursor {}", shell_word(&output::line(next))));
     }
 }
 
@@ -229,7 +233,12 @@ pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "model": model(ctx, args)?,
     });
     let answer = projects::call(&session, &project, route("tracker.setDocumentStatus"), &request)?;
-    emit(ctx, out, &format!("document {slug}: {from} -> {new}"), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("document {slug}: {} -> {new}", output::line(&from)),
+        &answer,
+    )
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::args::{self, Args};
 use crate::config::{read_json, write_json};
+use crate::output;
 use crate::step::EXIT_HEAD_MOVED;
 use crate::step_submit::one_line;
 use crate::{emit, mr, session, Ctx, Fail};
@@ -91,7 +92,7 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     emit(
         ctx,
         out,
-        &format!("review of {id} started at {head}"),
+        &format!("review of {id} started at {}", output::line(&head)),
         &json!({ "id": id, "head": head, "agent": agent, "model": model }),
     )
 }

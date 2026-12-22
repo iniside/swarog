@@ -7,26 +7,12 @@ use serde_json::{json, Value};
 
 use super::{own_session, read_rules, repository, text};
 use crate::args::Args;
+use crate::output;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
 
 /// `reviewapi::STATUS_SUCCESS`, the one state that satisfies a required check.
 const SUCCESS: &str = "success";
-
-/// Server text made safe for a terminal: control, invisible and text-direction characters are escaped.
-pub(crate) fn printable(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    for c in text.chars() {
-        let hidden = c.is_control()
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
-        if hidden {
-            kept.extend(c.escape_unicode());
-        } else {
-            kept.push(c);
-        }
-    }
-    kept
-}
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str)
@@ -55,12 +41,12 @@ fn not_passed(view: &Value) -> Vec<(&str, String)> {
 fn listed(checks: &[(&str, String)]) -> String {
     let named: Vec<String> = checks
         .iter()
-        .map(|(context, state)| format!("{} ({})", printable(context), printable(state)))
+        .map(|(context, state)| format!("{} ({})", output::line(context), output::line(state)))
         .collect();
     named.join(", ")
 }
 
-/// The blocking required checks as `context (state)`, comma separated and printable; none when no required check
+/// The blocking required checks as `context (state)`, comma separated; none when no required check
 /// blocks.
 pub(crate) fn blocking(view: &Value) -> Option<String> {
     let checks = not_passed(view);
@@ -107,7 +93,7 @@ pub(super) fn show_lines(view: &Value) -> Vec<String> {
     for context in &required {
         match status_of(view, context) {
             Some(status) => lines.push(check_line(status, true)),
-            None => lines.push(format!("  {}  missing  required", printable(context))),
+            None => lines.push(format!("  {context}  missing  required")),
         }
     }
     lines.extend(others.map(|status| check_line(status, false)));
@@ -118,11 +104,7 @@ pub(super) fn show_lines(view: &Value) -> Vec<String> {
 }
 
 fn check_line(status: &Value, required: bool) -> String {
-    let mut line = format!(
-        "  {}  {}",
-        printable(&text(status, "context")),
-        printable(&text(status, "state"))
-    );
+    let mut line = format!("  {}  {}", text(status, "context"), text(status, "state"));
     if required {
         line.push_str("  required");
     }
@@ -130,7 +112,8 @@ fn check_line(status: &Value, required: bool) -> String {
         let held = text(status, name);
         if !held.is_empty() {
             line.push_str("  ");
-            line.push_str(&printable(&held));
+            // A status's description is one line, unlike the descriptions that are bodies.
+            line.push_str(&output::line(&held));
         }
     }
     line
@@ -138,7 +121,7 @@ fn check_line(status: &Value, required: bool) -> String {
 
 /// `a, b` of a `required_checks.contexts` list, `(none)` for an empty one.
 fn names(contexts: &Value) -> String {
-    let names: Vec<String> = strings(contexts).map(printable).collect();
+    let names: Vec<&str> = strings(contexts).collect();
     if names.is_empty() {
         "(none)".to_string()
     } else {
@@ -200,8 +183,8 @@ pub fn set_checks(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
         .map_err(refused)?;
     let rendered = format!(
         "repository  {repository}\nwas  {}  (list revision {revision})\nrequired checks  {}  (list revision {})",
-        names(&shown["contexts"]),
-        names(&written["contexts"]),
+        names(&output::shown(shown)["contexts"]),
+        names(&output::shown(&written)["contexts"]),
         written["revision"].as_i64().unwrap_or(0)
     );
     emit(

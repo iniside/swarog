@@ -17,6 +17,7 @@ use crate::args::{self, Args};
 use crate::auth::{self, Slot, Tokens};
 use crate::config::{self, Profile};
 use crate::http::{parse, Session};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
 
@@ -69,7 +70,12 @@ fn line(agent: &Agent) -> String {
         (true, SuspendedBy::None) => "  (suspended)",
         (false, SuspendedBy::None) => "",
     };
-    format!("{}  {}  {}{state}", agent.id, agent.handle, agent.display_name)
+    format!(
+        "{}  {}  {}{state}",
+        agent.id,
+        output::line(&agent.handle),
+        output::line(&agent.display_name)
+    )
 }
 
 /// The agent's id: `agent` itself, or for a `Name#1234` handle the id of the caller's agent with it.
@@ -98,7 +104,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     emit(
         ctx,
         out,
-        &format!("agent {} created: {}", agent.handle, agent.id),
+        &format!("agent {} created: {}", output::line(&agent.handle), agent.id),
         &answer,
     )
 }

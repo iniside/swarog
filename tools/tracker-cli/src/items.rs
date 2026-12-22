@@ -17,6 +17,7 @@ use crate::auth::now_secs;
 use crate::claims::{self, summary};
 use crate::http::Session;
 use crate::milestones;
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
 
@@ -129,7 +130,11 @@ fn area_id(session: &Session, project: &str, area: &str) -> Result<String, Fail>
     if let Some(found) = live.iter().find(|a| a["name"].as_str() == Some(area)) {
         return Ok(text_of(found, "id"));
     }
-    let names: Vec<&str> = live.iter().filter_map(|a| a["name"].as_str()).collect();
+    let names: Vec<String> = live
+        .iter()
+        .filter_map(|a| a["name"].as_str())
+        .map(output::line)
+        .collect();
     let known = if names.is_empty() {
         "none".to_string()
     } else {
@@ -183,6 +188,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
             "nothing created: {project} has open items that may duplicate it (retry with --distinct-because <why>):"
         )];
         for candidate in answer["candidates"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let candidate = &output::shown(candidate);
             let score = candidate["score"].as_f64().unwrap_or_default();
             lines.push(format!(
                 "  {}  {}  {}  ({score:.2})",
@@ -196,7 +202,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
             json: answer,
         });
     }
-    let item = &answer["created"];
+    let item = &output::shown(&answer["created"]);
     emit(
         ctx,
         out,
@@ -206,6 +212,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
 }
 
 fn render(detail: &Value) -> String {
+    let detail = &output::shown(detail);
     let item = &detail["item"];
     let mut lines = vec![summary(item)];
     for (label, name) in [
@@ -267,7 +274,7 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         lines.push(format!("no items in {project}"));
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
+        lines.push(format!("more: {again} --cursor {}", shell_word(&output::line(next))));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
 }
@@ -505,7 +512,7 @@ fn milestone_label(item: &Value, id: &str) -> String {
     if id.is_empty() {
         return "none".to_string();
     }
-    let title = text_of(&item["milestone"], "title");
+    let title = output::line(&text_of(&item["milestone"], "title"));
     if title.is_empty() {
         id.to_string()
     } else {
@@ -607,13 +614,14 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     let decisions = answer["decisions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut lines: Vec<String> = decisions
         .iter()
+        .map(output::shown)
         .map(|d| {
             format!(
                 "{}  {}  {}: {}",
-                text_of(d, "decided_at"),
-                decision_subject(d),
-                text_of(d, "decided_by"),
-                text_of(d, "what")
+                text_of(&d, "decided_at"),
+                decision_subject(&d),
+                text_of(&d, "decided_by"),
+                text_of(&d, "what")
             )
         })
         .collect();
@@ -621,7 +629,7 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
         lines.push(format!("no decisions in {project}"));
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
+        lines.push(format!("more: {again} --cursor {}", shell_word(&output::line(next))));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
 }

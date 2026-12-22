@@ -13,6 +13,7 @@ use crate::config::require_own_key;
 use crate::http::Session;
 use crate::lore::{self, Runner};
 use crate::lore_steps::{is_lore_id, without_escapes, LoreSteps};
+use crate::output;
 use crate::projects;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -117,13 +118,14 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         } else {
             None
         };
+        let row = output::shown(&item);
         lines.push(format!(
             "{}  !{}  {} -> {}  {}  approvals {}",
-            text(&item, "id"),
-            item["number"].as_i64().unwrap_or(0),
-            text(&item, "source_branch"),
-            text(&item, "target_branch"),
-            shown_state(&item),
+            text(&row, "id"),
+            row["number"].as_i64().unwrap_or(0),
+            text(&row, "source_branch"),
+            text(&row, "target_branch"),
+            shown_state(&row),
             approvals.map_or("-".to_string(), |n| n.to_string()),
         ));
         item["approvals"] = approvals.map_or(Value::Null, Value::from);
@@ -168,7 +170,8 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     view["next_cursor"] = Value::from("");
     view["open_threads"] = Value::from(open_threads);
 
-    let merge_request = &view["merge_request"];
+    let printed = output::shown(&view);
+    let merge_request = &printed["merge_request"];
     let mut lines = vec![
         format!(
             "!{}  {}",
@@ -185,10 +188,10 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         format!("source head  {}", text(merge_request, "source_head")),
         format!(
             "approvals  {} at the current head",
-            view["approvals"].as_i64().unwrap_or(0)
+            printed["approvals"].as_i64().unwrap_or(0)
         ),
     ];
-    let reviewers = view["reviewers"].as_array().cloned().unwrap_or_default();
+    let reviewers = printed["reviewers"].as_array().cloned().unwrap_or_default();
     if reviewers.is_empty() {
         lines.push("reviewers  (none)".into());
     } else {
@@ -219,26 +222,27 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
             "no"
         }
     ));
-    for blocker in view["merge_blockers"]
+    for blocker in printed["merge_blockers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
     {
-        lines.push(format!("  blocker: {}", printable(blocker)));
+        lines.push(format!("  blocker: {blocker}"));
     }
-    lines.extend(mr_checks::show_lines(&view));
-    if !text(&view, "override_head").is_empty() {
+    lines.extend(mr_checks::show_lines(&printed));
+    if !text(&printed, "override_head").is_empty() {
         lines.push(format!(
             "override  at {}: {}",
-            text(&view, "override_head"),
-            text(&view, "override_reason")
+            text(&printed, "override_head"),
+            text(&printed, "override_reason")
         ));
     }
     emit(ctx, out, &lines.join("\n"), &view)
 }
 
 fn rules_text(repository: &str, rules: &Value) -> String {
+    let rules = &output::shown(rules);
     let on = |name: &str| {
         if rules[name].as_bool().unwrap_or(false) {
             "on"
@@ -330,6 +334,7 @@ pub fn set_rules(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
 
 /// One merge request as a line: id, number, branches and state (decision 6: both id and number).
 fn merge_request_line(merge_request: &Value) -> String {
+    let merge_request = &output::shown(merge_request);
     format!(
         "{}  !{}  {} -> {}  {}",
         text(merge_request, "id"),
@@ -423,7 +428,7 @@ pub(crate) fn adopt(
                 status: Some(403),
                 message: format!(
                     "draft {id} by {}: review.edit refused: {message}",
-                    text(found, "author_handle")
+                    output::line(&text(found, "author_handle"))
                 ),
             })
         }
@@ -652,7 +657,7 @@ pub fn reviewers(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
         .as_array()
         .into_iter()
         .flatten()
-        .map(|reviewer| text(reviewer, "handle"))
+        .map(|reviewer| output::line(&text(reviewer, "handle")))
         .collect();
     emit(
         ctx,
@@ -777,12 +782,13 @@ pub(crate) fn give_verdict(
     let reviewer = session
         .call(route("review.review"), &[("id", id)], Some(&request))
         .map_err(|fail| head_conflict(fail, id))?;
+    let row = output::shown(&reviewer);
     let rendered = format!(
         "{}  {}  at {}  round {}",
-        text(&reviewer, "handle"),
-        text(&reviewer, "state"),
-        text(&reviewer, "reviewed_head"),
-        reviewer["rounds"].as_i64().unwrap_or(0)
+        text(&row, "handle"),
+        text(&row, "state"),
+        text(&row, "reviewed_head"),
+        row["rounds"].as_i64().unwrap_or(0)
     );
     emit(ctx, out, &rendered, &json!({ "id": id, "reviewer": reviewer }))
 }
@@ -803,7 +809,7 @@ fn repository_line(output: &str) -> Option<String> {
 #[path = "mr_checks.rs"]
 mod mr_checks;
 pub use mr_checks::set_checks;
-pub(crate) use mr_checks::{advice as checks_advice, blocking as blocking_checks, printable};
+pub(crate) use mr_checks::{advice as checks_advice, blocking as blocking_checks};
 
 #[path = "mr_merge.rs"]
 mod mr_merge;

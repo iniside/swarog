@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::text_of;
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
 
@@ -50,7 +51,7 @@ pub fn export(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let version = document["version"].as_i64().unwrap_or_default();
     let text = format!(
         "{file}: exported {} from {project} (version {version})",
-        text_of(document, "slug")
+        output::line(&text_of(document, "slug"))
     );
     emit(
         ctx,

@@ -19,6 +19,7 @@ mod lore_steps;
 mod main_commit;
 mod milestones;
 mod mr;
+mod output;
 mod plan;
 mod plan_cmd;
 mod projects;
@@ -273,9 +274,17 @@ fn main() {
 }
 
 pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let err: &mut dyn Write = &mut output::Terminal::new(err);
     let args = match args::parse(argv) {
         Ok(args) => args,
         Err(fail) => return report(&fail, false, out, err),
+    };
+    let mut terminal;
+    let out: &mut dyn Write = if args.json {
+        out
+    } else {
+        terminal = output::Terminal::new(out);
+        &mut terminal
     };
     let ctx = Ctx {
         env,
@@ -502,9 +511,10 @@ pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write)
                 document["next"] = next.as_deref().map_or(Value::Null, Value::from);
                 let _ = writeln!(out, "{document}");
             } else {
-                let _ = writeln!(err, "{message}");
+                // One line each, whatever names the message carries: `next:` is read by programs.
+                let _ = writeln!(err, "{}", output::line(message));
                 if let Some(next) = next {
-                    let _ = writeln!(err, "next: {next}");
+                    let _ = writeln!(err, "next: {}", output::line(next));
                 }
             }
             *code

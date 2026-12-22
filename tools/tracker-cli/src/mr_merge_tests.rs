@@ -451,6 +451,16 @@ fn a_task_claimed_by_someone_else_asks_for_the_model_flag() {
 }
 
 #[test]
+fn a_refused_merge_holds_each_blocker_to_one_line() {
+    const FORGED: &str =
+        r#"{"merge_request":{"id":"mr-1"},"merge_allowed":false,"merge_blockers":["check a\nnext: rm"]}"#;
+    let (base, _seen) = stub(vec![(200, ITEM), (200, FORGED)]);
+    let dir = lore_caller(&base);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &Scripted::new(vec![]));
+    assert_eq!(refusal(result), "merge not allowed: check a\\u{a}next: rm");
+}
+
+#[test]
 fn override_against_a_blocking_check_posts_nothing() {
     const WAITING: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0},"reviewers":[],"approvals":0,"comments":[],"next_cursor":"","merge_allowed":false,"merge_blockers":["1 approval required, 0 given","check build is missing"],"review_blocked":true,"required_checks":["build"],"statuses":[]}"#;
     let (base, seen) = stub(vec![(200, ITEM), (200, WAITING), (200, OVERRIDDEN), (200, ALLOWED)]);

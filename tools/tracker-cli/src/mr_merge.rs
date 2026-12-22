@@ -5,11 +5,12 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 
-use super::{blocking_checks, get, head_conflict, own_session, printable, text};
+use super::{blocking_checks, get, head_conflict, own_session, text};
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::lore::{self, Runner};
 use crate::lore_steps::{stopped, LoreSteps};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
 
@@ -82,16 +83,14 @@ pub(crate) fn allowed(session: &Session, id: &str, mut view: Value, reason: Opti
         view = get(session, id, "", 1)?;
     }
     if !view["merge_allowed"].as_bool().unwrap_or(false) {
-        let blockers: Vec<&str> = view["merge_blockers"]
+        let blockers: Vec<String> = view["merge_blockers"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            .map(output::line)
             .collect();
-        return Err(Fail::failed(format!(
-            "merge not allowed: {}",
-            printable(&blockers.join("; "))
-        )));
+        return Err(Fail::failed(format!("merge not allowed: {}", blockers.join("; "))));
     }
     Ok(view)
 }

@@ -21,6 +21,7 @@ use crate::args::{self, Args};
 use crate::auth::{self, now_secs};
 use crate::config::{read_json, write_json, Store};
 use crate::http::{parse, Session};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, session, Ctx, Fail};
 
@@ -221,6 +222,7 @@ fn ttl(args: &Args) -> Result<i64, Fail> {
 
 /// One line of an `ItemPage` item.
 pub fn summary(item: &Value) -> String {
+    let item = &output::shown(item);
     let field = |name: &str| item[name].as_str().unwrap_or_default();
     let mut line = field("key").to_string();
     for name in ["priority", "state", "title"] {
@@ -280,7 +282,7 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let held_for = if claimed.item.claimed_for.is_empty() {
         String::new()
     } else {
-        format!(" for {}", claimed.item.claimed_for)
+        format!(" for {}", output::line(&claimed.item.claimed_for))
     };
     let text = format!(
         "claimed {}{held_for} until {}",
@@ -441,7 +443,7 @@ pub fn mine(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
             .unwrap_or_default();
         lines.push(format!(
             "more: tracker mine{limit} --cursor {}",
-            crate::items::shell_word(next)
+            crate::items::shell_word(&output::line(next))
         ));
     }
     emit(ctx, out, &lines.join("\n"), &answer)

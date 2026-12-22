@@ -15,6 +15,7 @@ use crate::git::is_copy;
 use crate::http::Session;
 use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
+use crate::output;
 use crate::routes::route;
 use crate::slots;
 use crate::{emit, mr, Ctx, Fail};
@@ -379,7 +380,7 @@ pub fn status(
         .unwrap_or(Value::Null);
     let rendered = format!(
         "{}\nstate  {}\nnext  {}",
-        step.message(),
+        output::line(&step.message()),
         step.state.name(),
         next.as_deref().unwrap_or("none")
     );
@@ -456,14 +457,17 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         )
     };
     let rendered = format!(
-        "{key}  {title}\nplan  {} v{version}  step {}\ntags  {}\narea  {area_line}\nstate  {state}\n\n{body}",
-        text(plan, "document"),
-        text(plan, "step_id"),
+        "{key}  {}\nplan  {} v{version}  step {}\ntags  {}\narea  {}\nstate  {}\n\n{body}",
+        output::line(&title),
+        output::line(&text(plan, "document")),
+        output::line(&text(plan, "step_id")),
         if tags.is_empty() {
             "-".to_string()
         } else {
-            tags.join(", ")
+            tags.iter().map(|tag| output::line(tag)).collect::<Vec<_>>().join(", ")
         },
+        output::line(&area_line),
+        output::line(&state),
     );
     let document = json!({
         "task": key,
@@ -508,7 +512,10 @@ pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runn
         cursor = next;
         page = review_page(&session, &id, &cursor, PAGE_LIMIT)?;
     }
-    let lines: Vec<String> = threads.iter().map(thread_line).collect();
+    let lines: Vec<String> = threads
+        .iter()
+        .map(|thread| thread_line(&output::shown(thread)))
+        .collect();
     let rendered = if lines.is_empty() {
         "no open threads".to_string()
     } else {

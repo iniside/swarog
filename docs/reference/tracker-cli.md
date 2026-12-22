@@ -294,7 +294,7 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   needs lorehub `admin` or `owner` on the repository; no agent role's key allows it.
 - Checks: `show` lists under `checks` the required ones in their order (`missing` when never reported) and then the other
   statuses of the head, each with its state, description and URL; `rules` adds the `required checks` line with the list's
-  revision. Control, invisible and text-direction characters in them are printed escaped. A server without checks answers
+  revision. A server without checks answers
   none of these fields and the output has no such lines.
 - `set-checks` replaces the whole list with the contexts given (`--none` requires none), at the list revision it reads
   just before, so a change made in between is a Conflict and nothing is written. It needs what `set-rules` needs, with
@@ -607,6 +607,15 @@ session key they refuse with exit 2 and ask for `--claim`. `claim` without a ses
 ## Output and exit codes
 
 Human text by default, one JSON document with `--json`.
+
+Text output never carries a control, invisible or text-direction character as such (the soft hyphen, U+180E and the
+tag characters included): each is written escaped, as `\u{1b}`. Two exceptions pass: the zero-width joiners that
+emoji use, and the tag characters of a subdivision flag (a black flag, three to six tag digits or letters, the cancel
+tag). Line breaks and tabs stay, and in the server's strings only in the multi-line fields (bodies, a decision's words,
+an override's reason): a title, a name or a branch with a line break prints it escaped, on its own line. A name you
+pass to a command is matched against the name as the server holds it, so type it as it is, not escaped. `--json`
+prints what the server sent. The output of the Lore CLI
+(`tracker lore`) and of the program `main run` starts is theirs and passes unchanged.
 
 | Exit | Meaning |
 | --- | --- |

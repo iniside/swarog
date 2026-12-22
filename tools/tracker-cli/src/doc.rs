@@ -8,6 +8,7 @@ use serde_json::json;
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::{model, on_behalf_of};
+use crate::output;
 use crate::plan::{self, Plan, Step, StepSpan};
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
@@ -181,12 +182,13 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     )];
     lines.extend(parsed.warnings.iter().map(|warning| format!("warning: {warning}")));
     for (label, name) in [("obsoleted", "obsoleted"), ("kept", "kept")] {
-        let keys: Vec<&str> = answer[name]
+        let keys: Vec<String> = answer[name]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .filter_map(|k| k.as_str())
+            .map(output::line)
             .collect();
         if !keys.is_empty() {
             lines.push(format!("{label}: {}", keys.join(" ")));

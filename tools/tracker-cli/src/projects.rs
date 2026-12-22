@@ -10,6 +10,7 @@ use std::io::Write;
 use crate::args::{self, Args};
 use crate::config;
 use crate::http::Session;
+use crate::output;
 use crate::routes::{route, Route};
 use crate::{emit, Ctx, Fail};
 
@@ -124,9 +125,10 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let session = Session::open(ctx)?;
     let key = key(args, &session)?;
     let answer = call(&session, &key, route("tracker.get"), &json!({}))?;
-    let text = |name: &str| answer[name].as_str().unwrap_or_default().to_string();
+    let shown = output::shown(&answer);
+    let text = |name: &str| shown[name].as_str().unwrap_or_default().to_string();
     let repository = text("repository");
-    let actions: Vec<&str> = answer["actions"]
+    let actions: Vec<&str> = shown["actions"]
         .as_array()
         .map(|all| all.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();

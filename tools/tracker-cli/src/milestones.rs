@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::{self, is_uuid, text_of};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, roadmaps, Ctx, Fail};
 
@@ -50,7 +51,10 @@ pub(crate) fn resolve(session: &Session, project: &str, given: &str) -> Result<R
             row: Some(row_of(milestone, given)?),
         });
     }
-    let titles: Vec<String> = rows.iter().map(|row| text_of(&row["milestone"], "title")).collect();
+    let titles: Vec<String> = rows
+        .iter()
+        .map(|row| output::line(&text_of(&row["milestone"], "title")))
+        .collect();
     let known = if titles.is_empty() {
         "none".to_string()
     } else {
@@ -163,7 +167,11 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     emit(
         ctx,
         out,
-        &format!("created {}  {}", text_of(&answer, "title"), text_of(&answer, "id")),
+        &format!(
+            "created {}  {}",
+            output::line(&text_of(&answer, "title")),
+            text_of(&answer, "id")
+        ),
         &answer,
     )
 }
@@ -214,7 +222,11 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     emit(
         ctx,
         out,
-        &format!("edited {}  (version {})", text_of(&answer, "title"), answer["version"]),
+        &format!(
+            "edited {}  (version {})",
+            output::line(&text_of(&answer, "title")),
+            answer["version"]
+        ),
         &answer,
     )
 }
@@ -273,7 +285,7 @@ pub fn change_state(ctx: &Ctx, args: &Args, verb: &str, rest: &[&str], out: &mut
         out,
         &format!(
             "{} is now {}  (version {})",
-            text_of(&answer, "title"),
+            output::line(&text_of(&answer, "title")),
             text_of(&answer, "state"),
             answer["version"]
         ),
@@ -296,7 +308,7 @@ pub fn delete(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "model": items::model(ctx, args)?,
     });
     let answer = projects::call(&session, &project, route("tracker.deleteMilestone"), &request)?;
-    emit(ctx, out, &format!("deleted {}", target.title), &answer)
+    emit(ctx, out, &format!("deleted {}", output::line(&target.title)), &answer)
 }
 
 /// `tracker milestone show <m>`: the row, the description, the top items, the plans and the last activity.
@@ -325,6 +337,7 @@ fn or_dash(text: String) -> String {
 
 /// [`summary_line`], then `  roadmap <name>` for a milestone on one.
 fn row_line(row: &Value) -> String {
+    let row = &output::shown(row);
     let mut line = summary_line(row);
     let roadmap = text_of(&row["milestone"]["roadmap"], "name");
     if !roadmap.is_empty() {
@@ -335,6 +348,7 @@ fn row_line(row: &Value) -> String {
 
 /// `<title>  <state>  due <date|->  <done>/<total> done  (<n> <state>, ...)`.
 pub(crate) fn summary_line(row: &Value) -> String {
+    let row = &output::shown(row);
     let milestone = &row["milestone"];
     let not_done: Vec<String> = row["not_done"]
         .as_array()
@@ -358,6 +372,7 @@ pub(crate) fn summary_line(row: &Value) -> String {
 }
 
 fn render(detail: &Value) -> String {
+    let detail = &output::shown(detail);
     let row = &detail["row"];
     let mut lines = vec![row_line(row)];
     let description = text_of(&row["milestone"], "description");

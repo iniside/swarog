@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::auth::{self, Tokens};
 use crate::config::{self, Profile};
+use crate::output;
 use crate::{emit, http, Ctx, Fail};
 
 pub const DEVICE_AUTHORIZATION: &str = "/accounts/oidc/device_authorization";
@@ -49,10 +50,11 @@ pub fn login(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
     let code = authorize(&http, &profile)?;
     let mut prompt = format!(
         "To sign in profile `{name}`, open {} and enter the code {}",
-        code.verification_uri, code.user_code
+        output::line(&code.verification_uri),
+        output::line(&code.user_code)
     );
     if let Some(complete) = &code.verification_uri_complete {
-        prompt.push_str(&format!("\n  or open {complete}"));
+        prompt.push_str(&format!("\n  or open {}", output::line(complete)));
     }
     prompt.push_str("\nWaiting for approval...");
     writeln!(err, "{prompt}").map_err(|e| Fail::failed(format!("stderr: {e}")))?;

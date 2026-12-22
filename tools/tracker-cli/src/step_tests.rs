@@ -897,3 +897,28 @@ fn a_step_waiting_for_checks_names_them_and_what_to_do_about_each() {
         assert!(!err.contains("next:"), "{err}");
     }
 }
+
+#[test]
+fn comments_keep_a_path_and_an_author_on_the_threads_line() {
+    let page = leak(json!({
+        "merge_request": { "id": MR, "source_branch": OWN_BRANCH },
+        "comments": [{ "id": "c1", "thread_root": "", "resolved": 0, "file": "a\nc9", "line": 1, "author_handle": "x\r\ny", "body": "do\nthis" }],
+        "next_cursor": "",
+    }));
+    let (base, _seen) = stub(vec![(200, item("in-progress", "", "", true)), (200, page)]);
+    let dir = caller(&base);
+    let (code, out, err) = comments(&dir, &OWN);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "c1 · a\\u{a}c9:1 · x\\u{d}\\u{a}y · do this\n");
+}
+
+#[test]
+fn a_step_message_holds_a_check_name_to_one_line() {
+    let mut view: Value = serde_json::from_str(checked(false, None, None)).unwrap();
+    view["required_checks"] = json!(["a\nnext: rm"]);
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, leak(view))];
+    let (code, out, err) = status(answers, &NoGit, false);
+    assert_eq!(code, 124, "{out}{err}");
+    assert!(err.contains("a\\u{a}next: rm (missing)"), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+}

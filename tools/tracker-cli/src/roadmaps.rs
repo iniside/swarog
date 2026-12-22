@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::{self, is_uuid, text_of};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, milestones, projects, Ctx, Fail};
 
@@ -50,7 +51,10 @@ pub(crate) fn resolve(session: &Session, project: &str, given: &str) -> Result<R
             row: Some(row_of(found, given)?),
         });
     }
-    let names: Vec<String> = rows.iter().map(|row| text_of(&row["roadmap"], "name")).collect();
+    let names: Vec<String> = rows
+        .iter()
+        .map(|row| output::line(&text_of(&row["roadmap"], "name")))
+        .collect();
     let known = if names.is_empty() {
         "none".to_string()
     } else {
@@ -167,7 +171,11 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     emit(
         ctx,
         out,
-        &format!("created {}  {}", text_of(&answer, "name"), text_of(&answer, "id")),
+        &format!(
+            "created {}  {}",
+            output::line(&text_of(&answer, "name")),
+            text_of(&answer, "id")
+        ),
         &answer,
     )
 }
@@ -211,7 +219,11 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     emit(
         ctx,
         out,
-        &format!("edited {}  (version {})", text_of(&answer, "name"), answer["version"]),
+        &format!(
+            "edited {}  (version {})",
+            output::line(&text_of(&answer, "name")),
+            answer["version"]
+        ),
         &answer,
     )
 }
@@ -256,7 +268,7 @@ pub fn change_state(ctx: &Ctx, args: &Args, verb: &str, rest: &[&str], out: &mut
         out,
         &format!(
             "{} is now {}  (version {})",
-            text_of(&answer, "name"),
+            output::line(&text_of(&answer, "name")),
             text_of(&answer, "state"),
             answer["version"]
         ),
@@ -288,13 +300,14 @@ pub fn delete(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     emit(
         ctx,
         out,
-        &format!("deleted {}; {moved} moved to no roadmap", row.name),
+        &format!("deleted {}; {moved} moved to no roadmap", output::line(&row.name)),
         &answer,
     )
 }
 
 /// `<name>  <state>  <n> open, <n> closed  <done>/<total> done  next due <date> <title>|-`.
 fn row_line(row: &Value) -> String {
+    let row = &output::shown(row);
     let roadmap = &row["roadmap"];
     let next = &row["next_due"];
     let next = if next.is_null() {
@@ -314,6 +327,7 @@ fn row_line(row: &Value) -> String {
 }
 
 fn render(detail: &Value) -> String {
+    let detail = &output::shown(detail);
     let row = &detail["row"];
     let mut lines = vec![row_line(row)];
     let description = text_of(&row["roadmap"], "description");

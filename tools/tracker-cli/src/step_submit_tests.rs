@@ -547,3 +547,28 @@ fn the_commit_half_returns_what_the_merge_request_half_needs() {
     assert_eq!(done.message.as_deref(), Some("feat(x): y"));
     assert!(done.committed && done.pushed);
 }
+
+#[test]
+fn a_scope_pattern_with_a_hidden_character_matches_its_files_in_text_mode() {
+    let dir = caller();
+    let mut http = task(AREA);
+    http.push((200, scope("enforce", &["po\u{200f}rtal/**"])));
+    let (base, _seen) = stub(http);
+    let mut me = dir.store().profile("me").unwrap().unwrap();
+    me.gateway = base;
+    dir.store().save_profile("me", &me).unwrap();
+    let runner = Scripted::new(committed(changed(&[("po\u{200f}rtal/app.js", "modify", "")])));
+    let argv: Vec<String> = ["step", "submit", "SWG-7", M[0], M[1]].map(String::from).to_vec();
+    let parsed = args::parse(&argv).unwrap();
+    let env = env(&dir);
+    let ctx = Ctx {
+        env: &env,
+        json: false,
+        profile: None,
+        session: None,
+        config_dir: None,
+    };
+    let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+    let done = commit_and_push(&ctx, &parsed, &words[2..], &runner, &NoGit).expect("inside the area");
+    assert!(done.outside.is_empty(), "{:?}", done.outside);
+}

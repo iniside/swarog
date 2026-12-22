@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::http::Session;
 use crate::items::{shell_word, text_of};
+use crate::output;
 use crate::routes::route;
 use crate::{emit, projects, Ctx, Fail};
 
@@ -48,13 +49,14 @@ pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         lines.push(format!("no commits in {project}"));
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
+        lines.push(format!("more: {again} --cursor {}", shell_word(&output::line(next))));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
 }
 
 /// `<signature:12>  <seen_at>  <model>  <kind>  <task>  <subject>`, a missing field as `-`.
 pub(crate) fn row(commit: &Value) -> String {
+    let commit = &output::shown(commit);
     let field = |name: &str| {
         let text = text_of(commit, name);
         if text.is_empty() {
