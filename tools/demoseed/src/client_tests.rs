@@ -149,17 +149,25 @@ fn decide_retries_429_with_growing_backoff_until_the_last_attempt() {
     assert_eq!(decide(429, &[429], 0), Decision::Accept);
 }
 
+/// Every op name in `ops.rs`.
+pub(crate) fn op_names() -> Vec<&'static str> {
+    let names: Vec<&str> = include_str!("ops.rs")
+        .lines()
+        .filter(|line| line.starts_with("pub const "))
+        .map(|line| {
+            line.strip_suffix("\";")
+                .and_then(|rest| rest.split_once(": &str = \""))
+                .map(|(_, name)| name)
+                .unwrap_or_else(|| panic!("ops.rs line is not `pub const X: &str = \"op\";`: {line}"))
+        })
+        .collect();
+    assert!(!names.is_empty());
+    names
+}
+
 #[test]
 fn every_op_constant_is_in_the_catalog() {
-    let source = include_str!("ops.rs");
-    let consts: Vec<&str> = source.lines().filter(|line| line.starts_with("pub const ")).collect();
-    assert!(!consts.is_empty());
-    for line in consts {
-        let name = line
-            .strip_suffix("\";")
-            .and_then(|rest| rest.split_once(": &str = \""))
-            .map(|(_, name)| name)
-            .unwrap_or_else(|| panic!("ops.rs line is not `pub const X: &str = \"op\";`: {line}"));
+    for name in op_names() {
         assert!(
             OPERATIONS.iter().any(|row| row.method == name),
             "{name} is not in opscatalog::OPERATIONS"

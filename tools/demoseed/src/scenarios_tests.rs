@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
-use crate::client::tests::{canned, canned_with_bodies};
+use crate::client::tests::{canned, canned_with_bodies, op_names};
 use crate::report::Got;
 
 fn client() -> Client {
@@ -181,6 +182,10 @@ fn assert_deletions_last(lines: &[String], accounts: usize) {
     assert_eq!(deletions, accounts, "every deletion is in the tail");
 }
 
+fn domain(op: &str) -> &str {
+    op.split_once('.').map_or(op, |(domain, _)| domain)
+}
+
 #[tokio::test]
 async fn a_scenario_that_loses_nothing_covers_every_op_the_seed_can_skip_and_deletes_last() {
     let answers = happy_answers();
@@ -201,19 +206,45 @@ async fn a_scenario_that_loses_nothing_covers_every_op_the_seed_can_skip_and_del
         .collect();
     assert_eq!(refreshes.len(), 1, "{refreshes:?}");
     assert!(refreshes[0].contains(r#""refresh_token":"ra1""#), "{}", refreshes[0]);
-    // Only the seed's own reads are left for the seeded phases: every op that a re-run of the
-    // seed answers 409 or calls only when a row is missing answers its declared success here.
+    // Of the domains named in ops.rs, only the ops listed below are left uncovered: every op that a
+    // re-run of the seed answers 409 or calls only when a row is missing answers its declared
+    // success here.
+    let seeded_domains: BTreeSet<&str> = op_names().into_iter().map(domain).collect();
     let coverage = report.coverage(opscatalog::OPERATIONS);
     assert!(coverage.failed_only.is_empty(), "{:?}", coverage.failed_only);
+    let uncovered: Vec<&str> = coverage
+        .uncovered
+        .into_iter()
+        .filter(|op| seeded_domains.contains(domain(op)))
+        .collect();
     assert_eq!(
-        coverage.uncovered,
+        uncovered,
         [
+            // No part of the seed calls these.
+            "accounts.createAgent",
+            "accounts.createPat",
+            "accounts.customerProfile",
+            "accounts.deleteAgent",
+            "accounts.disableAgent",
+            "accounts.enableAgent",
+            "accounts.issueAgentSession",
+            "accounts.listAgents",
+            "accounts.listPats",
+            "accounts.listSessions",
+            "accounts.revokePat",
+            "accounts.revokeSession",
+            "accounts.updateCustomerProfile",
+            "accounts.updateProfile",
+            // Reads left for the seeded phases.
             "friends.list",
             "groups.listMine",
             "groups.members",
             "groups.pending",
             "inventory.listMine",
             "leaderboard.topScores",
+            // No part of the seed calls this.
+            "notifications.markAllRead",
+            // Reads left for the seeded phases.
             "storage.list",
             "wallet.listCurrencies",
             "wallet.myBalances",
