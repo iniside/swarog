@@ -1,5 +1,5 @@
 # Customer accounts in the shop: sign-in, profile, addresses and password reset
-Version: 5
+Version: 6
 
 Priority: next
 Area: store
@@ -167,6 +167,19 @@ Done when the `accounts` and `mail` tests, `conformancecheck` and `archcheck` pa
 
 The verification of D5, sent by the shop's registration route and on request, on step 7. Tests: a guest who changes the address after the mail went
 out, a used and an expired token, and the shared limit per address.
+
+Done when the `accounts` tests, `conformancecheck` and `archcheck` pass.
+
+### Step 8b (SWG-763): Bounds on verification mail and the language of a registration [core-implementer, opus, medium]
+
+A limit per address does not stop one sender with many addresses, plus-addresses of one mailbox included. Verification mails get two more
+bounds, counted in the database: per asking account, 5 a day, and for the whole deployment, a number per hour from a setting with a safe
+default. Resets count toward neither, so nobody can block them this way. An account that asks for itself learns that its own limit is used
+up; the deployment's bound answers 202 as before and is shown to the operator by a log line and a counter. The shop's registration route
+takes an optional `language`, stores it in the new profile and writes the mail in it; an unknown value is refused.
+
+Tests: many addresses from one account, many new accounts, two requests at once at each bound, a reset while both are used up, pruning of
+the counts, registration in both languages and without one.
 
 Done when the `accounts` tests, `conformancecheck` and `archcheck` pass.
 
