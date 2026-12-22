@@ -128,16 +128,27 @@ impl Kit {
 
     /// One pass per list, each as the whole ERP list, with the sync's own list kept between them.
     pub(super) async fn sync_passes(&self, passes: &[&[ErpProduct]]) {
-        let before: Vec<(String, bool)> =
-            sqlx::query_as("SELECT external_ref, retired_at IS NULL FROM erp.synced_products")
-                .fetch_all(&self.pool)
-                .await
-                .unwrap();
+        let before = self.synced().await;
         let mut outcomes = Vec::new();
         for products in passes {
             self.make_sync_due().await;
             outcomes.push(self.listed_service(products).run_sync().await);
         }
+        self.restore_synced(before).await;
+        for outcome in outcomes {
+            assert!(matches!(outcome.unwrap(), SyncRun::Ran(_)));
+        }
+    }
+
+    /// The sync's own list of what it has sent, and whether each is still on sale.
+    pub(super) async fn synced(&self) -> Vec<(String, bool)> {
+        sqlx::query_as("SELECT external_ref, retired_at IS NULL FROM erp.synced_products")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub(super) async fn restore_synced(&self, before: Vec<(String, bool)>) {
         let known: Vec<&str> = before.iter().map(|(r, _)| r.as_str()).collect();
         let live: Vec<&str> = before
             .iter()
@@ -154,9 +165,6 @@ impl Kit {
             .execute(&self.pool)
             .await
             .unwrap();
-        for outcome in outcomes {
-            assert!(matches!(outcome.unwrap(), SyncRun::Ran(_)));
-        }
     }
 
     /// A service of this kit's store whose ERP list is `products`; its next pass is due.
@@ -171,11 +179,11 @@ impl Kit {
         service
     }
 
-    fn sent(&self, external_ref: &str) -> ProductDecl {
+    pub(super) fn sent(&self, external_ref: &str) -> ProductDecl {
         self.store.0.lock().unwrap().products[external_ref].clone()
     }
 
-    async fn note(&self, external_ref: &str) -> Option<String> {
+    pub(super) async fn note(&self, external_ref: &str) -> Option<String> {
         sqlx::query_scalar("SELECT note FROM erp.product_notes WHERE source = $1 AND external_ref = $2")
             .bind(projection::SOURCE)
             .bind(external_ref)
@@ -185,8 +193,9 @@ impl Kit {
     }
 }
 
-fn plain(external_ref: &str) -> ErpProduct {
+pub(super) fn plain(external_ref: &str) -> ErpProduct {
     ErpProduct {
+        id: external_ref.replace('\0', "0"),
         external_ref: external_ref.into(),
         title: "Knife".into(),
         description: String::new(),
@@ -214,7 +223,7 @@ fn pl(value: impl Into<String>) -> LocalText {
     }
 }
 
-fn variant(external_ref: &str, group: &str, value: &str) -> ErpProduct {
+pub(super) fn variant(external_ref: &str, group: &str, value: &str) -> ErpProduct {
     let mut p = plain(external_ref);
     p.details.group = Some(ProductGroup {
         reference: group.into(),

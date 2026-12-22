@@ -159,6 +159,7 @@ pub(super) fn remove_confirm(reference: &str) -> ConfirmSpec {
 fn product(r: ProductRow) -> ErpProduct {
     let (external_ref, title, description, price, currency, active, level) = r;
     ErpProduct {
+        id: external_ref.clone(),
         external_ref,
         title,
         description,
@@ -206,6 +207,7 @@ fn product_input(reference: String, input: &BTreeMap<String, String>) -> Result<
         return Err(errors);
     }
     Ok(ErpProduct {
+        id: reference.clone(),
         external_ref: reference,
         title,
         description: input

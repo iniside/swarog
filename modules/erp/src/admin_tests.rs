@@ -445,6 +445,7 @@ async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_
     let mut demo = crate::demo::catalogue();
     for p in &mut demo {
         p.external_ref.insert_str(0, &tag);
+        p.id = p.external_ref.clone();
         if let Some(group) = &mut p.details.group {
             group.reference.insert_str(0, &tag);
         }

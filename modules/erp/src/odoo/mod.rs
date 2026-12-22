@@ -2,8 +2,9 @@
 //! (`docs/research/2026-12-20-0805-odoo-spike-summary.md`).
 
 mod client;
+mod details;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
@@ -514,12 +515,14 @@ impl ErpAdapter for OdooErp {
         found
             .iter()
             .map(|row| {
+                let id = int(row, "id").ok_or_else(|| unexpected("product.product.search_read"))?;
                 let external_ref = external_ref(row).ok_or_else(|| unexpected("product.product.search_read"))?;
                 let (currency, places) = many2one(row, "currency_id")
                     .and_then(|id| currencies.get(&id))
                     .cloned()
                     .unwrap_or_default();
                 Ok(ErpProduct {
+                    id: id.to_string(),
                     external_ref,
                     title: text(row, "name").unwrap_or_default(),
                     description: text(row, "description_sale").unwrap_or_default(),
@@ -535,6 +538,10 @@ impl ErpAdapter for OdooErp {
                 })
             })
             .collect()
+    }
+
+    async fn product_details(&self, products: &[ErpProduct]) -> Result<BTreeMap<String, ErpDetails>, ErpError> {
+        self.begin().product_details(products).await
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {

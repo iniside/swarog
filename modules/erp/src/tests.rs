@@ -753,6 +753,7 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
     assert!(!k.run(&order).await, "a parked job is not claimed again");
 }
 
+pub(crate) mod details;
 pub(crate) mod families;
 pub(crate) mod odoo;
 pub(crate) mod sync;

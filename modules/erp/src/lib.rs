@@ -144,6 +144,14 @@ CREATE TABLE IF NOT EXISTS erp.product_notes (
 	CONSTRAINT product_notes_pkey PRIMARY KEY (source, external_ref)
 );
 
+CREATE TABLE IF NOT EXISTS erp.product_details (
+	source  text        NOT NULL,
+	erp_id  text        NOT NULL,
+	details json        NOT NULL,
+	read_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT product_details_pkey PRIMARY KEY (source, erp_id)
+);
+
 CREATE TABLE IF NOT EXISTS erp.anonymize_attempts (
 	user_id         text        CONSTRAINT anonymize_attempts_pkey PRIMARY KEY,
 	attempts        integer     NOT NULL DEFAULT 0,

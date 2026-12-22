@@ -13,6 +13,9 @@ use storeapi::{
 
 use crate::adapter::{ErpDetails, ErpProduct};
 
+/// The part of a variant's title kept for its name, however long its axis values are.
+const MIN_NAME_BYTES: usize = 16;
+
 /// A product's axes and values, sorted.
 type AxisKey = Vec<(String, String)>;
 /// The members of one group: who holds which axis values.
@@ -168,7 +171,8 @@ fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
     if p.external_ref.contains('\0') {
         return Err("external_ref must not contain a NUL byte".into());
     }
-    if p.title.is_empty() || p.title.len() > MAX_TITLE_BYTES {
+    // A name with axis values after it is shortened to make room for them.
+    if p.title.is_empty() || (p.title.len() > MAX_TITLE_BYTES && p.details.title_values.is_empty()) {
         return Err(format!("title must be 1..={MAX_TITLE_BYTES} bytes"));
     }
     if p.title.contains('\0') {
@@ -188,6 +192,7 @@ fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
 
 fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
     let d = &p.details;
+    let title = title(p, notes);
     let description = fit(
         &p.description,
         MAX_DESCRIPTION_BYTES,
@@ -243,7 +248,7 @@ fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
     ProductDecl {
         external_ref: p.external_ref.clone(),
         kind: ProductKind::Physical,
-        title: p.title.clone(),
+        title,
         description,
         offer: Offer {
             price,
@@ -258,6 +263,21 @@ fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
         category,
         vat_rate_bp,
         texts,
+    }
+}
+
+/// The product's name with its `title_values` after it; over the cap the name is shortened, so the
+/// values still tell the variants apart.
+fn title(p: &ErpProduct, notes: &mut Vec<String>) -> String {
+    let values = p.details.title_values.join(", ");
+    let room = MAX_TITLE_BYTES - MIN_NAME_BYTES - ", ".len();
+    match fit(&values, room, char::is_control, "title values", notes) {
+        None => p.title.clone(),
+        Some(values) => {
+            let room = MAX_TITLE_BYTES - values.len() - ", ".len();
+            let name = fit(&p.title, room, |c| c == '\0', "title", notes).unwrap_or_default();
+            format!("{}, {values}", name.trim_end())
+        }
     }
 }
 

@@ -18,7 +18,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `shop` (`demos/shop`) | One embedded page at `GET /shop`; the built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
-`api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:240-242`.
+`api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
 The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `store`, `store` calls nothing. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
@@ -74,7 +74,7 @@ Order states (`api/store/api/src/lib.rs:82-89`): `pending`, `paid`, `fulfilled`,
 ### Stock
 
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
-level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:119-121`). A paid order whose product level is below its committed paid lines stays `paid` and gets
+level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:120-122`). A paid order whose product level is below its committed paid lines stays `paid` and gets
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
 requests the refund after that many hours on the `store-reconcile` schedule.
 
@@ -153,7 +153,7 @@ a boot, in this order:
 
 | Variable | Process | Default | Meaning |
 |---|---|---|---|
-| `ERP_PROVIDER` | erp | none; **required** when erp is composed | `fake` or `odoo`. Another value fails `register` (`modules/erp/src/lib.rs:249-251`); unset or empty fails `migrate` (`modules/erp/src/lib.rs:260`). |
+| `ERP_PROVIDER` | erp | none; **required** when erp is composed | `fake` or `odoo`. Another value fails `register` (`modules/erp/src/lib.rs:257-259`); unset or empty fails `migrate` (`modules/erp/src/lib.rs:268`). |
 | `ERP_ODOO_URL` | erp | none; required with `odoo` | Odoo base URL: `http` or `https` with a host, no user, password, query or fragment. Plain `http` is accepted only for an address `ERP_OUTBOUND_ALLOWLIST` names. |
 | `ERP_ODOO_DATABASE` | erp | none; required with `odoo` | The Odoo database name, sent as `X-Odoo-Database`. Visible ASCII only. |
 | `ERP_OUTBOUND_ALLOWLIST` | erp | empty | Comma- or whitespace-separated addresses and CIDR networks the Odoo host may resolve to although they are loopback, private, link-local or shared. Needed for a LAN or local Odoo. |
@@ -179,6 +179,9 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
   says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later
   are sent alone (`modules/erp/src/feed.rs`).
+- **When only the details cannot be read.** Families are a second read of their own. When it fails, the products are still
+  sent with their fresh price, on-sale state and stock and the last details read, a new one on its own, and the ERP page
+  shows the error (`modules/erp/src/sync.rs`, `fill_details`).
 - **Fake payment provider.** It is registered only when `STORE_SECRETS_KEK` is set and a webhook secret is stored. Enter
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
@@ -204,18 +207,21 @@ Odoo 19 Community over the JSON-2 API: `POST <base>/json/2/<model>/<method>`, he
 1. In Odoo, the products to sell are storable (`is_storable`), `sale_ok` set, and carry an internal reference
    (`default_code`), which is the product's external reference. The price read is `lst_price`, Odoo's price of the variant (the template's sales
    price plus the variant's extras), before pricelists; a product whose answer holds no number for it is skipped
-   (`modules/erp/src/odoo/mod.rs:498-538`).
+   (`modules/erp/src/odoo/mod.rs:499-541`).
+   The variants of a product template are one family, with an axis per attribute that creates variants and has more than
+   one value; a template that lists an attribute twice or has more than three axes leaves its variants on their own. A
+   variant's title is the product's name with its values after it (`modules/erp/src/odoo/details.rs`).
 2. The company currency must equal the shop's order currency: the adapter refuses an order in another currency
-   (`modules/erp/src/odoo/mod.rs:336-345`).
+   (`modules/erp/src/odoo/mod.rs:337-346`).
 3. **Product prices must be tax-included.** The adapter sends the price the customer paid, gross, as `price_unit` of each
-   sales order line (`modules/erp/src/odoo/mod.rs:382`) and sends no tax of its own. Set the products' taxes to
+   sales order line (`modules/erp/src/odoo/mod.rs:383`) and sends no tax of its own. Set the products' taxes to
    price-included (or none) so Odoo does not add tax on top of it. Checked on 2026-12-21 against a local Odoo 19: with a price-included tax the Odoo total equals the paid total; with a price-excluded tax Odoo adds the tax on top.
 4. Create an API key for the Odoo user the shop acts as (Preferences, Account Security).
 5. Set `ERP_PROVIDER=odoo`, `ERP_ODOO_URL`, `ERP_ODOO_DATABASE`, `ERP_SECRETS_KEK` (and `ERP_OUTBOUND_ALLOWLIST` for a
    local or LAN Odoo).
 6. Store the key, with the env erp runs with (`ERP_SECRETS_KEK`, `DATABASE_URL`):
    `printf '%s' "$ODOO_KEY" | erpctl set-odoo-key` (`tools/erpctl`). It reads stdin, drops one trailing newline and never
-   prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:46-55`).
+   prints the key. erp refuses to start with `odoo` while no key is stored (`modules/erp/src/odoo/mod.rs:47-56`).
 7. To replace the key later use Shop → ERP → Odoo API key (admin role): it takes effect at once in the erp process
    that handled the form (`modules/erp/src/admin.rs:722-752`); other erp replicas keep the old key until restart. `erpctl` does not reach a running process; it applies at the next start.
 
@@ -224,10 +230,10 @@ Also in Odoo:
 - An active pricelist in the shop's currency, in one of the API user's companies or company-less: Odoo lets a user
   see the pricelists of every company they belong to, so give the API user only the shop's company (see the last point
   below). The adapter creates each sales order with the first such pricelist in Odoo's own pricelist order
-  (`sequence, id`) as `pricelist_id` (`modules/erp/src/odoo/mod.rs:346-372`, `:444`), so the company's and the
+  (`sequence, id`) as `pricelist_id` (`modules/erp/src/odoo/mod.rs:347-373`, `:445`), so the company's and the
   customer's default pricelists do not matter. With none, the order job parks with "the ERP
   has no active pricelist in <currency>" and nothing is created. After the create the adapter reads the order's
-  currency back; an order in another currency is cancelled and the job parks (`:451-474`). When that read-back fails
+  currency back; an order in another currency is cancelled and the job parks (`:452-475`). When that read-back fails
   and the job retries, the retry finds the draft by the order id and checks its currency the same way before it
   confirms it (`modules/erp/src/worker.rs`, `process_job`).
 - A sale tax for price-included prices is configured "Included in price". Creating an `account.tax` over JSON-2

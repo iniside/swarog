@@ -128,11 +128,13 @@ fn product(family: &Family, variant: &Variant) -> ErpProduct {
     let grouped = !variant.values.is_empty();
     let title_pl = titled(family.name.0, variant.values.iter().map(|v| v.2 .0));
     let title_en = titled(family.name.1, variant.values.iter().map(|v| v.2 .1));
+    let external_ref = match variant.suffix {
+        "" => family.reference.to_owned(),
+        suffix => format!("{}-{suffix}", family.reference),
+    };
     ErpProduct {
-        external_ref: match variant.suffix {
-            "" => family.reference.to_owned(),
-            suffix => format!("{}-{suffix}", family.reference),
-        },
+        id: external_ref.clone(),
+        external_ref,
         title: title_pl.clone(),
         description: family.description.0.into(),
         price: Some(variant.price),
@@ -154,6 +156,7 @@ fn product(family: &Family, variant: &Variant) -> ErpProduct {
                     value_label: words(*label),
                 })
                 .collect(),
+            title_values: Vec::new(),
             category: Some(Category {
                 reference: family.category.0.into(),
                 name: words(family.category.1),

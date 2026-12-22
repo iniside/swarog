@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shippingapi::Address;
@@ -50,6 +52,9 @@ pub(crate) struct OrderLine {
 /// `max(0, min(free_qty, virtual_available))`), which already counts every confirmed sales order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ErpProduct {
+    /// The ERP's own key of the product. Unlike `external_ref`, which a person can edit, it never
+    /// moves to another product.
+    pub(crate) id: String,
     pub(crate) external_ref: String,
     pub(crate) title: String,
     pub(crate) description: String,
@@ -68,6 +73,9 @@ pub(crate) struct ErpProduct {
 pub(crate) struct ErpDetails {
     pub(crate) group: Option<ProductGroup>,
     pub(crate) axes: Vec<AxisValue>,
+    /// The values that tell the product from its siblings, for an ERP that gives them all one name;
+    /// the store's title is that name with these after it.
+    pub(crate) title_values: Vec<String>,
     pub(crate) category: Option<Category>,
     /// Basis points.
     pub(crate) vat_rate_bp: Option<u32>,
@@ -108,6 +116,13 @@ pub(crate) trait ErpAdapter: Send + Sync {
     /// Every product the ERP sells now; one missing from the answer has vanished. The order is the
     /// same from call to call: of a group, the products listed first keep their place.
     async fn list_products(&self) -> Result<Vec<ErpProduct>, ErpError>;
+
+    /// The details of every product of `products`, the list just read, by `ErpProduct::id`. An answer
+    /// that leaves anything unknown is an error, never a product without a group. By default the
+    /// details the list itself carries.
+    async fn product_details(&self, products: &[ErpProduct]) -> Result<BTreeMap<String, ErpDetails>, ErpError> {
+        Ok(products.iter().map(|p| (p.id.clone(), p.details.clone())).collect())
+    }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;
 

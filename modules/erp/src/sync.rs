@@ -14,7 +14,7 @@ use storeapi::{StockLevel, MAX_FEED_BATCH};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::adapter::{DonePicking, ErpError, OrderLine};
+use crate::adapter::{DonePicking, ErpDetails, ErpError, ErpProduct, OrderLine};
 use crate::feed::{feed, Feed};
 use crate::projection::SOURCE;
 use crate::service::{internal, Service};
@@ -81,6 +81,18 @@ ON CONFLICT (source, external_ref) DO UPDATE SET note = EXCLUDED.note, seen_at =
 
 const UNNOTED_SQL: &str = "\
 DELETE FROM erp.product_notes WHERE source = $1 AND NOT (external_ref = ANY($2::text[]))";
+
+// The column is json, not jsonb, which refuses the escaped NUL an ERP's text may hold.
+const KEEP_DETAILS_SQL: &str = "\
+INSERT INTO erp.product_details AS kept (source, erp_id, details) \
+SELECT $1, i.id, i.details::json FROM unnest($2::text[], $3::text[]) AS i(id, details) \
+ON CONFLICT (source, erp_id) DO UPDATE SET details = EXCLUDED.details, read_at = now() \
+ WHERE kept.details::text <> EXCLUDED.details::text";
+
+const FORGET_DETAILS_SQL: &str = "\
+DELETE FROM erp.product_details WHERE source = $1 AND NOT (erp_id = ANY($2::text[]))";
+
+const KEPT_DETAILS_SQL: &str = "SELECT erp_id, details::text FROM erp.product_details WHERE source = $1";
 
 const PICKING_KNOWN_SQL: &str = "\
 SELECT EXISTS (SELECT 1 FROM erp.picking_reports WHERE picking_id = $1 AND tracking = $2), \
@@ -281,12 +293,13 @@ impl Service {
     async fn sync_catalog(&self, lease: &Lease, report: &mut SyncReport) -> Result<(), Error> {
         let catalog = self.catalog()?.clone();
         let counted = self.counted_orders().await?;
-        let products = lease
+        let mut products = lease
             .call("list products", async {
                 self.adapter().list_products().await.map_err(erp_error)
             })
             .await?;
         let held = self.held_refs(&counted).await?;
+        let unread = self.fill_details(lease, &mut products).await?;
 
         let Feed {
             listed,
@@ -384,7 +397,81 @@ impl Service {
                 .map_err(internal)?;
             report.retired += 1;
         }
-        Ok(())
+        unread.map_or(Ok(()), Err)
+    }
+
+    /// Gives each product its details: the ones just read, or, when any of them could not be read,
+    /// the last good ones of every product. Answers why the read failed; the pass goes on and ends
+    /// with that error.
+    async fn fill_details(&self, lease: &Lease, products: &mut [ErpProduct]) -> Result<Option<Error>, Error> {
+        let ids: Vec<&str> = products.iter().map(|p| p.id.as_str()).collect();
+        sqlx::query(FORGET_DETAILS_SQL)
+            .bind(SOURCE)
+            .bind(&ids)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        let (details, unread) = match self.read_details(lease, products).await {
+            Ok(details) => (details, None),
+            Err(e) => {
+                tracing::warn!(error = %e.msg, "erp: the detail read failed, the kept details are sent");
+                (self.kept_details().await?, Some(e))
+            }
+        };
+        for p in products {
+            p.details = details.get(&p.id).cloned().unwrap_or_default();
+        }
+        Ok(unread)
+    }
+
+    /// Reads the details of every product and keeps them for a pass that cannot.
+    async fn read_details(
+        &self,
+        lease: &Lease,
+        products: &[ErpProduct],
+    ) -> Result<BTreeMap<String, ErpDetails>, Error> {
+        let details = lease
+            .call("product details", async {
+                self.adapter().product_details(products).await.map_err(erp_error)
+            })
+            .await?;
+        if let Some(p) = products.iter().find(|p| !details.contains_key(&p.id)) {
+            return Err(Error::unavailable(format!(
+                "erp: the detail read left out product {}",
+                p.external_ref
+            )));
+        }
+        let mut rows = (Vec::new(), Vec::new());
+        for (id, d) in &details {
+            rows.0.push(id.as_str());
+            rows.1.push(serde_json::to_string(d).map_err(internal)?);
+        }
+        sqlx::query(KEEP_DETAILS_SQL)
+            .bind(SOURCE)
+            .bind(&rows.0)
+            .bind(&rows.1)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(details)
+    }
+
+    async fn kept_details(&self) -> Result<BTreeMap<String, ErpDetails>, Error> {
+        let rows: Vec<(String, String)> = sqlx::query_as(KEPT_DETAILS_SQL)
+            .bind(SOURCE)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, details)| match serde_json::from_str(&details) {
+                Ok(details) => Some((id, details)),
+                Err(e) => {
+                    tracing::warn!(erp_id = %id, error = %e, "erp: unreadable kept details are left out");
+                    None
+                }
+            })
+            .collect())
     }
 
     /// Makes a per-product table of this source hold exactly `rows` (reference, text).

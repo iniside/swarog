@@ -256,6 +256,7 @@ impl ErpAdapter for FakeErp {
                         .map_err(unavailable)?
                         .unwrap_or_default();
                     Ok(ErpProduct {
+                        id: external_ref.clone(),
                         external_ref,
                         title,
                         description,

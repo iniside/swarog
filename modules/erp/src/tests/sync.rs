@@ -6,6 +6,7 @@ pub(crate) static SYNC_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::cons
 
 fn product(external_ref: &str, level: i64) -> ErpProduct {
     ErpProduct {
+        id: external_ref.into(),
         external_ref: external_ref.into(),
         title: format!("Desk {external_ref}"),
         description: String::new(),
