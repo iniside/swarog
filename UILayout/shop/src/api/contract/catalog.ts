@@ -28,8 +28,8 @@ export interface Variant {
   product_id: string;
   options: Record<string, string>;
   price: number;
-  was_price?: number;
-  lowest_30d?: number;
+  /** The lowest price of the 30 days before the reduction to `price`. */
+  lowest_price?: number;
   stock: number;
 }
 

@@ -6,6 +6,7 @@ import { Empty, GridSkeleton, StateView } from '../app/StateView';
 import { PriceFilter, SortSelect, StockFilter } from '../features/browse/PlainFilters';
 import { ShopCard } from '../features/ShopCard';
 import { useI18n, useText } from '../i18n/core';
+import { percentOff } from '../lib/reduction';
 import { useAsync } from '../lib/useAsync';
 import { listFamilies } from './catalog';
 import type { LiveCard } from './catalog';
@@ -34,7 +35,13 @@ function Catalogue({ families }: { families: LiveCard[] }) {
   const filters = params.size > 0 ? `?${params}` : '';
   const currency = singleCurrency(families);
   const steps = currency ? priceSteps(families) : [];
-  const list = refine(families, { max, stock, sort });
+  const list = refine(families, { max, stock, sort }).map((listed) => {
+    // A card with prices in two currencies announces no reduction: there is one place for it.
+    const only = listed.prices.length === 1 ? listed.prices[0]! : undefined;
+    const off = only && percentOff(only.price, only.lowestPrice);
+    const reduction = off === undefined ? undefined : { lowest: moneyIn(only!.lowestPrice!, only!.currency), label: t.product.lowestBefore, current: t.product.priceNow };
+    return { ...listed, off, reduction };
+  });
   return (
     <div className="grid gap-8 lg:grid-cols-4">
       <form aria-label={t.list.filters} className="flex flex-col gap-4 lg:col-span-1" onSubmit={(event) => event.preventDefault()}>
@@ -72,18 +79,19 @@ function Catalogue({ families }: { families: LiveCard[] }) {
           />
         ) : (
           <ul className="grid grid-cols-2 gap-4 xl:grid-cols-3">
-            {list.map(({ card, prices, matching }) => (
+            {list.map(({ card, prices, matching, off, reduction }) => (
               <li key={card.id} className="grid grid-cols-1">
                 <ShopCard
                   to={`/product/${encodeURIComponent(preferred(matching)!.id)}${filters}`}
                   name={localized(card.names, lang, card.name)}
                   subtitle={summary(localized(card.tagline, lang))}
-                  badge={localized(card.badge, lang) || undefined}
+                  badge={off ? `−${off}%` : localized(card.badge, lang) || undefined}
                   shape="neutral"
                   image={card.image && { src: card.image.path, alt: localized(card.image.alt, lang, localized(card.names, lang, card.name)) }}
                   price={
                     <Price
                       amount={prices.map(({ price, currency: code, from }) => (from ? `${t.product.from} ${moneyIn(price, code)}` : moneyIn(price, code))).join(' / ')}
+                      reduction={reduction}
                     />
                   }
                   stock={card.variants.reduce((sum, v) => sum + Math.max(0, v.available), 0)}

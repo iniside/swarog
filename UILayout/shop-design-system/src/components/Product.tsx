@@ -149,25 +149,30 @@ export function ImageSlot({ shape, image, ratio = 'square', alt, lit = false, ca
 export interface PriceProps {
   amount: string;
   secondary?: string;
-  was?: string;
-  lowest30?: string;
+  /**
+   * An announced price reduction: `lowest`, the lowest price of the 30 days before it, is struck
+   * through after `label`. `current` names `amount` to a screen reader.
+   */
+  reduction?: { lowest: string; label: string; current: string };
   hidden?: string;
   size?: 'md' | 'lg';
   className?: string;
 }
 
-export function Price({ amount, secondary, was, lowest30, hidden, size = 'md', className }: PriceProps) {
+export function Price({ amount, secondary, reduction, hidden, size = 'md', className }: PriceProps) {
   if (hidden) {
     return <span className={cx('type-small text-muted', className)}>{hidden}</span>;
   }
   return (
     <span className={cx('flex flex-col gap-1', className)}>
-      <span className="flex flex-wrap items-baseline gap-2">
-        <span className={cx('font-semibold tabular-nums', size === 'lg' ? 'type-display-lg' : 'type-title')}>{amount}</span>
-        {was ? <s className="type-small text-muted tabular-nums">{was}</s> : null}
-      </span>
+      {reduction ? <span className="sr-only">{reduction.current}: </span> : null}
+      <span className={cx('font-semibold tabular-nums', size === 'lg' ? 'type-display-lg' : 'type-title')}>{amount}</span>
       {secondary ? <span className="type-caption text-muted tabular-nums">{secondary}</span> : null}
-      {lowest30 ? <span className="type-caption text-muted">{lowest30}</span> : null}
+      {reduction ? (
+        <span className="type-caption text-muted">
+          {reduction.label}: <s className="tabular-nums">{reduction.lowest}</s>
+        </span>
+      ) : null}
     </span>
   );
 }

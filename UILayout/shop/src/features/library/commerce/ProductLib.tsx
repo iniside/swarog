@@ -19,7 +19,8 @@ function Cell({ children }: { children: ReactNode }) {
 
 export function ProductLib() {
   const text = useText(commerceText).product;
-  const { pick, money, net } = useT();
+  const { t, pick, money, net } = useT();
+  const reduced = (lowest: number) => ({ lowest: money(lowest), label: t.product.lowestBefore, current: t.product.priceNow });
   const [variant, setVariant] = useState('m');
   const [view, setView] = useState(0);
   const chef = fam('chef-210');
@@ -74,13 +75,13 @@ export function ProductLib() {
           <Price amount={money(p)} />
         </StateRow>
         <StateRow label={text.sale}>
-          <Price amount={money(p)} was={money(roundUp(p, 1.2))} lowest30={text.lowest30(money(p))} />
+          <Price amount={money(p)} reduction={reduced(roundUp(p, 1.2))} />
         </StateRow>
         <StateRow label={text.netGross}>
           <Price amount={money(p)} secondary={text.netLine(money(net(p)))} />
         </StateRow>
         <StateRow label={text.large}>
-          <Price size="lg" amount={money(p)} was={money(roundUp(p, 1.2))} />
+          <Price size="lg" amount={money(p)} reduction={reduced(roundUp(p, 1.2))} />
         </StateRow>
         <StateRow label={text.hiddenState}>
           <Price amount={money(p)} hidden={text.hiddenPrice} />
@@ -108,7 +109,7 @@ export function ProductLib() {
             subtitle={pick(pan.tagline)}
             shape={pan.shape}
             badge={text.saleBadge}
-            price={<Price amount={money(priceOf(pan.id))} was={money(roundUp(priceOf(pan.id), 1.25))} lowest30={text.lowest30(money(priceOf(pan.id)))} />}
+            price={<Price amount={money(priceOf(pan.id))} reduction={reduced(roundUp(priceOf(pan.id), 1.25))} />}
             stock={stock.in}
             link={productLink(pan.id)}
           />
@@ -162,7 +163,7 @@ export function ProductLib() {
             badge={text.saleBadge}
             reason={text.reason}
             meta={<span className="type-caption text-muted">{text.rowMeta}</span>}
-            price={<Price amount={money(priceOf(pan.id))} was={money(roundUp(priceOf(pan.id), 1.25))} />}
+            price={<Price amount={money(priceOf(pan.id))} reduction={reduced(roundUp(priceOf(pan.id), 1.25))} />}
             stock={stock.low}
             link={productLink(pan.id)}
             actions={<Button size="sm">{text.addToCart}</Button>}

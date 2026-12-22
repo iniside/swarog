@@ -12,6 +12,8 @@ export interface FromPrice {
   currency: string;
   /** Whether the currency's prices differ, so the price reads "from". */
   from: boolean;
+  /** That of the variants at `price`; absent unless every one of them has the same. */
+  lowestPrice?: number;
 }
 
 /** The lowest price of each currency, in currency code order. Amounts of two currencies are never compared. */
@@ -22,7 +24,13 @@ export function fromPrices(variants: LiveOption[]): FromPrice[] {
     if (!known) byCurrency.set(currency, { price, currency, from: false });
     else if (price !== known.price) byCurrency.set(currency, { price: Math.min(price, known.price), currency, from: true });
   }
-  return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+  // A reduction is of one variant: it is shown only for the price it was read with.
+  const withReduction = [...byCurrency.values()].map((from) => {
+    const [first, ...rest] = variants.filter((v) => v.currency === from.currency && v.price === from.price);
+    const lowest = rest.every((v) => v.lowestPrice === first!.lowestPrice) ? first!.lowestPrice : undefined;
+    return lowest === undefined ? from : { ...from, lowestPrice: lowest };
+  });
+  return withReduction.sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
 /** The variant a page opens on: in stock before sold out, then the cheapest of the first currency. */

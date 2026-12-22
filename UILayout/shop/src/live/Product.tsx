@@ -9,6 +9,7 @@ import { ApiError } from '../api/error';
 import { Empty, StateView } from '../app/StateView';
 import { useStock } from '../features/stock';
 import { useI18n, useText } from '../i18n/core';
+import { percentOff } from '../lib/reduction';
 import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
@@ -21,13 +22,23 @@ const NOTHING_CHOSEN = '\n';
 
 /** The price, stock and VAT of the chosen variant. */
 function Offer({ variant }: { variant: LiveVariant }) {
-  const { lang, moneyIn } = useI18n();
+  const { t, lang, moneyIn } = useI18n();
   const x = useText(liveText);
   const level = useStock()(Math.max(0, variant.available));
+  const off = percentOff(variant.price, variant.lowestPrice);
   const percent = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { style: 'percent', maximumFractionDigits: 2 });
   return (
     <>
-      <Price size="lg" amount={moneyIn(variant.price, variant.currency)} />
+      {off ? (
+        <Badge tone="danger" className="w-fit">
+          −{off}%
+        </Badge>
+      ) : null}
+      <Price
+        size="lg"
+        amount={moneyIn(variant.price, variant.currency)}
+        reduction={off === undefined ? undefined : { lowest: moneyIn(variant.lowestPrice!, variant.currency), label: t.product.lowestBefore, current: t.product.priceNow }}
+      />
       {variant.vatRateBp !== undefined && <p className="type-caption text-muted">{x.vat(percent.format(variant.vatRateBp / 10_000))}</p>}
       <StockIndicator tone={level.tone} label={level.label} />
     </>

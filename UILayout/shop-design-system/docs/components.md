@@ -132,8 +132,10 @@ router link.
 - `ImageSlot` — the product image placeholder: a silhouette, never a photo.
   Props: `shape` (`knife`, `pan`, `axe`, `tool`, `hook`, `candle`, `bottle`, `neutral`),
   `ratio` (`square`, `portrait`, `wide`), `alt`, `lit` (glow), `caption`.
-- `Price` — Props: `amount`, `secondary` (for example net beside gross), `was`,
-  `lowest30` (lowest price of the last 30 days), `hidden`, `size`.
+- `Price` — Props: `amount`, `secondary` (for example net beside gross),
+  `reduction` (`lowest`: the lowest price of the 30 days before the reduction,
+  struck through after `label`; `current` names `amount` to a screen reader),
+  `hidden`, `size`.
 - `StockIndicator` — Props: `tone`, `label`, `detail`.
 - `ProductCard` — grid card. Props: `name`, `subtitle`, `shape`, `price`,
   `stock`, `badge`, `reason`, `link`, `actions`.

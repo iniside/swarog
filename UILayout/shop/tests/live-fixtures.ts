@@ -9,9 +9,13 @@ export interface Spec {
   /** Axis name to value. */
   axes?: Record<string, string>;
   vat?: number;
+  /** The lowest price before an announced reduction. */
+  lowest?: number;
   texts?: object;
   description?: string;
 }
+
+const reduction = (lowest?: number) => (lowest === undefined ? {} : { reduction: { lowest_price: lowest, starts_at: '2026-12-01T00:00:00Z' } });
 
 const axes = (values: Record<string, string> = {}) => Object.entries(values);
 
@@ -27,6 +31,7 @@ export const card = (id: string, variants: Spec[] = [{ id }], extra: object = {}
     currency: v.currency ?? 'EUR',
     available: v.available ?? 2,
     ...(v.vat === undefined ? {} : { vat_rate_bp: v.vat }),
+    ...reduction(v.lowest),
   })),
 });
 
@@ -40,6 +45,7 @@ export const family = (id: string, variants: Spec[] = [{ id }], extra: object = 
       product: { id: v.id, source: 'fake', external_ref: v.id, kind: 'good', title: `Title ${v.id}`, description: v.description ?? `About ${v.id}` },
       offer: { price: v.price ?? 1000, price_source: 'fiat', currency: v.currency ?? 'EUR', available_from: null, available_until: null, active: true },
       stock: { available: v.available ?? 2 },
+      ...reduction(v.lowest),
     },
     ...(v.axes
       ? { axes: axes(v.axes).map(([axis, value]) => ({ axis, value, axis_label: { en: `${axis} en`, pl: `${axis} pl` }, value_label: { en: `${value} en` } })) }

@@ -27,6 +27,8 @@ export interface LiveOption {
   currency: string;
   /** 0 is sold out. */
   available: number;
+  /** The lowest price of the 30 days before the announced reduction, in minor units of `currency`. */
+  lowestPrice?: number;
   /** Basis points; information only. */
   vatRateBp?: number;
 }
@@ -108,6 +110,14 @@ function localText(value: unknown): LocalText {
   return out;
 }
 
+/** The server leaves `reduction` out when there is none. */
+function lowestPrice(reduction: unknown): number | undefined {
+  if (reduction === undefined || reduction === null) return undefined;
+  const { lowest_price: lowest } = fields(reduction);
+  if (typeof lowest !== 'number' || !Number.isSafeInteger(lowest)) throw malformed();
+  return lowest;
+}
+
 function amounts(price: unknown, currency: unknown, available: unknown, vat: unknown) {
   if (typeof price !== 'number' || !Number.isSafeInteger(price) || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) throw malformed();
   if (typeof available !== 'number') throw malformed();
@@ -148,7 +158,7 @@ export function toCard(value: unknown): LiveCard {
   const view = fields(value);
   const variants = list(view.variants).map((item) => {
     const v = fields(item);
-    return { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp) };
+    return { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp), lowestPrice: lowestPrice(v.reduction) };
   });
   if (variants.length === 0) throw malformed();
   return { ...head(view), image: view.image === undefined ? undefined : image(view.image), variants };
@@ -156,7 +166,7 @@ export function toCard(value: unknown): LiveCard {
 
 function toVariant(value: unknown): LiveVariant {
   const v = fields(value);
-  const { product, offer, stock } = fields(v.product);
+  const { product, offer, stock, reduction } = fields(v.product);
   const { id: productId, title, description } = fields(product);
   const { price, currency } = fields(offer);
   return {
@@ -167,6 +177,7 @@ function toVariant(value: unknown): LiveVariant {
     media: media(v.media),
     axes: list(v.axes).map(axis),
     ...amounts(price, currency, fields(stock).available, v.vat_rate_bp),
+    lowestPrice: lowestPrice(reduction),
   };
 }
 

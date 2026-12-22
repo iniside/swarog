@@ -268,7 +268,8 @@ function Lists({ data, customerId }: { data: Data; customerId: string }) {
               const name = pick(family.name);
               const now = minPrice(family);
               const target = data.targets.price_targets[family.id] ?? Math.round((now * 0.9) / 100) * 100;
-              const p = price(now, family.variants[0]?.was_price);
+              // The reduction of the variant whose price this is, not of another.
+              const p = price(now, family.variants.find((v) => v.price === now)?.lowest_price);
               return (
                 <AlertRow
                   key={family.id}
@@ -282,7 +283,7 @@ function Lists({ data, customerId }: { data: Data; customerId: string }) {
                       <HoodMarker on={hood} label={a.livePrice}>
                         <span className="flex flex-col">
                           <span className="type-caption text-muted">{a.priceNow}</span>
-                          <Price amount={p.amount} was={p.was} />
+                          <Price amount={p.amount} reduction={p.reduction} />
                         </span>
                       </HoodMarker>
                       {now <= target ? <StatusPill tone="success" label={a.reached} /> : <StatusPill tone="info" label={a.watching} />}

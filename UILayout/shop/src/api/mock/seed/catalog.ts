@@ -51,8 +51,8 @@ function variants(id: string, base: number, axes: Axis[], stockSeed: number, sal
       product_id: suffix ? `${id}-${suffix}` : id,
       options,
       price: sale ? Math.round((price * (100 - sale)) / 100 / 100) * 100 : price,
-      was_price: sale ? price : undefined,
-      lowest_30d: sale ? Math.round((price * (100 - sale - 3)) / 100 / 100) * 100 : undefined,
+      // The full price held for the 30 days before the reduction, so it was the lowest of them.
+      lowest_price: sale ? price : undefined,
       stock: index === 1 && stockSeed % 3 === 0 ? 0 : stock === 0 ? 3 : stock,
     };
   });

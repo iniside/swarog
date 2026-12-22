@@ -223,6 +223,10 @@ forwards `/store/media` to `STORE_HTTP_ADDR`.
 - The product reads and the family reads answer the claim as `reduction`: `{lowest_price, starts_at}`, beside `offer` in a
   product and beside `price` in a card's variant. The field is absent before `starts_at`, after 30 days and without a claim; the
   database clock decides. `GET /store/products/{id}` also answers it for a product off sale, whose offer still states the price.
+- The live pages strike through `lowest_price`, labelled as the lowest price of the 30 days before the reduction, and count
+  the percentage from it, rounded down (none at 0). A card shows the reduction of the variants at its shown price, only
+  when all of them have the same one and the card has one currency. The pages read only the family reads, which list
+  variants on sale.
 - The store's sweep deletes periods that ended more than 400 days ago, at most 1000 per fire of `store-reservations` (every
   60 s). A claim looks back at most 31 days from its start and shows for 30, so neither it nor the next one needs them.
 - Not recorded: a price written by direct SQL, a retirement made by a release older than the recorder, and any price

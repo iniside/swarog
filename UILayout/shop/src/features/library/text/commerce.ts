@@ -20,7 +20,6 @@ const en = {
     large: 'Large',
     hiddenState: 'Hidden until sign-in',
     hiddenPrice: 'Sign in to see your company price',
-    lowest30: (amount: string) => `Lowest price in the last 30 days: ${amount}`,
     netLine: (amount: string) => `${amount} net, VAT 23% added at checkout`,
     stockStates: 'Every stock level',
     stock: {
@@ -252,7 +251,6 @@ const pl: CommerceText = {
     large: 'Duża',
     hiddenState: 'Ukryta do zalogowania',
     hiddenPrice: 'Zaloguj się, aby zobaczyć cenę dla firmy',
-    lowest30: (amount: string) => `Najniższa cena z ostatnich 30 dni: ${amount}`,
     netLine: (amount: string) => `${amount} netto, VAT 23% doliczamy w kasie`,
     stockStates: 'Każdy stan magazynu',
     stock: {

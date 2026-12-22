@@ -19,6 +19,7 @@ import { clock } from '../../state/clock';
 import { emit } from '../../state/hood';
 import { useLists } from '../../state/lists';
 import { useSettings } from '../../state/settings';
+import { percentOff } from '../../lib/reduction';
 import { usePrice } from '../price';
 import { useStock } from '../stock';
 
@@ -97,7 +98,8 @@ export function BuyBox({ family, variant, options, onOptions, engraving, onEngra
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const stock = useStock()(variant.stock);
-  const price = usePrice()(variant.price, variant.was_price, variant.lowest_30d);
+  const price = usePrice()(variant.price, variant.lowest_price);
+  const off = percentOff(variant.price, variant.lowest_price);
   const inCart = cart.items.find((i) => i.product_id === variant.product_id)?.quantity ?? 0;
   const available = Math.max(0, variant.stock - inCart);
   const wished = lists.wishlist.includes(family.id);
@@ -145,10 +147,10 @@ export function BuyBox({ family, variant, options, onOptions, engraving, onEngra
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        {family.badge || family.kind === 'service' || variant.was_price ? (
+        {family.badge || family.kind === 'service' || off ? (
           <div className="flex flex-wrap gap-2">
             {family.badge ? <Badge>{pick(family.badge)}</Badge> : null}
-            {variant.was_price ? <Badge tone="danger">−{Math.round((1 - variant.price / variant.was_price) * 100)}%</Badge> : null}
+            {off ? <Badge tone="danger">−{off}%</Badge> : null}
             {family.kind === 'service' ? <Tag>{t.product.service}</Tag> : null}
           </div>
         ) : null}

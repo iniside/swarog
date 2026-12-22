@@ -250,7 +250,7 @@ export function FamilyLine({ family, reason, actions, meta }: { family: Family; 
   const price = usePrice();
   const stock = useStock()(totalStock(family));
   const cheapest = family.variants.find((v) => v.price === minPrice(family)) ?? family.variants[0]!;
-  const view = price(cheapest.price, cheapest.was_price);
+  const view = price(cheapest.price, cheapest.lowest_price);
   return (
     <ProductRow
       name={pick(family.name)}
@@ -258,7 +258,7 @@ export function FamilyLine({ family, reason, actions, meta }: { family: Family; 
       shape={family.shape}
       reason={reason}
       meta={meta}
-      price={<Price amount={family.variants.length > 1 ? `${t.product.from} ${view.amount}` : view.amount} was={view.was} secondary={view.secondary} />}
+      price={<Price amount={family.variants.length > 1 ? `${t.product.from} ${view.amount}` : view.amount} reduction={view.reduction} secondary={view.secondary} />}
       stock={<StockIndicator tone={stock.tone} label={stock.label} />}
       link={(children, className) => (
         <Link to={`/product/${family.id}`} className={className}>

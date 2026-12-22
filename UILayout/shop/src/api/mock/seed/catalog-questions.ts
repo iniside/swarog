@@ -24,7 +24,7 @@ const raw: Record<string, Raw[]> = {
   ],
   'bread-240': [
     ['Marek D.', 30, 'Can the serration be sharpened?', 'Czy ząbki da się naostrzyć?', ['forge', FORGE, 1, 'Yes, we resharpen serrated blades in our sharpening service, tooth by tooth.', 'Tak, w usłudze ostrzenia ostrzymy także noże ząbkowane, ząbek po ząbku.']],
-    ['Kasia N.', 90, 'Is the sale price going to last?', 'Czy cena promocyjna jeszcze potrwa?', ['forge', FORGE, 1, 'Until this batch is gone. The lowest price of the last 30 days is shown under the price.', 'Do wyczerpania tej partii. Najniższa cena z ostatnich 30 dni jest podana pod ceną.']],
+    ['Kasia N.', 90, 'Is the sale price going to last?', 'Czy cena promocyjna jeszcze potrwa?', ['forge', FORGE, 1, 'Until this batch is gone. The lowest price of the 30 days before the reduction is shown under the price.', 'Do wyczerpania tej partii. Najniższa cena z 30 dni przed obniżką jest podana pod ceną.']],
   ],
   'cleaver-180': [
     ['Robert W.', 12, 'Can it go through beef bones?', 'Czy przetnie kości wołowe?', ['forge', FORGE, 1, 'Joints and poultry bones, yes. For thick marrow bones use a saw: they chip any kitchen steel.', 'Stawy i kości drobiu tak. Do grubych kości szpikowych lepsza piła: wyszczerbią każdą stal kuchenną.']],

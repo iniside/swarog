@@ -169,7 +169,7 @@ function Pick({ ranked, rank, hood, scores, x }: { ranked: RankedFamily; rank: n
   const name = pick(family.name);
   const cheapest = family.variants.find((v) => v.price === minPrice(family)) ?? family.variants[0]!;
   const many = family.variants.length > 1;
-  const view = priceOf(cheapest.price, cheapest.was_price);
+  const view = priceOf(cheapest.price, cheapest.lowest_price);
   const stock = stockOf(totalStock(family));
   const onAdd = () => {
     const res = add(cheapest.product_id, 1);
@@ -188,7 +188,7 @@ function Pick({ ranked, rank, hood, scores, x }: { ranked: RankedFamily; rank: n
           {name}
         </Link>
       }
-      price={<Price amount={many ? `${t.product.from} ${view.amount}` : view.amount} was={view.was} secondary={view.secondary} />}
+      price={<Price amount={many ? `${t.product.from} ${view.amount}` : view.amount} reduction={view.reduction} secondary={view.secondary} />}
       stock={
         <HoodMarker on={hood} label="erp.stock">
           <StockIndicator tone={stock.tone} label={stock.label} />

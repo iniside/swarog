@@ -86,8 +86,9 @@ are in `UILayout/shop` unless they say otherwise.
 - A business buyer (B2B) sees the net price first and the gross price beside
   it, passed as `Price`'s `secondary`. The configurator total and the bundle and
   cart totals follow the same rule. Invoices group net amounts by VAT rate.
-- `Price` also shows `was` and `lowest30` (the lowest price of the last 30 days)
-  when a price is reduced.
+- `Price` also shows `reduction` when a price is reduced: the lowest price of
+  the 30 days before the reduction, struck through and labelled as that. A
+  percentage is counted from it and rounded down; at 0 there is none.
 
 ## Bilingual text
 
