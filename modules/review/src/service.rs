@@ -626,6 +626,7 @@ impl User for Service {
             )
             .await
             .map_err(internal)?;
+        self.store.reread_owners_tx(&mut *tx, &id).await.map_err(internal)?;
         // The branch may be deleted between the read above and this transaction.
         self.store
             .queue_source_check_tx(

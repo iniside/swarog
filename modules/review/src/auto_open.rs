@@ -56,7 +56,11 @@ pub(crate) fn on_branch_created<'a>(
             CheckFor::Existence,
         )
         .await
-        .map_err(BusError::transport)
+        .map_err(BusError::transport)?;
+        svc.store
+            .reread_owners_into_tx(conn, &e.repository, &e.branch)
+            .await
+            .map_err(BusError::transport)
     })
 }
 

@@ -29,7 +29,9 @@
 //! (`review.required_checks`) against the build statuses of that head (`review.revision_statuses`), which no
 //! override lifts. `report_status` has no signed-in user: accounts names the owner of the token in its body
 //! (`accountsapi::ReportTokens`) and authz is asked for that owner's `write`. The token is neither stored nor
-//! logged. `review.path_owners` keeps the code owners per path (`path_owners`), which the gate does not read.
+//! logged. `review.path_owners` keeps the code owners per path (`path_owners`), which the gate does not read. A second worker
+//! (`owner_reads`) asks lorehub which of its rules each open merge request touches and stores the answer
+//! (`review.owner_reads`), which nothing reads yet.
 
 mod activity;
 mod auto_open;
@@ -45,6 +47,7 @@ mod conformance_revisions;
 mod drafts;
 mod merge_checks;
 mod override_review;
+mod owner_reads;
 mod path_owners;
 mod provenance_store;
 mod public_reads;
@@ -62,6 +65,7 @@ mod store_auto_open;
 mod store_branch_deletes;
 mod store_drafts;
 mod store_merge_checks;
+mod store_owner_reads;
 mod store_path_owners;
 mod store_purge;
 mod store_rules;
@@ -114,7 +118,11 @@ use tokio::task::JoinHandle;
 /// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. In a
 /// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
 /// `path_owners` row `owner_rules[i]` is the position in `patterns`, from 0, of the rule `owner_ids[i]` is an owner
-/// of; a rule may have none. `backfills` names the one-time work done on this
+/// of; a rule may have none. An `owner_reads` row holds the last answer to which rules a merge request touches:
+/// `counts[i]` and `examples[i]` are those of rule `i` of the list at `read_revision`, for the source head
+/// `read_head`. `asked_*`, `claim`, `failures` and `not_before` are of the last read claimed, wanted while `due`. An
+/// `owner_read_pauses` row pauses the reads of a repository, `failures` in a row, each of another request than the
+/// one before (`last_request`), `after_retry` when the last one had failed before. `backfills` names the one-time work done on this
 /// database. `revision_statuses` keeps the last report of a context on a revision, and no token.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
@@ -330,6 +338,28 @@ CREATE TABLE IF NOT EXISTS review.path_owners (
         AND cardinality(owner_ids) = cardinality(owner_handles)),
     CONSTRAINT path_owners_rules_check CHECK (0 <= ALL (owner_rules) AND cardinality(patterns) > ALL (owner_rules))
 );
+CREATE TABLE IF NOT EXISTS review.owner_reads (
+    merge_request_id uuid PRIMARY KEY REFERENCES review.merge_requests (id) ON DELETE CASCADE,
+    asked_head     text NOT NULL,
+    asked_revision bigint NOT NULL,
+    claim          uuid,
+    due            boolean NOT NULL DEFAULT true,
+    failures       int NOT NULL DEFAULT 0,
+    not_before     timestamptz NOT NULL,
+    read_head      text NOT NULL DEFAULT '',
+    read_revision  bigint NOT NULL DEFAULT 0,
+    counts         bigint[] NOT NULL DEFAULT '{}',
+    examples       text[] NOT NULL DEFAULT '{}',
+    read_at        timestamptz,
+    CONSTRAINT owner_reads_rules_check CHECK (cardinality(counts) = cardinality(examples))
+);
+CREATE TABLE IF NOT EXISTS review.owner_read_pauses (
+    repository   text PRIMARY KEY REFERENCES review.path_owners (repository) ON DELETE CASCADE,
+    failures     int NOT NULL,
+    last_request uuid NOT NULL,
+    after_retry  boolean NOT NULL,
+    not_before   timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS review.backfills (
     name    text PRIMARY KEY,
     done_at timestamptz NOT NULL DEFAULT now()
@@ -453,6 +483,7 @@ async fn refuse_stale_tables(pool: &sqlx::PgPool, schema: &str) -> anyhow::Resul
 pub struct Review {
     svc: OnceLock<Arc<Service>>,
     liveness: merge_checks::Liveness,
+    owner_reads_liveness: merge_checks::Liveness,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     webhooks: Arc<webhook_source::State>,
@@ -471,7 +502,8 @@ impl Review {
     pub fn new() -> Review {
         Review {
             svc: OnceLock::new(),
-            liveness: merge_checks::Liveness::default(),
+            liveness: merge_checks::Liveness::new("merge-check"),
+            owner_reads_liveness: merge_checks::Liveness::new("code-owner read"),
             stop_tx: Mutex::new(None),
             tasks: Mutex::new(Vec::new()),
             webhooks: Arc::new(webhook_source::State::new()),
@@ -711,14 +743,19 @@ impl Module for Review {
             &schedulerevents::FIRED,
             move |delivery, e: schedulerevents::Fired| statuses::on_fired(pruner.clone(), delivery, e),
         );
-        let liveness = self.liveness.clone();
-        ctx.contribute(
-            httpmw::READINESS_SLOT,
-            httpmw::ReadyCheck::new(merge_checks::READY_CHECK, move || {
-                let liveness = liveness.clone();
-                async move { liveness.check() }
-            }),
-        );
+        for (name, liveness) in [
+            (merge_checks::READY_CHECK, &self.liveness),
+            (owner_reads::READY_CHECK, &self.owner_reads_liveness),
+        ] {
+            let liveness = liveness.clone();
+            ctx.contribute(
+                httpmw::READINESS_SLOT,
+                httpmw::ReadyCheck::new(name, move || {
+                    let liveness = liveness.clone();
+                    async move { liveness.check() }
+                }),
+            );
+        }
         ctx.contribute(
             httpmw::READINESS_SLOT,
             webhook_source::readiness_check(self.webhooks.clone()),
@@ -726,12 +763,13 @@ impl Module for Review {
         Ok(())
     }
 
-    /// The merge-check worker runs on its own task, so a short start deadline cannot end it.
+    /// The workers run on tasks of their own, so a short start deadline cannot end it.
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
         let (stop_tx, stop_rx) = watch::channel(false);
-        let task = merge_checks::spawn(self.svc(), self.liveness.clone(), stop_rx);
+        let task = merge_checks::spawn(self.svc(), self.liveness.clone(), stop_rx.clone());
+        let owner_reads = owner_reads::spawn(self.svc(), self.owner_reads_liveness.clone(), stop_rx);
         *self.stop_tx.lock().unwrap() = Some(stop_tx);
-        self.tasks.lock().unwrap().push(task);
+        self.tasks.lock().unwrap().extend([task, owner_reads]);
         // A task of its own: the declaration loop never ends, and `stop_tasks` waits for `tasks`.
         let svc = self.svc();
         let state = self.webhooks.clone();
@@ -745,6 +783,7 @@ impl Module for Review {
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
         self.liveness.set_stopping();
+        self.owner_reads_liveness.set_stopping();
         let stop_tx = self.stop_tx.lock().unwrap().take();
         let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
         merge_checks::stop_tasks(stop_tx, tasks).await;

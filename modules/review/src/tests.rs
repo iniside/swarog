@@ -68,6 +68,8 @@ mod merge_revisions;
 mod open_counts;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "owner_reads_tests.rs"]
+mod owner_reads;
 #[path = "path_owners_tests.rs"]
 mod path_owners;
 #[path = "provenance_tests.rs"]

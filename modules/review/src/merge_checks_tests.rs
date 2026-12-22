@@ -1337,18 +1337,18 @@ async fn a_target_merged_while_closed_ends_merged_after_reopen() {
 
 #[tokio::test]
 async fn the_ready_check_is_red_only_when_the_loop_died() {
-    let liveness = Liveness::default();
+    let liveness = Liveness::new("merge-check");
     assert!(liveness.check().is_ok());
     supervise(async {}, liveness.clone()).await.unwrap();
     assert!(liveness.check().is_err(), "a loop that exited while running");
 
-    let panicked = Liveness::default();
+    let panicked = Liveness::new("merge-check");
     supervise(async { panic!("pass panicked") }, panicked.clone())
         .await
         .unwrap();
     assert!(panicked.check().is_err(), "a loop that panicked");
 
-    let stopping = Liveness::default();
+    let stopping = Liveness::new("merge-check");
     stopping.set_stopping();
     supervise(async {}, stopping.clone()).await.unwrap();
     assert!(stopping.check().is_ok(), "a stopped loop is not dead");

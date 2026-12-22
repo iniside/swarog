@@ -151,6 +151,10 @@ impl Service {
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::conflict(OWNERS_MOVED))?;
+        self.store
+            .owners_saved_tx(&mut tx, repository, rules.is_empty())
+            .await
+            .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(stored.answer(&HashMap::new()))
     }

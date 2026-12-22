@@ -456,6 +456,28 @@ rules gets `may_review` with each owner in the answer of `review.rules` (503 whe
 No answer holds a user id. `review.rules` needs a signed-in user and has no public twin, so a signed-out caller sees
 nothing of the list.
 
+**Which rules a request touches.** A second worker of review (`modules/review/src/owner_reads.rs`, 5 s poll, `/readyz`
+check `review-owner-reads`, red once its loop died) reads this for every open and draft request of a repository with
+rules; no page does, and the merge gate does not use the answers yet. It reads the target's head (`branch_head`), asks
+`lorehubapi::Revisions::touched_patterns` and keeps one row per request in `review.owner_reads`: the count of changes
+and one example path (at most 1024 bytes) per rule, by its position, for the source head and the revision of the list
+they were read for.
+
+- A request is due while it has no answer for its current source head and list, and again after a push to its target, a
+  target branch brought back, or a reopen. The last answer stands until the next one is stored.
+- The request that waits longest is read first. One without an answer that has not failed counts as waiting 10 minutes
+  longer, so it goes before the re-reads of a push of the last minutes. After a retry fails, the other retries of the
+  repository are held back until a due request that has not failed had its turn; then the longest wait decides again. So
+  requests that keep failing do not stop the others, and are still tried while others are due all the time.
+- A worker claims a request for 180 s, longer than its two calls of at most 60 s each. Any of the events above takes
+  the claim away, and the answer is stored only while the claim, the source head, the list and the open state are
+  the same, so a read overtaken by a change stores nothing and is repeated.
+- A failed read, which includes a lorehub without `touched_patterns`, is tried again after 5 s up to 5 min, without
+  end. The repository pauses with it (`review.owner_read_pauses`): 5 s, doubled up to 5 min each time another request
+  than the last one fails. An answer, stored or overtaken, or a save of the list lifts the pause. A request whose target branch is gone or
+  has no revision, or that lorehub refuses as Invalid, waits alone.
+- Emptying the list deletes the rows of the repository, a purge deletes them with the requests and the list.
+
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 
 **Draft comments.** `review.saveDraft` (`POST /review/merge-requests/{id}/drafts`) keeps a comment only its author

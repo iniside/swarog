@@ -42,12 +42,12 @@ pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpe
 
 pub(crate) const READY_CHECK: &str = "review-merge-checks";
 
-const POLL_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Bounds each lorehub call; the lease, renewed after each, outlasts one.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const LEASE: Duration = Duration::from_secs(CALL_TIMEOUT.as_secs() * 2);
-const BACKOFF_BASE: Duration = Duration::from_secs(5);
-const BACKOFF_MAX: Duration = Duration::from_secs(300);
+pub(crate) const BACKOFF_BASE: Duration = Duration::from_secs(5);
+pub(crate) const BACKOFF_MAX: Duration = Duration::from_secs(300);
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const ROWS_PER_PASS: usize = 64;
 /// Under the app's 5 s module stop grace.
@@ -69,6 +69,10 @@ pub(crate) fn on_branch_pushed<'a>(
         }
         svc.store
             .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, pusher)
+            .await
+            .map_err(BusError::transport)?;
+        svc.store
+            .reread_owners_into_tx(conn, &e.repository, &e.branch)
             .await
             .map_err(BusError::transport)?;
         // The push may have brought the branch back. It set the source heads itself.
@@ -499,17 +503,27 @@ async fn pusher_handle(svc: &Service, pusher: &str) -> String {
     }
 }
 
-/// The worker's `/readyz` state: red only once the loop died while the module was running.
-#[derive(Clone, Default)]
+/// A worker's `/readyz` state: red only once its loop died while the module was running.
+#[derive(Clone)]
 pub(crate) struct Liveness {
+    worker: &'static str,
     dead: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
 }
 
 impl Liveness {
+    /// `worker` names the loop in the check's answer and in the log.
+    pub(crate) fn new(worker: &'static str) -> Self {
+        Liveness {
+            worker,
+            dead: Arc::default(),
+            stopping: Arc::default(),
+        }
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.dead.load(Ordering::SeqCst) {
-            return Err("review merge-check loop task died".to_string());
+            return Err(format!("review {} loop task died", self.worker));
         }
         Ok(())
     }
@@ -558,31 +572,38 @@ where
         let result = AssertUnwindSafe(work).catch_unwind().await;
         if !liveness.stopping.load(Ordering::SeqCst) {
             if result.is_err() {
-                tracing::error!("review merge-check loop panicked while the module was running");
+                tracing::error!(
+                    worker = liveness.worker,
+                    "review worker loop panicked while the module was running"
+                );
             } else {
-                tracing::error!("review merge-check loop exited while the module was running");
+                tracing::error!(
+                    worker = liveness.worker,
+                    "review worker loop exited while the module was running"
+                );
             }
             liveness.dead.store(true, Ordering::SeqCst);
         }
     })
 }
 
-/// Signals the loop and awaits it for `STOP_GRACE`, then aborts it; a check in flight keeps its
+/// Signals the loops and awaits them for `STOP_GRACE` in all, then aborts what still runs; a check in flight keeps its
 /// claim and is due again when its lease ends.
 pub(crate) async fn stop_tasks(stop_tx: Option<watch::Sender<bool>>, tasks: Vec<JoinHandle<()>>) {
     if let Some(tx) = stop_tx {
         let _ = tx.send(true);
     }
+    let deadline = tokio::time::Instant::now() + STOP_GRACE;
     for mut task in tasks {
-        match tokio::time::timeout(STOP_GRACE, &mut task).await {
+        match tokio::time::timeout_at(deadline, &mut task).await {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::error!(error = %e, "review merge-check loop task terminated abnormally"),
+            Ok(Err(e)) => tracing::error!(error = %e, "review worker loop task terminated abnormally"),
             Err(_) => {
-                tracing::error!("review merge-check loop did not stop within the grace; aborting it");
+                tracing::error!("review worker loop did not stop within the grace; aborting it");
                 task.abort();
                 if let Err(e) = task.await {
                     if !e.is_cancelled() {
-                        tracing::error!(error = %e, "review aborted merge-check loop terminated abnormally");
+                        tracing::error!(error = %e, "review aborted worker loop terminated abnormally");
                     }
                 }
             }

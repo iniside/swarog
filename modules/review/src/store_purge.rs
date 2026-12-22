@@ -67,7 +67,7 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, code owners, source checks, marks
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, code owners (the pause of their reads cascades), source checks, marks
     /// of deleted branches, queued branch deletions, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.

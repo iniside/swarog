@@ -19,9 +19,9 @@ use crate::path_owners::OWNERS_AT_ONCE;
 /// The longest a test waits for a call that another one holds up.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-type Listed<'a> = (&'a str, &'a [&'a str]);
+pub(super) type Listed<'a> = (&'a str, &'a [&'a str]);
 
-fn admin(f: &Fixture, repository: &str) -> String {
+pub(super) fn admin(f: &Fixture, repository: &str) -> String {
     let id = user();
     f.authz.grant_read(&id, repository);
     f.authz.grant_action(&id, Some(repository), ADMIN_ACTION);
@@ -38,7 +38,7 @@ fn list_of(rules: &[Listed<'_>]) -> Vec<SetOwnerRule> {
         .collect()
 }
 
-async fn save(
+pub(super) async fn save(
     f: &Fixture,
     caller: &str,
     repository: &str,

@@ -35,7 +35,7 @@ pub(super) async fn deleted(f: &Fixture, pool: &PgPool, repository: &str, branch
 }
 
 /// A sighting without a pusher: only the source check is queued.
-async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, head: &str) {
+pub(super) async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, head: &str) {
     let mut tx = pool.begin().await.unwrap();
     let event = lorehubevents::BranchCreated {
         repository: repository.to_string(),

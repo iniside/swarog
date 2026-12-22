@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use lorehubapi::{
-    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, TouchedPatterns,
-    NO_HEAD, UNKNOWN_BRANCH,
+    ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, Revisions,
+    TouchedPatterns, NO_HEAD, UNKNOWN_BRANCH,
 };
 use opsapi::Error;
+use pathpatterns::{Case, Patterns};
 use tokio::sync::Notify;
 
 /// What [`FakeLore::archive_branch`] does for one branch.
@@ -45,6 +46,17 @@ pub(super) struct FakeLore {
     pub(super) unavailable: Mutex<bool>,
     /// What `merged_heads` answers instead of its walk.
     pub(super) failure: Mutex<Option<fn() -> Error>>,
+    /// The changed paths of the merge of a source head into a target head, by `(target, source)`; one not named
+    /// changes nothing.
+    pub(super) diffs: Mutex<HashMap<(String, String), Vec<String>>>,
+    /// What `touched_patterns` answers instead, for every source head.
+    pub(super) touched_failure: Mutex<Option<fn() -> Error>>,
+    /// The same for one source head.
+    pub(super) unreadable: Mutex<HashMap<String, fn() -> Error>>,
+    /// Taken by the next `touched_patterns`, which then answers what it read, but only once released.
+    pub(super) touched_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    /// `(target_head, source_head, patterns)` of each `touched_patterns` of a repository this fake answers.
+    pub(super) touched_calls: Mutex<Vec<(String, String, Vec<String>)>>,
     /// What `branch_head` answers instead of a head.
     pub(super) head_failure: Mutex<Option<fn() -> Error>>,
     pub(super) truncated: Mutex<bool>,
@@ -149,12 +161,38 @@ impl Revisions for FakeLore {
 
     async fn touched_patterns(
         &self,
-        _: String,
-        _: String,
-        _: String,
-        _: Vec<String>,
+        repository: String,
+        target_head: String,
+        source_head: String,
+        patterns: Vec<String>,
     ) -> Result<TouchedPatterns, Error> {
-        Err(Error::unavailable("fake lorehub: no diff scripted"))
+        if *self.unavailable.lock().unwrap() || !self.repositories.lock().unwrap().contains(&repository) {
+            return Err(Error::unavailable("fake lorehub down"));
+        }
+        self.touched_calls
+            .lock()
+            .unwrap()
+            .push((target_head.clone(), source_head.clone(), patterns.clone()));
+        let failure = *self.touched_failure.lock().unwrap();
+        let failure = failure.or(self.unreadable.lock().unwrap().get(&source_head).copied());
+        let diff = self.diffs.lock().unwrap().get(&(target_head, source_head)).cloned();
+        let mut touched = vec![PatternTouch::default(); patterns.len()];
+        let compiled = Patterns::compile(&patterns, Case::Insensitive).unwrap();
+        for path in diff.unwrap_or_default() {
+            for index in compiled.matches(&path) {
+                touched[index].count += 1;
+                touched[index].example.get_or_insert_with(|| path.clone());
+            }
+        }
+        let gate = self.touched_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        match failure {
+            Some(failure) => Err(failure()),
+            None => Ok(TouchedPatterns { patterns: touched }),
+        }
     }
 
     async fn archive_branch(
