@@ -37,6 +37,7 @@ mod payments;
 mod prices;
 mod product_check;
 mod providers;
+mod received;
 mod reconcile;
 mod refunds;
 mod return_url;

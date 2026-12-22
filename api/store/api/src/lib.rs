@@ -538,7 +538,18 @@ pub trait CatalogFeed: Send + Sync {
     ) -> Result<MediaListOutcome, Error>;
 }
 
-/// Order facts other modules check without reading store's tables.
+/// Most products in one `received_products` call: a whole family fits.
+pub const MAX_RECEIVED_PRODUCTS: usize = MAX_FAMILY_VARIANTS;
+
+/// Whether a user received one product, as `received_products` answers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceivedProduct {
+    pub product_id: String,
+    pub received: bool,
+}
+
+/// Order and product facts other modules check without reading store's tables. An error, `NotFound`
+/// from a store that does not know the method included, is never an answer: the caller asks again.
 #[rpc(prefix = "store")]
 #[async_trait]
 pub trait Orders: Send + Sync {
@@ -550,6 +561,22 @@ pub trait Orders: Send + Sync {
     /// sees it.
     #[retry_safe]
     async fn find_order(&self, order_id: String) -> Result<Option<Order>, Error>;
+
+    /// For each of `product_ids`, in their order: whether the user has a delivered piece of it that was
+    /// not refunded. Only refunds that were made count. One that names lines takes its pieces, and an
+    /// amount without lines takes none until the made refunds of the order reach its total, which takes
+    /// all of them. A charged back order counts as refunded. An unknown user or product is
+    /// `received: false`. More than `MAX_RECEIVED_PRODUCTS` ids are `Status::Invalid`.
+    #[retry_safe]
+    async fn received_products(&self, user_id: String, product_ids: Vec<String>)
+        -> Result<Vec<ReceivedProduct>, Error>;
+
+    /// The ids of every product in the family of `product_id`, itself included, sorted; those off sale
+    /// or retired too, so the answer is not for a customer. At most `MAX_FAMILY_VARIANTS`, the cap a
+    /// family is kept to. A product without a family is a family of its own and answers its id alone;
+    /// an unknown product answers an empty list.
+    #[retry_safe]
+    async fn family_product_ids(&self, product_id: String) -> Result<Vec<String>, Error>;
 }
 
 /// How the fulfiller of an order reports it done.

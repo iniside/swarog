@@ -45,7 +45,7 @@ fn method_names_are_distinct_across_the_four_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 14);
+    assert_eq!(count, 16);
 }
 
 #[test]
@@ -59,6 +59,8 @@ fn every_wire_only_method_is_retry_safe() {
         "store.replaceMedia",
         "store.orderOwner",
         "store.findOrder",
+        "store.receivedProducts",
+        "store.familyProductIds",
         "store.reportFulfilled",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
@@ -367,6 +369,10 @@ fn wire_types_round_trip() {
         offer: offer(),
         stock: StockView { available: 3 },
         reduction: Some(reduction()),
+    });
+    round_trip(&ReceivedProduct {
+        product_id: "p1".into(),
+        received: true,
     });
     round_trip(&CartLine {
         product_id: "p1".into(),

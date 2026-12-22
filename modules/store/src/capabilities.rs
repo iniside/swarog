@@ -3,7 +3,7 @@ use opsapi::{Error, Identity};
 use storeapi::{
     CartLine, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView,
     Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductDecl,
-    ProductPage, ProductView, StockLevel, Storefront,
+    ProductPage, ProductView, ReceivedProduct, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -129,6 +129,18 @@ impl Orders for Service {
 
     async fn find_order(&self, order_id: String) -> Result<Option<Order>, Error> {
         self.load_order(&order_id).await
+    }
+
+    async fn received_products(
+        &self,
+        user_id: String,
+        product_ids: Vec<String>,
+    ) -> Result<Vec<ReceivedProduct>, Error> {
+        Service::received_products(self, user_id, product_ids).await
+    }
+
+    async fn family_product_ids(&self, product_id: String) -> Result<Vec<String>, Error> {
+        Service::family_product_ids(self, product_id).await
     }
 }
 

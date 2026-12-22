@@ -33,6 +33,18 @@ impl Orders for FakeOrders {
     async fn find_order(&self, order_id: String) -> Result<Option<storeapi::Order>, Error> {
         self.found.lock().unwrap().get(&order_id).cloned().transpose()
     }
+
+    async fn received_products(
+        &self,
+        _user_id: String,
+        _product_ids: Vec<String>,
+    ) -> Result<Vec<storeapi::ReceivedProduct>, Error> {
+        Err(Error::new(Status::Unavailable, "shipping does not ask this"))
+    }
+
+    async fn family_product_ids(&self, _product_id: String) -> Result<Vec<String>, Error> {
+        Err(Error::new(Status::Unavailable, "shipping does not ask this"))
+    }
 }
 
 #[derive(Default)]

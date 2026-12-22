@@ -60,6 +60,9 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    and are absent while it did not; an order paid after its cancel has both times. `refund_requested_at` is the first request
    for the payment that paid the order: without `refunded_at` the refund is in progress, and a parked request is not told.
    The wire-only `Orders::find_order` answers the same order to another module, and nothing for an unknown one.
+   Two more wire-only reads (`modules/store/src/received.rs`) serve other modules: `Orders::received_products` tells for up to
+   100 products whether a user has a delivered piece that was not refunded, and `Orders::family_product_ids` gives every product
+   id of a product's family, those off sale or retired too. Both have no route.
 2. **Payment.** The provider calls `POST /store/webhooks/{provider}`. The order moves only on a verified provider event
    (or a `status()` answer during reconciliation), never on the customer's return. The inbox is unique on
    `(provider, event_id)`, so a redelivery changes nothing. A paid event moves the order to `paid` and emits

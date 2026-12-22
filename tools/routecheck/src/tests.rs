@@ -365,6 +365,8 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         "store.retire",
         "store.orderOwner",
         "store.findOrder",
+        "store.receivedProducts",
+        "store.familyProductIds",
         "store.reportFulfilled",
     ]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -377,6 +379,7 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
 
     let server = process(&monolith, "server");
     assert!(server.op_methods.is_superset(&storefront), "{:?}", server.op_methods);
+    assert!(server.op_methods.is_disjoint(&wire), "{:?}", server.op_methods);
     assert!(
         server.describe_methods.is_superset(&storefront),
         "{:?}",
@@ -388,6 +391,7 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
     assert!(svc.bind_methods.is_superset(&storefront), "{:?}", svc.bind_methods);
     assert!(svc.local_methods.is_superset(&storefront), "{:?}", svc.local_methods);
     assert_eq!(svc.describe_methods, storefront);
+    assert!(svc.op_methods.is_disjoint(&wire), "{:?}", svc.op_methods);
     assert!(svc.edge_methods.is_superset(&storefront), "{:?}", svc.edge_methods);
     assert!(svc.edge_methods.is_superset(&wire), "{:?}", svc.edge_methods);
 }
@@ -400,7 +404,7 @@ fn shipping_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profile
         .iter()
         .map(|o| o.method.clone())
         .collect();
-    assert_eq!(delivery.len(), 6, "{delivery:?}");
+    assert_eq!(delivery.len(), 7, "{delivery:?}");
     let wire = methods(&["shipping.recordStatus", "shipping.addressFor"]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let (monolith, split) = rt.block_on(async {

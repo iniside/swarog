@@ -428,6 +428,7 @@ store.beginPayment	provider	external
 store.beginPayment	return_url	external
 store.cancelOrder	order_id	external
 store.checkProducts	product_ids	external
+store.familyProductIds	product_id	wire
 store.findOrder	order_id	wire
 store.getFamily	family_id	external
 store.getMyOrder	order_id	external
@@ -443,6 +444,8 @@ store.listFamilies	sort	external
 store.listProducts	cursor	external
 store.myOrders	cursor	external
 store.orderOwner	order_id	wire
+store.receivedProducts	product_ids	wire
+store.receivedProducts	user_id	wire
 store.replaceMedia	external_ref	wire
 store.replaceMedia	media.alt.en	wire
 store.replaceMedia	media.alt.pl	wire
