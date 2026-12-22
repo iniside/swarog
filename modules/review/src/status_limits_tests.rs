@@ -274,6 +274,73 @@ async fn at_the_repository_cap_the_oldest_status_off_an_open_head_makes_room() {
     .await;
 }
 
+/// Statistics taken while the table was empty make the planner expect one row and nest its loops: a search run
+/// again for each of 20,000 rows takes minutes, under the repository's lock.
+#[tokio::test]
+async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
+    let Some(pool) = test_pool().await else { return };
+    let (database, own) = super::schema::throwaway_database(&pool, "10s").await;
+    let p = own.clone();
+    let outcome = tokio::spawn(async move {
+        let ctx = Context::with_db(p.clone());
+        let module = Review::new();
+        module.register(&ctx).unwrap();
+        module.migrate(&ctx).await.unwrap();
+        let run = |sql: &'static str| sqlx::raw_sql(sql).execute(&p);
+        run("ALTER TABLE review.revision_statuses SET (autovacuum_enabled = off); \
+             ALTER TABLE review.merge_requests SET (autovacuum_enabled = off)")
+        .await
+        .unwrap();
+        let repository = lore_id();
+        plant_statuses(&p, &repository, MAX_REPOSITORY_STATUSES).await;
+        run("DELETE FROM review.revision_statuses").await.unwrap();
+        run("ANALYZE review.revision_statuses, review.merge_requests")
+            .await
+            .unwrap();
+        plant_statuses(&p, &repository, MAX_REPOSITORY_STATUSES).await;
+        sqlx::query(
+            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
+               title, description, author_id, author_handle, state, draft, labels) \
+             SELECT gen_random_uuid(), $1, 'b' || i, 'main', lpad(to_hex(i), 64, '0'), '', 't', '', 'u', 'u', 'open', \
+               false, '{}' FROM generate_series(1, 2000) AS i",
+        )
+        .bind(&repository)
+        .execute(&p)
+        .await
+        .unwrap();
+        let store = crate::store::Store { pool: p.clone() };
+
+        let mut tx = p.begin().await.unwrap();
+        let dropped = store.drop_oldest_statuses_tx(&mut tx, &repository, 1).await;
+        assert_eq!(dropped.expect("room among 2,000 open heads"), 1);
+        tx.commit().await.unwrap();
+        assert!(holds(&p, &repository, &format!("{:064x}", 2000)).await);
+        assert!(!holds(&p, &repository, &format!("{:064x}", 2001)).await);
+
+        run("UPDATE review.revision_statuses SET updated_at = updated_at - interval '100 days'")
+            .await
+            .unwrap();
+        let mut tx = p.begin().await.unwrap();
+        let pruned = store.prune_statuses_tx(&mut tx, 5_000).await;
+        assert_eq!(pruned.expect("a full prune batch"), 5_000);
+        tx.rollback().await.unwrap();
+
+        run("UPDATE review.revision_statuses SET context = revision, revision = lpad('1', 64, '0')")
+            .await
+            .unwrap();
+        let mut tx = p.begin().await.unwrap();
+        let dropped = store.drop_oldest_statuses_tx(&mut tx, &repository, 1).await;
+        assert_eq!(dropped.expect("a search that finds nothing to drop"), 0);
+    })
+    .await;
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database} WITH (FORCE)")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    outcome.unwrap();
+}
+
 async fn fire(f: &Fixture, pool: &PgPool, name: &str) {
     let mut tx = pool.begin().await.unwrap();
     let delivery = Delivery {

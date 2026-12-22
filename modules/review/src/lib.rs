@@ -442,6 +442,11 @@ impl Module for Review {
                  ON review.merge_requests (repository, merge_revision) WHERE merge_revision <> ''",
             )
             .index(
+                "review.merge_requests_open_head_idx",
+                "CREATE INDEX merge_requests_open_head_idx \
+                 ON review.merge_requests (repository, source_head) WHERE state = 'open'",
+            )
+            .index(
                 "review.merge_checks_due_idx",
                 "CREATE INDEX merge_checks_due_idx ON review.merge_checks (not_before, id)",
             )

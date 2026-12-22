@@ -9,9 +9,11 @@ use sqlx::{PgConnection, Row};
 use crate::statuses::Report;
 use crate::store::{rfc3339, Store};
 
-/// Whether status `s` is on the source head of an open merge request.
+/// Whether status `s` is on the source head of an open merge request. `OFFSET 0` keeps it one lookup in
+/// `merge_requests_open_head_idx` per status: as a join, statistics older than the rows make it compare every
+/// status with every open merge request.
 const ON_OPEN_HEAD: &str = "EXISTS (SELECT 1 FROM review.merge_requests m \
-     WHERE m.repository = s.repository AND m.state = 'open' AND m.source_head = s.revision)";
+     WHERE m.repository = s.repository AND m.state = 'open' AND m.source_head = s.revision OFFSET 0)";
 
 fn status(row: &PgRow) -> Result<RevisionStatus, sqlx::Error> {
     Ok(RevisionStatus {
@@ -46,16 +48,20 @@ impl Store {
     }
 
     /// The states of the required contexts at each `(repository, revision)` of `heads`, in one query; a head
-    /// without one is absent.
+    /// without one is absent. `OFFSET 0` keeps the read one key lookup per head: without statistics the planner
+    /// reads the whole repository for each.
     pub(crate) async fn required_states(
         &self,
         heads: &[(&str, &str)],
     ) -> Result<HashMap<(String, String), States>, sqlx::Error> {
         let (repositories, revisions): (Vec<&str>, Vec<&str>) = heads.iter().copied().unzip();
         let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT s.repository, s.revision, s.context, s.state FROM review.revision_statuses s \
-             JOIN review.required_checks c ON c.repository = s.repository AND s.context = ANY(c.contexts) \
-             WHERE (s.repository, s.revision) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+            "SELECT h.repository, h.revision, s.context, s.state \
+             FROM (SELECT DISTINCT * FROM unnest($1::text[], $2::text[])) AS h (repository, revision) \
+             JOIN review.required_checks c ON c.repository = h.repository \
+             CROSS JOIN LATERAL (SELECT context, state FROM review.revision_statuses \
+               WHERE repository = h.repository AND revision = h.revision OFFSET 0) s \
+             WHERE s.context = ANY(c.contexts)",
         )
         .bind(repositories)
         .bind(revisions)
@@ -129,7 +135,8 @@ impl Store {
     }
 
     /// Deletes up to `count` of `repository`'s oldest statuses not on an open merge request's head and answers
-    /// how many went.
+    /// how many went. It passes by a row the prune holds. The rows are found once and deleted by `ctid`: a join
+    /// back to the table can run the search again for every row of it.
     pub(crate) async fn drop_oldest_statuses_tx(
         &self,
         conn: &mut PgConnection,
@@ -137,10 +144,10 @@ impl Store {
         count: i64,
     ) -> Result<i64, sqlx::Error> {
         let sql = format!(
-            "DELETE FROM review.revision_statuses WHERE (repository, revision, context) IN \
-               (SELECT s.repository, s.revision, s.context FROM review.revision_statuses s \
-                WHERE s.repository = $1 AND NOT {ON_OPEN_HEAD} \
-                ORDER BY s.updated_at, s.revision, s.context LIMIT $2)"
+            "DELETE FROM review.revision_statuses WHERE ctid = ANY(ARRAY(\
+               SELECT s.ctid FROM review.revision_statuses s \
+               WHERE s.repository = $1 AND NOT {ON_OPEN_HEAD} \
+               ORDER BY s.updated_at, s.revision, s.context LIMIT $2 FOR UPDATE OF s SKIP LOCKED))"
         );
         let deleted = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(repository)
@@ -155,12 +162,10 @@ impl Store {
     /// for one while holding others could close a cycle.
     pub(crate) async fn prune_statuses_tx(&self, conn: &mut PgConnection, limit: i64) -> Result<i64, sqlx::Error> {
         let sql = format!(
-            "WITH old AS MATERIALIZED (\
-               SELECT s.repository, s.revision, s.context FROM review.revision_statuses s \
+            "DELETE FROM review.revision_statuses WHERE ctid = ANY(ARRAY(\
+               SELECT s.ctid FROM review.revision_statuses s \
                WHERE s.updated_at < now() - make_interval(days => $1) AND NOT {ON_OPEN_HEAD} \
-               ORDER BY s.updated_at LIMIT $2 FOR UPDATE OF s SKIP LOCKED) \
-             DELETE FROM review.revision_statuses d USING old \
-             WHERE d.repository = old.repository AND d.revision = old.revision AND d.context = old.context"
+               ORDER BY s.updated_at LIMIT $2 FOR UPDATE OF s SKIP LOCKED))"
         );
         let deleted = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(STATUS_RETENTION_DAYS)

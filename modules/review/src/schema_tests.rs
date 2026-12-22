@@ -85,28 +85,39 @@ async fn stale_table_guard_names_every_added_column() {
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
+/// An empty database of its own, its name and a pool whose statements stop after `statement_timeout` (`0`: never).
+/// The caller drops it.
+pub(super) async fn throwaway_database(pool: &PgPool, statement_timeout: &str) -> (String, PgPool) {
+    let database: String = sqlx::query_scalar("SELECT 'review_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(pool)
+        .await
+        .unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database)
+        .options([("statement_timeout", statement_timeout)]);
+    let own = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .unwrap();
+    (database, own)
+}
+
 /// `migrate` itself refuses an old table: a throwaway database holds a `review.comments` without
 /// `side`, so a `migrate` that skipped the guard would reach the DDL and fail some other way.
 #[tokio::test]
 async fn migrate_refuses_an_old_review_schema() {
     let Some(pool) = test_pool().await else { return };
-    let database: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (database, stale) = throwaway_database(&pool, "0").await;
     let run = |pool: PgPool, sql: String| async move {
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     };
-    run(pool.clone(), format!("CREATE DATABASE {database}")).await;
-    let options = testdb::dsn()
-        .parse::<sqlx::postgres::PgConnectOptions>()
-        .unwrap()
-        .database(&database);
-    let stale = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with(options)
-        .await
-        .unwrap();
     run(stale.clone(), "CREATE SCHEMA review".into()).await;
     run(
         stale.clone(),
