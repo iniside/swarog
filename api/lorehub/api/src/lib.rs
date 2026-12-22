@@ -19,6 +19,31 @@ pub mod reasons;
 /// The authz kind lorehub declares: a repository is a resource of it, named by its 32-character id.
 pub const AUTHZ_KIND: &str = "lorehub";
 
+/// The `resource_id` of one repository in a Lore token and in the scope of a personal access token,
+/// with `{id}` in place of its id.
+pub const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
+
+/// Bytes of every [`repository_resource_id`].
+pub const RESOURCE_ID_BYTES: usize = RESOURCE_ID_TEMPLATE.len() - "{id}".len() + REPOSITORY_ID_CHARS;
+
+const REPOSITORY_ID_CHARS: usize = 32;
+
+/// [`RESOURCE_ID_TEMPLATE`] for `repository`; `None` unless it is 32 lowercase hex characters.
+pub fn repository_resource_id(repository: &str) -> Option<String> {
+    let hex = repository.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && repository.len() == REPOSITORY_ID_CHARS).then(|| RESOURCE_ID_TEMPLATE.replace("{id}", repository))
+}
+
+/// Whether `resource_id` is the [`repository_resource_id`] of some repository; a server's wildcard
+/// is not.
+pub fn is_repository_resource_id(resource_id: &str) -> bool {
+    RESOURCE_ID_TEMPLATE
+        .split_once("{id}")
+        .and_then(|(before, after)| resource_id.strip_prefix(before)?.strip_suffix(after))
+        .and_then(repository_resource_id)
+        .is_some()
+}
+
 /// The action on an [`AUTHZ_KIND`] resource that allows reading the repository.
 pub const READ_ACTION: &str = "read";
 
@@ -769,6 +794,29 @@ mod tests {
         let row: Repository = serde_json::from_value(old).unwrap();
         assert_eq!((row.topics, row.registered_at), (Vec::<String>::new(), None));
         assert_eq!((row.name.as_str(), row.locks), ("games/old", Some(1)));
+    }
+
+    #[test]
+    fn a_resource_id_names_exactly_one_repository() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let resource = repository_resource_id(id).unwrap();
+        assert_eq!(resource, format!("urc-{id}"));
+        assert_eq!(resource.len(), RESOURCE_ID_BYTES);
+        assert!(is_repository_resource_id(&resource));
+        for bad in [
+            "",
+            "*",
+            &id[1..],
+            &id.to_uppercase(),
+            &format!("{id}0"),
+            &format!("é{}", &id[2..]),
+        ] {
+            assert_eq!(repository_resource_id(bad), None, "{bad}");
+            assert!(!is_repository_resource_id(&format!("urc-{bad}")), "{bad}");
+        }
+        for bad in [id, &format!(" {resource}"), &format!("URC-{id}")] {
+            assert!(!is_repository_resource_id(bad), "{bad}");
+        }
     }
 
     #[test]

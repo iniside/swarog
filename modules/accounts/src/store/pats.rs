@@ -1,5 +1,6 @@
 use sqlx::PgConnection;
 
+use super::agents::suspended_sql;
 use super::{is_canonical_uuid, render_handle, rfc3339, Revocation, Store, ACCESS_EXPIRES_AT_VERIFIES};
 
 pub(crate) struct NewPat<'a> {
@@ -10,6 +11,7 @@ pub(crate) struct NewPat<'a> {
     pub(crate) scope_access: &'a str,
     pub(crate) scope_resource: Option<&'a str>,
     pub(crate) expires_in_days: i32,
+    pub(crate) report: bool,
 }
 
 pub(crate) struct ActivePat {
@@ -25,19 +27,21 @@ type PatColumns = (
     String,
     String,
     Option<String>,
+    bool,
     String,
     String,
     Option<String>,
 );
 
 fn pat_summary_of(row: PatColumns) -> accountsapi::PatSummary {
-    let (id, name, prefix, access, resource, created_at, expires_at, last_used_at) = row;
+    let (id, name, prefix, access, resource, report, created_at, expires_at, last_used_at) = row;
     accountsapi::PatSummary {
         id,
         name,
         prefix,
         access,
         resource,
+        report,
         created_at,
         expires_at,
         last_used_at,
@@ -52,11 +56,11 @@ impl Store {
     ) -> Result<Option<accountsapi::PatSummary>, sqlx::Error> {
         let sql = format!(
             "INSERT INTO accounts.personal_access_tokens \
-                (user_id, name, prefix, secret_hash, scope_access, scope_resource, expires_at) \
-             SELECT $1::uuid, $2, $3, $4, $5, $6, now() + make_interval(days => $7) \
+                (user_id, name, prefix, secret_hash, scope_access, scope_resource, expires_at, report) \
+             SELECT $1::uuid, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $9 \
               WHERE (SELECT count(*) FROM accounts.personal_access_tokens \
                       WHERE user_id = $1::uuid AND revoked_at IS NULL AND expires_at > now()) < $8 \
-             RETURNING id::text, name, prefix, scope_access, scope_resource, {}, {}, NULL::text",
+             RETURNING id::text, name, prefix, scope_access, scope_resource, report, {}, {}, NULL::text",
             rfc3339("created_at"),
             rfc3339("expires_at"),
         );
@@ -69,6 +73,7 @@ impl Store {
             .bind(pat.scope_resource)
             .bind(pat.expires_in_days)
             .bind(accountsapi::MAX_PATS_PER_USER as i64)
+            .bind(pat.report)
             .fetch_optional(&mut *conn)
             .await?;
         Ok(row.map(pat_summary_of))
@@ -79,7 +84,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "SELECT id::text, name, prefix, scope_access, scope_resource, {}, {}, {} \
+            "SELECT id::text, name, prefix, scope_access, scope_resource, report, {}, {}, {} \
                FROM accounts.personal_access_tokens \
               WHERE user_id = $1::uuid AND revoked_at IS NULL \
               ORDER BY created_at DESC, id DESC",
@@ -136,6 +141,28 @@ impl Store {
             scope_access,
             scope_resource,
         }))
+    }
+
+    /// Stamps the use of the live PAT of `secret_hash` that may report on exactly `resource` and whose
+    /// owner is not suspended, answering its owner; any other changes nothing and is `None`.
+    pub(crate) async fn use_report_pat(
+        &self,
+        secret_hash: &[u8],
+        resource: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let sql = format!(
+            "UPDATE accounts.personal_access_tokens t \
+                SET last_used_at = now() \
+              WHERE t.secret_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now() \
+                AND t.report AND t.scope_resource = $2 AND NOT {} \
+             RETURNING t.user_id::text",
+            suspended_sql("t.user_id"),
+        );
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(secret_hash)
+            .bind(resource)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub(crate) async fn key_share_user_handle_tx(

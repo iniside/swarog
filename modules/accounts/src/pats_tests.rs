@@ -25,6 +25,8 @@ use crate::web;
 use crate::web::token::{TOKEN, TOKEN_TYPE_PAT};
 use crate::Service;
 
+mod report_tests;
+
 const RESOURCE_URL: &str = "https://lore.example/repos/0123abcd";
 
 type During = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -235,6 +237,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false,
         )
         .await
         .unwrap_err();
@@ -242,10 +245,17 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
 
     // Input validation.
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "   ".into(), PAT_ACCESS_READ.into(), None, 30)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "   ".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
@@ -254,7 +264,8 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             "bad\nname".into(),
             PAT_ACCESS_READ.into(),
             None,
-            30
+            30,
+            false
         )
         .await
         .unwrap_err()
@@ -268,6 +279,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false
         )
         .await
         .unwrap_err()
@@ -275,7 +287,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "cli".into(), "admin".into(), None, 30)
+        svc.create_pat(Identity::user(&uid_a), "cli".into(), "admin".into(), None, 30, false)
             .await
             .unwrap_err()
             .status,
@@ -287,7 +299,8 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             "cli".into(),
             PAT_ACCESS_READ.into(),
             Some("  ".into()),
-            30
+            30,
+            false
         )
         .await
         .unwrap_err()
@@ -300,7 +313,8 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             "cli".into(),
             PAT_ACCESS_READ.into(),
             Some("urc-1\t".into()),
-            30
+            30,
+            false
         )
         .await
         .unwrap_err()
@@ -314,6 +328,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             PAT_ACCESS_READ.into(),
             Some("r".repeat(MAX_PAT_RESOURCE_BYTES + 1)),
             30,
+            false
         )
         .await
         .unwrap_err()
@@ -326,7 +341,8 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             "cli".into(),
             PAT_ACCESS_READ.into(),
             None,
-            MIN_PAT_TTL_DAYS - 1
+            MIN_PAT_TTL_DAYS - 1,
+            false
         )
         .await
         .unwrap_err()
@@ -339,7 +355,8 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             "cli".into(),
             PAT_ACCESS_READ.into(),
             None,
-            MAX_PAT_TTL_DAYS + 1
+            MAX_PAT_TTL_DAYS + 1,
+            false
         )
         .await
         .unwrap_err()
@@ -362,6 +379,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             PAT_ACCESS_WRITE.into(),
             Some("  urc-repo1  ".into()),
             90,
+            false,
         )
         .await
         .unwrap();
@@ -401,6 +419,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
                 PAT_ACCESS_READ.into(),
                 None,
                 30,
+                false,
             )
             .await
             .unwrap();
@@ -413,6 +432,7 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false,
         )
         .await
         .unwrap_err();
@@ -452,11 +472,25 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
     .await
     .unwrap();
     let replacement_a = svc
-        .create_pat(Identity::user(&uid_a), "rep-a".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_a),
+            "rep-a".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     let replacement_b = svc
-        .create_pat(Identity::user(&uid_a), "rep-b".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_a),
+            "rep-b".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -475,7 +509,14 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
     // Suspended user cannot create or revoke PATs.
     svc.suspend_user(&uid_a, "operator:test").await.unwrap();
     let susp_create = svc
-        .create_pat(Identity::user(&uid_a), "susp".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_a),
+            "susp".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -509,11 +550,25 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
     let http = reqwest::Client::new();
 
     let read_pat = svc
-        .create_pat(Identity::user(&uid), "r".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "r".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     let write_pat = svc
-        .create_pat(Identity::user(&uid), "w".into(), PAT_ACCESS_WRITE.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "w".into(),
+            PAT_ACCESS_WRITE.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     let scoped_pat = svc
@@ -523,6 +578,7 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
             PAT_ACCESS_WRITE.into(),
             Some("urc-repo1".into()),
             30,
+            false,
         )
         .await
         .unwrap();
@@ -810,7 +866,14 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
 
     // 1. Live PAT exchange, then revoke_pat writes token_revocations(family_id) and rejects minted JWT in TokenState.
     let pat_live = svc
-        .create_pat(Identity::user(&uid), "live".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "live".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     let resp = post_exchange(&http, &base, &client_id, &pat_live.token, RESOURCE_URL).await;
@@ -862,7 +925,14 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
 
     // 2. PAT whose access_expires_at is inside ACCESS_EXP_LEEWAY still writes token_revocations(family_id) on revoke.
     let pat_leeway = svc
-        .create_pat(Identity::user(&uid), "leeway".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "leeway".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     let leeway_secs = (ACCESS_EXP_LEEWAY.as_secs() / 2).max(1) as i64;
@@ -892,7 +962,14 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
 
     // 3. Expired PAT returns invalid_grant on exchange.
     let pat_exp = svc
-        .create_pat(Identity::user(&uid), "exp".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "exp".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     sqlx::query(
@@ -911,7 +988,14 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
 
     // 4. Suspended user PAT returns invalid_grant (ACCOUNT_SUSPENDED), then succeeds after enable.
     let pat_susp = svc
-        .create_pat(Identity::user(&uid), "susp".into(), PAT_ACCESS_WRITE.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid),
+            "susp".into(),
+            PAT_ACCESS_WRITE.into(),
+            None,
+            30,
+            false,
+        )
         .await
         .unwrap();
     svc.suspend_user(&uid, "operator:test").await.unwrap();
@@ -994,6 +1078,7 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false,
         )
         .await
         .unwrap();
@@ -1061,6 +1146,7 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false,
         )
         .await
         .unwrap();
@@ -1132,6 +1218,7 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
             PAT_ACCESS_READ.into(),
             None,
             30,
+            false,
         )
         .await
         .unwrap();

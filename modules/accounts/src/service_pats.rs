@@ -54,6 +54,14 @@ fn validate_pat_resource(resource: Option<String>) -> Result<Option<String>, Err
     Ok(Some(trimmed.to_string()))
 }
 
+/// The report right needs a token limited to one repository; a wildcard or no resource is refused.
+fn validate_pat_report(report: bool, resource: Option<&str>) -> Result<(), Error> {
+    if report && !resource.is_some_and(lorehubapi::is_repository_resource_id) {
+        return Err(Error::invalid("a pat that reports must be limited to one repository"));
+    }
+    Ok(())
+}
+
 fn validate_pat_ttl(expires_in_days: u32) -> Result<i32, Error> {
     if !(accountsapi::MIN_PAT_TTL_DAYS..=accountsapi::MAX_PAT_TTL_DAYS).contains(&expires_in_days) {
         return Err(Error::invalid("invalid pat expiry"));
@@ -69,6 +77,7 @@ impl Service {
         access: String,
         resource: Option<String>,
         expires_in_days: u32,
+        report: bool,
     ) -> Result<accountsapi::CreatedPat, Error> {
         let pid = identity
             .user_id()
@@ -76,6 +85,7 @@ impl Service {
         let name = validate_pat_name(&name)?;
         validate_pat_access(&access)?;
         let resource = validate_pat_resource(resource)?;
+        validate_pat_report(report, resource.as_deref())?;
         let expires_in_days = validate_pat_ttl(expires_in_days)?;
         self.refuse_agent(pid).await?;
         let (token, prefix, secret_hash) = generate_pat_secret();
@@ -98,6 +108,7 @@ impl Service {
                     scope_access: &access,
                     scope_resource: resource.as_deref(),
                     expires_in_days,
+                    report,
                 },
             )
             .await
@@ -139,5 +150,27 @@ impl Service {
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(accountsapi::RevokeResult { revoked })
+    }
+}
+
+#[async_trait::async_trait]
+impl accountsapi::ReportTokens for Service {
+    async fn check_report_token(&self, token: String, resource_id: String) -> Result<String, Error> {
+        let refused = || Error::unauthorized(accountsapi::REPORT_TOKEN_REFUSED);
+        if !token.starts_with(accountsapi::PAT_PREFIX)
+            || token.len() > accountsapi::MAX_OPAQUE_TOKEN_BYTES
+            || !lorehubapi::is_repository_resource_id(&resource_id)
+        {
+            return Err(refused());
+        }
+        let secret_hash = Sha256::digest(token.as_bytes());
+        self.store
+            .use_report_pat(secret_hash.as_slice(), &resource_id)
+            .await
+            .map_err(|e| {
+                tracing::warn!(err = %e, "report token check could not reach the store");
+                Error::unavailable("report token check unavailable")
+            })?
+            .ok_or_else(refused)
     }
 }

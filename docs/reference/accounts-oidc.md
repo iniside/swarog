@@ -222,6 +222,23 @@ a client (a token with `is_service_account` is a client's), or no subject for an
 and the row are read from the store on every call, not from the gateway's 5 s pull; an unreadable store is
 `Unavailable`.
 
+## Personal access tokens
+
+A user creates one on the profile page (`accounts.createPat`): access `read` or `write`, all repositories or one
+`resource` (a repository's is `urc-<32 hex id>`, `lorehubapi::repository_resource_id`), 1 to 365 days, shown once.
+`POST /token` with the token exchange grant, the token as `subject_token` and `subject_token_type`
+`urn:swarog:params:oauth:token-type:pat` trades it for an exchanged token whose actions are cut down to its access
+and to what its owner holds at that moment.
+
+**The report right.** With `report: true` the token may also report build statuses. It is off when the field is
+absent, needs a `resource` naming exactly one repository (else `Invalid`, the wildcard `urc-*` too), and changes
+nothing in an exchanged token. A module whose caller sends such a token in the request asks accounts' wire-only
+`accountsapi::ReportTokens` (`check_report_token(token, resource_id)`): the answer is the owner's user id, and
+`last_used_at` becomes now. An unknown, expired or revoked token, one without the right, one for another resource
+(compared exactly) and one of a suspended owner all answer the same `Unauthorized` `REPORT_TOKEN_REFUSED`; an
+unreadable store is `Unavailable`. accounts does not say what the owner may do on the repository now: the caller asks
+authz.
+
 ## Linking a login
 
 `Auth::link` verifies the federated credential first, then `Service::link_identity` refuses an agent

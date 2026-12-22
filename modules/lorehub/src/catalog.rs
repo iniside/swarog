@@ -89,8 +89,6 @@ pub(crate) const RESOURCE_TEMPLATE_VAR: &str = "LORE_RESOURCE_TEMPLATE";
 /// The resource server's root domains, comma-separated, which every token for it carries so a
 /// Lore client sends it to hosts under them.
 pub(crate) const ROOT_DOMAINS_VAR: &str = "LORE_ROOT_DOMAINS";
-/// How a Lore server names a repository in a token.
-pub(crate) const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
 /// How a Lore server names every repository in a token.
 pub(crate) const RESOURCE_WILDCARD: &str = "urc-*";
 
@@ -147,7 +145,7 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
     let mut server = ResourceServer {
         audience,
         resource_template,
-        resource_id_template: RESOURCE_ID_TEMPLATE.into(),
+        resource_id_template: lorehubapi::RESOURCE_ID_TEMPLATE.into(),
         resource_wildcard: RESOURCE_WILDCARD.into(),
         required_action: READ.into(),
         actions: ACTIONS

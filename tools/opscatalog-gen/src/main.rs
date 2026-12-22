@@ -97,6 +97,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             accountsapi::profile_rpc::describe(),
         ),
         (
+            "accountsapi::report_tokens_rpc",
+            accountsapi::report_tokens_rpc::route_bindings(),
+            accountsapi::report_tokens_rpc::describe(),
+        ),
+        (
             "accountsapi::service_tokens_rpc",
             accountsapi::service_tokens_rpc::route_bindings(),
             accountsapi::service_tokens_rpc::describe(),

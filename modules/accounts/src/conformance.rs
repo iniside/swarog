@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use accountsapi::{
-    AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ServiceTokens as _,
-    TokenVerifier as _,
+    AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ReportTokens as _,
+    ServiceTokens as _, TokenVerifier as _,
 };
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
@@ -825,6 +825,7 @@ pub fn conformance_create_pat_name_rejected(len: usize) -> bool {
             accountsapi::PAT_ACCESS_READ.to_string(),
             None,
             30,
+            false,
         )
         .await
         .map(drop)
@@ -843,11 +844,36 @@ pub fn conformance_create_pat_resource_rejected(len: usize) -> bool {
             accountsapi::PAT_ACCESS_READ.to_string(),
             Some("a".repeat(len)),
             30,
+            false,
         )
         .await
         .map(drop)
     });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "pat resource too long")
+}
+
+/// `ReportTokens::check_report_token` itself on the dead store: true iff it answers the one
+/// refusal; a request past every check reaches the store as `Unavailable`.
+fn report_token_refused(token: String, resource_id: String) -> bool {
+    let outcome = on_dead_service(|svc| async move { svc.check_report_token(token, resource_id).await });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Unauthorized)
+}
+
+/// `accountsapi::MAX_OPAQUE_TOKEN_BYTES`, executed through `ReportTokens::check_report_token` with a
+/// token of exactly `len` bytes that carries the PAT prefix.
+#[doc(hidden)]
+pub fn conformance_report_token_rejected(len: usize) -> bool {
+    report_token_refused(
+        format!("{:a<len$}", accountsapi::PAT_PREFIX),
+        format!("urc-{}", "0".repeat(32)),
+    )
+}
+
+/// `lorehubapi::RESOURCE_ID_BYTES`, an exact length, executed through
+/// `ReportTokens::check_report_token` with a resource id of `len` bytes.
+#[doc(hidden)]
+pub fn conformance_report_resource_id_rejected(len: usize) -> bool {
+    report_token_refused(format!("{}x", accountsapi::PAT_PREFIX), format!("{:0<len$}", "urc-"))
 }
 
 /// `accounts.revokePat`'s `pat_id` exact canonical UUID check, executed through

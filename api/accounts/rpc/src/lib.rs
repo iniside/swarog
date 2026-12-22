@@ -27,6 +27,7 @@ accountsapi::accounts_directory_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_client_directory_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_token_verifier_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_service_tokens_meta!(rpc_macro::generate_glue);
+accountsapi::accounts_report_tokens_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_agent_accounts_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_agents_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_profile_meta!(rpc_macro::generate_glue);
@@ -49,6 +50,8 @@ accountsapi::accounts_profile_meta!(rpc_macro::generate_glue);
 ///     check a resource server's module verifies its callers through; no route bindings either,
 ///   - `accounts.service_tokens` — the [`ServiceTokens`] client, the wire-only service-token mint
 ///     a module calling a resource server as a confidential client uses; no route bindings either,
+///   - `accounts.report_tokens` — the [`ReportTokens`] client, the wire-only check of a token that
+///     reports build statuses; no route bindings either,
 ///   - `accounts.agent_accounts` — the [`AgentAccounts`] client, PLUS its ops' `route_bindings()`
 ///     into the gateway slots, as for `accounts.auth`,
 ///   - `accounts.agents` — the [`Agents`] client, the wire-only agent-to-parent lookup a resource
@@ -61,6 +64,7 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
         Box::new(|ctx, caller| agents_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| token_verifier_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| service_tokens_rpc::provide_remote(ctx.registry(), caller)),
+        Box::new(|ctx, caller| report_tokens_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| {
             auth_rpc::provide_remote(ctx.registry(), caller);
             for rb in auth_rpc::route_bindings() {
@@ -118,6 +122,9 @@ mod token_verifier_tests;
 
 #[cfg(test)]
 mod service_tokens_tests;
+
+#[cfg(test)]
+mod report_tokens_tests;
 
 #[cfg(test)]
 mod agent_accounts_tests;

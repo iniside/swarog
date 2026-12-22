@@ -58,6 +58,9 @@ pub const MAX_PAT_TTL_DAYS: u32 = 365;
 /// Prefix of every Personal Access Token secret.
 pub const PAT_PREFIX: &str = "lore_pat_";
 
+/// The message of the one refusal [`ReportTokens::check_report_token`] answers, whatever the reason.
+pub const REPORT_TOKEN_REFUSED: &str = "report token refused";
+
 /// Personal Access Token access level permitting read and presign operations.
 pub const PAT_ACCESS_READ: &str = "read";
 
@@ -500,6 +503,21 @@ pub trait ServiceTokens: Send + Sync {
     ) -> Result<ServiceToken, Error>;
 }
 
+/// Checks a Personal Access Token that reports build statuses, for a module whose caller sends one in
+/// the request instead of signing in. WIRE-ONLY, like [`Directory`]: no `#[http]`.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait ReportTokens: Send + Sync {
+    /// The user id of the owner of `token`, when it is a live Personal Access Token with the report
+    /// right, limited to exactly `resource_id`, and its owner is not suspended; the token's
+    /// `last_used_at` is then now. Every other token is the one `Unauthorized`
+    /// [`REPORT_TOKEN_REFUSED`]; a store that cannot be read is `Unavailable`. What the owner may do
+    /// on the resource now is the caller's to ask authz. A replay only stamps the use again, hence
+    /// `#[retry_safe]`.
+    #[retry_safe]
+    async fn check_report_token(&self, token: String, resource_id: String) -> Result<String, Error>;
+}
+
 /// The verification state of user access tokens, which a verifier pulls and refreshes.
 /// WIRE-ONLY: no leading `Identity` and no `#[http]`; it rides the internal mTLS edge.
 #[rpc(prefix = "accounts")]
@@ -788,6 +806,8 @@ pub struct PatSummary {
     pub prefix: String,
     pub access: String,
     pub resource: Option<String>,
+    /// Whether the token may report build statuses on `resource`.
+    pub report: bool,
     pub created_at: String,
     pub expires_at: String,
     pub last_used_at: Option<String>,
@@ -824,6 +844,8 @@ pub trait Profile: Send + Sync {
     async fn revoke_session(&self, identity: Identity, family_id: String) -> Result<RevokeResult, Error>;
 
     /// Creates a Personal Access Token for the calling user, revealing its secret once. 201.
+    /// `report` lets it report build statuses ([`ReportTokens`]); it needs a `resource` naming one
+    /// Lore repository, else `Invalid`, and a body without it creates a token without the right.
     #[http(verb = "POST", path = "/accounts/pats", auth = "user", success = 201)]
     async fn create_pat(
         &self,
@@ -832,6 +854,7 @@ pub trait Profile: Send + Sync {
         access: String,
         resource: Option<String>,
         expires_in_days: u32,
+        report: bool,
     ) -> Result<CreatedPat, Error>;
 
     /// Lists the calling user's non-revoked Personal Access Tokens. 200.

@@ -161,6 +161,8 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         exposure,
     };
     let mut rows = vec![
+        (key("accounts.checkReportToken", "resource_id", Wire), Validated { cap: lorehubapi::RESOURCE_ID_BYTES, basis: "ReportTokens::check_report_token accepts only what lorehubapi::is_repository_resource_id does, a repository's resource id of exactly lorehubapi::RESOURCE_ID_BYTES bytes, and answers its one refusal, Unauthorized, for anything else before the store is asked. The \"accounts check report token resource id\" CapCase drives check_report_token ITSELF against a pool that cannot connect, so an exact id reaches the store and answers Unavailable and any other length Unauthorized" }),
+        (key("accounts.checkReportToken", "token", Wire), Validated { cap: accountsapi::MAX_OPAQUE_TOKEN_BYTES, basis: "ReportTokens::check_report_token refuses a token over accountsapi::MAX_OPAQUE_TOKEN_BYTES with its one refusal, Unauthorized, before the token is hashed or the store asked; the token itself is never bound to a statement. The \"accounts check report token\" CapCase drives check_report_token ITSELF against a pool that cannot connect, so at the cap it answers Unavailable and over it Unauthorized" }),
         (key("accounts.createAgent", "displayName", External), Validated { cap: accountsapi::MAX_DISPLAY_NAME_BYTES, basis: "accounts::display_name_within_cap is checked in AgentAccounts::create_agent right after the caller identity, before the transaction opens, the same validator Service::register applies. The \"accounts create agent display name\" CapCase drives create_agent ITSELF against a pool that cannot connect, so at the cap the name reaches the store and answers Internal and over it the guard answers Invalid first" }),
         (key("accounts.createGuest", "clientId", External), Validated { cap: accountsapi::MAX_CLIENT_ID_BYTES, basis: "accounts::client_id_within_cap is the first check of Service::create_guest, before a guest ticket is minted or the store is touched, so an over-cap id is never bound to a statement; it answers the same Unauthorized(\"invalid client\") an unknown client gets. The \"accounts create guest client id\" CapCase drives Service::create_guest itself against a pool that cannot connect, so the Unauthorized it asserts is reachable only ahead of the store: with the guard deleted an over-cap id reaches the store and answers another status instead" }),
         (key("accounts.createPat", "access", External), Opaque { rationale: "a closed vocabulary, not free text: accounts::service_pats::validate_pat_access accepts only accountsapi::PAT_ACCESS_READ (\"read\") or accountsapi::PAT_ACCESS_WRITE (\"write\") and refuses anything else with Status::Invalid(\"invalid pat access scope\") before any store work, never echoing the caller's bytes" }),
@@ -1246,6 +1248,24 @@ fn accounts() -> Entry {
                         credential: None,
                         proves: &[("accounts.createPat", "resource")],
                         probe: Arc::new(accounts::conformance::conformance_create_pat_resource_rejected),
+                    },
+                    CapCase {
+                        name: "accounts check report token",
+                        cap: accountsapi::MAX_OPAQUE_TOKEN_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("accounts.checkReportToken", "token")],
+                        probe: Arc::new(accounts::conformance::conformance_report_token_rejected),
+                    },
+                    CapCase {
+                        name: "accounts check report token resource id",
+                        cap: lorehubapi::RESOURCE_ID_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("accounts.checkReportToken", "resource_id")],
+                        probe: Arc::new(accounts::conformance::conformance_report_resource_id_rejected),
                     },
                     CapCase {
                         name: "accounts revoke pat id",

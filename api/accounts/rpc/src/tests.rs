@@ -116,7 +116,7 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
 
 #[test]
 fn registry_key_is_the_key_provide_remote_uses() {
-    use accountsapi::{Agents, ClientDirectory, Directory, Profile, ServiceTokens, TokenVerifier};
+    use accountsapi::{Agents, ClientDirectory, Directory, Profile, ReportTokens, ServiceTokens, TokenVerifier};
 
     // Each generated `REGISTRY_KEY` is the key `registry::key(prefix, snake_trait)` builds.
     assert_eq!(accountsapi::auth_rpc::REGISTRY_KEY, registry::key("accounts", "auth"));
@@ -139,6 +139,10 @@ fn registry_key_is_the_key_provide_remote_uses() {
     assert_eq!(
         accountsapi::service_tokens_rpc::REGISTRY_KEY,
         registry::key("accounts", "service_tokens")
+    );
+    assert_eq!(
+        accountsapi::report_tokens_rpc::REGISTRY_KEY,
+        registry::key("accounts", "report_tokens")
     );
     assert_eq!(
         accountsapi::agent_accounts_rpc::REGISTRY_KEY,
@@ -173,6 +177,9 @@ fn registry_key_is_the_key_provide_remote_uses() {
         .is_some());
     assert!(reg
         .try_require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg
+        .try_require::<dyn ReportTokens>(accountsapi::report_tokens_rpc::REGISTRY_KEY)
         .is_some());
     assert!(reg
         .try_require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY)

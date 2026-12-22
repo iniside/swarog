@@ -25,6 +25,7 @@ dependencies = [
  "ipnet",
  "jsonwebtoken",
  "lifecycle",
+ "lorehubapi",
  "minijinja",
  "opsapi",
  "rand 0.8.6",

@@ -87,8 +87,9 @@ impl accountsapi::Profile for Service {
         access: String,
         resource: Option<String>,
         expires_in_days: u32,
+        report: bool,
     ) -> Result<accountsapi::CreatedPat, Error> {
-        self.create_pat_op(identity, name, access, resource, expires_in_days)
+        self.create_pat_op(identity, name, access, resource, expires_in_days, report)
             .await
     }
 

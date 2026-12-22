@@ -24,6 +24,8 @@ edge = { workspace = true }
 accountsapi = { workspace = true }
 accountsrpc = { workspace = true }
 accountsevents = { workspace = true }
+# The shape of a repository's `resource_id`, which a personal access token that reports must name.
+lorehubapi = { workspace = true }
 # The authz query a token exchange asks, taken by try_require.
 authzapi = { workspace = true }
 # The scheduler's event CONTRACT crate only (any module may import an events crate):
