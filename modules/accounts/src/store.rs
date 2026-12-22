@@ -9,6 +9,7 @@ use sqlx::{PgConnection, PgPool};
 
 mod agents;
 pub(crate) mod customer;
+mod passwords;
 mod pats;
 mod profile;
 mod sessions;

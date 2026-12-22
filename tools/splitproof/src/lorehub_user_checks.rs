@@ -87,7 +87,7 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::Code;
 
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
-use crate::{friends_user, pass_nonce, Ctx, Proof};
+use crate::{friends_user, pass_nonce, Ctx, Proof, USER_PASSWORD};
 
 const KIND: &str = "lorehub";
 /// The `X-Forwarded-For` client of the pass's hosted sign-in, from TEST-NET-3 and used by no
@@ -201,7 +201,7 @@ async fn checks(
     let email = format!("lu-{nonce}@test.local");
     let display = format!("LuA{nonce}");
     let user = friends_user(ctx, front, &email, &display).await?;
-    let login = login_access_token(ctx, front, &cli, &email, "pw", nonce, SIGN_IN_CLIENT).await?;
+    let login = login_access_token(ctx, front, &cli, &email, USER_PASSWORD, nonce, SIGN_IN_CLIENT).await?;
     let login_aud = s(&jwt_parts(&login).1, "aud");
     if login_aud != PROOF_LORE_LOGIN_AUDIENCE {
         bail!("fixture: the Lore CLI login token's aud is {login_aud:?}, not {PROOF_LORE_LOGIN_AUDIENCE}");

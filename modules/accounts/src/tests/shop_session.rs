@@ -12,6 +12,7 @@ use crate::web::shop::{self, ShopConfig, MARKER_HEADER, REFRESH_COOKIE};
 
 const ORIGIN: &str = "https://shop.test";
 const AGENT: &str = "KovanBrowser/1.0";
+const ROUTES: [&str; 6] = ["register", "login", "guest", "refresh", "logout", "password"];
 
 fn config(client_id: &str) -> ShopConfig {
     ShopConfig::parse(
@@ -41,17 +42,22 @@ async fn serve_router(app: axum::Router) -> String {
     format!("http://{addr}")
 }
 
-async fn serve_for(svc: &Arc<Service>, client_id: &str, burst: u32) -> String {
+pub(super) async fn serve_for(svc: &Arc<Service>, client_id: &str, burst: u32) -> String {
     let limiter = crate::web::LoginLimiter::new(bucket(burst), Vec::new());
     serve_router(shop::router(svc.clone(), true, limiter, config(client_id))).await
 }
 
-async fn serve(svc: &Arc<Service>) -> String {
+pub(super) async fn serve(svc: &Arc<Service>) -> String {
     serve_for(svc, TEST_CLIENT_ID, 1000).await
 }
 
 /// A request the guard lets through, with `cookie` when the browser holds one.
-fn request(base: &str, route: &str, cookie: Option<&str>, body: serde_json::Value) -> reqwest::RequestBuilder {
+pub(super) fn request(
+    base: &str,
+    route: &str,
+    cookie: Option<&str>,
+    body: serde_json::Value,
+) -> reqwest::RequestBuilder {
     let req = client()
         .post(format!("{base}/accounts/session/{route}"))
         .header("origin", ORIGIN)
@@ -64,20 +70,20 @@ fn request(base: &str, route: &str, cookie: Option<&str>, body: serde_json::Valu
     }
 }
 
-async fn post(base: &str, route: &str, cookie: Option<&str>, body: serde_json::Value) -> Answer {
+pub(super) async fn post(base: &str, route: &str, cookie: Option<&str>, body: serde_json::Value) -> Answer {
     Answer::read(request(base, route, cookie, body).send().await.unwrap()).await
 }
 
-struct Answer {
-    status: u16,
+pub(super) struct Answer {
+    pub(super) status: u16,
     /// The `Set-Cookie` line of the refresh cookie, empty without one.
-    cookie: String,
+    pub(super) cookie: String,
     retry_after: bool,
-    text: String,
+    pub(super) text: String,
 }
 
 impl Answer {
-    async fn read(resp: reqwest::Response) -> Answer {
+    pub(super) async fn read(resp: reqwest::Response) -> Answer {
         let has_cookie = resp.headers().contains_key("set-cookie");
         Answer {
             status: resp.status().as_u16(),
@@ -91,22 +97,22 @@ impl Answer {
         }
     }
 
-    fn json(&self) -> serde_json::Value {
+    pub(super) fn json(&self) -> serde_json::Value {
         serde_json::from_str(&self.text).unwrap_or_default()
     }
 
-    fn field(&self, name: &str) -> String {
+    pub(super) fn field(&self, name: &str) -> String {
         self.json()[name].as_str().unwrap_or_default().to_string()
     }
 
     /// The refresh token inside the cookie.
-    fn refresh(&self) -> String {
+    pub(super) fn refresh(&self) -> String {
         let value = self.cookie.split(';').next().unwrap_or_default();
         value.split_once('=').map(|(_, v)| v.to_string()).unwrap_or_default()
     }
 
     /// The session (token family) of the access token.
-    fn sid(&self) -> String {
+    pub(super) fn sid(&self) -> String {
         unverified_claims(&self.field("token"))["sid"]
             .as_str()
             .unwrap()
@@ -114,23 +120,23 @@ impl Answer {
     }
 }
 
-fn email() -> String {
+pub(super) fn email() -> String {
     format!("shop-{}@test.local", suffix()).to_lowercase()
 }
 
-async fn register(base: &str, email: &str) -> Answer {
+pub(super) async fn register(base: &str, email: &str) -> Answer {
     let answer = post(
         base,
         "register",
         None,
-        json!({ "email": email, "password": "pw", "display_name": "Ann" }),
+        json!({ "email": email, "password": PW, "display_name": "Ann" }),
     )
     .await;
     assert_eq!(answer.status, 200, "{}", answer.text);
     answer
 }
 
-async fn family_exists(pool: &PgPool, sid: &str) -> bool {
+pub(super) async fn family_exists(pool: &PgPool, sid: &str) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts.token_families WHERE id = $1::uuid)")
         .bind(sid)
         .fetch_one(pool)
@@ -203,7 +209,7 @@ async fn init_mounts_the_routes_only_when_configured() {
             .unwrap();
         let base = serve_router(ctx.take_router()).await;
         if status == 404 {
-            for route in ["register", "login", "guest", "refresh", "logout"] {
+            for route in ROUTES {
                 assert_eq!(post(&base, route, None, json!({})).await.status, 404, "{route}");
             }
         }
@@ -220,7 +226,7 @@ async fn the_guard_refuses_a_foreign_origin_a_missing_marker_and_a_form() {
     let base = serve(&svc).await;
     let email = email();
     let user = register(&base, &email).await;
-    let body = json!({ "email": email, "password": "pw" }).to_string();
+    let body = json!({ "email": email, "password": PW }).to_string();
     let send = |route: &str, headers: Vec<(&'static str, &'static str)>, body: String| {
         let mut req = client().post(format!("{base}/accounts/session/{route}")).body(body);
         for (name, value) in headers {
@@ -232,7 +238,7 @@ async fn the_guard_refuses_a_foreign_origin_a_missing_marker_and_a_form() {
     const MARK: (&str, &str) = (MARKER_HEADER, "1");
     const FROM: (&str, &str) = ("origin", ORIGIN);
     let mut answers = Vec::new();
-    for route in ["register", "login", "guest", "refresh", "logout"] {
+    for route in ROUTES {
         for (what, headers, status) in [
             ("no origin", vec![JSON, MARK], 403),
             (
@@ -313,7 +319,7 @@ async fn a_sign_in_sets_the_cookie_and_the_session_says_what_it_is() {
     let base = serve(&svc).await;
     let email = email();
     let registered = register(&base, &email).await;
-    let login = post(&base, "login", None, json!({ "email": email, "password": "pw" })).await;
+    let login = post(&base, "login", None, json!({ "email": email, "password": PW })).await;
     let guest = post(&base, "guest", None, json!({})).await;
     let user = registered.field("user_id");
     let sessions = svc.list_sessions(Identity::user(&user)).await.unwrap();
@@ -380,23 +386,27 @@ async fn the_email_never_becomes_the_public_name() {
     let email = email();
     let mut refused = Vec::new();
     for name in [email.to_uppercase(), format!("me <{email}>"), "a\u{7}b".into()] {
-        let body = json!({ "email": email, "password": "pw", "display_name": name });
+        let body = json!({ "email": email, "password": PW, "display_name": name });
         refused.push(post(&base, "register", None, body).await.status);
     }
-    let not_an_email = post(&base, "register", None, json!({ "email": "ann", "password": "pw" })).await;
+    let mut not_emails = Vec::new();
+    for bad in ["ann", "a@x..io", "a\u{200b}@x.io"] {
+        let body = json!({ "email": bad, "password": PW });
+        not_emails.push(post(&base, "register", None, body).await.status);
+    }
     let unnamed = post(
         &base,
         "register",
         None,
-        json!({ "email": email, "password": "pw", "display_name": "  " }),
+        json!({ "email": email, "password": PW, "display_name": "  " }),
     )
     .await;
-    let taken = post(&base, "register", None, json!({ "email": email, "password": "pw" })).await;
+    let taken = post(&base, "register", None, json!({ "email": email, "password": PW })).await;
     let user = unnamed.field("user_id");
     let handle = handle_of(&svc, &user).await;
     cleanup_user(&pool, &user).await;
     assert_eq!(refused, [400, 400, 400]);
-    assert_eq!(not_an_email.status, 400);
+    assert_eq!(not_emails, [400, 400, 400]);
     assert!(handle.starts_with("customer:"), "{handle}");
     assert_eq!(taken.status, 409);
 }
@@ -405,7 +415,7 @@ async fn the_email_never_becomes_the_public_name() {
 async fn closed_registration_is_a_404_here_too() {
     let svc = super::registration_gate::gated_service(false);
     let base = serve(&svc).await;
-    let answer = post(&base, "register", None, json!({ "email": email(), "password": "pw" })).await;
+    let answer = post(&base, "register", None, json!({ "email": email(), "password": PW })).await;
     assert_eq!((answer.status, answer.cookie.as_str()), (404, ""));
 }
 
@@ -455,7 +465,7 @@ async fn signing_out_ends_the_session_and_a_revoked_one_cannot_refresh() {
     let email = email();
     let first = register(&base, &email).await;
     let user = first.field("user_id");
-    let second = post(&base, "login", None, json!({ "email": email, "password": "pw" })).await;
+    let second = post(&base, "login", None, json!({ "email": email, "password": PW })).await;
     let revoked = svc.revoke_session(Identity::user(&user), second.sid()).await.unwrap();
     let after_revoke = post(&base, "refresh", Some(&second.refresh()), json!({})).await;
     let out = post(&base, "logout", Some(&first.refresh()), json!({})).await;
@@ -499,7 +509,7 @@ async fn a_new_sign_in_ends_the_session_the_browser_held() {
     let held = guest.refresh();
     let wrong = post(&base, "login", Some(&held), json!({ "email": email, "password": "no" })).await;
     let kept = family_exists(&pool, &guest.sid()).await;
-    let login = post(&base, "login", Some(&held), json!({ "email": email, "password": "pw" })).await;
+    let login = post(&base, "login", Some(&held), json!({ "email": email, "password": PW })).await;
     let ended = !family_exists(&pool, &guest.sid()).await;
     let others = family_exists(&pool, &user.sid()).await && family_exists(&pool, &login.sid()).await;
     cleanup_user(&pool, &user.field("user_id")).await;
@@ -517,7 +527,7 @@ async fn a_client_that_cannot_refresh_mints_nothing() {
     let grantless = insert_client(&pool, &[PASSWORD_GRANT, GUEST_GRANT]).await;
     let base = serve_for(&svc, &grantless, 1000).await;
     let email = email();
-    let register = post(&base, "register", None, json!({ "email": email, "password": "pw" })).await;
+    let register = post(&base, "register", None, json!({ "email": email, "password": PW })).await;
     let guest = post(&base, "guest", None, json!({})).await;
     let left = svc.store.password_identity(&email).await.unwrap().is_some();
     delete_client(&pool, &grantless).await;
@@ -551,6 +561,7 @@ async fn the_routes_share_the_sign_in_bucket() {
         ("guest", None, json!({})),
         ("refresh", Some(&cookie), json!({})),
         ("logout", Some(&cookie), json!({})),
+        ("password", None, json!({})),
     ] {
         let answer = post(&base, route, cookie.map(String::as_str), body).await;
         empty.push((route, answer.status, answer.retry_after, answer.cookie));
@@ -594,6 +605,43 @@ impl tracing::Subscriber for Logs {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
+/// What is traced on this thread until the guard drops.
+fn captured_logs() -> (Arc<Mutex<String>>, impl Sized) {
+    let logs = Arc::new(Mutex::new(String::new()));
+    let subscriber = tracing::subscriber::set_default(Logs(logs.clone()));
+    // With one dispatcher alive, tracing asks the thread that first meets a log line, which may be another
+    // test's with no subscriber, and never enables that line here. With two it asks both of these.
+    let second = tracing::Dispatch::new(Logs(logs.clone()));
+    tracing::callsite::rebuild_interest_cache();
+    (logs, (subscriber, second))
+}
+
+/// A refresh answers 401 whatever the reason; when the shop's client lost a grant, the log says so.
+#[tokio::test]
+async fn a_refresh_the_client_cannot_do_is_logged() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let shop_client = insert_client(&pool, &[PASSWORD_GRANT, GUEST_GRANT, REFRESH_TOKEN]).await;
+    let base = serve_for(&svc, &shop_client, 1000).await;
+    let guest = post(&base, "guest", None, json!({})).await;
+    let (logs, subscriber) = captured_logs();
+    let unknown = post(&base, "refresh", Some(&store::new_token()), json!({})).await;
+    let healthy = logs.lock().unwrap().contains("ACCOUNTS_SHOP_CLIENT_ID");
+    sqlx::query("UPDATE accounts.oidc_clients SET grant_types = array_remove(grant_types, $2) WHERE client_id = $1")
+        .bind(&shop_client)
+        .bind(REFRESH_TOKEN)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = post(&base, "refresh", Some(&guest.refresh()), json!({})).await;
+    drop(subscriber);
+    cleanup_user(&pool, &guest.field("user_id")).await;
+    delete_client(&pool, &shop_client).await;
+    assert_eq!((unknown.status, refused.status), (401, 401));
+    assert!(!healthy, "a client that can refresh is not blamed");
+    assert!(logs.lock().unwrap().contains("ACCOUNTS_SHOP_CLIENT_ID"));
+}
+
 /// Invariant 1 over one session's life, failures included: no body and no log line holds a refresh
 /// token, and no log line the password. The runtime is this one thread, so the server's lines are caught.
 #[tokio::test]
@@ -601,13 +649,8 @@ async fn no_answer_and_no_log_holds_a_refresh_token() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(&svc).await;
-    let logs = Arc::new(Mutex::new(String::new()));
-    let subscriber = tracing::subscriber::set_default(Logs(logs.clone()));
-    // With one dispatcher alive, tracing asks the thread that first meets a log line, which may be another
-    // test's with no subscriber, and never enables that line here. With two it asks both of these.
-    let _second = tracing::Dispatch::new(Logs(logs.clone()));
-    tracing::callsite::rebuild_interest_cache();
-    let (email, password) = (email(), format!("Pw-{}", suffix()));
+    let (logs, subscriber) = captured_logs();
+    let (email, password) = (email(), format!("Old-Pw1-{}", suffix()));
     let credentials = json!({ "email": email, "password": password });
     let registered = post(&base, "register", None, credentials.clone()).await;
     let login = post(&base, "login", Some(&registered.refresh()), credentials).await;
@@ -616,21 +659,29 @@ async fn no_answer_and_no_log_holds_a_refresh_token() {
     set_used_at_offset(&pool, &login.refresh(), -31.0).await;
     let replay = post(&base, "refresh", Some(&login.refresh()), json!({})).await;
     let out = post(&base, "logout", Some(&guest.refresh()), json!({})).await;
+    let new_password = format!("New-Pw1-{}", suffix());
+    let body = json!({ "current_password": password, "new_password": new_password });
+    let again = post(&base, "login", None, json!({ "email": email, "password": password })).await;
+    let changed = request(&base, "password", Some(&again.refresh()), body).bearer_auth(again.field("token"));
+    let changed = Answer::read(changed.send().await.unwrap()).await;
     drop(subscriber);
     cleanup_user(&pool, &registered.field("user_id")).await;
     cleanup_user(&pool, &guest.field("user_id")).await;
 
-    let answers = [&registered, &login, &guest, &refreshed, &replay, &out];
-    assert_eq!(answers.map(|a| a.status), [200, 200, 200, 200, 401, 204]);
+    let answers = [&registered, &login, &guest, &refreshed, &replay, &out, &again, &changed];
+    assert_eq!(answers.map(|a| a.status), [200, 200, 200, 200, 401, 204, 200, 200]);
     let logs = logs.lock().unwrap();
     assert!(
         logs.contains("accounts.refresh_tokens"),
         "the server's lines are caught"
     );
-    for secret in [&registered, &login, &guest, &refreshed].map(Answer::refresh) {
+    for secret in [&registered, &login, &guest, &refreshed, &again, &changed].map(Answer::refresh) {
         assert_eq!(secret.len(), 43);
         assert!(!logs.contains(&secret), "a log line holds a refresh token");
         assert!(answers.iter().all(|a| !a.text.contains(&secret)));
     }
-    assert!(!logs.contains(&password), "a log line holds the password");
+    assert!(
+        !logs.contains(&password) && !logs.contains(&new_password),
+        "a log line holds a password"
+    );
 }

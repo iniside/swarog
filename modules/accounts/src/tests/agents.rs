@@ -4,7 +4,7 @@ use crate::store::{AgentInsert, SUSPENDED_BY_PARENT};
 async fn parent(svc: &Service, name: &str) -> String {
     svc.register(
         format!("agents-{name}-{}@test.local", suffix()),
-        "pw".into(),
+        PW.into(),
         name.into(),
         test_client(),
     )

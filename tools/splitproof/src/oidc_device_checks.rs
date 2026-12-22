@@ -74,7 +74,7 @@ use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::patient;
 use crate::characters_admin_checks::cut;
 use crate::oidc_code_checks::{count, create_client, jwt_parts, post_form, query, s, sign_in, Auth};
-use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
+use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof, USER_PASSWORD};
 
 const DEVICE_AUTHORIZATION: &str = "/accounts/oidc/device_authorization";
 const TOKEN: &str = "/accounts/oidc/token";
@@ -171,7 +171,7 @@ async fn checks(
 
     // The user, registered over the op path; the browser signs in with the same password.
     let email = format!("dg-{nonce}@test.local");
-    let password = format!("pw-{nonce}");
+    let password = format!("{USER_PASSWORD}-{nonce}");
     let register = serde_json::json!({ "email": email, "password": password, "displayName": "DgA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
     let pid = s(&reg, "user_id");

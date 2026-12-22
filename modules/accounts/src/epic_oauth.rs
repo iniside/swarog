@@ -268,7 +268,7 @@ fn invalid_client() -> Response {
 }
 
 /// Extracts the token from an `Authorization: Bearer <token>` header, or `None`.
-fn bearer(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<String> {
     let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     v.strip_prefix("Bearer ").map(str::to_string)
 }

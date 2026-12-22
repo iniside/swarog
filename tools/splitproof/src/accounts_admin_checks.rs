@@ -7,7 +7,7 @@ use sqlx::PgPool;
 use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::{fetch, patient};
 use crate::characters_admin_checks::{attr, attr_values, cut, table, text, toast};
-use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
+use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof, USER_PASSWORD};
 
 /// One login of the pass's user: its bearer, its refresh token and the refresh family both
 /// belong to, as `accounts.refresh_tokens` holds it.
@@ -74,8 +74,9 @@ async fn checks(
 ) -> Result<()> {
     let nonce = pass_nonce(tag);
     let email = format!("ar-{nonce}@test.local");
-    let register = serde_json::json!({ "email": email, "password": "pw", "displayName": "ArA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
-    let login = serde_json::json!({ "email": email, "password": "pw", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
+    let register = serde_json::json!({ "email": email, "password": USER_PASSWORD, "displayName": "ArA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
+    let login =
+        serde_json::json!({ "email": email, "password": USER_PASSWORD, "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (pid, a) = session(ctx, pool, front, "/accounts/register", register).await?;
     let (_, b) = session(ctx, pool, front, "/accounts/login", login.clone()).await?;
     let (_, c) = session(ctx, pool, front, "/accounts/login", login).await?;

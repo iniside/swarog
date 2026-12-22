@@ -5,14 +5,22 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 
 use crate::store::customer::CustomerRow;
-use crate::{account_suspended, email_within_cap, internal, normalize_email, Service};
+use crate::{account_suspended, email_within_cap, internal, normalize_email, store, Service};
+
+/// Whether `c` is a control character or one that shows nothing or reorders the text around it, such as a
+/// zero-width space or a right-to-left override.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
 
 /// Whether `s`, already normalised, is one bare email address: no name, list, quoting or space.
 pub(crate) fn is_email(s: &str) -> bool {
     let Some((local, domain)) = s.split_once('@') else {
         return false;
     };
-    let refused = |c: char| c.is_whitespace() || c.is_control() || "@<>()[]\\,;:\"".contains(c);
+    let refused = |c: char| c.is_whitespace() || is_hidden(c) || "@<>()[]\\,;:\"".contains(c);
     email_within_cap(s)
         && local.split('.').all(|part| !part.is_empty() && !part.contains(refused))
         && domain.split('.').all(|label| {
@@ -24,8 +32,10 @@ pub(crate) fn is_email(s: &str) -> bool {
 }
 
 fn text(field: &str, raw: &str, cap: usize) -> Result<String, Error> {
-    if raw.chars().any(char::is_control) {
-        return Err(Error::invalid(format!("{field} cannot contain control characters")));
+    if raw.chars().any(is_hidden) {
+        return Err(Error::invalid(format!(
+            "{field} cannot contain control or invisible characters"
+        )));
     }
     let value = raw.trim();
     if value.len() > cap {
@@ -69,11 +79,11 @@ impl CustomerRow {
 }
 
 impl Service {
-    /// The caller's row; an agent, which is no customer, is `Forbidden`.
-    async fn customer_row(&self, user_id: &str) -> Result<CustomerRow, Error> {
+    /// The caller's row, read on `db`; an agent, which is no customer, is `Forbidden`.
+    async fn customer_row(&self, db: impl sqlx::PgExecutor<'_>, user_id: &str) -> Result<CustomerRow, Error> {
         let row = self
             .store
-            .customer(user_id)
+            .customer(db, user_id)
             .await
             .map_err(internal)?
             .ok_or_else(user_not_found)?;
@@ -106,7 +116,7 @@ impl accountsapi::CustomerProfile for Service {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
-        let row = self.customer_row(pid).await?;
+        let row = self.customer_row(&self.store.pool, pid).await?;
         let sign_in = row.sign_in_email().map(str::to_string);
         let read_only = sign_in.is_some();
         let contact_email = sign_in.unwrap_or_else(|| row.contact_email.clone());
@@ -124,13 +134,18 @@ impl accountsapi::CustomerProfile for Service {
     async fn update_customer_profile(
         &self,
         identity: Identity,
-        details: CustomerDetails,
+        details: Option<CustomerDetails>,
     ) -> Result<CustomerProfileView, Error> {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
+        let details = details.ok_or_else(|| Error::invalid("details are required"))?;
         let mut details = checked(&details)?;
-        let row = self.customer_row(pid).await?;
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(pid) || !self.store.lock_user_row_tx(&mut tx, pid).await.map_err(internal)? {
+            return Err(user_not_found());
+        }
+        let row = self.customer_row(&mut *tx, pid).await?;
         if row.suspended {
             return Err(account_suspended());
         }
@@ -143,10 +158,10 @@ impl accountsapi::CustomerProfile for Service {
         }
         let verified_at = self
             .store
-            .save_customer(pid, &details)
+            .save_customer_tx(&mut tx, pid, &details)
             .await
-            .map_err(internal)?
-            .ok_or_else(user_not_found)?;
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
         Ok(view(sign_in.is_some(), details, verified_at))
     }
 }

@@ -30,7 +30,7 @@ async fn closed_registration_withholds_register_but_not_login() {
     let svc = gated_service(false);
 
     let e = svc
-        .register("a@x.io".into(), "pw".into(), "N".into(), test_client())
+        .register("a@x.io".into(), PW.into(), "N".into(), test_client())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound, "register is withheld when closed");
@@ -88,7 +88,7 @@ async fn ops_contributed_unconditionally_while_guard_rejects() {
     );
 
     let e = svc
-        .register("a@x.io".into(), "pw".into(), "N".into(), test_client())
+        .register("a@x.io".into(), PW.into(), "N".into(), test_client())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound);
@@ -111,7 +111,7 @@ async fn login_and_verify_access_work_without_open_registration() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("gate-{}@test.local", suffix());
     let sess = svc
-        .register(email.clone(), "pw".into(), "G".into(), test_client())
+        .register(email.clone(), PW.into(), "G".into(), test_client())
         .await
         .unwrap();
 
@@ -127,7 +127,7 @@ async fn login_and_verify_access_work_without_open_registration() {
         verifier: Arc::new(ArgonVerifier),
     });
 
-    let login = closed.login(email, "pw".into(), test_client()).await;
+    let login = closed.login(email, PW.into(), test_client()).await;
     let verified = closed.tokens.verify_access(&sess.token).await;
     cleanup_user(&pool, &sess.user_id).await;
 

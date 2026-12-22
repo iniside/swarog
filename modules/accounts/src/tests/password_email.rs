@@ -16,16 +16,16 @@ async fn mixed_case_register_then_lower_case_login_and_the_reverse() {
     let tag = suffix().to_ascii_lowercase();
 
     let upper = svc
-        .register(format!("A-{tag}@X.io"), "pw".into(), "Up".into(), test_client())
+        .register(format!("A-{tag}@X.io"), PW.into(), "Up".into(), test_client())
         .await
         .unwrap();
-    let upper_login = svc.login(format!("a-{tag}@x.io"), "pw".into(), test_client()).await;
+    let upper_login = svc.login(format!("a-{tag}@x.io"), PW.into(), test_client()).await;
 
     let lower = svc
-        .register(format!("b-{tag}@x.io"), "pw".into(), "Low".into(), test_client())
+        .register(format!("b-{tag}@x.io"), PW.into(), "Low".into(), test_client())
         .await
         .unwrap();
-    let lower_login = svc.login(format!(" B-{tag}@X.IO "), "pw".into(), test_client()).await;
+    let lower_login = svc.login(format!(" B-{tag}@X.IO "), PW.into(), test_client()).await;
     cleanup_user(&pool, &upper.user_id).await;
     cleanup_user(&pool, &lower.user_id).await;
 
@@ -47,11 +47,11 @@ async fn a_second_register_in_another_case_is_a_conflict() {
     let (_ctx, svc) = wired(&pool).await;
     let tag = suffix().to_ascii_lowercase();
     let first = svc
-        .register(format!("dup-{tag}@x.io"), "pw".into(), "Dup".into(), test_client())
+        .register(format!("dup-{tag}@x.io"), PW.into(), "Dup".into(), test_client())
         .await
         .unwrap();
     let second = svc
-        .register(format!("DUP-{tag}@X.io"), "pw".into(), "Dup".into(), test_client())
+        .register(format!("DUP-{tag}@X.io"), PW.into(), "Dup".into(), test_client())
         .await;
     cleanup_user(&pool, &first.user_id).await;
 

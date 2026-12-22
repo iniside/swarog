@@ -178,7 +178,7 @@ async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     let other = svc
         .register(
             format!("epic-browser-{}@test.local", suffix().to_ascii_lowercase()),
-            "pw".into(),
+            PW.into(),
             "Other".into(),
             test_client(),
         )
@@ -460,7 +460,7 @@ async fn the_json_epic_start_is_rate_limited_with_the_login_bucket() {
         .map(|v| v.to_str().unwrap().to_string());
     let form = client()
         .post(format!("{base}/accounts/oidc/login"))
-        .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
+        .form(&[("email", "a@x.io"), ("password", PW), ("csrf", "")])
         .send()
         .await
         .unwrap();
@@ -484,7 +484,7 @@ async fn a_hosted_form_post_drains_the_json_epic_start_bucket() {
 
     let form = client()
         .post(format!("{base}/accounts/oidc/login"))
-        .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
+        .form(&[("email", "a@x.io"), ("password", PW), ("csrf", "")])
         .send()
         .await
         .unwrap();
@@ -519,7 +519,7 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let other = svc
         .register(
             format!("epic-refused-{}@test.local", suffix().to_ascii_lowercase()),
-            "pw".into(),
+            PW.into(),
             "Other".into(),
             test_client(),
         )
@@ -717,7 +717,7 @@ async fn a_link_start_needs_no_client_id() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("epic-link-{}@test.local", suffix().to_lowercase());
     let session = svc
-        .register(email, "pw".into(), "EpicLink".into(), test_client())
+        .register(email, PW.into(), "EpicLink".into(), test_client())
         .await
         .unwrap();
     let oauth = mock_epic(&pool, &format!("epic-link-{}", suffix())).await;

@@ -359,7 +359,7 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
     let client = insert_client(&pool, &[accountsapi::grant_types::GUEST]).await;
     let email = format!("gonly-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email.clone(), "pw".into(), "GOnly".into(), test_client())
+        .register(email.clone(), PW.into(), "GOnly".into(), test_client())
         .await
         .unwrap();
 
@@ -371,7 +371,7 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
         ),
         Err(_) => None,
     };
-    let password = svc.login(email, "pw".into(), client.clone()).await;
+    let password = svc.login(email, PW.into(), client.clone()).await;
     if let Ok(m) = &minted {
         cleanup_user(&pool, &m.user_id).await;
     }

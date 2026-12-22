@@ -24,7 +24,7 @@ const OPERATOR: &str = "operator:ops";
 async fn parent(svc: &Service, name: &str) -> String {
     svc.register(
         format!("agent-ops-{name}-{}@test.local", suffix()),
-        "pw".into(),
+        PW.into(),
         name.into(),
         test_client(),
     )

@@ -12,7 +12,7 @@ use testdb::test_pool;
 
 use crate::device_codes::MAX_USER_AGENT_BYTES;
 use crate::store;
-use crate::tests::{cleanup_user, delete_client, suffix, test_client, wired};
+use crate::tests::{cleanup_user, delete_client, suffix, test_client, wired, PW};
 use crate::web;
 use crate::web::authorize::AUTHORIZE;
 use crate::web::device::DEVICE_AUTHORIZATION;
@@ -25,7 +25,7 @@ const VERIFIER: &str = "dBjftJeZ4CVP-mJ92K9yLx3_kq0~OOXWqDHVvF.Tm7Q-verifier";
 async fn register_user(svc: &Service, name: &str) -> String {
     svc.register(
         format!("sess-{name}-{}@test.local", suffix()),
-        "pw".into(),
+        PW.into(),
         name.into(),
         test_client(),
     )
@@ -303,10 +303,10 @@ async fn non_oidc_flows_populate_expected_grant_kinds() {
 
     let email = format!("gk-{}@test.local", suffix());
     let reg = svc
-        .register(email.clone(), "pw".into(), "GrantUser".into(), test_client())
+        .register(email.clone(), PW.into(), "GrantUser".into(), test_client())
         .await
         .unwrap();
-    let login = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let login = svc.login(email, PW.into(), test_client()).await.unwrap();
     let (fed, _) = svc
         .external_login(
             "epic",
@@ -374,10 +374,10 @@ async fn refresh_updates_last_used_at_and_list_sessions_filters_stale_and_other_
 
     let email_a = format!("sess-a-{}@test.local", suffix());
     let sess_a1 = svc
-        .register(email_a.clone(), "pw".into(), "UserA".into(), test_client())
+        .register(email_a.clone(), PW.into(), "UserA".into(), test_client())
         .await
         .unwrap();
-    let sess_a2 = svc.login(email_a, "pw".into(), test_client()).await.unwrap();
+    let sess_a2 = svc.login(email_a, PW.into(), test_client()).await.unwrap();
     let uid_a = sess_a1.user_id.clone();
     let sid_a1 = svc.tokens.verify_access(&sess_a1.token).await.unwrap().unwrap().sid;
     let sid_a2 = svc.tokens.verify_access(&sess_a2.token).await.unwrap().unwrap().sid;
@@ -472,10 +472,10 @@ async fn revoke_session_kills_own_family_is_idempotent_and_rejects_foreign_and_s
 
     let email_a = format!("rev-a-{}@test.local", suffix());
     let sess_a1 = svc
-        .register(email_a.clone(), "pw".into(), "RevA".into(), test_client())
+        .register(email_a.clone(), PW.into(), "RevA".into(), test_client())
         .await
         .unwrap();
-    let sess_a2 = svc.login(email_a, "pw".into(), test_client()).await.unwrap();
+    let sess_a2 = svc.login(email_a, PW.into(), test_client()).await.unwrap();
     let uid_a = sess_a1.user_id.clone();
     let sid_a1 = svc.tokens.verify_access(&sess_a1.token).await.unwrap().unwrap().sid;
     let sid_a2 = svc.tokens.verify_access(&sess_a2.token).await.unwrap().unwrap().sid;

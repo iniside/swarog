@@ -49,7 +49,7 @@ async fn registered(svc: &Service, tag: &str) -> (String, String) {
     let sess = svc
         .register(
             format!("{tag}-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             tag.into(),
             test_client(),
         )
@@ -104,7 +104,7 @@ async fn a_swarog_clients_token_gains_only_the_users_handle() {
     let sess = svc
         .register(
             format!("swarog-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Swarog".into(),
             test_client(),
         )
@@ -860,7 +860,7 @@ async fn a_client_delete_whose_append_fails_leaves_the_client_its_families_and_n
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("delfail-{}@test.local", suffix());
     let pid = svc
-        .register(email, "pw".into(), "DelFail".into(), client.clone())
+        .register(email, PW.into(), "DelFail".into(), client.clone())
         .await
         .unwrap()
         .user_id;
@@ -1109,7 +1109,7 @@ async fn a_mint_and_a_refresh_read_a_stale_signing_key_on_their_own_connection()
     let sess = svc
         .register(
             format!("one-conn-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "oneconn".into(),
             test_client(),
         )
@@ -1144,7 +1144,7 @@ async fn cut_off(pool: &PgPool, user: Option<&str>, client: Option<&str>, ahead:
 /// tokens of `sub` and `client_id` issued at or before it stay refused.
 async fn assert_minted_past(svc: &Service, cut: i64, sub: &str, client_id: &str, email: &str) {
     let login = svc
-        .login(email.to_string(), "pw".into(), client_id.to_string())
+        .login(email.to_string(), PW.into(), client_id.to_string())
         .await
         .unwrap();
     let refreshed = svc.refresh(login.refresh_token.clone()).await.unwrap();
@@ -1190,7 +1190,7 @@ async fn a_mint_after_a_user_cut_off_verifies_and_one_before_it_stays_refused() 
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-user-{}@test.local", suffix());
     let pid = svc
-        .register(email.clone(), "pw".into(), "CutUser".into(), test_client())
+        .register(email.clone(), PW.into(), "CutUser".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1208,7 +1208,7 @@ async fn a_mint_after_a_client_cut_off_verifies_and_one_before_it_stays_refused(
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cut-client-{}@test.local", suffix());
     let pid = svc
-        .register(email.clone(), "pw".into(), "CutClient".into(), client.clone())
+        .register(email.clone(), PW.into(), "CutClient".into(), client.clone())
         .await
         .unwrap()
         .user_id;
@@ -1227,12 +1227,12 @@ async fn a_second_user_revocation_refuses_a_token_minted_past_the_first() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-twice-{}@test.local", suffix());
     let pid = svc
-        .register(email.clone(), "pw".into(), "CutTwice".into(), test_client())
+        .register(email.clone(), PW.into(), "CutTwice".into(), test_client())
         .await
         .unwrap()
         .user_id;
     cut_off(&pool, Some(&pid), None, 5.0).await;
-    let between = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let between = svc.login(email, PW.into(), test_client()).await.unwrap();
     assert!(svc.tokens.verify_access(&between.token).await.unwrap().is_some());
 
     let mut tx = pool.begin().await.unwrap();
@@ -1319,12 +1319,12 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-client-{}@test.local", suffix());
     let pid = svc
-        .register(email.clone(), "pw".into(), "CrossClient".into(), client.clone())
+        .register(email.clone(), PW.into(), "CrossClient".into(), client.clone())
         .await
         .unwrap()
         .user_id;
     let cut = cut_off(&pool, Some(&pid), None, 600.0).await;
-    let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
+    let raised = svc.login(email, PW.into(), client.clone()).await.unwrap();
     let claims = svc
         .tokens
         .verify_access(&raised.token)
@@ -1343,12 +1343,12 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-user-{}@test.local", suffix());
     let pid = svc
-        .register(email.clone(), "pw".into(), "CrossUser".into(), client.clone())
+        .register(email.clone(), PW.into(), "CrossUser".into(), client.clone())
         .await
         .unwrap()
         .user_id;
     let cut = cut_off(&pool, None, Some(&client), 600.0).await;
-    let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
+    let raised = svc.login(email, PW.into(), client.clone()).await.unwrap();
     let claims = svc
         .tokens
         .verify_access(&raised.token)

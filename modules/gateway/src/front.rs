@@ -44,7 +44,7 @@ pub struct FrontDoor {
     /// topologies, so nothing here is conditional on how the process was composed.
     push: Arc<PushHub>,
     /// The HTTP reverse-proxy passthrough for non-operation routes (`/admin`,
-    /// `/accounts/epic`, `/accounts/oidc`), built from the routes the composition root wired via
+    /// `/accounts/epic`, `/accounts/oidc`, `/accounts/session`), built from the routes the composition root wired via
     /// [`Gateway::with_passthrough`](crate::Gateway::with_passthrough). Empty when nothing is configured, so an
     /// unmatched route stays a 404 (the prior behaviour).
     pub(crate) proxy: proxy::ProxyTable,

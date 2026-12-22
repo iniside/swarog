@@ -24,6 +24,7 @@ use crate::clients::{
     device_code_ttl_bounds, device_code_ttl_within, lifetime, ClientField, ClientRefusal, ClientRow, NewClientSpec,
     DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_DEVICE_CODE_TTL_SECS, MIN_DEVICE_CODE_TTL_SECS,
 };
+use crate::service_customer::is_email;
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
@@ -1848,7 +1849,7 @@ impl AccountsAdmin {
         if !email_within_cap(&email) {
             return Ok(field_error(FIELD_EMAIL, format!("at most {MAX_EMAIL_BYTES} bytes")));
         }
-        if !email.contains('@') {
+        if !is_email(&email) {
             return Ok(field_error(FIELD_EMAIL, "not an email address"));
         }
         let display = req.input.get(FIELD_DISPLAY_NAME).map(|d| d.trim()).unwrap_or_default();

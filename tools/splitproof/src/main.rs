@@ -79,6 +79,9 @@ mod webhooks_tls;
 #[cfg(test)]
 mod tests;
 
+/// The password of every account a check registers.
+pub(crate) const USER_PASSWORD: &str = "Proof-passw0rd";
+
 struct Ctx {
     layout: WorkspaceLayout,
     root: PathBuf,
@@ -4571,7 +4574,7 @@ async fn assertions(
         .http
         .post(format!("{g}/accounts/register"))
         .header("X-Api-Key", "dev-key-client")
-        .json(&serde_json::json!({"email": email, "password": "pw", "displayName": "Proof", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+        .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "displayName": "Proof", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
         .send()
         .await?;
     let reg_code = reg.status();
@@ -4588,7 +4591,7 @@ async fn assertions(
         .http
         .post(format!("{g}/accounts/login"))
         .header("X-Api-Key", "dev-key-client")
-        .json(&serde_json::json!({"email": email, "password": "pw", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+        .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
         .send()
         .await?;
     let login_code = login.status();
@@ -7218,7 +7221,7 @@ async fn register_login(ctx: &Ctx, g: &str, email: &str) -> Result<String> {
     for _ in 0..15 {
         let reg = ctx.http.post(format!("{g}/accounts/register"))
             .header("X-Api-Key", "dev-key-client")
-            .json(&serde_json::json!({"email": email, "password": "pw", "displayName": "P", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+            .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "displayName": "P", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
             .send().await?;
         if reg.status().as_u16() == 429 {
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -7231,7 +7234,7 @@ async fn register_login(ctx: &Ctx, g: &str, email: &str) -> Result<String> {
             .http
             .post(format!("{g}/accounts/login"))
             .header("X-Api-Key", "dev-key-client")
-            .json(&serde_json::json!({"email": email, "password": "pw", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+            .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
             .send()
             .await?;
         if login.status().as_u16() == 429 {
@@ -7260,7 +7263,7 @@ async fn register_capture(ctx: &Ctx, base: &str, email: &str, display_name: &str
             .http
             .post(format!("{base}/accounts/register"))
             .header("X-Api-Key", "dev-key-client")
-            .json(&serde_json::json!({"email": email, "password": "pw", "displayName": display_name, "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+            .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "displayName": display_name, "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
             .send()
             .await?;
         if reg.status().as_u16() == 429 {
@@ -7277,7 +7280,7 @@ async fn register_capture(ctx: &Ctx, base: &str, email: &str, display_name: &str
             .http
             .post(format!("{base}/accounts/login"))
             .header("X-Api-Key", "dev-key-client")
-            .json(&serde_json::json!({"email": email, "password": "pw", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
+            .json(&serde_json::json!({"email": email, "password": USER_PASSWORD, "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
             .send()
             .await?;
         if login.status().as_u16() == 429 {
@@ -7765,7 +7768,7 @@ async fn federated_assertions(ctx: &Ctx, pool: &PgPool, base: &str, idp: &Idp, p
         &format!("{base}/accounts/register"),
         serde_json::json!({
             "email": format!("refresh-{suffix}@test.local"),
-            "password": "pw",
+            "password": USER_PASSWORD,
             "displayName": "R",
             "clientId": accountsapi::DEV_GAME_CLIENT_ID
         }),

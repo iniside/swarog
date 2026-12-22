@@ -75,7 +75,7 @@ use crate::accounts_browser_checks::{browse, cookie_value, set_cookie, Answer};
 use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::{fetch, patient, secret_of};
 use crate::characters_admin_checks::{attr_values, cut, text, toast};
-use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
+use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof, USER_PASSWORD};
 
 /// The OIDC clients page, where Create client is a head action.
 const CLIENTS_PAGE: &str = "/admin/p/accounts/clients";
@@ -182,7 +182,7 @@ async fn checks(
 
     // The user, registered over the op path; the browser signs in with the same password.
     let email = format!("oc-{nonce}@test.local");
-    let password = format!("pw-{nonce}");
+    let password = format!("{USER_PASSWORD}-{nonce}");
     let register = serde_json::json!({ "email": email, "password": password, "displayName": "OcA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
     let pid = s(&reg, "user_id");

@@ -42,7 +42,7 @@ async fn register_and_login_stamp_and_refresh_does_not() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email.clone(), "pw".into(), "Used".into(), test_client())
+        .register(email.clone(), PW.into(), "Used".into(), test_client())
         .await
         .unwrap();
     let id = reg.user_id.clone();
@@ -52,7 +52,7 @@ async fn register_and_login_stamp_and_refresh_does_not() {
     let refreshed = svc.refresh(reg.refresh_token.clone()).await.map(|_| ());
     let after_refresh = idle_secs(&pool, &id, "password").await;
 
-    let login = svc.login(email.clone(), "pw".into(), test_client()).await.map(|_| ());
+    let login = svc.login(email.clone(), PW.into(), test_client()).await.map(|_| ());
     let after_login = idle_secs(&pool, &id, "password").await;
     cleanup_user(&pool, &id).await;
 
@@ -69,14 +69,14 @@ async fn a_mixed_case_password_login_stamps_the_one_identity() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
     let id = svc
-        .register(email.clone(), "pw".into(), "Used".into(), test_client())
+        .register(email.clone(), PW.into(), "Used".into(), test_client())
         .await
         .unwrap()
         .user_id;
     backdate(&pool, &id).await;
 
     let login = svc
-        .login(email.to_ascii_uppercase(), "pw".into(), test_client())
+        .login(email.to_ascii_uppercase(), PW.into(), test_client())
         .await
         .map(|_| ());
     let after_login = idle_secs(&pool, &id, "password").await;
@@ -145,7 +145,7 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("link-{}@test.local", suffix().to_lowercase());
     let id = svc
-        .register(email.clone(), "pw".into(), "Link".into(), test_client())
+        .register(email.clone(), PW.into(), "Link".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -153,7 +153,7 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
     let linked = svc.link_identity(&id, "epic", &sub).await.map(|_| ());
     let after_link = idle_secs(&pool, &id, "epic").await;
 
-    let login = svc.login(email, "pw".into(), test_client()).await.map(|_| ());
+    let login = svc.login(email, PW.into(), test_client()).await.map(|_| ());
     let after_dev_login = idle_secs(&pool, &id, "epic").await;
     cleanup_user(&pool, &id).await;
 

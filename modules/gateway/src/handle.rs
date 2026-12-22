@@ -27,7 +27,7 @@ pub(crate) async fn handle(front: Arc<FrontDoor>, peer: Option<SocketAddr>, req:
     let table = front.table();
 
     // (1) Match. A non-operation route is offered to the HTTP passthrough (Go's
-    // reverse proxy: `/admin`, `/accounts/epic`, `/accounts/oidc` are HTML/browser flows
+    // reverse proxy: `/admin`, `/accounts/epic`, `/accounts/oidc`, `/accounts/session` are browser flows
     // served by another process) — the body is still unconsumed, so the proxy streams it. When
     // no prefix is configured the passthrough returns 404, exactly as before. A proxied
     // request is labelled with its prefix pattern (e.g. `/admin/*`) so `metrics` records

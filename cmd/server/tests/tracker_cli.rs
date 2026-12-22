@@ -331,7 +331,7 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
 
     // The parent: registered and signed in by password as dev-game.
     let email = format!("tracker-cli-e2e-{}@example.test", nanos());
-    let password = "tracker cli e2e password 1";
+    let password = "Tracker CLI e2e password 1";
     let register =
         json!({ "email": email, "password": password, "displayName": "CLI Parent", "clientId": PARENT_CLIENT });
     let (status, answer) = post(&http, format!("{origin}/accounts/register"), None, register).await;

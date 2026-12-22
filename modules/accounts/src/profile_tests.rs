@@ -16,7 +16,7 @@ use crate::codes::NewCode;
 use crate::device_codes::NewDeviceCode;
 use crate::jwt::IdClaims;
 use crate::store;
-use crate::tests::{cleanup_user, delete_client, suffix, test_client, unverified_claims, wired};
+use crate::tests::{cleanup_user, delete_client, suffix, test_client, unverified_claims, wired, PW};
 use crate::web;
 use crate::web::device::DEVICE_AUTHORIZATION;
 use crate::web::token::TOKEN;
@@ -25,7 +25,7 @@ use crate::{refuse_stale_wave_b_columns, Service, WAVE_B_COLUMNS};
 async fn register_user(svc: &Service, name: &str) -> String {
     svc.register(
         format!("prof-{name}-{}@test.local", suffix()),
-        "pw".into(),
+        PW.into(),
         name.into(),
         test_client(),
     )

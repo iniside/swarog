@@ -23,7 +23,7 @@ use crate::signing_keys::KeyRow;
 use crate::store::FamilyRow;
 use crate::tests::{
     cleanup_user, client_spec, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client,
-    test_signer, wired, TEST_CLIENT_ID,
+    test_signer, wired, PW, TEST_CLIENT_ID,
 };
 use crate::web::session::BrowserSessionRow;
 
@@ -101,7 +101,7 @@ async fn user_label_answers_each_handle_and_leaves_out_a_missing_user() {
     for name in ["LabelA", "LabelB"] {
         let email = format!("{name}-{}@test.local", suffix());
         ids.push(
-            svc.register(email, "pw".into(), name.into(), test_client())
+            svc.register(email, PW.into(), name.into(), test_client())
                 .await
                 .unwrap()
                 .user_id,
@@ -152,7 +152,7 @@ async fn user_search_hit_links_to_the_user_entity() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Seeker-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "Seeker".into(), test_client())
+        .register(email, PW.into(), "Seeker".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -231,7 +231,7 @@ async fn users_table_finds_by_id_handle_email_and_substring_and_filters_by_provi
     let name = format!("Find{}", suffix());
     let email = format!("{}@test.local", name.to_lowercase());
     let id = svc
-        .register(email.clone(), "pw".into(), name.clone(), test_client())
+        .register(email.clone(), PW.into(), name.clone(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -343,7 +343,7 @@ async fn nav_counter_draws_the_user_count_with_separators() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("count-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "Counted".into(), test_client())
+        .register(email, PW.into(), "Counted".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -380,15 +380,15 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("sess-{}@test.local", suffix());
     let registered = svc
-        .register(email.clone(), "pw".into(), "Sess".into(), test_client())
+        .register(email.clone(), PW.into(), "Sess".into(), test_client())
         .await
         .unwrap();
     let id = registered.user_id.clone();
     // A rotated family stays one live family.
     let rotated = svc.refresh(registered.refresh_token.clone()).await.unwrap();
-    let second = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
-    let expired = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
-    let access_only = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let second = svc.login(email.clone(), PW.into(), test_client()).await.unwrap();
+    let expired = svc.login(email.clone(), PW.into(), test_client()).await.unwrap();
+    let access_only = svc.login(email, PW.into(), test_client()).await.unwrap();
     let (a, b, c, d) = (
         family_of(&pool, &rotated.refresh_token).await,
         family_of(&pool, &second.refresh_token).await,
@@ -462,7 +462,7 @@ async fn identities_panel_masks_the_subject_and_counts_the_links() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("ident-{}@test.local", suffix().to_lowercase());
     let id = svc
-        .register(email.clone(), "pw".into(), "Ident".into(), test_client())
+        .register(email.clone(), PW.into(), "Ident".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -668,7 +668,7 @@ async fn operator_suspend_and_enable_cover_agents_and_show_in_the_panels() {
     let pid = svc
         .register(
             format!("adm-susp-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "AdmSusp".into(),
             test_client(),
         )
@@ -801,7 +801,7 @@ async fn operator_suspend_takes_over_a_parents_suspension_of_its_agent() {
     let pid = svc
         .register(
             format!("adm-take-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "AdmTake".into(),
             test_client(),
         )
@@ -865,7 +865,7 @@ async fn user_panels_draw_the_handle_and_refuse_a_missing_or_absent_user() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Head-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "Head".into(), test_client())
+        .register(email, PW.into(), "Head".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -909,7 +909,7 @@ async fn user_search_answers_nothing_for_another_kind_or_a_blank_query() {
     let name = format!("Srch{}", suffix().replace(['-', '_'], "x"));
     let email = format!("{name}@test.local");
     let id = svc
-        .register(email, "pw".into(), name.clone(), test_client())
+        .register(email, PW.into(), name.clone(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -944,7 +944,7 @@ async fn active_tile_and_profile_draw_nothing_the_store_cannot_back() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prof-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "Prof".into(), test_client())
+        .register(email, PW.into(), "Prof".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1087,14 +1087,14 @@ async fn revoke_session_ends_one_family_and_a_repeat_or_a_foreign_family_is_noop
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev1-{}@test.local", suffix());
     let first = svc
-        .register(email.clone(), "pw".into(), "RevOne".into(), test_client())
+        .register(email.clone(), PW.into(), "RevOne".into(), test_client())
         .await
         .unwrap();
-    let second = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let second = svc.login(email, PW.into(), test_client()).await.unwrap();
     let id = first.user_id.clone();
     let other_email = format!("rev1o-{}@test.local", suffix());
     let other = svc
-        .register(other_email, "pw".into(), "RevOther".into(), test_client())
+        .register(other_email, PW.into(), "RevOther".into(), test_client())
         .await
         .unwrap();
     let (a, b, foreign) = (
@@ -1142,14 +1142,14 @@ async fn revoke_all_ends_every_family_of_the_user_only_and_a_repeat_is_noop() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev2-{}@test.local", suffix());
     let first = svc
-        .register(email.clone(), "pw".into(), "RevAll".into(), test_client())
+        .register(email.clone(), PW.into(), "RevAll".into(), test_client())
         .await
         .unwrap();
-    svc.login(email, "pw".into(), test_client()).await.unwrap();
+    svc.login(email, PW.into(), test_client()).await.unwrap();
     let id = first.user_id.clone();
     let other_email = format!("rev2o-{}@test.local", suffix());
     let other = svc
-        .register(other_email, "pw".into(), "RevAllOther".into(), test_client())
+        .register(other_email, PW.into(), "RevAllOther".into(), test_client())
         .await
         .unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
@@ -1211,10 +1211,10 @@ async fn revoke_all_prepare_names_the_user_and_counts_live_sessions() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev3-{}@test.local", suffix());
     let first = svc
-        .register(email.clone(), "pw".into(), "RevPrep".into(), test_client())
+        .register(email.clone(), PW.into(), "RevPrep".into(), test_client())
         .await
         .unwrap();
-    svc.login(email, "pw".into(), test_client()).await.unwrap();
+    svc.login(email, PW.into(), test_client()).await.unwrap();
     let id = first.user_id.clone();
     let handle = svc
         .store
@@ -1261,7 +1261,7 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev4-{}@test.local", suffix());
     let id = svc
-        .register(email.clone(), "pw".into(), "RevRace".into(), test_client())
+        .register(email.clone(), PW.into(), "RevRace".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1274,7 +1274,7 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
         .unwrap();
     let login = {
         let svc = Arc::clone(&svc);
-        tokio::spawn(async move { svc.login(email, "pw".into(), test_client()).await })
+        tokio::spawn(async move { svc.login(email, PW.into(), test_client()).await })
     };
     let login_pid = waiter_of(&pool, gate_pid).await;
     let revoke = {
@@ -1311,7 +1311,7 @@ async fn a_refresh_racing_revoke_all_finishes_first_and_is_revoked_whole() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev6-{}@test.local", suffix());
     let first = svc
-        .register(email, "pw".into(), "RevRefresh".into(), test_client())
+        .register(email, PW.into(), "RevRefresh".into(), test_client())
         .await
         .unwrap();
     let id = first.user_id.clone();
@@ -1364,7 +1364,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev7-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "RevDead".into(), test_client())
+        .register(email, PW.into(), "RevDead".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1405,7 +1405,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev6-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "RevBrowser".into(), test_client())
+        .register(email, PW.into(), "RevBrowser".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1454,7 +1454,7 @@ async fn a_login_racing_revoke_all_waits_and_survives_whole() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev5-{}@test.local", suffix());
     let id = svc
-        .register(email.clone(), "pw".into(), "RevLate".into(), test_client())
+        .register(email.clone(), PW.into(), "RevLate".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -1463,7 +1463,7 @@ async fn a_login_racing_revoke_all_waits_and_survives_whole() {
     let killed = svc.store.kill_user_families_tx(&mut gate, &id).await.unwrap();
     let task = {
         let svc = Arc::clone(&svc);
-        tokio::spawn(async move { svc.login(email, "pw".into(), test_client()).await })
+        tokio::spawn(async move { svc.login(email, PW.into(), test_client()).await })
     };
     let waited = waits_on(&pool, gate_pid).await;
     gate.commit().await.unwrap();
@@ -1571,6 +1571,9 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
         .await;
     let blank = admin.invoke(create_call("  ", "OpMade")).await;
     let no_at = admin.invoke(create_call("not-an-address", "OpMade")).await;
+    let empty_label = admin
+        .invoke(create_call(&format!("opmade-{}@x..io", suffix()), "OpMade"))
+        .await;
     let no_name = admin.invoke(create_call(&lower, " ")).await;
     let users: i64 =
         sqlx::query_scalar("SELECT count(*) FROM accounts.identities WHERE provider = 'password' AND subject = $1")
@@ -1609,6 +1612,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     );
     assert!(email_error(blank, FIELD_EMAIL));
     assert!(email_error(no_at, FIELD_EMAIL));
+    assert!(email_error(empty_label, FIELD_EMAIL));
     assert!(email_error(no_name, FIELD_DISPLAY_NAME));
     assert_eq!(users, 1, "a refused create writes nothing");
 }
@@ -1620,7 +1624,7 @@ async fn reset_password_ends_every_login_and_only_the_new_password_signs_in() {
     let email = format!("Reset-{}@test.local", suffix());
     let lower = email.to_ascii_lowercase();
     let first = svc
-        .register(email, "old-pw".into(), "ResetMe".into(), test_client())
+        .register(email, "Old-passw0rd".into(), "ResetMe".into(), test_client())
         .await
         .unwrap();
     let id = first.user_id.clone();
@@ -1632,7 +1636,7 @@ async fn reset_password_ends_every_login_and_only_the_new_password_signs_in() {
     let refreshed = svc.refresh(first.refresh_token.clone()).await;
     let bearer = svc.tokens.verify_access(&first.token).await.unwrap();
     let browser_left = svc.store.browser_session(&browser.token).await.unwrap();
-    let old_login = svc.login(lower.clone(), "old-pw".into(), test_client()).await;
+    let old_login = svc.login(lower.clone(), "Old-passw0rd".into(), test_client()).await;
     let new_login = svc.login(lower.clone(), password.clone(), test_client()).await;
     let again = admin.invoke(revoke(RESET_PASSWORD, Some(&id), None)).await.unwrap();
     let (_, second) = revealed(again);
@@ -1673,11 +1677,11 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
     let email = format!("stale-{}@test.local", suffix());
     let lower = email.to_ascii_lowercase();
     let id = svc
-        .register(email, "old-pw".into(), "Stale".into(), test_client())
+        .register(email, "Old-passw0rd".into(), "Stale".into(), test_client())
         .await
         .unwrap()
         .user_id;
-    let verified = svc.verify_password(&lower, "old-pw".into()).await.unwrap();
+    let verified = svc.verify_password(&lower, "Old-passw0rd".into()).await.unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     admin.invoke(revoke(RESET_PASSWORD, Some(&id), None)).await.unwrap();
     let bearer = svc
@@ -1693,7 +1697,7 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let fresh = svc.verify_password(&lower, "old-pw".into()).await;
+    let fresh = svc.verify_password(&lower, "Old-passw0rd".into()).await;
     cleanup_user(&pool, &id).await;
 
     assert_eq!(
@@ -1785,7 +1789,7 @@ async fn sessions_panel_lists_live_browser_sessions_without_their_token() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("brw-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "BrowserRow".into(), test_client())
+        .register(email, PW.into(), "BrowserRow".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -2761,7 +2765,7 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
     let client = insert_client(&pool, &grants).await;
     let email = format!("delcl1-{}@test.local", suffix());
     let id = svc
-        .register(email.clone(), "pw".into(), "DelClLogin".into(), client.clone())
+        .register(email.clone(), PW.into(), "DelClLogin".into(), client.clone())
         .await
         .unwrap()
         .user_id;
@@ -2775,7 +2779,7 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
     let login = {
         let svc = Arc::clone(&svc);
         let client = client.clone();
-        tokio::spawn(async move { svc.login(email, "pw".into(), client).await })
+        tokio::spawn(async move { svc.login(email, PW.into(), client).await })
     };
     let login_pid = waiter_of(&pool, gate_pid).await;
     let delete = {
@@ -2819,7 +2823,7 @@ async fn a_client_delete_waits_for_a_racing_refresh_and_cascades_its_family() {
     let client = insert_client(&pool, &grants).await;
     let email = format!("delcl2-{}@test.local", suffix());
     let first = svc
-        .register(email, "pw".into(), "DelClRefresh".into(), client.clone())
+        .register(email, PW.into(), "DelClRefresh".into(), client.clone())
         .await
         .unwrap();
     let id = first.user_id.clone();
@@ -2907,7 +2911,7 @@ async fn race_families(first: FamilyDeleter, second: FamilyDeleter) {
     let client = insert_client(&pool, &[accountsapi::grant_types::PASSWORD]).await;
     let email = format!("racefam-{}@test.local", suffix());
     let id = svc
-        .register(email, "pw".into(), "RaceFamilies".into(), test_client())
+        .register(email, PW.into(), "RaceFamilies".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -3066,13 +3070,13 @@ async fn prune_race(child: PruneChild) {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prunerace-{}@test.local", suffix());
     let user = svc
-        .register(email, "pw".into(), "PruneRace".into(), test_client())
+        .register(email, PW.into(), "PruneRace".into(), test_client())
         .await
         .unwrap()
         .user_id;
     let email = format!("prunegate-{}@test.local", suffix());
     let other = svc
-        .register(email, "pw".into(), "PruneGate".into(), test_client())
+        .register(email, PW.into(), "PruneGate".into(), test_client())
         .await
         .unwrap()
         .user_id;

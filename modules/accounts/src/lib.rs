@@ -64,6 +64,7 @@ mod password;
 mod providers;
 mod secret;
 mod service_customer;
+mod service_password;
 mod service_pats;
 mod service_profile;
 mod signing_keys;
@@ -91,6 +92,7 @@ use crate::password::{hash_password, ArgonVerifier, PasswordVerifier, DUMMY_HASH
 use crate::providers::{
     CredentialVerifier, ProviderConfig, Providers, Resolution, VerifiedSubject, VerifyError, GUEST,
 };
+use crate::service_password::check_chosen_password;
 use crate::store::{LinkOutcome, Store, StoreError, User};
 use crate::web::session::NewBrowserSession;
 
@@ -989,20 +991,7 @@ impl Service {
             Some((_, hash)) => (hash.clone(), password),
             None => (DUMMY_HASH.clone(), DECOY_CANDIDATE.to_string()),
         };
-        let Ok(argon) = self.argon_permits.clone().acquire_owned().await else {
-            return Err(Error::internal("argon2 semaphore closed"));
-        };
-        let verifier = self.verifier.clone();
-        // The argon permit MUST live inside the blocking closure: spawn_blocking is
-        // not cancelled when its JoinHandle drops, so a permit held in this async
-        // frame would be released on client disconnect while the detached 64 MiB
-        // hash keeps running — defeating the RAM cap (admin 5844831 precedent).
-        let verified = tokio::task::spawn_blocking(move || {
-            let _permit = argon;
-            verifier.verify(&hash, &candidate)
-        })
-        .await
-        .map_err(|e| Error::internal(format!("password verifier task failed: {e}")))?;
+        let verified = self.verify_on_permit(hash, candidate).await?;
         if !(verified && known_user && valid_input) {
             return Err(Error::unauthorized("invalid credentials"));
         }
@@ -1012,6 +1001,24 @@ impl Service {
             email: email.to_string(),
             hash,
         })
+    }
+
+    /// Whether `candidate` matches `hash`, verified on a blocking thread behind the argon permit.
+    async fn verify_on_permit(&self, hash: String, candidate: String) -> Result<bool, Error> {
+        let Ok(argon) = self.argon_permits.clone().acquire_owned().await else {
+            return Err(Error::internal("argon2 semaphore closed"));
+        };
+        let verifier = self.verifier.clone();
+        // The argon permit MUST live inside the blocking closure: spawn_blocking is
+        // not cancelled when its JoinHandle drops, so a permit held in this async
+        // frame would be released on client disconnect while the detached 64 MiB
+        // hash keeps running — defeating the RAM cap (admin 5844831 precedent).
+        tokio::task::spawn_blocking(move || {
+            let _permit = argon;
+            verifier.verify(&hash, &candidate)
+        })
+        .await
+        .map_err(|e| Error::internal(format!("password verifier task failed: {e}")))
     }
 
     /// Hashes `password` with argon2id on a blocking thread behind the argon permit, so
@@ -1948,6 +1955,7 @@ impl Service {
         if !display_name_within_cap(&display) {
             return Err(Error::invalid("display name too long"));
         }
+        check_chosen_password(&password, &[&email])?;
 
         let hash = self.hash_on_permit(password).await?;
         self.register_hashed(&email, &display, &hash, client).await
@@ -1997,8 +2005,8 @@ impl Service {
 impl accountsapi::Auth for Service {
     /// Password self-registration (AuthNone): creates a user + password identity
     /// and appends the `user.registered` durable event in ONE tx, then mints a session.
-    /// `NotFound` (404) unless registration is open; missing email/password → `Invalid`
-    /// (400); an email already registered in any letter case → `Conflict` (409).
+    /// `NotFound` (404) unless registration is open; a missing email or password, or a password
+    /// [`check_chosen_password`] refuses → `Invalid` (400); an email already registered in any letter case → `Conflict` (409).
     async fn register(
         &self,
         email: String,

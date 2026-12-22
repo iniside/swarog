@@ -110,7 +110,7 @@ async fn rotation_kills_the_old_token_and_the_successor_works() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rot-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Rot".into(), test_client())
+        .register(email, PW.into(), "Rot".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -150,11 +150,11 @@ async fn replay_outside_grace_kills_only_its_own_family() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("fam-{}@test.local", suffix());
     let sess_a = svc
-        .register(email.clone(), "pw".into(), "Fam".into(), test_client())
+        .register(email.clone(), PW.into(), "Fam".into(), test_client())
         .await
         .unwrap();
     let pid = sess_a.user_id.clone();
-    let sess_b = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let sess_b = svc.login(email, PW.into(), test_client()).await.unwrap();
     assert_ne!(
         sess_a.refresh_token, sess_b.refresh_token,
         "login must mint a SECOND family, not extend the first"
@@ -219,7 +219,7 @@ async fn replay_inside_grace_returns_the_recorded_successor_and_kills_nothing() 
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("grace-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Grace".into(), test_client())
+        .register(email, PW.into(), "Grace".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -286,7 +286,7 @@ async fn a_client_audience_rides_the_first_refreshed_and_grace_replay_tokens() {
     let client = insert_client_for(&pool, &grants, audience, &domains).await;
     let email = format!("lore-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Lorekeeper".into(), client.clone())
+        .register(email, PW.into(), "Lorekeeper".into(), client.clone())
         .await
         .unwrap();
     let rotated = svc.refresh(sess.refresh_token.clone()).await.unwrap();
@@ -335,7 +335,7 @@ async fn replay_inside_grace_is_refused_once_the_client_drops_refresh_token() {
     let client = insert_client(&pool, &grants).await;
     let email = format!("grace-drop-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "GraceDrop".into(), client.clone())
+        .register(email, PW.into(), "GraceDrop".into(), client.clone())
         .await
         .unwrap();
     svc.refresh(sess.refresh_token.clone()).await.unwrap();
@@ -362,7 +362,7 @@ async fn expired_refresh_token_is_unauthorized() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("exp-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Exp".into(), test_client())
+        .register(email, PW.into(), "Exp".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -383,7 +383,7 @@ async fn unknown_refresh_token_is_byte_identical_to_expired() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("unk-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Unk".into(), test_client())
+        .register(email, PW.into(), "Unk".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -418,7 +418,7 @@ async fn concurrent_refreshes_produce_exactly_one_rotation() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("race-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Race".into(), test_client())
+        .register(email, PW.into(), "Race".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -527,7 +527,7 @@ async fn rolled_back_rotation_leaves_the_original_token_usable() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rb-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Rb".into(), test_client())
+        .register(email, PW.into(), "Rb".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -566,7 +566,7 @@ async fn successor_inherits_the_parents_expiry_never_a_fresh_thirty_days() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cap-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Cap".into(), test_client())
+        .register(email, PW.into(), "Cap".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();

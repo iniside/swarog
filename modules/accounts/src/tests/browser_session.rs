@@ -17,7 +17,7 @@ async fn a_browser_token_resolves_its_user_but_never_authenticates_an_op() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("browser-{}@test.local", suffix());
     let pid = svc
-        .register(email, "pw".into(), "Browser".into(), test_client())
+        .register(email, PW.into(), "Browser".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -64,7 +64,7 @@ async fn killing_a_users_families_ends_its_browser_sessions() {
     let pid = svc
         .register(
             format!("browser-kill-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "BrKill".into(),
             test_client(),
         )
@@ -74,7 +74,7 @@ async fn killing_a_users_families_ends_its_browser_sessions() {
     let other = svc
         .register(
             format!("browser-keep-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "BrKeep".into(),
             test_client(),
         )
@@ -107,7 +107,7 @@ async fn deleting_the_user_removes_its_browser_sessions_and_refuses_new_ones() {
     let pid = svc
         .register(
             format!("browser-del-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "BrDel".into(),
             test_client(),
         )
@@ -137,7 +137,7 @@ async fn a_raw_user_delete_cascades_to_its_browser_sessions() {
     let pid = svc
         .register(
             format!("browser-cascade-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "BrCasc".into(),
             test_client(),
         )
@@ -166,7 +166,7 @@ async fn a_browser_session_racing_deletion_is_refused() {
     let pid = svc
         .register(
             format!("browser-race-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "BrRace".into(),
             test_client(),
         )

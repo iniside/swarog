@@ -277,6 +277,9 @@ fn login_refused(email: String, password: String) -> bool {
     )
 }
 
+/// A password the rule for a chosen one accepts.
+const CHOSEN_PASSWORD: &str = "Passw0rd-12";
+
 /// Drives `accountsapi::Auth::register` itself with registration open; true iff it answers
 /// `Invalid(msg)`. Every other input is valid, so an at-cap value passes every guard, is
 /// hashed and reaches the dead store as `Internal`: only the cap under test answers `msg`.
@@ -306,7 +309,7 @@ pub fn conformance_login_password_rejected(len: usize) -> bool {
 pub fn conformance_register_email_rejected(len: usize) -> bool {
     register_refused(
         "a".repeat(len),
-        "pw".to_string(),
+        CHOSEN_PASSWORD.to_string(),
         "Cap".to_string(),
         "email or password too long",
     )
@@ -317,7 +320,7 @@ pub fn conformance_register_email_rejected(len: usize) -> bool {
 pub fn conformance_register_password_rejected(len: usize) -> bool {
     register_refused(
         "cap@test.local".to_string(),
-        "a".repeat(len),
+        format!("{CHOSEN_PASSWORD:a<len$}"),
         "Cap".to_string(),
         "email or password too long",
     )
@@ -329,7 +332,7 @@ pub fn conformance_register_password_rejected(len: usize) -> bool {
 pub fn conformance_register_display_name_rejected(len: usize) -> bool {
     register_refused(
         "cap@test.local".to_string(),
-        "pw".to_string(),
+        CHOSEN_PASSWORD.to_string(),
         "a".repeat(len),
         "display name too long",
     )
@@ -418,7 +421,7 @@ pub(crate) fn client_id_outcome(op: ClientIdOp, len: usize) -> Result<(), opsapi
     rt.block_on(async {
         match op {
             ClientIdOp::Register => svc
-                .register("cap@test.local".into(), "pw".into(), "Cap".into(), client_id)
+                .register("cap@test.local".into(), CHOSEN_PASSWORD.into(), "Cap".into(), client_id)
                 .await
                 .map(drop),
             ClientIdOp::Login => svc
@@ -892,7 +895,8 @@ pub fn conformance_revoke_pat_id_rejected(len: usize) -> bool {
 /// before the store with `refusal`.
 fn customer_details_refused(details: accountsapi::CustomerDetails, refusal: &str) -> bool {
     let caller = Identity::user("00000000-0000-4000-8000-000000000000");
-    let outcome = on_dead_service(|svc| async move { svc.update_customer_profile(caller, details).await.map(drop) });
+    let outcome =
+        on_dead_service(|svc| async move { svc.update_customer_profile(caller, Some(details)).await.map(drop) });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == refusal)
 }
 

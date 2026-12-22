@@ -50,14 +50,14 @@ async fn an_unknown_client_is_refused_on_every_login_op() {
     let email = format!("nocl-{}@test.local", suffix().to_lowercase());
 
     let register = svc
-        .register(email.clone(), "pw".into(), "NoCl".into(), unknown.clone())
+        .register(email.clone(), PW.into(), "NoCl".into(), unknown.clone())
         .await;
     let guest = svc.create_guest(unknown.clone()).await;
     let reg = svc
-        .register(email.clone(), "pw".into(), "NoCl".into(), test_client())
+        .register(email.clone(), PW.into(), "NoCl".into(), test_client())
         .await
         .unwrap();
-    let login = svc.login(email, "pw".into(), unknown).await;
+    let login = svc.login(email, PW.into(), unknown).await;
     cleanup_user(&pool, &reg.user_id).await;
 
     assert_invalid_client(register.unwrap_err(), "register");
@@ -106,14 +106,14 @@ async fn a_client_without_the_password_grant_cannot_register_or_log_in() {
     let email = format!("nogrant-{}@test.local", suffix().to_lowercase());
 
     let refused_register = svc
-        .register(email.clone(), "pw".into(), "NoGrant".into(), client.clone())
+        .register(email.clone(), PW.into(), "NoGrant".into(), client.clone())
         .await;
-    let after_refusal = svc.login(email.clone(), "pw".into(), test_client()).await;
+    let after_refusal = svc.login(email.clone(), PW.into(), test_client()).await;
     let reg = svc
-        .register(email.clone(), "pw".into(), "NoGrant".into(), test_client())
+        .register(email.clone(), PW.into(), "NoGrant".into(), test_client())
         .await
         .unwrap();
-    let refused_login = svc.login(email, "pw".into(), client.clone()).await;
+    let refused_login = svc.login(email, PW.into(), client.clone()).await;
     cleanup_user(&pool, &reg.user_id).await;
     delete_client(&pool, &client).await;
 
@@ -133,7 +133,7 @@ async fn refresh_is_refused_once_the_client_drops_refresh_token_and_keeps_the_to
     let client = insert_client(&pool, &[PASSWORD, REFRESH_TOKEN]).await;
     let email = format!("dropref-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email, "pw".into(), "DropRef".into(), client.clone())
+        .register(email, PW.into(), "DropRef".into(), client.clone())
         .await
         .unwrap();
 
@@ -156,7 +156,7 @@ async fn a_revoked_familys_row_is_gone_and_no_longer_counts_as_online() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("revfam-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email, "pw".into(), "RevFam".into(), test_client())
+        .register(email, PW.into(), "RevFam".into(), test_client())
         .await
         .unwrap();
     let family = family_of(&pool, &reg.refresh_token).await;
@@ -182,7 +182,7 @@ async fn a_refresh_moves_the_familys_access_expiry() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("touch-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email, "pw".into(), "Touch".into(), test_client())
+        .register(email, PW.into(), "Touch".into(), test_client())
         .await
         .unwrap();
     let family = family_of(&pool, &reg.refresh_token).await;
@@ -215,7 +215,7 @@ async fn deleting_a_client_ends_the_access_tokens_it_was_issued() {
     let client = insert_client(&pool, &[PASSWORD, REFRESH_TOKEN]).await;
     let email = format!("delcl-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email, "pw".into(), "DelCl".into(), client.clone())
+        .register(email, PW.into(), "DelCl".into(), client.clone())
         .await
         .unwrap();
     let before = svc.tokens.verify_access(&reg.token).await.unwrap().map(|c| c.sub);
@@ -270,7 +270,7 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     let client = insert_client(&pool, &[PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN]).await;
     let email = format!("conf-{}@test.local", suffix().to_lowercase());
     let reg = svc
-        .register(email.clone(), "pw".into(), "Conf".into(), client.clone())
+        .register(email.clone(), PW.into(), "Conf".into(), client.clone())
         .await
         .unwrap();
     sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'x' WHERE client_id = $1")
@@ -280,8 +280,8 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
         .unwrap();
 
     let other = format!("conf-{}@test.local", suffix().to_lowercase());
-    let register = svc.register(other, "pw".into(), "Conf".into(), client.clone()).await;
-    let login = svc.login(email, "pw".into(), client.clone()).await;
+    let register = svc.register(other, PW.into(), "Conf".into(), client.clone()).await;
+    let login = svc.login(email, PW.into(), client.clone()).await;
     let guest = svc.create_guest(client.clone()).await;
     let sub = format!("epic-{}", suffix());
     let external = svc

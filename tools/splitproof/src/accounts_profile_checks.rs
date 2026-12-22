@@ -16,7 +16,9 @@ use tonic::{transport::Endpoint, Code};
 use crate::accounts_token_checks::{until_refused, PROBE_GAP, REFUSAL_BOUND};
 use crate::lorehub_bridge_checks::{hex, id};
 use crate::oidc_code_checks::{create_client, jwt_parts, post_form, s, Auth, REDIRECT_URI, TOKEN};
-use crate::{accounts_me, friends_call, friends_user, handle_shape_ok, pass_nonce, post_json, Ctx, Proof};
+use crate::{
+    accounts_me, friends_call, friends_user, handle_shape_ok, pass_nonce, post_json, Ctx, Proof, USER_PASSWORD,
+};
 
 const LOREHUB_KIND: &str = "lorehub";
 const AUTHORIZATION_CODE: &str = "authorization_code";
@@ -131,7 +133,7 @@ async fn checks(
         &format!("{front}/accounts/login"),
         json!({
             "email": email_a,
-            "password": "pw",
+            "password": USER_PASSWORD,
             "clientId": accountsapi::DEV_GAME_CLIENT_ID
         }),
     )

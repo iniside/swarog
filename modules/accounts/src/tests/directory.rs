@@ -51,7 +51,7 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
     let a = svc
         .register(
             format!("a-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             name.clone(),
             test_client(),
         )
@@ -60,7 +60,7 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
     let b = svc
         .register(
             format!("b-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             name.clone(),
             test_client(),
         )
@@ -101,7 +101,7 @@ async fn users_by_id_omits_unknown_ids() {
     let p = svc
         .register(
             format!("known-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Known".into(),
             test_client(),
         )
@@ -132,7 +132,7 @@ async fn malformed_id_in_batch_does_not_poison_the_valid_ones() {
     let p = svc
         .register(
             format!("valid-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Valid".into(),
             test_client(),
         )
@@ -206,7 +206,7 @@ async fn register_display_name_is_bracketed_at_the_shared_byte_cap() {
     let ok = svc
         .register(
             format!("cap-ok-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             at_cap,
             test_client(),
         )
@@ -219,7 +219,7 @@ async fn register_display_name_is_bracketed_at_the_shared_byte_cap() {
         let e = svc
             .register(
                 format!("cap-over-{}@test.local", suffix()),
-                "pw".into(),
+                PW.into(),
                 over_cap,
                 test_client(),
             )
@@ -289,7 +289,7 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
     let p = svc
         .register(
             format!("sess-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Sessioned".into(),
             test_client(),
         )
@@ -337,7 +337,7 @@ async fn me_handle_round_trips_through_find_by_handle() {
     let p = svc
         .register(
             format!("me-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Rounder".into(),
             test_client(),
         )
@@ -370,7 +370,7 @@ async fn user_summary_succeeds_with_no_session_row() {
     let p = svc
         .register(
             format!("nosess-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Sessionless".into(),
             test_client(),
         )

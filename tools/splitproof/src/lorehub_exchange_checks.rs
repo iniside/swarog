@@ -60,7 +60,7 @@ use sqlx::PgPool;
 use crate::authz_checks::call;
 use crate::lorehub_checks::ACTIONS;
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
-use crate::{pass_nonce, post_json, Ctx, Proof};
+use crate::{pass_nonce, post_json, Ctx, Proof, USER_PASSWORD};
 
 const KIND: &str = "lorehub";
 /// How a Lore server names a repository in a token, restated (not imported from `modules/lorehub`)
@@ -207,7 +207,7 @@ async fn checks(
         _ => bail!("fixture: Create client with the exchange grant: {}", created.detail()),
     };
     let email = format!("lx-{nonce}@test.local");
-    let password = format!("pw-{nonce}");
+    let password = format!("{USER_PASSWORD}-{nonce}");
     let register = json!({ "email": email, "password": password, "displayName": "LxA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
     let user = s(&reg, "user_id");

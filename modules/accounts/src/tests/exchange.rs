@@ -202,7 +202,7 @@ async fn setup(pool: &PgPool, answer: Answer) -> Setup {
 /// that client.
 async fn subject(svc: &Service, client_id: &str) -> Session {
     let email = format!("exchange-{}@test.local", suffix().to_ascii_lowercase());
-    svc.register(email, "pw".into(), "Exchange".into(), client_id.to_string())
+    svc.register(email, PW.into(), "Exchange".into(), client_id.to_string())
         .await
         .unwrap()
 }
@@ -731,7 +731,7 @@ async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
     let email = format!("exchange-conf-{}@test.local", suffix().to_ascii_lowercase());
     let e = s
         .svc
-        .register(email, "pw".into(), "Conf".into(), confidential.clone())
+        .register(email, PW.into(), "Conf".into(), confidential.clone())
         .await
         .unwrap_err();
     assert_eq!(

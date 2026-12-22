@@ -9,7 +9,7 @@ paths:
 
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
-  the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`,
+  the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`, `/accounts/session`,
   `/store/webhooks`, `/store/pay`, `/store/media`) are passed in by `cmd/gateway-svc` via `Gateway::with_passthrough`;
   a path with a dot segment is never forwarded. `LOREHUB_HTTP_ADDR` (blank = 404) is a gRPC
   passthrough for `/lore.user.v1.UserService` and `/lore.user.v1.RepositoryRegistryService`

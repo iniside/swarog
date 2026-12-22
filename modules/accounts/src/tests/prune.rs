@@ -71,7 +71,7 @@ async fn prune_deletes_only_expired_refresh_tokens_for_prune_name() {
     // A real user (register mints one) supplies the refresh tokens' FK targets.
     let email = format!("prune-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Prune".into(), test_client())
+        .register(email, PW.into(), "Prune".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -111,7 +111,7 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
     let expired_sess = svc
         .register(
             format!("prune-ticket-exp-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "PruneTickExp".into(),
             test_client(),
         )
@@ -120,7 +120,7 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
     let live_sess = svc
         .register(
             format!("prune-ticket-live-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "PruneTickLive".into(),
             test_client(),
         )
@@ -176,7 +176,7 @@ async fn foreign_schedule_name_is_a_committed_noop() {
 
     let email = format!("noop-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "Noop".into(), test_client())
+        .register(email, PW.into(), "Noop".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -202,7 +202,7 @@ async fn prune_deletes_expired_browser_session_keeps_live_one() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prune-browser-{}@test.local", suffix());
     let pid = svc
-        .register(email, "pw".into(), "PruneBrowser".into(), test_client())
+        .register(email, PW.into(), "PruneBrowser".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -251,11 +251,11 @@ async fn prune_deletes_a_family_only_once_nothing_in_it_grants_access() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prune-fam-{}@test.local", suffix());
     let dead = svc
-        .register(email.clone(), "pw".into(), "PruneFam".into(), test_client())
+        .register(email.clone(), PW.into(), "PruneFam".into(), test_client())
         .await
         .unwrap();
-    let refreshable = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
-    let live_access = svc.login(email, "pw".into(), test_client()).await.unwrap();
+    let refreshable = svc.login(email.clone(), PW.into(), test_client()).await.unwrap();
+    let live_access = svc.login(email, PW.into(), test_client()).await.unwrap();
     let pid = dead.user_id.clone();
     let dead_family = family_of(&pool, &dead.refresh_token).await;
     let refreshable_family = family_of(&pool, &refreshable.refresh_token).await;

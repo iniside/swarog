@@ -117,7 +117,7 @@ pub(super) async fn post_login(
 pub(super) async fn registered(svc: &Service, tag: &str) -> (String, String) {
     let email = format!("hosted-{tag}-{}@test.local", suffix().to_ascii_lowercase());
     let pid = svc
-        .register(email.clone(), "pw".into(), "Hosted".into(), test_client())
+        .register(email.clone(), PW.into(), "Hosted".into(), test_client())
         .await
         .unwrap()
         .user_id;
@@ -175,7 +175,7 @@ async fn sign_in_landing_and_logout() {
     let headers = form.headers().clone();
     let csrf = cookie_value(&csrf_cookie);
     let return_to = "/accounts/oidc/authorize?client_id=lore&state=abc";
-    let resp = post_login(&base, &csrf, &email.to_ascii_uppercase(), "pw", return_to).await;
+    let resp = post_login(&base, &csrf, &email.to_ascii_uppercase(), PW, return_to).await;
     let status = resp.status();
     let to = location(&resp);
     let session_cookie = set_cookie(&resp, web::SESSION_COOKIE);
@@ -295,7 +295,7 @@ async fn a_second_sign_in_ends_the_browsers_old_session() {
     let base = serve_default(svc.clone()).await;
 
     let csrf = login_csrf(&base).await;
-    let first = post_login(&base, &csrf, &email, "pw", "").await;
+    let first = post_login(&base, &csrf, &email, PW, "").await;
     let old = cookie_value(&set_cookie(&first, web::SESSION_COOKIE));
     let csrf = login_csrf(&base).await;
     let second = client()
@@ -306,7 +306,7 @@ async fn a_second_sign_in_ends_the_browsers_old_session() {
         )
         .form(&[
             ("email", email.as_str()),
-            ("password", "pw"),
+            ("password", PW),
             ("csrf", &csrf),
             ("return_to", ""),
         ])
@@ -357,7 +357,7 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
                 )
                 .form(&[
                     ("email", email.as_str()),
-                    ("password", "pw"),
+                    ("password", PW),
                     ("csrf", csrf.as_str()),
                     ("return_to", ""),
                 ])
@@ -432,12 +432,12 @@ async fn bad_credentials_are_one_generic_error_and_csrf_is_required() {
     let wrong_status = wrong.status();
     let held_after = svc.store.browser_session(&held).await.unwrap().is_some();
     let wrong_body = wrong.text().await.unwrap();
-    let unknown = post_login(&base, &csrf, "nobody-hosted@test.local", "pw", "").await;
+    let unknown = post_login(&base, &csrf, "nobody-hosted@test.local", PW, "").await;
     let unknown_status = unknown.status();
     let unknown_body = unknown.text().await.unwrap();
     let forged = client()
         .post(format!("{base}/accounts/oidc/login"))
-        .form(&[("email", email.as_str()), ("password", "pw"), ("csrf", csrf.as_str())])
+        .form(&[("email", email.as_str()), ("password", PW), ("csrf", csrf.as_str())])
         .send()
         .await
         .unwrap();
@@ -451,7 +451,7 @@ async fn bad_credentials_are_one_generic_error_and_csrf_is_required() {
     let mismatched = client()
         .post(format!("{base}/accounts/oidc/login"))
         .header("Cookie", format!("{}={csrf}", web::LOGIN_CSRF_COOKIE))
-        .form(&[("email", email.as_str()), ("password", "pw"), ("csrf", other.as_str())])
+        .form(&[("email", email.as_str()), ("password", PW), ("csrf", other.as_str())])
         .send()
         .await
         .unwrap()
@@ -476,8 +476,8 @@ async fn an_unsafe_return_to_lands_on_the_landing_page() {
     let (email, pid) = registered(&svc, "ret").await;
     let base = serve_default(svc.clone()).await;
     let csrf = login_csrf(&base).await;
-    let protocol_relative = post_login(&base, &csrf, &email, "pw", "//evil").await;
-    let absolute = post_login(&base, &csrf, &email, "pw", "https://x").await;
+    let protocol_relative = post_login(&base, &csrf, &email, PW, "//evil").await;
+    let absolute = post_login(&base, &csrf, &email, PW, "https://x").await;
     let (a_status, a_to) = (protocol_relative.status(), location(&protocol_relative));
     let (b_status, b_to) = (absolute.status(), location(&absolute));
     cleanup_user(&pool, &pid).await;
@@ -541,7 +541,7 @@ async fn clients_behind_a_trusted_proxy_have_separate_limiter_buckets() {
             client()
                 .post(format!("{base}/accounts/oidc/login"))
                 .header("X-Forwarded-For", client_ip)
-                .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
+                .form(&[("email", "a@x.io"), ("password", PW), ("csrf", "")])
                 .send()
                 .await
                 .unwrap()

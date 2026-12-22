@@ -189,7 +189,7 @@ async fn google_sign_in_sets_the_session_and_ends_the_replaced_one() {
     let other = svc
         .register(
             format!("google-browser-{}@test.local", suffix().to_ascii_lowercase()),
-            "pw".into(),
+            PW.into(),
             "Other".into(),
             test_client(),
         )
@@ -420,7 +420,7 @@ async fn the_google_start_shares_the_sign_in_bucket() {
     let login = |base: String| async move {
         client()
             .post(format!("{base}/accounts/oidc/login"))
-            .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
+            .form(&[("email", "a@x.io"), ("password", PW), ("csrf", "")])
             .send()
             .await
             .unwrap()
@@ -479,7 +479,7 @@ async fn the_callbacks_answer_with_the_sign_in_bucket_empty() {
     let login = || {
         client()
             .post(format!("{base}/accounts/oidc/login"))
-            .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
+            .form(&[("email", "a@x.io"), ("password", PW), ("csrf", "")])
             .send()
     };
 

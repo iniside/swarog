@@ -361,7 +361,7 @@ async fn without_a_session_login_returns_to_the_same_request() {
     );
 
     let csrf = login_csrf(&base).await;
-    let resp = post_login(&base, &csrf, &email, "pw", &return_to).await;
+    let resp = post_login(&base, &csrf, &email, PW, &return_to).await;
     assert_eq!(resp.status(), 303);
     assert_eq!(location(&resp), return_to);
     let session = cookie_value(&set_cookie(&resp, web::SESSION_COOKIE));

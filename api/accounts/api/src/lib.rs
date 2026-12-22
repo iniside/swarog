@@ -883,13 +883,13 @@ pub trait CustomerProfile: Send + Sync {
     #[retry_safe]
     async fn customer_profile(&self, identity: Identity) -> Result<CustomerProfileView, Error>;
 
-    /// Replaces the whole profile with `details`, answering it as saved. A malformed field and a
-    /// `contact_email` that is not the read-only one are `Invalid`. A new contact email is not
+    /// Replaces the whole profile with `details`, answering it as saved. A body without `details`, a
+    /// malformed field and a `contact_email` that is not the read-only one are `Invalid`. A new contact email is not
     /// verified. 200.
     #[http(verb = "POST", path = "/accounts/customer-profile", auth = "user", success = 200)]
     async fn update_customer_profile(
         &self,
         identity: Identity,
-        details: CustomerDetails,
+        details: Option<CustomerDetails>,
     ) -> Result<CustomerProfileView, Error>;
 }

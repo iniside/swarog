@@ -1,11 +1,12 @@
-//! The shop page's session routes under `/accounts/session`: register, sign in, guest, refresh and
-//! sign out. Each answers only the access token; the refresh token is an HttpOnly cookie scoped to
+//! The shop page's session routes under `/accounts/session`: register, sign in, guest, refresh, sign
+//! out and change the password. Each answers only the access token; the refresh token is an HttpOnly cookie scoped to
 //! these routes, so no script ever holds it. They exist only when `ACCOUNTS_SHOP_*` is set
 //! ([`ShopConfig`]). [`guard`] wraps every route of [`router`].
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use accountsapi::grant_types::{GUEST, PASSWORD, REFRESH_TOKEN};
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::revoke::end_login;
 use super::token::has_content_type;
 use super::{cookie_at, security_headers, well_formed_token, LoginLimiter};
+use crate::epic_oauth::bearer;
 use crate::service_customer::is_email;
 use crate::{guest, normalize_email, oidc, store, LoginClient, RefreshPresenter, Service, INVALID_CLIENT};
 
@@ -125,7 +127,8 @@ struct Shop {
     config: ShopConfig,
 }
 
-/// Every session route, behind [`guard`]: a route added here cannot miss it.
+/// Every session route, behind [`guard`]. A layer wraps only the routes added before it, so a new route goes
+/// above the `.layer` calls: below them it would answer unguarded.
 pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginLimiter>, config: ShopConfig) -> Router {
     let shop = Arc::new(Shop {
         svc,
@@ -139,6 +142,7 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         .route("/accounts/session/guest", post(create_guest))
         .route("/accounts/session/refresh", post(refresh))
         .route("/accounts/session/logout", post(logout))
+        .route("/accounts/session/password", post(change_password))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(shop.clone(), guard))
         .layer(middleware::from_fn(security_headers))
@@ -179,14 +183,22 @@ fn limited() -> Response {
     resp
 }
 
+fn log_client_fault(what: &str) {
+    tracing::error!(
+        "shop {what}: {CLIENT_ID_ENV} is not a public client with the password, guest and refresh_token grants"
+    );
+}
+
+fn not_signed_in() -> Response {
+    refusal(StatusCode::UNAUTHORIZED, Status::Unauthorized, "not signed in")
+}
+
 /// An operation's error as its answer. An internal one is logged and answered without its text, and a
 /// client that cannot mint is this deployment's fault, never the caller's credentials.
 fn refused(what: &str, e: Error) -> Response {
     match e.status {
         Status::Unauthorized if e.msg == INVALID_CLIENT => {
-            tracing::error!(
-                "shop {what}: {CLIENT_ID_ENV} is not a public client with the password, guest and refresh_token grants"
-            );
+            log_client_fault(what);
             refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
                 Status::Unavailable,
@@ -249,6 +261,17 @@ impl Shop {
         resp
     }
 
+    /// Whether the settings name a client that can hold this page's sessions.
+    async fn client_is_usable(&self) -> sqlx::Result<bool> {
+        let client = self.svc.store.client(&self.config.client_id).await?;
+        Ok(client.is_some_and(|c| {
+            !c.confidential
+                && [PASSWORD, GUEST, REFRESH_TOKEN]
+                    .iter()
+                    .all(|grant| c.grant_types.iter().any(|g| g == grant))
+        }))
+    }
+
     /// The answer to a new sign-in, which ends the login the browser held before: its cookie is
     /// overwritten, so nothing could use or end that login from here again.
     async fn signed_in(&self, jar: &CookieJar, session: accountsapi::Session) -> Response {
@@ -291,6 +314,12 @@ struct RegisterBody {
 struct LoginBody {
     email: String,
     password: String,
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    current_password: String,
+    new_password: String,
 }
 
 #[derive(Deserialize)]
@@ -400,7 +429,7 @@ async fn refresh(
         return refused("refresh", e);
     }
     let Some(token) = held_token(&jar) else {
-        return refusal(StatusCode::UNAUTHORIZED, Status::Unauthorized, "not signed in");
+        return not_signed_in();
     };
     if shop.limiter.exhausted(peer, &headers) {
         return limited();
@@ -411,11 +440,52 @@ async fn refresh(
         Err(e) if e.status == Status::Unauthorized => {
             if e.msg != accountsapi::ACCOUNT_SUSPENDED {
                 shop.limiter.charge(peer, &headers);
+                match shop.client_is_usable().await {
+                    Ok(true) => {}
+                    Ok(false) => log_client_fault("refresh"),
+                    Err(e) => tracing::error!(err = %e, "shop refresh: the client could not be read"),
+                }
             }
-            shop.clear_cookie(refusal(StatusCode::UNAUTHORIZED, Status::Unauthorized, "not signed in"))
+            shop.clear_cookie(not_signed_in())
         }
         Err(e) => refused("refresh", e),
     }
+}
+
+/// Changes the bearer's password. Every session of the user ends, this page's included, and the answer is
+/// a new one. A 401 is about the bearer alone; a wrong current password is a 403.
+async fn change_password(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "password change";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let Some(token) = bearer(&headers) else {
+        return not_signed_in();
+    };
+    let caller = match shop.svc.tokens.verify_access(&token).await {
+        Ok(Some(claims)) => claims.sub,
+        Ok(None) => return not_signed_in(),
+        Err(e) => {
+            tracing::error!("shop {WHAT}: access token verification failed: {e:#}");
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, Status::Unavailable, "try again");
+        }
+    };
+    let form: PasswordBody = match parse(&body) {
+        Ok(form) => form,
+        Err(e) => return refused(WHAT, e),
+    };
+    shop.mint(WHAT, peer, &headers, &jar, async |client| {
+        shop.svc
+            .change_password(&caller, form.current_password, form.new_password, client)
+            .await
+    })
+    .await
 }
 
 /// Ends the cookie's login and clears the cookie; a browser with no live login is signed out already.

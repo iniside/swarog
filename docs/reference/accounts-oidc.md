@@ -269,10 +269,14 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
 | `POST /accounts/session/logout` | `{}` | 204, the session ended and the cookie cleared |
+| `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer, 403 for a wrong current password, 409 for an account without a password |
 
 - A 200 is `{user_id, token, access_expires_in_secs}`; an error is the operations' `{status, err}`.
 - A request needs one `Origin` from the list and the header `X-Swarog-Session: 1` (else 403), and
   `Content-Type: application/json` (else 415). No route answers a CORS preflight.
+- A password a person chooses, here and in the `register` operation, has at least 10 characters with an upper case letter, a
+  lower case letter and a digit, and is not the email. Sign-in never checks this, so an older password keeps working, and
+  neither does the password an operator's Create account or Reset password generates.
 - The routes share the hosted pages' per-IP bucket (429, `Retry-After: 1`). `refresh` and `logout` spend it only for a cookie
   that names no live session.
 - Two refreshes of one cookie within 30 seconds get the same successor; a later reuse ends the session.
@@ -289,6 +293,7 @@ empty, an account without a row included.
 - An account that signs in with an email has that one as its contact email (the oldest of several) and cannot change it here:
   `contact_email_read_only`. Any other account, a guest or one made through Google, sets its own, which is not verified.
 - `contact_email_verified_at` is the time the owner proved the address; a changed address loses it.
+- A body without `details`, a control character and one that is invisible or changes the text direction are a 400.
 - An agent has no profile (403). Deleting the account deletes the row.
 - These are personal data: only the owner reads them, and no event, log or directory answer carries them.
 - `dev-key-storefront` reaches the public catalogue, these two operations, `me`, the list and end of sessions and the two steps of

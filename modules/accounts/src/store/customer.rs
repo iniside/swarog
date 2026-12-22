@@ -3,9 +3,10 @@
 use std::sync::LazyLock;
 
 use accountsapi::CustomerDetails;
+use sqlx::PgConnection;
 
 use super::agents::suspended_sql;
-use super::{is_canonical_uuid, is_foreign_key_violation, rfc3339, Store};
+use super::{is_canonical_uuid, rfc3339, Store};
 
 /// One row per user who saved a profile; none reads as an empty profile. `email_verified_at` is about
 /// the `contact_email` of the same row, which for an account with a sign-in email is a copy of it.
@@ -46,7 +47,11 @@ pub(crate) struct CustomerRow {
 
 impl Store {
     /// `None` when no user has this id.
-    pub async fn customer(&self, user_id: &str) -> Result<Option<CustomerRow>, sqlx::Error> {
+    pub async fn customer(
+        &self,
+        db: impl sqlx::PgExecutor<'_>,
+        user_id: &str,
+    ) -> Result<Option<CustomerRow>, sqlx::Error> {
         if !is_canonical_uuid(user_id) {
             return Ok(None);
         }
@@ -71,17 +76,18 @@ impl Store {
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .bind(crate::providers::PASSWORD)
-            .fetch_optional(&self.pool)
+            .fetch_optional(db)
             .await
     }
 
-    /// Saves `details` as the user's whole profile, answering when its contact email was verified: a
-    /// changed one is not. `None` when the user is gone.
-    pub async fn save_customer(
+    /// Saves `details` as the whole profile of a user whose row the caller has locked, answering when its
+    /// contact email was verified: a changed one is not.
+    pub async fn save_customer_tx(
         &self,
+        conn: &mut PgConnection,
         user_id: &str,
         details: &CustomerDetails,
-    ) -> Result<Option<Option<String>>, sqlx::Error> {
+    ) -> Result<Option<String>, sqlx::Error> {
         let sql = format!(
             "INSERT INTO accounts.customer_profiles AS c \
                     (user_id, contact_email, first_name, last_name, phone, language) \
@@ -95,19 +101,14 @@ impl Store {
              RETURNING {}",
             rfc3339("c.email_verified_at"),
         );
-        let saved = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .bind(&details.contact_email)
             .bind(&details.first_name)
             .bind(&details.last_name)
             .bind(&details.phone)
             .bind(&details.language)
-            .fetch_one(&self.pool)
-            .await;
-        match saved {
-            Ok(verified_at) => Ok(Some(verified_at)),
-            Err(e) if is_foreign_key_violation(&e) => Ok(None),
-            Err(e) => Err(e),
-        }
+            .fetch_one(conn)
+            .await
     }
 }

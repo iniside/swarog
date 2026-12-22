@@ -24,6 +24,7 @@ mod hosted_login;
 mod init_router;
 mod last_used;
 mod oauth_flow;
+mod password_change;
 mod password_email;
 mod prune;
 mod refresh;
@@ -322,7 +323,7 @@ impl PasswordVerifier for GatedVerifier {
 async fn register_requires_email_and_password() {
     let svc = lazy_service();
     let e = svc
-        .register(String::new(), "pw".into(), String::new(), test_client())
+        .register(String::new(), PW.into(), String::new(), test_client())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
@@ -478,7 +479,7 @@ async fn register_rejects_over_cap_inputs() {
     let e = svc
         .register(
             format!("{}@x.io", "a".repeat(321)),
-            "pw".into(),
+            PW.into(),
             String::new(),
             test_client(),
         )
@@ -500,7 +501,7 @@ async fn register_rejects_effective_display_cap_before_argon_or_db() {
     let over_cap_display = format!("{}a", "é".repeat(accountsapi::MAX_DISPLAY_NAME_BYTES / 2));
     assert_eq!(over_cap_display.len(), accountsapi::MAX_DISPLAY_NAME_BYTES + 1);
     let e = svc
-        .register("a@x.io".into(), "pw".into(), over_cap_display, test_client())
+        .register("a@x.io".into(), PW.into(), over_cap_display, test_client())
         .await
         .unwrap_err();
     assert_eq!(
@@ -513,7 +514,7 @@ async fn register_rejects_effective_display_cap_before_argon_or_db() {
     assert!(fallback_display.len() <= MAX_EMAIL_BYTES);
     assert!(fallback_display.len() > accountsapi::MAX_DISPLAY_NAME_BYTES);
     let e = svc
-        .register(fallback_display, "pw".into(), String::new(), test_client())
+        .register(fallback_display, PW.into(), String::new(), test_client())
         .await
         .unwrap_err();
     assert_eq!(
@@ -546,13 +547,13 @@ async fn an_over_cap_client_id_is_refused_before_argon_the_provider_or_the_db() 
     let refused = [
         (
             "register",
-            svc.register("a@x.io".into(), "pw".into(), String::new(), over.clone())
+            svc.register("a@x.io".into(), PW.into(), String::new(), over.clone())
                 .await
                 .map(|_| ()),
         ),
         (
             "login",
-            svc.login("a@x.io".into(), "pw".into(), over.clone()).await.map(|_| ()),
+            svc.login("a@x.io".into(), PW.into(), over.clone()).await.map(|_| ()),
         ),
         (
             "login_federated",
@@ -612,7 +613,7 @@ async fn argon_permit_survives_login_cancellation_until_hash_completes() {
     let task_svc = svc.clone();
     let login = tokio::spawn(async move {
         task_svc
-            .login(format!("{}@x.io", "a".repeat(321)), "pw".into(), test_client())
+            .login(format!("{}@x.io", "a".repeat(321)), PW.into(), test_client())
             .await
     });
     // Wait until the login is provably inside the blocking verify.
@@ -663,7 +664,7 @@ async fn third_login_queues_and_thirty_third_is_shed() {
         let task_svc = svc.clone();
         logins.push(tokio::spawn(async move {
             task_svc
-                .login(format!("{}@x.io", "a".repeat(321)), "pw".into(), test_client())
+                .login(format!("{}@x.io", "a".repeat(321)), PW.into(), test_client())
                 .await
         }));
     }
@@ -686,7 +687,7 @@ async fn third_login_queues_and_thirty_third_is_shed() {
 
     // The 33rd concurrent login is shed immediately — Unavailable, no queueing.
     let e = svc
-        .login(format!("{}@x.io", "a".repeat(321)), "pw".into(), test_client())
+        .login(format!("{}@x.io", "a".repeat(321)), PW.into(), test_client())
         .await
         .unwrap_err();
     assert_eq!(
@@ -785,6 +786,9 @@ async fn ensure_schema(pool: &PgPool) {
 pub(crate) const TEST_CLIENT_ID: &str = "accounts-tests";
 
 /// [`TEST_CLIENT_ID`] as the `client_id` argument of a login op.
+/// A password the rule for a chosen one accepts.
+pub(crate) const PW: &str = "Passw0rd-12";
+
 pub(crate) fn test_client() -> String {
     TEST_CLIENT_ID.to_string()
 }
@@ -997,7 +1001,7 @@ async fn register_login_session_roundtrip_with_durable_event() {
     let email = format!("u-{}@test.local", suffix());
 
     let sess = svc
-        .register(email.clone(), "secret".into(), "Tester".into(), test_client())
+        .register(email.clone(), PW.into(), "Tester".into(), test_client())
         .await
         .unwrap();
     assert!(!sess.user_id.is_empty());
@@ -1011,13 +1015,13 @@ async fn register_login_session_roundtrip_with_durable_event() {
 
     // Duplicate email → Conflict, and no second event.
     let e = svc
-        .register(email.clone(), "other".into(), "Tester".into(), test_client())
+        .register(email.clone(), "Other-passw0rd".into(), "Tester".into(), test_client())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Conflict);
 
     // Login with the right/wrong password; unknown email is the same 401.
-    let s2 = svc.login(email.clone(), "secret".into(), test_client()).await.unwrap();
+    let s2 = svc.login(email.clone(), PW.into(), test_client()).await.unwrap();
     assert_eq!(s2.user_id, sess.user_id);
     let e = svc
         .login(email.clone(), "nope".into(), test_client())
@@ -1130,7 +1134,7 @@ async fn a_family_revocation_refuses_its_access_token() {
     let sess = svc
         .register(
             format!("ttl-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             String::new(),
             test_client(),
         )
@@ -1270,7 +1274,7 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
     let owner = svc
         .register(
             format!("link-race-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Link racer".into(),
             test_client(),
         )
@@ -1348,7 +1352,7 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let sess = svc
         .register(
             format!("link-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Linker".into(),
             test_client(),
         )
@@ -1364,7 +1368,7 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let other = svc
         .register(
             format!("other-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Other".into(),
             test_client(),
         )
@@ -1385,7 +1389,7 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     let sess = svc
         .register(
             format!("me-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Meer".into(),
             test_client(),
         )
@@ -1575,7 +1579,7 @@ async fn link_identity_conflict_on_foreign_identity_writes_and_emits_nothing() {
     let owner = svc
         .register(
             format!("owner-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Owner".into(),
             test_client(),
         )
@@ -1691,7 +1695,7 @@ async fn non_guest_user_linking_second_provider_emits_nothing() {
     let owner = svc
         .register(
             format!("second-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Second".into(),
             test_client(),
         )
@@ -1771,7 +1775,7 @@ async fn epic_oauth_link_flow_end_to_end() {
     let sess = svc
         .register(
             format!("oauth-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Linker".into(),
             test_client(),
         )
@@ -1910,7 +1914,7 @@ async fn epic_link_cross_user_collision_is_error() {
     let a = svc
         .register(
             format!("a-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "A".into(),
             test_client(),
         )
@@ -1922,7 +1926,7 @@ async fn epic_link_cross_user_collision_is_error() {
     let b = svc
         .register(
             format!("b-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "B".into(),
             test_client(),
         )
@@ -1977,7 +1981,7 @@ async fn epic_link_same_user_is_idempotent() {
     let a = svc
         .register(
             format!("a-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "A".into(),
             test_client(),
         )
@@ -2523,7 +2527,7 @@ async fn epic_start_valid_session_mints_link_state() {
     let sess = svc
         .register(
             format!("oauth-start-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Linker".into(),
             test_client(),
         )

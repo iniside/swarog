@@ -20,7 +20,7 @@ use sqlx::PgPool;
 
 use crate::apikeys_admin_checks::{fetch, patient};
 use crate::characters_admin_checks::{attr_values, cut, text, toast};
-use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
+use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof, USER_PASSWORD};
 
 /// The longest a revocation committed at accounts may take to refuse its tokens at a gateway:
 /// two pull periods, one for the next pull to start after the commit and one for that pull to
@@ -114,12 +114,12 @@ async fn checks(
     let nonce = pass_nonce(tag);
     let email = format!("tk-{nonce}@test.local");
     let login_url = format!("{front}/accounts/login");
-    let login = |client: &str| serde_json::json!({ "email": email, "password": "pw", "clientId": client });
+    let login = |client: &str| serde_json::json!({ "email": email, "password": USER_PASSWORD, "clientId": client });
     let field = |v: &serde_json::Value, k: &str| v.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
 
     // [TK1] register and log in through the dev client: the login's bearer is a JWT that
     // /accounts/me accepts as the registered user.
-    let register = serde_json::json!({ "email": email, "password": "pw", "displayName": "TkA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
+    let register = serde_json::json!({ "email": email, "password": USER_PASSWORD, "displayName": "TkA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
     let pid = field(&reg, "user_id");
     let (dev_code, dev) = post_json(ctx, &login_url, login(accountsapi::DEV_GAME_CLIENT_ID)).await?;

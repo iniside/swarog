@@ -36,7 +36,7 @@ async fn login(pool: &PgPool, svc: &Service, audience: &str) -> (Session, String
     let client_id = insert_client_for(pool, &[PASSWORD], audience, &[]).await;
     let email = format!("verifier-{}@test.local", suffix().to_ascii_lowercase());
     let session = svc
-        .register(email, "pw".into(), "Verifier".into(), client_id.clone())
+        .register(email, PW.into(), "Verifier".into(), client_id.clone())
         .await
         .unwrap();
     (session, client_id)

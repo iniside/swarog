@@ -151,7 +151,7 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
 
     let email = format!("begindel-{}@test.local", suffix());
     let sess = svc
-        .register(email, "pw".into(), "BeginDel".into(), test_client())
+        .register(email, PW.into(), "BeginDel".into(), test_client())
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -196,7 +196,7 @@ async fn delete_account_wrong_user_ticket_is_not_found_and_not_consumed() {
     let a = svc
         .register(
             format!("victimA-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "A".into(),
             test_client(),
         )
@@ -205,7 +205,7 @@ async fn delete_account_wrong_user_ticket_is_not_found_and_not_consumed() {
     let b = svc
         .register(
             format!("attackerB-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "B".into(),
             test_client(),
         )
@@ -254,7 +254,7 @@ async fn delete_account_expired_ticket_is_not_found_user_survives() {
     let sess = svc
         .register(
             format!("expdel-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "ExpDel".into(),
             test_client(),
         )
@@ -298,7 +298,7 @@ async fn delete_account_reserves_handle_permanently_blocking_remint() {
     let sess = svc
         .register(
             format!("handledel-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "HandleDel".into(),
             test_client(),
         )
@@ -350,7 +350,7 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
     let sess = svc
         .register(
             format!("replay-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "Replay".into(),
             test_client(),
         )
@@ -392,7 +392,7 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
     let sess = svc
         .register(
             format!("onetx-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "OneTx".into(),
             test_client(),
         )
@@ -430,7 +430,7 @@ async fn delete_user_atomic_failure_after_receipt_insert_leaves_no_trace() {
     let sess = svc
         .register(
             format!("txfail-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "TxFail".into(),
             test_client(),
         )
@@ -542,7 +542,7 @@ pub(super) async fn agent_family(svc: &Service, name: &str) -> (String, Vec<acco
     let pid = svc
         .register(
             format!("{name}-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             name.into(),
             test_client(),
         )

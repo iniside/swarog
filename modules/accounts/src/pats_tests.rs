@@ -20,7 +20,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::jwt::{Tokens, Verified, ACCESS_TTL_SECS};
-use crate::tests::{cleanup_user, delete_client, suffix, test_client, unverified_claims, wired};
+use crate::tests::{cleanup_user, delete_client, suffix, test_client, unverified_claims, wired, PW};
 use crate::web;
 use crate::web::token::{TOKEN, TOKEN_TYPE_PAT};
 use crate::Service;
@@ -121,7 +121,7 @@ impl AuthzQuery for FakeAuthz {
 async fn register_user(svc: &Service, name: &str) -> String {
     svc.register(
         format!("pat-{name}-{}@test.local", suffix()),
-        "pw".into(),
+        PW.into(),
         name.into(),
         test_client(),
     )

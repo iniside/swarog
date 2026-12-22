@@ -40,7 +40,7 @@ pub const DEFAULT_CLIENTS: usize = 8;
 pub const DEFAULT_EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SPLIT_ADMIN_URL: &str = "http://127.0.0.1:8085/admin";
 
-const PASSWORD: &str = "demo-password-1";
+const PASSWORD: &str = "Demo-password-1";
 pub(crate) const CLIENT_KEY: &str = "dev-key-client";
 // `match.report` is absent from the dev-client key's policy; only the full dev-server key may call it.
 pub(crate) const SERVER_KEY: &str = "dev-key-server";

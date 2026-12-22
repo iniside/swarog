@@ -14,7 +14,7 @@ use super::{
     redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, DEV_TRACKER_CLIENT_ID, MAX_REDIRECT_URI_BYTES,
 };
 use crate::store::Store;
-use crate::tests::{cleanup_user, dev_kek, suffix, test_client, wired, GHOST_USER};
+use crate::tests::{cleanup_user, dev_kek, suffix, test_client, wired, GHOST_USER, PW};
 use crate::Accounts;
 use opsapi::Identity;
 
@@ -247,7 +247,7 @@ async fn the_seeded_dev_client_issues_an_agent_session() {
     let pid = svc
         .register(
             format!("dev-agent-{}@test.local", suffix()),
-            "pw".into(),
+            PW.into(),
             "DevAgentParent".into(),
             test_client(),
         )

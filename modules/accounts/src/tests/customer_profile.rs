@@ -16,7 +16,7 @@ fn details(contact_email: &str) -> CustomerDetails {
 }
 
 async fn register(svc: &Service, email: &str) -> String {
-    svc.register(email.into(), "pw".into(), "Customer".into(), test_client())
+    svc.register(email.into(), PW.into(), "Customer".into(), test_client())
         .await
         .unwrap()
         .user_id
@@ -31,7 +31,7 @@ async fn read(svc: &Service, uid: &str) -> CustomerProfileView {
 }
 
 async fn save(svc: &Service, uid: &str, details: CustomerDetails) -> Result<CustomerProfileView, opsapi::Error> {
-    svc.update_customer_profile(Identity::user(uid), details).await
+    svc.update_customer_profile(Identity::user(uid), Some(details)).await
 }
 
 async fn mark_verified(pool: &PgPool, uid: &str) {
@@ -76,6 +76,8 @@ fn an_email_is_one_bare_address() {
         "a@x.io,b@x.io",
         "<a@x.io>",
         "a\n@x.io",
+        "a\u{200d}@x.io",
+        "a@x\u{202e}.io",
     ] {
         assert!(!is_email(bad), "{bad:?}");
     }
@@ -221,11 +223,14 @@ async fn a_malformed_field_is_refused_and_writes_nothing() {
     let uid = guest(&svc).await;
     let long = "é".repeat(MAX_PERSON_NAME_BYTES / 2);
 
-    let cases: [fn(&mut CustomerDetails); 10] = [
+    let cases: [fn(&mut CustomerDetails); 13] = [
         |d| d.contact_email = "not an email".into(),
         |d| d.contact_email = "a@x.io\r\nBcc: b@x.io".into(),
         |d| d.first_name = "Zo\0fia".into(),
         |d| d.last_name = "Ż\nak".into(),
+        |d| d.first_name = "Zo\u{200b}fia".into(),
+        |d| d.last_name = "\u{202e}kaŻ".into(),
+        |d| d.contact_email = "a\u{feff}@x.io".into(),
         |d| d.first_name = format!("a{}", "é".repeat(MAX_PERSON_NAME_BYTES / 2)),
         |d| d.phone = "123\t456".into(),
         |d| d.phone = "call me".into(),
@@ -252,7 +257,7 @@ async fn a_malformed_field_is_refused_and_writes_nothing() {
     .unwrap();
     cleanup_user(&pool, &uid).await;
 
-    assert_eq!(outcomes, vec![Err(Status::Invalid); 10]);
+    assert_eq!(outcomes, vec![Err(Status::Invalid); 13]);
     assert_eq!(written, 0);
     assert_eq!(at_cap.first_name, long);
 }
@@ -322,10 +327,52 @@ async fn deleting_the_account_removes_the_profile() {
         .await
         .map(drop)
         .map_err(|e| e.status);
-    // A deletion that commits after the caller's row was read.
-    let raced = svc.store.save_customer(&uid, &details("a@x.io")).await.unwrap();
     cleanup_user(&pool, &uid).await;
 
     assert_eq!((before, after), (1, 0));
-    assert_eq!((late, raced), (Err(Status::NotFound), None));
+    assert_eq!(late, Err(Status::NotFound));
+}
+
+/// A request without the `details` wrapper is refused, never read as an empty profile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_without_details_keeps_the_profile() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let uid = guest(&svc).await;
+    let saved = save(&svc, &uid, details("a@x.io")).await.unwrap();
+    let bare = svc.update_customer_profile(Identity::user(&uid), None).await;
+    let after = read(&svc, &uid).await;
+    cleanup_user(&pool, &uid).await;
+    assert_eq!(bare.map(drop).map_err(|e| e.status), Err(Status::Invalid));
+    assert!(after == saved);
+}
+
+/// A suspension that commits while a save waits for the user row refuses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspension_beside_a_save_refuses_it() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let uid = guest(&svc).await;
+    let mut gate = pool.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    assert!(svc.store.lock_user_row_tx(&mut gate, &uid).await.unwrap());
+    sqlx::query("INSERT INTO accounts.suspensions (user_id, suspended_by) VALUES ($1::uuid, 'operator:test')")
+        .bind(&uid)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let saving = tokio::spawn({
+        let (svc, uid) = (svc.clone(), uid.clone());
+        async move { save(&svc, &uid, details("a@x.io")).await.map(drop).map_err(|e| e.msg) }
+    });
+    let waited = blocked_query(&pool, holder).await.is_some();
+    gate.commit().await.unwrap();
+    let saved = saving.await.unwrap();
+    let written = rows(&pool, &uid).await;
+    cleanup_user(&pool, &uid).await;
+    assert!(waited);
+    assert_eq!((saved, written), (Err(accountsapi::ACCOUNT_SUSPENDED.to_string()), 0));
 }

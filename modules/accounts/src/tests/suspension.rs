@@ -73,12 +73,12 @@ async fn a_suspended_password_login_is_refused_until_enabled() {
 
     svc.suspend_user(&pid, OPERATOR).await.unwrap();
     svc.suspend_user(&pid, OPERATOR).await.unwrap();
-    let refused = svc.login(email.clone(), "pw".into(), test_client()).await;
+    let refused = svc.login(email.clone(), PW.into(), test_client()).await;
     let families_after = user_families(&pool, &pid).await;
     let revoked = revoked_in_token_state(&svc, &pid).await;
     svc.enable_user(&pid).await.unwrap();
     svc.enable_user(&pid).await.unwrap();
-    let after_enable = svc.login(email, "pw".into(), test_client()).await;
+    let after_enable = svc.login(email, PW.into(), test_client()).await;
     let unknown = svc.suspend_user("00000000-0000-4000-8000-000000000000", OPERATOR).await;
     let garbage = svc.enable_user("not-a-uuid").await;
     cleanup_user(&pool, &pid).await;
@@ -105,7 +105,7 @@ async fn a_suspended_refresh_keeps_its_token_for_enable() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("susp-refresh-{}@test.local", suffix().to_ascii_lowercase());
     let session = svc
-        .register(email, "pw".into(), "Susp".into(), test_client())
+        .register(email, PW.into(), "Susp".into(), test_client())
         .await
         .unwrap();
 
@@ -265,7 +265,7 @@ async fn a_suspended_subject_is_never_exchanged() {
     let client_id = insert_client(&pool, &[PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE]).await;
     let subject = |tag: &str| {
         let email = format!("susp-exchange-{tag}-{}@test.local", suffix().to_ascii_lowercase());
-        svc.register(email, "pw".into(), "SuspX".into(), client_id.clone())
+        svc.register(email, PW.into(), "SuspX".into(), client_id.clone())
     };
     let form = |token: &str| {
         vec![
