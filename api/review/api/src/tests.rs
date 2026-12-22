@@ -39,7 +39,7 @@ const BRANCH_AND_OWNER_WRITES: [&str; 4] = [
     "review.setPathOwners",
 ];
 
-const MUTATIONS: [&str; 20] = [
+const MUTATIONS: [&str; 21] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -57,6 +57,7 @@ const MUTATIONS: [&str; 20] = [
     "review.setBranchCleanup",
     "review.setPathOwners",
     "review.setRequiredChecks",
+    "review.askOwners",
     "review.setReviewers",
     "review.setRules",
     "review.viewed",
@@ -341,7 +342,7 @@ fn the_branch_and_owner_ops_are_posts_with_only_the_repository_on_the_path() {
 #[test]
 fn answers_without_later_fields_still_read() {
     let mut view = serde_json::to_value(crate::MergeRequestView::default()).unwrap();
-    for field in ["review_blocked", "required_checks", "statuses"] {
+    for field in ["review_blocked", "required_checks", "statuses", "code_owners"] {
         view.as_object_mut().unwrap().remove(field).expect(field);
     }
     let view: crate::MergeRequestView = serde_json::from_value(view).unwrap();
@@ -367,6 +368,26 @@ fn answers_without_later_fields_still_read() {
     assert_eq!(request, crate::MergeRequest::default());
 }
 
+/// An owner whose right was read says nothing about an unread one, so an older client's owner stays as it was.
+#[test]
+fn an_unread_right_is_told_apart_and_an_answer_without_it_still_reads() {
+    use crate::{RuleOwner, TouchedRuleOwner};
+    let unread = RuleOwner {
+        handle: "Ann#0001".into(),
+        may_review: None,
+        right_unread: true,
+    };
+    let sent = serde_json::to_value(&unread).unwrap();
+    assert_eq!(sent, serde_json::json!({ "handle": "Ann#0001", "right_unread": true }));
+    let read: RuleOwner = serde_json::from_str(r#"{"handle":"Ann#0001","may_review":false}"#).unwrap();
+    assert_eq!((read.may_review, read.right_unread), (Some(false), false));
+    assert!(serde_json::to_value(&read).unwrap().get("right_unread").is_none());
+    let owner = serde_json::to_value(TouchedRuleOwner::default()).unwrap();
+    for field in ["may_review", "right_unread"] {
+        assert!(owner.get(field).is_none(), "{field}");
+    }
+}
+
 #[test]
 fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> = user_rpc::describe()
@@ -376,6 +397,7 @@ fn every_op_answers_its_success_code() {
         .collect();
     let expected: BTreeMap<String, u16> = [
         ("review.activity", 200),
+        ("review.askOwners", 200),
         ("review.byMergeRevisions", 200),
         ("review.close", 200),
         ("review.comment", 201),

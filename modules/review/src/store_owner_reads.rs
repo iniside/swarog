@@ -30,10 +30,6 @@ pub(crate) struct OwnerRead {
 
 /// What the changed files of a merge request have to do with one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the merge gate does not read the answers yet")
-)]
 pub(crate) struct RuleTouch {
     /// How many changes the rule's pattern covers; 0 when none.
     pub(crate) count: i64,
@@ -42,10 +38,6 @@ pub(crate) struct RuleTouch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the merge gate does not read the answers yet")
-)]
 pub(crate) enum TouchState {
     /// One entry per rule, by its position in the list.
     Known(Vec<RuleTouch>),
@@ -57,10 +49,6 @@ pub(crate) enum TouchState {
 
 /// What is stored for a merge request at its current `source_head` and its repository's list at `revision`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the merge gate does not read the answers yet")
-)]
 pub(crate) struct OwnersTouched {
     pub(crate) source_head: String,
     pub(crate) revision: i64,
@@ -260,11 +248,11 @@ impl Store {
     }
 
     /// What is stored for each of the merge requests `ids`, by id; one whose repository has no rules is absent.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the merge gate does not read the answers yet")
-    )]
-    pub(crate) async fn owners_touched(&self, ids: &[String]) -> Result<HashMap<String, OwnersTouched>, sqlx::Error> {
+    pub(crate) async fn owners_touched(
+        &self,
+        conn: impl sqlx::PgExecutor<'_>,
+        ids: &[String],
+    ) -> Result<HashMap<String, OwnersTouched>, sqlx::Error> {
         let rows: Vec<TouchedRow> = sqlx::query_as(
             "SELECT m.id::text, m.source_head, o.revision, \
                     coalesce(r.read_head = m.source_head AND r.read_revision = o.revision, false), \
@@ -276,7 +264,7 @@ impl Store {
              WHERE m.id = ANY($1::uuid[])",
         )
         .bind(ids)
-        .fetch_all(&self.pool)
+        .fetch_all(conn)
         .await?;
         let touched = |(id, source_head, revision, known, failed, counts, examples): TouchedRow| {
             let state = if known {

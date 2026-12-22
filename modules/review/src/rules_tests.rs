@@ -8,6 +8,7 @@ use reviewapi::{
 use super::purge::{fired, reader, repository_changed, user_deleted, with_purge_cleanup};
 use super::*;
 use crate::checks::{MAY_NOT_SET_RULES, RULES_MOVED};
+use crate::owner_gate::OwnersAnswer;
 
 fn rules_of(review_required: bool, round_limit: i64, approvals_required: i64) -> RepositoryRules {
     RepositoryRules {
@@ -535,7 +536,16 @@ fn a_reviewer_without_a_handle_is_named_unknown_user_in_the_blockers() {
         rounds: 1,
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0), "", &[]).lines;
+    let blockers = crate::rules::merge_blockers(
+        &mr,
+        &[reviewer],
+        &rules_of(true, 2, 0),
+        "",
+        &[],
+        &OwnersAnswer::Nothing,
+        None,
+    )
+    .lines;
     assert_eq!(
         blockers,
         vec!["unknown user requested changes at the current head".to_string()]
@@ -551,14 +561,32 @@ fn an_override_never_lifts_the_draft_or_state_blockers() {
         source_head: head.clone(),
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&open_draft, &[], &rules_of(true, 2, 1), &head, &[]).lines;
+    let blockers = crate::rules::merge_blockers(
+        &open_draft,
+        &[],
+        &rules_of(true, 2, 1),
+        &head,
+        &[],
+        &OwnersAnswer::Nothing,
+        None,
+    )
+    .lines;
     assert_eq!(blockers, vec!["the merge request is a draft".to_string()]);
     let closed = reviewapi::MergeRequest {
         state: "closed".into(),
         source_head: head.clone(),
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&closed, &[], &rules_of(true, 2, 1), &head, &[]).lines;
+    let blockers = crate::rules::merge_blockers(
+        &closed,
+        &[],
+        &rules_of(true, 2, 1),
+        &head,
+        &[],
+        &OwnersAnswer::Nothing,
+        None,
+    )
+    .lines;
     assert_eq!(blockers, vec!["the merge request is closed".to_string()]);
 }
 

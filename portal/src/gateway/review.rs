@@ -273,6 +273,9 @@ pub(crate) struct RuleOwner {
     pub(crate) handle: String,
     #[serde(default)]
     pub(crate) may_review: Option<bool>,
+    /// The right was asked for and could not be read: the owner has not lost it. False from an older gateway.
+    #[serde(default)]
+    pub(crate) right_unread: bool,
 }
 
 /// One stored rule (`reviewapi::OwnerRule`).

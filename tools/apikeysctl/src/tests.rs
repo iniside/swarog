@@ -452,7 +452,7 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo \
         tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
         tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims tracker.commits \
-        tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.setItemMilestone tracker.listRoadmaps tracker.getRoadmap tracker.listViews review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
+        tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions tracker.listMilestones tracker.getMilestone tracker.setItemMilestone tracker.listRoadmaps tracker.getRoadmap tracker.listViews review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers review.askOwners \
         review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
         review.overrideReview review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.stepScope tracker.stepEvents tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
@@ -532,6 +532,7 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         "review.edit",
         "review.ready",
         "review.setReviewers",
+        "review.askOwners",
         "review.close",
         "review.reopen",
         "review.overrideReview",

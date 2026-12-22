@@ -290,7 +290,7 @@ owners, and its "rule <n>: " refusal is shown at that rule, numbered as the form
 was typed. On a Conflict nothing is written: the form takes the stored revision and shows the stored list under the
 entries, so a second save replaces it. A pattern with no wildcard and no trailing `/` carries a hint that it names one
 file. An owner who lost the right to review, and a rule nobody can meet, are marked from `may_review` and kept by a
-save. When the rules cannot be read there is no form, so that an empty list is never saved over the rules; from a
+save. An owner with `right_unread` is only said to be unread, never to have lost the right. When the rules cannot be read there is no form, so that an empty list is never saved over the rules; from a
 gateway without the field there is no panel.
 
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks

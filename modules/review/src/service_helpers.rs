@@ -4,7 +4,7 @@ use authzapi::{Principal, PrincipalKind, Resources};
 use futures::{StreamExt, TryStreamExt};
 use lorehubapi::{AUTHZ_KIND, READ_ACTION, REVIEW_ACTION, WRITE_ACTION};
 use opsapi::{Error, Identity};
-use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
+use reviewapi::{MergeRequest, Reviewer, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED, TIMELINE_REVIEWERS};
 use sqlx::{Postgres, Transaction};
 
 use crate::checks::{
@@ -254,18 +254,29 @@ impl Service {
         named: &[&str],
         gone: &'static str,
     ) -> Result<(), Error> {
+        match self.lock_users_answering_purged(tx, writer, named, gone).await? {
+            purged if purged.is_empty() => Ok(()),
+            _ => Err(Error::invalid(UNKNOWN_REVIEWER)),
+        }
+    }
+
+    /// [`Service::lock_users`] that answers the purged among `named`.
+    pub(crate) async fn lock_users_answering_purged(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        writer: Option<&str>,
+        named: &[&str],
+        gone: &'static str,
+    ) -> Result<Vec<String>, Error> {
         let users: Vec<&str> = writer.into_iter().chain(named.iter().copied()).collect();
         if users.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let purged = self.store.lock_users_tx(tx, &users).await.map_err(internal)?;
         if writer.is_some_and(|writer| purged.iter().any(|p| p == writer)) {
             return Err(Error::not_found(gone));
         }
-        if !purged.is_empty() {
-            return Err(Error::invalid(UNKNOWN_REVIEWER));
-        }
-        Ok(())
+        Ok(purged)
     }
 
     /// A write on an open merge request; see [`Service::begin_in`].
@@ -308,27 +319,70 @@ impl Service {
     ) -> Result<(Transaction<'static, Postgres>, String), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.lock_users(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
+        let state = self.lock_merge_request(&mut tx, merge_request).await?;
+        Ok((tx, state))
+    }
+
+    /// Takes the repository's lock, checks its tombstone and locks the merge request's row, answering its state.
+    /// The users' locks come before.
+    pub(crate) async fn lock_merge_request(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        merge_request: &MergeRequest,
+    ) -> Result<String, Error> {
         self.store
-            .lock_repository_tx(&mut tx, &merge_request.repository)
+            .lock_repository_tx(tx, &merge_request.repository)
             .await
             .map_err(internal)?;
         if self
             .store
-            .repository_purged_tx(&mut tx, &merge_request.repository)
+            .repository_purged_tx(tx, &merge_request.repository)
             .await
             .map_err(internal)?
         {
             return Err(Error::not_found(NO_MERGE_REQUEST));
         }
-        match self
-            .store
-            .lock_state_tx(&mut tx, &merge_request.id)
+        self.store
+            .lock_state_tx(tx, &merge_request.id)
             .await
             .map_err(internal)?
-        {
-            None => Err(Error::not_found(NO_MERGE_REQUEST)),
-            Some(state) => Ok((tx, state)),
-        }
+            .ok_or_else(|| Error::not_found(NO_MERGE_REQUEST))
+    }
+
+    /// Stamps a merge request whose reviewers changed, records `detail` on its timeline and emits `review.updated`
+    /// with `added`, the user ids added. Answers the reviewers as they now stand.
+    pub(crate) async fn reviewers_changed(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        id: &str,
+        (actor, actor_handle): (&str, &str),
+        detail: &str,
+        added: Vec<String>,
+    ) -> Result<Vec<Reviewer>, Error> {
+        let updated = self.store.touch_tx(tx, id).await.map_err(internal)?;
+        let after = self.store.reviewers_tx(tx, id).await.map_err(internal)?;
+        self.store
+            .insert_timeline_tx(tx, id, TIMELINE_REVIEWERS, Some(actor), actor_handle, detail)
+            .await
+            .map_err(internal)?;
+        let event = reviewevents::Updated {
+            merge_request_id: id.to_string(),
+            change: reviewevents::Change::Reviewers,
+            repository: updated.repository,
+            number: updated.number,
+            title: updated.title,
+            description: updated.description,
+            author_id: updated.author_id,
+            actor_id: actor.to_string(),
+            actor_handle: actor_handle.to_string(),
+            draft: updated.draft,
+            reviewer_ids: after.iter().map(|r| r.user_id.clone()).collect(),
+            added_reviewer_ids: added,
+        };
+        webhook_source::emit(&self.bus, tx, &reviewevents::UPDATED, &event)
+            .await
+            .map_err(internal)?;
+        Ok(after)
     }
 
     /// The author of `comment_id` when it is a top-level comment of `merge_request_id`, else

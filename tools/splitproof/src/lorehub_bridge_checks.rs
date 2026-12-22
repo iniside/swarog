@@ -90,15 +90,15 @@ use crate::{pass_nonce, Proof};
 
 /// The request metadata loreserver reads a call's repository from, restated from
 /// `modules/lorehub/src/client.rs` so a bridge that stops naming its partition fails [LB1].
-const PARTITION_KEY: &str = "lore-partition-bin";
+pub(super) const PARTITION_KEY: &str = "lore-partition-bin";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-bridge-";
 /// How long the pass waits for the bridge: a sweep period (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) to
 /// pick a repository up or see a change, the reconcile, and the audit delivery, with room.
 const WAIT: Duration = Duration::from_secs(45);
 
-type Answer<T> = Result<Response<T>, GrpcStatus>;
-type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
+pub(super) type Answer<T> = Result<Response<T>, GrpcStatus>;
+pub(super) type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
 
 /// One call the fake answered.
 #[derive(Clone, Debug)]
@@ -122,6 +122,8 @@ pub(super) struct Repo {
     pub(super) metadata_blobs: HashMap<[u8; 32], Vec<u8>>,
     /// Optional default branch id answered by `RepositoryService::repository_get`.
     pub(super) default_branch: Option<Vec<u8>>,
+    /// What `RevisionDiff` answers ([RV22]).
+    pub(super) diffs: crate::fake_lore_diffs::Diffs,
 }
 
 #[derive(Default)]
@@ -176,6 +178,7 @@ impl FakeLore {
                 &format!("/{STORAGE}/{{*method}}"),
                 StorageServiceServer::new(self.clone()),
             )
+            .merge(crate::fake_lore_diffs::router(self))
     }
 
     /// Binds `PROOF_LORE_GRPC_URL`'s port before the fleet starts. Not best-effort, like the
@@ -238,7 +241,7 @@ impl FakeLore {
             .is_some_and(|tx| tx.receiver_count() > 0)
     }
 
-    fn repo(&self, request_partition: Option<&[u8]>) -> Repo {
+    pub(super) fn repo(&self, request_partition: Option<&[u8]>) -> Repo {
         let state = self.state.lock().unwrap();
         request_partition
             .and_then(|p| state.repos.get(p))
@@ -258,7 +261,7 @@ impl FakeLore {
     }
 
     /// Records the call; answers its partition.
-    fn record<M>(&self, method: &'static str, request: &Request<M>) -> Option<Vec<u8>> {
+    pub(super) fn record<M>(&self, method: &'static str, request: &Request<M>) -> Option<Vec<u8>> {
         let metadata = request.metadata();
         let partition = metadata
             .get_bin(PARTITION_KEY)

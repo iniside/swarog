@@ -15,7 +15,7 @@ use crate::merge_checks::ROWS_PER_PASS;
 use crate::owner_reads::{run_pass, stored_example, Outcome, MAX_EXAMPLE_BYTES};
 use crate::store_owner_reads::{OwnersTouched, RuleTouch, TouchState};
 
-static OWNER_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static OWNER_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The most full passes, and the longest wait, before a test fails instead of holding the machine's test lock.
 const MAX_PASSES: usize = 10;
@@ -51,14 +51,14 @@ async fn request(f: &Fixture, author: &str, repository: &str, target: &str) -> M
 }
 
 /// The merge of `source_head` into `target_head` changes `paths`.
-fn diff(f: &Fixture, target_head: &str, source_head: &str, paths: &[&str]) {
+pub(super) fn diff(f: &Fixture, target_head: &str, source_head: &str, paths: &[&str]) {
     let paths = paths.iter().map(|p| p.to_string()).collect();
     let heads = (target_head.to_string(), source_head.to_string());
     f.lore.diffs.lock().unwrap().insert(heads, paths);
 }
 
 /// `branch` is at `head` in lorehub.
-fn at(f: &Fixture, branch: &str, head: &str) {
+pub(super) fn at(f: &Fixture, branch: &str, head: &str) {
     f.lore
         .heads
         .lock()
@@ -67,7 +67,7 @@ fn at(f: &Fixture, branch: &str, head: &str) {
 }
 
 /// The outcomes for `repository`'s reads of passes run until one ends under `ROWS_PER_PASS`.
-async fn owner_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
+pub(super) async fn owner_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
     let (_stop_tx, stop) = watch::channel(false);
     let mut mine = Vec::new();
     for _ in 0..MAX_PASSES {
@@ -104,7 +104,12 @@ async fn reading(f: &Fixture, repository: &str) -> (JoinHandle<Vec<Outcome>>, Ar
 }
 
 async fn touched(f: &Fixture, id: &str) -> Option<OwnersTouched> {
-    f.svc.store.owners_touched(&[id.to_string()]).await.unwrap().remove(id)
+    f.svc
+        .store
+        .owners_touched(&f.svc.store.pool, &[id.to_string()])
+        .await
+        .unwrap()
+        .remove(id)
 }
 
 async fn state(f: &Fixture, id: &str) -> TouchState {
@@ -124,7 +129,7 @@ fn asked(f: &Fixture) -> Vec<(String, String, Vec<String>)> {
     std::mem::take(&mut *f.lore.touched_calls.lock().unwrap())
 }
 
-async fn make_due(pool: &PgPool, repository: &str) {
+pub(super) async fn make_due(pool: &PgPool, repository: &str) {
     for sql in [
         "UPDATE review.owner_reads r SET not_before = now() FROM review.merge_requests m \
          WHERE m.id = r.merge_request_id AND m.repository = $1",
@@ -171,7 +176,7 @@ async fn rows_left(pool: &PgPool, repository: &str, ids: &[String]) -> i64 {
     .unwrap()
 }
 
-fn down() -> Error {
+pub(super) fn down() -> Error {
     Error::unavailable("fake lorehub: the diff broke")
 }
 
@@ -862,7 +867,12 @@ async fn the_started_module_reads_and_stops_in_the_middle_of_a_read() {
         let wait = async {
             loop {
                 let ids = std::slice::from_ref(&first);
-                let stored = svc.store.owners_touched(ids).await.unwrap().remove(&first);
+                let stored = svc
+                    .store
+                    .owners_touched(&svc.store.pool, ids)
+                    .await
+                    .unwrap()
+                    .remove(&first);
                 if stored.unwrap().state == known(&[(0, "")]) {
                     return;
                 }

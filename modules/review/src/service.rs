@@ -9,10 +9,10 @@ use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
     BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeRequest, MergeRequestPage, MergeRequestView,
-    MergeRevisionRef, MergedSource, PathOwners, RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage,
-    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SetOwnerRule, SourceBranchDeletion,
-    TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED,
-    TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWERS,
+    MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, RepositoryCount, RepositoryRules, RequiredChecks,
+    ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SetOwnerRule,
+    SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES,
+    MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
 };
 use sqlx::PgPool;
 
@@ -368,31 +368,16 @@ impl User for Service {
             .replace_reviewers_tx(&mut tx, &id, &named)
             .await
             .map_err(internal)?;
-        let updated = self.store.touch_tx(&mut tx, &id).await.map_err(internal)?;
-        let after = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
-        self.store
-            .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWERS, Some(&caller), &actor_handle, &detail)
-            .await
-            .map_err(internal)?;
-        let event = reviewevents::Updated {
-            merge_request_id: id,
-            change: reviewevents::Change::Reviewers,
-            repository: updated.repository,
-            number: updated.number,
-            title: updated.title,
-            description: updated.description,
-            author_id: updated.author_id,
-            actor_id: caller,
-            actor_handle,
-            draft: updated.draft,
-            reviewer_ids: after.iter().map(|r| r.user_id.clone()).collect(),
-            added_reviewer_ids,
-        };
-        webhook_source::emit(&self.bus, &mut tx, &reviewevents::UPDATED, &event)
-            .await
-            .map_err(internal)?;
+        let after = self
+            .reviewers_changed(&mut tx, &id, (&caller, &actor_handle), &detail, added_reviewer_ids)
+            .await?;
         tx.commit().await.map_err(internal)?;
         Ok(after)
+    }
+
+    async fn ask_owners(&self, identity: Identity, merge_request_id: String) -> Result<OwnersAsked, Error> {
+        let caller = Self::caller(&identity)?;
+        self.ask_rule_owners(&caller, &merge_request_id).await
     }
 
     async fn comment(

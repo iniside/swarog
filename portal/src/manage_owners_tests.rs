@@ -178,6 +178,25 @@ async fn owners_without_the_right_are_named_and_a_save_keeps_them() {
 }
 
 #[tokio::test]
+async fn an_owner_whose_right_was_not_read_is_not_said_to_have_lost_it() {
+    let f = admin().await;
+    f.owners(
+        &[
+            ("Content/Maps/", &[(ELENA, false), (DIEGO, false)]),
+            ("Config/", &[(DIEGO, false)]),
+        ],
+        2,
+    );
+    f.gateway.state.lock().unwrap().reviews.owners_unread = vec![DIEGO.to_string()];
+    let shown = panel(&f.settings_page().await);
+    let unread = format!("Whether {DIEGO} may review this repository could not be read right now.");
+    assert_eq!(shown.matches(&unread).count(), 2, "{shown}");
+    assert!(shown.contains(&format!("{ELENA} may no longer review")), "{shown}");
+    assert!(!shown.contains(&format!("{DIEGO} may no longer review")), "{shown}");
+    assert!(!shown.contains("Nobody can meet this rule"), "{shown}");
+}
+
+#[tokio::test]
 async fn a_conflict_keeps_what_was_typed_shows_the_stored_list_and_a_second_save_replaces_it() {
     let f = admin().await;
     f.owners(&[("Content/Maps/", &[(ELENA, true)]), ("Source/", &[(DIEGO, true)])], 3);

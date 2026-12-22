@@ -1,4 +1,4 @@
-//! `[RV1]`-`[RV11]` and `[RV18]`-`[RV21]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! `[RV1]`-`[RV11]` and `[RV18]`-`[RV22]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
 //! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
@@ -66,6 +66,7 @@
 //! - [RV19] (`review_branch_checks.rs`) the author deletes merged MR1's source branch.
 //! - [RV20] (`review_approvals_checks.rs`) `main` gets a number of approvals of its own and MR2 waits for it.
 //! - [RV21] (`review_drafts_checks.rs`) B saves a draft on MR2 and sends it without a verdict.
+//! - [RV22] (`review_owners_checks.rs`) MR2 waits for a code owner of the file it changes.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -120,6 +121,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
+use crate::fake_lore_diffs::{Diff, Diffs};
 use crate::lorehub_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
 use crate::{cursor_at_or_past, friends_call, friends_user, inbox_page, pass_nonce, Ctx, FriendUser, Proof};
 
@@ -535,6 +537,22 @@ async fn checks(
                 wire_branch(&other, "other", &s2.0),
             ],
             revisions: vec![t0.clone(), s1.clone(), s2.clone(), m.clone()],
+            diffs: Diffs::from([
+                (
+                    (m.0.clone(), s2.0.clone()),
+                    Diff {
+                        base: Some(t0.0.clone()),
+                        paths: Vec::new(),
+                    },
+                ),
+                (
+                    (t0.0.clone(), s2.0.clone()),
+                    Diff {
+                        base: None,
+                        paths: vec![crate::review_owners_checks::CHANGED],
+                    },
+                ),
+            ]),
             ..Default::default()
         },
     );
@@ -893,6 +911,7 @@ async fn checks(
     };
     crate::review_schema_checks::assertions(ctx, p, front, tag, context).await?;
     crate::review_drafts_checks::assertions(ctx, pool, p, front, tag, &context).await?;
+    crate::review_owners_checks::assertions(ctx, p, front, tag, &context).await?;
     let merged = crate::review_branch_checks::Merged {
         a: &a,
         repository,

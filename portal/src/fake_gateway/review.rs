@@ -105,6 +105,8 @@ pub(crate) struct Reviews {
     pub(crate) without_approvals: bool,
     /// The code owners and their revision.
     pub(crate) owners: (Vec<FakeRule>, i64),
+    /// Owners whose right the gateway could not read, by handle.
+    pub(crate) owners_unread: Vec<String>,
     /// The answer `review.setPathOwners` gives instead of writing, when set.
     pub(crate) owners_refusal: Option<(StatusCode, &'static str)>,
     /// Answer as a gateway without code owners: no list in the rules, not the op.
@@ -151,6 +153,7 @@ impl Default for Reviews {
             approvals_refusal: None,
             without_approvals: false,
             owners: (Vec::new(), 0),
+            owners_unread: Vec::new(),
             owners_refusal: None,
             without_owners: false,
             next_id: 0,

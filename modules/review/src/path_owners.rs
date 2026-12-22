@@ -19,8 +19,10 @@ use crate::checks::{
     NO_OWNER, NO_SUCH_OWNER, OWNERS_MOVED, OWNERS_UNREADABLE, PATTERNS_TOO_LARGE, PATTERN_REPEATED,
 };
 use crate::internal;
+use crate::owner_gate::Rights;
 use crate::service::Service;
 use crate::store_path_owners::{Owner, StoredOwners};
+use tokio::time::Instant;
 
 const _: () = assert!(MAX_OWNER_PATTERN_BYTES == pathpatterns::MAX_PATTERN_BYTES);
 
@@ -28,7 +30,7 @@ const _: () = assert!(MAX_OWNER_PATTERN_BYTES == pathpatterns::MAX_PATTERN_BYTES
 pub(crate) const OWNERS_AT_ONCE: usize = 4;
 
 /// How long the owners of one call may take together.
-const READ_BUDGET: Duration = Duration::from_secs(8);
+pub(crate) const READ_BUDGET: Duration = Duration::from_secs(8);
 
 /// The error about the rule at `position`, which it names counted from 1.
 fn in_rule(position: usize, why: impl std::fmt::Display) -> Error {
@@ -156,7 +158,7 @@ impl Service {
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
-        Ok(stored.answer(&HashMap::new()))
+        Ok(stored.answer(&Rights::new()))
     }
 
     /// The owners of each of `rules`. A handle on the `stored` list is the user stored with it; every other one is
@@ -240,15 +242,41 @@ impl Service {
         Ok(users.into_iter().map(str::to_string).zip(may).collect())
     }
 
-    /// `owners` as `rules` answers them to a caller who may change them.
-    pub(crate) async fn owners_with_rights(
+    /// Whether each of `users` may review on `repository`, asked once per user, [`OWNERS_AT_ONCE`] at a time. A
+    /// right that cannot be read, or not within `budget` for all of them, is `None`.
+    pub(crate) async fn rights_of<'a>(
         &self,
         repository: &str,
-        owners: &StoredOwners,
-    ) -> Result<PathOwners, Error> {
+        users: impl Iterator<Item = &'a str>,
+        budget: Duration,
+    ) -> Rights {
+        let until = Instant::now() + budget;
+        let users: BTreeSet<&str> = users.collect();
+        let ask = |user| async move {
+            if Instant::now() >= until {
+                return None;
+            }
+            match tokio::time::timeout_at(until, self.may_review(user, repository)).await {
+                Ok(Ok(may)) => Some(may),
+                Ok(Err(e)) => {
+                    tracing::warn!("review: a code owner's right could not be read: {}", e.msg);
+                    None
+                }
+                Err(_) => {
+                    tracing::warn!("review: reading the code owners' rights took too long");
+                    None
+                }
+            }
+        };
+        let asked: Vec<_> = users.iter().map(|user| ask(*user)).collect();
+        let rights: Vec<Option<bool>> = futures::stream::iter(asked).buffered(OWNERS_AT_ONCE).collect().await;
+        users.into_iter().map(str::to_string).zip(rights).collect()
+    }
+
+    /// `owners` as `rules` answers them to a caller who may change them.
+    pub(crate) async fn owners_with_rights(&self, repository: &str, owners: &StoredOwners) -> PathOwners {
         let users = owners.rules.iter().flat_map(|rule| &rule.owners);
         let users = users.map(|owner| owner.user_id.as_str());
-        let may = within(READ_BUDGET, self.which_may_review(repository, users)).await?;
-        Ok(owners.answer(&may))
+        owners.answer(&self.rights_of(repository, users, READ_BUDGET).await)
     }
 }

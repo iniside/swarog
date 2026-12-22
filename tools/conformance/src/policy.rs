@@ -494,6 +494,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("review.revisionComments", "cursor", External), Validated { cap: reviewapi::MAX_CURSOR_BYTES, basis: "review::checks::decode_cursor is the SAME authority review.get's row states: User::revision_comments calls it before authz and before Store::list_revision_comments, so the cap and its verdict discrimination are shared. The \"review revision comments cursor\" CapCase drives User::revision_comments itself" }),
         (key("review.revisionComments", "repository", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::checks::check_lore_id admits only LORE_ID_LEN lowercase hex characters, before authz is asked or any statement runs. The \"review revision comments repository\" CapCase drives User::revision_comments itself (exact: one admitted length)" }),
         (key("review.revisionComments", "revision", External), Validated { cap: reviewapi::REVISION_LEN, basis: "review::checks::check_revision admits only REVISION_LEN lowercase hex characters, before authz is asked or any statement runs. The \"review revision comments revision\" CapCase drives User::revision_comments itself (exact: one admitted length)" }),
+        (key("review.askOwners", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::ask_owners calls it first. The \"review ask owners merge request id\" CapCase drives User::ask_owners itself" }),
         (key("review.setReviewers", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::set_reviewers calls it first. The \"review set reviewers merge request id\" CapCase drives User::set_reviewers itself" }),
         (key("review.setReviewers", "reviewers", External), Validated { cap: accountsapi::MAX_HANDLE_BYTES, basis: "review::checks::check_reviewer_handles is the SAME authority review.create's reviewers row states: User::set_reviewers calls it before the merge request is read or the directory is asked, refusing a handle over accountsapi::MAX_HANDLE_BYTES or holding a NUL and more than MAX_REVIEWERS handles; the handle stored is the directory's, never the posted one. The \"review set reviewers reviewer\" CapCase drives User::set_reviewers itself with one handle at the probed length, and \"review set reviewers reviewer count\" the count cap" }),
         (key("review.timeline", "cursor", External), Validated { cap: reviewapi::MAX_CURSOR_BYTES, basis: "review::checks::decode_cursor is the SAME authority review.get's row states: User::timeline calls it before User::readable and before Store::list_timeline, so the cap and its verdict discrimination are shared. The \"review timeline cursor\" CapCase drives User::timeline itself" }),
@@ -4189,6 +4190,15 @@ fn review() -> Entry {
                         credential: None,
                         proves: &[("review.setReviewers", "merge_request_id")],
                         probe: Arc::new(review::conformance::conformance_set_reviewers_merge_request_id_rejected),
+                    },
+                    CapCase {
+                        name: "review ask owners merge request id",
+                        cap: reviewapi::MAX_ID_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.askOwners", "merge_request_id")],
+                        probe: Arc::new(review::conformance::conformance_ask_owners_merge_request_id_rejected),
                     },
                     CapCase {
                         name: "review set reviewers reviewer",

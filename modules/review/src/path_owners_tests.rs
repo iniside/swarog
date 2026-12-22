@@ -60,6 +60,7 @@ fn answered(rules: &[Listed<'_>], revision: i64) -> PathOwners {
     let owner = |handle: &&str| RuleOwner {
         handle: handle.to_string(),
         may_review: None,
+        right_unread: false,
     };
     PathOwners {
         rules: rules
@@ -442,16 +443,18 @@ async fn owners_that_cannot_be_read_change_nothing() {
         assert_eq!(f.svc.store.rules(&repository).await.unwrap().path_owners, list);
 
         f.authz.unreachable_for(&ann);
-        let e = f
-            .svc
-            .rules(Identity::user(&boss), repository.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(
-            e.status,
-            Status::Unavailable,
-            "never read as an owner without the right"
-        );
+        let read = stored(&f, &boss, &repository).await;
+        assert_eq!(read.revision, list.revision, "the rules are answered");
+        let owners: Vec<&RuleOwner> = read.rules.iter().flat_map(|r| &r.owners).collect();
+        assert!(!owners.is_empty());
+        for owner in owners {
+            let unread = owner.handle == "Ann#0001";
+            assert_eq!(
+                (owner.may_review, owner.right_unread),
+                ((!unread).then_some(true), unread),
+                "never an owner without the right"
+            );
+        }
         assert_eq!(
             stored(&f, &viewer, &repository).await,
             list,

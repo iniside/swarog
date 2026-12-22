@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use axum::body::Bytes;
 
 use super::*;
-use crate::gateway::review::{PathOwners, SetOwnerRule};
+use crate::gateway::review::{PathOwners, RuleOwner, SetOwnerRule};
 use crate::webhooks_pages::Fields;
 
 /// `reviewapi::MAX_OWNER_RULES`.
@@ -119,30 +119,35 @@ fn note(row: &Row, stored: &PathOwners) -> Option<String> {
             .any(|r| r.pattern == row.pattern && r.owners.is_empty());
         return emptied.then(|| format!("{NOBODY} no owner is left on it. {BLOCKED}"));
     }
-    let lost: HashSet<String> = stored
-        .rules
-        .iter()
-        .flat_map(|r| &r.owners)
-        .filter(|o| o.may_review == Some(false))
-        .map(|o| o.handle.to_lowercase())
-        .collect();
-    let without: Vec<&str> = typed
-        .iter()
-        .filter(|handle| lost.contains(&handle.to_lowercase()))
-        .map(String::as_str)
-        .collect();
-    if without.is_empty() {
-        None
-    } else if without.len() == typed.len() {
-        Some(format!(
+    let named = |is: fn(&RuleOwner) -> bool| -> Vec<&str> {
+        let owners = stored.rules.iter().flat_map(|r| &r.owners).filter(|o| is(o));
+        let handles: HashSet<String> = owners.map(|o| o.handle.to_lowercase()).collect();
+        let typed = typed.iter().map(String::as_str);
+        typed
+            .filter(|handle| handles.contains(&handle.to_lowercase()))
+            .collect()
+    };
+    let without = named(|o| o.may_review == Some(false));
+    let unread = named(|o| o.right_unread);
+    if without.len() == typed.len() {
+        return Some(format!(
             "{NOBODY} none of its owners may review this repository. {BLOCKED}"
-        ))
-    } else {
-        Some(format!(
+        ));
+    }
+    let mut notes = Vec::new();
+    if !without.is_empty() {
+        notes.push(format!(
             "{} may no longer review this repository. Kept on the list; their approval does not count.",
             without.join(", ")
-        ))
+        ));
     }
+    if !unread.is_empty() {
+        notes.push(format!(
+            "Whether {} may review this repository could not be read right now.",
+            unread.join(", ")
+        ));
+    }
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 fn stored_rows(stored: &PathOwners) -> Vec<Row> {

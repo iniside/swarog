@@ -98,8 +98,17 @@ impl Store {
         conn: &mut PgConnection,
         repository: &str,
     ) -> Result<RepositoryRules, sqlx::Error> {
+        Ok(self.rules_and_owners_tx(conn, repository).await?.0)
+    }
+
+    /// [`Store::rules_and_owners`] on `conn`.
+    pub(crate) async fn rules_and_owners_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<(RepositoryRules, StoredOwners), sqlx::Error> {
         let row: RulesRow = sqlx::query_as(RULES).bind(repository).fetch_one(conn).await?;
-        Ok(rules(row).0)
+        Ok(rules(row))
     }
 
     /// Writes `new` as revision `revision + 1` when the stored revision is `revision` (`0`: no

@@ -300,6 +300,20 @@ pub trait User: Send + Sync {
         reviewers: Vec<String>,
     ) -> Result<Vec<Reviewer>, Error>;
 
+    /// AUTHOR ONLY, holding `write`, as [`User::set_reviewers`]: adds the owners of the code owner rules the merge
+    /// request waits for as reviewers and answers who was asked and who was not. Nobody is removed, and nobody who
+    /// is a reviewer is asked again. While there is room under [`MAX_REVIEWERS`], one owner of each rule goes first.
+    /// Nothing changes, and no `review.updated` is emitted, when nobody is added. A merge request that is not open,
+    /// one whose changed files are not known, or one that moved during the call is [`opsapi::Status::Conflict`].
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/ask-owners",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn ask_owners(&self, identity: Identity, merge_request_id: String) -> Result<OwnersAsked, Error>;
+
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
     /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`
     /// [`SIDE_OLD`] or [`SIDE_NEW`]; `line` `0` needs an empty `side`; anything else is Invalid. `thread_root` names a
@@ -505,8 +519,8 @@ pub trait User: Send + Sync {
     /// The merge rules of `repository` (exactly [`LORE_ID_LEN`] lowercase hex, else Invalid);
     /// [`RepositoryRules::default`] when none are stored. A repository the caller cannot read is
     /// [`opsapi::Status::NotFound`]. Every reader sees the code owners and their handles;
-    /// [`RuleOwner::may_review`] only a caller who may change the rules, for whom the call is
-    /// [`opsapi::Status::Unavailable`] when the owners' rights cannot be read.
+    /// [`RuleOwner::may_review`] only a caller who may change the rules, with [`RuleOwner::right_unread`] for an
+    /// owner whose right cannot be read.
     #[http(
         verb = "POST",
         path = "/review/repositories/{id}/rules/get",
@@ -636,7 +650,8 @@ pub trait User: Send + Sync {
     /// [`User::get`] for anyone who may read the merge request's repository without signing in, as
     /// in [`User::public_list`]; else NotFound, as for an unknown merge request. Every user id in the
     /// answer is empty (`author_id`, each reviewer's `user_id`, each comment's `author_id`,
-    /// `override_by`); handles, bodies, verdicts and the merge gate stay. The statuses are those of
+    /// `override_by`); handles, bodies, verdicts and the merge gate stay, but for the code owners: only whether they
+    /// are awaited, never a rule or an owner. The statuses are those of
     /// [`User::public_revision_statuses`].
     #[http(
         verb = "POST",

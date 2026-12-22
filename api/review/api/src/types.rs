@@ -181,6 +181,8 @@ pub struct MergeRequestView {
     /// fewer current approvals than `approvals_required` while no reviewer's
     /// `rounds` reached [`RepositoryRules::round_limit`].
     /// Only a reviewer who holds `write` on the repository now counts, in each of these.
+    /// While approvals count, so do the code owners: one sentence for each touched rule nobody met, or one while the
+    /// changed files are not known. [`User::public_get`] answers one sentence that names neither rule nor owner.
     /// The review sentences go while `override_head` is the current source head. A reviewer is
     /// named by handle, `unknown user` when the handle was cleared, never by user id.
     /// Then, on an open merge request, one sentence for each of `required_checks` that is not
@@ -200,7 +202,7 @@ pub struct MergeRequestView {
     /// The user id of the author who recorded that override, empty when never.
     #[serde(default)]
     pub override_by: String,
-    /// Whether the review blocks the merge: changes requested or missing approvals are among
+    /// Whether the review blocks the merge: changes requested, missing approvals or the code owners are among
     /// `merge_blockers`. A draft, a merge request that is not open and a required check do not set it.
     /// False from a server without checks too, which answers no `required_checks`.
     #[serde(default)]
@@ -218,6 +220,9 @@ pub struct MergeRequestView {
     /// at the round limit and an override lift the approvals but leave the number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approvals_required: Option<i64>,
+    /// What the merge request waits for from the code owners ([`RepositoryRules::path_owners`]).
+    #[serde(default)]
+    pub code_owners: CodeOwnersGate,
 }
 
 /// A file the caller marked viewed by [`crate::User::viewed`], at the `revision` of its latest

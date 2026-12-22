@@ -58,3 +58,8 @@ pub fn conformance_path_owners_different_count_rejected(count: usize) -> bool {
     let rules = owners.chunks(MAX_RULE_OWNERS).enumerate();
     rejected(rules.map(|(i, of)| rule(format!("{i}/"), of.to_vec())).collect())
 }
+
+#[doc(hidden)]
+pub fn conformance_ask_owners_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.ask_owners(user(), hex(len)).await }, invalid)
+}

@@ -4,8 +4,9 @@
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
 use opsapi::Error;
 use reviewapi::{
-    BranchCleanup, MergeRequest, RepositoryRules, RequiredChecks, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT,
-    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_OPEN, STATUS_FAILURE, STATUS_PENDING, STATUS_SUCCESS,
+    BranchCleanup, MergeRequest, RepositoryRules, RequiredChecks, Reviewer, LIFTED_BY_NO_REVIEW, LIFTED_BY_OVERRIDE,
+    LIFTED_BY_ROUND_LIMIT, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
+    STATE_OPEN, STATUS_FAILURE, STATUS_PENDING, STATUS_SUCCESS,
 };
 use sqlx::{Postgres, Transaction};
 
@@ -15,6 +16,7 @@ use crate::checks::{
     NO_REPOSITORY, RULES_MOVED,
 };
 use crate::internal;
+use crate::owner_gate::{OwnersAnswer, Rights};
 use crate::service::Service;
 use crate::statuses::check_required;
 
@@ -27,7 +29,7 @@ impl Service {
         }
         let (mut rules, owners) = self.store.rules_and_owners(repository).await.map_err(internal)?;
         if changes_settings(&held) {
-            rules.path_owners = self.owners_with_rights(repository, &owners).await?;
+            rules.path_owners = self.owners_with_rights(repository, &owners).await;
         }
         Ok(rules)
     }
@@ -206,29 +208,34 @@ pub(crate) fn user_label(handle: &str) -> &str {
 pub(crate) struct MergeBlockers {
     /// Empty when the merge is allowed.
     pub(crate) lines: Vec<String>,
-    /// Whether the review is among them.
+    /// Whether the review is among them, the code owners included.
     pub(crate) review: bool,
+    /// Whether the code owners are among them.
+    pub(crate) owners: bool,
     /// [`approvals_in_force`] for the target branch, in every state of the merge request.
     pub(crate) approvals_required: Option<i64>,
 }
 
 /// Why the author may not merge yet under `rules`. `reviewers` are the rows that count, the reviewers who may
 /// review now (`Service::gates`); `states` holds the `(context, state)` pairs of the current source head.
-/// Review blocks only while `review_required` is on and the author's `override_head` is not the current source
-/// head; a deleted source branch and the required checks of an open merge request block whatever the review says.
+/// Review, the code owners included, blocks only while `review_required` is on and the author's `override_head` is
+/// not the current source head; a deleted source branch and the required checks of an open merge request block
+/// whatever the review says. The code owners' lines take `rights` as [`OwnersAnswer::blockers`] does.
 pub(crate) fn merge_blockers(
     merge_request: &MergeRequest,
     reviewers: &[Reviewer],
     rules: &RepositoryRules,
     override_head: &str,
     states: &[(String, String)],
+    owners: &OwnersAnswer<'_>,
+    rights: Option<&Rights>,
 ) -> MergeBlockers {
     let approvals_required = approvals_in_force(rules, &merge_request.target_branch);
     if merge_request.state != STATE_OPEN {
         return MergeBlockers {
             lines: vec![format!("the merge request is {}", merge_request.state)],
-            review: false,
             approvals_required,
+            ..MergeBlockers::default()
         };
     }
     let mut lines = Vec::new();
@@ -238,37 +245,58 @@ pub(crate) fn merge_blockers(
     if merge_request.draft != 0 {
         lines.push("the merge request is a draft".to_string());
     }
-    let overridden = !override_head.is_empty() && override_head == merge_request.source_head;
-    let review = match approvals_required {
-        Some(required) if !overridden => review_blockers(reviewers, rules.round_limit, required),
-        _ => Vec::new(),
-    };
-    let review_blocks = !review.is_empty();
-    lines.extend(review);
+    let before_review = lines.len();
+    let lifted = lifted_by(merge_request, reviewers, rules, override_head);
+    if !matches!(lifted, LIFTED_BY_OVERRIDE | LIFTED_BY_NO_REVIEW) {
+        lines.extend(changes_requested(reviewers));
+    }
+    let mut owners_block = false;
+    if let ("", Some(required)) = (lifted, approvals_required) {
+        lines.extend(missing_approvals(reviewers, required));
+        let owners = owners.blockers(rights);
+        owners_block = !owners.is_empty();
+        lines.extend(owners);
+    }
+    let review_blocks = lines.len() > before_review;
     lines.extend(check_blockers(&rules.required_checks.contexts, states));
     MergeBlockers {
         lines,
         review: review_blocks,
+        owners: owners_block,
         approvals_required,
     }
 }
 
-/// A counting reviewer's changes requested at the current head block at any round; a counting reviewer whose
-/// rounds reached the round limit lifts only the approvals requirement.
-fn review_blockers(reviewers: &[Reviewer], round_limit: i64, approvals_required: i64) -> Vec<String> {
-    let mut blockers: Vec<String> = reviewers
+/// Why neither approvals nor code owners are waited for, as `reviewapi::CodeOwnersGate::lifted`; empty while they
+/// are. The round limit counts the rounds of `reviewers`, those who may review now, and does not lift changes
+/// they requested at the current head.
+pub(crate) fn lifted_by(
+    merge_request: &MergeRequest,
+    reviewers: &[Reviewer],
+    rules: &RepositoryRules,
+    override_head: &str,
+) -> &'static str {
+    if !override_head.is_empty() && override_head == merge_request.source_head {
+        LIFTED_BY_OVERRIDE
+    } else if approvals_in_force(rules, &merge_request.target_branch).is_none() {
+        LIFTED_BY_NO_REVIEW
+    } else if reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
+        LIFTED_BY_ROUND_LIMIT
+    } else {
+        ""
+    }
+}
+
+fn changes_requested(reviewers: &[Reviewer]) -> impl Iterator<Item = String> + '_ {
+    reviewers
         .iter()
         .filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED)
         .map(|reviewer| format!("{} requested changes at the current head", user_label(&reviewer.handle)))
-        .collect();
-    let at_round_limit = reviewers.iter().any(|r| r.rounds >= round_limit);
+}
+
+fn missing_approvals(reviewers: &[Reviewer], required: i64) -> Option<String> {
     let approvals = approvals_at_head(reviewers);
-    if !at_round_limit && approvals < approvals_required {
-        blockers.push(format!(
-            "{approvals} of {approvals_required} required approvals at the current head"
-        ));
-    }
-    blockers
+    (approvals < required).then(|| format!("{approvals} of {required} required approvals at the current head"))
 }
 
 /// One line per required context whose state at the head is not success.

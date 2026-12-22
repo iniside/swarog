@@ -1,11 +1,10 @@
 //! The `review.path_owners` statements. The owners of all rules lie in three parallel arrays, so that a purge takes
 //! a user out in one update and leaves every pattern at its position.
 
-use std::collections::HashMap;
-
 use reviewapi::{OwnerRule, PathOwners, RuleOwner};
 use sqlx::PgConnection;
 
+use crate::owner_gate::Rights;
 use crate::store::Store;
 
 /// An owner as stored; the id never leaves the module.
@@ -64,11 +63,15 @@ impl From<OwnersRow> for StoredOwners {
 }
 
 impl StoredOwners {
-    /// The contract's form, with the right to review of each user in `may_review`.
-    pub(crate) fn answer(&self, may_review: &HashMap<String, bool>) -> PathOwners {
-        let owner = |owner: &Owner| RuleOwner {
-            handle: owner.handle.clone(),
-            may_review: may_review.get(&owner.user_id).copied(),
+    /// The contract's form, with the right to review of each user `rights` names.
+    pub(crate) fn answer(&self, rights: &Rights) -> PathOwners {
+        let owner = |owner: &Owner| {
+            let right = rights.get(&owner.user_id).copied();
+            RuleOwner {
+                handle: owner.handle.clone(),
+                may_review: right.flatten(),
+                right_unread: right == Some(None),
+            }
         };
         PathOwners {
             rules: self

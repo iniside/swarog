@@ -421,8 +421,9 @@ counts approved reviewers who are `current`; only reviewers who hold `write` or 
 `revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
 a draft, or its source branch was deleted; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
 current approvals than required (with it off only not-open, draft and a deleted source block). Missing approvals stop blocking once any counted
-reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. An author's override at
-the current head lifts both. On an open request each required check (below) that is not `success` at the source head adds
+reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. The code owners (below)
+are waited for exactly while the approvals are. An author's override at
+the current head lifts all three. On an open request each required check (below) that is not `success` at the source head adds
 one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is
 among the blockers, since `merge_blockers` is text for people. The gate is advisory: the merge is a Lore push that review only observes.
 
@@ -439,7 +440,7 @@ absent while `review_required` is off.
 
 **Code owners.** `review.setPathOwners` (`POST /review/repositories/{id}/path-owners`, lorehub `admin` or `owner`)
 saves the whole list of up to 50 rules (`review.path_owners`), compare-and-set on its own revision; `review.rules` answers
-it as `path_owners` and `review.setRules` never changes it. The merge gate does not read the list yet. A rule is one
+it as `path_owners` and `review.setRules` never changes it. A rule is one
 path pattern and 1 to 10 owners, at most 50 different ones in a list. A pattern starts at the repository root: `*` stays
 within one folder, `**` crosses folders, a trailing `/` is everything below; `?`, `[ ]`, `{ }` and `\` are refused, and
 case never matters, so two patterns that differ only in case are a repeat (`shared/path-patterns`). An error about one
@@ -452,13 +453,14 @@ before the transaction, which locks every owner it writes and refuses a deleted 
 of each rule. A rule emptied that way may stay in a save, under the same pattern; any other rule needs an owner.
 
 Who sees it: every reader of the repository sees the patterns and the owners' handles. Only a caller who may change the
-rules gets `may_review` with each owner in the answer of `review.rules` (503 when authz cannot say); no write answers it.
+rules gets `may_review` with each owner in the answer of `review.rules`, or `right_unread` instead when that owner's right could not be
+read within 8 seconds for all: the owner has not lost it. No write answers either.
 No answer holds a user id. `review.rules` needs a signed-in user and has no public twin, so a signed-out caller sees
 nothing of the list.
 
 **Which rules a request touches.** A second worker of review (`modules/review/src/owner_reads.rs`, 5 s poll, `/readyz`
 check `review-owner-reads`, red once its loop died) reads this for every open and draft request of a repository with
-rules; no page does, and the merge gate does not use the answers yet. It reads the target's head (`branch_head`), asks
+rules; no page does. It reads the target's head (`branch_head`), asks
 `lorehubapi::Revisions::touched_patterns` and keeps one row per request in `review.owner_reads`: the count of changes
 and one example path (at most 1024 bytes) per rule, by its position, for the source head and the revision of the list
 they were read for.
@@ -477,6 +479,29 @@ they were read for.
   than the last one fails. An answer, stored or overtaken, or a save of the list lifts the pause. A request whose target branch is gone or
   has no revision, or that lorehub refuses as Invalid, waits alone.
 - Emptying the list deletes the rows of the repository, a purge deletes them with the requests and the list.
+
+**The merge waits for code owners** (`modules/review/src/owner_gate.rs`). A rule that matches a changed path of an open
+request is met when its author is an owner of it, or an owner who still holds `write` or `review` approved the current
+source head. An owner's agent as the author does not meet it. Each unmet rule is one line of `merge_blockers` that names the
+pattern and the owners who may meet it; a rule nobody can meet says that an admin has to change the list. Before the
+changed files are read for this head and list, and after a read failed, the request waits too, with a line of its own for
+each. The author's override, `review_required` off and the round limit lift all of it, as they lift the approvals; changes
+requested still block. `review_blocked` is true while the code owners are among the blockers.
+
+`get`, `list` (`merge_allowed` in the review state), `publicGet` and the CLI take one gate (`rules::merge_blockers`). The view's
+`code_owners` is its structured form: `state` (`reading`, `unreadable`, `known`; empty without rules and on a request that is not
+open), `awaited`, `lifted` (`override`, `review_not_required`, `round_limit` or empty) and the touched `rules`, each `met`, `waiting` or
+`unmeetable` with its owners. Only a signed-in `get` asks for the rights of owners who are not reviewers, and only for the
+unmet rules, 4 at a time and 3 seconds in all; one not read in time is `right_unread`, and the page opens. `list` and
+`publicGet` ask for none, so a rule nobody can meet is only "waiting" there. `publicGet` names no rule, no owner and no path: its line
+is `waiting for code owners`. No answer holds a user id.
+
+**Asking them.** `review.askOwners` (`POST /review/merge-requests/{id}/ask-owners`, the author holding `write`) adds the owners
+of the unmet rules as reviewers, after those there. It removes nobody and asks no reviewer again, and what it adds is decided under the
+request's lock, so an approval given in the meantime stays and counts. At most 16 reviewers: one owner of each rule goes first. The answer
+has the handles `asked` and, as `not_asked`, the others with a `reason`: `reviewer`, `no_right`, `right_unread` or `full`. Added owners are notified
+as by `setReviewers` (`review.updated`); when nobody is added nothing is written. While the changed files are not known, or when
+the request or the list changed during the call, it is a Conflict; when the gate waits for no owner, both lists are empty.
 
 `review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
 

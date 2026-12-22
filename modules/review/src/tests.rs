@@ -34,6 +34,8 @@ use lore_fake::{head_of, ArchiveScript, FakeLore};
 
 #[path = "activity_tests.rs"]
 mod activity;
+#[path = "ask_owners_tests.rs"]
+mod ask_owners;
 #[path = "auto_open_tests.rs"]
 mod auto_open;
 #[path = "branch_approvals_tests.rs"]
@@ -68,6 +70,8 @@ mod merge_revisions;
 mod open_counts;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "owner_gate_tests.rs"]
+mod owner_gate;
 #[path = "owner_reads_tests.rs"]
 mod owner_reads;
 #[path = "path_owners_tests.rs"]

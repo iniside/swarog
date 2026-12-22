@@ -38,7 +38,7 @@ pub(super) async fn rules(
         rules["branch_approvals"] = approvals_json(&state.reviews.approvals);
     }
     if !state.reviews.without_owners {
-        rules["path_owners"] = owners_json(&state.reviews.owners);
+        rules["path_owners"] = owners_json(&state.reviews.owners, &state.reviews.owners_unread);
     }
     Json(rules).into_response()
 }
@@ -130,13 +130,17 @@ pub(super) async fn set_rules(
     Json(next).into_response()
 }
 
-fn owners_json((rules, revision): &(Vec<FakeRule>, i64)) -> Value {
+/// An owner in `unread` has `right_unread` and no `may_review`.
+fn owners_json((rules, revision): &(Vec<FakeRule>, i64), unread: &[String]) -> Value {
     let rules: Vec<Value> = rules
         .iter()
         .map(|(pattern, owners)| {
             let owners: Vec<Value> = owners
                 .iter()
-                .map(|(handle, may_review)| json!({ "handle": handle, "may_review": may_review }))
+                .map(|(handle, may_review)| match unread.contains(handle) {
+                    true => json!({ "handle": handle, "right_unread": true }),
+                    false => json!({ "handle": handle, "may_review": may_review }),
+                })
                 .collect();
             json!({ "pattern": pattern, "owners": owners })
         })
@@ -185,7 +189,7 @@ pub(super) async fn set_path_owners(
         })
         .collect();
     state.reviews.owners = (rules, state.reviews.owners.1 + 1);
-    Json(owners_json(&state.reviews.owners)).into_response()
+    Json(owners_json(&state.reviews.owners, &[])).into_response()
 }
 
 fn approvals_json((branches, revision): &(Vec<(String, i64)>, i64)) -> Value {

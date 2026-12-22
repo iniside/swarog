@@ -69,6 +69,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "review.create", method: Method::Post, path: "/review/merge-requests" },
     Route { wire: "review.ready", method: Method::Post, path: "/review/merge-requests/{id}/ready" },
     Route { wire: "review.edit", method: Method::Post, path: "/review/merge-requests/{id}/edit" },
+    Route { wire: "review.askOwners", method: Method::Post, path: "/review/merge-requests/{id}/ask-owners" },
     Route { wire: "review.setReviewers", method: Method::Post, path: "/review/merge-requests/{id}/reviewers" },
     Route { wire: "review.comment", method: Method::Post, path: "/review/merge-requests/{id}/comments" },
     Route { wire: "review.saveDraft", method: Method::Post, path: "/review/merge-requests/{id}/drafts" },

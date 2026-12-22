@@ -29,11 +29,13 @@
 //! (`review.required_checks`) against the build statuses of that head (`review.revision_statuses`), which no
 //! override lifts. `report_status` has no signed-in user: accounts names the owner of the token in its body
 //! (`accountsapi::ReportTokens`) and authz is asked for that owner's `write`. The token is neither stored nor
-//! logged. `review.path_owners` keeps the code owners per path (`path_owners`), which the gate does not read. A second worker
+//! logged. `review.path_owners` keeps the code owners per path (`path_owners`). A second worker
 //! (`owner_reads`) asks lorehub which of its rules each open merge request touches and stores the answer
-//! (`review.owner_reads`), which nothing reads yet.
+//! (`review.owner_reads`), from which the gate knows whose approval is missing (`owner_gate`); `ask_owners` makes
+//! those owners reviewers.
 
 mod activity;
+mod ask_owners;
 mod auto_open;
 mod branch_approvals;
 mod branch_deletes;
@@ -47,6 +49,7 @@ mod conformance_revisions;
 mod drafts;
 mod merge_checks;
 mod override_review;
+mod owner_gate;
 mod owner_reads;
 mod path_owners;
 mod provenance_store;
@@ -61,6 +64,7 @@ mod service_helpers;
 mod source_checks;
 mod statuses;
 mod store;
+mod store_ask_owners;
 mod store_auto_open;
 mod store_branch_deletes;
 mod store_drafts;

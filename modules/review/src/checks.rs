@@ -73,7 +73,7 @@ pub(crate) const VIEWED_FULL: &str = "too many files marked viewed on this merge
 /// Postgres as an out-of-range timestamp.
 pub(crate) const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
 
-/// What `ready` and `set_reviewers` answer a caller who may read the merge request but is not
+/// What `ready`, `set_reviewers` and `ask_owners` answer a caller who may read the merge request but is not
 /// its author (Forbidden).
 pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge request";
 
@@ -124,6 +124,13 @@ pub(crate) const BRANCHES_UNREADABLE: &str = "the branches could not be read; no
 /// What `set_path_owners` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
 pub(crate) const MAY_NOT_SET_OWNERS: &str = "only a repository admin or owner may change its code owners";
 
+/// What `ask_owners` answers while it is not known which rules the changed files touch (Conflict).
+pub(crate) const OWNERS_NOT_KNOWN: &str =
+    "the changed files are not read yet, so the code owners are not known; try again later";
+
+/// What `ask_owners` answers when the rules to ask for changed during the call (Conflict).
+pub(crate) const REQUEST_MOVED: &str = "the merge request or its code owners changed; reload them";
+
 /// What `set_path_owners` answers when the stored list moved past the revision it was given (Conflict).
 pub(crate) const OWNERS_MOVED: &str = "the code owners changed; reload them";
 
@@ -148,7 +155,7 @@ pub(crate) const MAY_NOT_REVIEW: &str = "may not review this repository";
 /// What `set_path_owners` answers for an owner given twice in one rule, after the handle (Invalid).
 pub(crate) const NAMED_TWICE: &str = "is named twice";
 
-/// What `set_path_owners` and `rules` answer when the owners could not be read in time (Unavailable).
+/// What `set_path_owners` answers when the owners could not be read in time (Unavailable).
 pub(crate) const OWNERS_UNREADABLE: &str = "the code owners could not be looked up in time; retry later";
 
 /// What `reopen` answers when the source branch was deleted (Conflict).
