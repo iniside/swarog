@@ -1,11 +1,13 @@
 //! The About panel of a repository's root page: the description and topics lorehub keeps, the license file, the
-//! newest revision, the date lorehub registered it and who wrote the newest revisions. A part with nothing to show,
+//! newest revision, the date lorehub registered it, who wrote the newest revisions and the languages of its files
+//! ([`crate::languages`]). A part with nothing to show,
 //! or whose read failed, is left out.
 
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use lore_wire::urc::model::Revision;
 use serde::Serialize;
 
+use crate::languages::Bar;
 use crate::lore::{ListedRepository, Tree, TreeEntry};
 use crate::merge_request_pages::query_value;
 use crate::pages::{base_name, encode_path, rfc3339_ms, RepoView};
@@ -27,6 +29,7 @@ pub(crate) struct About {
     /// "12 Mar 2026".
     added: Option<String>,
     contributors: Vec<Contributor>,
+    languages: Option<Bar>,
 }
 
 #[derive(Serialize)]
@@ -57,6 +60,12 @@ impl About {
             added: listed.registered_at.as_deref().and_then(rfc3339_ms).map(date),
             ..About::default()
         }
+    }
+
+    /// The panel with the languages bar, when there is one to draw.
+    pub(crate) fn with_languages(mut self, languages: Option<Bar>) -> About {
+        self.languages = languages;
+        self
     }
 
     /// The root page's panel over the root level `tree` and the newest page of the branch's history.

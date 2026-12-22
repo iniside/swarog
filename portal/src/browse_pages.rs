@@ -848,7 +848,17 @@ async fn folder_page(
                 Vec::new()
             }
         };
-        let (readme, history) = tokio::join!(read_readme, read_history);
+        // The root page's languages bar, of the revision whose tree was just read.
+        let read_languages = async {
+            if !folder.is_empty() {
+                return None;
+            }
+            let revision = opened.query(&Reached(String::new())).ok()?.revision;
+            // A pinned page starts no scan: a visitor can name any revision.
+            let scan = opened.pinned.is_none();
+            opened.repo.languages(&portal.languages, &revision, scan).await
+        };
+        let (readme, history, languages) = tokio::join!(read_readme, read_history, read_languages);
         let accounts = opened.accounts(portal, session).await;
         // The root page's head draws the Pin / Unpin form, so it also reads the caller's pins.
         let pin_state = async {
@@ -881,7 +891,7 @@ async fn folder_page(
         repo.marks = marks;
         let about = folder
             .is_empty()
-            .then(|| About::root(&opened.listed, &repo, &tree, &history, &names));
+            .then(|| About::root(&opened.listed, &repo, &tree, &history, &names).with_languages(languages));
         let page = pages::files(FolderInput {
             about,
             user: signed_in(portal, session).await,

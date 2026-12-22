@@ -18,6 +18,7 @@ use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, Rep
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
 use crate::gateway::OpError;
+use crate::languages::{Bar, Languages};
 use crate::session::Session;
 use crate::Portal;
 
@@ -217,6 +218,18 @@ impl<'a> Repo<'a> {
 
     pub(crate) async fn tree(&self, query: TreeQuery) -> Result<Tree, BrowseError> {
         Ok(self.lore.tree(&self.id, &self.token, query).await?)
+    }
+
+    /// The languages bar of `revision`, from `languages`' cache or, when `scan` allows one, a scan of its whole tree
+    /// on this token. Call it only after this repository's own read of `revision` succeeded: a cached bar is answered
+    /// without one.
+    pub(crate) async fn languages(&self, languages: &Languages, revision: &Bytes, scan: bool) -> Option<Bar> {
+        let limits = languages.limits;
+        let walk = || {
+            self.lore
+                .walk_tree(&self.id, &self.token, revision.clone(), limits.entries, limits.time)
+        };
+        languages.bar(self.id, revision, scan, walk).await
     }
 
     /// The first node of this repository `wanted` accepts in the level `query` names; see

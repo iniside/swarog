@@ -40,6 +40,7 @@ use url::Url;
 
 use self::linked::{Kind, Link, Partitions};
 use crate::auth::Timeouts;
+use crate::languages::{Tally, Walk};
 
 pub(crate) use lore_wire::lore::revision::v1::branch_get_request::Query as BranchQuery;
 
@@ -413,6 +414,50 @@ impl Lore {
             Ok(tree)
         })
         .await
+    }
+
+    /// Reads `revision`'s whole tree into a [`Tally`] as the stream is read: no depth, no last revisions, and nothing
+    /// of the stream kept. Past `most` stream messages of any kind it answers [`Walk::TooMany`], past `time`, which
+    /// bounds the call in place of the request bound, [`Walk::TooSlow`]; never a part. The future owns what it needs,
+    /// so it may outlive the page that started it.
+    pub(crate) fn walk_tree(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        revision: Bytes,
+        most: usize,
+        time: Duration,
+    ) -> impl Future<Output = Result<Walk, LoreError>> + Send + 'static {
+        let message = RevisionTreeRequest {
+            path_prefix: None,
+            max_depth: None,
+            include_last_revision: false,
+            query: Some(revision_tree_request::Query::Signature(revision)),
+        };
+        let request = self.request(message, Some(repository), token);
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        async move {
+            let request = request?;
+            let walk = async move {
+                let mut stream = client.revision_tree(request).await?.into_inner();
+                let mut tally = Tally::default();
+                let mut read = 0usize;
+                while let Some(answer) = stream.message().await? {
+                    read += 1;
+                    if read > most {
+                        return Ok(Walk::TooMany);
+                    }
+                    if let Some(Payload::Node(node)) = answer.payload {
+                        tally.add(&node);
+                    }
+                }
+                Ok::<_, Status>(Walk::Whole(tally))
+            };
+            match tokio::time::timeout(time, walk).await {
+                Ok(walked) => walked.map_err(LoreError::from),
+                Err(_) => Ok(Walk::TooSlow),
+            }
+        }
     }
 
     /// The first node of this repository that `wanted` accepts in the folder level `query` names,

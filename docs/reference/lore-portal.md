@@ -54,6 +54,22 @@ empty repository's page shows description, topics and the date only. The Setting
 commas) together against the stored values the form was drawn from: changed ones answer a Conflict that shows the stored
 values and writes nothing. Its limits are copies of `lorehubapi`'s (`portal/src/limits.rs`, pinned by a lorehubapi test).
 
+**Languages bar.** The About panel of the root Files page ends with the languages of the shown revision
+(`portal/src/languages.rs`): the six largest by bytes and **Other**, shares to one decimal that add up to 100.0. A fixed
+table maps extensions and a few whole names (`Dockerfile`, `Makefile`, `CMakeLists.txt`, ...), in any case; every other
+file, links and what lies under them are not counted. One whole-tree `RevisionTree` (no depth, no last revisions) with
+the page's own token reads it, after the page's read of the same revision's root succeeded. One scan per repository and
+revision is shared by the requests that want it, at most two scans run at once (a third is not queued), and a scan reads
+at most 200,000 stream messages for at most 20 s. The page waits 500 ms; a slower scan finishes in the background and
+shows on a later view. The last 1,000 results are kept in memory; a failure that is no limit is remembered for 60 s.
+
+loreserver walks the whole tree before it answers and does not notice a cancelled call, so the limits also pace the
+scans. A revision past the message cap stays "too large" while its result is kept; one that ran out of time is forgotten
+after 10 minutes. After either, the repository starts no new scan for 10 minutes, whatever the revision. A page pinned
+with `?rev=` shows a kept bar and never starts a scan. So a view of a root page costs one extra call at most, and none
+when the revision is cached, the page is pinned or the repository is paused. Without a result the bar is left out and the
+page is not marked partial.
+
 **Explore.** `GET /explore` (`portal/src/explore_pages.rs`, in the navigation for everyone, mounted as the browse
 routes are) lists the public repositories that match `q` and `topic`, latest push first, with Next paging: one
 `lorehub.publicSearch` page of at most 100 rows with the API key alone, so a visitor's view can name no private

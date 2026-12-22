@@ -92,6 +92,13 @@
                 <dt>Your access</dt><dd>none — sign in</dd>
                 {%- endif %}
               </dl>
+              {%- if about and about.languages %}
+              <div class="stack" style="gap: 8px">
+                <div class="dim small">Languages</div>
+                <div role="img" aria-label="{{ about.languages.label }}" style="display: flex; gap: 2px; height: 8px; border-radius: var(--radius-pill); overflow: hidden">{% for share in about.languages.shares %}<span title="{{ share.name }} {{ share.percent }}%" style="flex: {{ share.percent }} 1 0; min-width: 3px; background: {{ share.colour }}"></span>{% endfor %}</div>
+                <ul class="legend" style="flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0; padding: 0">{% for share in about.languages.shares %}<li><i style="background: {{ share.colour }}; height: 10px" aria-hidden="true"></i>{{ share.name }} <span class="dim">{{ share.percent }}%</span></li>{% endfor %}</ul>
+              </div>
+              {%- endif %}
             </div>
           </div>
         </div>

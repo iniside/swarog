@@ -113,6 +113,17 @@ pub(crate) struct State {
     pub(crate) content_diff_requests: Vec<thin::ContentDiffRequest>,
     /// Every `ContentDiff` call is answered after this wait.
     pub(crate) late_content_diff: Option<Duration>,
+    /// The stream of a `RevisionTree` with no depth, a language scan's: these requests are in `scans`, not in
+    /// `trees` or `seen`.
+    pub(crate) whole: Vec<thin::RevisionTreeResponse>,
+    /// The requests with no depth, in order.
+    pub(crate) scans: Vec<thin::RevisionTreeRequest>,
+    /// Every such call is answered after this wait.
+    pub(crate) late_whole: Option<Duration>,
+    /// Every such call is answered only once a permit is added here.
+    pub(crate) held_whole: Option<Arc<tokio::sync::Semaphore>>,
+    /// Every such call answers this code instead.
+    pub(crate) refuse_whole: Option<Code>,
     /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
     pub(crate) drained: Vec<usize>,
     /// The locks loreserver holds: `Lock` adds one per resource, owned by `lock_owner`; `Unlock`
@@ -424,6 +435,24 @@ impl ThinClientService for FakeLore {
     type RevisionTreeStream = Boxed<thin::RevisionTreeResponse>;
 
     async fn revision_tree(&self, request: Request<thin::RevisionTreeRequest>) -> Answer<Self::RevisionTreeStream> {
+        if request.get_ref().max_depth.is_none() {
+            let (whole, late, held, refused) = {
+                let mut state = self.state.lock().unwrap();
+                state.scans.push(request.get_ref().clone());
+                let held = state.held_whole.clone();
+                (state.whole.clone(), state.late_whole, held, state.refuse_whole)
+            };
+            if let Some(held) = held {
+                let _permit = held.acquire().await;
+            }
+            if let Some(late) = late {
+                tokio::time::sleep(late).await;
+            }
+            return match refused {
+                Some(code) => Err(Status::new(code, "refused by the fake")),
+                None => Ok(Response::new(stream(whole))),
+            };
+        }
         self.take("RevisionTree", &request).await?;
         // loreserver resolves the revision first and refuses a zeroed one.
         if let Some(thin::revision_tree_request::Query::Signature(signature)) = &request.get_ref().query {

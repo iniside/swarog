@@ -127,6 +127,16 @@ pub(crate) async fn signed_in_over(
     gateway: &FakeGateway,
     scan_bound: usize,
 ) -> (Router, String, Arc<Session>) {
+    tuned(issuer, fake, gateway, |portal| portal.lore.scan_bound = scan_bound).await
+}
+
+/// [`signed_in_over`] with `tune` applied to the portal before it serves.
+pub(crate) async fn tuned(
+    issuer: &FakeIssuer,
+    fake: &FakeLore,
+    gateway: &FakeGateway,
+    tune: impl FnOnce(&mut Portal),
+) -> (Router, String, Arc<Session>) {
     let addr = fake.serve(None).await;
     let gateway = gateway.serve().await;
     let mut vars = crate::tests::complete();
@@ -134,7 +144,7 @@ pub(crate) async fn signed_in_over(
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
     vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
     let mut portal = Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
-    portal.lore.scan_bound = scan_bound;
+    tune(&mut portal);
     let portal = Arc::new(portal);
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
