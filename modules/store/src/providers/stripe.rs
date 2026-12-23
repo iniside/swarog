@@ -600,6 +600,20 @@ impl StripeProvider {
             IntentAnswer::Closed => None,
         })
     }
+
+    /// How one session stands, its PaymentIntent and the latest charge expanded.
+    async fn session_standing(&self, session: &Value, order_id: &str) -> Result<PaymentStatus, ProviderError> {
+        let here = match session.get("payment_intent").filter(|pi| pi.is_object()) {
+            Some(intent) => self.resolve(intent_answer(intent, order_id)?).await?,
+            None => None,
+        };
+        Ok(match here {
+            Some(answer) => answer,
+            // Open until Stripe itself says otherwise: our clock past expires_at is not a close.
+            None if str_at(session, "status") == Some("open") => PaymentStatus::Open,
+            None => PaymentStatus::Expired,
+        })
+    }
 }
 
 #[async_trait]
@@ -806,24 +820,26 @@ impl PaymentProvider for StripeProvider {
         }
         let mut answer = PaymentStatus::Expired;
         for session in self.sessions(&query.order_id, None).await? {
-            // Open until Stripe itself says otherwise: our clock past expires_at is not a close.
-            let open = str_at(&session, "status") == Some("open");
-            let here = match session.get("payment_intent").filter(|pi| pi.is_object()) {
-                Some(intent) => self.resolve(intent_answer(intent, &query.order_id)?).await?,
-                None => None,
-            };
-            match here {
-                Some(PaymentStatus::Paid(p)) => return Ok(PaymentStatus::Paid(p)),
-                Some(PaymentStatus::Reversed(r)) if !matches!(answer, PaymentStatus::Reversed(_)) => {
+            match self.session_standing(&session, &query.order_id).await? {
+                PaymentStatus::Paid(p) => return Ok(PaymentStatus::Paid(p)),
+                PaymentStatus::Reversed(r) if !matches!(answer, PaymentStatus::Reversed(_)) => {
                     answer = PaymentStatus::Reversed(r);
                 }
-                _ if (open || here == Some(PaymentStatus::Open)) && answer == PaymentStatus::Expired => {
-                    answer = PaymentStatus::Open;
-                }
+                PaymentStatus::Open if answer == PaymentStatus::Expired => answer = PaymentStatus::Open,
                 _ => {}
             }
         }
         Ok(answer)
+    }
+
+    async fn session_status(&self, order_id: &str, session_id: &str) -> Result<PaymentStatus, ProviderError> {
+        let path = format!("v1/checkout/sessions/{}", encode(session_id));
+        let expand = [("expand[]", "payment_intent.latest_charge".to_owned())];
+        match self.call(Method::GET, &path, &expand, None).await {
+            Ok(session) => self.session_standing(&session, order_id).await,
+            Err(ProviderError::Rejected(_)) => Ok(PaymentStatus::Expired),
+            Err(e) => Err(e),
+        }
     }
 
     async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {

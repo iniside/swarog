@@ -253,10 +253,8 @@ type JobRow = (
 );
 
 async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> JobOutcome {
-    let query = StatusQuery {
-        order_id: job.order_id.clone(),
-        payment_ref: None,
-    };
+    // Only this session's answer: an order's earlier session, paid with a mismatch, says nothing about it.
+    let status = || provider.session_status(&job.order_id, &job.reference);
     let closed = |answer: Result<PaymentStatus, ProviderError>| match answer {
         Ok(PaymentStatus::Expired) => Ok(JobOutcome::Done),
         Ok(PaymentStatus::Paid(p)) => Ok(JobOutcome::Paid(p)),
@@ -264,11 +262,11 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
         Ok(PaymentStatus::Open) => Err("the provider has not confirmed the session closed yet".to_owned()),
         Err(e) => Err(e.to_string()),
     };
-    if let Ok(outcome) = closed(provider.status(&query).await) {
+    if let Ok(outcome) = closed(status().await) {
         return outcome;
     }
     let expired = provider.expire_checkout(&job.reference).await;
-    match closed(provider.status(&query).await) {
+    match closed(status().await) {
         Ok(outcome) => outcome,
         Err(m) => JobOutcome::InFlight(expired.err().map_or(m, |e| e.to_string())),
     }

@@ -49,6 +49,10 @@ impl PaymentProvider for Slow {
     async fn status(&self, _: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
         Ok(PaymentStatus::Open)
     }
+
+    async fn session_status(&self, _: &str, _: &str) -> Result<PaymentStatus, ProviderError> {
+        Ok(PaymentStatus::Open)
+    }
 }
 
 #[derive(Default)]

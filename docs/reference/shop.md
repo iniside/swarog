@@ -499,6 +499,18 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   order is no longer `pending`, it queues that session for expiry in the same transaction and answers a 409.
 - An order carries `payable_until` only while it can be paid: a page needs no other call to know that. While a session is open at one
   provider, `begin_payment` at another one is still a 409.
+- **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
+  payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
+  payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other
+  session is given out again. A provider that does not answer is a 503 and changes nothing. A mismatch the store no longer lists (one an
+  older store cleared without a refund job, see **What the customer chooses**) does not spend the session.
+  - The new session expires at least a second after the spent one. Stripe keeps a key and its answer for at least 24 hours, and the key names the
+    order and the expiry in whole seconds, so a repeated key would answer with the spent session.
+  - Two presses at once can open two sessions at Stripe. Both get the one recorded first, and the other is queued for expiry.
+  - The expiry of a session and the payment check of a pending order ask about that one session, not about the whole order: the earlier
+    mismatched payment would hide it.
+  - **Upgrade every `store` process.** An older one still gives out the spent session, and its worker can end the expiry job of a new
+    session without closing it: that session can then be paid until it expires, and the order comes back as `paid_after_cancel`.
 
 ### Promo codes
 
@@ -668,7 +680,7 @@ not know. The store decides under the order's lock. The customer's own operation
 |---|---|---|
 | `wait` | A `paid` order marked `out_of_stock`, with no refund begun | Recorded; the automatic refund skips the order |
 | `refund` | The same, also after `wait` | Recorded, and the whole refund is queued in the same transaction; final |
-| `return_mismatched` | An unpaid order (`pending` or `cancelled`) that holds mismatched payments | One refund for each of them; the order can still be paid, and then has its stock choice |
+| `return_mismatched` | An unpaid order (`pending` or `cancelled`) that holds mismatched payments | One refund for each of them; the order can still be paid in a new session (**After a mismatched payment** above), and then has its stock choice |
 
 - **Answers.** `Accepted` with the order, `Refused` with a reason (`ProblemRefusal`), or `UnknownOrder`, the same for another user's
   order. Any `Err` is unclear, and `NotFound` is an older store: the caller tells the customer to try later and may repeat.

@@ -50,6 +50,10 @@ impl PaymentProvider for Other {
     async fn status(&self, _: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
         Ok(PaymentStatus::Open)
     }
+
+    async fn session_status(&self, _: &str, _: &str) -> Result<PaymentStatus, ProviderError> {
+        Ok(PaymentStatus::Open)
+    }
 }
 
 struct Down;
@@ -77,6 +81,10 @@ impl PaymentProvider for Down {
     }
 
     async fn status(&self, _: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
+        Err(ProviderError::Unavailable("down".into()))
+    }
+
+    async fn session_status(&self, _: &str, _: &str) -> Result<PaymentStatus, ProviderError> {
         Err(ProviderError::Unavailable("down".into()))
     }
 }

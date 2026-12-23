@@ -76,6 +76,14 @@ impl PaymentProvider for Bank {
             reason: RefundReason::Refund,
         }))
     }
+
+    async fn session_status(&self, order_id: &str, _: &str) -> Result<PaymentStatus, ProviderError> {
+        let query = StatusQuery {
+            order_id: order_id.to_owned(),
+            payment_ref: None,
+        };
+        self.status(&query).await
+    }
 }
 
 struct Kit {

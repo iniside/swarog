@@ -499,6 +499,10 @@ impl PaymentProvider for Scripted {
         Ok(PaymentStatus::Open)
     }
 
+    async fn session_status(&self, _: &str, _: &str) -> Result<PaymentStatus, ProviderError> {
+        Ok(PaymentStatus::Open)
+    }
+
     async fn refund_part(&self, _: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
         Err(PartRefusal::Refused("nothing is left of the payment".into()))
     }

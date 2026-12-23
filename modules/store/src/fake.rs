@@ -131,6 +131,16 @@ pub(crate) fn unavailable(e: sqlx::Error) -> ProviderError {
     ProviderError::Unavailable(e.to_string())
 }
 
+fn session_standing(row: &SessionRow) -> PaymentStatus {
+    match row.4.as_str() {
+        "paid" => PaymentStatus::Paid(payment(row)),
+        "refunded" => PaymentStatus::Reversed(reversal(row, RefundReason::Refund)),
+        "chargeback" => PaymentStatus::Reversed(reversal(row, RefundReason::Chargeback)),
+        "open" if row.5 => PaymentStatus::Open,
+        _ => PaymentStatus::Expired,
+    }
+}
+
 fn payment(row: &SessionRow) -> VerifiedPayment {
     VerifiedPayment {
         order_id: row.1.clone(),
@@ -550,21 +560,29 @@ impl PaymentProvider for FakeProvider {
             .map(|r| r.strip_prefix(PAYMENT_PREFIX).unwrap_or_default());
         let mut answer = PaymentStatus::Expired;
         for row in rows.iter().filter(|row| wanted.is_none_or(|id| row.0 == id)) {
-            match row.4.as_str() {
-                "paid" => return Ok(PaymentStatus::Paid(payment(row))),
-                "refunded" | "chargeback" if !matches!(answer, PaymentStatus::Reversed(_)) => {
-                    let reason = if row.4 == "refunded" {
-                        RefundReason::Refund
-                    } else {
-                        RefundReason::Chargeback
-                    };
-                    answer = PaymentStatus::Reversed(reversal(row, reason));
+            match session_standing(row) {
+                PaymentStatus::Paid(p) => return Ok(PaymentStatus::Paid(p)),
+                PaymentStatus::Reversed(r) if !matches!(answer, PaymentStatus::Reversed(_)) => {
+                    answer = PaymentStatus::Reversed(r);
                 }
-                "open" if row.5 && answer == PaymentStatus::Expired => answer = PaymentStatus::Open,
+                PaymentStatus::Open if answer == PaymentStatus::Expired => answer = PaymentStatus::Open,
                 _ => {}
             }
         }
         Ok(answer)
+    }
+
+    async fn session_status(&self, order_id: &str, session_id: &str) -> Result<PaymentStatus, ProviderError> {
+        let row: Option<SessionRow> = sqlx::query_as(
+            "SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions \
+              WHERE id = $1 AND order_id = $2",
+        )
+        .bind(session_id)
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)?;
+        Ok(row.as_ref().map_or(PaymentStatus::Expired, session_standing))
     }
 
     async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {

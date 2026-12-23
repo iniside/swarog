@@ -40,7 +40,8 @@ WITH due AS ( \
 UPDATE store.payment_checks c SET attempts = c.attempts + 1, generation = c.generation + 1, \
        next_attempt_at = now() + make_interval(secs => $1) \
   FROM due WHERE c.order_id = due.order_id \
-RETURNING c.order_id, c.provider, c.attempts, c.generation";
+RETURNING c.order_id, c.provider, c.attempts, c.generation, \
+          (SELECT s.session_id FROM store.payment_sessions s WHERE s.order_id = c.order_id AND s.provider = c.provider)";
 
 const FINISH_CHECK_SQL: &str = "DELETE FROM store.payment_checks WHERE order_id = $1 AND generation = $2";
 
@@ -78,6 +79,8 @@ pub(crate) struct ClaimedCheck {
     pub(crate) provider: String,
     pub(crate) attempts: i32,
     pub(crate) generation: i32,
+    /// The order's session at that provider, when one is recorded.
+    pub(crate) session_id: Option<String>,
 }
 
 /// Queues a status check for every pending order with an open provider session, and the
@@ -133,13 +136,18 @@ impl Service {
             // No transaction spans the provider call: the row is claimed, the call runs, then the answer is recorded.
             let answer = match self.provider(&check.provider) {
                 None => Err(format!("payment provider {:?} is not registered", check.provider)),
-                Some(provider) => provider
-                    .status(&StatusQuery {
-                        order_id: check.order_id.clone(),
-                        payment_ref: None,
-                    })
-                    .await
-                    .map_err(|e| e.to_string()),
+                Some(provider) => match &check.session_id {
+                    // An earlier session, paid with a mismatch, would hide this one in the order's combined answer.
+                    Some(session_id) => provider.session_status(&check.order_id, session_id).await,
+                    None => {
+                        let query = StatusQuery {
+                            order_id: check.order_id.clone(),
+                            payment_ref: None,
+                        };
+                        provider.status(&query).await
+                    }
+                }
+                .map_err(|e| e.to_string()),
             };
             self.record_check(&check, answer).await?;
             ran += 1;
@@ -148,17 +156,20 @@ impl Service {
     }
 
     pub(crate) async fn claim_check(&self) -> Result<Option<ClaimedCheck>, Error> {
-        let row: Option<(String, String, i32, i32)> = sqlx::query_as(CLAIM_CHECK_SQL)
+        let row: Option<(String, String, i32, i32, Option<String>)> = sqlx::query_as(CLAIM_CHECK_SQL)
             .bind(JOB_LEASE.as_secs_f64())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(row.map(|(order_id, provider, attempts, generation)| ClaimedCheck {
-            order_id,
-            provider,
-            attempts,
-            generation,
-        }))
+        Ok(
+            row.map(|(order_id, provider, attempts, generation, session_id)| ClaimedCheck {
+                order_id,
+                provider,
+                attempts,
+                generation,
+                session_id,
+            }),
+        )
     }
 
     pub(crate) async fn record_check(

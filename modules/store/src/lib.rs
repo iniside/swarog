@@ -747,6 +747,8 @@ mod secret_tests;
 #[cfg(test)]
 mod shop_texts_tests;
 #[cfg(test)]
+mod spent_session_tests;
+#[cfg(test)]
 mod stock_tests;
 #[cfg(test)]
 mod tests;

@@ -455,6 +455,40 @@ async fn status_is_the_combined_answer_over_the_order_sessions() {
 }
 
 #[tokio::test]
+async fn session_status_answers_for_the_one_session() {
+    let (rx, p) = double().await;
+    let later = now() + 600;
+    rx.reply(ok(listed("o1", "complete", later, intent("succeeded", false, false))));
+    let PaymentStatus::Paid(paid) = p.session_status("o1", "cs_1").await.unwrap() else {
+        panic!("a paid session");
+    };
+    assert_eq!((paid.payment_ref.as_str(), paid.amount), ("pi_1", 4200));
+    let r = &rx.received()[0];
+    let want = format!(
+        "/v1/checkout/sessions/cs_1?{}",
+        pair("expand[]", "payment_intent.latest_charge")
+    );
+    assert_eq!((r.method.as_str(), r.path.as_str()), ("GET", want.as_str()));
+
+    rx.reply(ok(listed("o1", "complete", later, intent("succeeded", true, false))));
+    assert!(matches!(
+        p.session_status("o1", "cs_1").await.unwrap(),
+        PaymentStatus::Reversed(r) if r.payment_ref == "pi_1"
+    ));
+    rx.reply(ok(listed("o1", "open", later, Value::Null)));
+    assert_eq!(p.session_status("o1", "cs_1").await.unwrap(), PaymentStatus::Open);
+    rx.reply(ok(listed("o1", "expired", later, Value::Null)));
+    assert_eq!(p.session_status("o1", "cs_1").await.unwrap(), PaymentStatus::Expired);
+    rx.reply(Reply::status(404).body(r#"{"error":{"type":"invalid_request_error","code":"resource_missing"}}"#));
+    assert_eq!(p.session_status("o1", "cs_1").await.unwrap(), PaymentStatus::Expired);
+    rx.reply(Reply::status(503).body("{}"));
+    assert!(matches!(
+        p.session_status("o1", "cs_1").await,
+        Err(ProviderError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
 async fn status_pages_through_the_session_list() {
     let (rx, p) = double().await;
     let later = now() + 600;
