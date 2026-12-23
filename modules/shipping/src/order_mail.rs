@@ -5,7 +5,6 @@ use opsapi::Error;
 use sqlx::PgConnection;
 use url::Url;
 
-use crate::fulfil::JOB_LEASE;
 use crate::service::{env_text, internal, Service};
 
 /// The shop's public address, which the links in the mails start with.
@@ -22,18 +21,6 @@ SELECT $1, $2, u.user_id \
   FROM (SELECT COALESCE($3::text, (SELECT s.user_id FROM shipping.shipments s WHERE s.order_id = $1)) AS user_id) u \
  WHERE u.user_id IS NOT NULL \
 ON CONFLICT (order_id, kind) DO NOTHING";
-
-const CLAIM_SQL: &str = "\
-WITH due AS ( \
-  SELECT order_id, kind FROM shipping.order_mail_jobs WHERE state = 'pending' AND next_attempt_at <= now() \
-     AND NOT EXISTS (SELECT 1 FROM shipping.order_mail_quota q \
-                      WHERE q.mails >= $2 AND q.window_started_at > now() - interval '1 hour') \
-   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
-) \
-UPDATE shipping.order_mail_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
-       next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
-  FROM due WHERE j.order_id = due.order_id AND j.kind = due.kind \
-RETURNING j.order_id, j.kind, j.user_id, j.attempts, j.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MailKind {
@@ -66,7 +53,6 @@ impl MailKind {
     }
 }
 
-/// A job under a lease. The lease is over when `generation` in the table is no longer this one.
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub(crate) struct ClaimedMail {
     pub(crate) order_id: String,
@@ -76,8 +62,8 @@ pub(crate) struct ClaimedMail {
     pub(crate) generation: i32,
 }
 
-/// What turns order mail on: the shop the links lead to and how many order mails the whole deployment sends in
-/// an hour.
+/// What turns the mails about orders and returns on: the shop the links lead to and how many of them the whole
+/// deployment sends in an hour.
 #[derive(Clone, Debug)]
 pub(crate) struct OrderMail {
     pub(crate) shop: Url,
@@ -146,15 +132,5 @@ impl Service {
             .execute(conn)
             .await?;
         Ok(())
-    }
-
-    /// Leases the job that is due the longest; none while the deployment has sent `per_hour` mails in this hour.
-    pub(crate) async fn claim_order_mail(&self, per_hour: i32) -> Result<Option<ClaimedMail>, Error> {
-        sqlx::query_as(CLAIM_SQL)
-            .bind(JOB_LEASE.as_secs_f64())
-            .bind(per_hour)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(internal)
     }
 }

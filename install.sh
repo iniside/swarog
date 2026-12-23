@@ -61,7 +61,8 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       seals the payment-provider secrets. Keep it; a changed KEK strands the stored secrets.
       Unset, no payment provider is registered. STORE_RETURN_ORIGINS lists the storefront origins a return_url may use.
   - SHIPPING_SHOP_BASE_URL=https://<your-shop>/   on the process hosting shipping (optional): the shop's public
-      address. Set, customers get mail when an order is paid, shipped, delivered and refunded; unset, none.
+      address. Set, customers get mail when an order is paid, shipped, delivered or refunded, and when a return is
+      accepted, rejected or refunded; unset, none.
       SHIPPING_SHOP_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - SHIPPING_RETURN_DAYS=30   on the process hosting shipping (optional, unset = 30): how many days after the
       delivery a customer can ask for a return.

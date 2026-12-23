@@ -76,7 +76,12 @@ impl Service {
             .fetch_one(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
-        // `conn` holds the user's lock and the order's row: a mail about the refund is queued on it here.
+        // `settle_return_refund` took the user's lock for a refund it knows.
+        if e.outcome == PartialRefundOutcome::Made {
+            self.queue_refund_mail(&mut *conn, &e.key, &e.order_id)
+                .await
+                .map_err(bus::Error::transport)?;
+        }
         if moved.as_deref() == Some("refunded") {
             tracing::info!(order_id = %e.order_id, key = %e.key, "shipping: a return was refunded");
         }

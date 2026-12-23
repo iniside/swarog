@@ -52,6 +52,29 @@ pub(crate) fn order_link(shop: &Url, order_id: &str) -> String {
     link.to_string()
 }
 
+/// How a mail names the order.
+pub(crate) fn order_name(order: &Order) -> String {
+    code(order.number.as_deref().unwrap_or(&order.id))
+}
+
+/// The end of every mail: where the order is, for a reader who may not be its buyer.
+pub(crate) fn order_page(shop: &Url, order_id: &str, polish: bool) -> String {
+    let link = order_link(shop, order_id);
+    if polish {
+        format!(
+            "Stronę zamówienia otworzysz tutaj:\n{link}\n\n\
+             Jeśli zamówienie złożono bez konta, strona otworzy się tylko w przeglądarce, w której je złożono.\n\n\
+             Jeśli to nie Twoje zamówienie, zignoruj tę wiadomość.\n"
+        )
+    } else {
+        format!(
+            "Open the page of the order here:\n{link}\n\n\
+             If the order was made without an account, the page opens only in the browser that ordered.\n\n\
+             If this is not your order, ignore this message.\n"
+        )
+    }
+}
+
 /// How many digits of an amount follow the decimal mark: the ISO 4217 minor units the shop's pages use
 /// (`UILayout/shop/src/lib/money.ts`).
 pub(crate) fn minor_digits(currency: &str) -> u32 {
@@ -120,7 +143,7 @@ fn lines(order: &Order, polish: bool) -> String {
 /// Its reader may be a stranger whose address the buyer mistyped, so it names no person and no address.
 pub(crate) fn order_mail(kind: MailKind, shop: &Url, language: Option<&str>, order: &Order, tracking: &str) -> Mail {
     let polish = language == Some("pl");
-    let number = code(order.number.as_deref().unwrap_or(&order.id));
+    let number = order_name(order);
     let host = shop.host_str().unwrap_or_default();
     let tracking = code(tracking);
     let total = money(i128::from(order.total), &order.currency, polish);
@@ -171,23 +194,9 @@ pub(crate) fn order_mail(kind: MailKind, shop: &Url, language: Option<&str>, ord
             ),
         ),
     };
-    let link = order_link(shop, &order.id);
-    let end = if polish {
-        format!(
-            "Stronę zamówienia otworzysz tutaj:\n{link}\n\n\
-             Jeśli zamówienie złożono bez konta, strona otworzy się tylko w przeglądarce, w której je złożono.\n\n\
-             Jeśli to nie Twoje zamówienie, zignoruj tę wiadomość.\n"
-        )
-    } else {
-        format!(
-            "Open the page of the order here:\n{link}\n\n\
-             If the order was made without an account, the page opens only in the browser that ordered.\n\n\
-             If this is not your order, ignore this message.\n"
-        )
-    };
     Mail {
         subject,
-        body: format!("{news}\n{end}"),
+        body: format!("{news}\n{}", order_page(shop, &order.id, polish)),
     }
 }
 

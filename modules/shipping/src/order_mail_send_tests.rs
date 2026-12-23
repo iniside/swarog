@@ -6,8 +6,9 @@ use storeapi::Order;
 use storeevents::RefundReason;
 use testdb::test_pool;
 
+use crate::mail_job::Outcome;
 use crate::order_mail::{ClaimedMail, MailKind};
-use crate::order_mail_send::{withheld, Outcome};
+use crate::order_mail_send::withheld;
 use crate::order_mail_tests::{forget, limited, mailing, reversed, set, SHOP};
 use crate::order_mail_text_tests::paid_order;
 use crate::projection;
@@ -109,7 +110,7 @@ fn refunded(id: &str, owner: &Identity) -> Order {
 }
 
 async fn drain(k: &Kit) {
-    k.svc.drain_order_mails(usize::MAX).await.unwrap();
+    k.svc.drain_mails::<ClaimedMail>(usize::MAX).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -331,16 +332,16 @@ async fn two_workers_send_one_mail_and_a_lost_lease_sends_none() {
     let mut leases: Vec<ClaimedMail> = Vec::new();
     for _ in 0..2 {
         make_due(&pool, &id).await;
-        while let Some(job) = k.svc.claim_order_mail(i32::MAX).await.unwrap() {
+        while let Some(job) = k.svc.claim_mail::<ClaimedMail>(i32::MAX).await.unwrap() {
             leases.extend((job.order_id == id).then_some(job));
         }
     }
     let [old, new] = leases.as_slice() else {
         panic!("two leases of one job: {leases:?}")
     };
-    let (a, b) = tokio::join!(k.svc.run_order_mail(settings, old), k.svc.run_order_mail(settings, new));
+    let (a, b) = tokio::join!(k.svc.run_mail(settings, old), k.svc.run_mail(settings, new));
     assert_eq!((a.unwrap(), b.unwrap()), (Outcome::Lost, Outcome::Sent));
-    assert_eq!(k.svc.run_order_mail(settings, new).await.unwrap(), Outcome::Lost);
+    assert_eq!(k.svc.run_mail(settings, new).await.unwrap(), Outcome::Lost);
     assert_eq!(kinds(&pool, &id).await, ["order-paid"]);
     clear(&pool, &id).await;
 }
@@ -359,7 +360,7 @@ async fn a_user_deleted_while_the_mail_is_written_gets_none() {
         .await
         .unwrap();
     let svc = k.svc.clone();
-    let worker = tokio::spawn(async move { svc.drain_order_mails(usize::MAX).await });
+    let worker = tokio::spawn(async move { svc.drain_mails::<ClaimedMail>(usize::MAX).await });
     wait_parked(&pool, &owner, 1, || worker.is_finished()).await;
     deletion.commit().await.unwrap();
     worker.await.unwrap().unwrap();
@@ -395,7 +396,10 @@ async fn the_hourly_limit_holds_for_every_replica_and_drops_nothing() {
         n
     };
     for total in [2, 4, 5] {
-        let (x, y) = tokio::join!(a.svc.drain_order_mails(usize::MAX), b.svc.drain_order_mails(usize::MAX));
+        let (x, y) = tokio::join!(
+            a.svc.drain_mails::<ClaimedMail>(usize::MAX),
+            b.svc.drain_mails::<ClaimedMail>(usize::MAX)
+        );
         x.unwrap();
         y.unwrap();
         assert_eq!(sent().await, total);

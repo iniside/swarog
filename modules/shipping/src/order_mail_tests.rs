@@ -238,7 +238,7 @@ async fn the_purge_deletes_the_language_and_the_jobs_of_that_user_only() {
 /// Every job due now, each leased once.
 async fn claim_all(k: &Kit) -> Vec<ClaimedMail> {
     let mut claimed = Vec::new();
-    while let Some(job) = k.svc.claim_order_mail(i32::MAX).await.unwrap() {
+    while let Some(job) = k.svc.claim_mail::<ClaimedMail>(i32::MAX).await.unwrap() {
         claimed.push(job);
     }
     claimed

@@ -4,6 +4,7 @@ use opsapi::Error;
 use shippingapi::{OrderReturn, ReturnPieces, ReturnRequest};
 use storeapi::OrderLine;
 
+use crate::return_mail::ReturnMailKind;
 use crate::returns::{check_lines, check_payment, checked_note, customer_deleted, decode, no_such_order};
 use crate::service::{internal, is_uuid_text, lock_user, Service};
 
@@ -252,6 +253,9 @@ impl Service {
             .await
             .map_err(internal)?;
         let moved = Moved::parse(&outcome, changes, user_gone)?;
+        if let (Moved::Done { .. }, Some(kind)) = (&moved, ReturnMailKind::of(what)) {
+            self.queue_return_mail(&mut tx, seen.id, kind).await.map_err(internal)?;
+        }
         tx.commit().await.map_err(internal)?;
         Ok(moved)
     }

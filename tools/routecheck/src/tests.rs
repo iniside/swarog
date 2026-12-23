@@ -407,7 +407,7 @@ fn shipping_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profile
         .iter()
         .map(|o| o.method.clone())
         .collect();
-    assert_eq!(delivery.len(), 7, "{delivery:?}");
+    assert_eq!(delivery.len(), 10, "{delivery:?}");
     let wire = methods(&["shipping.recordStatus", "shipping.addressFor"]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let (monolith, split) = rt.block_on(async {

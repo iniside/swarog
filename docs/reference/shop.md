@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
-| `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The shop's pages and listing do not show them yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
@@ -135,6 +135,7 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 - **The ERP** is not told about a return: its return and its credit note are made there by hand.
 - **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Each press of the refund is
   a row of `return_refunds` with its pieces in `return_refund_lines`.
+- **Mails** go out when a return is accepted, rejected and refunded (**The mails about a return**).
 
 #### The refund of a return
 
@@ -437,14 +438,34 @@ checkout with the total shown, sets the address with the email and begins the pa
 - **What waits.** While store does not answer, is too old or does not know the order, the job is tried again without end, after pauses that
   grow from 5 seconds to 15 minutes. A job waits for the email, the payment or the end of a refund for a day after its trigger and is then `closed`.
   `last_error` has the reason.
-- **The hourly limit.** The deployment, all its processes together, sends `SHIPPING_SHOP_MAILS_PER_HOUR` order mails in an hour, since a buyer types the email and
+- **The hourly limit.** The deployment, all its processes together, sends `SHIPPING_SHOP_MAILS_PER_HOUR` mails about orders and returns in an hour, since a buyer types the email and
   nobody verifies it. Over it the jobs wait for the next hour and none is dropped; it logs a warning and adds to `shipping_order_mail_limited_total`. Without a
   module that reads `mail.send_requested` each mail logs an error and adds to `shipping_order_mail_unread_total`, and is lost.
 - **Turning it on.** Upgrade every store process first, then every shipping process, have `mail` running, and only then set
   `SHIPPING_SHOP_BASE_URL`, the same in every process that hosts shipping. Changes from before it was set are not mailed.
 - **Turning it off.** Unset it and restart those processes. No job is added and none is sent. The waiting jobs stay, the purge of a deleted user still
   removes theirs, and once the setting is back the ones still true are sent, however old. To drop them instead, run
-  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off.
+  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off, and the same on `shipping.return_mail_jobs`.
+
+#### The mails about a return
+
+The same setting turns these on. They go to the email of the order in its language, link to its page, wait as the order mails do and count in
+the same hourly limit and metrics (`modules/shipping/src/mail_job.rs`).
+
+| Mail | After | Says | Not sent |
+|---|---|---|---|
+| `accepted` | The operator accepts the return | The operator's text on how and where to send the parcel | Once the return has left `accepted` or the payment was given back, so nobody is told to send a parcel that is no longer awaited |
+| `rejected` | The operator rejects it | The reason | |
+| `refunded` | `store.partial_refund_settled` with `made` | The amount of that event, for the products and the delivery together; the operator's text when it is lower than both cost | While that refund does not stand as made |
+
+- **One mail per press.** A job is a row of `shipping.return_mail_jobs` by return, kind and press of the refund, written in the transaction of the
+  move. A refund that failed before its mail closes the job, and `made` later opens it again. One that failed after its mail sends nothing: neither
+  the failure nor the same press made after all is mailed. A new press has its own mail.
+- **Closing, stopping and a parcel received** send no mail; the customer reads them with the return.
+- The operator's text keeps its lines, without invisible characters. The mail is plain text, so markup in it is shown as typed.
+- **A deleted user** gets no job, a waiting one is closed and the purge deletes them all.
+- **An older shipping process** queues no such mail for a move it makes, and nothing sends it later: upgrade every shipping process before operators
+  answer returns.
 
 ### Refunds and chargebacks
 
@@ -615,8 +636,8 @@ a boot, in this order:
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
-| `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns order mail on (**The language of an order and its mails**); unset, none is sent. |
-| `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many order mails the whole deployment sends in an hour, a whole number from 1; the others wait. Another value fails startup. |
+| `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in the mails about orders and returns: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns these mails on (**The language of an order and its mails**); unset, none is sent. |
+| `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
