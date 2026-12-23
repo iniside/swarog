@@ -72,6 +72,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("store.getProduct", "none"),
         ("store.listFamilies", "none"),
         ("store.getFamily", "none"),
+        ("store.familyCards", "none"),
         ("store.listDeliveryMethods", "none"),
         ("store.checkProducts", "none"),
         ("store.listPaymentProviders", "none"),
@@ -242,6 +243,7 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
 const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.listFamilies", STOREFRONT_ONLY),
     ("store.getFamily", STOREFRONT_ONLY),
+    ("store.familyCards", STOREFRONT_ONLY),
     ("store.listDeliveryMethods", STOREFRONT_ONLY),
     ("store.checkProducts", STOREFRONT_ONLY),
     ("store.listPaymentProviders", STOREFRONT_ONLY),

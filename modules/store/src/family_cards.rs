@@ -1,7 +1,8 @@
 //! The cards of a listing. The plain one, in id order, is one statement with a row per family, its
 //! variants on sale as arrays in product id order. For a question `listing_read` brings the families
 //! and their variants, and one statement here adds the rest. What a card shows of a variant and of its
-//! family has one definition for both.
+//! family has one definition for both. The cards of products asked by id share the plain one's statement
+//! parts, but keep a family with nothing on sale.
 
 use std::collections::HashMap;
 
@@ -9,11 +10,12 @@ use opsapi::Error;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 use storeapi::{
-    CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyFilter, FamilyPage, FamilyRating, FamilySort,
-    PriceReduction,
+    AskedFamily, CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyFilter, FamilyPage, FamilyRating,
+    FamilySort, PriceReduction, MAX_CARD_PRODUCTS,
 };
 
-use crate::catalog::{decode_cursor, on_sale, resolve_limit};
+use crate::catalog::{decode_cursor, is_uuid_text, on_sale, resolve_limit};
+use crate::delivery::is_goods;
 use crate::family_reads::local;
 use crate::listing::Question;
 use crate::listing_read::{Ask, Found, FoundFamily};
@@ -24,11 +26,21 @@ use crate::service::{internal, Service};
 use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name};
 use crate::{bulk_available, bulk_stock_join};
 
-/// The column `$column` of `s` over a family's variants, in product id order. Ids are lower-case
-/// uuids, which `"C"` orders as the database's own collation does, only faster.
+/// The column `$column` of `s` over a family's variants on sale that pass `$and`, in product id order;
+/// NULL when there is none. Ids are lower-case uuids, which `"C"` orders as the database's own
+/// collation does, only faster.
 macro_rules! per_variant {
+    ($column:literal, $and:literal) => {
+        concat!(
+            "array_agg(s.",
+            $column,
+            " ORDER BY s.product_id COLLATE \"C\") FILTER (WHERE s.on_sale",
+            $and,
+            ")"
+        )
+    };
     ($column:literal) => {
-        concat!("array_agg(s.", $column, " ORDER BY s.product_id COLLATE \"C\")")
+        concat!("COALESCE(", per_variant!($column, ""), ", '{}')")
     };
 }
 
@@ -67,9 +79,9 @@ macro_rules! variant_rows {
 pub(crate) use variant_rows;
 
 /// What a card shows beside its variants, for the ids in `page k (id, whole)` that have a row in
-/// `v (id, source, title, category_id, pictured)`; `$variants` are further columns of `v`.
+/// `v (id, source, title, category_id, pictured)`; `$variants` are further columns of `v`, `$more` of `k`.
 macro_rules! family_select {
-    ($variants:literal) => {
+    ($variants:literal $(, $more:literal)?) => {
         concat!(
             "SELECT k.id AS family_id, COALESCE(f.source, v.source) AS family_source, \
                     COALESCE(f.name, v.title) AS family_name, ",
@@ -81,6 +93,7 @@ macro_rules! family_select {
             ", c.reference AS category, c.name_pl AS category_pl, c.name_en AS category_en, \
                i.sha256, i.alt_pl, i.alt_en",
             $variants,
+            $($more,)?
             " FROM page k \
                JOIN v ON v.id = k.id \
                LEFT JOIN store.families f ON f.id = k.id \
@@ -121,6 +134,71 @@ macro_rules! sells_alone {
     };
 }
 
+/// The families of `page k (id, whole)` with their variants on sale: `member`, `v` and `rated`, which
+/// [`card_select`] reads. `$products` narrows the products `s` that make a row of `v`.
+macro_rules! card_parts {
+    ($products:literal) => {
+        concat!(
+            "member AS NOT MATERIALIZED ( \
+               SELECT k.id, m.product_id, m.axes FROM page k JOIN store.family_members m ON m.family_id = k.id \
+               UNION ALL \
+               SELECT k.id, k.id, NULL FROM page k \
+                WHERE NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = k.id) \
+             ), v AS ( \
+               SELECT s.id, min(s.source) AS source, min(s.title) AS title, ",
+            per_variant!("product_id"),
+            " AS product_ids, ",
+            per_variant!("axes"),
+            " AS axes, ",
+            per_variant!("price"),
+            " AS prices, ",
+            per_variant!("currency"),
+            " AS currencies, ",
+            per_variant!("available"),
+            " AS available, ",
+            per_variant!("vat_rate_bp"),
+            " AS vat_rates_bp, ",
+            per_variant!("lowest_price"),
+            " AS lowest_prices, ",
+            per_variant!("reduced_at"),
+            " AS reduced_at, (",
+            per_variant!("category_id", " AND s.category_id IS NOT NULL"),
+            ")[1] AS category_id, (",
+            per_variant!("product_id", " AND s.pictured"),
+            ")[1] AS pictured FROM (",
+            variant_rows!(
+                "x.id",
+                "x.axes",
+                "member x JOIN store.products p ON p.id = x.product_id",
+                "",
+                ""
+            ),
+            ") s ",
+            $products,
+            "GROUP BY s.id \
+             ), rated AS ( \
+               SELECT x.id, ",
+            review_sums!(),
+            " FROM member x JOIN store.review_totals t ON t.product_id = x.product_id GROUP BY x.id \
+             ) "
+        )
+    };
+}
+
+/// What [`listed_card`] reads, over [`card_parts`], and `$more` columns of `k`.
+macro_rules! card_select {
+    ($more:literal) => {
+        concat!(
+            family_select!(
+                ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, \
+                 v.reduced_at, rated.review_count, rated.review_stars",
+                $more
+            ),
+            "LEFT JOIN rated ON rated.id = k.id ORDER BY k.id"
+        )
+    };
+}
+
 /// The plain listing. An id with nothing on sale is no row, and neither is a product that is in a family.
 const LIST_SQL: &str = concat!(
     "WITH page AS ( \
@@ -135,51 +213,23 @@ const LIST_SQL: &str = concat!(
     sells_alone!(),
     " ORDER BY p.id LIMIT $2) \
        ) u ORDER BY id LIMIT $2 \
-     ), member AS NOT MATERIALIZED ( \
-       SELECT k.id, m.product_id, m.axes FROM page k JOIN store.family_members m ON m.family_id = k.id \
-       UNION ALL \
-       SELECT k.id, k.id, NULL FROM page k \
-        WHERE NOT EXISTS (SELECT 1 FROM store.family_members gm WHERE gm.product_id = k.id) \
-     ), v AS ( \
-       SELECT s.id, min(s.source) AS source, min(s.title) AS title, ",
-    per_variant!("product_id"),
-    " AS product_ids, ",
-    per_variant!("axes"),
-    " AS axes, ",
-    per_variant!("price"),
-    " AS prices, ",
-    per_variant!("currency"),
-    " AS currencies, ",
-    per_variant!("available"),
-    " AS available, ",
-    per_variant!("vat_rate_bp"),
-    " AS vat_rates_bp, ",
-    per_variant!("lowest_price"),
-    " AS lowest_prices, ",
-    per_variant!("reduced_at"),
-    " AS reduced_at, (",
-    per_variant!("category_id"),
-    " FILTER (WHERE s.category_id IS NOT NULL))[1] AS category_id, (",
-    per_variant!("product_id"),
-    " FILTER (WHERE s.pictured))[1] AS pictured FROM (",
-    variant_rows!(
-        "x.id",
-        "x.axes",
-        "member x JOIN store.products p ON p.id = x.product_id",
-        "",
-        ""
-    ),
-    ") s WHERE s.on_sale GROUP BY s.id \
-     ), rated AS ( \
-       SELECT x.id, ",
-    review_sums!(),
-    " FROM member x JOIN store.review_totals t ON t.product_id = x.product_id GROUP BY x.id \
-     ) ",
-    family_select!(
-        ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, v.reduced_at, \
-         rated.review_count, rated.review_stars"
-    ),
-    "LEFT JOIN rated ON rated.id = k.id ORDER BY k.id"
+     ), ",
+    card_parts!("WHERE s.on_sale "),
+    card_select!("")
+);
+
+/// The families of the products `$1`, with something on sale or nothing.
+const ASKED_SQL: &str = concat!(
+    "WITH page AS ( \
+       SELECT COALESCE(m.family_id, p.id) AS id, false AS whole, \
+              array_agg(p.id ORDER BY p.id COLLATE \"C\") AS asked_ids \
+         FROM store.products p LEFT JOIN store.family_members m ON m.product_id = p.id \
+        WHERE p.id = ANY ($1) AND ",
+    is_goods!(),
+    " GROUP BY 1 \
+     ), ",
+    card_parts!(""),
+    card_select!(", k.asked_ids")
 );
 
 /// The families a question found, over what the first read says of them. One with nothing on sale any
@@ -318,7 +368,39 @@ fn card(row: &PgRow, variants: Vec<CardVariant>, rating: Option<FamilyRating>) -
     get().map_err(internal)
 }
 
+/// The card of a row of [`card_select`].
+fn listed_card(row: &PgRow) -> Result<FamilyCard, Error> {
+    let sums = || Ok((row.try_get("review_count")?, row.try_get("review_stars")?));
+    let (count, stars) = sums().map_err(internal::<sqlx::Error>)?;
+    card(row, variants(row)?, rating(count, stars))
+}
+
 impl Service {
+    /// `Storefront::family_cards`.
+    pub(crate) async fn family_cards(&self, mut product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error> {
+        if product_ids.len() > MAX_CARD_PRODUCTS {
+            return Err(Error::invalid(format!("at most {MAX_CARD_PRODUCTS} products per call")));
+        }
+        product_ids.retain(|id| is_uuid_text(id));
+        if product_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(ASKED_SQL)
+            .persistent(false)
+            .bind(product_ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)?;
+        rows.iter()
+            .map(|row| {
+                Ok(AskedFamily {
+                    product_ids: row.try_get("asked_ids").map_err(internal)?,
+                    card: listed_card(row)?,
+                })
+            })
+            .collect()
+    }
+
     /// `Storefront::list_families`.
     pub(crate) async fn list_families(
         &self,
@@ -360,11 +442,7 @@ impl Service {
         let items = rows
             .iter()
             .take(limit as usize)
-            .map(|row| {
-                let sums = || Ok((row.try_get("review_count")?, row.try_get("review_stars")?));
-                let (count, stars) = sums().map_err(internal::<sqlx::Error>)?;
-                card(row, variants(row)?, rating(count, stars))
-            })
+            .map(listed_card)
             .collect::<Result<Vec<_>, _>>()?;
         let next_cursor = match (more, items.last()) {
             (true, Some(last)) => last.id.clone(),
@@ -412,3 +490,7 @@ impl Service {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "asked_cards_tests.rs"]
+mod tests;

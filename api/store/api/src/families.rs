@@ -30,6 +30,9 @@ pub const MAX_VAT_RATE_BP: u32 = 10_000;
 /// Most products one family holds.
 pub const MAX_FAMILY_VARIANTS: usize = 100;
 
+/// Most products one `Storefront::family_cards` call names.
+pub const MAX_CARD_PRODUCTS: usize = 50;
+
 /// A text in Polish, English, both or neither. A missing language is absent, never empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalText {
@@ -204,6 +207,16 @@ pub struct FamilyCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<FamilyRating>,
     pub variants: Vec<CardVariant>,
+}
+
+/// A family some of the products asked for belong to, as `Storefront::family_cards` answers.
+/// `product_ids` are those products, in id order, on sale or not: one that is not in `card.variants`
+/// is not on sale. The variants are empty when nothing of the family is on sale, and then the card
+/// has no `image` and no `category` either; its name is always there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedFamily {
+    pub product_ids: Vec<String>,
+    pub card: FamilyCard,
 }
 
 /// One page of families. `next_cursor` is opaque and empty on the last page: a caller pages until it

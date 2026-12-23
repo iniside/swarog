@@ -34,6 +34,8 @@
 //!     client's service token, the `client_credentials` grant of `/accounts/oidc/token` without HTTP.
 //!   - `accounts.report_tokens` ([`accountsapi::ReportTokens`]) — wire-only check of a personal access
 //!     token that reports build statuses (`service_pats.rs`).
+//!   - `accounts.contacts` ([`accountsapi::Contacts`]) — wire-only read of a user's contact email, for a
+//!     module about to mail them (`service_contacts.rs`).
 //!   - `/accounts/oidc/token` grant `client_credentials` — a confidential client's service token, its
 //!     `resources` answered by authz (`web/token.rs`); deleting a client emits durable `client.deleted`.
 //!   - Epic web OAuth — two HTTP-NATIVE browser routes (`POST /accounts/epic/start`,
@@ -64,6 +66,7 @@ mod ops;
 mod password;
 mod providers;
 mod secret;
+mod service_contacts;
 mod service_customer;
 mod service_password;
 mod service_pats;
@@ -2838,6 +2841,7 @@ impl Accounts {
                 accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
                 accountsrpc::service_tokens_rpc::register_server(server, svc.clone());
                 accountsrpc::report_tokens_rpc::register_server(server, svc.clone());
+                accountsrpc::contacts_rpc::register_server(server, svc.clone());
                 accountsrpc::agent_accounts_rpc::register_server(server, svc.clone());
                 accountsrpc::profile_rpc::register_server(server, svc.clone());
                 accountsrpc::customer_profile_rpc::register_server(server, svc.clone());
@@ -2851,8 +2855,8 @@ impl Accounts {
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
         // register/login/loginFederated/me HTTP ops and `agent_accounts_rpc` the
         // `/accounts/agents` ones; `token_state_rpc`, `directory_rpc`,
-        // `client_directory_rpc`, `agents_rpc`, `token_verifier_rpc`, `service_tokens_rpc` and `report_tokens_rpc` are wire-only (empty
-        // `describe()`) — concatenated so a future `#[http]` op on any of them flows through.
+        // `client_directory_rpc`, `agents_rpc`, `token_verifier_rpc`, `service_tokens_rpc`, `report_tokens_rpc`
+        // and `contacts_rpc` are wire-only (empty `describe()`) — concatenated so a future `#[http]` op on any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
@@ -2867,6 +2871,7 @@ impl Accounts {
                 accountsrpc::token_verifier_rpc::describe(),
                 accountsrpc::service_tokens_rpc::describe(),
                 accountsrpc::report_tokens_rpc::describe(),
+                accountsrpc::contacts_rpc::describe(),
             ]),
         );
         Ok(())
@@ -2882,8 +2887,8 @@ impl Module for Accounts {
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
     /// under its capability keys — `accounts.token_state` (the gateway's verifier
     /// resolves it), `accounts.auth`, `accounts.agent_accounts`, `accounts.agents`, `accounts.directory`,
-    /// `accounts.client_directory`, `accounts.token_verifier`, `accounts.service_tokens`, `accounts.report_tokens`
-    /// and `accounts.profile` — so a dependent's `require` resolves regardless of
+    /// `accounts.client_directory`, `accounts.token_verifier`, `accounts.service_tokens`, `accounts.report_tokens`,
+    /// `accounts.contacts` and `accounts.profile` — so a dependent's `require` resolves regardless of
     /// registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let issuer = signing_keys::oidc_issuer(std::env::var_os(signing_keys::ISSUER_ENV))?;
@@ -2930,6 +2935,8 @@ impl Module for Accounts {
             .provide::<dyn accountsapi::ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::ReportTokens>(accountsapi::report_tokens_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn accountsapi::Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::CustomerProfile>(accountsapi::customer_profile_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()

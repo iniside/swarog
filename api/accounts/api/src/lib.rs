@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 mod actor_labels;
 mod customer;
 pub use actor_labels::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel, CLIENT_ACTOR_PREFIX};
-pub use customer::{CustomerDetails, CustomerProfileView, CUSTOMER_LANGUAGES, MAX_PERSON_NAME_BYTES, MAX_PHONE_BYTES};
+pub use customer::{
+    CustomerDetails, CustomerProfileView, UserContact, CUSTOMER_LANGUAGES, MAX_PERSON_NAME_BYTES, MAX_PHONE_BYTES,
+};
 
 /// Maximum accepted opaque token size in bytes: the refresh token [`Auth::refresh`] rotates
 /// and the hosted pages' browser cookie (43-byte base64url). The wider cap leaves format
@@ -892,4 +894,16 @@ pub trait CustomerProfile: Send + Sync {
         identity: Identity,
         details: Option<CustomerDetails>,
     ) -> Result<CustomerProfileView, Error>;
+}
+
+/// Where a mail to another user may go, for a module that is about to send one. WIRE-ONLY, like
+/// [`Directory`]: no `#[http]`, so no caller reads another user's address through the front door.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait Contacts: Send + Sync {
+    /// The contact email of `user_id` as it is now. A user with nowhere to mail to, one that does not
+    /// exist included, is the answer [`UserContact::NoAddress`]. Every error says nothing about the user
+    /// and means ask again later, `NotFound` too: that is a process that does not know the call yet.
+    #[retry_safe]
+    async fn contact_of(&self, user_id: String) -> Result<UserContact, Error>;
 }

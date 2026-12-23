@@ -46,7 +46,9 @@ paths:
   `Unauthorized`, a client without access to the audience `Forbidden`. A personal access token may carry the right to
   report build statuses (`report`, default false, only on a token limited to one repository); `accounts.report_tokens`
   (`accountsapi::ReportTokens`, wire-only) answers its owner for the token and exact `resource_id`, stamps `last_used_at`,
-  and refuses every other token with one `Unauthorized`; the caller asks authz what the owner may do. An agent is a user row plus an
+  and refuses every other token with one `Unauthorized`; the caller asks authz what the owner may do. `accounts.contacts`
+  (`accountsapi::Contacts`, wire-only) answers a user's contact email, its verified state and language, or `NoAddress`, to a
+  module about to mail them; any error means ask again. An agent is a user row plus an
   `accounts.agents` row naming its parent (`accountsapi::AgentAccounts`: create, list, disable, enable,
   delete and issue a session, all the parent's own, at most `MAX_AGENTS_PER_PARENT` = 32; another's agent
   is `NotFound`, an agent calling them `Forbidden`); it emits no `user.registered`, holds no login

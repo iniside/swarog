@@ -1,6 +1,7 @@
 wire_method	wire_field_name	exposure
 accounts.checkReportToken	resource_id	wire
 accounts.checkReportToken	token	wire
+accounts.contactOf	user_id	wire
 accounts.createAgent	displayName	external
 accounts.createGuest	clientId	external
 accounts.createPat	access	external
@@ -444,6 +445,7 @@ store.beginPayment	provider	external
 store.beginPayment	return_url	external
 store.cancelOrder	order_id	external
 store.checkProducts	product_ids	external
+store.familyCards	product_ids	external
 store.familyProductIds	product_id	wire
 store.findOrder	order_id	wire
 store.findPartialRefund	refund_id	wire

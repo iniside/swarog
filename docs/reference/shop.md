@@ -241,6 +241,12 @@ while nothing is asked beside a page and two otherwise (**Listing: filters, orde
 - `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
   product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
 
+`POST /store/families/cards` (`store.familyCards`, no user) is for a page that keeps product ids, such as a list of wishes. It takes
+up to 50 `product_ids` and answers each family of theirs once, in family id order: `product_ids`, those of the asked ones that are
+in it, and `card`, the listing's card. Unlike the listing it keeps a family with nothing on sale, with a name and no variants. An asked
+product that is not in `card.variants` is not on sale; an id that is unknown, malformed or a family's is left out. A 404 is a gateway
+or store that does not know the call yet, never an answer about a product.
+
 The store decides what is on sale: an active offer whose window holds the database clock, on a product not retired. A
 variant off sale is not in `variants`; a sold-out one is, with stock 0. A family with nothing on sale is not listed.
 
@@ -251,7 +257,7 @@ A caller that opened a product link tells the cases apart so:
 - The id is neither the answer's `id` nor in `variants`: the product exists and is not on sale; the family's others are.
 - `variants` is empty: nothing of the family is on sale. The name is still answered, so an old order's link can say so.
 
-Neither answer gives anything of a group's variant that is off sale (id, axis values, texts, category, VAT rate, media): the
+None of these answers gives anything of a group's variant that is off sale (id, axis values, texts, category, VAT rate, media): the
 browser key is public, and `GET /store/products/{id}` shows an unreleased product to whoever holds its id.
 
 `name` has no stated language. `names` and `description` per language come from the feed only for a product standing alone:
@@ -686,14 +692,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers` and `POST /opinions/products/{id}/list` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers` and `POST /opinions/products/{id}/list` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
   `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
 
   | For | Operations |
   |---|---|
-  | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.checkProducts` |
+  | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -703,6 +709,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
+  Add `store.familyCards` only once every gateway and store process runs the release that has it.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

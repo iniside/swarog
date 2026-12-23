@@ -1,5 +1,6 @@
 //! What a customer's own profile holds ([`crate::CustomerProfile`]). Personal data: only its owner
-//! reads it, and no event, log or directory answer carries it.
+//! reads it, save where a mail to them may go ([`crate::Contacts`]), and no event, log or directory
+//! answer carries it.
 
 use serde::{Deserialize, Serialize};
 
@@ -42,4 +43,36 @@ pub struct CustomerProfileView {
     pub last_name: String,
     pub phone: String,
     pub language: String,
+}
+
+/// Where a mail to a user may go now, as [`crate::Contacts::contact_of`] answers. A caller keeps no
+/// copy of the address and logs none; `Debug` leaves it out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserContact {
+    /// The user has no address for a mail: no contact email, a suspended account, an agent, or no
+    /// such user, a deleted one included.
+    NoAddress,
+    /// The user's contact email.
+    Address {
+        email: String,
+        /// Whether the user proved that this very address is theirs.
+        verified: bool,
+        /// One of [`CUSTOMER_LANGUAGES`], or empty when the user chose none.
+        language: String,
+    },
+}
+
+impl std::fmt::Debug for UserContact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UserContact::NoAddress => f.write_str("NoAddress"),
+            UserContact::Address { verified, language, .. } => f
+                .debug_struct("Address")
+                .field("email", &"<redacted>")
+                .field("verified", verified)
+                .field("language", language)
+                .finish(),
+        }
+    }
 }

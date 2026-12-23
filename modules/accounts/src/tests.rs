@@ -9,6 +9,7 @@ mod browser_session;
 mod client_credentials;
 mod client_directory;
 mod client_grants;
+mod contacts;
 mod create_client;
 mod customer_profile;
 mod delete;

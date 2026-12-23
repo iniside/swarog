@@ -148,6 +148,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "store.beginPayment", verb: "POST", path: "/store/orders/{id}/pay", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "store.cancelOrder", verb: "POST", path: "/store/orders/{id}/cancel", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "store.checkProducts", verb: "POST", path: "/store/products/check", auth: "none", success: 200, path_args: &[] },
+    OpInfo { method: "store.familyCards", verb: "POST", path: "/store/families/cards", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.getFamily", verb: "GET", path: "/store/families/{id}", auth: "none", success: 200, path_args: &[("family_id", "id")] },
     OpInfo { method: "store.getMyOrder", verb: "GET", path: "/store/orders/{id}", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "store.getProduct", verb: "GET", path: "/store/products/{id}", auth: "none", success: 200, path_args: &[("product_id", "id")] },

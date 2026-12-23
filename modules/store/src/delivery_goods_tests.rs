@@ -129,6 +129,10 @@ async fn goods_in(svc: &Service, id: &str, category: &str, payer: &str) -> BTree
         "check_products",
         !svc.check_products(vec![id.into()]).await.unwrap().is_empty(),
     );
+    note(
+        "family_cards",
+        !svc.family_cards(vec![id.into()]).await.unwrap().is_empty(),
+    );
     match svc.checkout(user(), cart(id, payer)).await {
         Ok(_) => note("checkout", true),
         Err(e) => {
@@ -172,6 +176,7 @@ async fn a_product_is_no_goods_while_a_method_names_it_and_again_after() {
         "reduction",
         "get_family",
         "check_products",
+        "family_cards",
         "checkout",
     ]);
     assert_eq!(goods_in(&svc, &id, &category, &payer).await, all, "before");

@@ -346,7 +346,10 @@ empty, an account without a row included.
 - `contact_email_verified_at` is the time the owner proved the address; a changed address loses it.
 - A body without `details`, a control character and one that is invisible or changes the text direction are a 400.
 - An agent has no profile (403). Deleting the account deletes the row.
-- These are personal data: only the owner reads them, and no event, log or directory answer carries them.
+- These are personal data: only the owner reads them, and no event, log or directory answer carries them. The one exception is the
+  wire-only `accountsapi::Contacts` (`contact_of(user_id)`), for a module about to mail the user: the contact email, whether it is
+  verified and the language, or `NoAddress` for a user without one, a suspended or deleted account and an agent. Any error, the
+  `NotFound` of an accounts process that does not know the call included, says nothing about the user: ask again later.
 - `dev-key-storefront` reaches the public catalogue, these two operations, `me`, the list and end of sessions and the two steps of
   account deletion. A live storefront role needs the same list.
 

@@ -32,6 +32,7 @@ accountsapi::accounts_agent_accounts_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_agents_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_profile_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_customer_profile_meta!(rpc_macro::generate_glue);
+accountsapi::accounts_contacts_meta!(rpc_macro::generate_glue);
 
 /// The accounts provider's client-registration closures for a process where the
 /// provider lives in a PEER process (accounts-svc). Consumed by [`remote::Stub`]:
@@ -58,7 +59,9 @@ accountsapi::accounts_customer_profile_meta!(rpc_macro::generate_glue);
 ///   - `accounts.customer_profile` — the [`CustomerProfile`] client, PLUS its ops' `route_bindings()`
 ///     into the gateway slots, as for `accounts.auth`,
 ///   - `accounts.agents` — the [`Agents`] client, the wire-only agent-to-parent lookup a resource
-///     module reads the relation through; no route bindings either.
+///     module reads the relation through; no route bindings either,
+///   - `accounts.contacts` — the [`Contacts`] client, the wire-only read of where a mail to a user may
+///     go; no route bindings either.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| token_state_rpc::provide_remote(ctx.registry(), caller)),
@@ -68,6 +71,7 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
         Box::new(|ctx, caller| token_verifier_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| service_tokens_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| report_tokens_rpc::provide_remote(ctx.registry(), caller)),
+        Box::new(|ctx, caller| contacts_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| {
             auth_rpc::provide_remote(ctx.registry(), caller);
             for rb in auth_rpc::route_bindings() {
@@ -135,6 +139,9 @@ mod service_tokens_tests;
 
 #[cfg(test)]
 mod report_tokens_tests;
+
+#[cfg(test)]
+mod contacts_tests;
 
 #[cfg(test)]
 mod agent_accounts_tests;

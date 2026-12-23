@@ -362,6 +362,15 @@ pub trait Storefront: Send + Sync {
     #[retry_safe]
     async fn get_family(&self, family_id: String) -> Result<FamilyView, Error>;
 
+    /// The families of the named products with their cards, for a page that keeps product ids: each
+    /// family once, in family id order, whether or not anything of it is on sale. An id that names no
+    /// product, a malformed one or that of a family included, is left out. More than
+    /// `MAX_CARD_PRODUCTS` ids are `Status::Invalid`. It is never `Status::NotFound`: that is a
+    /// process that does not know the call yet, so ask again later.
+    #[http(verb = "POST", path = "/store/families/cards", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn family_cards(&self, product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error>;
+
     /// The delivery methods that are switched on, in every currency, by currency, price and key; at
     /// most `MAX_DELIVERY_METHODS`. Empty when the shop has none.
     #[http(verb = "GET", path = "/store/delivery-methods", auth = "none", success = 200)]
