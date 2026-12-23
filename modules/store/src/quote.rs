@@ -8,7 +8,7 @@ use storeapi::{CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, Quot
 use crate::catalog::{is_uuid_text, on_sale};
 use crate::delivery::check_key;
 use crate::orders::check_lines;
-use crate::promo_rule::{ListLine, Priced, PricedLine, PromoCode, Refusal};
+use crate::promo_rule::{at_list_prices, list_total, ListLine, Priced, PricedLine, PromoCode, Refusal};
 use crate::service::{internal, Service};
 
 /// The products on sale; each row carries the asked method when it is on in the product's currency.
@@ -53,18 +53,6 @@ impl QuoteRow {
     }
 }
 
-fn at_list_prices(lines: &[ListLine<'_>], list_total: i64) -> Priced {
-    let priced = |l: &ListLine<'_>| PricedLine {
-        list_price: l.list_price,
-        unit_price: l.list_price,
-    };
-    Priced {
-        lines: lines.iter().map(priced).collect(),
-        products_total: list_total,
-        taken_off: 0,
-    }
-}
-
 impl Service {
     pub(crate) async fn quote_cart(
         &self,
@@ -101,7 +89,7 @@ impl Service {
                 None => left_out.push(at),
             }
         }
-        let list_total = lines.iter().map(|l| l.list_price * l.quantity).sum();
+        let list_total = list_total(&lines);
         let delivery = first.delivery(method, list_total)?;
         let applied = match &code {
             Some(typed) => Some(self.with_code(typed, &lines, &first.currency, delivery).await?),
@@ -121,9 +109,9 @@ impl Service {
                     reason: refusal.word().into(),
                     least: refusal.least(),
                 };
-                (at_list_prices(&lines, list_total), None, Some(refusal))
+                (at_list_prices(&lines), None, Some(refusal))
             }
-            None => (at_list_prices(&lines, list_total), None, None),
+            None => (at_list_prices(&lines), None, None),
         };
         let quoted = |(line, priced): (&ListLine<'_>, &PricedLine)| QuoteLine {
             product_id: line.product_id.to_owned(),

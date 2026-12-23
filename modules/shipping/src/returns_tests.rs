@@ -21,6 +21,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         title: format!("Pan {index}"),
         quantity,
         unit_price,
+        list_price: None,
     };
     Order {
         id: order_id.into(),
@@ -43,6 +44,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         refunded_at: None,
         charged_back_at: None,
         refunded_in_parts: None,
+        code: None,
     }
 }
 

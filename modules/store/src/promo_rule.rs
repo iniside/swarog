@@ -1,6 +1,7 @@
 //! The one rule of promo codes: what the lines of a cart cost with a code, or why the code does not
 //! apply. It reads nothing; [`crate::promo_codes`] and [`crate::order_promo`] bring it its code.
 
+use opsapi::Error;
 use storeapi::{
     CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, CODE_NO_PRODUCT, CODE_OTHER_CURRENCY,
     CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
@@ -55,6 +56,26 @@ impl Refusal {
             Refusal::TakesNothing => CODE_TAKES_NOTHING,
             Refusal::TotalTooSmall(_) => CODE_TOTAL_TOO_SMALL,
         }
+    }
+
+    /// The refusal of a checkout: a conflict whose message starts with the word.
+    pub(crate) fn into_error(self) -> Error {
+        let text = match &self {
+            Refusal::NotValid => "the promo code is not valid".to_owned(),
+            Refusal::AlreadyUsed => "the account has already used the promo code".to_owned(),
+            Refusal::HeldByOwnOrder => "an unpaid order of the account holds the promo code".to_owned(),
+            Refusal::OtherCurrency => "the promo code is for carts in another currency".to_owned(),
+            Refusal::NoProduct => "the promo code applies to no product of the cart".to_owned(),
+            Refusal::SumTooSmall(least) => format!(
+                "the products the promo code applies to come to less than {} (minor units of {})",
+                least.amount, least.currency
+            ),
+            Refusal::TakesNothing => "the promo code takes nothing off this cart".to_owned(),
+            Refusal::TotalTooSmall(least) => {
+                format!("with the promo code the order would cost less than {least} (minor units)")
+            }
+        };
+        Error::conflict(format!("{}: {text}", self.word()))
     }
 
     /// The amount the cart does not reach.
@@ -118,6 +139,23 @@ pub(crate) struct Priced {
 fn unit_price(list_price: i64, percent: i32) -> i64 {
     let discount = (list_price * i64::from(percent) + 50) / 100;
     (list_price - discount).max(list_price.min(1))
+}
+
+pub(crate) fn list_total(lines: &[ListLine<'_>]) -> i64 {
+    lines.iter().map(|l| l.list_price * l.quantity).sum()
+}
+
+/// The lines without a code.
+pub(crate) fn at_list_prices(lines: &[ListLine<'_>]) -> Priced {
+    let priced = |l: &ListLine<'_>| PricedLine {
+        list_price: l.list_price,
+        unit_price: l.list_price,
+    };
+    Priced {
+        lines: lines.iter().map(priced).collect(),
+        products_total: list_total(lines),
+        taken_off: 0,
+    }
 }
 
 /// `delivery` is what the order pays for delivery, 0 when it is free or there is none to choose, and

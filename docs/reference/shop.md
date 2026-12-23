@@ -52,13 +52,13 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
 ## The order loop
 
 1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
-   product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**. `PUT /shipping/orders/{id}/address` sets the delivery address and the optional `email` (**The order's email**); `shipping`
+   product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**, `code` under **A checkout with a promo code**. `PUT /shipping/orders/{id}/address` sets the delivery address and the optional `email` (**The order's email**); `shipping`
    checks the order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
    of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
    returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
    reservation expiry and the provider session expiry.
    An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,
-   price) when it was made with a method, `created_at`, and `payable_until` only while it can still be paid. `number` is
+   price) when it was made with a method, `code` when it was made with a promo code, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
    order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
    `paid_at`, `paid_provider`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
@@ -429,8 +429,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   optional. The method is read in the transaction that makes the order; its key, names, price for this order and ERP product are kept in
   `store.order_deliveries` (`modules/store/src/order_delivery.rs`), so a later edit changes no order. `orders.total` is the lines plus
   that price: what the provider charges, a payment must match and a refund returns.
-- **Refusals.** Nothing is reserved when `shown_total` differs from the order's total (409), or the method is missing or in another
-  currency (400), unknown (404) or off (409). The same key with other lines or another method is a 409; the same request again answers
+- **Refusals.** Nothing is reserved when `shown_total` differs from the order's total (409, `total_changed`), or the method is missing or in another
+  currency (400), unknown (404) or off (409). The same key with other lines or another method is a 409 (`key_used`); the same request again answers
   its order, whatever `shown_total` it carries and whatever changed since.
 - `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is `null`
   for an order without a method, as `erp_ref` is for a method without an ERP product.
@@ -470,6 +470,21 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     | `code_total_too_small` | The total with it, delivery included, would be below `least` (`STORE_SMALLEST_PAYABLE`). Not judged while a method is to be chosen. |
 
   - An older gateway or store answers 404, which the quote itself never does.
+- **A checkout with a promo code.** `POST /store/checkout` takes the optional `code`, judges it again and lowers the
+  `unit_price` of the lines it applies to (`modules/store/src/orders.rs`, `modules/store/src/order_promo.rs`). `unit_price` is what
+  is paid, so the event, the refunds, the returns and the ERP order need no knowledge of the code; free delivery is still
+  measured on the list prices.
+  - The locks are taken in this order: the products by id, then, after the check of the key, the row of the code. The uses are
+    counted under that lock: every order with the code that is not `cancelled`, a pending one past its time included.
+  - A refusal's message starts with a fixed word and a colon, and a page reads only the word. A code that does not apply is a
+    409 with its word from the table above, or with one of the two that speak of the account: `code_already_used`, and
+    `code_held_by_unpaid_order` when cancelling the account's own unpaid order would free the code. The order is never made at the
+    full price instead.
+  - The other words, for orders without a code too: `total_changed` (409) for a total that is not `shown_total`, `key_used` (409)
+    for a used key with other lines, another method or another code, none included, and `shown_total_missing` (400) for a request
+    with a code and no `shown_total`, a repeat too.
+  - An order made with a code answers `code` (`code`, `percent`, `taken_off`) and a `list_price` on every line, to the customer and
+    to other modules (`find_order`). They are absent on every other order and from an older store.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).

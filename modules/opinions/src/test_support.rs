@@ -196,6 +196,7 @@ impl Storefront for FakeStore {
         _idempotency_key: String,
         _delivery_method: Option<String>,
         _shown_total: Option<i64>,
+        _code: Option<String>,
     ) -> Result<Order, Error> {
         unreachable!("no review asks this")
     }

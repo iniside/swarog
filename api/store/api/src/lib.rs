@@ -134,7 +134,9 @@ pub struct Attention {
     pub since: String,
 }
 
-/// One line of an order, priced when the checkout started.
+/// One line of an order, priced when the checkout started. `unit_price` is what the customer pays for a
+/// piece. `list_price` is its price without the promo code: every line of an order with a `code` has it,
+/// also one the code takes nothing off, and no other line does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderLine {
     pub index: u32,
@@ -144,13 +146,26 @@ pub struct OrderLine {
     pub title: String,
     pub quantity: i64,
     pub unit_price: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_price: Option<i64>,
+}
+
+/// The promo code an order was made with, in capitals, as it was then: a later change of the code
+/// changes no order. `taken_off` is the sum over the lines of quantity times `list_price` less
+/// `unit_price`, always above 0, in minor units of the order's currency.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderCode {
+    pub code: String,
+    pub percent: i64,
+    pub taken_off: i64,
 }
 
 /// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the amount
 /// due: the sum of the lines plus the price of the delivery.
 ///
 /// `number` is a short readable name of the order for people; an order without one is named by `id`.
-/// `lines_total` is the sum of the lines. `delivery` is absent for an order made without a method.
+/// `lines_total` is the sum of the lines at their `unit_price`; `code`, absent for an order without a promo
+/// code and from an older store, tells what is already taken off it. `delivery` is absent for an order made without a method.
 /// `payable_until` (RFC 3339) is set only while the order can still be paid.
 ///
 /// The times of what happened to the order are RFC 3339 and absent while it did not happen. They are
@@ -197,6 +212,8 @@ pub struct Order {
     /// while there is none. It shrinks when one of them fails later. `state` does not change with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refunded_in_parts: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<OrderCode>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
@@ -423,17 +440,26 @@ pub trait Storefront: Send + Sync {
     /// `Status::Invalid`. Not enough available stock is `Status::Conflict`.
     ///
     /// `delivery_method` is the key of a method that is on and in the order's currency; what it costs
-    /// (`DeliveryMethod::price_for` the sum of the lines) is part of `total` and stays as it was when the
+    /// (`DeliveryMethod::price_for` the sum of the lines at list prices) is part of `total` and stays as it was when the
     /// order was made. It may be left out only while no method is on in that currency, else it is
     /// `Status::Invalid`, as a method in another currency is. An unknown one is `Status::NotFound`, one
     /// that is off `Status::Conflict`.
     ///
     /// `shown_total`, when given, is the total the customer was shown: if the order would cost anything
-    /// else it is `Status::Conflict`. A refused checkout makes no order and holds no stock.
+    /// else it is `Status::Conflict` with `CHECKOUT_TOTAL_CHANGED`. A refused checkout makes no order and
+    /// holds no stock.
     ///
-    /// `idempotency_key` is required and scoped to the caller: a replay with the same lines and
-    /// delivery method returns the original order, whatever its `shown_total` and whatever changed
-    /// since; the same key with other lines or another method is `Status::Conflict`.
+    /// `code` is a promo code, compared without case. It is judged again here, whatever a quote said, and
+    /// lowers the `unit_price` of the lines it applies to. One that does not apply is `Status::Conflict`
+    /// whose message starts with its `CODE_*` word; the order is never made at the full price instead. A
+    /// request with a code and without `shown_total` is `Status::Invalid` with
+    /// `CHECKOUT_SHOWN_TOTAL_MISSING`, a replay too. An older store ignores the code, so its total is not
+    /// the shown one.
+    ///
+    /// `idempotency_key` is required and scoped to the caller: a replay with the same lines, delivery
+    /// method and code returns the original order, whatever its `shown_total` and whatever changed
+    /// since; the same key with other lines, another method, or another code, none included, is
+    /// `Status::Conflict` with `CHECKOUT_KEY_USED`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]
     async fn start_checkout(
@@ -443,6 +469,7 @@ pub trait Storefront: Send + Sync {
         idempotency_key: String,
         delivery_method: Option<String>,
         shown_total: Option<i64>,
+        code: Option<String>,
     ) -> Result<Order, Error>;
 
     /// Opens a hosted checkout at the named provider for the caller's pending order and

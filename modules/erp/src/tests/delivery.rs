@@ -112,6 +112,37 @@ async fn the_delivery_is_one_more_line_and_a_retry_adds_no_second_one() {
     );
 }
 
+/// Store's event says what was paid: 15 % off 49.99 is 42.49 for a desk.
+#[tokio::test]
+async fn an_order_with_a_promo_code_is_sold_at_the_prices_that_were_paid() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let order = uuid();
+    let mut paid = lines(projection::SOURCE);
+    paid[0].unit_price = 4_249;
+    let e = OrderPaid {
+        order_id: order.clone(),
+        user_id: uuid(),
+        currency: "PLN".into(),
+        total: 2 * 4_249 + 1_900,
+        lines: paid,
+        delivery: delivery(1_900, Some("DELIVERY")),
+    };
+    projection::on_order_paid(&mut pool.acquire().await.unwrap(), &e)
+        .await
+        .unwrap();
+    k.set_address(&order);
+    assert!(k.run(&order).await);
+    assert_eq!(k.job(&order).await.0, "confirmed");
+    assert_eq!(
+        k.sold(&order).await.0,
+        json!([
+            {"external_ref": "DESK-1", "quantity": 2, "unit_price": 4_249},
+            {"external_ref": "DELIVERY", "quantity": 1, "unit_price": 1_900},
+        ])
+    );
+}
+
 #[tokio::test]
 async fn a_free_delivery_adds_no_line_and_needs_no_erp_product() {
     let Some(pool) = test_pool().await else { return };

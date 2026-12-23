@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, LocalText, Order, OrderDelivery, OrderLine, OrderPage, OrderState, ProductKind,
+    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderState,
+    ProductKind,
 };
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
@@ -29,7 +30,8 @@ const ORDERS_SQL: &str = concat!(
     " AS created_at, CASE WHEN o.state = 'pending' AND o.expires_at > now() THEN ",
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
-       d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, ",
+       d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
+       pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, ",
     ts!("o.paid_at"),
     " AS paid_at, o.paid_provider, ",
     ts!("o.cancelled_at"),
@@ -45,6 +47,7 @@ const ORDERS_SQL: &str = concat!(
        FROM store.orders o \
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
+       LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.payment_jobs j ON j.kind = 'refund' AND j.provider = o.paid_provider \
                                      AND j.ref = o.payment_ref AND j.order_id = o.id \
        LEFT JOIN store.order_reversals rf ON rf.order_id = o.id AND rf.reason = 'refund' \
@@ -66,8 +69,10 @@ const ATTENTION_SQL: &str = concat!(
 );
 
 const LINES_SQL: &str = "\
-SELECT order_id, idx, product_id, kind, external_ref, title, quantity, unit_price \
-  FROM store.order_lines WHERE order_id = ANY ($1) ORDER BY order_id, idx";
+SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price \
+  FROM store.order_lines l \
+  LEFT JOIN store.order_line_list_prices p ON p.order_id = l.order_id AND p.idx = l.idx \
+ WHERE l.order_id = ANY ($1) ORDER BY l.order_id, l.idx";
 
 #[derive(sqlx::FromRow)]
 struct OrderRow {
@@ -84,6 +89,9 @@ struct OrderRow {
     delivery_pl: Option<String>,
     delivery_en: Option<String>,
     delivery_price: Option<i64>,
+    code: Option<String>,
+    code_percent: Option<i32>,
+    code_taken_off: Option<i64>,
     paid_at: Option<String>,
     paid_provider: Option<String>,
     cancelled_at: Option<String>,
@@ -93,7 +101,7 @@ struct OrderRow {
     refunded_in_parts: Option<i64>,
 }
 
-type LineRow = (String, i32, String, String, String, String, i64, i64);
+type LineRow = (String, i32, String, String, String, String, i64, i64, Option<i64>);
 
 fn parse_state(s: &str) -> Result<OrderState, Error> {
     Ok(match s {
@@ -141,7 +149,7 @@ pub(crate) async fn event_lines_on(
         .await?
         .into_iter()
         .map(
-            |(_, idx, product_id, kind, external_ref, _, quantity, unit_price)| storeevents::Line {
+            |(_, idx, product_id, kind, external_ref, _, quantity, unit_price, _)| storeevents::Line {
                 index: idx as u32,
                 product_id,
                 kind,
@@ -162,7 +170,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
         .await
         .map_err(internal)?;
     let mut lines: HashMap<String, Vec<OrderLine>> = HashMap::new();
-    for (order_id, idx, product_id, kind, external_ref, title, quantity, unit_price) in
+    for (order_id, idx, product_id, kind, external_ref, title, quantity, unit_price, list_price) in
         line_rows_on(conn, order_ids).await?
     {
         lines.entry(order_id).or_default().push(OrderLine {
@@ -173,6 +181,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             title,
             quantity,
             unit_price,
+            list_price,
         });
     }
     let flags: Vec<(String, String, String)> = sqlx::query_as(ATTENTION_SQL)
@@ -203,6 +212,12 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
                 },
                 price,
             });
+        let code = row.code.zip(row.code_percent).zip(row.code_taken_off);
+        let code = code.map(|((code, percent), taken_off)| OrderCode {
+            code,
+            percent: percent.into(),
+            taken_off,
+        });
         let id = row.id.clone();
         let order = Order {
             id: row.id,
@@ -225,6 +240,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             refunded_at: row.refunded_at,
             charged_back_at: row.charged_back_at,
             refunded_in_parts: row.refunded_in_parts,
+            code,
         };
         orders.insert(id, order);
     }

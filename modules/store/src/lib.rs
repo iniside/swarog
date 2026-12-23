@@ -696,6 +696,8 @@ pub(crate) async fn arm_stripe(svc: &Service, stripe: &Arc<StripeProvider>, kek:
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
+mod checkout_code_tests;
+#[cfg(test)]
 mod delivery_goods_tests;
 #[cfg(test)]
 mod families_tests;

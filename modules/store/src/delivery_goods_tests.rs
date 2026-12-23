@@ -68,6 +68,7 @@ fn cart(product: &str, method: &str) -> CheckoutRequest {
         key: unique("k-"),
         delivery_method: Some(method.into()),
         shown_total: None,
+        code: None,
     }
 }
 

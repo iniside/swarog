@@ -69,12 +69,14 @@ impl Storefront for Service {
         idempotency_key: String,
         delivery_method: Option<String>,
         shown_total: Option<i64>,
+        code: Option<String>,
     ) -> Result<Order, Error> {
         let request = CheckoutRequest {
             lines,
             key: idempotency_key,
             delivery_method,
             shown_total,
+            code,
         };
         Service::checkout(self, identity, request).await
     }

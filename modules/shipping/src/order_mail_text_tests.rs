@@ -13,6 +13,7 @@ pub(crate) fn line(title: &str, quantity: i64, unit_price: i64) -> OrderLine {
         title: title.into(),
         quantity,
         unit_price,
+        list_price: None,
     }
 }
 
@@ -46,6 +47,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         refunded_at: None,
         charged_back_at: None,
         refunded_in_parts: None,
+        code: None,
     }
 }
 

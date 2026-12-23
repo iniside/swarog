@@ -1,7 +1,7 @@
 use opsapi::{Error, Identity, Status};
 use shippingapi::{OrderReturn, ReturnState};
 use sqlx::PgPool;
-use storeapi::{PartialRefundAnswer, PartialRefundState, RefundPieces, RefundRefusal};
+use storeapi::{Order, OrderCode, PartialRefundAnswer, PartialRefundState, RefundPieces, RefundRefusal};
 use storeevents::{OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason};
 use testdb::test_pool;
 use PartialRefundOutcome::{Failed, Made};
@@ -10,7 +10,7 @@ use crate::projection;
 use crate::return_refund_worker::{refusal_word, Claim, ClaimedRefund};
 use crate::return_refunds::RefundAmounts;
 use crate::returns_operator::{Moved, Opened, SeenReturn};
-use crate::returns_tests::{ask, delivered, put, read, request, withdraw};
+use crate::returns_tests::{ask, bought, delivered, put, read, request, store_has, withdraw};
 use crate::service::lock_user;
 use crate::tests::*;
 
@@ -146,6 +146,39 @@ async fn give_back(k: &Kit, order_id: &str, reason: RefundReason) {
     };
     k.svc.on_order_refunded(&mut tx, &e).await.unwrap();
     tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_return_is_worth_what_was_paid_with_the_promo_code() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let owner = user();
+    let order = delivered(&k, &owner).await;
+    // 15 % off 100 and 50.
+    let mut o = Order {
+        total: 213,
+        lines_total: Some(213),
+        code: Some(OrderCode {
+            code: "FIFTEEN".into(),
+            percent: 15,
+            taken_off: 37,
+        }),
+        ..bought(&order, &owner)
+    };
+    for (line, paid) in o.lines.iter_mut().zip([85, 43]) {
+        line.list_price = Some(line.unit_price);
+        line.unit_price = paid;
+    }
+    store_has(&k, &order, Ok(o));
+    let made = ask(&k, &owner, &order, &[(0, 1), (1, 1)]).await.unwrap();
+    put(&pool, &made.id, "received").await;
+    let above = press_as(&k, &made.id, 1, 129, 0, None).await.unwrap_err();
+    assert_eq!(above.status, Status::Invalid, "the list price was not paid");
+    let whole = press_as(&k, &made.id, 1, 128, 0, None).await.unwrap();
+    assert_eq!(whole, Moved::Done { user_gone: false });
+    cleanup(&pool, &order).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -2,8 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Why a promo code does not apply: the fixed words of `CodeRefusal::reason`. A quote never answers
-/// `CODE_ALREADY_USED` or `CODE_HELD_BY_UNPAID_ORDER`, which speak of an account.
+/// Why a promo code does not apply: the fixed words of `CodeRefusal::reason`, and of the message of a
+/// refused checkout, which each of them starts. A quote never answers `CODE_ALREADY_USED` or
+/// `CODE_HELD_BY_UNPAID_ORDER`, which speak of an account.
 ///
 /// Unknown, switched off, not started, ended or used up; which of them is not told.
 pub const CODE_NOT_VALID: &str = "code_not_valid";

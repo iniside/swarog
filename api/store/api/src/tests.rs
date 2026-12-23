@@ -162,6 +162,30 @@ fn a_checkout_without_a_delivery_method_or_a_shown_total_still_decodes() {
 }
 
 #[test]
+fn a_checkout_code_is_optional_and_the_words_of_its_refusals_are_fixed() {
+    let mut wire = json!({"lines": [], "idempotency_key": "k", "shown_total": 900});
+    let old: storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(old.code, None);
+    wire["code"] = json!("Lato-2027");
+    let new: storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(new.code.as_deref(), Some("Lato-2027"));
+    assert_eq!(CHECKOUT_TOTAL_CHANGED, "total_changed");
+    assert_eq!(CHECKOUT_SHOWN_TOTAL_MISSING, "shown_total_missing");
+    assert_eq!(CHECKOUT_KEY_USED, "key_used");
+}
+
+#[test]
+fn a_line_without_a_list_price_is_that_of_an_older_store_or_of_an_order_without_a_code() {
+    let wire = json!({
+        "index": 0, "product_id": "p1", "kind": "physical", "external_ref": "SKU-1", "title": "Mug",
+        "quantity": 2, "unit_price": 4_999,
+    });
+    let line: OrderLine = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(line.list_price, None);
+    assert_eq!(serde_json::to_value(line).unwrap(), wire);
+}
+
+#[test]
 fn a_quote_needs_neither_a_code_nor_a_method() {
     let mut wire = json!({"lines": [{"product_id": "p1", "quantity": 2}]});
     let bare: storefront_rpc::QuoteCartRequest = serde_json::from_value(wire.clone()).unwrap();
@@ -508,6 +532,7 @@ fn wire_types_round_trip() {
             title: "Mug".into(),
             quantity: 2,
             unit_price: 4_999,
+            list_price: Some(5_554),
         }],
         attention: vec![
             Attention {
@@ -528,6 +553,11 @@ fn wire_types_round_trip() {
         refunded_at: Some("2026-12-20T00:07:00Z".into()),
         charged_back_at: Some("2026-12-20T00:08:00Z".into()),
         refunded_in_parts: Some(4_999),
+        code: Some(OrderCode {
+            code: "TENTH".into(),
+            percent: 10,
+            taken_off: 1_110,
+        }),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),
@@ -586,6 +616,7 @@ fn an_order_of_an_older_store_reads_without_the_later_fields() {
     assert_eq!((&order.paid_at, &order.paid_provider), (&None, &None));
     assert_eq!((&order.cancelled_at, &order.refund_requested_at), (&None, &None));
     assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
+    assert_eq!(order.code, None);
     assert_eq!(
         serde_json::to_value(order).unwrap(),
         wire,

@@ -81,6 +81,7 @@ pub(crate) fn request(product: &str, quantity: i64, method: Option<&str>, shown_
         key: unique("k-"),
         delivery_method: method.map(Into::into),
         shown_total,
+        code: None,
     }
 }
 

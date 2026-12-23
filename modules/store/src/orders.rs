@@ -5,8 +5,8 @@ use bus::AnyTx;
 use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 use storeapi::{
-    AttentionReason, CartLine, Order, StockLevel, MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES,
-    MAX_LINE_QUANTITY, SOURCE_OWN,
+    AttentionReason, CartLine, Order, StockLevel, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING,
+    CHECKOUT_TOTAL_CHANGED, MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
 };
 use storeevents::RefundReason;
 
@@ -14,8 +14,11 @@ use crate::catalog::{is_uuid_text, on_sale, LOCK_EXISTING_SQL};
 use crate::delivery::check_key;
 use crate::order_delivery;
 use crate::order_number;
+use crate::order_promo;
 use crate::order_read::{event_lines_on, load_order_on};
 use crate::payments::VerifiedReversal;
+use crate::promo_codes::code_of;
+use crate::promo_rule::{at_list_prices, list_total, ListLine, Refusal};
 use crate::service::{caller, internal, Service};
 use crate::stock::check_levels;
 
@@ -30,7 +33,7 @@ pub struct VerifiedPayment {
     pub currency: String,
 }
 
-/// What a checkout asks for. The caller, `key`, `lines` and `delivery_method` identify the request;
+/// What a checkout asks for. The caller, `key`, `lines`, `delivery_method` and `code` identify the request;
 /// `shown_total` only guards the creation of the order.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckoutRequest {
@@ -38,6 +41,8 @@ pub(crate) struct CheckoutRequest {
     pub(crate) key: String,
     pub(crate) delivery_method: Option<String>,
     pub(crate) shown_total: Option<i64>,
+    /// As the customer typed it.
+    pub(crate) code: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,9 +60,7 @@ const LOCK_CART_SQL: &str = concat!(
       WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p"
 );
 
-const REPLAY_SQL: &str = "\
-SELECT o.id, d.method_key FROM store.orders o LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
- WHERE o.user_id = $1 AND o.idempotency_key = $2";
+const REPLAY_SQL: &str = "SELECT id FROM store.orders WHERE user_id = $1 AND idempotency_key = $2";
 
 const KEY_USED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM store.orders WHERE user_id = $1 AND idempotency_key = $2)";
 
@@ -176,7 +179,8 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         lines,
         key: idempotency_key,
         delivery_method,
-        ..
+        shown_total,
+        code,
     } = request;
     if idempotency_key.is_empty() || idempotency_key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(Error::invalid(format!(
@@ -184,7 +188,28 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         )));
     }
     check_lines(lines)?;
-    delivery_method.as_deref().map_or(Ok(()), check_key)
+    delivery_method.as_deref().map_or(Ok(()), check_key)?;
+    if code.is_some() && shown_total.is_none() {
+        return Err(Error::invalid(format!(
+            "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code needs the total the customer was shown"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `order` is what the request asks for. A typed code that cannot be one is no order's code.
+fn answers(order: &Order, request: &CheckoutRequest) -> bool {
+    let method = order.delivery.as_ref().map(|d| d.key.as_str());
+    let same_code = match (&request.code, &order.code) {
+        (None, None) => true,
+        (Some(typed), Some(kept)) => code_of(typed).is_some_and(|code| code == kept.code),
+        _ => false,
+    };
+    let mut lines = order.lines.iter().zip(&request.lines);
+    same_code
+        && method == request.delivery_method.as_deref()
+        && order.lines.len() == request.lines.len()
+        && lines.all(|(o, l)| o.product_id == l.product_id && o.quantity == l.quantity)
 }
 
 pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
@@ -234,7 +259,7 @@ async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Optio
 }
 
 impl Service {
-    /// A checkout that names no delivery method and no shown total.
+    /// A checkout that names no delivery method, no shown total and no code.
     #[cfg(test)]
     pub(crate) async fn start_checkout(
         &self,
@@ -247,6 +272,7 @@ impl Service {
             key: idempotency_key,
             delivery_method: None,
             shown_total: None,
+            code: None,
         };
         self.checkout(identity, request).await
     }
@@ -490,32 +516,25 @@ impl Service {
     }
 
     async fn replay(&self, user: &str, request: &CheckoutRequest) -> Result<Option<Order>, Error> {
-        let placed: Option<(String, Option<String>)> = sqlx::query_as(REPLAY_SQL)
+        let placed: Option<String> = sqlx::query_scalar(REPLAY_SQL)
             .bind(user)
             .bind(&request.key)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        let Some((id, delivery_method)) = placed else {
+        let Some(id) = placed else {
             return Ok(None);
         };
         let order = self
             .load_order(&id)
             .await?
             .ok_or_else(|| internal(format!("order {id} vanished")))?;
-        let same = delivery_method == request.delivery_method
-            && order.lines.len() == request.lines.len()
-            && order
-                .lines
-                .iter()
-                .zip(&request.lines)
-                .all(|(o, l)| o.product_id == l.product_id && o.quantity == l.quantity);
-        if same {
+        if answers(&order, request) {
             Ok(Some(order))
         } else {
-            Err(Error::conflict(
-                "the idempotency key was used for another cart or delivery method",
-            ))
+            Err(Error::conflict(format!(
+                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method or promo code"
+            )))
         }
     }
 
@@ -564,12 +583,33 @@ impl Service {
         }
         let source = &rows[0].1;
         let currency = &rows[0].6;
-        let lines_total: i64 = lines.iter().map(|l| by_id[l.product_id.as_str()].5 * l.quantity).sum();
+        let line_rows: Vec<&CartRow> = lines.iter().map(|l| by_id[l.product_id.as_str()]).collect();
+        let listed: Vec<ListLine<'_>> = line_rows
+            .iter()
+            .zip(lines)
+            .map(|(row, line)| ListLine {
+                product_id: &row.0,
+                quantity: line.quantity,
+                list_price: row.5,
+            })
+            .collect();
         let method = request.delivery_method.as_deref();
-        let delivery = order_delivery::choose_on(conn, method, currency, lines_total).await?;
-        let total = lines_total + delivery.as_ref().map_or(0, |d| d.price);
+        let delivery = order_delivery::choose_on(conn, method, currency, list_total(&listed)).await?;
+        let delivery_price = delivery.as_ref().map_or(0, |d| d.price);
+        let (priced, code) = match &request.code {
+            None => (at_list_prices(&listed), None),
+            Some(typed) => {
+                let code = order_promo::lock_on(conn, typed, &ids, user).await?;
+                let code = code.map_err(Refusal::into_error)?;
+                let priced = self.price_with_code(&listed, currency, &code, Some(delivery_price));
+                (priced.map_err(Refusal::into_error)?, Some(code))
+            }
+        };
+        let total = priced.products_total + delivery_price;
         if request.shown_total.is_some_and(|shown| shown != total) {
-            return Err(Error::conflict("the total is not the one the customer was shown"));
+            return Err(Error::conflict(format!(
+                "{CHECKOUT_TOTAL_CHANGED}: the total is not the one the customer was shown"
+            )));
         }
         let id: Option<String> = sqlx::query_scalar(INSERT_ORDER_SQL)
             .bind(user)
@@ -586,7 +626,6 @@ impl Service {
         };
         order_number::assign_on(conn, &id, order_number::random_number).await?;
         self.reserve_on(conn, &id, lines, CHECKOUT_TTL).await?;
-        let line_rows: Vec<&CartRow> = lines.iter().map(|l| by_id[l.product_id.as_str()]).collect();
         sqlx::query(INSERT_LINES_SQL)
             .bind(&id)
             .bind((0..lines.len() as i32).collect::<Vec<_>>())
@@ -595,12 +634,15 @@ impl Service {
             .bind(line_rows.iter().map(|r| r.3.clone()).collect::<Vec<_>>())
             .bind(line_rows.iter().map(|r| r.4.clone()).collect::<Vec<_>>())
             .bind(lines.iter().map(|l| l.quantity).collect::<Vec<_>>())
-            .bind(line_rows.iter().map(|r| r.5).collect::<Vec<_>>())
+            .bind(priced.lines.iter().map(|l| l.unit_price).collect::<Vec<_>>())
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
         if let Some(delivery) = &delivery {
             order_delivery::store_on(conn, &id, delivery).await?;
+        }
+        if let Some(code) = &code {
+            order_promo::store_on(conn, &id, code, &priced).await?;
         }
         Ok(Some(id))
     }

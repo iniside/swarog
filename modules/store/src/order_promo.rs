@@ -155,7 +155,6 @@ async fn read(
 
 /// The code for a checkout of `user`. Its row stays locked until the transaction ends, so no other
 /// checkout adds a use before this order is written. Call it with the products locked.
-#[cfg_attr(not(test), expect(dead_code, reason = "the checkout with a code (SWG-867) calls it"))]
 pub(crate) async fn lock_on(
     conn: &mut PgConnection,
     typed: &str,
@@ -166,7 +165,6 @@ pub(crate) async fn lock_on(
 }
 
 /// Keeps the code and the list prices of an order whose lines are written, `priced` in their order.
-#[cfg_attr(not(test), expect(dead_code, reason = "the checkout with a code (SWG-867) calls it"))]
 pub(crate) async fn store_on(
     conn: &mut PgConnection,
     order_id: &str,
