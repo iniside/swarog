@@ -201,6 +201,7 @@ fn a_family_listing_without_a_question_still_decodes() {
             "price_max": 5000,
             "in_stock": true,
             "axes": [{"axis": "wood", "values": ["oak", "ash"]}],
+            "stars_min": 4,
         },
     });
     let asked: storefront_rpc::ListFamiliesRequest = serde_json::from_value(asked).unwrap();
@@ -219,10 +220,42 @@ fn a_family_listing_without_a_question_still_decodes() {
             axis: "wood".into(),
             values: vec!["oak".into(), "ash".into()],
         }],
+        stars_min: Some(4),
     };
     assert_eq!(asked.filter, Some(filter));
     let empty: FamilyFilter = serde_json::from_value(json!({})).unwrap();
     assert_eq!(empty, FamilyFilter::default());
+}
+
+#[test]
+fn the_stars_of_a_listing_are_additive_on_the_wire() {
+    for (sort, wire) in [
+        (FamilySort::PriceAsc, "price_asc"),
+        (FamilySort::PriceDesc, "price_desc"),
+        (FamilySort::Rating, "rating"),
+    ] {
+        assert_eq!(serde_json::to_value(sort).unwrap(), json!(wire));
+    }
+    let unasked = serde_json::to_value(FamilyFilter::default()).unwrap();
+    assert_eq!(unasked, json!({"in_stock": false}));
+
+    let unrated = json!({"id": "f", "source": "erp", "name": "Knife", "variants": []});
+    let mut card: FamilyCard = serde_json::from_value(unrated.clone()).unwrap();
+    assert_eq!(card.rating, None);
+    assert_eq!(serde_json::to_value(&card).unwrap(), unrated);
+    card.rating = Some(FamilyRating {
+        count: 2,
+        average_hundredths: 450,
+    });
+    let rated = serde_json::to_value(&card).unwrap();
+    assert_eq!(rated["rating"], json!({"count": 2, "average_hundredths": 450}));
+
+    let older = json!({"total": 1, "categories": [], "axes": [], "prices": [], "in_stock": 1});
+    let mut facets: FamilyFacets = serde_json::from_value(older.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&facets).unwrap(), older);
+    facets.stars.push(StarsFacet { stars: 4, families: 1 });
+    let counted = serde_json::to_value(&facets).unwrap();
+    assert_eq!(counted["stars"], json!([{"stars": 4, "families": 1}]));
 }
 
 #[test]

@@ -24,6 +24,8 @@ storerpc = { workspace = true }
 storeevents = { workspace = true }
 # The reservation sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }
+# The review totals of a product, for the stars of the listing.
+opinionsevents = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

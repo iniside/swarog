@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
-| `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The shop's pages and listing do not show them yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
+| `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -236,8 +236,8 @@ Two public reads show them, `modules/store/src/family_cards.rs` and `modules/sto
 while nothing is asked beside a page and two otherwise (**Listing: filters, order, search**), the second always one:
 
 - `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own
-  id). A card has no long text: name, tagline, badge, category, and each variant's axis values, price, stock, VAT rate and
-  reduction.
+  id). A card has no long text: name, tagline, badge, category, `rating`, and each variant's axis values, price, stock, VAT
+  rate and reduction.
 - `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
   product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
 
@@ -265,28 +265,43 @@ one; `GET /store/families/{id}` gives every variant's whole `media` list.
 in id order. The contract is `api/store/api/src/listing.rs`, the caps are its constants.
 
 - **`filter`**: `categories` (source and reference), `currency`, `price_min` and `price_max` (they need the currency),
-  `in_stock`, `axes`. One variant must satisfy all but the category, which is the card's. Values of one axis are
-  alternatives, axes add up; at most 100 values in all.
-- **`sort`**: `price_asc` or `price_desc`. Currencies always go by code. A family stands once, by the lowest price among its
-  matching variants in stock, or among the sold-out ones when none is in stock.
+  `in_stock`, `axes`, `stars_min` (1 to 5). One variant must satisfy all but the category and the stars, which are the card's.
+  Values of one axis are alternatives, axes add up; at most 100 values in all.
+- **`sort`**: `price_asc`, `price_desc` or `rating`. By price currencies always go by code, and a family stands once, by the
+  lowest price among its matching variants in stock, or among the sold-out ones when none is in stock. By rating the highest
+  average comes first, of equal ones the family with more reviews, then the id; families without a review come last.
 - **`query`**: at most 200 bytes and 10 words. Each word must start a word of the family: a name it shows or the feed gave it,
   its category, or a variant's title, axis or value, in either language. Words only a variant has must meet on one variant that also
   passes the filter. Case and accents do not matter (`noz` finds "Nóż"), and any character that is no letter or digit only parts
   words. Without a `sort` the families whose name holds every word come first. Word forms are not known: "noże" does not find "nóż".
 - **`facets`**: `true` adds the total and, for the whole listing, the number of families per category and axis value, those in
-  stock, and the price range per currency. A facet ignores its own filter and respects the others and the query. Each list
+  stock, the price range per currency, and how many have at least 5, 4, 3, 2 and 1 stars. A facet ignores its own filter and respects the others and the query. Each list
   holds at most 200 entries: the ones the filter names, then those of the most families.
 
 The answer marks a card's variants that do not match with `filtered_out`. When the query finds nothing even without the
 filter, `suggestion` may hold a close query that does find something. Nothing of a variant that is off sale enters a match, a
-count, a price range or a suggestion.
+count, a price range or a suggestion, except its reviews, which count for the family.
 
 The cursor of the plain listing is the last family's id, with or without `facets`. Any other holds a digest of the filter, sort and
 query and the last family's place, so a cursor from another question is `Invalid`. While nothing changes, a walk gives each family once.
+A family whose price or rating changes during a walk in that order can come twice or not at all; the others still come once.
+
+**Stars.** A card's `rating` is the number of public reviews of all products of the family, off sale and retired ones included,
+and their average in hundredths, the set and the rounding of the product page; without a review it is absent. `stars_min`
+compares that rounded average. The numbers come from `store.review_totals` (`modules/store/src/ratings.rs`): the newest totals
+`opinions.totals_changed` told of each product, by revision, so late and repeated events change nothing. They are added up per
+family on every read, so a product that changes family takes its stars along, and totals of a product `store` does not know yet
+wait for it. The topic is read from its beginning, so nothing has to be filled by hand. The listing can be some seconds behind
+the product page, which asks `opinions`. While the subscription is paused the listing keeps its last totals.
+
+**Upgrade order for the stars.** First every `store` process, then every gateway, then the page. An older process ignores
+`stars_min`, so the listing would come back unfiltered, refuses the `rating` order as a malformed request, and leaves
+`rating` and the star counts out of the answer. The operations of reviews themselves join a live role only once `opinions` and
+the gateways run (**The storefront key**).
 
 How it works (`modules/store/src/listing_read.rs`): one statement reads every variant on sale, plain code filters, sorts, counts and
 matches off the async threads, and a second statement adds the names, picture and category of the page's families. A card's
-price, stock and reduction are therefore of one moment. A variant that joins a family between the two shows on the next request; a
+price, stock, reduction and stars are therefore of one moment. A variant that joins a family between the two shows on the next request; a
 family with nothing left on sale is dropped from the page. Words are split and folded in `modules/store/src/search.rs`, for the
 query and the texts alike. At most three such requests are read at once in a process, one with a pool of two; one that waits
 over a second is `Unavailable`. The design is for up to 10,000 variants on sale; above that the store logs a warning.
@@ -797,7 +812,7 @@ products included, so a product that changes family takes its reviews along; not
 
 `opinions.recount_product` appends the event `opinions.totals_changed` in the transaction that changes the totals of a
 product: the count per star and a revision that only grows, at zero reviews too. The topic is kept forever and names no
-person. `opinions.sent_totals` holds the revision sent for each product; a worker compares it with
+person. `store` keeps the newest per product for the listing (**Listing: filters, order, search**). `opinions.sent_totals` holds the revision sent for each product; a worker compares it with
 `opinions.product_totals` every 5 seconds and sends what a release without the event changed, so a host that had reviews
 before needs no step by hand. Until the sweep the event still counts a deleted user's stars.
 

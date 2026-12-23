@@ -133,6 +133,7 @@ async fn measure(
         price_max: Some(MAX_PRICE),
         in_stock: true,
         axes: Vec::new(),
+        stars_min: None,
     };
     let mut by_axis = filter.clone();
     by_axis.axes.push(AxisFilter {

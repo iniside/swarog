@@ -39,6 +39,7 @@ mod payments;
 mod prices;
 mod product_check;
 mod providers;
+mod ratings;
 mod received;
 mod reconcile;
 mod refund_problems;
@@ -440,6 +441,7 @@ impl Module for StoreModule {
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
             .sql(prices::PRICE_TABLES_DDL)
             .sql(prices::PRICE_FUNCTIONS_DDL)
+            .sql(ratings::REVIEW_TOTALS_DDL)
             .index(
                 "store.price_history_open_key",
                 "CREATE UNIQUE INDEX price_history_open_key ON store.price_history (product_id) WHERE ended_at IS NULL",
@@ -546,6 +548,16 @@ impl Module for StoreModule {
         });
         ctx.bus()
             .on_tx_raw(reconcile::RECONCILE_SUB, schedulerevents::FIRED.topic(), reconcile);
+        ctx.bus().on_tx(
+            ratings::TOTALS_SUB,
+            &opinionsevents::TOTALS_CHANGED,
+            |mut delivery, e: opinionsevents::TotalsChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    ratings::keep_newest(conn, &e).await
+                })
+            },
+        );
         let fake = self
             .fake
             .get()

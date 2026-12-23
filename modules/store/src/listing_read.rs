@@ -10,13 +10,14 @@ use opsapi::Error;
 use serde::Deserialize;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
-use storeapi::{CardVariant, FamilyFacets, LocalText};
+use storeapi::{CardVariant, FamilyFacets, FamilyRating, LocalText};
 
 use crate::catalog::on_sale;
 use crate::facets::Tally;
 use crate::family_cards::{variant_rows, VariantRow};
 use crate::listing::{Fit, Place, Question};
 use crate::prices::current_claim_join;
+use crate::ratings::{rating, review_sums};
 use crate::search::{Hits, Needles, Vocabulary};
 use crate::service::internal;
 use crate::shop_texts::{shop_texts_join, shown_name};
@@ -28,14 +29,22 @@ macro_rules! rows_on_sale {
         concat!(
             "SELECT s.id, s.product_id, s.source, s.title, s.axes, s.price, s.currency, s.available, \
                     s.vat_rate_bp, s.lowest_price, s.reduced_at, s.category_id, s.pictured, s.reference, \
-                    s.category_pl, s.category_en, s.title_pl, s.title_en \
+                    s.category_pl, s.category_en, s.title_pl, s.title_en, s.review_count, s.review_stars \
                FROM (",
             variant_rows!(
                 "COALESCE(m.family_id, p.id)",
                 "m.axes",
                 "store.products p LEFT JOIN store.family_members m ON m.product_id = p.id",
-                "c.reference, c.name_pl AS category_pl, c.name_en AS category_en, pd.title_pl, pd.title_en, ",
-                "LEFT JOIN store.categories c ON c.id = pd.category_id "
+                "c.reference, c.name_pl AS category_pl, c.name_en AS category_en, pd.title_pl, pd.title_en, \
+                 fr.review_count, fr.review_stars, ",
+                concat!(
+                    "LEFT JOIN store.categories c ON c.id = pd.category_id \
+                     LEFT JOIN (SELECT COALESCE(tm.family_id, t.product_id) AS id, ",
+                    review_sums!(),
+                    " FROM store.review_totals t \
+                       LEFT JOIN store.family_members tm ON tm.product_id = t.product_id \
+                      GROUP BY 1) fr ON fr.id = COALESCE(m.family_id, p.id) "
+                )
             ),
             ") s WHERE s.on_sale"
         )
@@ -122,6 +131,8 @@ pub(crate) struct Slim<'r> {
     pub(crate) currency: &'r str,
     pub(crate) available: i64,
     category: Option<&'r str>,
+    /// That of the whole family.
+    rating: Option<FamilyRating>,
     /// The words of the query its own texts hold.
     hits: Hits,
 }
@@ -144,6 +155,7 @@ impl<'r> Slim<'r> {
                 currency: row.try_get(6)?,
                 available: row.try_get(7)?,
                 category: row.try_get(13)?,
+                rating: rating(row.try_get(18)?, row.try_get(19)?),
                 hits: 0,
             };
             Ok((slim, axes))
@@ -221,6 +233,7 @@ impl ShownCategory<'_> {
 pub(crate) struct Family<'a, 'r> {
     pub(crate) variants: &'a [Slim<'r>],
     pub(crate) category: Option<ShownCategory<'r>>,
+    pub(crate) rating: Option<FamilyRating>,
     /// The words of the query its names hold.
     named: Hits,
     /// The same with its category.
@@ -238,14 +251,15 @@ impl<'a, 'r> Family<'a, 'r> {
                 names: [v.optional(14), v.optional(15)],
             })
         });
+        let first = variants.first()?;
         let mut family = Family {
             variants,
             category,
+            rating: first.rating,
             named: 0,
             hits: 0,
         };
         if let Some(needles) = needles {
-            let first = variants.first()?;
             let hits = |texts: &mut dyn Iterator<Item = &str>| texts.map(|t| needles.hits(t)).fold(0, |a, b| a | b);
             family.named = hits(&mut names(first));
             family.hits = family.named | hits(&mut family.category_names());
@@ -280,8 +294,8 @@ impl<'a, 'r> Family<'a, 'r> {
 
 /// The names of the family of a variant: the feed's and the ones shown.
 fn names<'r>(first: &Slim<'r>) -> impl Iterator<Item = &'r str> + use<'r> {
-    let feed = first.optional(18).or(Some(first.title));
-    [feed, first.optional(19), first.optional(20)].into_iter().flatten()
+    let feed = first.optional(20).or(Some(first.title));
+    [feed, first.optional(21), first.optional(22)].into_iter().flatten()
 }
 
 /// What a listing is asked: the question, the place its page starts behind and what else to answer.
@@ -302,6 +316,7 @@ pub(crate) struct FoundFamily {
     pub(crate) category_id: Option<String>,
     /// The first variant with a picture.
     pub(crate) pictured: Option<String>,
+    pub(crate) rating: Option<FamilyRating>,
     pub(crate) variants: Vec<CardVariant>,
 }
 
@@ -325,6 +340,7 @@ fn found_family(variants: &[Slim], fits: &[Fit]) -> Result<Option<FoundFamily>, 
         title: first.title.to_string(),
         category_id: variants.iter().find_map(|v| v.optional(11)).map(str::to_owned),
         pictured: pictured.map(|v| v.product.to_string()),
+        rating: first.rating,
         variants: cards.collect::<Result<Vec<_>, _>>()?,
     }))
 }
@@ -381,13 +397,14 @@ pub(crate) fn select(rows: &[PgRow], ask: &Ask) -> Result<Found, Error> {
             .collect();
         let shown = family.category.as_ref().map(|c| (c.source, c.reference));
         let chosen = question.lets_category(shown);
+        let rated = question.lets_rating(family.rating);
         if let Some(tally) = &mut tally {
-            tally.add(family, &fits, chosen);
+            tally.add(family, &fits, chosen, rated);
         }
         let matching = family.variants.iter().zip(&fits).filter(|(_, fit)| **fit == Fit::Full);
         let offers = matching.map(|(v, _)| (v.available > 0, v.currency, v.price));
-        if let (true, Some(first)) = (chosen, family.variants.first()) {
-            if let Some(place) = question.place(first.family, family.rank(needles), offers) {
+        if let (true, Some(first)) = (chosen && rated, family.variants.first()) {
+            if let Some(place) = question.place(first.family, family.rank(needles), family.rating, offers) {
                 if ask
                     .after
                     .as_ref()

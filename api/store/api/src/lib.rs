@@ -321,8 +321,8 @@ pub trait Storefront: Send + Sync {
     ///
     /// With a `filter` only the families it lets through are listed, each card still with all its
     /// variants on sale. A filter outside its caps, one that names no value for an axis, a price
-    /// bound without a currency, outside `0..=MAX_PRICE` or above the other one is
-    /// `Status::Invalid`. So is a cursor that comes from another `filter`, `sort` or `query`.
+    /// bound without a currency, outside `0..=MAX_PRICE` or above the other one, or stars outside
+    /// `1..=MAX_STARS` is `Status::Invalid`. So is a cursor that comes from another `filter`, `sort` or `query`.
     ///
     /// With a `query` a family is listed when each of its words starts a word of the family: of a name
     /// it shows or the feed gave it, of its category, or of the title, an axis or a value of a variant.
@@ -335,8 +335,8 @@ pub trait Storefront: Send + Sync {
     /// `facets` asks for `FamilyPage::facets`. They describe the whole listing, not the page, so one
     /// page of a walk is enough; a cursor is good with and without them.
     ///
-    /// A page may be short, or empty, before the last one. A family whose price changes between two
-    /// pages can be on both or on neither. When too many listings with a filter, a sort, a query or
+    /// A page may be short, or empty, before the last one. A family whose price or rating changes
+    /// between two pages can be on both or on neither when the listing goes by it. When too many listings with a filter, a sort, a query or
     /// facets are read at once the answer is `Status::Unavailable`, and the call may be repeated.
     #[http(verb = "POST", path = "/store/families/list", auth = "none", success = 200)]
     #[retry_safe]

@@ -532,6 +532,10 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
             path: path_of(&"a".repeat(MEDIA_SHA256_BYTES)),
             alt: both(&two(MAX_MEDIA_ALT_BYTES)),
         }),
+        rating: Some(FamilyRating {
+            count: i64::MAX,
+            average_hundredths: MAX_STARS * 100,
+        }),
         variants: vec![variant; MAX_FAMILY_VARIANTS],
     };
     let facets = FamilyFacets {
@@ -559,6 +563,13 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
         ],
         prices: Vec::new(),
         in_stock: i64::MAX,
+        stars: vec![
+            StarsFacet {
+                stars: MAX_STARS,
+                families: i64::MAX,
+            };
+            MAX_STARS as usize
+        ],
     };
     let page = FamilyPage {
         items: vec![card; MAX_PAGE_LIMIT as usize],

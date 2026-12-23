@@ -173,6 +173,14 @@ pub struct CardVariant {
     pub filtered_out: bool,
 }
 
+/// The public reviews of all products of a family, the ones off sale included, as `store` last heard of
+/// them. `average_hundredths` is their average in hundredths of a star, 450 for 4.5, rounded half up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyRating {
+    pub count: i64,
+    pub average_hundredths: i64,
+}
+
 /// A family as a listing shows it, without its long texts. `variants` are the ones on sale, at
 /// least one, in product id order. `image` is the first picture of the first of them that has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +200,9 @@ pub struct FamilyCard {
     pub category: Option<Category>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<CardImage>,
+    /// Absent without a review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<FamilyRating>,
     pub variants: Vec<CardVariant>,
 }
 

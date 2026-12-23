@@ -587,6 +587,17 @@ async fn full_shop(svc: &Service, pool: &sqlx::PgPool) {
         .await
         .unwrap();
     }
+    for (r, stars) in [("w1", 5), ("w2", 2), ("w5", 4), ("alone2", 3)] {
+        sqlx::query(
+            "INSERT INTO store.review_totals (product_id, revision, stars_1, stars_2, stars_3, stars_4, stars_5) \
+             VALUES ($1, 1, 1, 0, 0, 0, $2)",
+        )
+        .bind(id_of(pool, &source, r).await)
+        .bind(stars)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
     let texts = ShopTexts {
         names: local("Nasz nóż", "Our knife"),
         tagline: local("Hasło", "Tagline"),
@@ -613,6 +624,7 @@ async fn every_card_of_any_question_is_that_of_the_plain_listing() {
     assert_eq!(plain.len(), 18);
     let has = |what: &dyn Fn(&FamilyCard) -> bool| plain.values().any(what) && !plain.values().all(what);
     assert!(has(&|c| c.image.is_some()) && has(&|c| c.category.is_some()) && has(&|c| !c.tagline.is_empty()));
+    assert!(has(&|c| c.rating.is_some()));
     assert!(has(&|c| !c.tags.is_empty()) && has(&|c| !c.badge.is_empty()) && has(&|c| !c.names.is_empty()));
     let of_variant = |what: &dyn Fn(&CardVariant) -> bool| has(&|c| c.variants.iter().any(what));
     assert!(of_variant(&|v| v.reduction.is_some()) && of_variant(&|v| v.vat_rate_bp.is_some()));
@@ -635,6 +647,10 @@ async fn every_card_of_any_question_is_that_of_the_plain_listing() {
             axis("wood", &["oak", "ash"]),
             axis("size", &["s1", "s4", "m"]),
         ])),
+        Some(FamilyFilter {
+            stars_min: Some(4),
+            ..FamilyFilter::default()
+        }),
     ];
     let mut compared = 0;
     for filter in &filters {

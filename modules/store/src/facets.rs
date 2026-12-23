@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use storeapi::{AxisFacet, AxisValueFacet, CategoryFacet, FamilyFacets, LocalText, PriceFacet, MAX_FACET_VALUES};
+use storeapi::{
+    AxisFacet, AxisValueFacet, CategoryFacet, FamilyFacets, LocalText, PriceFacet, StarsFacet, MAX_FACET_VALUES,
+    MAX_STARS,
+};
 
-use crate::listing::{Fit, Question};
+use crate::listing::{reaches, Fit, Question};
 use crate::listing_read::Family;
 
 struct Counted<T> {
@@ -26,6 +29,8 @@ pub(crate) struct Tally<'a> {
     values: HashMap<(&'a str, &'a str), Counted<LocalText>>,
     axis_labels: BTreeMap<&'a str, LocalText>,
     prices: BTreeMap<&'a str, (i64, i64)>,
+    /// How many families have at least 1, 2, ... stars.
+    stars: [i64; MAX_STARS as usize],
 }
 
 /// The entries `named` by the filter, then those of the most families, up to the cap; the answer is
@@ -47,12 +52,20 @@ fn capped<K: Ord, T>(
 }
 
 impl<'a> Tally<'a> {
-    /// Counts a family; `fits` says of each of its variants what it misses, `chosen` whether the
-    /// category filter lets the family through. Families come in id order.
-    pub(crate) fn add(&mut self, family: &Family<'a, '_>, fits: &[Fit], chosen: bool) {
+    /// Counts a family; `fits` says of each of its variants what it misses, `chosen` and `rated`
+    /// whether the category and the stars of the filter let the family through. Families come in id order.
+    pub(crate) fn add(&mut self, family: &Family<'a, '_>, fits: &[Fit], chosen: bool, rated: bool) {
         self.seen += 1;
         let seen = self.seen;
         let matching = fits.contains(&Fit::Full);
+        if matching && chosen {
+            for (families, stars) in self.stars.iter_mut().zip(1..) {
+                *families += i64::from(reaches(family.rating, stars));
+            }
+        }
+        if !rated {
+            return;
+        }
         if let (true, Some(category)) = (matching, &family.category) {
             let key = (category.source, category.reference);
             let counted = self.categories.entry(key).or_insert_with(|| Counted {
@@ -134,6 +147,12 @@ impl<'a> Tally<'a> {
                 })
                 .collect(),
             in_stock: self.in_stock,
+            stars: (1..=MAX_STARS)
+                .rev()
+                .zip(self.stars.into_iter().rev())
+                .filter(|(_, families)| *families > 0)
+                .map(|(stars, families)| StarsFacet { stars, families })
+                .collect(),
         }
     }
 }

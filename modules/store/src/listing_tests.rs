@@ -16,7 +16,12 @@ use crate::service::share_of;
 use crate::tests::{decl, id_of, service, unique, DB_LOCK};
 use crate::Service;
 
-pub(crate) const SORTS: [Option<FamilySort>; 3] = [None, Some(FamilySort::PriceAsc), Some(FamilySort::PriceDesc)];
+pub(crate) const SORTS: [Option<FamilySort>; 4] = [
+    None,
+    Some(FamilySort::PriceAsc),
+    Some(FamilySort::PriceDesc),
+    Some(FamilySort::Rating),
+];
 
 pub(crate) fn variant(external_ref: &str, group: &str, size: &str, price: i64) -> ProductDecl {
     let mut d = in_group(external_ref, group, size);

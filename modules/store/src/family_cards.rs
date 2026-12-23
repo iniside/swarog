@@ -9,7 +9,8 @@ use opsapi::Error;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 use storeapi::{
-    CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyFilter, FamilyPage, FamilySort, PriceReduction,
+    CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyFilter, FamilyPage, FamilyRating, FamilySort,
+    PriceReduction,
 };
 
 use crate::catalog::{decode_cursor, on_sale, resolve_limit};
@@ -18,6 +19,7 @@ use crate::listing::Question;
 use crate::listing_read::{Ask, Found, FoundFamily};
 use crate::media_route::path_of;
 use crate::prices::current_claim_join;
+use crate::ratings::{rating, review_sums};
 use crate::service::{internal, Service};
 use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name};
 use crate::{bulk_available, bulk_stock_join};
@@ -36,7 +38,7 @@ macro_rules! per_variant {
 /// `OFFSET 0` keeps `on_sale` out of the joins: after a large import Postgres expects almost no
 /// product to be on sale until the tables are analyzed, and would join them row by row.
 macro_rules! variant_rows {
-    ($family:literal, $axes:literal, $from:literal, $more:literal, $joins:literal) => {
+    ($family:literal, $axes:literal, $from:literal, $more:literal, $joins:expr) => {
         concat!(
             "SELECT ",
             $family,
@@ -133,7 +135,7 @@ const LIST_SQL: &str = concat!(
     sells_alone!(),
     " ORDER BY p.id LIMIT $2) \
        ) u ORDER BY id LIMIT $2 \
-     ), member AS ( \
+     ), member AS NOT MATERIALIZED ( \
        SELECT k.id, m.product_id, m.axes FROM page k JOIN store.family_members m ON m.family_id = k.id \
        UNION ALL \
        SELECT k.id, k.id, NULL FROM page k \
@@ -168,11 +170,16 @@ const LIST_SQL: &str = concat!(
         ""
     ),
     ") s WHERE s.on_sale GROUP BY s.id \
+     ), rated AS ( \
+       SELECT x.id, ",
+    review_sums!(),
+    " FROM member x JOIN store.review_totals t ON t.product_id = x.product_id GROUP BY x.id \
      ) ",
     family_select!(
-        ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, v.reduced_at"
+        ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, v.reduced_at, \
+         rated.review_count, rated.review_stars"
     ),
-    "ORDER BY k.id"
+    "LEFT JOIN rated ON rated.id = k.id ORDER BY k.id"
 );
 
 /// The families a question found, over what the first read says of them. One with nothing on sale any
@@ -277,7 +284,7 @@ fn variants(row: &PgRow) -> Result<Vec<CardVariant>, Error> {
         .collect()
 }
 
-fn card(row: &PgRow, variants: Vec<CardVariant>) -> Result<FamilyCard, Error> {
+fn card(row: &PgRow, variants: Vec<CardVariant>, rating: Option<FamilyRating>) -> Result<FamilyCard, Error> {
     let shop = shop_texts::from_row(row, "shown_name_pl", "shown_name_en")?;
     let get = || -> Result<FamilyCard, sqlx::Error> {
         let category = match row.try_get("category")? {
@@ -304,6 +311,7 @@ fn card(row: &PgRow, variants: Vec<CardVariant>) -> Result<FamilyCard, Error> {
             tags: shop.tags,
             category,
             image,
+            rating,
             variants,
         })
     };
@@ -352,7 +360,11 @@ impl Service {
         let items = rows
             .iter()
             .take(limit as usize)
-            .map(|row| card(row, variants(row)?))
+            .map(|row| {
+                let sums = || Ok((row.try_get("review_count")?, row.try_get("review_stars")?));
+                let (count, stars) = sums().map_err(internal::<sqlx::Error>)?;
+                card(row, variants(row)?, rating(count, stars))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let next_cursor = match (more, items.last()) {
             (true, Some(last)) => last.id.clone(),
@@ -388,7 +400,7 @@ impl Service {
             }
             for family in found.families {
                 if let Some(row) = by_id.get(family.id.as_str()) {
-                    items.push(card(row, family.variants)?);
+                    items.push(card(row, family.variants, family.rating)?);
                 }
             }
         }
