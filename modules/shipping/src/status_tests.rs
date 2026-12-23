@@ -3,7 +3,8 @@ use shippingapi::{ShipmentStatus, SOURCE_ERP};
 use testdb::test_pool;
 
 use crate::tests::{
-    cleanup, events, kit, mark_paid, mark_refunded, record, shipment, stored, user, uuid, Kit, DB_LOCK,
+    cleanup, drop_database, events, kit, mark_paid, mark_refunded, own_database, record, shipment, stored, user, uuid,
+    Kit, DB_LOCK,
 };
 use crate::FULFILLER;
 
@@ -156,8 +157,8 @@ async fn a_refund_cancels_an_awaiting_shipment_and_leaves_a_shipped_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_between_delivered_and_the_store_call_still_reports_once() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     k.svc.drain_fulfil_jobs(usize::MAX).await.unwrap();
     let before_call = shipment(&k, &user()).await;
@@ -207,12 +208,13 @@ async fn a_crash_between_delivered_and_the_store_call_still_reports_once() {
     assert!(restarted.fulfil.calls_for(&before_call).len() == 1);
     cleanup(&pool, &before_call).await;
     cleanup(&pool, &after_call).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_fulfil_worker_retries_an_unavailable_store_and_parks_a_refusal() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let mut ids = Vec::new();
     for answer in [Status::Unavailable, Status::Conflict] {
@@ -237,4 +239,5 @@ async fn the_fulfil_worker_retries_an_unavailable_store_and_parks_a_refusal() {
     for id in &ids {
         cleanup(&pool, id).await;
     }
+    drop_database(&shared, database, pool).await;
 }

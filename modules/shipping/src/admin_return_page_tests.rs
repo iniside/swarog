@@ -5,7 +5,7 @@ use super::*;
 use crate::projection;
 use crate::returns_operator::{Moved, ReturnMove, SeenReturn};
 use crate::returns_tests::{ask, delivered, request};
-use crate::tests::{cleanup, kit, mark_refunded, uid, user, uuid, Kit, DB_LOCK};
+use crate::tests::{cleanup, drop_database, kit, mark_refunded, own_database, uid, user, uuid, Kit};
 
 const PANELS: [&str; 7] = [
     RETURN_HEADER,
@@ -148,8 +148,8 @@ async fn the_page_shows_the_lines_the_note_and_who_did_what() {
 /// The texts disappear with the tombstone, before the purge deletes them, and every panel still answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_of_a_deleted_user_says_that_the_texts_are_gone() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let a = ShippingAdmin::new(k.svc.clone());
     let owner = user();
@@ -192,6 +192,7 @@ async fn the_page_of_a_deleted_user_says_that_the_texts_are_gone() {
         );
     }
     cleanup(&pool, &order).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

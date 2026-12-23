@@ -17,8 +17,57 @@ use testdb::test_pool;
 use crate::projection::{self, PurgeSweepHandler};
 use crate::{Service, ShippingModule};
 
-/// Serializes the tests that drain the fulfil outbox or sweep tombstones shared by every test.
+/// Serializes some tests over the shared database. A test that runs a worker or the sweep does not need it: it has
+/// its own database.
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One permit per own database of this process: more than a few made and migrated at once stall the server past the
+/// timeouts of the other tests.
+static OWN_DATABASES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
+pub(crate) struct OwnDatabase {
+    name: String,
+    _permit: tokio::sync::SemaphorePermit<'static>,
+}
+
+/// An empty database and a pool over it: a worker claims every due job of its database and the sweep takes every
+/// tombstone, so a test that runs one needs its own. The caller ends with [`drop_database`].
+pub(crate) async fn own_database(shared: &PgPool) -> (OwnDatabase, PgPool) {
+    let permit = OWN_DATABASES.acquire().await.unwrap();
+    let database: String = sqlx::query_scalar("SELECT 'shipping_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(shared)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database);
+    let own = PgPool::connect_with(options).await.unwrap();
+    asyncevents::Plane::new(own.clone(), testdb::dsn())
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
+    let database = OwnDatabase {
+        name: database,
+        _permit: permit,
+    };
+    (database, own)
+}
+
+/// No `FORCE`: the server then stops an autovacuum worker in the database itself, which `FORCE` may not
+/// do without superuser.
+pub(crate) async fn drop_database(shared: &PgPool, database: OwnDatabase, own: PgPool) {
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {}", database.name)))
+        .execute(shared)
+        .await
+        .unwrap();
+}
 
 #[derive(Default)]
 pub(crate) struct FakeOrders {
@@ -576,8 +625,8 @@ async fn my_shipments_lists_only_paid_orders() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn purge_removes_the_address_and_keeps_the_status_rows() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let gone = user();
     let kept = user();
@@ -619,6 +668,7 @@ async fn purge_removes_the_address_and_keeps_the_status_rows() {
     assert_eq!(e.status, Status::NotFound);
     cleanup(&pool, &id).await;
     cleanup(&pool, &other).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

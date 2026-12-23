@@ -596,8 +596,8 @@ async fn a_malformed_request_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_user_leaves_the_return_without_its_texts() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (gone, stays) = (user(), user());
     let mut kept = Vec::new();
@@ -644,6 +644,7 @@ async fn a_deleted_user_leaves_the_return_without_its_texts() {
         cleanup(&pool, &r.order_id).await;
     }
     cleanup(&pool, &second).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::order_mail_tests::{limited, mailing};
 use crate::projection;
 use crate::return_mail_tests::{asked_return, clear, drain, mails, make_due, received, refund, settled, step, Asked};
 use crate::return_notice::ClaimedNotice;
-use crate::return_refunds_tests::{quiet, state};
+use crate::return_refunds_tests::state;
 use crate::returns_operator::{Moved, ReturnMove};
 use crate::returns_tests::{bought, store_has};
 use crate::tests::*;
@@ -44,10 +44,9 @@ async fn refunded(k: &Kit, owner: &opsapi::Identity) -> (Asked, String) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_closing_is_mailed_once_with_its_own_reason() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     for (language, reason, failed) in [
         (Some("pl"), "Powód", "zwróciliśmy 1,70 PLN"),
         (None, "Reason", "had refunded 1.70 PLN"),
@@ -91,14 +90,14 @@ async fn each_closing_is_mailed_once_with_its_own_reason() {
         assert!(sent.iter().all(|m| m.to == "jan@shop.example"));
         clear(&pool, &r).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closing_that_was_undone_before_its_mail_is_not_told() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     let r = received(&k, &user(), None).await;
     let key = refund(&k, &r, 150, 20, None).await;
     settled(&k, &r, &key, Failed, 150, 20).await;
@@ -114,14 +113,14 @@ async fn a_closing_that_was_undone_before_its_mail_is_not_told() {
     assert_eq!(kinds(&sent), ["return-closed"]);
     assert!(sent[0].body.contains("second"), "{}", sent[0].body);
     clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_customer_is_told_where_a_refund_stands_when_it_differs_from_the_last_mail() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     let (r, key) = refunded(&k, &user()).await;
     for outcome in [Failed, Made, Failed] {
         settled(&k, &r, &key, outcome, 150, 20).await;
@@ -145,14 +144,14 @@ async fn a_customer_is_told_where_a_refund_stands_when_it_differs_from_the_last_
     let keys: std::collections::BTreeSet<&str> = sent.iter().map(|m| m.idempotency_key.as_str()).collect();
     assert_eq!(keys.len(), 4);
     clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_the_customer_was_never_told_the_opposite_of_is_not_mailed() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     let r = received(&k, &user(), None).await;
     drain(&k).await;
     let key = refund(&k, &r, 150, 20, None).await;
@@ -162,14 +161,14 @@ async fn a_failure_the_customer_was_never_told_the_opposite_of_is_not_mailed() {
     assert!(notices(&pool, &r).await.is_empty());
     assert!(mails(&pool, &r).await.is_empty());
     clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_refund_is_not_told_once_the_whole_payment_went_back() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let (r, key) = refunded(&k, &owner).await;
     settled(&k, &r, &key, Failed, 150, 20).await;
@@ -183,28 +182,28 @@ async fn a_failed_refund_is_not_told_once_the_whole_payment_went_back() {
     assert_eq!(notices(&pool, &r).await, [held]);
     assert_eq!(mails(&pool, &r).await.len(), 1);
     clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_shops_address_no_notice_is_queued() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let on = mailing(&pool).await;
     let off = kit(&pool).await;
-    quiet(&pool).await;
     let (r, key) = refunded(&on, &user()).await;
     settled(&off, &r, &key, Failed, 150, 20).await;
     step(&off, &r, ReturnMove::Close, Some("used")).await;
     assert!(notices(&pool, &r).await.is_empty());
     clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_user_gets_no_notice_and_none_stays() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
-    quiet(&pool).await;
     let (gone, stays) = (user(), user());
     let (waiting, key) = refunded(&k, &gone).await;
     let (later, later_key) = refunded(&k, &gone).await;
@@ -233,12 +232,13 @@ async fn a_deleted_user_gets_no_notice_and_none_stays() {
     for r in [waiting, later, other] {
         clear(&pool, &r).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn notices_wait_for_the_hourly_limit_of_the_other_mails() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = limited(&pool, 1).await;
     let new_hour = async || {
         sqlx::query("UPDATE shipping.order_mail_quota SET window_started_at = now() - interval '61 minutes'")
@@ -271,4 +271,5 @@ async fn notices_wait_for_the_hourly_limit_of_the_other_mails() {
     for r in [accepted, closed] {
         clear(&pool, &r).await;
     }
+    drop_database(&shared, database, pool).await;
 }

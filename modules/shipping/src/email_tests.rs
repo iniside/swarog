@@ -5,8 +5,8 @@ use testdb::test_pool;
 
 use crate::projection;
 use crate::tests::{
-    address, cleanup, fire, kit, mark_paid, mark_refunded, order, record, shipment, uid, user, wait_parked, Kit,
-    DB_LOCK,
+    address, cleanup, drop_database, fire, kit, mark_paid, mark_refunded, order, own_database, record, shipment, uid,
+    user, wait_parked, Kit,
 };
 
 const EMAIL: &str = "jan.k@shop.example";
@@ -162,8 +162,8 @@ async fn no_answer_to_the_customer_and_no_event_carries_the_email() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_purge_deletes_the_email_and_a_late_write_leaves_none() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (gone, kept) = (user(), user());
     let (id, other) = (shipment(&k, &gone).await, order(&k, &kept));
@@ -199,4 +199,5 @@ async fn the_purge_deletes_the_email_and_a_late_write_leaves_none() {
     assert_eq!(rows(&pool, &id).await, 0, "a write after the purge leaves nothing");
     cleanup(&pool, &id).await;
     cleanup(&pool, &other).await;
+    drop_database(&shared, database, pool).await;
 }

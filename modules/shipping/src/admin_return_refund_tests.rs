@@ -9,7 +9,7 @@ use crate::admin::return_page::tests::{page, rows};
 use crate::projection;
 use crate::return_refunds_tests::{press, quiet, received, settle, state, work};
 use crate::service::lock_user;
-use crate::tests::{cleanup, kit, uid, user, wait_parked, DB_LOCK};
+use crate::tests::{cleanup, drop_database, kit, own_database, uid, user, wait_parked, DB_LOCK};
 
 fn money_of(amount: &str, currency: &str) -> String {
     let value = FieldValue::Money {
@@ -168,10 +168,9 @@ async fn the_operator_refunds_a_received_return_from_the_queue() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_queue_says_how_far_the_refund_got() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let a = ShippingAdmin::new(k.svc.clone());
     let r = received(&k, &user()).await;
     let first = press(&k, &r.id).await;
@@ -202,14 +201,14 @@ async fn the_queue_says_how_far_the_refund_got() {
     assert!(actions.is_empty());
     assert!(shown.starts_with("1.70 PLN refunded."), "{shown}");
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_refunds_the_return_and_shows_every_refund_of_it() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let a = ShippingAdmin::new(k.svc.clone());
     let owner = user();
     let r = received(&k, &owner).await;
@@ -274,6 +273,7 @@ async fn the_page_refunds_the_return_and_shows_every_refund_of_it() {
     );
     assert!(rows(&a, RETURN_MOVES, &r.id).await[0].actions.is_empty());
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -208,8 +208,8 @@ async fn the_order_keeps_the_language_of_the_last_call() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_purge_deletes_the_language_and_the_jobs_of_that_user_only() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
     let (gone, kept) = (user(), user());
     let (id, other) = (order(&k, &gone), order(&k, &kept));
@@ -233,6 +233,7 @@ async fn the_purge_deletes_the_language_and_the_jobs_of_that_user_only() {
     for id in [id, other, without_address] {
         forget(&pool, &id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 /// Every job due now, each leased once.
@@ -246,8 +247,8 @@ async fn claim_all(k: &Kit) -> Vec<ClaimedMail> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_is_leased_to_one_worker_until_the_lease_ends() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = mailing(&pool).await;
     let owner = user();
     let id = order(&k, &owner);
@@ -284,6 +285,7 @@ async fn a_job_is_leased_to_one_worker_until_the_lease_ends() {
         .unwrap();
     assert!(claim_all(&k).await.iter().all(|j| j.order_id != id));
     forget(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[test]

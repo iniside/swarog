@@ -183,10 +183,9 @@ async fn a_return_is_worth_what_was_paid_with_the_promo_code() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_received_return_is_refunded_once_store_says_so() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let r = received(&k, &owner).await;
 
@@ -245,14 +244,14 @@ async fn a_received_return_is_refunded_once_store_says_so() {
         ]
     );
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_answer_is_asked_for_under_the_same_key() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let r = received(&k, &user()).await;
     let key = press(&k, &r.id).await;
 
@@ -283,14 +282,14 @@ async fn a_lost_answer_is_asked_for_under_the_same_key() {
     k.svc.record_told(&dead, late).await.unwrap();
     assert_eq!(presses(&pool, &r.id).await, [row("failed", Some("failed"))]);
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_that_does_not_answer_refuses_nothing_and_blocks_nobody() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     // An older store answers `NotFound` to a method it does not know.
     for status in [Status::Unavailable, Status::NotFound, Status::Internal, Status::Invalid] {
         let (stuck, next) = (received(&k, &user()).await, received(&k, &user()).await);
@@ -320,14 +319,14 @@ async fn a_store_that_does_not_answer_refuses_nothing_and_blocks_nobody() {
         cleanup(&pool, &stuck.order_id).await;
         cleanup(&pool, &next.order_id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let answers = [
         (PartialRefundAnswer::UnknownOrder, "unknown_order"),
         (
@@ -362,15 +361,15 @@ async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
         assert_eq!(state(&pool, &r.id).await, ("refunded".into(), 5));
         cleanup(&pool, &r.order_id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 /// Every word of store counts whenever it comes: before the worker asked, while its answer is on the way, after it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_event_decides_whenever_it_comes() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     #[derive(Debug, PartialEq)]
     enum When {
         BeforeAsking,
@@ -420,14 +419,14 @@ async fn the_last_event_decides_whenever_it_comes() {
             cleanup(&pool, &r.order_id).await;
         }
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_after_refunded_takes_the_return_back_beside_a_newer_open_one() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let r = received(&k, &owner).await;
     let first = press(&k, &r.id).await;
@@ -453,14 +452,14 @@ async fn a_failure_after_refunded_takes_the_return_back_beside_a_newer_open_one(
     assert_eq!(state(&pool, &r.id).await.0, "refunded");
     assert_eq!(state(&pool, &newer.id).await, ("requested".into(), 1));
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_customer_reads_an_amount_only_while_store_says_it_is_made() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let r = received(&k, &owner).await;
     assert_eq!((r.refunded, r.opened_by_shop), (None, Some(false)));
@@ -485,6 +484,7 @@ async fn the_customer_reads_an_amount_only_while_store_says_it_is_made() {
     settle(&k, &r.order_id, &second, Made).await;
     assert_eq!(refunded().await, Some(170), "the failed one does not count");
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -506,10 +506,9 @@ async fn the_customer_reads_that_the_shop_opened_the_return() {
 /// Store finds that the provider made a refund it had taken as failed, after the operator went on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_refund_that_was_made_after_all_counts() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let r = received(&k, &user()).await;
     let first = press(&k, &r.id).await;
     work(&k, &first).await;
@@ -534,14 +533,14 @@ async fn a_failed_refund_that_was_made_after_all_counts() {
     settle(&k, &closed.order_id, &key, Made).await;
     assert_eq!(state(&pool, &closed.id).await.0, "refunded");
     cleanup(&pool, &closed.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_whole_refund_or_a_chargeback_settles_a_return_in_refund_asked() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     for (reason, cause) in [
         (RefundReason::Refund, "refund"),
         (RefundReason::Chargeback, "chargeback"),
@@ -606,15 +605,15 @@ async fn a_whole_refund_or_a_chargeback_settles_a_return_in_refund_asked() {
             cleanup(&pool, &r.order_id).await;
         }
     }
+    drop_database(&shared, database, pool).await;
 }
 
 /// An older process records that the payment was given back and leaves the return as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_press_and_the_worker_see_a_payment_given_back() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let mark = |order: String| {
         sqlx::query("UPDATE shipping.order_facts SET refunded_at = now() WHERE order_id = $1")
             .bind(order)
@@ -643,14 +642,14 @@ async fn the_press_and_the_worker_see_a_payment_given_back() {
     settle(&k, &r.order_id, &key, Failed).await;
     assert_eq!(state(&pool, &r.id).await.0, "stopped");
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_parked_refund_waits_and_is_only_read() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let r = received(&k, &user()).await;
     let key = press(&k, &r.id).await;
     work(&k, &key).await;
@@ -681,14 +680,14 @@ async fn a_parked_refund_waits_and_is_only_read() {
     settle(&k, &r.order_id, &key, Made).await;
     assert_eq!(state(&pool, &r.id).await, ("refunded".into(), 3));
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refund_of_a_deleted_user_finishes_without_a_text() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let r = received(&k, &owner).await;
     assert!(press_as(&k, &r.id, 1, 100, 0, Some("worn")).await.is_ok());
@@ -713,14 +712,14 @@ async fn a_refund_of_a_deleted_user_finishes_without_a_text() {
         .unwrap();
     assert_eq!(texts, 0);
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_operators_ask_for_one_refund_and_two_workers_claim_it_once() {
-    let Some(pool) = test_pool().await else { return };
-    let _guard = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
-    quiet(&pool).await;
     let owner = user();
     let r = received(&k, &owner).await;
     let mut gate = pool.begin().await.unwrap();
@@ -742,6 +741,7 @@ async fn two_operators_ask_for_one_refund_and_two_workers_claim_it_once() {
     let won = claims.iter().filter(|c| matches!(c, Claim::Refund(_))).count();
     assert_eq!(won, 1, "{claims:?}");
     cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

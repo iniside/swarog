@@ -4,7 +4,9 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::projection;
-use crate::tests::{address, cleanup, fire, kit, order, to, uid, user, uuid, wait_parked, Kit, DB_LOCK};
+use crate::tests::{
+    address, cleanup, drop_database, fire, kit, order, own_database, to, uid, user, uuid, wait_parked, Kit,
+};
 
 fn entry(label: &str, is_default: bool) -> AddressEntry {
     AddressEntry {
@@ -226,8 +228,8 @@ async fn a_body_without_its_wrapper_or_a_field_changes_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_purge_empties_the_book_and_no_later_save_fills_it() {
-    let Some(pool) = test_pool().await else { return };
-    let _g = DB_LOCK.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (gone, kept) = (user(), user());
     let saved = add(&k, &gone, "home", false).await;
@@ -254,6 +256,7 @@ async fn the_purge_empties_the_book_and_no_later_save_fills_it() {
     fire(&k.svc, &pool, projection::PURGE_SCHEDULE_NAME).await;
     assert_eq!(rows(&pool, &gone).await, 0);
     assert_eq!(labels(&k, &kept).await, ["home"]);
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
