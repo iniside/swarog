@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -74,7 +74,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    (or a `status()` answer during reconciliation), never on the customer's return. The inbox is unique on
    `(provider, event_id)`, so a redelivery changes nothing. A paid event moves the order to `paid` and emits
    `store.order_paid` in the same transaction. A verified payment whose amount or currency differs from the order does
-   not pay it: the order gets the `payment_mismatch` reason and the operator refunds.
+   not pay it: the order gets the `payment_mismatch` reason, and the operator refunds or the customer asks it back
+   (**What the customer chooses**).
 3. **ERP sales order.** `erp` writes an outbox row for the order in the delivery transaction. Its worker waits for the
    delivery address, searches the ERP for the order id, then creates and confirms the sales order, so a retry makes no
    duplicate (`modules/erp/src/lib.rs:1-9`). What the sales order holds is under **The delivery in the ERP order**.
@@ -174,7 +175,8 @@ and is refused nothing. An older shipping process that starts again after a newe
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
 level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_available)))` (`modules/erp/src/odoo/mod.rs:128-130`). A paid order whose product level is below its committed paid lines stays `paid` and gets
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
-requests the refund after that many hours on the `store-reconcile` schedule.
+requests the refund after that many hours on the `store-reconcile` schedule. That refund skips an order whose customer
+chose to wait (**What the customer chooses**).
 
 ### Product families
 
@@ -635,6 +637,30 @@ later chargeback are two events). `shipping` cancels a shipment that has not shi
 or raises an attention row when the picking is already done. A refund that fails repeatedly parks and sets
 `refund_failed`.
 
+#### What the customer chooses
+
+The wire-only `OrderProblems::choose_on_problem` (`api/store/api/src/lib.rs`, `modules/store/src/order_choices.rs`) takes a
+customer's choice from another module, with the user's id. The caller checks that the parcel was not sent, which the store does
+not know. The store decides under the order's lock.
+
+| Choice | Taken for | Effect |
+|---|---|---|
+| `wait` | A `paid` order marked `out_of_stock`, with no refund begun | Recorded; the automatic refund skips the order |
+| `refund` | The same, also after `wait` | Recorded, and the whole refund is queued in the same transaction; final |
+| `return_mismatched` | An unpaid order (`pending` or `cancelled`) that holds mismatched payments | One refund for each of them; the order can still be paid, and then has its stock choice |
+
+- **Answers.** `Accepted` with the order, `Refused` with a reason (`ProblemRefusal`), or `UnknownOrder`, the same for another user's
+  order. Any `Err` is unclear, and `NotFound` is an older store: the caller tells the customer to try later and may repeat.
+- **A repeat** of the recorded choice is `Accepted` whatever became of the order since. No choice starts a parked refund again.
+- **A begun refund** refuses `wait` and `refund`: a job of the whole payment in any state, a partial refund that has not failed,
+  or money the provider returned outside the store. A choice never blocks the operator.
+- **On the order.** `stock_choice` holds the decision, its time and a revision (`store.stock_choices`). `mismatched_payments` lists the
+  amount and currency of each such payment and whether it is `held`, `asked` back or `returned`. `store.mismatch_returns` keeps it
+  after the mismatch is cleared; one that an older store process cleared without a refund job is not listed.
+- **A second payment of a paid order** stays with the operator.
+
+#### Partial refunds
+
 A partial refund is a row of `store.partial_refunds` with its own key, beside the refund queue
 (`modules/store/src/partial_refunds.rs`). Another module asks for one through `PartialRefunds`, an operator on the Orders
 page (below). Under the
@@ -795,7 +821,7 @@ a boot, in this order:
 | `ERP_ANONYMIZE_ON_DELETE` | erp | off | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails `migrate`. On: erp anonymizes the ERP customers it created for a deleted user. |
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
-| `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
+| `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically, unless its customer chose to wait. Keep it off until every store process knows that choice: an older one refunds such an order. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
 | `STORE_SMALLEST_PAYABLE` | store | 200 | The smallest total, delivery included, an order with a promo code may have: a whole number of minor units from 1 to 1,000,000,000, the same in every currency. Another value fails startup. An order without a code is not judged by it. |
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in the mails about orders and returns: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns these mails on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |

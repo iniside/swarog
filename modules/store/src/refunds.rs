@@ -15,7 +15,7 @@ use crate::returned_payments::in_parts_on;
 use crate::service::{internal, Service};
 
 /// Hours an `out_of_stock` paid order waits before the store requests its refund; unset or
-/// empty is off.
+/// empty is off. An order whose customer chose to wait is left out.
 pub const AUTO_REFUND_AFTER_ENV: &str = "STORE_AUTO_REFUND_AFTER";
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
@@ -146,6 +146,7 @@ BEGIN
 END
 $fn$;
 
+-- Called only by an older store process: it knows no choice of the customer.
 CREATE OR REPLACE FUNCTION store.queue_auto_refunds(p_after_seconds double precision) RETURNS bigint
 LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
@@ -161,6 +162,34 @@ BEGIN
 		 FOR NO KEY UPDATE OF o SKIP LOCKED
 	LOOP
 		IF store.queue_refund(v_payment.paid_provider, v_payment.payment_ref, false) = 'queued' THEN
+			v_queued := v_queued + 1;
+		END IF;
+	END LOOP;
+	RETURN v_queued;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION store.queue_auto_refunds_unless_waiting(p_after_seconds double precision) RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_order  record;
+	v_queued bigint := 0;
+BEGIN
+	-- An order somebody works on now is left to the next run, so the delivery's transaction never waits for one.
+	FOR v_order IN
+		SELECT o.id, o.paid_provider, o.payment_ref
+		  FROM store.orders o JOIN store.order_attention a ON a.order_id = o.id AND a.reason = 'out_of_stock'
+		 WHERE o.state = 'paid' AND o.paid_provider IS NOT NULL AND o.payment_ref IS NOT NULL
+		   AND a.since <= now() - make_interval(secs => p_after_seconds)
+		 ORDER BY a.since, o.id
+		 FOR NO KEY UPDATE OF o SKIP LOCKED
+	LOOP
+		-- A statement of its own under the order's lock: the snapshot of the loop's query may be older than a
+		-- choice committed before that lock.
+		IF EXISTS (SELECT 1 FROM store.stock_choices c WHERE c.order_id = v_order.id AND c.choice = 'wait') THEN
+			CONTINUE;
+		END IF;
+		IF store.queue_refund(v_order.paid_provider, v_order.payment_ref, false) = 'queued' THEN
 			v_queued := v_queued + 1;
 		END IF;
 	END LOOP;
@@ -183,7 +212,12 @@ SELECT EXISTS (SELECT 1 FROM known)";
 
 const CLEAR_MISMATCH_SQL: &str = "\
 WITH cleared AS ( \
-  DELETE FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 RETURNING order_id \
+  DELETE FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 \
+  RETURNING order_id, amount, currency, created_at \
+), kept AS ( \
+  INSERT INTO store.mismatch_returns (provider, payment_ref, order_id, amount, currency, received_at) \
+  SELECT $1, $2, c.order_id, c.amount, c.currency, c.created_at FROM cleared c \
+  ON CONFLICT DO NOTHING \
 ), unflagged AS ( \
   DELETE FROM store.order_attention a USING cleared c \
    WHERE a.order_id = c.order_id AND a.reason = 'payment_mismatch' \
@@ -199,7 +233,7 @@ pub(crate) async fn request_auto_refunds_on(
     let Some(after) = after else {
         return Ok(0);
     };
-    let queued: i64 = sqlx::query_scalar("SELECT store.queue_auto_refunds($1)")
+    let queued: i64 = sqlx::query_scalar("SELECT store.queue_auto_refunds_unless_waiting($1)")
         .bind(after.as_secs_f64())
         .fetch_one(conn)
         .await?;

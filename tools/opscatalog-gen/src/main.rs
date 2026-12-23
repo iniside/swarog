@@ -272,6 +272,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             storeapi::partial_refunds_rpc::describe(),
         ),
         (
+            "storeapi::order_problems_rpc",
+            storeapi::order_problems_rpc::route_bindings(),
+            storeapi::order_problems_rpc::describe(),
+        ),
+        (
             "shippingapi::shipments_rpc",
             shippingapi::shipments_rpc::route_bindings(),
             shippingapi::shipments_rpc::describe(),

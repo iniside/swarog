@@ -48,6 +48,8 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         charged_back_at: None,
         refunded_in_parts: None,
         code: None,
+        stock_choice: None,
+        mismatched_payments: Vec::new(),
     }
 }
 

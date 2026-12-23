@@ -3,7 +3,8 @@
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
-//! reconciliation worker, and promo codes with the rule that prices a cart with one.
+//! reconciliation worker, promo codes with the rule that prices a cart with one, and the customer's choice on an order with
+//! a problem.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -27,6 +28,7 @@ mod media;
 mod media_lists;
 mod media_route;
 mod media_types;
+mod order_choices;
 mod order_delivery;
 mod order_number;
 mod order_promo;
@@ -79,7 +81,7 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
-use storeapi::{CatalogFeed, Fulfillment, Orders, PartialRefunds, Storefront};
+use storeapi::{CatalogFeed, Fulfillment, OrderProblems, Orders, PartialRefunds, Storefront};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
 const SCHEMA_DDL: &str = r#"
@@ -419,7 +421,9 @@ impl Module for StoreModule {
         ctx.registry()
             .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn OrderProblems>(storeapi::order_problems_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -454,6 +458,16 @@ impl Module for StoreModule {
             .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
             .sql(order_promo::ORDER_PROMO_TABLES_DDL)
             .sql(order_promo::ORDER_PROMO_FUNCTIONS_DDL)
+            .sql(order_choices::ORDER_CHOICES_TABLES_DDL)
+            .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
+            .index(
+                "store.payment_mismatches_order_idx",
+                "CREATE INDEX payment_mismatches_order_idx ON store.payment_mismatches (order_id)",
+            )
+            .index(
+                "store.mismatch_returns_order_idx",
+                "CREATE INDEX mismatch_returns_order_idx ON store.mismatch_returns (order_id)",
+            )
             .index(
                 "store.order_promo_codes_code_idx",
                 "CREATE INDEX order_promo_codes_code_idx ON store.order_promo_codes (code) INCLUDE (order_id)",
@@ -603,7 +617,8 @@ impl Module for StoreModule {
                 storerpc::catalog_feed_rpc::register_server(server, svc.clone());
                 storerpc::orders_rpc::register_server(server, svc.clone());
                 storerpc::fulfillment_rpc::register_server(server, svc.clone());
-                storerpc::partial_refunds_rpc::register_server(server, svc);
+                storerpc::partial_refunds_rpc::register_server(server, svc.clone());
+                storerpc::order_problems_rpc::register_server(server, svc);
             }),
         );
         ctx.contribute(
@@ -614,6 +629,7 @@ impl Module for StoreModule {
                 storerpc::orders_rpc::describe(),
                 storerpc::fulfillment_rpc::describe(),
                 storerpc::partial_refunds_rpc::describe(),
+                storerpc::order_problems_rpc::describe(),
             ]),
         );
         Ok(())

@@ -445,6 +445,9 @@ store.beginPayment	provider	external
 store.beginPayment	return_url	external
 store.cancelOrder	order_id	external
 store.checkProducts	product_ids	external
+store.chooseOnProblem	choice	wire
+store.chooseOnProblem	order_id	wire
+store.chooseOnProblem	user_id	wire
 store.familyCards	product_ids	external
 store.familyProductIds	product_id	wire
 store.findOrder	order_id	wire

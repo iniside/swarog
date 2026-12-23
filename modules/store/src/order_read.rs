@@ -6,10 +6,11 @@ use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 use storeapi::{
     Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderState,
-    ProductKind,
+    ProductKind, StockChoice,
 };
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
+use crate::order_choices::{mismatched, parse_decision};
 use crate::service::{caller, internal, Service};
 
 macro_rules! ts {
@@ -31,7 +32,11 @@ const ORDERS_SQL: &str = concat!(
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
-       pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, ",
+       pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
+       sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
+    ts!("sc.chosen_at"),
+    " AS stock_chosen_at, mp.amounts AS mismatch_amounts, mp.currencies AS mismatch_currencies, \
+       mp.states AS mismatch_states, ",
     ts!("o.paid_at"),
     " AS paid_at, o.paid_provider, ",
     ts!("o.cancelled_at"),
@@ -48,6 +53,12 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
+       LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
+       LEFT JOIN LATERAL ( \
+         SELECT array_agg(m.amount ORDER BY m.received_at, m.provider, m.payment_ref) AS amounts, \
+                array_agg(m.currency ORDER BY m.received_at, m.provider, m.payment_ref) AS currencies, \
+                array_agg(m.state ORDER BY m.received_at, m.provider, m.payment_ref) AS states \
+           FROM store.mismatched_payments(o.id) m) mp ON true \
        LEFT JOIN store.payment_jobs j ON j.kind = 'refund' AND j.provider = o.paid_provider \
                                      AND j.ref = o.payment_ref AND j.order_id = o.id \
        LEFT JOIN store.order_reversals rf ON rf.order_id = o.id AND rf.reason = 'refund' \
@@ -92,6 +103,12 @@ struct OrderRow {
     code: Option<String>,
     code_percent: Option<i32>,
     code_taken_off: Option<i64>,
+    stock_choice: Option<String>,
+    stock_choice_revision: Option<i64>,
+    stock_chosen_at: Option<String>,
+    mismatch_amounts: Option<Vec<i64>>,
+    mismatch_currencies: Option<Vec<String>>,
+    mismatch_states: Option<Vec<String>>,
     paid_at: Option<String>,
     paid_provider: Option<String>,
     cancelled_at: Option<String>,
@@ -218,6 +235,20 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             percent: percent.into(),
             taken_off,
         });
+        let choice = row.stock_choice.zip(row.stock_chosen_at).zip(row.stock_choice_revision);
+        let stock_choice = match choice {
+            None => None,
+            Some(((choice, chosen_at), revision)) => Some(StockChoice {
+                decision: parse_decision(&choice)?,
+                chosen_at,
+                revision,
+            }),
+        };
+        let mismatched_payments = mismatched(
+            row.mismatch_amounts.unwrap_or_default(),
+            row.mismatch_currencies.unwrap_or_default(),
+            row.mismatch_states.unwrap_or_default(),
+        )?;
         let id = row.id.clone();
         let order = Order {
             id: row.id,
@@ -241,6 +272,8 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             charged_back_at: row.charged_back_at,
             refunded_in_parts: row.refunded_in_parts,
             code,
+            stock_choice,
+            mismatched_payments,
         };
         orders.insert(id, order);
     }

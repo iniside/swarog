@@ -400,6 +400,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             storeapi::partial_refunds_rpc::describe().ops,
         ),
         (
+            "storeapi::order_problems_rpc",
+            storeapi::order_problems_rpc::route_bindings(),
+            storeapi::order_problems_rpc::wire_ops(),
+            storeapi::order_problems_rpc::body_shapes(),
+            storeapi::order_problems_rpc::describe().ops,
+        ),
+        (
             "shippingapi::shipments_rpc",
             shippingapi::shipments_rpc::route_bindings(),
             shippingapi::shipments_rpc::wire_ops(),

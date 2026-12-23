@@ -1,4 +1,4 @@
-//! Store partial refund rows of the input policy and cap cases (split from `policy.rs`, which only takes rows).
+//! Store partial refund and order problem rows of the input policy and cap cases (split from `policy.rs`, which only takes rows).
 
 use std::sync::Arc;
 
@@ -44,6 +44,27 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
             "key",
             InputPolicy::Opaque {
                 rationale: "a refund key matched only by equality against store.partial_refunds.request_key; it is never stored, and an answer carries the matched row's own key",
+            },
+        ),
+        row(
+            "store.chooseOnProblem",
+            "choice",
+            InputPolicy::Opaque {
+                rationale: "a closed enum of three words that serde rejects any other value of; the store binds its own word for it",
+            },
+        ),
+        row(
+            "store.chooseOnProblem",
+            "order_id",
+            InputPolicy::Opaque {
+                rationale: "an order id matched only by equality against store.orders.id together with its owner; one that matches no order answers ProblemAnswer::UnknownOrder and nothing is written, so only an existing order's own id is ever stored",
+            },
+        ),
+        row(
+            "store.chooseOnProblem",
+            "user_id",
+            InputPolicy::Opaque {
+                rationale: "a user id matched only by equality against store.orders.user_id; one that does not own the order is answered as an unknown order, and it is never stored or echoed",
             },
         ),
     ]

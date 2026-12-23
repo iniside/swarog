@@ -1,10 +1,10 @@
 //! `storeapi` — the store module's pure, transport-free capability contract. The edge glue
 //! lives in `storerpc`.
 //!
-//! All five traits share the `store` prefix, so their method names are globally distinct.
+//! All six traits share the `store` prefix, so their method names are globally distinct.
 //!
-//! `CatalogFeed`, `Orders`, `Fulfillment` and `PartialRefunds` are wire-only: no `#[http]`, no caller
-//! `Identity`, reachable only by a trusted caller in-process or over the internal edge.
+//! `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` and `OrderProblems` are wire-only: no `#[http]`, no
+//! caller `Identity`, reachable only by a trusted caller in-process or over the internal edge.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -16,6 +16,7 @@ mod delivery;
 mod families;
 mod listing;
 mod media;
+mod order_problems;
 mod partial_refunds;
 mod quote;
 
@@ -24,6 +25,7 @@ pub use delivery::*;
 pub use families::*;
 pub use listing::*;
 pub use media::*;
+pub use order_problems::*;
 pub use partial_refunds::*;
 pub use quote::*;
 
@@ -214,6 +216,13 @@ pub struct Order {
     pub refunded_in_parts: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<OrderCode>,
+    /// What the customer chose while the paid order lacked stock; absent while they chose nothing. It stays
+    /// after the order was refunded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_choice: Option<StockChoice>,
+    /// The payments that came for the order and did not pay it, in the order they came; those given back too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mismatched_payments: Vec<MismatchedPayment>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
@@ -696,6 +705,31 @@ pub trait PartialRefunds: Send + Sync {
     /// it. A request still on its way may bring either after that.
     #[retry_safe]
     async fn find_partial_refund_by_key(&self, key: String) -> Result<Option<PartialRefundByKey>, Error>;
+}
+
+/// What a customer decides about an order with a problem. The caller answers for `user_id` being who asks, and
+/// for the parcel not being sent, which the store does not know.
+///
+/// **Every `Err` is unclear**, whatever its status: the choice may have been taken. An older store that does not
+/// know the method answers `Status::NotFound`, so that status never means an unknown order. Only an `Ok` is an
+/// answer.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait OrderProblems: Send + Sync {
+    /// Records the choice of the order's owner and asks for the refunds it needs, at most one per payment and
+    /// none started again after it failed.
+    ///
+    /// Retry-safe because a repeat of the recorded choice is `Accepted` whatever became of the order since, and
+    /// changes nothing. `Wait` can be changed to `Refund`, never back, so a late repeat undoes no choice. A
+    /// repeated `ReturnMismatched` also takes the mismatched payments that came meanwhile, while the order is
+    /// unpaid.
+    #[retry_safe]
+    async fn choose_on_problem(
+        &self,
+        user_id: String,
+        order_id: String,
+        choice: ProblemChoice,
+    ) -> Result<ProblemAnswer, Error>;
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
         orders_rpc::wire_ops(),
         fulfillment_rpc::wire_ops(),
         partial_refunds_rpc::wire_ops(),
+        order_problems_rpc::wire_ops(),
     ]
     .into_iter()
     .flatten()
@@ -20,7 +21,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 }
 
 #[test]
-fn method_names_are_distinct_across_the_five_traits() {
+fn method_names_are_distinct_across_the_six_traits() {
     // These methods are asserted here and left out of the count below.
     const UNCOUNTED: [&str; 8] = [
         "store.listFamilies",
@@ -45,11 +46,12 @@ fn method_names_are_distinct_across_the_five_traits() {
         orders_rpc::wire_ops().len(),
         fulfillment_rpc::wire_ops().len(),
         partial_refunds_rpc::wire_ops().len(),
+        order_problems_rpc::wire_ops().len(),
     ]
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
 }
 
 #[test]
@@ -69,6 +71,7 @@ fn every_wire_only_method_is_retry_safe() {
         "store.askPartialRefund",
         "store.findPartialRefund",
         "store.findPartialRefundByKey",
+        "store.chooseOnProblem",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
     }
@@ -83,6 +86,7 @@ fn wire_only_traits_have_no_routes() {
     assert!(orders_rpc::describe().ops.is_empty());
     assert!(fulfillment_rpc::describe().ops.is_empty());
     assert!(partial_refunds_rpc::describe().ops.is_empty());
+    assert!(order_problems_rpc::describe().ops.is_empty());
 }
 
 #[test]
@@ -558,6 +562,16 @@ fn wire_types_round_trip() {
             percent: 10,
             taken_off: 1_110,
         }),
+        stock_choice: Some(StockChoice {
+            decision: StockDecision::Wait,
+            chosen_at: "2026-12-20T00:09:00Z".into(),
+            revision: 1,
+        }),
+        mismatched_payments: vec![MismatchedPayment {
+            amount: 9_000,
+            currency: "EUR".into(),
+            state: MismatchState::Asked,
+        }],
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),
@@ -617,6 +631,7 @@ fn an_order_of_an_older_store_reads_without_the_later_fields() {
     assert_eq!((&order.cancelled_at, &order.refund_requested_at), (&None, &None));
     assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
     assert_eq!(order.code, None);
+    assert_eq!((&order.stock_choice, order.mismatched_payments.len()), (&None, 0));
     assert_eq!(
         serde_json::to_value(order).unwrap(),
         wire,

@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
     AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage,
-    FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PartialRefundAnswer,
-    PartialRefunds, PaymentOption, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces,
-    StockLevel, Storefront,
+    FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems, Orders,
+    PartialRefundAnswer, PartialRefunds, PaymentOption, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl,
+    ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -191,5 +191,17 @@ impl PartialRefunds for Service {
 
     async fn find_partial_refund_by_key(&self, key: String) -> Result<Option<storeapi::PartialRefundByKey>, Error> {
         Service::find_partial_refund_by_key(self, &key).await
+    }
+}
+
+#[async_trait]
+impl OrderProblems for Service {
+    async fn choose_on_problem(
+        &self,
+        user_id: String,
+        order_id: String,
+        choice: ProblemChoice,
+    ) -> Result<ProblemAnswer, Error> {
+        Service::choose_on_problem(self, &user_id, &order_id, choice).await
     }
 }
