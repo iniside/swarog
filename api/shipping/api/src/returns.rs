@@ -65,8 +65,8 @@ pub struct ReturnRequest {
     pub note: Option<String>,
 }
 
-/// One state a return took and when, RFC 3339 in UTC. `text` is what was written with it: the customer's note
-/// with `Requested`, the operator's text to the customer with the others.
+/// One state a return took and when, RFC 3339 in UTC. `text` is what was written with it: with `Requested` the
+/// note of the one who opened the return, with the others the operator's text to the customer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReturnChange {
     pub state: ReturnState,
@@ -84,6 +84,13 @@ pub struct OrderReturn {
     pub reason: ReturnReason,
     pub lines: Vec<ReturnPieces>,
     pub changes: Vec<ReturnChange>,
+    /// What was given back for this return, in minor units of the order's currency, the delivery price included.
+    /// Present only while store says that the refund is made: absent before that and again when it failed later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refunded: Option<i64>,
+    /// Whether the shop opened the return for the customer; absent from an older process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by_shop: Option<bool>,
 }
 
 /// The returns of one order, the newest first, and whether another can be asked for.

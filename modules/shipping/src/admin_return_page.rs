@@ -1,12 +1,15 @@
-//! The page of one return, the `return` entity: its facts and lines, the note it was opened with, and its history.
+//! The page of one return, the `return` entity: its facts and lines, the queue's moves, its refunds, the note it was
+//! opened with, and its history.
 //! No panel is cached, so the portal keeps no text of a deleted user.
 
-use super::returns::{price, return_ref, user_cell, words, ReturnRow, ERP_NOTE, RETURN_KIND};
+use super::return_refund::RETURN_REFUNDS;
+use super::returns::{offered_on_page, price, return_ref, user_cell, words, ReturnRow, ERP_NOTE, RETURN_KIND};
 use super::*;
 use crate::service::is_uuid_text;
 
 pub(crate) const RETURN_HEADER: &str = "return.header";
 pub(crate) const RETURN_FACTS: &str = "return.facts";
+pub(crate) const RETURN_MOVES: &str = "return.moves";
 pub(crate) const RETURN_LINES: &str = "return.lines";
 pub(crate) const RETURN_NOTE: &str = "return.note";
 pub(crate) const RETURN_HISTORY: &str = "return.history";
@@ -73,7 +76,7 @@ pub(super) fn return_kind() -> EntityKindDecl {
     }
 }
 
-pub(super) fn return_page() -> [ContributionDecl; 5] {
+pub(super) fn return_page() -> [ContributionDecl; 7] {
     let placed = |id: &str, point: Point, order: i32, title: &str| ContributionDecl {
         point,
         cache_ttl_s: None,
@@ -89,10 +92,32 @@ pub(super) fn return_page() -> [ContributionDecl; 5] {
     [
         placed(RETURN_HEADER, Point::EntityHeader(RETURN_KIND.to_string()), 0, "Return"),
         placed(RETURN_FACTS, tab(), 0, "Return"),
+        placed(RETURN_MOVES, tab(), 5, "State"),
+        placed(RETURN_REFUNDS, tab(), 7, "Refunds"),
         placed(RETURN_LINES, tab(), 10, "Products"),
         placed(RETURN_NOTE, tab(), 20, "Note"),
         placed(RETURN_HISTORY, tab(), 30, "History"),
     ]
+}
+
+/// A table that is shown whole.
+pub(super) fn whole_table(columns: Vec<Column>, rows: Vec<Row>, noun: Option<Noun>) -> PanelBody {
+    let count = rows.len();
+    PanelBody::new(Primitive::DataTable(DataTable {
+        columns,
+        rows,
+        page: PageInfo {
+            next_cursor: None,
+            size: count as u32,
+            total: noun.is_some().then_some(count as u64),
+        },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: noun,
+    }))
 }
 
 fn change_entry(c: ChangeRow) -> TimelineEntry {
@@ -120,7 +145,7 @@ fn change_entry(c: ChangeRow) -> TimelineEntry {
 }
 
 impl ShippingAdmin {
-    async fn shown_return(&self, req: &PanelQuery) -> Result<ReturnRow, Error> {
+    pub(super) async fn shown_return(&self, req: &PanelQuery) -> Result<ReturnRow, Error> {
         let id = match &req.entity {
             Some(e) if e.kind == RETURN_KIND => &e.id,
             _ => return Err(Error::invalid("shipping: this panel needs a return")),
@@ -180,6 +205,25 @@ impl ShippingAdmin {
         Ok(body)
     }
 
+    pub(super) async fn return_moves(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let r = self.shown_return(req).await?;
+        let row = Row {
+            entity: None,
+            cells: vec![
+                toned(CellKind::Badge, words(&r.state), return_tone(&r.state)),
+                text(CellKind::Time, r.changed),
+            ],
+            highlight: false,
+            actions: offered_on_page(&r.state),
+            item: Some(r.id),
+        };
+        let columns = vec![
+            column("state", "State", CellKind::Badge, Align::Left),
+            column("since", "Since", CellKind::Time, Align::Left),
+        ];
+        Ok(whole_table(columns, vec![row], None))
+    }
+
     pub(super) async fn return_lines(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let r = self.shown_return(req).await?;
         let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
@@ -187,7 +231,6 @@ impl ShippingAdmin {
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let count = lines.len();
         let rows = lines
             .into_iter()
             .map(|l| Row {
@@ -203,29 +246,16 @@ impl ShippingAdmin {
                 actions: Vec::new(),
             })
             .collect();
-        Ok(PanelBody::new(Primitive::DataTable(DataTable {
-            columns: vec![
-                column("line", "Order line", CellKind::Number, Align::Left),
-                Column {
-                    wrap: true,
-                    ..column("product", "Product", CellKind::Text, Align::Left)
-                },
-                column("pieces", "Pieces", CellKind::Number, Align::Right),
-                column("price", "Price of one", CellKind::Mono, Align::Right),
-            ],
-            rows,
-            page: PageInfo {
-                next_cursor: None,
-                size: count as u32,
-                total: Some(count as u64),
+        let columns = vec![
+            column("line", "Order line", CellKind::Number, Align::Left),
+            Column {
+                wrap: true,
+                ..column("product", "Product", CellKind::Text, Align::Left)
             },
-            filters: Vec::new(),
-            search_placeholder: None,
-            selectable: false,
-            list_columns_for: None,
-            list_columns_at: 0,
-            item_noun: Some(Noun::new("line", "lines")),
-        })))
+            column("pieces", "Pieces", CellKind::Number, Align::Right),
+            column("price", "Price of one", CellKind::Mono, Align::Right),
+        ];
+        Ok(whole_table(columns, rows, Some(Noun::new("line", "lines"))))
     }
 
     pub(super) async fn return_note(&self, req: &PanelQuery) -> Result<PanelBody, Error> {

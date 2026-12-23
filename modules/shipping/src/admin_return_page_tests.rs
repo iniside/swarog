@@ -7,7 +7,15 @@ use crate::returns_operator::{Moved, ReturnMove, SeenReturn};
 use crate::returns_tests::{ask, delivered, request};
 use crate::tests::{cleanup, kit, mark_refunded, uid, user, uuid, Kit, DB_LOCK};
 
-const PANELS: [&str; 5] = [RETURN_HEADER, RETURN_FACTS, RETURN_LINES, RETURN_NOTE, RETURN_HISTORY];
+const PANELS: [&str; 7] = [
+    RETURN_HEADER,
+    RETURN_FACTS,
+    RETURN_MOVES,
+    RETURN_REFUNDS,
+    RETURN_LINES,
+    RETURN_NOTE,
+    RETURN_HISTORY,
+];
 
 /// A panel of the page of one entity.
 pub(crate) async fn page(a: &ShippingAdmin, contribution: &str, kind: &str, id: &str) -> Result<PanelBody, Error> {
@@ -31,6 +39,17 @@ pub(crate) async fn page(a: &ShippingAdmin, contribution: &str, kind: &str, id: 
 
 pub(crate) async fn shown(a: &ShippingAdmin, contribution: &str, id: &str) -> PanelBody {
     page(a, contribution, RETURN_KIND, id).await.unwrap()
+}
+
+/// The rows of a panel that is a table.
+pub(crate) async fn rows(a: &ShippingAdmin, contribution: &str, id: &str) -> Vec<Row> {
+    match shown(a, contribution, id).await.primitive {
+        Primitive::DataTable(t) => {
+            assert!(t.rows.iter().all(|r| r.cells.len() == t.columns.len()));
+            t.rows
+        }
+        other => panic!("expected a table, got {other:?}"),
+    }
 }
 
 /// Each change, the newest first: who, the new state, the summary and the text.

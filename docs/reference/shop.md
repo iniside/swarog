@@ -100,7 +100,7 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 
 | Operation | Route | What it does |
 |---|---|---|
-| `shipping.myReturns` | `GET /shipping/orders/{id}/returns` | The last day to ask, whether another return can be asked for, the pieces held by returns, and the returns with every state and its text |
+| `shipping.myReturns` | `GET /shipping/orders/{id}/returns` | The last day to ask, whether another return can be asked for, the pieces held by returns, and the returns with every state and its text, the amount refunded and whether the shop opened it |
 | `shipping.askReturn` | `POST /shipping/orders/{id}/returns` | `{"request": {"lines": [{"index", "quantity"}], "reason", "note"}}`; the `index` is the order line's |
 | `shipping.withdrawReturn` | `POST /shipping/returns/{id}/withdraw` | Takes back a return still `requested` |
 
@@ -112,13 +112,17 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 - **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted`, `received` or `refund_asked`. A partial refund
   stops none.
 - **Another user's order or return** is the same `NotFound` as an unknown one.
+- **Two optional fields of a return.** `refunded` is what was given back for it, the delivery price included, only while store says that
+  the refund is made: it is absent before that and again when the refund failed later. `opened_by_shop` says whether an operator opened the
+  return; an older process leaves both out.
 - **The operator** works on the Shop → Returns admin page (`modules/shipping/src/admin_returns.rs`): accepts a requested return with a text on
   how and where to send the parcel, or rejects it with a reason; marks an accepted one received; closes an accepted or received one with a
   reason and without a refund; or refunds a received one (below). The customer reads these texts with the return; each holds at most 2000
   bytes and no invisible character.
 - **One return** has its own page, the `return` entity kind of the `shipping` provider (`modules/shipping/src/admin_return_page.rs`), linked from
   the queue's Ref column: its lines and value, the note it was opened with, the times, and every change with who made it and the text written
-  with it. No panel of it is cached. Once the customer's account is deleted the page hides the note and the texts, before the purge deletes
+  with it. It offers the moves and the refund of the queue, by the same code under action ids that begin with `page-`, and lists every refund
+  asked for with its state, both amounts and what became of it. No panel of it is cached. Once the customer's account is deleted the page hides the note and the texts, before the purge deletes
   them, and says so.
 - **Opening for a customer.** "Open a return…" on a delivered shipment of Shop → Shipping (`modules/shipping/src/admin_return_open.rs`) shows
   the free pieces of each line of the order as store has it. The last day and the daily limit do not hold the operator; one open return at a
@@ -141,9 +145,9 @@ for the products below their price needs a reason, which the customer reads. The
 | What store says | The return |
 |---|---|
 | An error, no answer in 10 seconds, or `NotFound` of an older store | Stays `refund_asked`. Asked again under the same key, after 1 second and up to 5 minutes; other returns go on |
-| Refused, or an unknown order | Back to `received` with the reason on the Returns page. A new press has a new key |
+| Refused, or an unknown order | Back to `received` with the reason on the Returns page and the return's own. A new press has a new key |
 | Accepted | Stays `refund_asked`; read again every 5 minutes |
-| Parked | Stays `refund_asked`. The Returns page says so: look it up on Shop → Orders, Partial refunds |
+| Parked | Stays `refund_asked`. Both pages say so: look it up on Shop → Orders, Partial refunds |
 | The event `store.partial_refund_settled` with `made` | `refunded`, with the amounts of the event |
 | The same event with `failed` | Back to `received`, also after `refunded` and beside a newer open return |
 

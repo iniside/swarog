@@ -27,9 +27,11 @@ mod return_refund;
 #[path = "admin_returns.rs"]
 mod returns;
 use return_open::{open_action, order_ref, OPEN_RETURN};
-use return_page::{return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_NOTE};
-use return_refund::REFUND_RETURN;
-use returns::{move_named, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
+use return_page::{
+    return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_MOVES, RETURN_NOTE,
+};
+use return_refund::{REFUND_RETURN, RETURN_REFUNDS};
+use returns::{move_named, queue_action, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
 
 pub(crate) const MODULE: &str = "shipping";
 const SECTION: &str = "shop";
@@ -640,6 +642,8 @@ impl Provider for ShippingAdmin {
             RETURNS => self.returns(&req).await,
             RETURN_HEADER => self.return_header(&req).await,
             RETURN_FACTS => self.return_facts(&req).await,
+            RETURN_MOVES => self.return_moves(&req).await,
+            RETURN_REFUNDS => self.return_refunds(&req).await,
             RETURN_LINES => self.return_lines(&req).await,
             RETURN_NOTE => self.return_note(&req).await,
             RETURN_HISTORY => self.return_history(&req).await,
@@ -658,10 +662,11 @@ impl Provider for ShippingAdmin {
                 controlplane::MAX_INPUT_VALUE_BYTES
             )));
         }
-        if let Some(what) = move_named(&req.action) {
+        let action = queue_action(&req.action);
+        if let Some(what) = move_named(action) {
             return self.move_return(what, &req).await;
         }
-        match req.action.as_str() {
+        match action {
             MARK_SHIPPED => self.mark_shipped(&req).await,
             MARK_DELIVERED => self.mark_delivered(&req).await,
             REFUND_RETURN => self.refund_return(&req).await,
@@ -671,10 +676,11 @@ impl Provider for ShippingAdmin {
     }
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
-        if let Some(what) = move_named(&req.action) {
+        let action = queue_action(&req.action);
+        if let Some(what) = move_named(action) {
             return self.move_form(what, req.item.as_deref()).await.map(Then::Form);
         }
-        match req.action.as_str() {
+        match action {
             OPEN_RETURN => self.open_return_form(req.item.as_deref()).await.map(Then::Form),
             MARK_DELIVERED => Ok(Then::Confirm(delivered_confirm(order_item(req.item.as_deref())?))),
             REFUND_RETURN => self.refund_form(req.item.as_deref()).await.map(Then::Form),

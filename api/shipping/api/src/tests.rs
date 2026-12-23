@@ -182,6 +182,33 @@ fn the_wire_answer_decodes_on_a_peer_that_knows_no_email_and_from_one() {
 }
 
 #[test]
+fn a_return_decodes_without_its_refund_and_who_opened_it() {
+    let old = json!({
+        "last_day": "2027-01-10", "can_ask": false, "held": [],
+        "returns": [{
+            "id": "r1", "order_id": "o1", "state": "refunded", "reason": "other", "lines": [],
+            "changes": [{"state": "requested", "at": "2026-12-23T10:00:00.000000Z"}]
+        }]
+    });
+    let mut answer: OrderReturns = serde_json::from_value(old.clone()).unwrap();
+    let r = &answer.returns[0];
+    assert_eq!((r.refunded, r.opened_by_shop), (None, None));
+    assert_eq!(serde_json::to_value(&answer).unwrap(), old);
+
+    answer.returns[0].refunded = Some(170);
+    answer.returns[0].opened_by_shop = Some(true);
+    let mut wire = serde_json::to_value(&answer).unwrap();
+    let r = &wire["returns"][0];
+    assert_eq!((&r["refunded"], &r["opened_by_shop"]), (&json!(170), &json!(true)));
+    assert_eq!(serde_json::from_value::<OrderReturns>(wire.clone()).unwrap(), answer);
+
+    // The function in the database answers a null while nothing is refunded.
+    wire["returns"][0]["refunded"] = json!(null);
+    let unpaid: OrderReturns = serde_json::from_value(wire).unwrap();
+    assert_eq!(unpaid.returns[0].refunded, None);
+}
+
+#[test]
 fn an_address_entry_names_every_field() {
     let entry = serde_json::to_value(AddressEntry::default()).unwrap();
     assert!(serde_json::from_value::<AddressEntry>(entry.clone()).is_ok());

@@ -9,8 +9,8 @@ use PartialRefundOutcome::{Failed, Made};
 use crate::projection;
 use crate::return_refund_worker::{refusal_word, Claim, ClaimedRefund};
 use crate::return_refunds::RefundAmounts;
-use crate::returns_operator::{Moved, SeenReturn};
-use crate::returns_tests::{ask, delivered, put, read};
+use crate::returns_operator::{Moved, Opened, SeenReturn};
+use crate::returns_tests::{ask, delivered, put, read, request, withdraw};
 use crate::service::lock_user;
 use crate::tests::*;
 
@@ -420,6 +420,54 @@ async fn a_failure_after_refunded_takes_the_return_back_beside_a_newer_open_one(
     assert_eq!(state(&pool, &r.id).await.0, "refunded");
     assert_eq!(state(&pool, &newer.id).await, ("requested".into(), 1));
     cleanup(&pool, &r.order_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customer_reads_an_amount_only_while_store_says_it_is_made() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let owner = user();
+    let r = received(&k, &owner).await;
+    assert_eq!((r.refunded, r.opened_by_shop), (None, Some(false)));
+    let refunded = async || read(&k, &owner, &r.order_id).await.returns.remove(0).refunded;
+
+    // An amount lower than the one store then confirms.
+    press_as(&k, &r.id, 1, 100, 0, Some("worn")).await.unwrap();
+    let first = format!("return:{}:1", r.id);
+    assert_eq!(refunded().await, None, "asked for");
+    work(&k, &first).await;
+    k.refunds.stands(&first, PartialRefundState::Made);
+    work(&k, &first).await;
+    assert_eq!(presses(&pool, &r.id).await, [row("asked", Some("made"))]);
+    assert_eq!(refunded().await, None, "the event did not come yet");
+    settle(&k, &r.order_id, &first, Made).await;
+    assert_eq!(refunded().await, Some(170));
+    settle(&k, &r.order_id, &first, Failed).await;
+    assert_eq!(refunded().await, None, "it failed after it was made");
+
+    let second = press(&k, &r.id).await;
+    assert_eq!(refunded().await, None);
+    settle(&k, &r.order_id, &second, Made).await;
+    assert_eq!(refunded().await, Some(170), "the failed one does not count");
+    cleanup(&pool, &r.order_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customer_reads_that_the_shop_opened_the_return() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let owner = user();
+    let order = delivered(&k, &owner).await;
+    let asked = request(&[(0, 1)]);
+    let opened = k.svc.open_for_customer(&order, 0, &asked, "ola").await.unwrap();
+    assert!(matches!(opened, Opened::Done(r) if r.opened_by_shop == Some(true)));
+    // What happens later does not change who opened it.
+    let id = read(&k, &owner, &order).await.returns.remove(0).id;
+    let shown = withdraw(&k, &owner, &id).await.unwrap();
+    assert_eq!(shown.opened_by_shop, Some(true));
+    cleanup(&pool, &order).await;
 }
 
 /// Store finds that the provider made a refund it had taken as failed, after the operator went on.

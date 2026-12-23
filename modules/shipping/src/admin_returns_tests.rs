@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
+use crate::admin::return_page::tests::rows;
 use crate::projection;
 use crate::returns_tests::{ask, delivered, put, read, wait_blocked_by, withdraw};
 use crate::service::lock_user;
@@ -105,6 +106,12 @@ async fn asked(k: &Kit, owner: &Identity) -> OrderReturn {
     ask(k, owner, &order, &[(0, 1), (1, 1)]).await.unwrap()
 }
 
+/// The same press made on the page of the return.
+fn from_page(mut call: InvokeCall) -> InvokeCall {
+    call.action = format!("page-{}", call.action);
+    call
+}
+
 fn is_done(outcome: &InvokeOutcome) -> bool {
     matches!(outcome, InvokeOutcome::Ok { .. })
 }
@@ -137,6 +144,13 @@ async fn each_move_is_made_only_from_its_states() {
                 "{state} {what:?}"
             );
             assert_eq!(form_of(&a, what, &made.id).await.is_ok(), takes, "{state} {what:?}");
+            let on_page = rows(&a, RETURN_MOVES, &made.id).await.remove(0);
+            let twins: Vec<String> = items[0].actions.iter().map(|x| format!("page-{x}")).collect();
+            assert_eq!(
+                (on_page.actions, on_page.item),
+                (twins, Some(made.id.clone())),
+                "{state}"
+            );
 
             let answer = a
                 .invoke(press(what, &made.id, state, before.1 as u64, Some("words")))
@@ -237,6 +251,75 @@ async fn of_two_operators_at_once_one_decides() {
     );
     let (x, y) = (x.unwrap(), y.unwrap());
     let (won, lost) = if is_done(&x) { ("accepted", y) } else { ("rejected", x) };
+    assert_eq!(lost, InvokeOutcome::Conflict { current_revision: 2 });
+    assert_eq!(state_of(&pool, &made.id).await, (won.to_string(), 2));
+    cleanup(&pool, &made.order_id).await;
+}
+
+/// Every action of the queue is on the page too, with the same form, role and warning.
+#[test]
+fn the_page_declares_the_actions_of_the_queue() {
+    let of = |point: ActionPoint| -> Vec<ActionDecl> {
+        let actions = manifest().actions.into_iter();
+        actions.filter(|a| a.point == point).collect()
+    };
+    let queue = of(ActionPoint::QueueRow(RETURNS.into()));
+    let page = of(ActionPoint::TableRow(RETURN_MOVES.into()));
+    assert_eq!(queue.len(), 5);
+    let twins: Vec<ActionDecl> = queue
+        .into_iter()
+        .map(|a| ActionDecl {
+            id: format!("page-{}", a.id),
+            point: ActionPoint::TableRow(RETURN_MOVES.into()),
+            ..a
+        })
+        .collect();
+    assert_eq!(page, twins);
+    assert_eq!(queue_action("page-close-return"), "close-return");
+    assert_eq!(queue_action("page-mark-shipped"), "page-mark-shipped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_from_the_page_and_one_from_the_queue_at_once_make_one() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let owner = user();
+    let made = asked(&k, &owner).await;
+    let form = a
+        .prepare(PrepareCall {
+            module: MODULE.into(),
+            action: "page-accept-return".into(),
+            entity: Some(return_ref(&made.id)),
+            item: Some(made.id.clone()),
+            items: Vec::new(),
+            operator: "ola".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        form,
+        Then::Form(form_of(&a, ReturnMove::Accept, &made.id).await.unwrap())
+    );
+
+    let mut gate = pool.begin().await.unwrap();
+    lock_user(&mut gate, &uid(&owner)).await.unwrap();
+    let accept = press(ReturnMove::Accept, &made.id, "requested", 1, Some("send it"));
+    let (page, queue, ()) = tokio::join!(
+        a.invoke(from_page(accept)),
+        a.invoke(press(ReturnMove::Reject, &made.id, "requested", 1, Some("too late"))),
+        async {
+            wait_parked(&pool, &owner, 2, || false).await;
+            gate.commit().await.unwrap();
+        }
+    );
+    let (page, queue) = (page.unwrap(), queue.unwrap());
+    let (won, lost) = if is_done(&page) {
+        ("accepted", queue)
+    } else {
+        assert!(is_done(&queue), "{queue:?}");
+        ("rejected", page)
+    };
     assert_eq!(lost, InvokeOutcome::Conflict { current_revision: 2 });
     assert_eq!(state_of(&pool, &made.id).await, (won.to_string(), 2));
     cleanup(&pool, &made.order_id).await;

@@ -1,17 +1,36 @@
-//! The refund of a return on the Returns page: the operator's press and how far each refund got.
+//! The refund of a return on the Returns page and on the return's own: the operator's press and how far each refund got.
 
 use controlplane::{decode_money, encode_field, FieldValue};
 
+use super::return_page::whole_table;
 use super::returns::{customer_words, field, field_error, form, moved_outcome, price, seen_return, words, RETURNS};
 use super::*;
 use crate::order_mail_text::{minor_digits, money};
 use crate::return_refunds::{RefundAmounts, REFUNDABLE};
 use crate::returns_operator::{Moved, MAX_RETURN_TEXT_BYTES};
 
+pub(crate) const RETURN_REFUNDS: &str = "return.refunds";
 pub(crate) const REFUND_RETURN: &str = "refund-return";
 pub(crate) const FIELD_AMOUNT: &str = "amount";
 pub(crate) const FIELD_DELIVERY: &str = "delivery";
 const SUBMIT: &str = "Refund";
+
+const PRESSES_SQL: &str = "\
+SELECT state, last_answer, last_error, lines_amount, delivery_amount, \
+       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
+       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
+  FROM shipping.return_refunds WHERE return_id = $1 ORDER BY press DESC";
+
+#[derive(sqlx::FromRow)]
+struct PressRow {
+    state: String,
+    last_answer: Option<String>,
+    last_error: Option<String>,
+    lines_amount: i64,
+    delivery_amount: i64,
+    asked: String,
+    changed: String,
+}
 
 /// What a return is worth and how its refunds stand: the newest press, and the sum of those that were made.
 #[derive(sqlx::FromRow)]
@@ -62,14 +81,12 @@ fn refusal_text(why: &str) -> String {
     }
 }
 
-/// How far the refund of a return got; `None` while none was asked for.
-pub(super) fn refund_text(r: &RefundOf, order_id: &str, currency: &str) -> Option<String> {
-    let made = r.refunded.map(|sum| format!("{} refunded.", price(sum, currency)));
-    let sum = price(r.refund_amount.unwrap_or(0), currency);
-    let answer = r.refund_answer.as_deref().unwrap_or_default();
-    let newest = match r.refund_state.as_deref()? {
-        "made" => return made,
-        "asking" => match &r.refund_error {
+/// What became of one press of the refund, of `sum` in all.
+fn press_text(state: &str, answer: Option<&str>, error: Option<&str>, sum: &str, order_id: &str) -> String {
+    let answer = answer.unwrap_or_default();
+    match state {
+        "made" => format!("{sum} refunded."),
+        "asking" => match error {
             None => format!("{sum} asked for; store has not answered yet."),
             Some(e) => format!("{sum} asked for; store does not answer and is asked again. Last error: {e}"),
         },
@@ -81,10 +98,27 @@ pub(super) fn refund_text(r: &RefundOf, order_id: &str, currency: &str) -> Optio
             "{sum} waits for an operator: it is not known whether the provider made it. Look it up on Shop → Orders, \
              Partial refunds, order {order_id}."
         ),
-        "failed" => format!("The refund of {sum} failed, and no money was given back by it."),
+        "failed" => format!("The refund of {sum} failed, as store last reported."),
         "refused" => format!("{sum} was not refunded: {}.", refusal_text(answer)),
         other => format!("{sum}: {other}"),
-    };
+    }
+}
+
+/// How far the refund of a return got; `None` while none was asked for.
+pub(super) fn refund_text(r: &RefundOf, order_id: &str, currency: &str) -> Option<String> {
+    let made = r.refunded.map(|sum| format!("{} refunded.", price(sum, currency)));
+    let state = r.refund_state.as_deref()?;
+    if state == "made" {
+        return made;
+    }
+    let sum = price(r.refund_amount.unwrap_or(0), currency);
+    let newest = press_text(
+        state,
+        r.refund_answer.as_deref(),
+        r.refund_error.as_deref(),
+        &sum,
+        order_id,
+    );
     Some(match made {
         Some(made) => format!("{made} {newest}"),
         None => newest,
@@ -121,7 +155,71 @@ fn amount_in(req: &InvokeCall, key: &str, currency: &str, most: i64) -> Result<i
         .ok_or_else(|| format!("Enter an amount from 0 to {}", price(most, currency)))
 }
 
+fn press_tone(state: &str) -> Tone {
+    match state {
+        "made" => Tone::Ok,
+        "failed" | "refused" => Tone::Err,
+        "parked" => Tone::Warn,
+        _ => Tone::Info,
+    }
+}
+
 impl ShippingAdmin {
+    /// Every refund asked for the return, the newest first.
+    pub(super) async fn return_refunds(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let r = self.shown_return(req).await?;
+        let presses: Vec<PressRow> = sqlx::query_as(PRESSES_SQL)
+            .bind(&r.id)
+            .fetch_all(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        if presses.is_empty() {
+            return Ok(PanelBody::new(Primitive::Empty {
+                title: "No refund asked for".to_string(),
+                detail: "A return can be refunded once its parcel is received.".to_string(),
+            }));
+        }
+        let rows = presses
+            .into_iter()
+            .map(|p| {
+                let sum = price(p.lines_amount + p.delivery_amount, &r.currency);
+                let what = press_text(
+                    &p.state,
+                    p.last_answer.as_deref(),
+                    p.last_error.as_deref(),
+                    &sum,
+                    &r.order_id,
+                );
+                Row {
+                    entity: None,
+                    cells: vec![
+                        toned(CellKind::Badge, words(&p.state), Some(press_tone(&p.state))),
+                        text(CellKind::Mono, price(p.lines_amount, &r.currency)),
+                        text(CellKind::Mono, price(p.delivery_amount, &r.currency)),
+                        text(CellKind::Text, what),
+                        text(CellKind::Time, p.asked),
+                        text(CellKind::Time, p.changed),
+                    ],
+                    highlight: false,
+                    item: None,
+                    actions: Vec::new(),
+                }
+            })
+            .collect();
+        let columns = vec![
+            column("state", "State", CellKind::Badge, Align::Left),
+            column("products", "For the products", CellKind::Mono, Align::Right),
+            column("delivery", "For the delivery", CellKind::Mono, Align::Right),
+            Column {
+                wrap: true,
+                ..column("what", "What became of it", CellKind::Text, Align::Left)
+            },
+            column("asked", "Asked", CellKind::Time, Align::Left),
+            column("changed", "Changed", CellKind::Time, Align::Left),
+        ];
+        Ok(whole_table(columns, rows, Some(Noun::new("refund", "refunds"))))
+    }
+
     pub(super) async fn refund_form(&self, item: Option<&str>) -> Result<FormSpec, Error> {
         let (r, products) = self.return_for_form(item, takes_refund).await?;
         let kind = FieldKind::Money(vec![r.currency.clone()]);

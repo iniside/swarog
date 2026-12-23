@@ -5,9 +5,11 @@ use testdb::test_pool;
 
 use super::returns::{FIELD_STATE, FIELD_TEXT, RETURN_KIND};
 use super::*;
+use crate::admin::return_page::tests::{page, rows};
 use crate::projection;
 use crate::return_refunds_tests::{press, quiet, received, settle, state, work};
-use crate::tests::{cleanup, kit, uid, user, DB_LOCK};
+use crate::service::lock_user;
+use crate::tests::{cleanup, kit, uid, user, wait_parked, DB_LOCK};
 
 fn money_of(amount: &str, currency: &str) -> String {
     let value = FieldValue::Money {
@@ -72,6 +74,13 @@ async fn listed(a: &ShippingAdmin, id: &str, tab: &str) -> (Vec<String>, String)
     let at = q.columns.iter().position(|c| c.key == "refund").unwrap();
     assert_eq!(q.items.len(), 1, "{tab}");
     (q.items[0].actions.clone(), q.items[0].cells[at].value.clone())
+}
+
+/// The refunds on the page of a return, the newest first: the state, both amounts and what became of it.
+async fn on_page(a: &ShippingAdmin, id: &str) -> Vec<[String; 4]> {
+    let rows = rows(a, RETURN_REFUNDS, id).await.into_iter();
+    rows.map(|r| std::array::from_fn(|i| r.cells[i].value.clone()))
+        .collect()
 }
 
 fn error_on(outcome: InvokeOutcome) -> String {
@@ -179,7 +188,7 @@ async fn the_queue_says_how_far_the_refund_got() {
     settle(&k, &r.order_id, &first, PartialRefundOutcome::Failed).await;
     let (actions, shown) = listed(&a, &r.id, "received").await;
     assert_eq!(actions[0], REFUND_RETURN);
-    assert!(shown.contains("The refund of 1.70 PLN failed"), "{shown}");
+    assert_eq!(shown, "The refund of 1.70 PLN failed, as store last reported.");
 
     let second = press(&k, &r.id).await;
     let refused = PartialRefundAnswer::Refused(RefundRefusal::ChargedBack);
@@ -192,6 +201,78 @@ async fn the_queue_says_how_far_the_refund_got() {
     let (actions, shown) = listed(&a, &r.id, "ended").await;
     assert!(actions.is_empty());
     assert!(shown.starts_with("1.70 PLN refunded."), "{shown}");
+    cleanup(&pool, &r.order_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_refunds_the_return_and_shows_every_refund_of_it() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let owner = user();
+    let r = received(&k, &owner).await;
+    match page(&a, RETURN_REFUNDS, RETURN_KIND, &r.id).await.unwrap().primitive {
+        Primitive::Empty { title, .. } => assert_eq!(title, "No refund asked for"),
+        other => panic!("expected no refund, got {other:?}"),
+    }
+
+    // The same refund pressed on the page and in the queue at one moment.
+    let (less, some) = (money_of("1.00", "PLN"), money_of("0.20", "PLN"));
+    let input = [
+        (FIELD_AMOUNT, less.as_str()),
+        (FIELD_DELIVERY, some.as_str()),
+        (FIELD_TEXT, "worn"),
+    ];
+    let mut from_page = call(&r.id, 1, &input);
+    from_page.action = format!("page-{REFUND_RETURN}");
+    let mut gate = pool.begin().await.unwrap();
+    lock_user(&mut gate, &uid(&owner)).await.unwrap();
+    let (x, y, ()) = tokio::join!(a.invoke(from_page), a.invoke(call(&r.id, 1, &input)), async {
+        wait_parked(&pool, &owner, 2, || false).await;
+        gate.commit().await.unwrap();
+    });
+    let both = [x.unwrap(), y.unwrap()];
+    let done = both.iter().filter(|o| matches!(o, InvokeOutcome::Ok { .. })).count();
+    assert_eq!(done, 1, "{both:?}");
+    assert!(
+        both.contains(&InvokeOutcome::Conflict { current_revision: 2 }),
+        "{both:?}"
+    );
+    assert_eq!(refund_rows(&pool, &r.id).await, [(100, 20)]);
+    let shown = on_page(&a, &r.id).await;
+    assert_eq!(shown[0][..3], ["asking", "1.00 PLN", "0.20 PLN"]);
+    assert!(shown[0][3].contains("store has not answered yet"), "{shown:?}");
+
+    let first = format!("return:{}:1", r.id);
+    work(&k, &first).await;
+    k.refunds.stands(&first, PartialRefundState::WaitingForOperator);
+    work(&k, &first).await;
+    let parked = on_page(&a, &r.id).await.remove(0);
+    assert_eq!(parked[0], "parked");
+    assert!(
+        parked[3].contains("Shop → Orders") && parked[3].contains(&r.order_id),
+        "{parked:?}"
+    );
+
+    settle(&k, &r.order_id, &first, PartialRefundOutcome::Failed).await;
+    let second = press(&k, &r.id).await;
+    let refused = PartialRefundAnswer::Refused(RefundRefusal::ChargedBack);
+    k.refunds.answers.lock().unwrap().insert(r.order_id.clone(), refused);
+    work(&k, &second).await;
+    let third = press(&k, &r.id).await;
+    settle(&k, &r.order_id, &third, PartialRefundOutcome::Made).await;
+    let all = |state: &str, what: &str| [state, "1.50 PLN", "0.20 PLN", what].map(String::from);
+    assert_eq!(
+        on_page(&a, &r.id).await,
+        [
+            all("made", "1.70 PLN refunded."),
+            all("refused", "1.70 PLN was not refunded: the payment was charged back."),
+            all("failed", "The refund of 1.70 PLN failed, as store last reported."),
+        ]
+    );
+    assert!(rows(&a, RETURN_MOVES, &r.id).await[0].actions.is_empty());
     cleanup(&pool, &r.order_id).await;
 }
 

@@ -1,5 +1,7 @@
-//! The Returns page: the queue of returns and the operator's moves. The queue's Ref links to the page of one return.
+//! The Returns page: the queue of returns and the operator's moves, which the page of one return offers too. The
+//! queue's Ref links to that page.
 
+use super::return_page::RETURN_MOVES;
 use super::return_refund::{refund_action, refund_text, takes_refund, RefundOf, REFUND_RETURN};
 use super::*;
 use crate::order_mail_text::money;
@@ -12,6 +14,8 @@ pub(crate) const FIELD_TEXT: &str = "text";
 const FIELD_PRODUCTS: &str = "products";
 pub(crate) const FIELD_STATE: &str = "state";
 pub(crate) const RETURN_KIND: &str = "return";
+/// Before the id of a queue's action, the id of the same action on the page of one return.
+const ON_PAGE: &str = "page-";
 
 /// The most bytes of the products a form shows; its input is capped.
 const MAX_PRODUCTS_BYTES: usize = 3_000;
@@ -128,6 +132,28 @@ pub(super) fn move_named(action: &str) -> Option<ReturnMove> {
     ReturnMove::ALL.into_iter().find(|m| action_of(*m) == action)
 }
 
+/// What can be pressed on a return in `state`, as the ids of the queue's actions.
+fn offered(state: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let refund = takes_refund(state).then_some(REFUND_RETURN);
+    let moves = ReturnMove::ALL
+        .into_iter()
+        .filter(move |m| m.takes(state))
+        .map(action_of);
+    refund.into_iter().chain(moves)
+}
+
+pub(super) fn offered_on_page(state: &str) -> Vec<String> {
+    offered(state).map(|id| format!("{ON_PAGE}{id}")).collect()
+}
+
+/// The queue's id of an action pressed on a return, there or on the return's page.
+pub(super) fn queue_action(action: &str) -> &str {
+    action
+        .strip_prefix(ON_PAGE)
+        .filter(|id| *id == REFUND_RETURN || move_named(id).is_some())
+        .unwrap_or(action)
+}
+
 fn submit_label(what: ReturnMove) -> &'static str {
     match what {
         ReturnMove::Accept => "Accept",
@@ -161,6 +187,20 @@ pub(super) fn field(key: &str, label: &str, kind: FieldKind) -> Field {
 }
 
 pub(super) fn return_actions() -> Vec<ActionDecl> {
+    let mut actions = queue_actions();
+    let on_page: Vec<ActionDecl> = actions
+        .iter()
+        .map(|a| ActionDecl {
+            id: format!("{ON_PAGE}{}", a.id),
+            point: ActionPoint::TableRow(RETURN_MOVES.to_string()),
+            ..a.clone()
+        })
+        .collect();
+    actions.extend(on_page);
+    actions
+}
+
+fn queue_actions() -> Vec<ActionDecl> {
     ReturnMove::ALL
         .into_iter()
         .zip([10, 20, 30, 40])
@@ -215,9 +255,7 @@ pub(super) fn return_ref(id: &str) -> EntityRef {
 }
 
 fn return_item(r: ReturnRow) -> QueueItem {
-    let refund = takes_refund(&r.state).then_some(REFUND_RETURN);
-    let moves = ReturnMove::ALL.into_iter().filter(|m| m.takes(&r.state)).map(action_of);
-    let actions = refund.into_iter().chain(moves).map(str::to_string).collect();
+    let actions = offered(&r.state).map(str::to_string).collect();
     let refund = refund_text(&r.refund, &r.order_id, &r.currency).map_or_else(dash, |t| text(CellKind::Text, t));
     let pieces = Noun::new("piece", "pieces");
     QueueItem {

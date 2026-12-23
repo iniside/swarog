@@ -107,6 +107,10 @@ CREATE OR REPLACE FUNCTION shipping.return_doc(p_return text) RETURNS jsonb
 LANGUAGE sql STABLE AS $fn$
 	SELECT jsonb_build_object(
 	       'id', r.id, 'order_id', r.order_id, 'state', r.state, 'reason', r.reason,
+	       'refunded', (SELECT sum(x.lines_amount + x.delivery_amount)::bigint FROM shipping.return_refunds x
+	                     WHERE x.return_id = r.id AND x.state = 'made'),
+	       'opened_by_shop', EXISTS (SELECT 1 FROM shipping.return_changes c
+	                                  WHERE c.return_id = r.id AND c.seq = 1 AND c.made_by = 'operator'),
 	       'lines', (SELECT jsonb_agg(jsonb_build_object('index', l.line_index, 'quantity', l.quantity) ORDER BY l.line_index)
 	                   FROM shipping.return_lines l WHERE l.return_id = r.id),
 	       'changes', (SELECT jsonb_agg(jsonb_build_object(
