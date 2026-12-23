@@ -16,7 +16,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
-| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page); its pages show no alerts yet. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
+| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -320,6 +320,10 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
   no longer that of its price (`currency`); the user may ask again.
 - **Refusals.** 409: a stock alert while the product can be bought and none is open, 50 open alerts, a shop that takes none. 400: a wrong
   `target` or no `kind`. 404: an unknown product. 503: `store` is away, nothing changed.
+- **In the live shop** (`UILayout/shop/src/live/alerts.ts`). The product page asks (stock only for a sold-out variant, a price
+  with an optional target) and leads a visitor to sign in, making no guest account. `/account/alerts` lists and removes the
+  open ones, and `/stop-alerts` is the page of the stop link. A user without a verified address is told that no mail comes
+  before. With `can_ask` false, or a 404 or 403 to reading them, the asking is hidden.
 - **The address.** Asking does not check for a verified contact email. A page reads `contact_email_verified_at` from
   `GET /accounts/customer-profile`, as the profile page does.
 - **The stop token** is 32 random bytes, 43 characters in base64url. `wishes.stop_tokens` holds only its SHA-256. It works for 365 days,

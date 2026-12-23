@@ -5,7 +5,7 @@
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
-export type Purpose = 'reset' | 'verify';
+export type Purpose = 'reset' | 'verify' | 'stop-alerts';
 
 interface Held {
   token?: string;
@@ -13,11 +13,11 @@ interface Held {
   turn: number;
 }
 
-const links = createStore<Record<Purpose, Held>>(() => ({ reset: { turn: 0 }, verify: { turn: 0 } }));
+const links = createStore<Record<Purpose, Held>>(() => ({ reset: { turn: 0 }, verify: { turn: 0 }, 'stop-alerts': { turn: 0 } }));
 
 /** Takes the token of a mailed link out of the address, replacing the history entry. */
 export function takeMailLink(): void {
-  const found = /^#\/(reset|verify)\/?\?(.*)$/i.exec(window.location.hash);
+  const found = /^#\/(reset|verify|stop-alerts)\/?\?(.*)$/i.exec(window.location.hash);
   if (!found) return;
   const purpose = found[1]!.toLowerCase() as Purpose;
   const token = new URLSearchParams(found[2]).get('token') ?? undefined;

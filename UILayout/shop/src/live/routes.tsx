@@ -14,6 +14,7 @@ import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
 import { CartPage } from './CartPage';
+import { AlertsPage } from './AlertsPage';
 import { AddressStep } from './checkout/AddressStep';
 import { DeliveryStep } from './checkout/DeliveryStep';
 import { ReviewStep } from './checkout/ReviewStep';
@@ -22,6 +23,7 @@ import { Listing } from './Listing';
 import { OrderPage } from './OrderPage';
 import { Product } from './Product';
 import { Shell } from './Shell';
+import { StopAlertsPage } from './StopAlertsPage';
 import { WishlistPage } from './WishlistPage';
 
 export const routes: RouteObject[] = [
@@ -44,12 +46,14 @@ export const routes: RouteObject[] = [
       { path: '/reset', element: <ResetPage /> },
       { path: '/verify', element: <VerifyPage /> },
       { path: '/goodbye', element: <Goodbye /> },
+      { path: '/stop-alerts', element: <StopAlertsPage /> },
       {
         path: '/account',
         element: <Account />,
         children: [
           { index: true, element: <Overview /> },
           { path: 'orders', element: <OrdersPage /> },
+          { path: 'alerts', element: <AlertsPage /> },
           { path: 'profile', element: <ProfilePage /> },
           { path: 'addresses', element: <AddressesPage /> },
           { path: 'sessions', element: <SessionsPage /> },

@@ -27,6 +27,7 @@ function read(view: unknown): Profile {
   return { details: { ...EMPTY, ...(details as Partial<Details>) }, emailReadOnly: readOnly === true, verified: Boolean(verifiedAt) };
 }
 
-export const loadProfile = async () => read(await send('GET', PATH));
+/** With `as` it is read for that user only. */
+export const loadProfile = async (as?: string) => read(await send('GET', PATH, undefined, as));
 
 export const saveProfile = async (details: Details) => read(await send('POST', PATH, { details }));

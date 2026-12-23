@@ -163,7 +163,8 @@ describe('a visitor', () => {
     await act(async () => void (await app.session.signIn('guest', {})));
     await waitFor(() => expect(app.useWishes.getState().mode).toBe('browser'));
     expect(sent(server, '/accounts/me')).toHaveLength(1);
-    expect(server.calls.filter((call) => call.url.startsWith('/wishes/'))).toEqual([]);
+    // Its alerts are a guest's to ask for; its list stays in the browser.
+    expect(server.calls.filter((call) => call.url.startsWith('/wishes/mine'))).toEqual([]);
     expect(stored()).toEqual(['a']);
     expect(pressed(button)).toBe('true');
 

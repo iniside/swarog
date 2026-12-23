@@ -11,6 +11,7 @@ import { useStock } from '../features/stock';
 import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
 import { AddToCart } from './AddToCart';
+import { ProductAlerts } from './ProductAlerts';
 import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
@@ -146,6 +147,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           </div>
           {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
           {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
+          {chosen && <ProductAlerts variant={chosen} name={name} />}
           {reviewed && <HeartButton target={{ familyId: family.id, productId: reviewed, productIds: [reviewed, ...family.variants.map((v) => v.id)] }} name={name} />}
           {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
           {specs.length > 0 && (

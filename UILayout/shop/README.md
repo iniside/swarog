@@ -51,7 +51,9 @@ asks for a password reset; `/reset` and `/verify` are where the mailed links lea
 before anything else runs.
 
 Hearts on the listing and the product page put a product on a list, shown at `/wishlist` (`src/live/wishes.ts`,
-`src/live/WishlistPage.tsx`; `docs/reference/shop.md`, **The list of wishes**).
+`src/live/WishlistPage.tsx`; `docs/reference/shop.md`, **The list of wishes**). The product page asks for a stock or price
+alert (`src/live/ProductAlerts.tsx`), `/account/alerts` lists them and `/stop-alerts` is the page of a mail's stop link
+(**Product alerts** there).
 
 The live listing keeps its filters, sort and query in the address (`src/live/question.ts`); `store` answers them, so
 nothing is filtered in the browser.
