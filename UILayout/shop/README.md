@@ -63,7 +63,9 @@ cleared on sign-out or a change of user. The review page orders and pays (`place
 the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. That page shows
 the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. A paid order's page also asks for a return, shows each return with its
 history and the shop's texts, and withdraws one not answered yet (`src/live/ReturnsSection.tsx`); a server without the
-returns operations shows none of it. The server must list the app's
+returns operations shows none of it. The product page shows a family's public reviews and lets a signed-in customer write, change and
+delete theirs (`src/live/ReviewsSection.tsx`, `src/live/OwnReview.tsx`), as does a delivered order's page; a server without the
+reviews operations shows none of it. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails

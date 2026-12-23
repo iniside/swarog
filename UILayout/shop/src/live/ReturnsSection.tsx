@@ -14,6 +14,7 @@ import type { LiveOrder } from './orders';
 import { askReturn, isOpen, NOTE_BYTES, REASONS, withdrawReturn } from './returns';
 import type { LiveReturn, LiveReturns, ReturnReason } from './returns';
 import { returnText } from './returnText';
+import { usePress } from './usePress';
 import { useReturns } from './useReturns';
 
 const DAY_MS = 86_400_000;
@@ -100,36 +101,6 @@ function piecesLeft(order: LiveOrder, data: LiveReturns): number[] {
     const held = data.held.reduce((sum, pieces) => (pieces.index === line.index ? sum + pieces.quantity : sum), 0);
     return Math.max(0, line.quantity - held);
   });
-}
-
-/** One press at a time, and no word to a page that is gone. */
-function usePress() {
-  const running = useRef(false);
-  const here = useRef(true);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
-  async function press<T>(run: () => Promise<T>, done: (value: T) => void, failed: (error: unknown) => void) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    let answer: { value: T } | { error: unknown };
-    try {
-      answer = { value: await run() };
-    } catch (error) {
-      answer = { error };
-    }
-    running.current = false;
-    if (!here.current) return;
-    setBusy(false);
-    if ('value' in answer) done(answer.value);
-    else failed(answer.error);
-  }
-  return { busy, press };
 }
 
 type SendFailure = 'busy' | 'noAnswer' | 'refused' | 'open' | 'daily' | 'pieces' | 'late' | 'invalid';

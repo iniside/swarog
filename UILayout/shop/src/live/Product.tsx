@@ -15,6 +15,7 @@ import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
 import { Gallery } from './Gallery';
+import { ReviewsSection } from './ReviewsSection';
 import { liveText } from './text';
 import { useFamily } from './useFamily';
 
@@ -113,49 +114,54 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
   const specs = family.specs.map((row) => ({ label: localized(row.label, lang), value: localized(row.value, lang) })).filter((row) => row.label && row.value);
   const tags = family.tags.map((tag) => localized(tag, lang)).filter(Boolean);
   const gone = !chosen && family.variants.length > 0;
+  // A variant no longer sold keeps its review readable and deletable, though none is written for it.
+  const reviewed = chosen?.id ?? (id === family.id ? undefined : id);
   return (
-    <article className="grid grid-cols-1 gap-8 md:grid-cols-2">
-      <Gallery of={chosen?.id ?? ''} media={chosen?.media ?? []} name={name} />
-      <div className="flex min-w-0 flex-col gap-4 wrap-break-word">
-        {category && <p className="type-caption text-muted uppercase">{category}</p>}
-        {badge && <Badge className="w-fit">{badge}</Badge>}
-        <h1 className="type-display-lg">{name}</h1>
-        {tagline && <p className="type-body-lg">{tagline}</p>}
-        {tags.length > 0 && (
-          <ul aria-label={x.tags} className="flex flex-wrap gap-2">
-            {tags.map((tag, n) => (
-              <li key={n}>
-                <Badge tone="neutral">{tag}</Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div aria-live="polite" className="flex flex-col gap-2">
-          {chosen && <Offer variant={chosen} />}
-          {gone && (
-            <Banner tone="warning" title={x.goneTitle}>
-              {x.goneBody}
-            </Banner>
+    <>
+      <article className="grid grid-cols-1 gap-8 md:grid-cols-2">
+        <Gallery of={chosen?.id ?? ''} media={chosen?.media ?? []} name={name} />
+        <div className="flex min-w-0 flex-col gap-4 wrap-break-word">
+          {category && <p className="type-caption text-muted uppercase">{category}</p>}
+          {badge && <Badge className="w-fit">{badge}</Badge>}
+          <h1 className="type-display-lg">{name}</h1>
+          {tagline && <p className="type-body-lg">{tagline}</p>}
+          {tags.length > 0 && (
+            <ul aria-label={x.tags} className="flex flex-wrap gap-2">
+              {tags.map((tag, n) => (
+                <li key={n}>
+                  <Badge tone="neutral">{tag}</Badge>
+                </li>
+              ))}
+            </ul>
           )}
-          {family.variants.length === 0 && <StockIndicator tone="neutral" label={x.notOnSale} />}
+          <div aria-live="polite" className="flex flex-col gap-2">
+            {chosen && <Offer variant={chosen} />}
+            {gone && (
+              <Banner tone="warning" title={x.goneTitle}>
+                {x.goneBody}
+              </Banner>
+            )}
+            {family.variants.length === 0 && <StockIndicator tone="neutral" label={x.notOnSale} />}
+          </div>
+          {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
+          {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
+          {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
+          {specs.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="type-heading">{t.product.specs}</h2>
+              <SpecTable caption={t.product.specs} rows={specs} />
+            </section>
+          )}
+          {care && (
+            <section className="flex flex-col gap-2">
+              <h2 className="type-heading">{t.product.care}</h2>
+              <p className="max-w-prose whitespace-pre-line">{care}</p>
+            </section>
+          )}
         </div>
-        {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
-        {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
-        {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
-        {specs.length > 0 && (
-          <section className="flex flex-col gap-2">
-            <h2 className="type-heading">{t.product.specs}</h2>
-            <SpecTable caption={t.product.specs} rows={specs} />
-          </section>
-        )}
-        {care && (
-          <section className="flex flex-col gap-2">
-            <h2 className="type-heading">{t.product.care}</h2>
-            <p className="max-w-prose whitespace-pre-line">{care}</p>
-          </section>
-        )}
-      </div>
-    </article>
+      </article>
+    {reviewed && <ReviewsSection key={family.id} family={family} productId={reviewed} canWrite={chosen !== undefined} />}
+    </>
   );
 }
 

@@ -101,9 +101,10 @@ describe('the product page', () => {
     await heading('Name f');
     for (const next of [/^16 en/, /^walnut en/, /^oak en/]) await act(async () => fireEvent.click(radio(next)));
     expect(router.state.location.pathname).toBe('/product/b');
-    expect(calls).toHaveLength(2);
+    const reads = () => calls.map((c) => c.url).filter((url) => url.startsWith('/store/families/'));
+    expect(reads()).toEqual(['/store/families/a']);
     await act(() => new Promise((resolve) => setTimeout(resolve, RE_READ_MS + 50)));
-    expect(calls.slice(2).map((c) => c.url)).toEqual(['config.json', '/store/families/b']);
+    expect(reads()).toEqual(['/store/families/a', '/store/families/b']);
   });
 
   it('keeps two axes of one name apart', async () => {

@@ -230,7 +230,8 @@ export function Avatar({ name, className }: { name: string; className?: string }
   );
 }
 
-export function Rating({ value, count, label, className }: { value: number; count?: number; label: string; className?: string }) {
+/** `shown` is the number beside the stars, for a page that writes it its own way. */
+export function Rating({ value, shown = value.toFixed(1), count, label, className }: { value: number; shown?: string; count?: number; label: string; className?: string }) {
   const full = Math.round(value);
   return (
     <span role="img" aria-label={label} className={cx('inline-flex items-center gap-2', className)}>
@@ -245,7 +246,7 @@ export function Rating({ value, count, label, className }: { value: number; coun
         ))}
       </span>
       <span aria-hidden="true" className="type-small text-muted tabular-nums">
-        {value.toFixed(1)}
+        {shown}
         {count !== undefined ? ` (${count})` : ''}
       </span>
     </span>

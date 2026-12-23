@@ -22,6 +22,7 @@ import { localized } from './family';
 import { listPaymentProviders } from './orders';
 import type { LiveOrder } from './orders';
 import { History, Shipment, useShipment } from './OrderHistory';
+import { OrderReviews } from './OrderReviews';
 import { orderText, stateName } from './orderText';
 import { Returns } from './ReturnsSection';
 import { now, useOrder } from './useOrder';
@@ -149,6 +150,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       <History order={order} shipment={shipment.shipment ?? undefined} />
       <Shipment order={order} read={shipment} />
       {paid && <Returns order={order} userId={userId} again={read.again} />}
+      {order.state === 'fulfilled' && <OrderReviews order={order} userId={userId} />}
       {me.status === 'ready' && me.data.guest && <p className="type-small text-muted">{x.keep(name)}</p>}
       {paid && (
         <Link to="/products" className={buttonClass({ variant: 'secondary' })}>

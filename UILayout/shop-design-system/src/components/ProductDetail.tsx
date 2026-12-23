@@ -187,23 +187,26 @@ export interface ReviewCardProps {
   author: string;
   rating: number;
   ratingLabel: string;
+  ratingShown?: string;
   date?: string;
   verified?: string;
   themes: string[];
   text: string;
-  photos: { count: number; shape: SilhouetteShape; alt: (n: number) => string; label: string };
+  /** The language the review is written in, when it can differ from the page's. */
+  lang?: string;
+  photos?: { count: number; shape: SilhouetteShape; alt: (n: number) => string; label: string };
   helpful?: { summary: string; buttonLabel: string; pressed: boolean; onToggle: () => void };
   reply?: { title: string; text: string };
   mark?: SourceMarkProps;
 }
 
-export function ReviewCard({ id, author, rating, ratingLabel, date, verified, themes, text, photos, helpful, reply, mark }: ReviewCardProps) {
+export function ReviewCard({ id, author, rating, ratingLabel, ratingShown, date, verified, themes, text, lang, photos, helpful, reply, mark }: ReviewCardProps) {
   return (
     <SourceFrame id={id} mark={mark} className={cx(!mark && 'border-b-hairline border-line rounded-none px-0')}>
       <article className="flex flex-col gap-3">
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="type-title">{author}</h3>
-          <Rating value={rating} label={ratingLabel} />
+          <h3 className="min-w-0 type-title wrap-anywhere">{author}</h3>
+          <Rating value={rating} shown={ratingShown} label={ratingLabel} />
           {date ? <span className="type-caption text-muted">{date}</span> : null}
           {verified ? (
             <span className="inline-flex items-center gap-1 type-caption text-success">
@@ -221,8 +224,8 @@ export function ReviewCard({ id, author, rating, ratingLabel, date, verified, th
             ))}
           </ul>
         ) : null}
-        <p className="max-w-prose type-body">{text}</p>
-        {photos.count ? (
+        <p lang={lang} className="max-w-prose type-body whitespace-pre-line wrap-anywhere">{text}</p>
+        {photos?.count ? (
           <ul aria-label={photos.label} className="flex flex-wrap gap-2">
             {Array.from({ length: photos.count }, (_, index) => (
               <li key={index} className="w-20">
@@ -237,7 +240,7 @@ export function ReviewCard({ id, author, rating, ratingLabel, date, verified, th
               <Icon name="hammer" size="sm" />
               {reply.title}
             </p>
-            <p className="type-small text-muted">{reply.text}</p>
+            <p className="type-small text-muted whitespace-pre-line wrap-anywhere">{reply.text}</p>
           </div>
         ) : null}
         {helpful ? (

@@ -112,6 +112,41 @@ export function Segmented<T extends string>({ label, value, options, onChange, s
   );
 }
 
+export interface StarInputProps {
+  name: string;
+  legend: string;
+  /** 0: none chosen yet. */
+  value: number;
+  onChange: (stars: number) => void;
+  /** What a star is called: "3 stars". */
+  label: (stars: number) => string;
+  error?: string;
+}
+
+/** One to five stars as radios: arrows move among them, each is read by its name. */
+export function StarInput({ name, legend, value, onChange, label, error }: StarInputProps) {
+  const errorId = `${useId()}-error`;
+  return (
+    <fieldset className="flex flex-col gap-1" aria-describedby={error ? errorId : undefined}>
+      <legend className="type-small font-semibold">{legend}</legend>
+      <div className="flex">
+        {[1, 2, 3, 4, 5].map((stars) => (
+          <label key={stars} className="flex size-11 cursor-pointer items-center justify-center rounded-sm has-focus-visible:outline-2 has-focus-visible:outline-accent">
+            <input type="radio" name={name} value={stars} className="sr-only" checked={value === stars} onChange={() => onChange(stars)} />
+            <span className="sr-only">{label(stars)}</span>
+            <Icon name="star" className={stars <= value ? 'fill-accent text-accent' : 'fill-none text-muted'} />
+          </label>
+        ))}
+      </div>
+      {error ? (
+        <p id={errorId} className="type-caption text-danger">
+          {error}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}
+
 export interface QuantityControlProps {
   label: string;
   value: number;

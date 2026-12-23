@@ -17,7 +17,7 @@ async function requestJson(url: string, init: RequestInit = {}): Promise<unknown
   } catch {
     throw new ApiError('Unavailable', `${url} did not answer`);
   }
-  if (!response.ok) throw new ApiError(kindOf(response.status), `${url} answered ${response.status}`);
+  if (!response.ok) throw new ApiError(kindOf(response.status), `${url} answered ${response.status}`, response.status);
   try {
     return await response.json();
   } catch {

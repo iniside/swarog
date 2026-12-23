@@ -9,6 +9,7 @@ import { useT, useText } from '../../i18n';
 import { productSectionsText } from '../../i18n/productSections';
 import { ReviewSummary } from '../agent/slots';
 import type { Cite } from '../agent/slots';
+import { WriteReview } from './WriteReview';
 
 type Sort = 'newest' | 'highest' | 'lowest' | 'helpful';
 
@@ -85,7 +86,12 @@ export function Reviews({
   };
 
   if (family.reviews.length === 0) {
-    return <Empty title={x.noReviewsTitle} body={x.noReviewsBody} />;
+    return (
+      <div className="flex flex-col gap-6">
+        <Empty title={x.noReviewsTitle} body={x.noReviewsBody} />
+        <WriteReview />
+      </div>
+    );
   }
 
   const anyPhotos = family.reviews.some((r) => photoCount(r) > 0);
@@ -93,6 +99,7 @@ export function Reviews({
   return (
     <div className="flex flex-col gap-8">
       <ReviewSummary family={family} onCite={onCite} />
+      <WriteReview />
       <div className="grid gap-8 lg:grid-cols-3">
         <aside className="flex flex-col gap-6 lg:col-span-1">
           <RatingBreakdown counts={breakdown(family)} rowLabel={x.breakdownRow} title={x.breakdownTitle} />
