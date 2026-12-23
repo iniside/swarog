@@ -8,7 +8,7 @@ use wishesapi::{Alert, AlertKind, Alerts};
 
 use super::{Claimed, Outcome, Sending, LEASE, MAILS_PER_PASS};
 use crate::purge::{plant_purged_user, sweep_purged_users};
-use crate::test_support::{alerts_over, drop_database, own_database, uuid, FakeContacts, FakeStore};
+use crate::test_support::{alerts_over, drop_database, own_database, uuid, Away, FakeContacts, FakeStore};
 use crate::Service;
 
 const SHOP: &str = "https://shop.example/kovan/";
@@ -59,6 +59,21 @@ impl Kit {
         self.store.sells(&product, PRICE, 1);
         self.notice_all().await;
         alert
+    }
+
+    /// The store's page of the product names it in English.
+    fn names_in_english(&self, product: &str, name: &str) {
+        let view = serde_json::json!({
+            "id": product, "source": "own", "name": "A product", "names": {"en": name},
+            "variants": [{"product": {
+                "product": {"id": product, "source": "own", "external_ref": "r", "kind": "physical",
+                            "title": "A product", "description": ""},
+                "offer": {"price": PRICE, "price_source": "fiat", "currency": "PLN", "active": true},
+                "stock": {"available": 1}
+            }}]
+        });
+        let view = serde_json::from_value(view).unwrap();
+        self.store.views.lock().unwrap().insert(product.into(), view);
     }
 
     async fn ask(&self, user: &str, product: &str, kind: AlertKind, target: Option<i64>) -> Alert {
@@ -170,6 +185,29 @@ fn token_in(mail: &SendRequested) -> String {
 }
 
 const WAITING: &str = "SELECT count(*) FROM wishes.alert_mails";
+
+#[tokio::test]
+async fn a_mail_names_the_product_by_the_shops_name_and_goes_by_title_when_the_store_does_not_give_it() {
+    let Some(shared) = test_pool().await else { return };
+    let k = Kit::new(&shared).await;
+    for (user, away, subject) in [
+        ("ann", None, "Available again: An English name"),
+        (
+            "bob",
+            Some(Away::Refuses(Status::Unavailable)),
+            "Available again: A product",
+        ),
+        ("cyd", Some(Away::Silent), "Available again: A product"),
+    ] {
+        let alert = k.met(user).await;
+        k.names_in_english(&alert.product_id, "An English name");
+        *k.store.view_away.lock().unwrap() = away;
+        assert_eq!(k.svc.send_mails().await.unwrap(), 1, "{user}");
+        assert_eq!(k.mails().await.last().unwrap().subject, subject, "{user}");
+    }
+    assert_eq!(k.count(WAITING).await, 0);
+    k.done().await;
+}
 
 #[tokio::test]
 async fn a_met_alert_is_mailed_once_in_the_users_language_and_its_link_stops_the_others() {

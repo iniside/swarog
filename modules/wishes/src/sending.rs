@@ -1,7 +1,8 @@
 //! Sending the mail of a met alert. A pass claims the rows of `alert_mails` one by one, the longest due first and of
-//! those noticed together the oldest alert first. For each it asks `store` whether the alert is still met and `accounts`
-//! for a verified address, both before the user's lock, and then requests the mail, ends the alert, keeps the stop
-//! token's digest and counts the mail in one transaction. No address and no token is logged or stored here.
+//! those noticed together the oldest alert first. For each it asks `store` whether the alert is still met, `accounts`
+//! for a verified address and `store` for the product's names, all before the user's lock, and then requests the mail,
+//! ends the alert, keeps the stop token's digest and counts the mail in one transaction. No address and no token is
+//! logged or stored here.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -11,7 +12,7 @@ use bus::AnyTx;
 use mailevents::SendRequested;
 use opsapi::Error;
 use prometheus::IntCounter;
-use storeapi::ProductCheck;
+use storeapi::{FamilyView, ProductCheck};
 use url::Url;
 
 use crate::alerts::{new_stop_token, parse_kind, stop_digest};
@@ -252,7 +253,8 @@ impl Service {
             Ok(UserContact::NoAddress) => return Outcome::Waits("the user has no address"),
             Err(e) => return failed("accounts did not answer", e),
         };
-        self.hand_over(shop, job, &product, to, &language)
+        let family = self.family_for_mail(&job.product_id).await;
+        self.hand_over(shop, job, &product, family.as_ref(), to, &language)
             .await
             .unwrap_or_else(|e| failed("the mail could not be requested", e))
     }
@@ -260,6 +262,14 @@ impl Service {
     async fn product_for_mail(&self, product_id: &str) -> Result<Option<ProductCheck>, Error> {
         let read = in_time(self.storefront()?.check_products(vec![product_id.to_owned()])).await?;
         Ok(read.into_iter().find(|p| p.product_id == product_id))
+    }
+
+    /// The product's names; a mail goes without them, by the title, rather than wait for them.
+    async fn family_for_mail(&self, product_id: &str) -> Option<FamilyView> {
+        let read = async { in_time(self.storefront()?.get_family(product_id.to_owned())).await };
+        read.await
+            .inspect_err(|e| tracing::warn!(product_id, error = %e, "wishes: an alert mail names its product by title"))
+            .ok()
     }
 
     pub(crate) async fn contact_for_mail(&self, user_id: &str) -> Result<UserContact, Error> {
@@ -284,11 +294,12 @@ impl Service {
         shop: &Url,
         job: &Claimed,
         product: &ProductCheck,
+        family: Option<&FamilyView>,
         to: String,
         language: &str,
     ) -> Result<Outcome, Error> {
         let token = new_stop_token();
-        let mail = alert_mail(parse_kind(&job.kind)?, shop, language, product, &token);
+        let mail = alert_mail(parse_kind(&job.kind)?, shop, language, product, family, &token);
         let command = SendRequested {
             idempotency_key: format!("wishes-alert-{}", job.alert_id),
             to,

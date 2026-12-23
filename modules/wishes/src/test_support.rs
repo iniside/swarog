@@ -38,7 +38,18 @@ pub(crate) struct FakeStore {
     pub(crate) poison: Mutex<Option<String>>,
     /// The ids of each `check_products` call that was answered.
     pub(crate) checked: Mutex<Vec<Vec<String>>>,
+    /// The answers of `get_family` by product id; a product without one is unknown.
+    pub(crate) views: Mutex<HashMap<String, FamilyView>>,
+    /// What `get_family` does instead of answering.
+    pub(crate) view_away: Mutex<Option<Away>>,
     hold: Mutex<Option<Hold>>,
+}
+
+/// How a call of the store fails to answer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Away {
+    Refuses(Status),
+    Silent,
 }
 
 impl FakeStore {
@@ -194,8 +205,16 @@ impl Storefront for FakeStore {
         unreachable!("no list asks this")
     }
 
-    async fn get_family(&self, _family_id: String) -> Result<FamilyView, Error> {
-        unreachable!("no list asks this")
+    async fn get_family(&self, family_id: String) -> Result<FamilyView, Error> {
+        self.failure()?;
+        let away = *self.view_away.lock().unwrap();
+        match away {
+            Some(Away::Refuses(status)) => return Err(Error::new(status, "scripted answer")),
+            Some(Away::Silent) => std::future::pending().await,
+            None => {}
+        }
+        let known = self.views.lock().unwrap().get(&family_id).cloned();
+        known.ok_or_else(|| Error::new(Status::NotFound, "no such product"))
     }
 
     async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {

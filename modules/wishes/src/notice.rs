@@ -22,8 +22,8 @@ pub(crate) const LEASE: Duration = Duration::from_secs(60);
 /// Of one call of another module.
 pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 
-// A mail is sent under one lease after a call of `store` and one of `accounts`.
-const _: () = assert!(2 * ASK_TIMEOUT.as_secs() < LEASE.as_secs());
+// A mail is sent under one lease after two calls of `store` and one of `accounts`.
+const _: () = assert!(3 * ASK_TIMEOUT.as_secs() < LEASE.as_secs());
 
 /// Leases the `$1` products that are due the longest, for `$2` seconds.
 const CLAIM_SQL: &str = "\

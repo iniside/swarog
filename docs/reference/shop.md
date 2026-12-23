@@ -296,7 +296,8 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
   An answer that does not come, or leaves the product out, changes nothing.
 - **Sending** (`modules/wishes/src/sending.rs`). A pass every 5 seconds takes at most 20 met alerts, the longest due first and of those
   noticed together the oldest. It asks `store` for the product again: when the alert is not met any more it waits on, and a product
-  that is gone needs two good reads again. Then it asks `accounts` for the address (`Contacts::contact_of`). In one transaction under the user's
+  that is gone needs two good reads again. Then it asks `accounts` for the address (`Contacts::contact_of`) and `store` for
+  the product's family (`Storefront::get_family`), for its names; without an answer the mail goes all the same. In one transaction under the user's
   lock it requests the mail (`mail.send_requested`, key `wishes-alert-<id>`), ends the alert (`ended_as` `mailed`) and keeps the
   digest of the stop token. An alert stopped before that sends nothing.
 - **What waits.** A user without a verified address, or a product `store` does not know: tried again after pauses that double from a
@@ -312,7 +313,9 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
   apart, the met alerts that wait for their mail counted by why they wait, the mails of the limit's current hour and in total, and
   whether mails are on and the shop's address is set. It names no user and changes nothing. The total counts the alerts that
   are kept, so those of a deleted user leave it with the purge.
-- **The mail** is in the language of the user's profile, English when none is chosen. It names the product, its price when sent, "while stock
+- **The mail** is in the language of the user's profile, English when none is chosen. It names the product as its page does in that language, a
+  variant with its values on the family's axes, and by its title when the shop has no name in that language or does not
+  answer; then its price when sent, "while stock
   lasts", `<shop>/#/product/<product id>` and the stop link, and no earlier price and no reduction (`modules/wishes/src/mail_text.rs`).
 - **The stop link** is `<shop>/#/stop-alerts?token=<token>`. Its page takes the token out of the address and posts it to
   `/wishes/alerts/stop` when the customer presses the button.
