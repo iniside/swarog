@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
@@ -69,6 +70,36 @@ impl FakeStore {
     fn failure(&self) -> Result<(), Error> {
         let status = *self.fails.lock().unwrap();
         status.map_or(Ok(()), |s| Err(Error::new(s, "scripted answer")))
+    }
+}
+
+/// The `accounts` that knows where a mail to each user goes, or answers `fails` instead.
+#[derive(Default)]
+pub(crate) struct FakeContacts {
+    /// A user without an entry has no address.
+    pub(crate) of: Mutex<HashMap<String, UserContact>>,
+    pub(crate) fails: Mutex<Option<Status>>,
+}
+
+impl FakeContacts {
+    pub(crate) fn sets(&self, user: &str, verified: bool, language: &str) {
+        let contact = UserContact::Address {
+            email: format!("{user}@mail.example"),
+            verified,
+            language: language.into(),
+        };
+        self.of.lock().unwrap().insert(user.into(), contact);
+    }
+}
+
+#[async_trait]
+impl Contacts for FakeContacts {
+    async fn contact_of(&self, user_id: String) -> Result<UserContact, Error> {
+        if let Some(status) = *self.fails.lock().unwrap() {
+            return Err(Error::new(status, "scripted answer"));
+        }
+        let known = self.of.lock().unwrap().get(&user_id).cloned();
+        Ok(known.unwrap_or(UserContact::NoAddress))
     }
 }
 
@@ -239,6 +270,10 @@ pub(crate) async fn wishlist_over(pool: &PgPool, store: Arc<FakeStore>) -> Arc<d
         .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, store.clone());
     ctx.registry()
         .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, store);
+    ctx.registry().provide::<dyn Contacts>(
+        accountsapi::contacts_rpc::REGISTRY_KEY,
+        Arc::new(FakeContacts::default()),
+    );
     let m = WishesModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();

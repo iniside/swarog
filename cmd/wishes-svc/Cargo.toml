@@ -17,12 +17,14 @@ metrics = { workspace = true }
 remote = { workspace = true }
 wishes = { workspace = true }
 storerpc = { workspace = true }
+accountsrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+accountsapi = { workspace = true }
 accountsevents = { workspace = true }
 async-trait = { workspace = true }
 asyncevents = { workspace = true }
@@ -31,6 +33,7 @@ opsapi = { workspace = true }
 reqwest = { workspace = true }
 schedulerevents = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sqlx = { workspace = true }
 storeapi = { workspace = true }
 testdb = { workspace = true }

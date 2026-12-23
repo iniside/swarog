@@ -16,11 +16,14 @@ const DAYS_ENV: &str = "WISHES_ALERT_DAYS";
 pub(crate) const CALLS_PER_PASS: usize = 4;
 /// Most alerts one pass ends for their age.
 const EXPIRED_PER_PASS: i64 = 500;
-/// How long claimed products are left to their worker; one that stopped in the middle is taken over then.
+/// How long claimed products, or a claimed mail, are left to their worker; one that stopped in the middle is taken
+/// over then.
 pub(crate) const LEASE: Duration = Duration::from_secs(60);
-const ASK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Of one call of another module.
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 
-const _: () = assert!(ASK_TIMEOUT.as_secs() < LEASE.as_secs());
+// A mail is sent under one lease after a call of `store` and one of `accounts`.
+const _: () = assert!(2 * ASK_TIMEOUT.as_secs() < LEASE.as_secs());
 
 /// Leases the `$1` products that are due the longest, for `$2` seconds.
 const CLAIM_SQL: &str = "\
@@ -71,7 +74,7 @@ impl Noticing {
 }
 
 /// The value of an environment variable, empty when it is unset.
-fn env_text(key: &str) -> anyhow::Result<String> {
+pub(crate) fn env_text(key: &str) -> anyhow::Result<String> {
     match std::env::var(key) {
         Ok(value) => Ok(value),
         Err(std::env::VarError::NotPresent) => Ok(String::new()),
@@ -80,7 +83,7 @@ fn env_text(key: &str) -> anyhow::Result<String> {
 }
 
 /// `None` for a blank value.
-fn whole_number(key: &str, raw: &str, max: u32) -> anyhow::Result<Option<u32>> {
+pub(crate) fn whole_number(key: &str, raw: &str, max: u32) -> anyhow::Result<Option<u32>> {
     match raw.trim() {
         "" => Ok(None),
         raw => match raw.parse() {

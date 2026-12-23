@@ -23,11 +23,11 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
-The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `store` calls nothing. Products and
+The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `store` calls nothing. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the three durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `notifications` (the shipped and delivered notices),
-`mail` (password reset, order mail), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
+`mail` (password reset, order mail, product alerts), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
 ### The split
@@ -38,7 +38,7 @@ Each of the five is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/o
 |---|---|---|
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
-| `wishes-svc` | `STORE_EDGE_ADDR` | `cmd/wishes-svc/src/main.rs:16` |
+| `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR` | the shop's admin pages; `cmd/admin-svc/src/main.rs:48-51` |
 | `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
@@ -267,8 +267,8 @@ asks `store` for the families; while it is away the answer is 503 and nothing ch
 ### Product alerts
 
 A user, a guest too, asks for one mail when a product can be bought again (`stock`) or costs less (`price`)
-(`modules/wishes/src/alerts.rs`). An alert is about one variant. A met alert is noticed but nothing mails it yet, so leave
-`WISHES_SHOP_BASE_URL` unset on a real host: without it asking answers 409, `can_ask` is false and no product is read.
+(`modules/wishes/src/alerts.rs`). An alert is about one variant. Without
+`WISHES_SHOP_BASE_URL` asking answers 409, `can_ask` is false, no product is read and no mail is sent.
 
 | Call | Does |
 |---|---|
@@ -278,13 +278,31 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
 | `POST /wishes/alerts/stop` | Needs no user: takes the `token` of the stop link in an alert mail and stops every open alert of its user. |
 
 - **One per product and kind.** The same alert asked for twice is one, with its first price. A price alert with another
-  `target` takes the place of the open one under a new id. After its mail an alert asked for again is a new one.
+  `target`, or asked for after the product's currency changed, takes the place of the open one under a new id. After its mail an alert asked for again is a new one.
 - **Noticing** (`modules/wishes/src/notice.rs`). A pass runs every 5 seconds in each process that hosts `wishes` and asks
   `store.checkProducts` at most 4 times for 50 products. A product with a waiting alert is read every
   `WISHES_ALERT_READ_SECONDS`, the longest due first. It counts as back when two reads that far apart, and every answered one
   between them, could sell it. Then its stock alerts are met, and its price alerts whose `target` the price reached or, without
   one, whose price at asking it is below. A met alert gets one row in `wishes.alert_mails` and stays open until its mail.
   An answer that does not come, or leaves the product out, changes nothing.
+- **Sending** (`modules/wishes/src/sending.rs`). A pass every 5 seconds takes at most 20 met alerts, the longest due first and of those
+  noticed together the oldest. It asks `store` for the product again: when the alert is not met any more it waits on, and a product
+  that is gone needs two good reads again. Then it asks `accounts` for the address (`Contacts::contact_of`). In one transaction under the user's
+  lock it requests the mail (`mail.send_requested`, key `wishes-alert-<id>`), ends the alert (`ended_as` `mailed`) and keeps the
+  digest of the stop token. An alert stopped before that sends nothing.
+- **What waits.** A user without a verified address, or a product `store` does not know: tried again after pauses that double from a
+  minute to 6 hours, so an address verified later is enough. `store` or `accounts` away, one too old to know the call too: from a minute to
+  15 minutes. `wishes.alert_mails.last_error` has the reason, never an address.
+- **The hourly limit.** All processes together send `WISHES_ALERT_MAILS_PER_HOUR` alert mails in an hour that starts with its first mail
+  (`wishes.mail_quota`). Only a mail handed over counts. Over it the rest keep their place; it logs a warning and adds to
+  `wishes_alert_mail_limited_total`. Without a module that reads `mail.send_requested` each mail logs an error, adds to
+  `wishes_alert_mail_unread_total` and is lost.
+- **Turning the mails off.** `WISHES_ALERT_MAILS=off` in every process that hosts `wishes`: alerts are still taken and noticed, and once it
+  is on again those still met are mailed.
+- **The mail** is in the language of the user's profile, English when none is chosen. It names the product, its price when sent, "while stock
+  lasts", `<shop>/#/product/<product id>` and the stop link, and no earlier price and no reduction (`modules/wishes/src/mail_text.rs`).
+- **The stop link** is `<shop>/#/stop-alerts?token=<token>`. Its page takes the token out of the address and posts it to
+  `/wishes/alerts/stop` when the customer presses the button.
 - **Ends without a mail.** After `WISHES_ALERT_DAYS` (`ended_as` `expired`), and a price alert when the product's currency is
   no longer that of its price (`currency`); the user may ask again.
 - **Refusals.** 409: a stock alert while the product can be bought and none is open, 50 open alerts, a shop that takes none. 400: a wrong
@@ -712,6 +730,8 @@ a boot, in this order:
 | `WISHES_SHOP_BASE_URL` | wishes | empty | The shop's public address for the links in the alert mails, by the rule of `SHIPPING_SHOP_BASE_URL` (`shared/shop-address`). Another value fails startup. Unset, no alert can be asked for (**Product alerts**). |
 | `WISHES_ALERT_READ_SECONDS` | wishes | 300 | The seconds between two reads of a product with a waiting alert, a whole number from 1 to 86400; a pass runs every 5 seconds, so less than that is no faster. Another value fails startup. |
 | `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
+| `WISHES_ALERT_MAILS` | wishes | on | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails startup. Off, no alert mail is sent; met alerts wait. |
+| `WISHES_ALERT_MAILS_PER_HOUR` | wishes | 100 | How many alert mails the whole deployment sends in an hour, together, a whole number from 1 to 1000000; the others wait. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -769,7 +789,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
   the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
   the public ones answer 503.
-  For the list of wishes and the alerts upgrade store and accounts first, then the wishes processes, then the gateways; then add the wishes operations to a
+  For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
@@ -898,7 +918,7 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
   reviews are neither read by them nor written, and the shared `user-purge` sweep deletes the reviews with their texts,
   stars and replies and recounts the products (`modules/opinions/src/purge.rs`).
 - `wishes` stores the ids of the products on a user's list and of those they ask an alert for, with its price and target, and digests of
-  stop tokens, but no email. `user.deleted` plants a tombstone, from which on the list and the alerts read empty and take nothing and
+  stop tokens, but no email: it reads the address from `accounts` for each mail. `user.deleted` plants a tombstone, from which on the list and the alerts read empty and take nothing and
   a stop link is dead, and the shared `user-purge` sweep deletes them (`modules/wishes/src/purge.rs`). It also deletes stop tokens that are too old.
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.

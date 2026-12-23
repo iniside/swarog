@@ -1,4 +1,4 @@
-//! The one rule for the shop's public address, which the links in a module's mails start with.
+//! The one rule for the shop's public address and for the links to its pages in a module's mails.
 
 use url::Url;
 
@@ -35,6 +35,17 @@ pub fn parse(setting: &str, raw: &str) -> Result<Option<Url>, String> {
              with no user, query or fragment and at most {MAX_BYTES} bytes"
         )
     })
+}
+
+/// The address of the page `route` of the shop at `shop`, whose path may lack the trailing slash. Its pages are hash
+/// routes, so what `route` holds, a token too, reaches no server log and no referrer.
+pub fn page(shop: &Url, route: &str) -> String {
+    let mut link = shop.clone();
+    if !link.path().ends_with('/') {
+        link.set_path(&format!("{}/", shop.path()));
+    }
+    link.set_fragment(Some(&format!("/{route}")));
+    link.to_string()
 }
 
 #[cfg(test)]

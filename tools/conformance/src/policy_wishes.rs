@@ -39,6 +39,14 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     ]
 }
 
+fn outage(answer: Result<(), opsapi::Error>) -> OutageClass {
+    match answer {
+        Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+        Err(error) => OutageClass::Other(format!("unexpected error status {:?}: {}", error.status, error.msg)),
+        Ok(()) => OutageClass::Other("the call succeeded with its peer down".into()),
+    }
+}
+
 pub(crate) fn entry() -> Entry {
     Entry {
         module: "wishes",
@@ -61,6 +69,16 @@ pub(crate) fn entry() -> Entry {
                         bad_value: "a year",
                         expect: "invalid WISHES_ALERT_DAYS",
                     },
+                    EnvCase {
+                        var: "WISHES_ALERT_MAILS",
+                        bad_value: "maybe",
+                        expect: "invalid WISHES_ALERT_MAILS",
+                    },
+                    EnvCase {
+                        var: "WISHES_ALERT_MAILS_PER_HOUR",
+                        bad_value: "0",
+                        expect: "invalid WISHES_ALERT_MAILS_PER_HOUR",
+                    },
                 ])),
             ),
             (
@@ -69,21 +87,20 @@ pub(crate) fn entry() -> Entry {
             ),
             (
                 Convention::InfraOutage503,
-                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
-                    name: "wishes add_wish over an Orders capability that answers Unavailable",
-                    probe: Arc::new(|| {
-                        Box::pin(async {
-                            match wishes::conformance::conformance_store_outage().await {
-                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                                Err(error) => OutageClass::Other(format!(
-                                    "unexpected error status {:?}: {}",
-                                    error.status, error.msg
-                                )),
-                                Ok(()) => OutageClass::Other("add_wish succeeded with the store down".into()),
-                            }
-                        })
-                    }),
-                }])),
+                Stance::Applies(Fixture::InfraOutage503(vec![
+                    OutageCase {
+                        name: "wishes add_wish over an Orders capability that answers Unavailable",
+                        probe: Arc::new(|| {
+                            Box::pin(async { outage(wishes::conformance::conformance_store_outage().await) })
+                        }),
+                    },
+                    OutageCase {
+                        name: "wishes alert mail over a Contacts capability that answers Unavailable",
+                        probe: Arc::new(|| {
+                            Box::pin(async { outage(wishes::conformance::conformance_accounts_outage().await) })
+                        }),
+                    },
+                ])),
             ),
             (Convention::ArgonParity, na("wishes performs no password hashing")),
         ],

@@ -1,6 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
+use accountsapi::Contacts;
 use async_trait::async_trait;
+use bus::Bus;
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 use storeapi::{Orders, Storefront};
@@ -8,14 +10,18 @@ use url::Url;
 use wishesapi::{Alert, AlertKind, Alerts, ImportAnswer, MyAlerts, MyList, Wish, Wishlist};
 
 use crate::notice::Noticing;
+use crate::sending::Sending;
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
     pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
+    pub(crate) contacts: OnceLock<Arc<dyn Contacts>>,
+    pub(crate) bus: OnceLock<Arc<Bus>>,
     /// The shop the alert mails link to; without one no alert is taken.
     pub(crate) shop: Option<Url>,
     pub(crate) noticing: Noticing,
+    pub(crate) sending: Sending,
 }
 
 impl Service {
@@ -24,8 +30,11 @@ impl Service {
             pool,
             orders: OnceLock::new(),
             storefront: OnceLock::new(),
+            contacts: OnceLock::new(),
+            bus: OnceLock::new(),
             shop,
             noticing: Noticing::default(),
+            sending: Sending::default(),
         }
     }
 
@@ -39,6 +48,18 @@ impl Service {
         self.storefront
             .get()
             .ok_or_else(|| Error::internal("wishes: the storefront is not wired"))
+    }
+
+    pub(crate) fn contacts(&self) -> Result<&Arc<dyn Contacts>, Error> {
+        self.contacts
+            .get()
+            .ok_or_else(|| Error::internal("wishes: the contacts of accounts are not wired"))
+    }
+
+    pub(crate) fn bus(&self) -> Result<&Arc<Bus>, Error> {
+        self.bus
+            .get()
+            .ok_or_else(|| Error::internal("wishes: the bus is not wired"))
     }
 }
 

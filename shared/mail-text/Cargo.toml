@@ -1,0 +1,11 @@
+[package]
+name = "mailtext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Foreign text and amounts as the shop's mails write them (shipping, wishes). A shared/ crate: no workspace crate but
+# another shared one, no tokio, tonic or sqlx (archcheck rule 24).
+[dependencies]
+invisiblechars = { workspace = true }

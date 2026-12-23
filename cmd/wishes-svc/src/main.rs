@@ -13,7 +13,9 @@ fn env_addr(env_key: &str, default: &str) -> String {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().init();
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
-    let wiring = ProcessWiring::new().with_peer("store", env_addr("STORE_EDGE_ADDR", "127.0.0.1:9022"));
+    let wiring = ProcessWiring::new()
+        .with_peer("store", env_addr("STORE_EDGE_ADDR", "127.0.0.1:9022"))
+        .with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = wishes_svc::modules(&wiring);
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

@@ -20,6 +20,12 @@ wishesapi = { workspace = true }
 wishesrpc = { workspace = true }
 # The families of the products and their price and stock (`Orders`, `Storefront`).
 storeapi = { workspace = true }
+# Where a mail to a user may go (`Contacts`).
+accountsapi = { workspace = true }
+# The command that sends an alert mail.
+mailevents = { workspace = true }
+metrics = { workspace = true }
+prometheus = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
 # The purge sweep's raw subscription to `scheduler.fired`, guarding on its name.
@@ -32,9 +38,12 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-# The digest a stop token is stored as.
+# A stop token and the digest it is stored as.
+rand = { workspace = true }
+base64 = { workspace = true }
 sha2 = { workspace = true }
-# The shop's public address.
+# The shop's public address, and how a mail writes foreign text and amounts.
+mailtext = { workspace = true }
 shopaddress = { workspace = true }
 url = { workspace = true }
 # The worker that notices, with its ticker, its stop signal and the bound of a call.

@@ -1,11 +1,11 @@
 //! `wishes` — the products a customer keeps on a list that follows them between devices. The module
-//! answers product ids. It requires `store`, which knows the family of a product, and nothing requires
-//! this one.
+//! answers product ids. It requires `store`, which knows the family of a product, and `accounts`, which knows where a
+//! mail to a user may go. Nothing requires this one.
 //!
 //! `Wishlist` is the user's side, for a guest like a signed-in customer: reading the list (`mine`),
 //! adding, removing and importing (`keep`). `Alerts` takes, lists and stops the alerts they ask for
 //! (`alerts`), and only while `WISHES_SHOP_BASE_URL` names the shop. A worker asks `store` about the products of the open
-//! ones and marks those that are met for their mail (`notice`). `user.deleted` takes the
+//! ones and marks those that are met for their mail (`notice`); another hands those mails to `mail` (`sending`). `user.deleted` takes the
 //! user's list and alerts away (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
@@ -13,10 +13,12 @@ mod alerts;
 #[doc(hidden)]
 pub mod conformance;
 mod keep;
+mod mail_text;
 mod mine;
 mod notice;
 mod purge;
 mod schema;
+mod sending;
 mod service;
 mod worker;
 
@@ -24,6 +26,7 @@ pub(crate) use service::Service;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use storeapi::{Orders, Storefront};
@@ -32,7 +35,7 @@ use wishesapi::{Alerts, Wishlist};
 #[derive(Default)]
 pub struct WishesModule {
     svc: OnceLock<Arc<Service>>,
-    worker: Mutex<Option<worker::Worker>>,
+    workers: Mutex<Vec<worker::Worker>>,
 }
 
 impl WishesModule {
@@ -52,7 +55,7 @@ impl Module for WishesModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec!["store".into()]
+        vec!["store".into(), "accounts".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -63,6 +66,8 @@ impl Module for WishesModule {
         let shop = shopaddress::from_env(alerts::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
         let mut svc = Service::new(pool, shop);
         svc.noticing = notice::Noticing::from_env()?;
+        svc.sending = sending::Sending::from_env()?;
+        let _ = svc.bus.set(ctx.bus().clone());
         let svc = Arc::new(svc);
         self.svc
             .set(svc.clone())
@@ -87,6 +92,10 @@ impl Module for WishesModule {
         let _ = svc.storefront.set(
             ctx.registry()
                 .require::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY),
+        );
+        let _ = svc.contacts.set(
+            ctx.registry()
+                .require::<dyn Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY),
         );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
@@ -124,18 +133,24 @@ impl Module for WishesModule {
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
-        *self.worker.lock().unwrap() = Some(worker::Worker::spawn("noticing", move || {
-            let svc = svc.clone();
-            async move { svc.notice().await }
-        }));
+        let noticing = svc.clone();
+        let workers = vec![
+            worker::Worker::spawn("noticing", move || {
+                let svc = noticing.clone();
+                async move { svc.notice().await }
+            }),
+            worker::Worker::spawn("sending", move || {
+                let svc = svc.clone();
+                async move { svc.send_mails().await }
+            }),
+        ];
+        *self.workers.lock().unwrap() = workers;
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
-        let worker = self.worker.lock().unwrap().take();
-        if let Some(worker) = worker {
-            worker.stop().await;
-        }
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        futures::future::join_all(workers.into_iter().map(worker::Worker::stop)).await;
         Ok(())
     }
 }

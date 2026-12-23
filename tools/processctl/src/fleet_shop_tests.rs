@@ -4,7 +4,7 @@ use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
     SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, WISHES_ALERT_DAYS_ENV,
-    WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
+    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
@@ -158,11 +158,16 @@ fn the_return_days_reach_only_the_process_that_hosts_shipping() {
     }
 }
 
-/// A shell sets how often the products of the alerts are read and how long an alert waits in the development
-/// fleets, and there only for the process that hosts wishes.
+/// A shell sets how often the products of the alerts are read, how long an alert waits and which of its mails go out
+/// in the development fleets, and there only for the process that hosts wishes.
 #[test]
 fn the_alert_settings_reach_only_the_process_that_hosts_wishes() {
-    for key in [WISHES_ALERT_READ_SECONDS_ENV, WISHES_ALERT_DAYS_ENV] {
+    for key in [
+        WISHES_ALERT_READ_SECONDS_ENV,
+        WISHES_ALERT_DAYS_ENV,
+        WISHES_ALERT_MAILS_ENV,
+        WISHES_ALERT_MAILS_PER_HOUR_ENV,
+    ] {
         let shell = ambient(&[key]);
         let value = shell.value(key).unwrap().to_owned();
         for (flavor, want) in [(FleetFlavor::Development, Some(&value)), (FleetFlavor::Proof, None)] {

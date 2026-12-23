@@ -2,7 +2,7 @@ use storeapi::{LocalText, Order, OrderDelivery, OrderLine, OrderState, ProductKi
 use url::Url;
 
 use crate::order_mail::MailKind;
-use crate::order_mail_text::{clean, money, order_link, order_mail, Mail};
+use crate::order_mail_text::{order_mail, Mail};
 
 pub(crate) fn line(title: &str, quantity: i64, unit_price: i64) -> OrderLine {
     OrderLine {
@@ -137,37 +137,7 @@ fn a_parcel_without_a_number_and_an_order_without_one_are_still_named() {
 }
 
 #[test]
-fn the_link_keeps_the_path_of_the_shop() {
-    for (base, link) in [
-        ("https://shop.example", "https://shop.example/#/orders/o-1"),
-        ("https://shop.example/kovan", "https://shop.example/kovan/#/orders/o-1"),
-        ("https://shop.example/kovan/", "https://shop.example/kovan/#/orders/o-1"),
-        (
-            "http://localhost:8080/a%20b/c",
-            "http://localhost:8080/a%20b/c/#/orders/o-1",
-        ),
-    ] {
-        assert_eq!(order_link(&base.parse().unwrap(), "o-1"), link, "{base}");
-    }
-}
-
-#[test]
-fn an_amount_has_the_minor_units_of_its_currency() {
-    for (minor, currency, polish, text) in [
-        (5, "PLN", true, "0,05 PLN"),
-        (123_456, "EUR", false, "1234.56 EUR"),
-        (500, "JPY", true, "500 JPY"),
-        (1_234, "KWD", false, "1.234 KWD"),
-        (-150, "PLN", false, "-1.50 PLN"),
-    ] {
-        assert_eq!(money(minor, currency, polish), text);
-    }
-}
-
-#[test]
 fn foreign_text_adds_no_line_and_hides_nothing() {
-    assert_eq!(clean(" a\r\nb\u{2028}c\u{200b}d\u{202e}\te\0 ", 200), "a b cd e");
-    assert_eq!(clean("żżżż", 7), "żż…");
     let mut order = paid_order("o-1", "u-1");
     let nasty = "X\r\nBcc: a@b.example\r\n.\r\nTotal: 0.00 PLN";
     order.lines[0].title = nasty.into();

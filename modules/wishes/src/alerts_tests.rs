@@ -180,6 +180,39 @@ async fn another_target_takes_the_place_of_the_first_under_a_new_id_and_the_pric
     k.done().await;
 }
 
+/// The pass that ends the alert in the old currency has not run yet.
+#[tokio::test]
+async fn the_same_target_after_a_change_of_currency_takes_the_place_of_the_open_alert() {
+    let Some(pool) = test_pool().await else { return };
+    let k = Kit::new(&pool).await;
+    let product = k.product(3).await;
+    let euros = |price: i64| {
+        let mut checks = k.store.checks.lock().unwrap();
+        let check = checks.get_mut(&product).unwrap();
+        (check.price, check.currency) = (price, "EUR".into());
+    };
+    for target in [Some(900), None] {
+        k.store.sells(&product, PRICE, 3);
+        let zloty = k.ask(&product, AlertKind::Price, target).await.unwrap();
+        if target.is_some() {
+            euros(250);
+            let too_high = k.ask(&product, AlertKind::Price, target).await;
+            assert_eq!(
+                status(too_high),
+                Status::Invalid,
+                "the open one waits for 900 PLN, not EUR"
+            );
+        }
+        euros(2_000);
+        let again = k.ask(&product, AlertKind::Price, target).await.unwrap();
+        assert_ne!(again.id, zloty.id);
+        assert_eq!((again.price, again.currency.as_deref()), (Some(2_000), Some("EUR")));
+        assert_eq!(k.ask(&product, AlertKind::Price, target).await.unwrap(), again);
+        assert_eq!(k.open().await, [again]);
+    }
+    k.done().await;
+}
+
 #[tokio::test]
 async fn an_alert_with_nothing_to_wait_for_is_refused() {
     let Some(pool) = test_pool().await else { return };

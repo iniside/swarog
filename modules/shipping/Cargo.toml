@@ -37,6 +37,8 @@ metrics = { workspace = true }
 prometheus = { workspace = true }
 # The zero-width and direction characters an address may not hold.
 invisiblechars = { workspace = true }
+# How a mail writes foreign text and amounts, the same as for wishes.
+mailtext = { workspace = true }
 # What counts as one email address, the same as for accounts and mail.
 emailaddress = { workspace = true }
 # The setting of the shop's public address, the same as for wishes.

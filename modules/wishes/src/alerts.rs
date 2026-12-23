@@ -1,7 +1,9 @@
 //! The user's alerts: asking for one, reading and stopping their own, and stopping all of them by the link of an
 //! alert mail. The price and the stock are asked of `store` before the user's lock is taken.
 
+use base64::Engine as _;
 use opsapi::{Error, Identity};
+use rand::RngCore as _;
 use sha2::{Digest, Sha256};
 use storeapi::ProductCheck;
 use wishesapi::{Alert, AlertKind, MyAlerts, MAX_ALERTS};
@@ -12,7 +14,7 @@ use crate::service::{account_deleted, caller, internal, no_product, uuid_key, Se
 /// The shop's public address, which the links in the alert mails start with.
 pub(crate) const SHOP_BASE_URL_ENV: &str = "WISHES_SHOP_BASE_URL";
 
-/// 32 random bytes in base64url without padding.
+/// The length of [`new_stop_token`].
 const STOP_TOKEN_BYTES: usize = 43;
 
 const MY_ALERTS_SQL: &str = "SELECT id, product_id, kind, target, asked_price, currency, \
@@ -54,7 +56,7 @@ fn kind_text(kind: AlertKind) -> &'static str {
     }
 }
 
-fn parse_kind(text: &str) -> Result<AlertKind, Error> {
+pub(crate) fn parse_kind(text: &str) -> Result<AlertKind, Error> {
     [AlertKind::Stock, AlertKind::Price]
         .into_iter()
         .find(|kind| kind_text(*kind) == text)
@@ -65,8 +67,15 @@ fn dead_link() -> Error {
     Error::not_found("this link is not valid any more")
 }
 
+/// 32 random bytes in base64url without padding.
+pub(crate) fn new_stop_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
 /// The stored form of a stop token; `None` for a text no token has the shape of.
-fn stop_digest(token: &str) -> Option<Vec<u8>> {
+pub(crate) fn stop_digest(token: &str) -> Option<Vec<u8>> {
     let shaped = token.len() == STOP_TOKEN_BYTES
         && token
             .bytes()
@@ -145,7 +154,10 @@ impl Service {
         }
         let now = self.product_now(&product_id).await?;
         if let Err(refused) = check_waitable(kind, target, &now) {
-            let same = |a: &Alert| a.product_id == product_id && a.kind == kind && a.target == target;
+            let same = |a: &Alert| {
+                let currency = a.currency.as_deref().is_none_or(|c| c == now.currency);
+                a.product_id == product_id && a.kind == kind && a.target == target && currency
+            };
             let open = self.read_my_alerts(identity).await?.items;
             return open.into_iter().find(same).ok_or(refused);
         }

@@ -771,6 +771,8 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("WISHES_SHOP_BASE_URL", "the load run asks for no product alert"),
     ("WISHES_ALERT_READ_SECONDS", "read only with WISHES_SHOP_BASE_URL"),
     ("WISHES_ALERT_DAYS", "the load run asks for no product alert"),
+    ("WISHES_ALERT_MAILS", "read only with WISHES_SHOP_BASE_URL"),
+    ("WISHES_ALERT_MAILS_PER_HOUR", "read only with WISHES_SHOP_BASE_URL"),
 ];
 
 /// The run-specific values of the native server env.

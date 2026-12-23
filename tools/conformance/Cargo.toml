@@ -42,6 +42,7 @@ groupsapi = { workspace = true }
 inventory = { workspace = true }
 mail = { workspace = true }
 mailevents = { workspace = true }
+opsapi = { workspace = true }
 match_module = { workspace = true }
 notifications = { workspace = true }
 notificationsapi = { workspace = true }

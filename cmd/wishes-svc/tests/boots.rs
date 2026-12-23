@@ -1,6 +1,6 @@
 //! The real wishes-svc binary against an empty database of its own: it migrates, gets ready once it reaches
-//! the edge of its `store` and answers over its own edge, as gateway-svc calls it. Its subscriptions take
-//! the deletion and purge events from the log.
+//! the edges of its `store` and `accounts` and answers over its own edge, as gateway-svc calls it. Its subscriptions take
+//! the deletion and purge events from the log, and a met alert ends as one request for a mail in it.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use bus::AnyTx;
 use opsapi::{Caller, Identity};
-use store::{LAMP, LAMP_BLUE, PRICE};
+use store::{LAMP, LAMP_BLUE, PIECES, PRICE};
 use wishesapi::{AlertKind, Alerts, ImportAnswer, Wishlist};
 
+mod contacts;
 mod store;
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
@@ -51,7 +52,14 @@ fn free_udp_port() -> u16 {
         .port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr, dsn: &str) -> SvcProcess {
+fn spawn_svc(
+    dir: &Path,
+    http_port: u16,
+    edge_port: u16,
+    store: SocketAddr,
+    accounts: SocketAddr,
+    dsn: &str,
+) -> SvcProcess {
     let log = dir.join("wishes.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -62,7 +70,9 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr, dsn:
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
         .env("STORE_EDGE_ADDR", store.to_string())
+        .env("ACCOUNTS_EDGE_ADDR", accounts.to_string())
         .env("WISHES_SHOP_BASE_URL", "https://shop.example/kovan/")
+        .env("WISHES_ALERT_READ_SECONDS", "1")
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -118,7 +128,7 @@ async fn wait_true(pool: &sqlx::PgPool, sql: &'static str, what: &str, svc: &Svc
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted_user() {
+async fn wishes_svc_keeps_a_list_mails_a_met_alert_over_the_edges_and_purges_a_deleted_user() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -144,7 +154,15 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
     .expect("write dev ca");
     let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
     let store = store::listen(&ca);
-    let mut svc = spawn_svc(&dir, http_port, edge_port, store.local_addr(), &dsn);
+    let accounts = contacts::listen(&ca);
+    let mut svc = spawn_svc(
+        &dir,
+        http_port,
+        edge_port,
+        store.local_addr(),
+        accounts.local_addr(),
+        &dsn,
+    );
     wait_ready(&mut svc, http_port).await;
 
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -232,6 +250,23 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
     .unwrap();
     assert_eq!(left, (vec!["bob".to_string()], 0));
     wait_ready(&mut svc, http_port).await;
+
+    PIECES.store(1, std::sync::atomic::Ordering::SeqCst);
+    let sql = "SELECT EXISTS (SELECT 1 FROM asyncevents.events WHERE topic = 'mail.send_requested')";
+    wait_true(&pool, sql, "the mail of the met alert", &svc).await;
+    let mails: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = 'mail.send_requested'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!((mails.len(), mails[0]["to"].as_str()), (1, Some("bob@mail.example")));
+    assert_eq!(open("bob").await, 0);
+    let body = mails[0]["body"].as_str().unwrap();
+    let (_, link) = body.split_once("/#/stop-alerts?token=").expect("a stop link");
+    let token = link.lines().next().unwrap();
+    alerts.stop_alerts_by_link(token.to_string()).await.unwrap();
+    let log = svc.log_text();
+    assert!(!log.contains(token) && !log.contains("mail.example"), "{log}");
 
     drop(svc);
     pool.close().await;

@@ -5,9 +5,11 @@
 use storeapi::{Order, OrderLine, MAX_CART_LINES, MAX_DELIVERY_NAME_BYTES, MAX_TITLE_BYTES};
 use url::Url;
 
+pub(crate) use mailtext::{clean, minor_digits, money};
+
 use crate::order_mail::MailKind;
 
-/// Byte cap on an order number, an order id, a tracking number and a currency in a mail.
+/// Byte cap on an order number, an order id and a tracking number in a mail.
 const MAX_CODE_BYTES: usize = 128;
 
 /// A subject and a plain-text body.
@@ -17,39 +19,8 @@ pub(crate) struct Mail {
     pub(crate) body: String,
 }
 
-/// `text` on one line, with no character a reader cannot see, cut to `cap` bytes.
-pub(crate) fn clean(text: &str, cap: usize) -> String {
-    let seen: String = text
-        .chars()
-        .filter_map(|c| match c {
-            c if c.is_control() || c.is_whitespace() => Some(' '),
-            c if invisiblechars::is_invisible(c) => None,
-            c => Some(c),
-        })
-        .collect();
-    let line = seen.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.len() <= cap {
-        return line;
-    }
-    let mut end = cap.saturating_sub('…'.len_utf8());
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", line[..end].trim_end())
-}
-
 fn code(text: &str) -> String {
     clean(text, MAX_CODE_BYTES)
-}
-
-/// The page of the order in the shop at `shop`, whose path may lack the trailing slash.
-pub(crate) fn order_link(shop: &Url, order_id: &str) -> String {
-    let mut link = shop.clone();
-    if !link.path().ends_with('/') {
-        link.set_path(&format!("{}/", shop.path()));
-    }
-    link.set_fragment(Some(&format!("/orders/{order_id}")));
-    link.to_string()
 }
 
 /// How a mail names the order.
@@ -59,7 +30,7 @@ pub(crate) fn order_name(order: &Order) -> String {
 
 /// The end of every mail: where the order is, for a reader who may not be its buyer.
 pub(crate) fn order_page(shop: &Url, order_id: &str, polish: bool) -> String {
-    let link = order_link(shop, order_id);
+    let link = shopaddress::page(shop, &format!("orders/{order_id}"));
     if polish {
         format!(
             "Stronę zamówienia otworzysz tutaj:\n{link}\n\n\
@@ -73,33 +44,6 @@ pub(crate) fn order_page(shop: &Url, order_id: &str, polish: bool) -> String {
              If this is not your order, ignore this message.\n"
         )
     }
-}
-
-/// How many digits of an amount follow the decimal mark: the ISO 4217 minor units the shop's pages use
-/// (`UILayout/shop/src/lib/money.ts`).
-pub(crate) fn minor_digits(currency: &str) -> u32 {
-    match currency {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "UYI" | "VND"
-        | "VUV" | "XAF" | "XOF" | "XPF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
-        "CLF" | "UYW" => 4,
-        _ => 2,
-    }
-}
-
-/// An amount in minor units of `currency`, with a decimal comma in Polish.
-pub(crate) fn money(minor: i128, currency: &str, polish: bool) -> String {
-    let digits = minor_digits(currency);
-    let unit = 10u128.pow(digits);
-    let sign = if minor < 0 { "-" } else { "" };
-    let abs = minor.unsigned_abs();
-    let currency = code(currency);
-    if digits == 0 {
-        return format!("{sign}{abs} {currency}");
-    }
-    let mark = if polish { ',' } else { '.' };
-    let width = digits as usize;
-    format!("{sign}{}{mark}{:0width$} {currency}", abs / unit, abs % unit)
 }
 
 fn lines(order: &Order, polish: bool) -> String {

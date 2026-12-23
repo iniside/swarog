@@ -1,4 +1,4 @@
-use crate::{from_env, parse};
+use crate::{from_env, page, parse};
 
 #[test]
 fn it_is_an_absolute_web_address_or_nothing() {
@@ -26,6 +26,21 @@ fn it_is_an_absolute_web_address_or_nothing() {
     ] {
         let e = parse("SHOP", bad).unwrap_err();
         assert!(e.starts_with("invalid SHOP: ") && !e.contains("secret"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_link_keeps_the_path_of_the_shop() {
+    for (base, link) in [
+        ("https://shop.example", "https://shop.example/#/orders/o-1"),
+        ("https://shop.example/kovan", "https://shop.example/kovan/#/orders/o-1"),
+        ("https://shop.example/kovan/", "https://shop.example/kovan/#/orders/o-1"),
+        (
+            "http://localhost:8080/a%20b/c",
+            "http://localhost:8080/a%20b/c/#/orders/o-1",
+        ),
+    ] {
+        assert_eq!(page(&base.parse().unwrap(), "orders/o-1"), link, "{base}");
     }
 }
 

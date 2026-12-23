@@ -253,8 +253,10 @@ members = [
     "shared/invisible-chars",
     # What counts as one email address, used by the accounts, mail and shipping modules.
     "shared/email-address",
-    # The setting of the shop's public address, read by the shipping and wishes modules.
+    # The setting of the shop's public address and the links to its pages, used by the shipping and wishes modules.
     "shared/shop-address",
+    # Foreign text and amounts as the shop's mails write them, used by the shipping and wishes modules.
+    "shared/mail-text",
     # Path patterns (syntax and matching), used by the tracker CLI and the tracker module.
     "shared/path-patterns",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
@@ -538,6 +540,7 @@ sealing = { path = "shared/sealing" }
 invisiblechars = { path = "shared/invisible-chars" }
 emailaddress = { path = "shared/email-address" }
 shopaddress = { path = "shared/shop-address" }
+mailtext = { path = "shared/mail-text" }
 pathpatterns = { path = "shared/path-patterns" }
 globset = { version = "0.4.22", default-features = false }
 reviewapi = { path = "api/review/api" }
