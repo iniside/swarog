@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
-| `opinions` (`modules/opinions`) | Product reviews; so far a customer, a guest too, reads, writes and deletes their own review of a product they received, and nobody can accept one yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
+| `opinions` (`modules/opinions`) | Product reviews; so far a customer, a guest too, reads, writes and deletes their own review of a product they received, and nobody can accept one yet; the "verified purchase" mark follows refunds and a deleted user's reviews go; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -700,12 +700,24 @@ webhook signing secret on Shop → Payment providers → Stripe (test mode); poi
 passthrough `STORE_HTTP_ADDR` must be set on gateway-svc. The admin forms for secrets are plain text fields, not
 masked (SWG-525).
 
+## The "verified purchase" mark of a review
+
+Every save, `store.order_refunded` and `store.partial_refund_settled` record a check in `opinions`
+(`modules/opinions/src/checks.rs`). Its workers ask `store` whether the user still has a delivered piece that was not
+refunded and set the mark to the answer, either way, since a refund can fail after it was made and the other way round.
+While `store` is away, or too old to know the question, the check waits, 5 seconds at first and at most 15 minutes,
+and the mark stays as it was. The checks that wait are the rows of `opinions.refund_checks` (by order) and
+`opinions.review_checks` (by review), with `attempts` and `last_error`.
+
 ## Personal data
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
   user's addresses, those of the orders with their emails and languages and those of the address book, and the user's
   mail jobs, and the note and the operator's texts of the user's returns; shipment status rows stay, and so do a
   return's lines, states and amounts (`modules/shipping/src/lib.rs:1-5`).
+- `opinions` stores the reviews with their signatures. `user.deleted` plants a tombstone, from which on the user's
+  reviews are neither read by them nor written, and the shared `user-purge` sweep deletes the reviews with their texts,
+  stars and replies and recounts the products (`modules/opinions/src/purge.rs`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

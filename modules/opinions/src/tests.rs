@@ -36,12 +36,14 @@ impl Orders for NoStore {
 }
 
 async fn author(pool: &PgPool) -> Arc<dyn Author> {
-    author_over(pool, Arc::new(NoStore)).await
+    author_over(pool, Arc::new(NoStore)).await.1
 }
 
-/// The module registered, migrated and wired over this `store`; the capability it provides.
-pub(crate) async fn author_over(pool: &PgPool, orders: Arc<dyn Orders>) -> Arc<dyn Author> {
-    let ctx = Context::with_db(pool.clone());
+/// The module registered, migrated and wired over this `store`, its workers not started; its service and
+/// the capability it provides.
+pub(crate) async fn author_over(pool: &PgPool, orders: Arc<dyn Orders>) -> (Arc<crate::Service>, Arc<dyn Author>) {
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     ctx.registry()
         .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders);
     let m = OpinionsModule::new();
@@ -49,8 +51,10 @@ pub(crate) async fn author_over(pool: &PgPool, orders: Arc<dyn Orders>) -> Arc<d
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
     assert_eq!(ctx.contributions(opsapi::SLOT).len(), 3);
-    ctx.registry()
-        .require::<dyn Author>(opinionsapi::author_rpc::REGISTRY_KEY)
+    let author = ctx
+        .registry()
+        .require::<dyn Author>(opinionsapi::author_rpc::REGISTRY_KEY);
+    (m.svc(), author)
 }
 
 pub(crate) async fn uuid(pool: &PgPool) -> String {

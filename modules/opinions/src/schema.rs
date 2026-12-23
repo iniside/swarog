@@ -1,6 +1,7 @@
 //! Schema `opinions`, laid out for the whole reviews plan, and the rules every writer of it keeps.
 //! A writer takes the user's lock (`opinions.lock_user`), then the `reviews` row, then the totals of the
-//! product. `opinions.save_review` and `opinions.delete_review` are the author's writes.
+//! product. `opinions.save_review` and `opinions.delete_review` are the author's writes. One that needs
+//! several of a kind takes all the users first and the products last, sorted by id.
 //!
 //! - `reviews`: one row per user and product, whatever its state. `last_version` numbers the versions
 //!   the author sent; a review deleted and written again is a new `id`, so an operator's id and version
@@ -12,8 +13,8 @@
 //!   `sent_at` are the operator's queue.
 //! - `replies`: the shop's one answer to a review; `revision` is what an operator saw when changing it.
 //! - `refund_checks`: an order whose refund was reported, kept also when none of its products has a
-//!   review. The event does not name the user, so a worker asks `store` for the order's owner and adds
-//!   `review_checks` for that user's reviews of its products.
+//!   review. A worker asks `store` for the order's owner and adds `review_checks` for all reviews of that
+//!   user.
 //! - `review_checks`: a review whose mark has to be asked of `store` again. Every save adds one in its
 //!   own transaction: a refund between the answer the save relied on and its commit finds no review to
 //!   mark, and the check, asked after the commit, sees it.
@@ -25,8 +26,8 @@
 //!   lock its totals change under, and it stays at zero reviews: `revision` never restarts. Whoever
 //!   changes what is public calls `opinions.recount_product` in the same transaction, after the change.
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
-//!   nothing is stored for them afterwards. The sweep deletes their `reviews`, which takes the versions,
-//!   replies and checks along, and their `daily_changes`.
+//!   nothing is stored for them afterwards, and by a read of the user's own reviews. The sweep deletes
+//!   their `reviews`, which takes the versions, replies and checks along, and their `daily_changes`.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
@@ -137,6 +138,13 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION opinions.request_review_check(p_review text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	INSERT INTO opinions.review_checks (review_id) VALUES (p_review)
+	ON CONFLICT (review_id) DO UPDATE
+	   SET token = excluded.token, attempts = 0, next_attempt_at = excluded.next_attempt_at, last_error = NULL
+$$;
+
 -- o_outcome is 'saved', 'purged' or 'limit'; the other columns are set only when saved. A call that
 -- waited for the lock past midnight counts on the newer day.
 CREATE OR REPLACE FUNCTION opinions.save_review(
@@ -170,9 +178,7 @@ BEGIN
 	INSERT INTO opinions.review_versions (review_id, version, stars, body, signature, language, sent_at)
 	VALUES (v_review, o_version, p_stars, p_body, p_signature, p_language, clock_timestamp())
 	RETURNING sent_at INTO o_sent_at;
-	INSERT INTO opinions.review_checks (review_id) VALUES (v_review)
-	ON CONFLICT (review_id) DO UPDATE
-	   SET token = excluded.token, attempts = 0, next_attempt_at = excluded.next_attempt_at, last_error = NULL;
+	PERFORM opinions.request_review_check(v_review);
 	o_outcome := 'saved';
 	RETURN NEXT;
 END;
@@ -196,6 +202,70 @@ BEGIN
 	IF v_public THEN
 		PERFORM opinions.recount_product(p_product);
 	END IF;
+END;
+$$;
+
+-- Turns the check of an order into checks of its owner's reviews. False when the refund was reported again
+-- since the worker asked: the newer request stays. A save that is not committed yet is not among the
+-- reviews, but its own check asks after its commit.
+CREATE OR REPLACE FUNCTION opinions.close_refund_check(p_order text, p_token text, p_owner text) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM opinions.lock_user(p_owner);
+	DELETE FROM opinions.refund_checks WHERE order_id = p_order AND token = p_token;
+	IF NOT FOUND THEN
+		RETURN false;
+	END IF;
+	PERFORM opinions.request_review_check(id) FROM opinions.reviews WHERE user_id = p_owner;
+	RETURN true;
+END;
+$$;
+
+-- Sets the mark to the answer of store. False when a newer check was requested since the worker asked, or
+-- the review is gone.
+CREATE OR REPLACE FUNCTION opinions.close_review_check(
+	p_user text, p_review text, p_token text, p_received boolean) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM opinions.lock_user(p_user);
+	DELETE FROM opinions.review_checks WHERE review_id = p_review AND token = p_token;
+	IF NOT FOUND THEN
+		RETURN false;
+	END IF;
+	UPDATE opinions.reviews SET verified = p_received WHERE id = p_review AND verified <> p_received;
+	RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION opinions.plant_purged_user(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT opinions.lock_user(p_user);
+	INSERT INTO opinions.purged_users (user_id) VALUES (p_user) ON CONFLICT (user_id) DO NOTHING
+$$;
+
+-- Deletes what is left of at most p_limit deleted users. The locks are taken kind by kind, and the totals
+-- in the order of their products, so no writer of one review waits in a circle with it.
+CREATE OR REPLACE FUNCTION opinions.sweep_purged_users(p_limit bigint) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_users    text[];
+	v_products text[];
+	v_one      text;
+BEGIN
+	v_users := ARRAY(SELECT user_id FROM opinions.purged_users WHERE swept_at IS NULL
+	                  ORDER BY user_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
+	FOREACH v_one IN ARRAY v_users LOOP
+		PERFORM opinions.lock_user(v_one);
+	END LOOP;
+	v_products := ARRAY(SELECT DISTINCT r.product_id FROM opinions.reviews r
+	                      JOIN opinions.review_versions v ON v.review_id = r.id AND v.state = 'published'
+	                     WHERE r.user_id = ANY (v_users) AND r.hidden_at IS NULL ORDER BY r.product_id);
+	DELETE FROM opinions.reviews WHERE user_id = ANY (v_users);
+	DELETE FROM opinions.daily_changes WHERE user_id = ANY (v_users);
+	FOREACH v_one IN ARRAY v_products LOOP
+		PERFORM opinions.recount_product(v_one);
+	END LOOP;
+	UPDATE opinions.purged_users SET swept_at = now() WHERE user_id = ANY (v_users);
 END;
 $$;
 "#;

@@ -3,20 +3,24 @@
 //! `store`, which alone knows who received a product, and nothing requires this one.
 //!
 //! `Author` is the author's side: they read, write and delete their own review, a guest like a signed-in
-//! customer. The tables, and the rules each writer of them keeps, are described in `schema`; `links`
+//! customer. `store.order_refunded` and `store.partial_refund_settled` have the "verified purchase" mark
+//! checked again (`checks`), and `user.deleted` takes the user's reviews away (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`; `links`
 //! tells which texts hold a link.
 
+mod checks;
 #[doc(hidden)]
 pub mod conformance;
 mod links;
 mod mine;
+mod purge;
 mod schema;
 mod service;
+mod worker;
 mod write;
 
 pub(crate) use service::Service;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
@@ -26,6 +30,7 @@ use storeapi::Orders;
 #[derive(Default)]
 pub struct OpinionsModule {
     svc: OnceLock<Arc<Service>>,
+    workers: Mutex<Vec<worker::Worker>>,
 }
 
 impl OpinionsModule {
@@ -72,6 +77,43 @@ impl Module for OpinionsModule {
         let _ = svc
             .orders
             .set(ctx.registry().require::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY));
+
+        ctx.bus().on_tx(
+            checks::ORDER_REFUNDED_SUB,
+            &storeevents::ORDER_REFUNDED,
+            |mut delivery, e: storeevents::OrderRefunded| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    checks::record_refund(conn, &e.order_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            checks::PARTIAL_REFUND_SETTLED_SUB,
+            &storeevents::PARTIAL_REFUND_SETTLED,
+            |mut delivery, e: storeevents::PartialRefundSettled| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    checks::record_refund(conn, &e.order_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            purge::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::plant_purged_user(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx_raw(
+            purge::PURGE_SWEEP_SUB,
+            schedulerevents::FIRED.topic(),
+            Arc::new(purge::PurgeSweepHandler),
+        );
+
         for op in opinionsapi::author_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -84,7 +126,30 @@ impl Module for OpinionsModule {
         ctx.contribute(opsapi::DESCRIBE_SLOT, opinionsrpc::author_rpc::describe());
         Ok(())
     }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let (refunds, reviews) = (self.svc(), self.svc());
+        *self.workers.lock().unwrap() = vec![
+            worker::Worker::spawn("refund check", move || {
+                let svc = refunds.clone();
+                async move { svc.drain_refund_checks(checks::BATCH, None).await }
+            }),
+            worker::Worker::spawn("review check", move || {
+                let svc = reviews.clone();
+                async move { svc.drain_review_checks(checks::BATCH, None).await }
+            }),
+        ];
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        futures::future::join_all(workers.into_iter().map(worker::Worker::stop)).await;
+        Ok(())
+    }
 }
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

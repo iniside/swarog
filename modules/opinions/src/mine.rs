@@ -47,7 +47,8 @@ const MY_REVIEW_SQL: &str = concat!(
        LEFT JOIN opinions.review_versions p ON p.review_id = r.id AND p.state = 'published' \
        LEFT JOIN opinions.review_versions s ON s.review_id = r.id AND s.state <> 'published' \
        LEFT JOIN opinions.replies a ON a.review_id = r.id \
-      WHERE r.user_id = $1 AND r.product_id = $2"
+      WHERE r.user_id = $1 AND r.product_id = $2 \
+        AND NOT EXISTS (SELECT 1 FROM opinions.purged_users WHERE user_id = $1)"
 );
 
 impl Service {

@@ -92,19 +92,14 @@ fn check(draft: ReviewDraft) -> Result<Checked, Error> {
 impl Service {
     /// Asks `store` whether the user received the product. Every error, `NotFound` from a `store` that
     /// does not know the method included, is one to try again.
-    async fn received(&self, user: &str, product_id: &str) -> Result<bool, Error> {
-        let try_again = |why: String| {
-            tracing::warn!(error = %why, "opinions: store did not tell whether the product was received");
-            Error::unavailable("the purchase could not be checked, try again in a moment")
-        };
+    pub(crate) async fn received(&self, user: &str, product_id: &str) -> Result<bool, Error> {
         let answer = self
             .orders()?
             .received_products(user.to_owned(), vec![product_id.to_owned()])
-            .await
-            .map_err(|e| try_again(e.to_string()))?;
+            .await?;
         match answer.as_slice() {
             [one] if one.product_id == product_id => Ok(one.received),
-            _ => Err(try_again("the answer is not about the product".into())),
+            _ => Err(Error::unavailable("the answer of store is not about the product")),
         }
     }
 
@@ -117,7 +112,11 @@ impl Service {
         let user = caller(identity, "write a review")?;
         let review = check(draft)?;
         let product_id = product_key(&product_id).ok_or_else(not_received)?;
-        if !self.received(user, &product_id).await? {
+        let received = self.received(user, &product_id).await.map_err(|e| {
+            tracing::warn!(error = %e, "opinions: store did not tell whether the product was received");
+            Error::unavailable("the purchase could not be checked, try again in a moment")
+        })?;
+        if !received {
             return Err(not_received());
         }
         let row: SavedRow = sqlx::query_as(SAVE_SQL)

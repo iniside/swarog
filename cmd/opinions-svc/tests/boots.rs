@@ -1,6 +1,7 @@
 //! The real opinions-svc binary against the test database: ready once it reaches the edge of its
 //! `store` peer, here a server that knows no method, it answers `opinions.myReview` over its own edge,
-//! as gateway-svc calls it, and refuses a save as one to try again.
+//! as gateway-svc calls it, and refuses a save as one to try again. Its subscriptions take the refund and
+//! deletion events from the log, and a refund's check waits while the store cannot answer it.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -92,10 +93,79 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
     }
 }
 
+/// Appends one of each event the process subscribes to; the fire is the last one.
+async fn emit_events(pool: &sqlx::PgPool, orders: &[String; 2], user: &str) {
+    use bus::AnyTx;
+    use storeevents::{OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason};
+    let transport = asyncevents::testing::transport(pool.clone());
+    let bus = bus::Bus::with_transport(transport.handle());
+    let whole = OrderRefunded {
+        order_id: orders[0].clone(),
+        reason: RefundReason::Refund,
+        lines: Vec::new(),
+    };
+    let part = PartialRefundSettled {
+        refund_id: "r".into(),
+        key: "k".into(),
+        order_id: orders[1].clone(),
+        user_id: user.into(),
+        outcome: PartialRefundOutcome::Failed,
+        currency: "PLN".into(),
+        lines_amount: 1,
+        delivery_amount: 0,
+        lines: Vec::new(),
+    };
+    let deleted = accountsevents::UserDeleted {
+        user_id: user.into(),
+        handle: "Gone#0000".into(),
+    };
+    let fire = schedulerevents::Fired {
+        name: schedulerevents::schedule_names::USER_PURGE.into(),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &storeevents::ORDER_REFUNDED, &whole)
+        .await
+        .unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &storeevents::PARTIAL_REFUND_SETTLED, &part)
+        .await
+        .unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    wait_true(
+        pool,
+        "SELECT EXISTS (SELECT 1 FROM opinions.purged_users WHERE user_id = $1)",
+        user,
+        "the tombstone",
+    )
+    .await;
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &schedulerevents::FIRED, &fire)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn wait_true(pool: &sqlx::PgPool, sql: &'static str, id: &str, what: &str) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while !sqlx::query_scalar::<_, bool>(sql)
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "{what} did not come within {BOOT_HANG_GUARD:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_ask() {
     let Some(pool) = testdb::test_pool().await else { return };
-    drop(pool);
     let dir = std::env::temp_dir().join(format!("opinions-svc-boots-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mk temp dir");
     let ca = edge::DevCA::generate().expect("dev ca");
@@ -139,6 +209,40 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
     );
     let answer = author.delete_review(nobody, product).await.map_err(|e| e.msg);
     assert_eq!(answer, Ok(()), "log:\n{}", svc.log_text());
+
+    let mut ids: Vec<String> = sqlx::query_scalar("SELECT gen_random_uuid()::text FROM generate_series(1, 3)")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let deleted = ids.pop().unwrap();
+    let orders: [String; 2] = ids.try_into().unwrap();
+    emit_events(&pool, &orders, &deleted).await;
+    for order in &orders {
+        let sql = "SELECT EXISTS (SELECT 1 FROM opinions.refund_checks \
+                    WHERE order_id = $1 AND attempts > 0 AND last_error IS NOT NULL)";
+        wait_true(&pool, sql, order, "a check that store could not answer").await;
+    }
+    let sql = "SELECT EXISTS (SELECT 1 FROM opinions.purged_users WHERE user_id = $1 AND swept_at IS NOT NULL)";
+    wait_true(&pool, sql, &deleted, "the sweep").await;
+    wait_ready(&mut svc, http_port).await;
     drop(svc);
+    for order in &orders {
+        sqlx::query("DELETE FROM opinions.refund_checks WHERE order_id = $1")
+            .bind(order)
+            .execute(&pool)
+            .await
+            .unwrap();
+        asyncevents::testing::cleanup_events(&pool, "order_id", order)
+            .await
+            .unwrap();
+    }
+    sqlx::query("DELETE FROM opinions.purged_users WHERE user_id = $1")
+        .bind(&deleted)
+        .execute(&pool)
+        .await
+        .unwrap();
+    asyncevents::testing::cleanup_events(&pool, "user_id", &deleted)
+        .await
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

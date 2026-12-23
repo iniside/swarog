@@ -3680,17 +3680,25 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 name = "opinions"
 version = "0.1.0"
 dependencies = [
+ "accountsevents",
  "anyhow",
  "async-trait",
+ "asyncevents",
+ "bus",
  "edge",
+ "futures",
  "invisiblechars",
  "lifecycle",
  "opinionsapi",
  "opinionsrpc",
  "opsapi",
  "registry",
+ "schedulerevents",
+ "serde",
+ "serde_json",
  "sqlx",
  "storeapi",
+ "storeevents",
  "testdb",
  "tokio",
  "tracing",
@@ -3701,8 +3709,11 @@ dependencies = [
 name = "opinions-svc"
 version = "0.1.0"
 dependencies = [
+ "accountsevents",
  "anyhow",
  "app",
+ "asyncevents",
+ "bus",
  "edge",
  "lifecycle",
  "metrics",
@@ -3712,6 +3723,9 @@ dependencies = [
  "opsapi",
  "remote",
  "reqwest",
+ "schedulerevents",
+ "sqlx",
+ "storeevents",
  "storerpc",
  "testdb",
  "tokio",
