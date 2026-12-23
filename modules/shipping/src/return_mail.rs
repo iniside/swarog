@@ -1,4 +1,4 @@
-//! The mails about a return: accepted, rejected and refunded. A job is queued in the transaction of the move it tells
+//! The mails a return has at most one of: accepted, rejected and, per press of the refund, refunded. A job is queued in the transaction of the move it tells
 //! about, under the user's lock, so none is stored for a deleted user. Order mail's settings turn these on too.
 
 use async_trait::async_trait;
@@ -37,13 +37,25 @@ SELECT r.id, $2, 0 FROM shipping.returns r \
 ON CONFLICT (return_id, kind, press) DO NOTHING";
 
 /// Made again before its mail went out, a refund renews the job: a worker that saw it failed then holds an old lease and
-/// cannot close it.
+/// cannot close it. Once that mail is sent, a notice is queued when store's word is not the last one the customer got.
 const QUEUE_REFUND_SQL: &str = "\
+WITH word AS ( \
+  SELECT x.return_id, x.press, x.generation, CASE x.state WHEN 'made' THEN 'refunded' ELSE 'refund_failed' END AS kind \
+    FROM shipping.return_refunds x JOIN shipping.returns r ON r.id = x.return_id \
+   WHERE x.request_key = $1 AND r.order_id = $2 AND x.state IN ('made', 'failed') \
+     AND NOT EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = r.user_id) \
+), notice AS ( \
+  INSERT INTO shipping.return_notice_jobs (return_id, kind, press, turn) \
+  SELECT w.return_id, w.kind, w.press, w.generation \
+    FROM word w JOIN shipping.return_mail_jobs m \
+      ON m.return_id = w.return_id AND m.kind = 'refunded' AND m.press = w.press AND m.state = 'sent' \
+   WHERE w.kind <> COALESCE((SELECT n.kind FROM shipping.return_notice_jobs n \
+                              WHERE n.return_id = w.return_id AND n.press = w.press AND n.state = 'sent' \
+                              ORDER BY n.turn DESC LIMIT 1), 'refunded') \
+  ON CONFLICT (return_id, kind, press, turn) DO NOTHING \
+) \
 INSERT INTO shipping.return_mail_jobs AS j (return_id, kind, press) \
-SELECT x.return_id, 'refunded', x.press \
-  FROM shipping.return_refunds x JOIN shipping.returns r ON r.id = x.return_id \
- WHERE x.request_key = $1 AND r.order_id = $2 AND x.state = 'made' \
-   AND NOT EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = r.user_id) \
+SELECT w.return_id, w.kind, w.press FROM word w WHERE w.kind = 'refunded' \
 ON CONFLICT (return_id, kind, press) DO UPDATE \
    SET state = 'pending', generation = j.generation + 1, next_attempt_at = now(), last_error = NULL, \
        created_at = now(), updated_at = now() \
@@ -51,7 +63,10 @@ ON CONFLICT (return_id, kind, press) DO UPDATE \
 
 /// The text of a press is that of the operator's change to 'refund_asked' with the same number.
 const FACTS_SQL: &str = "\
-SELECT r.state, r.currency, e.email, l.language, t.text, x.state AS refund, x.lines_amount, x.delivery_amount, \
+SELECT r.state, r.currency, e.email, l.language, t.text, x.state AS refund, x.generation AS refund_turn, \
+       x.lines_amount, x.delivery_amount, \
+       (SELECT sum(o.lines_amount + o.delivery_amount)::bigint FROM shipping.return_refunds o \
+         WHERE o.return_id = r.id AND o.state = 'made' AND o.press <> $2) AS other_refunds, \
        COALESCE(x.lines_amount::numeric + x.delivery_amount < r.delivery_price \
                 + (SELECT sum(b.quantity::numeric * b.unit_price) FROM shipping.return_lines b \
                     WHERE b.return_id = r.id), false) AS lower \
@@ -93,7 +108,7 @@ impl ReturnMailKind {
         .ok_or_else(|| internal(format!("unknown return mail {text:?}")))
     }
 
-    /// The mail that tells of an operator's move.
+    /// The mail that tells of an operator's move and of which a return has one; a closing has `queue_closed_mail`.
     pub(crate) fn of(what: ReturnMove) -> Option<ReturnMailKind> {
         match what {
             ReturnMove::Accept => Some(ReturnMailKind::Accepted),
@@ -124,16 +139,56 @@ pub(crate) struct ClaimedReturnMail {
 }
 
 #[derive(sqlx::FromRow)]
-struct Facts {
+pub(crate) struct Facts {
     state: String,
     currency: String,
-    email: Option<String>,
-    language: Option<String>,
+    pub(crate) email: Option<String>,
+    pub(crate) language: Option<String>,
     text: Option<String>,
     refund: Option<String>,
+    pub(crate) refund_turn: Option<i32>,
     lines_amount: Option<i64>,
     delivery_amount: Option<i64>,
+    /// What stands as made by the other presses of the return.
+    other_refunds: Option<i64>,
     lower: bool,
+}
+
+impl Facts {
+    fn amount(&self) -> i128 {
+        i128::from(self.lines_amount.unwrap_or(0)) + i128::from(self.delivery_amount.unwrap_or(0))
+    }
+
+    pub(crate) fn refunded(&self) -> News<'_> {
+        News::Refunded {
+            amount: self.amount(),
+            currency: &self.currency,
+            lower: self.text.as_deref().filter(|_| self.lower),
+        }
+    }
+
+    pub(crate) fn refund_failed(&self) -> News<'_> {
+        News::RefundFailed {
+            amount: self.amount(),
+            currency: &self.currency,
+            others: self.other_refunds.map(i128::from),
+        }
+    }
+}
+
+async fn facts(conn: &mut PgConnection, return_id: &str, press: i32, kind: ReturnMailKind) -> Result<Facts, Error> {
+    sqlx::query_as(FACTS_SQL)
+        .bind(return_id)
+        .bind(press)
+        .bind(kind.told_in())
+        .fetch_one(conn)
+        .await
+        .map_err(internal)
+}
+
+/// What a mail about the refund of a press is written from.
+pub(crate) async fn refund_facts(conn: &mut PgConnection, return_id: &str, press: i32) -> Result<Facts, Error> {
+    facts(conn, return_id, press, ReturnMailKind::Refunded).await
 }
 
 #[async_trait]
@@ -180,13 +235,7 @@ impl MailJob for ClaimedReturnMail {
 
     async fn compose(&self, conn: &mut PgConnection, shop: &Url, order: &Order) -> Result<Composed, Error> {
         let kind = ReturnMailKind::parse(&self.kind)?;
-        let facts: Facts = sqlx::query_as(FACTS_SQL)
-            .bind(&self.return_id)
-            .bind(self.press)
-            .bind(kind.told_in())
-            .fetch_one(conn)
-            .await
-            .map_err(internal)?;
+        let facts = facts(conn, &self.return_id, self.press, kind).await?;
         let text = facts.text.as_deref();
         let news = match kind {
             ReturnMailKind::Accepted if facts.state == "accepted" => News::Accepted { text },
@@ -194,11 +243,7 @@ impl MailJob for ClaimedReturnMail {
             ReturnMailKind::Accepted | ReturnMailKind::Rejected => {
                 return Ok(Composed::Held(Outcome::Closed("the return has moved on")))
             }
-            ReturnMailKind::Refunded if facts.refund.as_deref() == Some("made") => News::Refunded {
-                amount: i128::from(facts.lines_amount.unwrap_or(0)) + i128::from(facts.delivery_amount.unwrap_or(0)),
-                currency: &facts.currency,
-                lower: text.filter(|_| facts.lower),
-            },
+            ReturnMailKind::Refunded if facts.refund.as_deref() == Some("made") => facts.refunded(),
             ReturnMailKind::Refunded => return Ok(Composed::Held(Outcome::Closed("the refund was not made"))),
         };
         let mail = return_mail(&news, shop, facts.language.as_deref(), order);
@@ -228,8 +273,8 @@ impl Service {
         Ok(())
     }
 
-    /// Queues the mail about the refund asked for under `key` if it stands as made, once per press; the caller holds
-    /// the user's lock.
+    /// Queues what the customer is owed about the refund asked for under `key` as it stands: that it was made, once per
+    /// press, and after that mail each change of it. The caller holds the user's lock.
     pub(crate) async fn queue_refund_mail(
         &self,
         conn: &mut PgConnection,

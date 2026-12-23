@@ -550,7 +550,7 @@ checkout with the total shown, sets the address with the email and begins the pa
   `SHIPPING_SHOP_BASE_URL`, the same in every process that hosts shipping. Changes from before it was set are not mailed.
 - **Turning it off.** Unset it and restart those processes. No job is added and none is sent. The waiting jobs stay, the purge of a deleted user still
   removes theirs, and once the setting is back the ones still true are sent, however old. To drop them instead, run
-  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off, and the same on `shipping.return_mail_jobs`.
+  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off, and the same on `shipping.return_mail_jobs` and `shipping.return_notice_jobs`.
 
 #### The mails about a return
 
@@ -562,15 +562,20 @@ the same hourly limit and metrics (`modules/shipping/src/mail_job.rs`).
 | `accepted` | The operator accepts the return | The operator's text on how and where to send the parcel | Once the return has left `accepted` or the payment was given back, so nobody is told to send a parcel that is no longer awaited |
 | `rejected` | The operator rejects it | The reason | |
 | `refunded` | `store.partial_refund_settled` with `made` | The amount of that event, for the products and the delivery together; the operator's text when it is lower than both cost | While that refund does not stand as made |
+| `closed` | The operator closes an accepted or received return, each time it is closed | The reason | Once the return has left that closing: a refund made after all takes it out of `closed` |
+| `refund-failed` | `store.partial_refund_settled` with `failed`, when the last mail about that refund said it was made | That this refund, with its amount, has failed; what other refunds of the same return stand; no date | Once the refund stands otherwise, or the whole payment was refunded or charged back |
 
 - **One mail per press.** A job is a row of `shipping.return_mail_jobs` by return, kind and press of the refund, written in the transaction of the
-  move. A refund that failed before its mail closes the job, and `made` later opens it again. One that failed after its mail sends nothing: neither
-  the failure nor the same press made after all is mailed. A new press has its own mail.
-- **Closing, stopping and a parcel received** send no mail; the customer reads them with the return.
+  move. A refund that failed before its mail closes the job, and `made` later opens it again. A new press has its own mail.
+- **What can happen again** has its jobs in `shipping.return_notice_jobs`, by return, kind, press and turn: the number of the closing among the
+  return's changes, or the generation of the refund, which each new word of store raises. A failure after the `refunded` mail is mailed, and so is the same
+  press made after all, as `refunded` under a key of its own. Of several changes between two mails only the last is told, and only when it differs from the last mail.
+- **Stopping and a parcel received** send no mail; the customer reads them with the return.
 - The operator's text keeps its lines, without invisible characters. The mail is plain text, so markup in it is shown as typed.
 - **A deleted user** gets no job, a waiting one is closed and the purge deletes them all.
 - **An older shipping process** queues no such mail for a move it makes, and nothing sends it later: upgrade every shipping process before operators
-  answer returns.
+  answer returns. An older one also closes a return and takes a failed refund without a mail, and its purge leaves the rows of `return_notice_jobs`, which hold
+  no personal data; the worker closes them.
 
 ### Refunds and chargebacks
 

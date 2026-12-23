@@ -12,19 +12,20 @@ use crate::order_mail::ClaimedMail;
 use crate::order_mail_tests::{forget, limited, mailing, reversed, set, SHOP};
 use crate::projection;
 use crate::return_mail::ClaimedReturnMail;
+use crate::return_notice::ClaimedNotice;
 use crate::return_refunds::RefundAmounts;
 use crate::return_refunds_tests::{quiet, state};
 use crate::returns_operator::{Moved, ReturnMove, SeenReturn};
 use crate::returns_tests::{ask, bought, put, store_has};
 use crate::tests::*;
 
-struct Asked {
-    id: String,
-    order_id: String,
+pub(crate) struct Asked {
+    pub(crate) id: String,
+    pub(crate) order_id: String,
 }
 
 /// A return worth 150 of a delivered order whose delivery cost 20 and which has an email.
-async fn asked_return(k: &Kit, owner: &Identity, language: Option<&str>) -> Asked {
+pub(crate) async fn asked_return(k: &Kit, owner: &Identity, language: Option<&str>) -> Asked {
     let order_id = order(k, owner);
     set(k, owner, &order_id, language).await.unwrap();
     record(k, &order_id, ShipmentStatus::Shipped, "", "k1").await.unwrap();
@@ -39,7 +40,7 @@ async fn asked_return(k: &Kit, owner: &Identity, language: Option<&str>) -> Aske
     Asked { id: made.id, order_id }
 }
 
-async fn step(k: &Kit, r: &Asked, what: ReturnMove, text: Option<&str>) -> Form {
+pub(crate) async fn step(k: &Kit, r: &Asked, what: ReturnMove, text: Option<&str>) -> Form {
     let (from, changes) = state(&k.pool, &r.id).await;
     let seen = Form { from, changes };
     let moved = seen.press(k, r, what, text).await;
@@ -48,13 +49,13 @@ async fn step(k: &Kit, r: &Asked, what: ReturnMove, text: Option<&str>) -> Form 
 }
 
 /// The form of a move, which can be sent again.
-struct Form {
+pub(crate) struct Form {
     from: String,
     changes: i32,
 }
 
 impl Form {
-    async fn press(&self, k: &Kit, r: &Asked, what: ReturnMove, text: Option<&str>) -> Moved {
+    pub(crate) async fn press(&self, k: &Kit, r: &Asked, what: ReturnMove, text: Option<&str>) -> Moved {
         let seen = SeenReturn {
             id: &r.id,
             state: &self.from,
@@ -65,7 +66,7 @@ impl Form {
 }
 
 /// A return whose parcel came back.
-async fn received(k: &Kit, owner: &Identity, language: Option<&str>) -> Asked {
+pub(crate) async fn received(k: &Kit, owner: &Identity, language: Option<&str>) -> Asked {
     let r = asked_return(k, owner, language).await;
     step(k, &r, ReturnMove::Accept, Some("Box 7")).await;
     step(k, &r, ReturnMove::Receive, None).await;
@@ -73,7 +74,7 @@ async fn received(k: &Kit, owner: &Identity, language: Option<&str>) -> Asked {
 }
 
 /// Presses the refund and answers its key.
-async fn refund(k: &Kit, r: &Asked, lines: i64, delivery: i64, text: Option<&str>) -> String {
+pub(crate) async fn refund(k: &Kit, r: &Asked, lines: i64, delivery: i64, text: Option<&str>) -> String {
     let (from, changes) = state(&k.pool, &r.id).await;
     let seen = SeenReturn {
         id: &r.id,
@@ -93,7 +94,7 @@ async fn refund(k: &Kit, r: &Asked, lines: i64, delivery: i64, text: Option<&str
 }
 
 /// Delivers store's word on a refund twice.
-async fn settled(k: &Kit, r: &Asked, key: &str, outcome: PartialRefundOutcome, lines: i64, delivery: i64) {
+pub(crate) async fn settled(k: &Kit, r: &Asked, key: &str, outcome: PartialRefundOutcome, lines: i64, delivery: i64) {
     for _ in 0..2 {
         let mut tx = k.pool.begin().await.unwrap();
         let e = PartialRefundSettled {
@@ -112,7 +113,7 @@ async fn settled(k: &Kit, r: &Asked, key: &str, outcome: PartialRefundOutcome, l
     }
 }
 
-async fn mails(pool: &PgPool, r: &Asked) -> Vec<SendRequested> {
+pub(crate) async fn mails(pool: &PgPool, r: &Asked) -> Vec<SendRequested> {
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT payload FROM asyncevents.events WHERE topic = 'mail.send_requested' \
             AND payload->>'idempotency_key' LIKE 'shipping-return-%' || $1 || '%' ORDER BY producer_xid, tie_breaker",
@@ -139,29 +140,36 @@ fn row(kind: &str, press: i32, state: &str, reason: Option<&str>) -> (String, i3
     (kind.into(), press, state.into(), reason.map(str::to_owned))
 }
 
-async fn make_due(pool: &PgPool, r: &Asked) {
-    sqlx::query("UPDATE shipping.return_mail_jobs SET next_attempt_at = now() WHERE return_id = $1")
-        .bind(&r.id)
-        .execute(pool)
-        .await
-        .unwrap();
+pub(crate) async fn make_due(pool: &PgPool, r: &Asked) {
+    for table in ["return_mail_jobs", "return_notice_jobs"] {
+        let due = format!("UPDATE shipping.{table} SET next_attempt_at = now() WHERE return_id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(due))
+            .bind(&r.id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
 }
 
-async fn drain(k: &Kit) {
+pub(crate) async fn drain(k: &Kit) {
     k.svc.drain_mails::<ClaimedReturnMail>(usize::MAX).await.unwrap();
+    k.svc.drain_mails::<ClaimedNotice>(usize::MAX).await.unwrap();
 }
 
-async fn clear(pool: &PgPool, r: &Asked) {
+pub(crate) async fn clear(pool: &PgPool, r: &Asked) {
     for mail in mails(pool, r).await {
         asyncevents::testing::cleanup_events(pool, "idempotency_key", &mail.idempotency_key)
             .await
             .unwrap();
     }
-    sqlx::query("DELETE FROM shipping.return_mail_jobs WHERE return_id = $1")
-        .bind(&r.id)
-        .execute(pool)
-        .await
-        .unwrap();
+    for table in ["return_mail_jobs", "return_notice_jobs"] {
+        let gone = format!("DELETE FROM shipping.{table} WHERE return_id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(gone))
+            .bind(&r.id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     forget(pool, &r.order_id).await;
 }
 
@@ -246,7 +254,7 @@ async fn a_refund_of_everything_gives_no_reason_and_one_without_the_delivery_doe
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refund_made_again_is_mailed_once_per_press() {
+async fn each_press_is_mailed_with_its_own_amount_and_reason() {
     let Some(pool) = test_pool().await else { return };
     let _g = DB_LOCK.lock().await;
     let k = mailing(&pool).await;
@@ -265,11 +273,25 @@ async fn a_refund_made_again_is_mailed_once_per_press() {
     drain(&k).await;
 
     let sent = mails(&pool, &r).await;
-    let told: Vec<&SendRequested> = sent.iter().filter(|m| m.kind == "return-refunded").collect();
-    assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[0].body.contains("1.20 PLN") && told[0].body.contains("first reason"));
-    assert!(told[1].body.contains("0.60 PLN") && told[1].body.contains("second reason"));
-    assert_ne!(told[0].idempotency_key, told[1].idempotency_key);
+    let of: Vec<&str> = sent.iter().map(|m| m.kind.as_str()).collect();
+    let refunded = "return-refunded";
+    assert_eq!(of, [refunded, refunded, "return-refund-failed", refunded]);
+    for (mail, amount, reason) in [
+        (&sent[0], "1.20 PLN", "first reason"),
+        (&sent[1], "0.60 PLN", "second reason"),
+        (&sent[3], "1.20 PLN", "first reason"),
+    ] {
+        assert!(
+            mail.body.contains(amount) && mail.body.contains(reason),
+            "{}",
+            mail.body
+        );
+    }
+    // The second refund stands, so the failure of the first does not read as if nothing was paid.
+    assert!(sent[2].body.contains("had refunded 1.20 PLN"), "{}", sent[2].body);
+    assert!(sent[2].body.contains("also refunded 0.60 PLN"), "{}", sent[2].body);
+    let keys: std::collections::BTreeSet<&str> = sent.iter().map(|m| m.idempotency_key.as_str()).collect();
+    assert_eq!(keys.len(), sent.len());
     clear(&pool, &r).await;
 }
 
@@ -347,13 +369,15 @@ async fn an_accepted_return_that_moved_on_asks_for_no_parcel() {
     };
     store_has(&k, &known_to_store.order_id, Ok(returned));
     drain(&k).await;
-    for (r, reason) in [
-        (closed, "the return has moved on"),
-        (stopped, "the return has moved on"),
-        (known_to_store, "the payment was returned"),
+    for (r, reason, told) in [
+        (closed, "the return has moved on", 1),
+        (stopped, "the return has moved on", 0),
+        (known_to_store, "the payment was returned", 0),
     ] {
         assert_eq!(jobs(&pool, &r).await, [row("accepted", 0, "closed", Some(reason))]);
-        assert!(mails(&pool, &r).await.is_empty());
+        let sent = mails(&pool, &r).await;
+        assert_eq!(sent.len(), told);
+        assert!(sent.iter().all(|m| m.kind == "return-closed"));
         clear(&pool, &r).await;
     }
 }
@@ -452,7 +476,7 @@ async fn the_mails_of_orders_and_returns_share_one_hourly_limit() {
             .unwrap();
     };
     // Whatever other tests left due would take the only mail of the hour.
-    for table in ["order_mail_jobs", "return_mail_jobs"] {
+    for table in ["order_mail_jobs", "return_mail_jobs", "return_notice_jobs"] {
         let park = format!("UPDATE shipping.{table} SET next_attempt_at = 'infinity' WHERE state = 'pending'");
         sqlx::query(sqlx::AssertSqlSafe(park)).execute(&pool).await.unwrap();
     }

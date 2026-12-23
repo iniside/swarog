@@ -13,7 +13,7 @@
 //! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one, and an
 //! operator moves it on from the admin (`returns_operator`). The refund of a received one (`return_refunds`) is asked
 //! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended. The mails
-//! about a return have jobs of their own (`return_mail_jobs`) and go out as those of an order do (`mail_job`).
+//! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`).
 
 mod address;
 mod address_book;
@@ -28,6 +28,7 @@ mod order_mail_text;
 mod projection;
 mod return_mail;
 mod return_mail_text;
+mod return_notice;
 mod return_refund_worker;
 mod return_refunds;
 mod return_refunds_schema;
@@ -211,6 +212,7 @@ impl Module for ShippingModule {
             .sql(returns_schema::RETURNS_DDL)
             .sql(return_refunds_schema::RETURN_REFUNDS_DDL)
             .sql(return_mail::RETURN_MAIL_DDL)
+            .sql(return_notice::RETURN_NOTICE_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
@@ -251,6 +253,11 @@ impl Module for ShippingModule {
             .index(
                 "shipping.return_mail_jobs_due_idx",
                 "CREATE INDEX return_mail_jobs_due_idx ON shipping.return_mail_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "shipping.return_notice_jobs_due_idx",
+                "CREATE INDEX return_notice_jobs_due_idx ON shipping.return_notice_jobs (next_attempt_at) \
+                  WHERE state = 'pending'",
             )
             .index(
                 "shipping.purged_users_pending_idx",
@@ -369,6 +376,14 @@ impl Module for ShippingModule {
                         .await
                 }
             }));
+            let mails = svc.clone();
+            workers.push(worker::Worker::spawn("return notice", move || {
+                let svc = mails.clone();
+                async move {
+                    svc.drain_mails::<return_notice::ClaimedNotice>(fulfil::WORKER_BATCH)
+                        .await
+                }
+            }));
         }
         let refunds = svc.clone();
         workers.push(worker::Worker::spawn("return refund", move || {
@@ -404,6 +419,8 @@ mod order_mail_text_tests;
 mod return_mail_tests;
 #[cfg(test)]
 mod return_mail_text_tests;
+#[cfg(test)]
+mod return_notice_tests;
 #[cfg(test)]
 mod return_refunds_tests;
 #[cfg(test)]

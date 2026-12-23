@@ -22,6 +22,11 @@ fn each_kind_is_written_in_polish_and_in_english() {
         currency: "PLN",
         lower,
     };
+    let failed = |others| News::RefundFailed {
+        amount: 12_050,
+        currency: "PLN",
+        others,
+    };
     let cases = [
         (
             News::Accepted {
@@ -61,6 +66,43 @@ fn each_kind_is_written_in_polish_and_in_english() {
              The amount is lower than the products and the delivery cost. Reason:\nworn\n\n\
              Your bank may take a few days to show the money on your account.\n",
         ),
+        (
+            News::Closed {
+                text: Some("never came"),
+            },
+            "Zamówienie KV-1024: zwrot zamknięty",
+            "Zamknęliśmy zwrot produktów z zamówienia KV-1024 ze sklepu shop.example.\n\nPowód:\nnever came\n",
+            "Order KV-1024: return closed",
+            "We have closed the return of products from order KV-1024 at shop.example.\n\nReason:\nnever came\n",
+        ),
+        (
+            failed(None),
+            "Zamówienie KV-1024: zwrot pieniędzy się nie powiódł",
+            "Pisaliśmy, że zwróciliśmy 120,50 PLN za produkty odesłane z zamówienia KV-1024 ze sklepu shop.example. \
+             Ten zwrot pieniędzy się nie powiódł i ta kwota nie trafi z niego na Twoje konto.\n\n\
+             Ta wiadomość nie dotyczy innych zwrotów pieniędzy za to zamówienie. \
+             Jeśli ponownie zwrócimy pieniądze za te produkty, napiszemy o tym.\n",
+            "Order KV-1024: refund failed",
+            "We wrote that we had refunded 120.50 PLN for the products returned from order KV-1024 at shop.example. \
+             That refund has failed, and this amount will not reach your account from it.\n\n\
+             This message is not about any other refund for this order. \
+             If we refund these products again, we will write to you.\n",
+        ),
+        (
+            failed(Some(6_000)),
+            "Zamówienie KV-1024: zwrot pieniędzy się nie powiódł",
+            "Pisaliśmy, że zwróciliśmy 120,50 PLN za produkty odesłane z zamówienia KV-1024 ze sklepu shop.example. \
+             Ten zwrot pieniędzy się nie powiódł i ta kwota nie trafi z niego na Twoje konto.\n\n\
+             Za te same produkty zwróciliśmy też osobno 60,00 PLN i to się nie zmienia.\n\n\
+             Ta wiadomość nie dotyczy innych zwrotów pieniędzy za to zamówienie. \
+             Jeśli ponownie zwrócimy pieniądze za te produkty, napiszemy o tym.\n",
+            "Order KV-1024: refund failed",
+            "We wrote that we had refunded 120.50 PLN for the products returned from order KV-1024 at shop.example. \
+             That refund has failed, and this amount will not reach your account from it.\n\n\
+             We have also refunded 60.00 PLN for the same products separately, and that does not change.\n\n\
+             This message is not about any other refund for this order. \
+             If we refund these products again, we will write to you.\n",
+        ),
     ];
     for (news, pl_subject, pl_body, en_subject, en_body) in cases {
         let pl = written(news, Some("pl"));
@@ -99,6 +141,12 @@ fn the_longest_text_keeps_to_the_limits_of_mail() {
     let kinds = [
         News::Accepted { text: Some(&text) },
         News::Rejected { text: Some(&text) },
+        News::Closed { text: Some(&text) },
+        News::RefundFailed {
+            amount: i128::from(i64::MAX) * 2,
+            currency: "PLN",
+            others: Some(i128::from(i64::MAX)),
+        },
         News::Refunded {
             amount: i128::from(i64::MAX) * 2,
             currency: "PLN",

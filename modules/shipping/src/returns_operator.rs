@@ -253,8 +253,12 @@ impl Service {
             .await
             .map_err(internal)?;
         let moved = Moved::parse(&outcome, changes, user_gone)?;
-        if let (Moved::Done { .. }, Some(kind)) = (&moved, ReturnMailKind::of(what)) {
-            self.queue_return_mail(&mut tx, seen.id, kind).await.map_err(internal)?;
+        if matches!(moved, Moved::Done { .. }) {
+            if let Some(kind) = ReturnMailKind::of(what) {
+                self.queue_return_mail(&mut tx, seen.id, kind).await.map_err(internal)?;
+            } else if what == ReturnMove::Close {
+                self.queue_closed_mail(&mut tx, seen.id).await.map_err(internal)?;
+            }
         }
         tx.commit().await.map_err(internal)?;
         Ok(moved)

@@ -14,11 +14,20 @@ pub(crate) enum News<'a> {
     Rejected {
         text: Option<&'a str>,
     },
+    Closed {
+        text: Option<&'a str>,
+    },
     /// `amount` is what store confirmed, `lower` why it is less than the return and its delivery cost.
     Refunded {
         amount: i128,
         currency: &'a str,
         lower: Option<&'a str>,
+    },
+    /// `amount` was told as refunded, `others` is what other refunds of the same return gave back.
+    RefundFailed {
+        amount: i128,
+        currency: &'a str,
+        others: Option<i128>,
     },
 }
 
@@ -87,6 +96,57 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
                 "The amount is lower than the products and the delivery cost. Reason:",
                 lower,
             ) + "\nYour bank may take a few days to show the money on your account.\n",
+        ),
+        (News::Closed { text }, true) => (
+            format!("Zamówienie {number}: zwrot zamknięty"),
+            format!("Zamknęliśmy zwrot produktów z zamówienia {number} ze sklepu {host}.\n") + &quoted("Powód:", text),
+        ),
+        (News::Closed { text }, false) => (
+            format!("Order {number}: return closed"),
+            format!("We have closed the return of products from order {number} at {host}.\n")
+                + &quoted("Reason:", text),
+        ),
+        (
+            News::RefundFailed {
+                amount,
+                currency,
+                others,
+            },
+            true,
+        ) => (
+            format!("Zamówienie {number}: zwrot pieniędzy się nie powiódł"),
+            format!(
+                "Pisaliśmy, że zwróciliśmy {} za produkty odesłane z zamówienia {number} ze sklepu {host}. \
+                 Ten zwrot pieniędzy się nie powiódł i ta kwota nie trafi z niego na Twoje konto.\n",
+                money(amount, currency, true)
+            ) + &others.map_or_else(String::new, |sum| {
+                format!(
+                    "\nZa te same produkty zwróciliśmy też osobno {} i to się nie zmienia.\n",
+                    money(sum, currency, true)
+                )
+            }) + "\nTa wiadomość nie dotyczy innych zwrotów pieniędzy za to zamówienie. \
+                  Jeśli ponownie zwrócimy pieniądze za te produkty, napiszemy o tym.\n",
+        ),
+        (
+            News::RefundFailed {
+                amount,
+                currency,
+                others,
+            },
+            false,
+        ) => (
+            format!("Order {number}: refund failed"),
+            format!(
+                "We wrote that we had refunded {} for the products returned from order {number} at {host}. \
+                 That refund has failed, and this amount will not reach your account from it.\n",
+                money(amount, currency, false)
+            ) + &others.map_or_else(String::new, |sum| {
+                format!(
+                    "\nWe have also refunded {} for the same products separately, and that does not change.\n",
+                    money(sum, currency, false)
+                )
+            }) + "\nThis message is not about any other refund for this order. \
+                  If we refund these products again, we will write to you.\n",
         ),
     };
     Mail {
