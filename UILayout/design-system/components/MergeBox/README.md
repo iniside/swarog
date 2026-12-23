@@ -1,6 +1,6 @@
 # MergeBox
 
-The merge status of a merge request: whether it is ready to merge, what stands in the way, and the Lore client commands that merge it. A person who may push the target branch merges from the box with Merge or Squash; the commands are the other way. A request is marked merged when the portal merges it or sees the push to the target branch.
+The merge status of a merge request: whether it is ready to merge, what stands in the way, and the Lore client commands that merge it. A person who may push the target branch merges from the box with Merge or Squash (the portal cannot read branch protection, so it offers the button to anyone with write and says after the press when the push is refused); the commands are the other way. A request is marked merged when the portal merges it or sees the push to the target branch.
 
 ## When to use
 

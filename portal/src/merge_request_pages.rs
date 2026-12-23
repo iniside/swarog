@@ -8,7 +8,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -24,10 +24,11 @@ use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::checks;
 use crate::gateway::review::{MergeRequest, MergeRequestView, ReviewComment, Reviewer, TimelineEvent};
 use crate::gateway::OpError;
-use crate::lore::browse::{BrowseError, Repo};
+use crate::lore::browse::{self, BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
+use crate::merge_action::{Situation, MERGE_DIALOG};
 use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Pop};
 use crate::merge_request_files::{compare, diff_pair};
@@ -74,6 +75,52 @@ struct PageParams {
 
 /// The dialog that confirms the delete of the source branch, and `?confirm=` naming it.
 const DELETE_DIALOG: &str = "delete-source";
+
+/// How long the page waits for what the Merge button needs.
+const BUTTON_BUDGET: Duration = Duration::from_secs(3);
+
+/// What the Merge button needs of the signed-in user and the repository, none where not read.
+#[derive(Clone, Copy, Default)]
+struct Merger {
+    writes: bool,
+    cleanup: Option<bool>,
+}
+
+/// Reads [`Merger`] for `view`; nothing for a merge request no button could merge.
+async fn merger(
+    portal: &Portal,
+    session: Option<&Session>,
+    repository: RepositoryId,
+    view: &MergeRequestView,
+) -> Merger {
+    let Some(session) = session else {
+        return Merger::default();
+    };
+    if view.merge_request.state != "open" || !view.merge_allowed || view.running_merge.is_some() {
+        return Merger::default();
+    }
+    let what = format!("who may merge merge request {}", view.merge_request.id);
+    let writes = read_budget::within(BUTTON_BUDGET, &what, async {
+        let listed = browse::repositories(portal, Some(session)).await?.listing.entries;
+        Ok::<_, BrowseError>(listed.iter().any(|r| r.id == repository && r.writes()))
+    })
+    .await;
+    let writes = writes == Some(true);
+    if !writes {
+        return Merger::default();
+    }
+    let token = token(session).await;
+    let what = format!("the branch cleanup rule for merge request {}", view.merge_request.id);
+    let cleanup = read_budget::within(BUTTON_BUDGET, &what, async {
+        let rules = portal.gateway.review(&token).rules(&repository.hex()).await?;
+        Ok::<_, OpError>(rules.branch_cleanup.map(|cleanup| cleanup.enabled))
+    })
+    .await;
+    Merger {
+        writes,
+        cleanup: cleanup.flatten(),
+    }
+}
 
 /// The source branch of a merged merge request as the foot of its merge box says it.
 #[derive(Serialize)]
@@ -335,6 +382,7 @@ struct Input<'a> {
     /// The caller may delete the source branch of this merged request now ([`deletable`]).
     deletable: bool,
     drafts: Drafts,
+    merger: Merger,
     now: u64,
 }
 
@@ -355,6 +403,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         banner,
         deletable,
         drafts,
+        merger,
         now,
     } = input;
     let mut view = view;
@@ -364,7 +413,9 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     }
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
-    let may = may(mr, session);
+    let mut may = may(mr, session);
+    may.close &= view.running_merge.is_none();
+    let hands_back = kept.hands_back();
     let drawn = Drawn {
         mr,
         comments: &view.comments,
@@ -403,7 +454,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
             let answer = kept.owners_asked.as_ref()?;
             Some(merge_box::asked_notice(answer, view.code_owners.awaited))
         });
-    let cleanup = (mr.state == "merged").then(|| cleanup(mr, &ends, &source.name, deletable));
+    let cleanup = (mr.state == "merged").then(|| cleanup(mr, &source.name, deletable));
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
     let cancel = if cursor.is_empty() {
@@ -447,6 +498,31 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     );
     let author = session.is_some_and(|session| mr.author_id.eq_ignore_ascii_case(&session.user_id));
     merge.owners.seen_by(session.is_some(), author);
+    let ago_of = |text: &str| when(text, now);
+    merge.action = Situation {
+        mr,
+        ends: &ends,
+        kind: merge.kind,
+        running: view.running_merge.as_ref(),
+        last: view.last_refusal.as_ref(),
+        outcome: kept.merge.as_ref(),
+        merge_allowed: view.merge_allowed,
+        viewer: session.map(|session| session.handle.as_str()),
+        writes: merger.writes,
+        cleanup: merger.cleanup,
+        overridden: merge_box::Gate::of(&view).overridden(),
+        when: &ago_of,
+    }
+    .action();
+    if let Some(action) = &mut merge.action {
+        action.page = if cursor.is_empty() {
+            href.clone()
+        } else {
+            format!("{href}?cursor={}", query_value(cursor))
+        };
+        // A page holding typed text is never read again on its own.
+        action.live &= !hands_back;
+    }
     ConversationPage {
         title: mr.title.clone(),
         user,
@@ -538,8 +614,8 @@ fn reopen_refused(source: &Source<'_>) -> Notice {
 }
 
 /// The foot of merged request `mr`, whose source branch is shown as `name`: that it is deleted, the delete the caller
-/// may ask for, or what was merged into.
-fn cleanup(mr: &MergeRequest, ends: &Ends, name: &str, deletable: bool) -> Cleanup {
+/// may ask for, or nothing.
+fn cleanup(mr: &MergeRequest, name: &str, deletable: bool) -> Cleanup {
     let stays = source_branch::history_stays(name, &mr.source_branch);
     let foot = if !mr.source_deleted_at.is_empty() {
         let mut foot = vec![source_branch::plain("Source branch deleted. ")];
@@ -553,11 +629,8 @@ fn cleanup(mr: &MergeRequest, ends: &Ends, name: &str, deletable: bool) -> Clean
         foot.extend(source_branch::history_stays(name, &mr.source_branch));
         foot
     } else {
-        vec![
-            source_branch::plain("Merged into "),
-            source_branch::branch(&ends.target_name()),
-            source_branch::plain("."),
-        ]
+        // The box's head already says what was merged into.
+        Vec::new()
     };
     Cleanup {
         offer: deletable,
@@ -829,7 +902,7 @@ async fn render_page(
             None => false,
         }
     };
-    let (reads, counts, timeline, implements, deletable, drafts) = tokio::join!(
+    let (reads, counts, timeline, implements, deletable, drafts, merger) = tokio::join!(
         merge_box::read(
             portal,
             session,
@@ -843,6 +916,7 @@ async fn render_page(
         read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
         deletable,
         merge_request_drafts::read(portal, writer.and(bearer.as_deref()), &view.merge_request.id),
+        Box::pin(merger(portal, writer, repository, &view)),
     );
     let model = conversation(Input {
         session: session.filter(|_| bearer.is_some()),
@@ -860,6 +934,7 @@ async fn render_page(
         banner,
         deletable,
         drafts,
+        merger,
         now: now_ms(),
     });
     let mut response = page(portal, "merge-request.html", &model);
@@ -880,6 +955,8 @@ async fn view(
     let kept = Kept {
         open: if params.confirm == DELETE_DIALOG {
             DELETE_DIALOG
+        } else if params.confirm == MERGE_DIALOG {
+            MERGE_DIALOG
         } else {
             ""
         },

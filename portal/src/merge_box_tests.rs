@@ -424,8 +424,8 @@ fn row(handle: &str) -> HeldRow {
 
 #[test]
 fn the_locked_detail_names_each_holder_once_and_counts_the_locks() {
-    let tail_one = "Ask them to release it; the merge push may wait on the lock.";
-    let tail_many = "Ask them to release them; the merge push may wait on the locks.";
+    let tail_one = "Ask them to release it. This page cannot merge until then, and no override lifts a lock.";
+    let tail_many = "Ask them to release them. This page cannot merge until then, and no override lifts a lock.";
     assert_eq!(
         locked_detail(&[row("bob")], false),
         format!("bob holds a lock on a changed file. {tail_one}")

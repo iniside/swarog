@@ -276,7 +276,7 @@ async fn lifted_code_owners_are_said_on_a_ready_box() {
                 detail,
                 &line,
                 "No changes requested",
-                "Merge it with the Lore client.",
+                "Run with the Lore client",
             ],
         );
         lacks(&shown, &[ASK, "Waiting for an owner", "are overridden"]);

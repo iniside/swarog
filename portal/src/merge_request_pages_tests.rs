@@ -101,6 +101,10 @@ fn lore() -> FakeLore {
 }
 
 pub(crate) async fn fixture() -> Fixture {
+    fixture_with(Timeouts::DEFAULT).await
+}
+
+pub(super) async fn fixture_with(timeouts: Timeouts) -> Fixture {
     let fake = lore();
     let issuer = FakeIssuer::start().await;
     let gateway = FakeGateway::over(&fake);
@@ -128,7 +132,7 @@ pub(crate) async fn fixture() -> Fixture {
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
     vars.insert(config::GATEWAY_URL, format!("http://{served}"));
-    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), timeouts).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
     let login = Login {
@@ -1228,6 +1232,8 @@ pub(crate) fn tabs(body: &str) -> &str {
     &body[start..start + body[start..].find("</div>").unwrap()]
 }
 
+#[path = "merge_action_tests.rs"]
+mod action_tests;
 #[path = "merge_box_approvals_tests.rs"]
 mod box_approvals_tests;
 #[path = "merge_request_box_tests.rs"]

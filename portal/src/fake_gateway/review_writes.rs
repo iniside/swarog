@@ -358,6 +358,16 @@ impl Reviews {
         Ok(Json(json!(refs)).into_response())
     }
 
+    /// `review.mergeNow`: `merge_answer`, else the open merge request is merged.
+    fn merge(&mut self, id: &str) -> Answer {
+        if let Some(scripted) = self.merge_answer.clone() {
+            return scripted.map(|answer| Json(answer).into_response());
+        }
+        let merge_request = self.open(id)?;
+        merge_request["state"] = json!("merged");
+        Ok(Json(json!({ "state": "merged" })).into_response())
+    }
+
     /// One of the ops on merge request `id`, by the last segment of its path.
     pub(super) fn on(&mut self, id: &str, op: &str, body: &Value) -> Answer {
         if !is_uuid_text(id) {
@@ -369,6 +379,7 @@ impl Reviews {
         }
         match op {
             "get" => self.get(id, body),
+            "merge" if !self.without_merge => self.merge(id),
             "comments" => self.comment(id, body),
             "resolve" => self.resolve(id, body),
             "review" => self.review(id, body),

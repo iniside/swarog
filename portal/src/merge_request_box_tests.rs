@@ -140,7 +140,7 @@ async fn a_merged_merge_request_names_its_merger_and_links_the_merged_revision_a
     for text in [
         format!(r#"Merged by Bob#5678 in <a class="mono" href="{revision}">rev:aaaaaaa</a>"#),
         format!(r#"<a class="btn sm" href="{revision}">View merged revision</a>"#),
-        r#"Detected from the push to <span class="ref">main</span>"#.to_string(),
+        r#"Merged into <span class="ref">main</span>"#.to_string(),
     ] {
         assert!(shown.contains(&text), "{text} missing: {shown}");
     }
@@ -246,7 +246,7 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_th
     let shown = merge_box(&body);
     for text in [
         "Files are locked by others",
-        "Bob#5678 holds a lock on a changed file. Ask them to release it; the merge push may wait on the lock.",
+        "Bob#5678 holds a lock on a changed file. Ask them to release it. This page cannot merge until then, and no override lifts a lock.",
         "1 changed file locked by others, 1 by you<",
         "Content&#x2f;Theirs.umap",
         "Bob#5678",
@@ -368,7 +368,7 @@ async fn a_page_of_only_the_viewers_own_locks_with_more_behind_it_still_warns() 
     let shown = merge_box(&body);
     for text in [
         "Files are locked by others",
-        r#"Others hold locks on <span class="ref">feature&#x2f;mine</span>; the merge push may wait on them."#,
+        r#"Others hold locks on <span class="ref">feature&#x2f;mine</span>. A merge is refused while one is on a file it changes."#,
         "0 changed files locked by others; the branch holds more than the 100 locks read",
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");

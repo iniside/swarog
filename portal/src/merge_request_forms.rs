@@ -16,6 +16,7 @@ use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
+use crate::merge_action::Outcome;
 use crate::merge_request_drafts::Typed;
 use crate::merge_request_pages::{query_value, render, token, Shown};
 use crate::pages::encode_path;
@@ -34,6 +35,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/mr/{mr}/ask-owners", post(ask_owners))
         .route("/r/{id}/mr/{mr}/edit", post(edit))
         .route("/r/{id}/mr/{mr}/delete-source-branch", post(delete_source))
+        .merge(crate::merge_request_merge::routes())
 }
 
 /// `reviewapi`'s Conflict reason for a reopen whose source branch was deleted.
@@ -97,6 +99,21 @@ pub(crate) struct Kept {
     pub(crate) source_gone: bool,
     /// What `review.askOwners` answered.
     pub(crate) owners_asked: Option<OwnersAsked>,
+    /// What a press of the Merge button came to.
+    pub(crate) merge: Option<Outcome>,
+}
+
+impl Kept {
+    /// Whether the page drawn with this holds typed text that only it has.
+    pub(crate) fn hands_back(&self) -> bool {
+        !self.comment.is_empty()
+            || !self.reply.is_empty()
+            || self.edit.is_some()
+            || self.reviewers.is_some()
+            || !self.typed.body.is_empty()
+            || !self.typed.edits.is_empty()
+            || self.typed.lost.is_some()
+    }
 }
 
 /// `reason` as a sentence: its first letter upper case, a full stop at its end.

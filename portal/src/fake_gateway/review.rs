@@ -64,6 +64,14 @@ pub(crate) struct Reviews {
     pub(crate) drafts_status: Option<StatusCode>,
     /// `review.drafts` answers after this long.
     pub(crate) drafts_delay: Option<std::time::Duration>,
+    /// What `review.mergeNow` answers instead of merging: a status and its reason, or a `reviewapi::MergeAnswer`.
+    pub(crate) merge_answer: Option<Result<Value, (StatusCode, &'static str)>>,
+    /// `review.mergeNow` answers after this long.
+    pub(crate) merge_delay: Option<std::time::Duration>,
+    /// What `get` answers as `running_merge` and `last_refusal` of a merge request, by id.
+    pub(crate) merge_standing: BTreeMap<String, (Option<Value>, Option<Value>)>,
+    /// Answer as a gateway without `review.mergeNow`.
+    pub(crate) without_merge: bool,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
@@ -137,6 +145,10 @@ impl Default for Reviews {
             without_drafts: false,
             drafts_status: None,
             drafts_delay: None,
+            merge_answer: None,
+            merge_delay: None,
+            merge_standing: BTreeMap::new(),
+            without_merge: false,
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             activity: Vec::new(),
@@ -504,6 +516,14 @@ impl Reviews {
         if let Some((owners, _)) = owners {
             view["code_owners"] = owners.clone();
         }
+        if let Some((running, refusal)) = self.merge_standing.get(id) {
+            if let Some(running) = running {
+                view["running_merge"] = running.clone();
+            }
+            if let Some(refusal) = refusal {
+                view["last_refusal"] = refusal.clone();
+            }
+        }
         if let Some(head) = override_head {
             view["override_head"] = head;
             view["override_reason"] = json!("verified by hand");
@@ -699,6 +719,12 @@ async fn on(
 ) -> Response {
     if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
+    }
+    if op == "merge" {
+        let delay = fake.state.lock().unwrap().reviews.merge_delay;
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
     }
     answer(fake.state.lock().unwrap().reviews.on(&id, &op, &body))
 }

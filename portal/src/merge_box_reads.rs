@@ -1,0 +1,287 @@
+//! What the merge box reads for an open merge request: whether the source merges into the target cleanly, the kinds of
+//! the conflicting files, and the locks others hold on the source branch. Everything here is read.
+
+use std::collections::HashSet;
+use std::time::Instant;
+
+use lore_wire::lore::thin_client::v1::{DiffConflict, NodeType};
+use serde::Serialize;
+use tonic::codegen::Bytes;
+
+use crate::branch_names::Ends;
+use crate::browse_pages::COUNT_BUDGET;
+use crate::gateway::review::MergeRequest;
+use crate::history_pages::gather;
+use crate::lock_rows::{held, merged_paths, plural, Held};
+use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lore::history::{Diff, MergeDiff, DIFF_CAP};
+use crate::lore::RepositoryId;
+use crate::pages_history::unhex;
+use crate::read_budget;
+use crate::session::Session;
+use crate::Portal;
+
+const _: () = assert!(DIFF_CAP == 1000, "the merge box's cut note names 1,000");
+
+/// The most conflicting files the box names the kind of, one `ContentDiff` each; the rest are listed by path alone.
+pub(crate) const KIND_CAP: usize = 20;
+
+/// Why the portal cannot tell whether the source merges cleanly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unknown {
+    /// The diff had more entries than the portal reads.
+    Cut,
+    /// The target head or the diff could not be read.
+    Failed,
+}
+
+/// Whether the source branch merges into the target (I8): a diff with any conflict, shown or hidden in linked
+/// content, has conflicts; one cut short or not read is never clean.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Mergeability {
+    Clean,
+    /// `paths` the conflicting paths of this repository, each once, for display; `own` its conflicts, a conflict
+    /// naming no path included; `linked` the conflicts hidden in linked content; `cut` when the diff had more
+    /// entries than were read.
+    Conflicts {
+        paths: Vec<String>,
+        own: usize,
+        linked: usize,
+        cut: bool,
+    },
+    Unknown(Unknown),
+}
+
+impl Mergeability {
+    /// The one place the box decides I8.
+    pub(crate) fn of(diff: &Diff) -> Mergeability {
+        if diff.conflicts.is_empty() && diff.hidden_conflicts == 0 {
+            return if diff.cut {
+                Mergeability::Unknown(Unknown::Cut)
+            } else {
+                Mergeability::Clean
+            };
+        }
+        let (mut paths, mut unnamed) = (Vec::<String>::new(), 0);
+        for conflict in &diff.conflicts {
+            match conflict_path(conflict) {
+                Some(path) if paths.contains(path) => {}
+                Some(path) => paths.push(path.clone()),
+                None => unnamed += 1,
+            }
+        }
+        let own = paths.len() + unnamed;
+        Mergeability::Conflicts {
+            paths,
+            own,
+            linked: diff.hidden_conflicts,
+            cut: diff.cut,
+        }
+    }
+}
+
+/// The path a conflict is listed under: its first half's that names one.
+fn conflict_path(conflict: &DiffConflict) -> Option<&String> {
+    let halves = conflict.change_to.iter().chain(&conflict.change_from);
+    halves.map(|change| &change.path).find(|path| !path.is_empty())
+}
+
+/// What the box reads for an open merge request: mergeability, the kind of each conflicting path (in the order of
+/// [`Mergeability::Conflicts`]'s `paths`, empty when it is not known), and the locks others hold on the source
+/// branch, `None` when `lorehub.locks` could not be read.
+pub(crate) struct Reads {
+    pub(super) mergeability: Mergeability,
+    pub(super) kinds: Vec<String>,
+    pub(super) locks: Option<Held>,
+}
+
+/// The kind of `conflict` as the box lists it beside its path, from one `ContentDiff` of both sides' contents over
+/// the common ancestor's: "binary · both sides changed", or "text · N hunks" for the conflict regions of the merged
+/// text. Empty when a half is not a file with content, the merge of the text makes no conflict region, or the read
+/// fails.
+async fn kind_of(repo: &Repo<'_>, conflict: &DiffConflict) -> String {
+    let (Some(from), Some(to)) = (&conflict.change_from, &conflict.change_to) else {
+        return String::new();
+    };
+    let file = NodeType::File as i32;
+    if from.node_type != file || to.node_type != file {
+        return String::new();
+    }
+    let (Some(ours), Some(theirs)) = (from.content_to.clone(), to.content_to.clone()) else {
+        return String::new();
+    };
+    match repo.content_diff(ours, theirs, from.content_from.clone()).await {
+        Ok(header) if header.binary => "binary · both sides changed".to_string(),
+        Ok(header) if header.has_conflicts && header.conflict_count > 0 => {
+            format!("text · {}", plural(header.conflict_count as usize, "hunk", "hunks"))
+        }
+        Ok(_) => String::new(),
+        Err(error) => {
+            read_budget::failed(&format!("the kind of the conflict on {:?}", to.path), &error);
+            String::new()
+        }
+    }
+}
+
+/// The kinds of the first [`KIND_CAP`] of `paths`, the conflicting paths of `diff`, each from the first conflict
+/// listed under it, read together within [`COUNT_BUDGET`]; one past the cap or not read in time is empty, so the
+/// box lists that path alone.
+async fn kinds(repo: &Repo<'_>, diff: &Diff, paths: &[String]) -> Vec<String> {
+    let reads: Vec<_> = paths
+        .iter()
+        .take(KIND_CAP)
+        .map(|path| {
+            let conflict = diff
+                .conflicts
+                .iter()
+                .find(|conflict| conflict_path(conflict) == Some(path));
+            async move {
+                match conflict {
+                    Some(conflict) => kind_of(repo, conflict).await,
+                    None => String::new(),
+                }
+            }
+        })
+        .collect();
+    let (mut kinds, late) = gather(reads, tokio::time::Instant::now() + COUNT_BUDGET).await;
+    if late {
+        read_budget::late("the kinds of the conflicting files", COUNT_BUDGET);
+    }
+    kinds.resize(paths.len(), String::new());
+    kinds
+}
+
+/// The diff from the target branch's head to the merge request's source head, as `session`'s user (none: a visitor) reads
+/// `repository`: its mergeability, the kinds of its conflicting paths ([`kinds`]) and the paths it changes, `None`
+/// when they are not all known.
+async fn mergeability(
+    portal: &Portal,
+    session: Option<&Session>,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> (Mergeability, Vec<String>, Option<HashSet<String>>) {
+    let read = async {
+        let source = unhex(&mr.source_head)
+            .ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+        let target = ends
+            .target
+            .as_ref()
+            .ok_or_else(|| not_found("the target branch was not read"))?;
+        let repo = Repo::open(portal, session, repository, Instant::now()).await?;
+        let MergeDiff { diff, changes } = repo.merge_diff(target.latest.clone(), Bytes::from(source)).await?;
+        let mergeability = Mergeability::of(&diff);
+        let kinds = match &mergeability {
+            Mergeability::Conflicts { paths, .. } => kinds(&repo, &diff, paths).await,
+            _ => Vec::new(),
+        };
+        Ok::<_, BrowseError>((mergeability, kinds, merged_paths(&changes)))
+    };
+    match read.await {
+        Ok(read) => read,
+        // A target branch or source head that is gone is an answer, not a miss: no banner a Retry could never clear.
+        Err(BrowseError::NotFound) => (Mergeability::Unknown(Unknown::Failed), Vec::new(), None),
+        Err(error) => {
+            read_budget::failed(&format!("the mergeability of merge request {}", mr.id), &error);
+            (Mergeability::Unknown(Unknown::Failed), Vec::new(), None)
+        }
+    }
+}
+
+/// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;
+/// `None` for a merge request that is not open, which reads nothing. The locks are read with `bearer` (none:
+/// `lorehub.publicLocks`).
+pub(crate) async fn read(
+    portal: &Portal,
+    session: Option<&Session>,
+    bearer: Option<&str>,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> Option<Reads> {
+    if mr.state != "open" {
+        return None;
+    }
+    let ((mergeability, kinds, changed), locks) = tokio::join!(
+        mergeability(portal, session, repository, mr, ends),
+        held(
+            portal,
+            session.map(|session| session.user_id.as_str()),
+            bearer,
+            &repository,
+            ends.source.as_ref().map(|branch| branch.name.as_str())
+        ),
+    );
+    Some(Reads {
+        mergeability,
+        kinds,
+        locks: locks.map(|held| held.on(changed.as_ref())),
+    })
+}
+
+/// What `templates/mergeability.html` draws of a [`Mergeability`]: `mergeable` is `clean`, `conflicts` or `unknown`
+/// (empty: not read), `unknown` why (`cut` or `failed`).
+#[derive(Default, Serialize)]
+pub(crate) struct Mergeable {
+    pub(super) mergeable: &'static str,
+    pub(super) unknown: &'static str,
+    pub(super) conflicts: Vec<String>,
+    /// The kind of each of `conflicts`, by index; empty, or shorter, where it is not known.
+    pub(super) kinds: Vec<String>,
+    pub(super) conflicts_text: String,
+    /// The conflicts head's count of the files changed on both sides, as a sentence.
+    pub(super) both_sides: String,
+}
+
+impl From<Mergeability> for Mergeable {
+    fn from(mergeability: Mergeability) -> Mergeable {
+        match mergeability {
+            Mergeability::Clean => Mergeable {
+                mergeable: "clean",
+                ..Mergeable::default()
+            },
+            Mergeability::Conflicts {
+                paths,
+                own,
+                linked,
+                cut,
+            } => {
+                let least = if cut { "At least " } else { "" };
+                let conflicts_text = if own == 0 {
+                    format!("{least}{} in linked content", plural(linked, "conflict", "conflicts"))
+                } else if linked > 0 {
+                    format!(
+                        "{least}{} conflicts, plus {linked} in linked content",
+                        plural(own, "file has", "files have")
+                    )
+                } else {
+                    format!("{least}{} conflicts", plural(own, "file has", "files have"))
+                };
+                let both_sides = if own == 0 {
+                    "Files changed on both sides.".to_string()
+                } else {
+                    format!("{least}{} changed on both sides.", plural(own, "file", "files"))
+                };
+                Mergeable {
+                    mergeable: "conflicts",
+                    unknown: "",
+                    conflicts: paths,
+                    kinds: Vec::new(),
+                    conflicts_text,
+                    both_sides,
+                }
+            }
+            Mergeability::Unknown(why) => {
+                let unknown = match why {
+                    Unknown::Cut => "cut",
+                    Unknown::Failed => "failed",
+                };
+                Mergeable {
+                    mergeable: "unknown",
+                    unknown,
+                    ..Mergeable::default()
+                }
+            }
+        }
+    }
+}

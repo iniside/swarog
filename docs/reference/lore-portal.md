@@ -303,6 +303,21 @@ answered directly, not redirected, with a banner naming who was asked and who wa
 it takes from `code_owners.awaited` whether the merge still waits. A visitor or a public reader is told only that code
 owners are awaited: no pattern, no name, no button. From a gateway without `code_owners` the box is as without owners.
 
+**Merging from the portal** (`portal/src/merge_action.rs`, `merge_request_merge.rs`; states and texts in
+`UILayout/portal/merge-box-states.html`). On a ready request the box offers **Merge** (`Merge with override` while the
+author's override is active) to a signed-in caller with `write` while the view's `merge_allowed` holds; a visitor, a
+public reader and a caller without `write` see no button, and the Lore client commands stay. The portal cannot read
+branch protection: on a protected target a caller without push right is offered the button too, and review's refusal
+says who can merge. The button opens a confirmation (`?confirm=merge` without script), and `POST /r/{id}/mr/{mr}/merge`
+(CSRF) sends one `review.mergeNow` with the person's own repository token, which no page and no log holds. Review takes
+one merge of a request at a time, so a second press finds it running or done. While `running_merge` is set the box says
+who is merging, the request has no button and no Close, and the page reads itself again unless it holds typed text. `last_refusal` draws "The last
+merge did not go through" with its files and lock owners after a reload, on a box that is still ready: conflicts, locks,
+a deleted source branch or a closed gate read since are shown instead. A lost or failed answer (a timeout, a 5xx)
+says the merge may have happened or may still run, offers Reload and no second press, and never says nothing was
+merged. A gateway without the op leaves the page as it is and, after a press, says merging from the page is not
+available. Agents merge through the tracker; review refuses them here.
+
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
 for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not
 read. Reviewers are check boxes over

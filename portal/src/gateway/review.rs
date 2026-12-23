@@ -7,6 +7,8 @@ use super::{Gateway, OpError};
 
 mod drafts;
 pub(crate) use drafts::DraftComment;
+mod merging;
+pub(crate) use merging::{MergeRefusal, RefusedPath, RunningMerge};
 
 /// A `0`/`1` flag of the review wire (`draft`, `resolved`) as a bool.
 fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
@@ -209,6 +211,12 @@ pub(crate) struct MergeRequestView {
     /// required and from a gateway without the number.
     #[serde(default)]
     pub(crate) approvals_required: Option<i64>,
+    /// The merge under way.
+    #[serde(default)]
+    pub(crate) running_merge: Option<RunningMerge>,
+    /// Why the last merge at the current source head did not happen.
+    #[serde(default)]
+    pub(crate) last_refusal: Option<MergeRefusal>,
 }
 
 /// The last report of one check on one revision (`reviewapi::RevisionStatus`). A public read fills only `context`,

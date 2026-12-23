@@ -137,7 +137,11 @@ async fn delete_source_branch_is_offered_only_where_review_would_delete_it() {
         let mine = f.merged();
         let (_, body) = f.page(&f.path(&mine)).await;
         assert!(!body.contains(BUTTON), "without write: {body}");
-        assert!(body.contains("Merged into <span class=\"ref\">main</span>."), "{body}");
+        assert_eq!(
+            body.matches("Merged into <span class=\"ref\">main</span>").count(),
+            1,
+            "said once: {body}"
+        );
 
         f.grant(&["read", "write"]);
         let (_, body) = f.page(&f.path(&mine)).await;

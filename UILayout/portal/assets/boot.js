@@ -106,6 +106,51 @@
     e.preventDefault();
     dlg.close();
   });
+  // The Merge button: one press sends one merge, and the box says it runs while the answer is awaited.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form.hasAttribute || !form.hasAttribute("data-merge")) return;
+    if (form.dataset.sent) { e.preventDefault(); return; }
+    form.dataset.sent = "1";
+    var dlg = form.closest("dialog");
+    if (dlg && dlg.open) dlg.close();
+    var running = document.querySelector("[data-merge-running]");
+    if (!running) return;
+    var box = running.parentNode;
+    // `display`, not `hidden`: the box's parts set a display of their own.
+    for (var c = 0; c < box.children.length; c++) box.children[c].style.display = "none";
+    running.style.display = "";
+    running.hidden = false;
+  });
+  // A page restored from history must not keep showing a merge as running.
+  window.addEventListener("pageshow", function (e) {
+    // The request's own address: a page that answered a press sits at one that only takes a POST.
+    var sent = document.querySelector("form[data-merge][data-sent]");
+    if (e.persisted && sent) location.replace(sent.getAttribute("data-page"));
+  });
+  // A running merge: read the page again until its result shows, never over text somebody is typing.
+  document.addEventListener("DOMContentLoaded", function () {
+    var live = document.querySelector("[data-live]");
+    if (!live) return;
+    // Text to keep: any comment, reply or review text, also one the server handed back as the field's default, and
+    // a changed field of the other forms.
+    function typing() {
+      var fields = document.querySelectorAll("textarea, input[name=body], input[name=title], input[name=reviewers]");
+      for (var f = 0; f < fields.length; f++) {
+        var field = fields[f];
+        if (field === document.activeElement) return true;
+        if (field.name === "body" ? field.value !== "" : field.value !== field.defaultValue) return true;
+      }
+      return false;
+    }
+    (function wait() {
+      setTimeout(function () {
+        if (typing()) wait();
+        else location.replace(live.getAttribute("data-live"));
+      }, 4000);
+    })();
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     var dialogs = document.querySelectorAll("dialog[data-opened]");
     for (var d = 0; d < dialogs.length; d++) {

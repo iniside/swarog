@@ -52,7 +52,7 @@ async fn the_round_limit_lifts_the_number_and_the_box_says_so() {
         "Ready to merge",
         r#"The round limit is reached, so the merge no longer waits for the 2 approvals <span class="ref">main</span> asks for. Changes requested still block."#,
         "1 of 2 approvals for main: round limit reached",
-        "Merge it with the Lore client.",
+        "Run with the Lore client",
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }

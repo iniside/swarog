@@ -854,3 +854,26 @@ async fn a_visitor_sees_the_merged_request_of_a_branch_and_no_delete_control() {
         .await
         .expect("the test ran past its time limit");
 }
+
+#[tokio::test]
+async fn a_visitor_and_a_public_reader_get_no_merge_button_on_a_ready_request() {
+    let v = visit(true).await;
+    {
+        let mut state = v.gateway.state.lock().unwrap();
+        for request in state.reviews.merge_requests.iter_mut() {
+            request["draft"] = json!(0);
+        }
+    }
+    for (path, signed_in) in [
+        (format!("/r/{SHARED}/mr/{}", v.shared), false),
+        (format!("/r/{REPO_DENIED}/mr/{}?confirm=merge", v.denied), true),
+    ] {
+        let (status, body) = v.page(&path, signed_in).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("Ready to merge"), "{body}");
+        assert!(
+            !body.contains("data-merge") && !body.contains(r#"data-open="merge""#),
+            "a merge button for {path}: {body}"
+        );
+    }
+}
