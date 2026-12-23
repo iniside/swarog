@@ -114,6 +114,15 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 - **The operator** works on the Shop → Returns admin page (`modules/shipping/src/admin_returns.rs`): accepts a requested return with a text on
   how and where to send the parcel, or rejects it with a reason; marks an accepted one received; closes an accepted or received one with a
   reason and without a refund. The customer reads these texts with the return; each holds at most 2000 bytes and no invisible character.
+- **One return** has its own page, the `return` entity kind of the `shipping` provider (`modules/shipping/src/admin_return_page.rs`), linked from
+  the queue's Ref column: its lines and value, the note it was opened with, the times, and every change with who made it and the text written
+  with it. No panel of it is cached. Once the customer's account is deleted the page hides the note and the texts, before the purge deletes
+  them, and says so.
+- **Opening for a customer.** "Open a return…" on a delivered shipment of Shop → Shipping (`modules/shipping/src/admin_return_open.rs`) shows
+  the free pieces of each line of the order as store has it. The last day and the daily limit do not hold the operator; one open return at a
+  time and the free pieces do. The form carries the number of returns the order had, so a form sent again opens nothing, also after its return
+  has ended. A store that is away or too old is an error to try again. The history names the operator; the audit log names the order and holds
+  no note.
 - **A move** is made only while the return has the state and the number of changes that the form showed. `shipping.move_return` decides it under
   the locks of `shipping.ask_return`, and stops the return instead when `order_facts.refunded_at` says that the whole payment was given back,
   which holds also beside an older process that left the return open. The return of a deleted user can be finished, and no text is kept for it.

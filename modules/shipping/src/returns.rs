@@ -33,7 +33,7 @@ SELECT d.last_day::text, \
    AND NOT EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = $2)";
 
 const ASK_SQL: &str =
-    "SELECT outcome, doc FROM shipping.ask_return($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
+    "SELECT outcome, doc FROM shipping.ask_return($1, $2, $14, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
 
 const STOP_SQL: &str = "SELECT shipping.stop_open_returns($1, $2)";
 
@@ -55,7 +55,7 @@ pub(crate) fn parse_return_days(raw: &str) -> anyhow::Result<i32> {
     }
 }
 
-fn reason_text(reason: ReturnReason) -> &'static str {
+pub(crate) fn reason_text(reason: ReturnReason) -> &'static str {
     match reason {
         ReturnReason::ChangedMind => "changed_mind",
         ReturnReason::TooSmall => "too_small",
@@ -67,7 +67,7 @@ fn reason_text(reason: ReturnReason) -> &'static str {
     }
 }
 
-fn check_lines(lines: &[ReturnPieces]) -> Result<(), Error> {
+pub(crate) fn check_lines(lines: &[ReturnPieces]) -> Result<(), Error> {
     if lines.is_empty() || lines.len() > MAX_RETURN_LINES {
         return Err(Error::invalid(format!(
             "a return names 1 to {MAX_RETURN_LINES} lines of the order"
@@ -83,7 +83,7 @@ fn check_lines(lines: &[ReturnPieces]) -> Result<(), Error> {
     Ok(())
 }
 
-fn checked_note(note: Option<&str>) -> Result<Option<&str>, Error> {
+pub(crate) fn checked_note(note: Option<&str>) -> Result<Option<&str>, Error> {
     checked_text("note", MAX_RETURN_NOTE_BYTES, note)
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn checked_text<'a>(what: &str, cap: usize, text: Option<&'a str>) ->
 }
 
 /// Refuses an order whose payment there is nothing left of. `refunded_at` in `order_facts` follows it by an event.
-fn check_payment(order: &Order) -> Result<(), Error> {
+pub(crate) fn check_payment(order: &Order) -> Result<(), Error> {
     match order.state {
         OrderState::Pending | OrderState::Cancelled => return Err(Error::conflict("the order is not paid")),
         OrderState::Refunded | OrderState::Chargeback => return Err(given_back()),
@@ -120,26 +120,29 @@ fn check_payment(order: &Order) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn customer_deleted() -> Error {
+    Error::conflict("the customer's account was deleted")
+}
+
 fn given_back() -> Error {
     Error::conflict("the payment for this order was given back")
 }
 
-fn no_such_order() -> Error {
+pub(crate) fn no_such_order() -> Error {
     Error::not_found("no such order")
 }
 
-fn decode<T: DeserializeOwned>(doc: &str) -> Result<T, Error> {
+pub(crate) fn decode<T: DeserializeOwned>(doc: &str) -> Result<T, Error> {
     serde_json::from_str(doc).map_err(internal)
 }
 
 impl Service {
-    /// The caller's own order as store has it now. No error of store is an answer about the order.
-    async fn own_order(&self, user: &str, order_id: String) -> Result<Order, Error> {
-        let found = self.orders()?.find_order(order_id).await.map_err(|e| {
+    /// An order as store has it now. No error of store is an answer about the order.
+    pub(crate) async fn order_in_store(&self, order_id: String) -> Result<Option<Order>, Error> {
+        self.orders()?.find_order(order_id).await.map_err(|e| {
             tracing::warn!(error = %e.msg, "shipping: store did not answer about the order of a return");
             Error::unavailable("the order cannot be checked now, try again")
-        })?;
-        found.filter(|o| o.user_id == user).ok_or_else(no_such_order)
+        })
     }
 
     pub(crate) async fn ask_return(
@@ -149,14 +152,32 @@ impl Service {
         request: ReturnRequest,
     ) -> Result<OrderReturn, Error> {
         let user = caller(&identity, "ask for a return")?;
-        let lines = &request.lines;
-        check_lines(lines)?;
+        check_lines(&request.lines)?;
         let note = checked_note(request.note.as_deref())?;
         if !is_uuid_text(&order_id) {
             return Err(no_such_order());
         }
-        let order = self.own_order(&user, order_id).await?;
-        check_payment(&order)?;
+        let order = self
+            .order_in_store(order_id)
+            .await?
+            .filter(|o| o.user_id == user)
+            .ok_or_else(no_such_order)?;
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        self.open_return(&mut conn, &order, &request, note, None).await
+    }
+
+    /// Opens a return of an order that store answered, with lines and a note already checked. An `operator` opens
+    /// it for the customer: the last day and the daily limit do not hold them.
+    pub(crate) async fn open_return(
+        &self,
+        conn: &mut PgConnection,
+        order: &Order,
+        request: &ReturnRequest,
+        note: Option<&str>,
+        operator: Option<&str>,
+    ) -> Result<OrderReturn, Error> {
+        check_payment(order)?;
+        let lines = &request.lines;
         let bought: Vec<&OrderLine> = lines
             .iter()
             .map(|l| order.lines.iter().find(|b| b.index == l.index))
@@ -168,7 +189,7 @@ impl Service {
             .collect::<Result<_, _>>()
             .map_err(internal)?;
         let (outcome, doc): (String, Option<String>) = sqlx::query_as(ASK_SQL)
-            .bind(&user)
+            .bind(&order.user_id)
             .bind(&order.id)
             .bind(self.return_days)
             .bind(MAX_RETURNS_PER_DAY)
@@ -181,11 +202,13 @@ impl Service {
             .bind(bought.iter().map(|b| b.quantity).collect::<Vec<_>>())
             .bind(bought.iter().map(|b| b.unit_price).collect::<Vec<_>>())
             .bind(bought.iter().map(|b| b.title.as_str()).collect::<Vec<_>>())
-            .fetch_one(&self.pool)
+            .bind(operator)
+            .fetch_one(conn)
             .await
             .map_err(internal)?;
         match (outcome.as_str(), doc) {
             ("opened", Some(doc)) => decode(&doc),
+            ("no_order", _) if operator.is_some() => Err(customer_deleted()),
             ("no_order", _) => Err(no_such_order()),
             ("not_delivered", _) => Err(Error::conflict("the order is not delivered")),
             ("refunded", _) => Err(given_back()),

@@ -1,6 +1,6 @@
 //! The shipping control-plane provider: the Shop section's Shipping page, with shipments by
 //! status, "Mark shipped" with a tracking number, "Mark delivered" and the fulfil jobs that
-//! need attention, and its Returns page.
+//! need attention, its Returns page and the page of one return.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,18 +8,24 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
-    Delta, Emphasis, EntityRef, Field, FieldKind, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest,
-    NavEntry, NavSection, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive,
-    Provider, QueueItem, QueueState, ReasonReq, Role, Row, SearchHit, SearchQuery, Then, Tone, WorkQueue,
-    DEFAULT_PANEL_DEADLINE_MS,
+    Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FormSpec, InvokeCall, InvokeOutcome,
+    KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery,
+    Point, PrepareCall, Primitive, PropertyList, Provider, QueueItem, QueueState, ReasonReq, Role, Row, SearchHit,
+    SearchQuery, Then, Timeline, TimelineEntry, Tone, WorkQueue, DEFAULT_PANEL_DEADLINE_MS,
 };
 use opsapi::Error;
 use shippingapi::{ShipmentStatus, MAX_TRACKING_BYTES, SOURCE_ADMIN};
 
 use crate::service::{internal, Service};
 
+#[path = "admin_return_open.rs"]
+mod return_open;
+#[path = "admin_return_page.rs"]
+mod return_page;
 #[path = "admin_returns.rs"]
 mod returns;
+use return_open::{open_action, order_ref, OPEN_RETURN};
+use return_page::{return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_NOTE};
 use returns::{move_named, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
 
 pub(crate) const MODULE: &str = "shipping";
@@ -271,13 +277,16 @@ pub(crate) fn manifest() -> Manifest {
             },
             returns_page(),
         ],
-        entity_kinds: Vec::new(),
+        entity_kinds: vec![return_kind()],
         contributions: vec![
             contribution(TILES, 0, "Shipments"),
             contribution(SHIPMENTS, 10, "Shipments"),
             contribution(JOBS, 20, "Fulfilment jobs needing attention"),
             returns_queue(),
-        ],
+        ]
+        .into_iter()
+        .chain(return_page())
+        .collect(),
         actions: vec![
             ActionDecl {
                 emphasis: Emphasis::Primary,
@@ -299,6 +308,7 @@ pub(crate) fn manifest() -> Manifest {
                     Then::Confirm(delivered_confirm("this order")),
                 )
             },
+            open_action(),
         ]
         .into_iter()
         .chain(return_actions())
@@ -384,11 +394,12 @@ fn shipment_item(r: ShipmentRow) -> QueueItem {
     let actions = match status.as_str() {
         "awaiting" if !purged => vec![MARK_SHIPPED.to_string()],
         "shipped" => vec![MARK_DELIVERED.to_string()],
+        "delivered" if !purged => vec![OPEN_RETURN.to_string()],
         _ => Vec::new(),
     };
     QueueItem {
+        entity: (status == "delivered").then(|| order_ref(&order_id)),
         id: order_id,
-        entity: None,
         state: status.clone(),
         attempts: 0,
         max_attempts: 0,
@@ -624,6 +635,11 @@ impl Provider for ShippingAdmin {
             SHIPMENTS => self.shipments(&req).await,
             JOBS => self.jobs().await,
             RETURNS => self.returns(&req).await,
+            RETURN_HEADER => self.return_header(&req).await,
+            RETURN_FACTS => self.return_facts(&req).await,
+            RETURN_LINES => self.return_lines(&req).await,
+            RETURN_NOTE => self.return_note(&req).await,
+            RETURN_HISTORY => self.return_history(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -645,6 +661,7 @@ impl Provider for ShippingAdmin {
         match req.action.as_str() {
             MARK_SHIPPED => self.mark_shipped(&req).await,
             MARK_DELIVERED => self.mark_delivered(&req).await,
+            OPEN_RETURN => self.open_return(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }
@@ -654,6 +671,7 @@ impl Provider for ShippingAdmin {
             return self.move_form(what, req.item.as_deref()).await.map(Then::Form);
         }
         match req.action.as_str() {
+            OPEN_RETURN => self.open_return_form(req.item.as_deref()).await.map(Then::Form),
             MARK_DELIVERED => Ok(Then::Confirm(delivered_confirm(order_item(req.item.as_deref())?))),
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }

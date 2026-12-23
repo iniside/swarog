@@ -1,4 +1,4 @@
-//! The Returns page: the queue of returns and the operator's moves.
+//! The Returns page: the queue of returns and the operator's moves. The queue's Ref links to the page of one return.
 
 use super::*;
 use crate::order_mail_text::money;
@@ -10,12 +10,13 @@ pub(crate) const RETURNS: &str = "returns.queue";
 pub(crate) const FIELD_TEXT: &str = "text";
 const FIELD_PRODUCTS: &str = "products";
 pub(crate) const FIELD_STATE: &str = "state";
-const RETURN_KIND: &str = "return";
+pub(crate) const RETURN_KIND: &str = "return";
 
 /// The most bytes of the products a form shows; its input is capped.
 const MAX_PRODUCTS_BYTES: usize = 3_000;
 
-const ERP_NOTE: &str = "The ERP is not told about a return: make its return and its credit note by hand in the ERP.";
+pub(super) const ERP_NOTE: &str =
+    "The ERP is not told about a return: make its return and its credit note by hand in the ERP.";
 
 const ENDED: &str = "ended";
 pub(crate) const RETURN_TABS: [(&str, &str); 5] = [
@@ -36,7 +37,7 @@ macro_rules! return_rows {
     ($rest:literal) => {
         concat!(
             "SELECT r.id, r.order_id, r.user_id, r.state, r.changes, r.reason, r.currency, \
-                    l.pieces, l.value, \
+                    r.delivery_price, l.pieces, l.value, \
                     EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = r.user_id) AS user_gone, \
                     to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
                     to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
@@ -64,30 +65,31 @@ const LINES_SQL: &str = "\
 SELECT title, quantity FROM shipping.return_lines WHERE return_id = $1 ORDER BY line_index";
 
 #[derive(sqlx::FromRow)]
-struct ReturnRow {
-    id: String,
-    order_id: String,
-    user_id: String,
-    state: String,
+pub(super) struct ReturnRow {
+    pub(super) id: String,
+    pub(super) order_id: String,
+    pub(super) user_id: String,
+    pub(super) state: String,
     changes: i32,
-    reason: String,
-    currency: String,
+    pub(super) reason: String,
+    pub(super) currency: String,
+    pub(super) delivery_price: i64,
     pieces: i64,
-    value: i64,
-    user_gone: bool,
-    asked: String,
-    changed: String,
+    pub(super) value: i64,
+    pub(super) user_gone: bool,
+    pub(super) asked: String,
+    pub(super) changed: String,
 }
 
-fn words(name: &str) -> String {
+pub(super) fn words(name: &str) -> String {
     name.replace('_', " ")
 }
 
-fn price(minor: i64, currency: &str) -> String {
+pub(super) fn price(minor: i64, currency: &str) -> String {
     money(i128::from(minor), currency, false)
 }
 
-fn user_cell(user_id: &str, gone: bool) -> Cell {
+pub(super) fn user_cell(user_id: &str, gone: bool) -> Cell {
     Cell {
         link: Some(Link::Entity(EntityRef {
             kind: "user".to_string(),
@@ -124,7 +126,7 @@ fn submit_label(what: ReturnMove) -> &'static str {
     }
 }
 
-fn form(fields: Vec<Field>, submit_label: &str) -> FormSpec {
+pub(super) fn form(fields: Vec<Field>, submit_label: &str) -> FormSpec {
     FormSpec {
         fields,
         submit_label: submit_label.to_string(),
@@ -133,7 +135,7 @@ fn form(fields: Vec<Field>, submit_label: &str) -> FormSpec {
     }
 }
 
-fn field(key: &str, label: &str, kind: FieldKind) -> Field {
+pub(super) fn field(key: &str, label: &str, kind: FieldKind) -> Field {
     Field {
         key: key.to_string(),
         label: label.to_string(),
@@ -193,6 +195,13 @@ pub(super) fn returns_page() -> PageDecl {
     }
 }
 
+pub(super) fn return_ref(id: &str) -> EntityRef {
+    EntityRef {
+        kind: RETURN_KIND.to_string(),
+        id: id.to_string(),
+    }
+}
+
 fn return_item(r: ReturnRow) -> QueueItem {
     let actions = ReturnMove::ALL
         .into_iter()
@@ -201,11 +210,8 @@ fn return_item(r: ReturnRow) -> QueueItem {
         .collect();
     let pieces = Noun::new("piece", "pieces");
     QueueItem {
-        // Names the return in the audit row of its moves.
-        entity: Some(EntityRef {
-            kind: RETURN_KIND.to_string(),
-            id: r.id.clone(),
-        }),
+        // Links to the return's page and names the return in the audit row of its moves.
+        entity: Some(return_ref(&r.id)),
         state: words(&r.state),
         attempts: 0,
         max_attempts: 0,
@@ -243,13 +249,22 @@ fn customer_text(what: ReturnMove) -> Field {
     }
 }
 
+/// The text of a textarea, whose line breaks a browser sends as CRLF.
+pub(super) fn typed(req: &InvokeCall, key: &str) -> String {
+    req.input.get(key).map_or(String::new(), |t| t.replace("\r\n", "\n"))
+}
+
+pub(super) fn field_error(key: &str, message: impl Into<String>) -> InvokeOutcome {
+    InvokeOutcome::FieldErrors(BTreeMap::from([(key.to_string(), message.into())]))
+}
+
 fn picked_item(item: Option<&str>) -> Result<&str, Error> {
     item.filter(|s| !s.is_empty())
         .ok_or_else(|| Error::invalid("shipping: this action needs a return"))
 }
 
 impl ShippingAdmin {
-    async fn find_return(&self, id: &str) -> Result<Option<ReturnRow>, Error> {
+    pub(super) async fn find_return(&self, id: &str) -> Result<Option<ReturnRow>, Error> {
         sqlx::query_as(RETURN_SQL)
             .bind(id)
             .fetch_optional(&self.svc.pool)
@@ -391,19 +406,10 @@ impl ShippingAdmin {
                 .and_then(|r| i32::try_from(r).ok())
                 .ok_or_else(|| Error::invalid("shipping: the form carries no revision"))?,
         };
-        // A browser sends the line breaks of a textarea as CRLF.
-        let raw = req
-            .input
-            .get(FIELD_TEXT)
-            .map_or(String::new(), |t| t.replace("\r\n", "\n"));
+        let raw = typed(req, FIELD_TEXT);
         let words = match checked_text("the text", MAX_RETURN_TEXT_BYTES, Some(&raw)) {
             Ok(words) => words.filter(|_| what.needs_text()),
-            Err(e) => {
-                return Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
-                    FIELD_TEXT.to_string(),
-                    e.msg,
-                )])))
-            }
+            Err(e) => return Ok(field_error(FIELD_TEXT, e.msg)),
         };
         Ok(match self.svc.move_return(what, &seen, &req.operator, words).await? {
             Moved::Done { user_gone } if user_gone && words.is_some() => done(format!(

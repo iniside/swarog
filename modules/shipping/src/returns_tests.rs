@@ -12,7 +12,7 @@ use crate::returns::{parse_return_days, DEFAULT_RETURN_DAYS};
 use crate::tests::*;
 
 /// An order of 2 pieces of line 0 at 100 and 1 piece of line 1 at 50, as store answers it.
-fn bought(order_id: &str, owner: &Identity) -> Order {
+pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
     let line = |index, quantity, unit_price| OrderLine {
         index,
         product_id: format!("p{index}"),
@@ -46,7 +46,7 @@ fn bought(order_id: &str, owner: &Identity) -> Order {
     }
 }
 
-fn store_has(k: &Kit, order_id: &str, order: Result<Order, Error>) {
+pub(crate) fn store_has(k: &Kit, order_id: &str, order: Result<Order, Error>) {
     k.orders.found.lock().unwrap().insert(order_id.into(), order);
 }
 
@@ -105,7 +105,7 @@ pub(crate) async fn put(pool: &PgPool, return_id: &str, state: &str) {
 }
 
 /// Moves the first 'delivered' record so many days back.
-async fn delivered_days_ago(pool: &PgPool, order_id: &str, days: i32) {
+pub(crate) async fn delivered_days_ago(pool: &PgPool, order_id: &str, days: i32) {
     sqlx::query(
         "UPDATE shipping.status_records SET created_at = now() - make_interval(days => $2) \
           WHERE order_id = $1 AND status = 'delivered'",
@@ -135,7 +135,7 @@ pub(crate) async fn wait_blocked_by(pool: &PgPool, holder: i32) {
     }
 }
 
-async fn count(pool: &PgPool, order_id: &str) -> i64 {
+pub(crate) async fn count(pool: &PgPool, order_id: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM shipping.returns WHERE order_id = $1")
         .bind(order_id)
         .fetch_one(pool)

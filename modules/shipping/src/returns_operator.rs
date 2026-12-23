@@ -1,13 +1,23 @@
-//! The operator's moves of a return.
+//! The operator's side of returns: the moves of a return, and opening one for a customer.
 
 use opsapi::Error;
+use shippingapi::{OrderReturn, ReturnPieces, ReturnRequest};
 
-use crate::service::{internal, Service};
+use crate::returns::{check_lines, check_payment, checked_note, customer_deleted, decode, no_such_order};
+use crate::service::{internal, is_uuid_text, lock_user, Service};
 
 /// Byte cap on what an operator writes to the customer with a move, trimmed.
 pub(crate) const MAX_RETURN_TEXT_BYTES: usize = 2000;
 
 const MOVE_SQL: &str = "SELECT outcome, now_changes, user_gone FROM shipping.move_return($1, $2, $3, $4, $5, $6, $7)";
+
+const OPENABLE_SQL: &str = "\
+SELECT shipping.has_open_return(s.order_id), shipping.return_last_day(s.order_id, $2)::text, \
+       EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id), \
+       (SELECT count(*) FROM shipping.returns r WHERE r.order_id = s.order_id), \
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object('index', h.line_index, 'quantity', h.quantity)), '[]')::text \
+          FROM shipping.held_pieces(s.order_id) h) \
+  FROM shipping.shipments s WHERE s.order_id = $1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReturnMove {
@@ -64,7 +74,111 @@ pub(crate) enum Moved {
     Stopped,
 }
 
+/// A line of an order with the pieces that a new return can take.
+pub(crate) struct FreeLine {
+    pub(crate) index: u32,
+    pub(crate) title: String,
+    pub(crate) bought: i64,
+    pub(crate) free: i64,
+}
+
+/// A delivered order that a return can be opened for.
+pub(crate) struct Openable {
+    pub(crate) lines: Vec<FreeLine>,
+    pub(crate) last_day: String,
+    /// How many returns the order has had.
+    pub(crate) returns: i64,
+}
+
+#[derive(Debug)]
+pub(crate) enum Opened {
+    Done(OrderReturn),
+    /// The order has another number of returns than the operator saw.
+    Stale {
+        returns: i64,
+    },
+}
+
 impl Service {
+    pub(crate) async fn openable(&self, order_id: &str) -> Result<Openable, Error> {
+        if !is_uuid_text(order_id) {
+            return Err(no_such_order());
+        }
+        let row: Option<(bool, Option<String>, bool, i64, String)> = sqlx::query_as(OPENABLE_SQL)
+            .bind(order_id)
+            .bind(self.return_days)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        let (open, last_day, user_gone, returns, held) = row.ok_or_else(no_such_order)?;
+        if user_gone {
+            return Err(customer_deleted());
+        }
+        let last_day = last_day.ok_or_else(|| Error::conflict("the order is not delivered"))?;
+        if open {
+            return Err(Error::conflict("the order has an open return"));
+        }
+        let held: Vec<ReturnPieces> = decode(&held)?;
+        let order = self
+            .order_in_store(order_id.to_string())
+            .await?
+            .ok_or_else(no_such_order)?;
+        check_payment(&order)?;
+        let lines: Vec<FreeLine> = order
+            .lines
+            .into_iter()
+            .map(|l| FreeLine {
+                free: l.quantity - held.iter().find(|h| h.index == l.index).map_or(0, |h| h.quantity),
+                index: l.index,
+                title: l.title,
+                bought: l.quantity,
+            })
+            .filter(|l| l.free > 0)
+            .collect();
+        if lines.is_empty() {
+            return Err(Error::conflict("every piece of the order is already in a return"));
+        }
+        Ok(Openable {
+            lines,
+            last_day,
+            returns,
+        })
+    }
+
+    /// Opens a return for the customer of an order that had `seen` returns when the operator's form was opened, so
+    /// a form sent again opens nothing, also after its return has ended.
+    pub(crate) async fn open_for_customer(
+        &self,
+        order_id: &str,
+        seen: i64,
+        request: &ReturnRequest,
+        operator: &str,
+    ) -> Result<Opened, Error> {
+        check_lines(&request.lines)?;
+        let note = checked_note(request.note.as_deref())?;
+        if !is_uuid_text(order_id) {
+            return Err(no_such_order());
+        }
+        let order = self
+            .order_in_store(order_id.to_string())
+            .await?
+            .ok_or_else(no_such_order)?;
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        // Every return of the order is opened under this lock.
+        lock_user(&mut tx, &order.user_id).await.map_err(internal)?;
+        let returns: i64 = sqlx::query_scalar("SELECT count(*) FROM shipping.returns WHERE order_id = $1")
+            .bind(&order.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+        if returns != seen {
+            return Ok(Opened::Stale { returns });
+        }
+        let made = self.open_return(&mut tx, &order, request, note, Some(operator)).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(Opened::Done(made))
+    }
+
     /// Makes one move of a return. `text` is what the customer reads, checked by `checked_text`.
     pub(crate) async fn move_return(
         &self,
