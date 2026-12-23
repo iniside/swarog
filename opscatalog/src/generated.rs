@@ -157,6 +157,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "store.listPaymentProviders", verb: "GET", path: "/store/payment-providers", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.listProducts", verb: "POST", path: "/store/products/list", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.myOrders", verb: "POST", path: "/store/orders/list", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "store.quoteCart", verb: "POST", path: "/store/cart/quote", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.startCheckout", verb: "POST", path: "/store/checkout", auth: "user", success: 201, path_args: &[] },
     OpInfo { method: "tracker.addArea", verb: "POST", path: "/tracker/projects/{id}/areas", auth: "user", success: 201, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.addMember", verb: "POST", path: "/tracker/projects/{id}/members", auth: "user", success: 201, path_args: &[("project", "id")] },

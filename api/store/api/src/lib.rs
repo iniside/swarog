@@ -17,6 +17,7 @@ mod families;
 mod listing;
 mod media;
 mod partial_refunds;
+mod quote;
 
 pub use cart::*;
 pub use delivery::*;
@@ -24,6 +25,7 @@ pub use families::*;
 pub use listing::*;
 pub use media::*;
 pub use partial_refunds::*;
+pub use quote::*;
 
 /// The source of products the store owns itself (created by the operator in admin).
 pub const SOURCE_OWN: &str = "own";
@@ -383,6 +385,31 @@ pub trait Storefront: Send + Sync {
     #[http(verb = "POST", path = "/store/products/check", auth = "none", success = 200)]
     #[retry_safe]
     async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error>;
+
+    /// What the lines cost now, with the promo `code` when one is asked. It is the source of every number
+    /// a cart page shows. Nothing is held or written, and the answer is the same for every caller: a code
+    /// the account may not use again is refused by the checkout only. Neither the stock nor whether the
+    /// lines are of one source is judged.
+    ///
+    /// A code that does not apply is no error: the quote says why and counts without it. One that is
+    /// unknown, off, not started, ended or used up is always `CODE_NOT_VALID`.
+    ///
+    /// `delivery_method` is the key of the chosen method, priced by `DeliveryMethod::price_for` the sum at
+    /// list prices. One that is unknown, off or in another currency than the lines is `Status::Conflict`:
+    /// choose again. Without one the smallest payable total is not judged, unless the store delivers by no
+    /// method in the currency.
+    ///
+    /// The limits are those of a cart: 1 to `MAX_CART_LINES` lines of 1 to `MAX_LINE_QUANTITY` pieces.
+    /// Outside them, when no line is on sale, and when those on sale have two currencies it is
+    /// `Status::Invalid`. It is never `Status::NotFound`: that is a process that does not know the call yet.
+    #[http(verb = "POST", path = "/store/cart/quote", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn quote_cart(
+        &self,
+        lines: Vec<CartLine>,
+        code: Option<String>,
+        delivery_method: Option<String>,
+    ) -> Result<CartQuote, Error>;
 
     /// The payment providers `begin_payment` takes now, by name; empty when nothing can be paid. A
     /// provider that is not set up is left out, without a reason.

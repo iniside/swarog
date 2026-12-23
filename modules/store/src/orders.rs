@@ -183,6 +183,11 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
             "idempotency_key must be 1..={MAX_IDEMPOTENCY_KEY_BYTES} bytes"
         )));
     }
+    check_lines(lines)?;
+    delivery_method.as_deref().map_or(Ok(()), check_key)
+}
+
+pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
     if lines.is_empty() || lines.len() > MAX_CART_LINES {
         return Err(Error::invalid(format!("a cart holds 1..={MAX_CART_LINES} lines")));
     }
@@ -192,7 +197,7 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
             l.quantity
         )));
     }
-    delivery_method.as_deref().map_or(Ok(()), check_key)
+    Ok(())
 }
 
 pub(crate) async fn cancel_expired_on(conn: &mut PgConnection, batch: i64) -> Result<i64, sqlx::Error> {

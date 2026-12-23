@@ -9,8 +9,9 @@ use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    AskedFamily, CartLine, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Order,
-    OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort,
+    FamilyView, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct,
+    Storefront,
 };
 use tokio::sync::oneshot;
 
@@ -172,6 +173,15 @@ impl Storefront for FakeStore {
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn quote_cart(
+        &self,
+        _lines: Vec<CartLine>,
+        _code: Option<String>,
+        _delivery_method: Option<String>,
+    ) -> Result<CartQuote, Error> {
         unreachable!("no review asks this")
     }
 

@@ -450,6 +450,26 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   `title`, `source`, `price`, `currency`, `on_sale` and `available` of each product it knows, once each and in id order
   (`modules/store/src/product_check.rs`). An unknown or malformed id is left out; a retired product is there with `on_sale` false. It
   holds no stock, so the checkout can still refuse.
+- `POST /store/cart/quote` (`store.quoteCart`, no user) takes the `lines` of a cart, an optional promo `code` and an optional
+  `delivery_method`, and answers every number the cart shows (`modules/store/src/quote.rs`): per line `list_price`, `unit_price`,
+  `list_total` and `total`, then `list_total`, `taken_off`, `products_total`, `delivery` and `total`. It holds and writes nothing and
+  knows no account; the stock and the lines' sources are the checkout's to judge.
+  - A line that is not on sale is not counted; `left_out` has its position. No line on sale, or two currencies, is a 400.
+  - `delivery` is measured on the sum at list prices, before the discount. It is absent while a method is still to be chosen. A method
+    that is unknown, off or in another currency is a 409.
+  - A code that does not apply is in `refusal`, with the prices without it. `reason` is a fixed word of `storeapi`, and `least` the
+    amount that is not reached:
+
+    | `reason` | Meaning |
+    |---|---|
+    | `code_not_valid` | Unknown, off, not started, ended or used up; the answer does not tell which. |
+    | `code_other_currency` | Its smallest sum is in another currency than the cart. |
+    | `code_no_product` | It is for named products and the cart has none of them. |
+    | `code_sum_too_small` | The products it applies to come to less than `least` at list prices. |
+    | `code_takes_nothing` | It would take nothing off this cart. |
+    | `code_total_too_small` | The total with it, delivery included, would be below `least` (`STORE_SMALLEST_PAYABLE`). Not judged while a method is to be chosen. |
+
+  - An older gateway or store answers 404, which the quote itself never does.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).
@@ -790,14 +810,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
-  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
+  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the quote, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
 
   | For | Operations |
   |---|---|
-  | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts` |
+  | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -809,7 +829,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards` only once every gateway and store process runs the release that has it.
+  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

@@ -42,6 +42,7 @@ mod product_check;
 mod promo_codes;
 mod promo_rule;
 mod providers;
+mod quote;
 mod ratings;
 mod received;
 mod reconcile;

@@ -187,7 +187,6 @@ pub(crate) async fn store_on(
 
 impl Service {
     /// The code for a quote: it takes no lock and speaks of no account.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the quote (SWG-866) calls it"))]
     pub(crate) async fn read_promo_code(
         &self,
         typed: &str,
@@ -197,7 +196,6 @@ impl Service {
     }
 
     /// [`promo_rule::price`] with this store's smallest payable amount.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the quote (SWG-866) calls it"))]
     pub(crate) fn price_with_code(
         &self,
         lines: &[ListLine<'_>],

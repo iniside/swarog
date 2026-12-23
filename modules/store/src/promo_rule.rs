@@ -1,7 +1,10 @@
 //! The one rule of promo codes: what the lines of a cart cost with a code, or why the code does not
 //! apply. It reads nothing; [`crate::promo_codes`] and [`crate::order_promo`] bring it its code.
 
-use storeapi::MAX_PRICE;
+use storeapi::{
+    CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, CODE_NO_PRODUCT, CODE_OTHER_CURRENCY,
+    CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
+};
 
 /// The smallest total, delivery included, that an order with a code may have, in minor units of any
 /// currency; unset or empty is [`DEFAULT_SMALLEST_PAYABLE`].
@@ -37,6 +40,31 @@ pub(crate) enum Refusal {
     TakesNothing,
     /// With it the order would cost less than this many minor units.
     TotalTooSmall(i64),
+}
+
+impl Refusal {
+    /// The word of the contract for this reason.
+    pub(crate) fn word(&self) -> &'static str {
+        match self {
+            Refusal::NotValid => CODE_NOT_VALID,
+            Refusal::AlreadyUsed => CODE_ALREADY_USED,
+            Refusal::HeldByOwnOrder => CODE_HELD_BY_UNPAID_ORDER,
+            Refusal::OtherCurrency => CODE_OTHER_CURRENCY,
+            Refusal::NoProduct => CODE_NO_PRODUCT,
+            Refusal::SumTooSmall(_) => CODE_SUM_TOO_SMALL,
+            Refusal::TakesNothing => CODE_TAKES_NOTHING,
+            Refusal::TotalTooSmall(_) => CODE_TOTAL_TOO_SMALL,
+        }
+    }
+
+    /// The amount the cart does not reach.
+    pub(crate) fn least(&self) -> Option<i64> {
+        match self {
+            Refusal::SumTooSmall(smallest) => Some(smallest.amount),
+            Refusal::TotalTooSmall(smallest) => Some(*smallest),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

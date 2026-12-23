@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort,
-    FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PartialRefundAnswer,
+    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage,
+    FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PartialRefundAnswer,
     PartialRefunds, PaymentOption, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces,
     StockLevel, Storefront,
 };
@@ -46,6 +46,15 @@ impl Storefront for Service {
 
     async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
         Service::check_products(self, product_ids).await
+    }
+
+    async fn quote_cart(
+        &self,
+        lines: Vec<CartLine>,
+        code: Option<String>,
+        delivery_method: Option<String>,
+    ) -> Result<CartQuote, Error> {
+        Service::quote_cart(self, lines, code, delivery_method).await
     }
 
     async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {

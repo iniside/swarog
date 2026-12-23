@@ -22,12 +22,13 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 #[test]
 fn method_names_are_distinct_across_the_five_traits() {
     // These methods are asserted here and left out of the count below.
-    const UNCOUNTED: [&str; 7] = [
+    const UNCOUNTED: [&str; 8] = [
         "store.listFamilies",
         "store.getFamily",
         "store.familyCards",
         "store.listDeliveryMethods",
         "store.checkProducts",
+        "store.quoteCart",
         "store.listPaymentProviders",
         "store.cancelOrder",
     ];
@@ -104,6 +105,7 @@ fn only_the_reads_before_an_order_are_public() {
             AuthReq::None,
         ),
         ("store.checkProducts", "POST", "/store/products/check", AuthReq::None),
+        ("store.quoteCart", "POST", "/store/cart/quote", AuthReq::None),
         (
             "store.listPaymentProviders",
             "GET",
@@ -157,6 +159,68 @@ fn a_checkout_without_a_delivery_method_or_a_shown_total_still_decodes() {
         (new.delivery_method.as_deref(), new.shown_total),
         (Some("courier"), Some(11_898))
     );
+}
+
+#[test]
+fn a_quote_needs_neither_a_code_nor_a_method() {
+    let mut wire = json!({"lines": [{"product_id": "p1", "quantity": 2}]});
+    let bare: storefront_rpc::QuoteCartRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!((bare.lines.len(), bare.code, bare.delivery_method), (1, None, None));
+    wire["code"] = json!("Lato-2027");
+    wire["delivery_method"] = json!("courier");
+    let full: storefront_rpc::QuoteCartRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        (full.code.as_deref(), full.delivery_method.as_deref()),
+        (Some("Lato-2027"), Some("courier"))
+    );
+}
+
+#[test]
+fn the_words_for_a_code_that_does_not_apply_are_fixed() {
+    let words = [
+        (CODE_NOT_VALID, "code_not_valid"),
+        (CODE_ALREADY_USED, "code_already_used"),
+        (CODE_HELD_BY_UNPAID_ORDER, "code_held_by_unpaid_order"),
+        (CODE_OTHER_CURRENCY, "code_other_currency"),
+        (CODE_NO_PRODUCT, "code_no_product"),
+        (CODE_SUM_TOO_SMALL, "code_sum_too_small"),
+        (CODE_TAKES_NOTHING, "code_takes_nothing"),
+        (CODE_TOTAL_TOO_SMALL, "code_total_too_small"),
+    ];
+    for (word, wire) in words {
+        assert_eq!(word, wire);
+    }
+    let refusal = CodeRefusal {
+        reason: CODE_NOT_VALID.into(),
+        least: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&refusal).unwrap(),
+        json!({"reason": "code_not_valid"})
+    );
+    round_trip(&refusal);
+}
+
+#[test]
+fn a_quote_on_the_wire_leaves_out_what_was_not_asked() {
+    let quote = CartQuote {
+        currency: "PLN".into(),
+        lines: Vec::new(),
+        left_out: vec![1],
+        list_total: 500,
+        taken_off: 0,
+        products_total: 500,
+        delivery: None,
+        total: 500,
+        code: None,
+        refusal: None,
+    };
+    let wire = json!({
+        "currency": "PLN", "lines": [], "left_out": [1], "list_total": 500, "taken_off": 0,
+        "products_total": 500, "total": 500,
+    });
+    assert_eq!(serde_json::to_value(&quote).unwrap(), wire);
+    round_trip(&quote);
 }
 
 #[test]

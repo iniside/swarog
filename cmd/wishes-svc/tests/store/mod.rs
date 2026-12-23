@@ -7,8 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CheckoutSession, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort,
-    FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage,
+    FamilySort, FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
     ReceivedProduct, Storefront,
 };
 
@@ -116,6 +116,15 @@ impl Storefront for OneFamily {
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn quote_cart(
+        &self,
+        _lines: Vec<CartLine>,
+        _code: Option<String>,
+        _delivery_method: Option<String>,
+    ) -> Result<CartQuote, Error> {
         unreachable!("no list asks this")
     }
 

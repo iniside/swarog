@@ -75,6 +75,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("store.familyCards", "none"),
         ("store.listDeliveryMethods", "none"),
         ("store.checkProducts", "none"),
+        ("store.quoteCart", "none"),
         ("store.listPaymentProviders", "none"),
         ("store.startCheckout", "user"),
         ("store.beginPayment", "user"),
@@ -262,6 +263,7 @@ const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.familyCards", STOREFRONT_ONLY),
     ("store.listDeliveryMethods", STOREFRONT_ONLY),
     ("store.checkProducts", STOREFRONT_ONLY),
+    ("store.quoteCart", STOREFRONT_ONLY),
     ("store.listPaymentProviders", STOREFRONT_ONLY),
     ("store.cancelOrder", STOREFRONT_ONLY),
 ];

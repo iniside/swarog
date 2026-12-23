@@ -157,7 +157,7 @@ webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 // The key a storefront page ships to every browser: anyone can read it, so its role is the limit. It
 // holds the public catalogue and what a customer does with their own account and orders.
 const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily,\
-store.familyCards,store.listDeliveryMethods,store.checkProducts,store.listPaymentProviders,\
+store.familyCards,store.listDeliveryMethods,store.checkProducts,store.quoteCart,store.listPaymentProviders,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\

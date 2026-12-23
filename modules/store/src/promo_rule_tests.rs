@@ -145,3 +145,9 @@ fn the_smallest_payable_setting_takes_a_whole_number_only() {
         assert!(e.contains("STORE_SMALLEST_PAYABLE"), "{bad}: {e}");
     }
 }
+
+#[test]
+fn a_refusal_that_speaks_of_an_account_has_its_own_word() {
+    assert_eq!(Refusal::AlreadyUsed.word(), storeapi::CODE_ALREADY_USED);
+    assert_eq!(Refusal::HeldByOwnOrder.word(), storeapi::CODE_HELD_BY_UNPAID_ORDER);
+}

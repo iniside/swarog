@@ -292,6 +292,15 @@ fn checkout_rejected(key: String, delivery_method: Option<String>) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_quote_delivery_method_rejected(len: usize) -> bool {
+    let line = CartLine {
+        product_id: PROBE_ID.into(),
+        quantity: 1,
+    };
+    rejected(|svc| async move { svc.quote_cart(vec![line], None, Some(text(len))).await })
+}
+
+#[doc(hidden)]
 pub fn conformance_begin_payment_return_url_rejected(len: usize) -> bool {
     let base = format!("{RETURN_ORIGIN}/");
     let url = format!("{base}{}", text(len.saturating_sub(base.len())));
