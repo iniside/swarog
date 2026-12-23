@@ -74,6 +74,7 @@ const DURABLE_TOPICS: &[&str] = &[
     "review.merged",
     "store.order_paid",
     "store.order_refunded",
+    "store.partial_refund_settled",
     "shipping.status_changed",
 ];
 
@@ -112,6 +113,7 @@ const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.review-merged.v1",
     "audit.store-order-paid.v1",
     "audit.store-order-refunded.v1",
+    "audit.store-partial-refund-settled.v1",
     "audit.shipping-status-changed.v1",
 ];
 

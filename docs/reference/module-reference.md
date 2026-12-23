@@ -179,7 +179,8 @@ The real-world shop is a four-module set; setup, order loop and limits are in [s
 `StoreModule` `modules/store/src/lib.rs:347` (`requires` :378, `register` :382), `ShippingModule`
 `modules/shipping/src/lib.rs:107`, `ErpModule` `modules/erp/src/lib.rs:184`, the storefront app host `demos/shop/src/lib.rs:21`.
 Copy `PaymentProvider` (`modules/store/src/payments.rs:141`) to add a payment provider and `ErpAdapter`
-(`modules/erp/src/adapter.rs:113`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs:82`).
+(`modules/erp/src/adapter.rs:113`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs`). Another module asks for a partial
+refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`); what each answer means is in [shop](shop.md).
 
 ## Reading order
 

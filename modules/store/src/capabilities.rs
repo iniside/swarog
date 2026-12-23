@@ -2,8 +2,9 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
     CartLine, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView,
-    Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductDecl,
-    ProductPage, ProductView, ReceivedProduct, StockLevel, Storefront,
+    Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, Orders, PartialRefundAnswer, PartialRefunds,
+    PaymentOption, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel,
+    Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -153,5 +154,27 @@ impl Fulfillment for Service {
         idempotency_key: String,
     ) -> Result<(), Error> {
         Service::report_fulfilled(self, order_id, fulfiller, idempotency_key).await
+    }
+}
+
+#[async_trait]
+impl PartialRefunds for Service {
+    async fn ask_partial_refund(
+        &self,
+        order_id: String,
+        key: String,
+        lines: Vec<RefundPieces>,
+        lines_amount: i64,
+        delivery_amount: i64,
+    ) -> Result<PartialRefundAnswer, Error> {
+        Service::ask_partial_refund(self, order_id, key, lines, lines_amount, delivery_amount).await
+    }
+
+    async fn find_partial_refund(&self, refund_id: String) -> Result<Option<storeapi::PartialRefund>, Error> {
+        Service::find_partial_refund(self, &refund_id).await
+    }
+
+    async fn find_partial_refund_by_key(&self, key: String) -> Result<Option<storeapi::PartialRefundByKey>, Error> {
+        Service::find_partial_refund_by_key(self, &key).await
     }
 }

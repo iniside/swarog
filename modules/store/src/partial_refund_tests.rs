@@ -41,8 +41,8 @@ pub(crate) fn ask(o: &Order, lines: &[(i32, i64)], lines_amount: i64, delivery_a
     }
 }
 
-pub(crate) fn status<T: std::fmt::Debug>(result: Result<T, Error>) -> Status {
-    result.unwrap_err().status
+pub(crate) fn status<T: std::fmt::Debug>(result: Result<T, impl Into<Error>>) -> Status {
+    result.map_err(Into::into).unwrap_err().status
 }
 
 pub(crate) async fn asked(s: &Shop, r: &PartialRefundRequest) -> PartialRefund {
@@ -104,6 +104,7 @@ pub(crate) async fn done_with(pool: &PgPool, order_id: &str) {
         "DELETE FROM store.partial_refund_sends WHERE refund_id IN \
          (SELECT id FROM store.partial_refunds WHERE order_id = $1)",
         "DELETE FROM store.partial_refunds WHERE order_id = $1",
+        "DELETE FROM store.partial_refund_refusals WHERE order_id = $1",
         "DELETE FROM store.returned_payments WHERE order_id = $1",
         "DELETE FROM store.fake_partial_refunds WHERE session_id IN \
          (SELECT id FROM store.fake_sessions WHERE order_id = $1)",
@@ -124,7 +125,7 @@ async fn two_requests_at_one_moment_share_the_last_of_the_money() {
     asked(&s, &ask(&o, &[], TOTAL - 100, 0)).await;
 
     let mut first = pool.begin().await.unwrap();
-    request_partial_refund_on(&mut first, &ask(&o, &[], 60, 0))
+    request_partial_refund_on(&mut *first, &ask(&o, &[], 60, 0))
         .await
         .unwrap();
     let (svc, late) = (s.svc().clone(), ask(&o, &[], 60, 0));
@@ -151,7 +152,7 @@ async fn a_whole_and_a_partial_refund_at_one_moment_are_one_of_them() {
 
     let (o, _) = paid(&s).await;
     let mut partial = pool.begin().await.unwrap();
-    request_partial_refund_on(&mut partial, &ask(&o, &[(0, 1)], UNIT, 0))
+    request_partial_refund_on(&mut *partial, &ask(&o, &[(0, 1)], UNIT, 0))
         .await
         .unwrap();
     let (svc, id) = (s.svc().clone(), o.id.clone());
@@ -376,7 +377,7 @@ async fn a_line_is_refunded_for_no_more_pieces_and_money_than_it_has() {
     assert_eq!(refused(ask(&o, &[(0, i64::MAX)], UNIT, 0)).await, Status::Conflict);
     assert_eq!(refused(ask(&o, &[(0, 1)], UNIT + 1, 0)).await, Status::Conflict);
     assert_eq!(refused(ask(&o, &[], i64::MAX, i64::MAX)).await, Status::Conflict);
-    assert_eq!(partials(&pool, &o.id).await, 0, "a refusal keeps nothing");
+    assert_eq!(partials(&pool, &o.id).await, 0, "a refusal takes nothing");
 
     let lower = asked(&s, &ask(&o, &[(0, 1)], UNIT - 1_000, 0)).await;
     assert_eq!(refused(ask(&o, &[(0, 2)], UNIT, 0)).await, Status::Conflict);

@@ -49,7 +49,7 @@ impl Shop {
     }
 }
 
-async fn product_in(svc: &Service, pool: &PgPool, currency: &str) -> String {
+pub(crate) async fn product_in(svc: &Service, pool: &PgPool, currency: &str) -> String {
     let (source, r) = (unique("f"), unique("sku-"));
     let mut d = decl(&r, UNIT);
     d.offer.currency = currency.into();

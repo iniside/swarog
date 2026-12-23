@@ -169,6 +169,7 @@ fn derived_columns() -> String {
          WHEN 'review.merged' THEN {merge_request} \
          WHEN 'store.order_paid' THEN {order} \
          WHEN 'store.order_refunded' THEN {order} \
+         WHEN 'store.partial_refund_settled' THEN {order} \
          WHEN 'shipping.status_changed' THEN {order} \
          ELSE '{MISSING}' END",
         admin = field("target"),
@@ -216,6 +217,8 @@ fn derived_columns() -> String {
          WHEN 'review.merged' THEN {title} || ' · ' || {target_head} \
          WHEN 'store.order_paid' THEN {total} || ' ' || {currency} \
          WHEN 'store.order_refunded' THEN {reason} \
+         WHEN 'store.partial_refund_settled' THEN {outcome} || ' · ' || {lines_amount} || ' + ' || \
+              {delivery_amount} || ' ' || {currency} \
          WHEN 'shipping.status_changed' THEN {status} || ' · ' || {tracking} \
          ELSE '{MISSING}' END",
         admin = field("detail"),
@@ -252,6 +255,9 @@ fn derived_columns() -> String {
         verdict = field("verdict"),
         target_head = field("target_head"),
         total = field("total"),
+        outcome = field("outcome"),
+        lines_amount = field("lines_amount"),
+        delivery_amount = field("delivery_amount"),
         status = field("status"),
         tracking = field("tracking"),
     );

@@ -1,13 +1,17 @@
 use bus::HistoryPolicy;
 use serde_json::json;
 
-use crate::{Delivery, Line, OrderPaid, OrderRefunded, RefundReason, ORDER_PAID, ORDER_REFUNDED};
+use crate::{
+    Delivery, Line, OrderPaid, OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason, ORDER_PAID,
+    ORDER_REFUNDED, PARTIAL_REFUND_SETTLED,
+};
 
 #[test]
-fn both_topics_are_version_1_retained_30_days() {
+fn every_topic_is_version_1_retained_30_days() {
     for (contract, topic) in [
         (*ORDER_PAID.contract(), "store.order_paid"),
         (*ORDER_REFUNDED.contract(), "store.order_refunded"),
+        (*PARTIAL_REFUND_SETTLED.contract(), "store.partial_refund_settled"),
     ] {
         assert_eq!(contract.topic, topic);
         assert_eq!(contract.version, 1, "{topic}");
@@ -25,13 +29,18 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             ("store.order_paid", 1),
             ("store.order_paid", 1),
             ("store.order_paid", 1),
-            ("store.order_refunded", 1)
+            ("store.order_refunded", 1),
+            ("store.partial_refund_settled", 1)
         ]
     );
     for (topic, _, value) in samples {
         match topic {
             "store.order_paid" => {
                 let parsed: OrderPaid = serde_json::from_value(value.clone()).expect("order_paid parses");
+                assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
+            }
+            "store.partial_refund_settled" => {
+                let parsed: PartialRefundSettled = serde_json::from_value(value.clone()).expect("settled parses");
                 assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
             }
             _ => {
@@ -111,10 +120,20 @@ fn refund_reasons_on_the_wire() {
 }
 
 #[test]
+fn partial_refund_outcomes_on_the_wire() {
+    for (outcome, wire) in [
+        (PartialRefundOutcome::Made, "made"),
+        (PartialRefundOutcome::Failed, "failed"),
+    ] {
+        assert_eq!(serde_json::to_value(outcome).expect("serializes"), json!(wire));
+    }
+}
+
+#[test]
 fn payloads_carry_no_address() {
     for (topic, _, value) in crate::golden_samples() {
         let text = value.to_string();
-        for word in ["address", "street", "city", "postal", "zip", "phone", "name"] {
+        for word in ["address", "street", "city", "postal", "zip", "phone", "name", "email"] {
             assert!(!text.contains(&format!("\"{word}")), "{topic} carries {word}: {text}");
         }
     }

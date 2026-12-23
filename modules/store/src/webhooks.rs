@@ -10,7 +10,7 @@ use axum::Router;
 use opsapi::{Error, Status};
 
 use crate::fake::{FakeAction, FakeProvider, HostedPage};
-use crate::partial_refund_worker::record_standing_on;
+use crate::partial_refund_worker::{lock_order_on, record_standing_on};
 use crate::payments::{provider_error, ProviderFact, SignedWebhook, WebhookSink};
 use crate::service::{internal, Service};
 
@@ -82,6 +82,11 @@ impl Service {
             },
         };
         let mut tx = self.pool.begin().await.map_err(internal)?;
+        if matches!(event.fact, ProviderFact::Refund(_)) {
+            // Before the first write: a transaction number taken while it waits would log this event ahead of the
+            // lock holder's.
+            lock_order_on(&mut tx, &order_id).await?;
+        }
         let fresh = sqlx::query(INBOX_SQL)
             .bind(provider)
             .bind(&event.event_id)
@@ -99,7 +104,7 @@ impl Service {
             ProviderFact::Reversed(r) => self.apply_reversal_on(&mut tx, r).await.map(|_| ()),
             ProviderFact::Refund(r) => {
                 let refund_id = r.refund_id.as_deref().unwrap_or_default();
-                record_standing_on(&mut tx, &order_id, refund_id, r).await
+                record_standing_on(&self.bus, &mut tx, &order_id, refund_id, r).await
             }
         };
         let outcome = match applied {

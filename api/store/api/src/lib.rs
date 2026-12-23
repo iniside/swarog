@@ -1,9 +1,9 @@
 //! `storeapi` — the store module's pure, transport-free capability contract. The edge glue
 //! lives in `storerpc`.
 //!
-//! All four traits share the `store` prefix, so their method names are globally distinct.
+//! All five traits share the `store` prefix, so their method names are globally distinct.
 //!
-//! `CatalogFeed`, `Orders` and `Fulfillment` are wire-only: no `#[http]`, no caller
+//! `CatalogFeed`, `Orders`, `Fulfillment` and `PartialRefunds` are wire-only: no `#[http]`, no caller
 //! `Identity`, reachable only by a trusted caller in-process or over the internal edge.
 
 use async_trait::async_trait;
@@ -16,12 +16,14 @@ mod delivery;
 mod families;
 mod listing;
 mod media;
+mod partial_refunds;
 
 pub use cart::*;
 pub use delivery::*;
 pub use families::*;
 pub use listing::*;
 pub use media::*;
+pub use partial_refunds::*;
 
 /// The source of products the store owns itself (created by the operator in admin).
 pub const SOURCE_OWN: &str = "own";
@@ -189,6 +191,10 @@ pub struct Order {
     /// When the customer's bank took the payment back; never set by a refund.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charged_back_at: Option<String>,
+    /// What was given back so far by partial refunds the provider made, in minor units of `currency`; absent
+    /// while there is none. It shrinks when one of them fails later. `state` does not change with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refunded_in_parts: Option<i64>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
@@ -591,6 +597,42 @@ pub trait Fulfillment: Send + Sync {
     #[retry_safe]
     async fn report_fulfilled(&self, order_id: String, fulfiller: String, idempotency_key: String)
         -> Result<(), Error>;
+}
+
+/// Refunds of a part of a paid order. The caller answers for who may ask.
+///
+/// **Every `Err` is unclear**, whatever its status: the request may have been taken. An older store that does
+/// not know these methods answers `Status::NotFound`, so that status never means an unknown order or refund.
+/// Only an `Ok` is an answer.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait PartialRefunds: Send + Sync {
+    /// Asks for a refund of `lines_amount` for the named pieces and `delivery_amount` of the delivery price,
+    /// in minor units of the order's currency. With no `lines`, `lines_amount` is bound only by what is left of
+    /// the payment. The store sends it later; `store.partial_refund_settled` tells how it ended.
+    ///
+    /// Retry-safe because the key is required: the same key with the same content is the same refund, whatever
+    /// became of it, or the same refusal, whatever changed since. So an attempt that arrives late never moves
+    /// money that a repeat was refused. After an `Err` the caller repeats the call under the same key, never
+    /// under a new one.
+    #[retry_safe]
+    async fn ask_partial_refund(
+        &self,
+        order_id: String,
+        key: String,
+        lines: Vec<RefundPieces>,
+        lines_amount: i64,
+        delivery_amount: i64,
+    ) -> Result<PartialRefundAnswer, Error>;
+
+    /// The refund with this id; `Ok(None)` when the store holds none.
+    #[retry_safe]
+    async fn find_partial_refund(&self, refund_id: String) -> Result<Option<PartialRefund>, Error>;
+
+    /// The refund asked for under this key, or why it was refused; `Ok(None)` when the store keeps nothing under
+    /// it. A request still on its way may bring either after that.
+    #[retry_safe]
+    async fn find_partial_refund_by_key(&self, key: String) -> Result<Option<PartialRefundByKey>, Error>;
 }
 
 #[cfg(test)]

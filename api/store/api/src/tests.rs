@@ -11,6 +11,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
         catalog_feed_rpc::wire_ops(),
         orders_rpc::wire_ops(),
         fulfillment_rpc::wire_ops(),
+        partial_refunds_rpc::wire_ops(),
     ]
     .into_iter()
     .flatten()
@@ -19,7 +20,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 }
 
 #[test]
-fn method_names_are_distinct_across_the_four_traits() {
+fn method_names_are_distinct_across_the_five_traits() {
     // These methods are asserted here and left out of the count below.
     const UNCOUNTED: [&str; 6] = [
         "store.listFamilies",
@@ -41,11 +42,12 @@ fn method_names_are_distinct_across_the_four_traits() {
         catalog_feed_rpc::wire_ops().len(),
         orders_rpc::wire_ops().len(),
         fulfillment_rpc::wire_ops().len(),
+        partial_refunds_rpc::wire_ops().len(),
     ]
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 16);
+    assert_eq!(count, 19);
 }
 
 #[test]
@@ -62,6 +64,9 @@ fn every_wire_only_method_is_retry_safe() {
         "store.receivedProducts",
         "store.familyProductIds",
         "store.reportFulfilled",
+        "store.askPartialRefund",
+        "store.findPartialRefund",
+        "store.findPartialRefundByKey",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
     }
@@ -75,6 +80,7 @@ fn wire_only_traits_have_no_routes() {
     assert!(catalog_feed_rpc::describe().ops.is_empty());
     assert!(orders_rpc::describe().ops.is_empty());
     assert!(fulfillment_rpc::describe().ops.is_empty());
+    assert!(partial_refunds_rpc::describe().ops.is_empty());
 }
 
 #[test]
@@ -422,6 +428,7 @@ fn wire_types_round_trip() {
         refund_requested_at: Some("2026-12-20T00:06:00Z".into()),
         refunded_at: Some("2026-12-20T00:07:00Z".into()),
         charged_back_at: Some("2026-12-20T00:08:00Z".into()),
+        refunded_in_parts: Some(4_999),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),
@@ -566,6 +573,67 @@ fn an_absent_text_is_not_on_the_wire() {
     let wire = serde_json::to_value(&d).unwrap();
     assert_eq!(wire["texts"], json!({"title": {"pl": "Kubek"}}));
     assert!(wire["axes"][0].get("value_label").is_none());
+}
+
+#[test]
+fn an_order_stored_before_the_partial_refunds_reads_without_a_sum() {
+    let wire = json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "paid", "currency": "PLN", "total": 100,
+        "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z"
+    });
+    let old: Order = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(old.refunded_in_parts, None);
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        wire,
+        "an absent sum is not on the wire"
+    );
+}
+
+#[test]
+fn partial_refund_answers_on_the_wire() {
+    for (answer, wire) in [
+        (
+            PartialRefundAnswer::Accepted {
+                refund_id: "r1".into(),
+                state: PartialRefundState::WaitingForOperator,
+            },
+            json!({"accepted": {"refund_id": "r1", "state": "waiting_for_operator"}}),
+        ),
+        (
+            PartialRefundAnswer::Refused(RefundRefusal::DeliveryAmount),
+            json!({"refused": "delivery_amount"}),
+        ),
+        (PartialRefundAnswer::UnknownOrder, json!("unknown_order")),
+    ] {
+        assert_eq!(serde_json::to_value(&answer).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<PartialRefundAnswer>(wire).unwrap(), answer);
+    }
+    let refund = PartialRefund {
+        id: "r1".into(),
+        key: "k1".into(),
+        order_id: "o1".into(),
+        state: PartialRefundState::Made,
+        lines_amount: 5,
+        delivery_amount: 1,
+        currency: "PLN".into(),
+    };
+    for (kept, wire) in [
+        (
+            PartialRefundByKey::Accepted(refund),
+            json!({"accepted": {
+                "id": "r1", "key": "k1", "order_id": "o1", "state": "made", "lines_amount": 5,
+                "delivery_amount": 1, "currency": "PLN"
+            }}),
+        ),
+        (
+            PartialRefundByKey::Refused(RefundRefusal::NotPaid),
+            json!({"refused": "not_paid"}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&kept).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<PartialRefundByKey>(wire).unwrap(), kept);
+    }
 }
 
 #[test]

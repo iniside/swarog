@@ -5838,6 +5838,7 @@ dependencies = [
  "rpc-macro",
  "serde_json",
  "storeapi",
+ "tokio",
 ]
 
 [[package]]

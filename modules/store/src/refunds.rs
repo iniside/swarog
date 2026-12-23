@@ -552,7 +552,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if matches!(fact.reason, RefundReason::Chargeback) {
-            stop_for_chargeback_on(conn, &fact.order_id).await?;
+            stop_for_chargeback_on(&self.bus, conn, &fact.order_id).await?;
         }
         settle_attention_on(conn, &fact.order_id).await?;
         let refunded = storeevents::OrderRefunded {

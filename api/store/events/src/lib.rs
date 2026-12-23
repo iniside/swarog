@@ -68,11 +68,53 @@ pub struct OrderRefunded {
     pub lines: Vec<Line>,
 }
 
+/// How a partial refund ended. On the wire as `"made"` or `"failed"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartialRefundOutcome {
+    Made,
+    Failed,
+}
+
+/// Pieces of one order line given back by a partial refund; `index` is the [`Line`]'s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefundedPieces {
+    pub index: u32,
+    pub quantity: i64,
+}
+
+/// A partial refund was made or has failed: one event each time it becomes one of the two, in that order. The
+/// last one tells where it stands, and none is surely the last: one refund can be `made` and then `failed`, or
+/// `failed` and then `made`. When the provider turns out to hold a failed refund, the store takes it back without
+/// an event and waits for an operator; `made` follows only once the provider confirms it. The order's state does
+/// not change and no `store.order_refunded` comes of it. `key` is the one it was asked for with. Amounts are minor units of `currency`; `lines` is empty
+/// for an amount asked for without pieces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartialRefundSettled {
+    pub refund_id: String,
+    pub key: String,
+    pub order_id: String,
+    pub user_id: String,
+    pub outcome: PartialRefundOutcome,
+    pub currency: String,
+    pub lines_amount: i64,
+    pub delivery_amount: i64,
+    pub lines: Vec<RefundedPieces>,
+}
+
 pub static ORDER_PAID: LazyLock<EventType<OrderPaid>> =
     LazyLock::new(|| define("store.order_paid", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 pub static ORDER_REFUNDED: LazyLock<EventType<OrderRefunded>> =
     LazyLock::new(|| define("store.order_refunded", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+pub static PARTIAL_REFUND_SETTLED: LazyLock<EventType<PartialRefundSettled>> = LazyLock::new(|| {
+    define(
+        "store.partial_refund_settled",
+        1,
+        HistoryPolicy::MinRetention { days: 30 },
+    )
+});
 
 fn sample_lines() -> Vec<Line> {
     vec![Line {
@@ -127,6 +169,22 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 lines: sample_lines(),
             })
             .expect("OrderRefunded serializes to json"),
+        ),
+        (
+            "store.partial_refund_settled",
+            1,
+            serde_json::to_value(PartialRefundSettled {
+                refund_id: "refund-1".to_string(),
+                key: "key-1".to_string(),
+                order_id: "order-1".to_string(),
+                user_id: "user-1".to_string(),
+                outcome: PartialRefundOutcome::Made,
+                currency: "PLN".to_string(),
+                lines_amount: 4_999,
+                delivery_amount: 1_900,
+                lines: vec![RefundedPieces { index: 0, quantity: 1 }],
+            })
+            .expect("PartialRefundSettled serializes to json"),
         ),
     ]
 }

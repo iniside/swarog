@@ -368,6 +368,9 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         "store.receivedProducts",
         "store.familyProductIds",
         "store.reportFulfilled",
+        "store.askPartialRefund",
+        "store.findPartialRefund",
+        "store.findPartialRefundByKey",
     ]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let (monolith, split) = rt.block_on(async {

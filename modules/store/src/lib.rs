@@ -31,6 +31,8 @@ mod order_delivery;
 mod order_number;
 mod order_read;
 mod orders;
+mod partial_refund_calls;
+mod partial_refund_events;
 mod partial_refund_worker;
 mod partial_refunds;
 mod payments;
@@ -70,7 +72,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use sealing::Kek;
-use storeapi::{CatalogFeed, Fulfillment, Orders, Storefront};
+use storeapi::{CatalogFeed, Fulfillment, Orders, PartialRefunds, Storefront};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
 const SCHEMA_DDL: &str = r#"
@@ -405,7 +407,9 @@ impl Module for StoreModule {
         ctx.registry()
             .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -563,7 +567,8 @@ impl Module for StoreModule {
                 storerpc::storefront_rpc::register_server(server, svc.clone());
                 storerpc::catalog_feed_rpc::register_server(server, svc.clone());
                 storerpc::orders_rpc::register_server(server, svc.clone());
-                storerpc::fulfillment_rpc::register_server(server, svc);
+                storerpc::fulfillment_rpc::register_server(server, svc.clone());
+                storerpc::partial_refunds_rpc::register_server(server, svc);
             }),
         );
         ctx.contribute(
@@ -573,6 +578,7 @@ impl Module for StoreModule {
                 storerpc::catalog_feed_rpc::describe(),
                 storerpc::orders_rpc::describe(),
                 storerpc::fulfillment_rpc::describe(),
+                storerpc::partial_refunds_rpc::describe(),
             ]),
         );
         Ok(())
@@ -670,6 +676,8 @@ mod listing_tests;
 mod order_cancel_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod partial_refund_call_tests;
 #[cfg(test)]
 mod partial_refund_tests;
 #[cfg(test)]

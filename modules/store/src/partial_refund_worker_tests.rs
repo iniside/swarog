@@ -84,7 +84,7 @@ pub(crate) async fn run(s: &Shop, pool: &PgPool, order_id: &str) {
     s.svc().drain_partial_refunds(1_000).await.unwrap();
 }
 
-async fn claim(s: &Shop, pool: &PgPool, refund: &PartialRefund, order_id: &str) -> ClaimedRefund {
+pub(crate) async fn claim(s: &Shop, pool: &PgPool, refund: &PartialRefund, order_id: &str) -> ClaimedRefund {
     make_due(pool, order_id).await;
     let claimed = s.svc().claim_partial_refund().await.unwrap().expect("a due refund");
     assert_eq!(claimed.id, refund.id);
@@ -116,7 +116,7 @@ pub(crate) async fn flagged(s: &Shop, order_id: &str) -> bool {
     reasons(&order(s.svc(), order_id).await).contains(&AttentionReason::RefundFailed)
 }
 
-fn chargeback(fact: &VerifiedPayment) -> VerifiedReversal {
+pub(crate) fn chargeback(fact: &VerifiedPayment) -> VerifiedReversal {
     VerifiedReversal {
         order_id: fact.order_id.clone(),
         provider: fact.provider.clone(),
@@ -159,7 +159,12 @@ async fn a_restart_at_any_point_makes_the_refund_once() {
         run(&s, &pool, &o.id).await;
         assert_eq!(state_of(&pool, &refund).await, "done", "{point}");
         assert_eq!(held(&pool, &o.id).await, ["made"], "{point}");
-        assert_eq!(order(s.svc(), &o.id).await, before, "the order reads as it did");
+        let sum = Some(UNIT + PRICE);
+        let after = Order {
+            refunded_in_parts: sum,
+            ..before
+        };
+        assert_eq!(order(s.svc(), &o.id).await, after, "only the sum is new");
         done_with(&pool, &o.id).await;
     }
     forget(&pool).await;
@@ -207,7 +212,10 @@ async fn a_chargeback_at_the_moment_of_sending_sees_the_refund_or_stops_it() {
     let refund = asked(&s, &ask(&o, &[(0, 1)], UNIT, 0)).await;
     let claimed = claim(&s, &pool, &refund, &o.id).await;
     let mut sending = pool.begin().await.unwrap();
-    assert_eq!(start_sending_on(&mut sending, &claimed).await.unwrap(), Sending::First);
+    assert_eq!(
+        start_sending_on(&s.svc().bus, &mut sending, &claimed).await.unwrap(),
+        Sending::First
+    );
     let (svc, reversal) = (s.svc().clone(), chargeback(&fact));
     let back = tokio::spawn(async move { svc.apply_reversal(&reversal).await });
     tokio::time::sleep(Duration::from_millis(300)).await;

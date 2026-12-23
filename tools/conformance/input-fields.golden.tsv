@@ -423,6 +423,8 @@ storage.put	acl	external
 storage.put	collection	external
 storage.put	key	external
 storage.put	value	external
+store.askPartialRefund	key	wire
+store.askPartialRefund	order_id	wire
 store.beginPayment	order_id	external
 store.beginPayment	provider	external
 store.beginPayment	return_url	external
@@ -430,6 +432,8 @@ store.cancelOrder	order_id	external
 store.checkProducts	product_ids	external
 store.familyProductIds	product_id	wire
 store.findOrder	order_id	wire
+store.findPartialRefund	refund_id	wire
+store.findPartialRefundByKey	key	wire
 store.getFamily	family_id	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external

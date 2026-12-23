@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use opsapi::{Identity, Status};
 use storeapi::{
-    AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer, PriceSource,
-    ProductDecl, ProductGroup, ProductKind, ProductTexts, StockLevel,
+    AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
+    PartialRefundAnswer, PriceSource, ProductDecl, ProductGroup, ProductKind, ProductTexts, RefundRefusal, StockLevel,
 };
 
 use crate::admin::{StoreAdmin, REFUND};
@@ -36,10 +36,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("current-thread runtime")
 }
 
-fn rejected<F, T>(call: impl FnOnce(Service) -> F) -> bool
-where
-    F: std::future::Future<Output = Result<T, opsapi::Error>>,
-{
+fn answer<F: std::future::Future>(call: impl FnOnce(Service) -> F) -> F::Output {
     let rt = runtime();
     let svc = {
         let _guard = rt.enter();
@@ -49,7 +46,14 @@ where
             .expect("lazy pool from a well-formed DSN");
         Service::new(pool, Arc::new(bus::Bus::new()), None)
     };
-    matches!(rt.block_on(call(svc)), Err(e) if e.status == Status::Invalid)
+    rt.block_on(call(svc))
+}
+
+fn rejected<F, T>(call: impl FnOnce(Service) -> F) -> bool
+where
+    F: std::future::Future<Output = Result<T, opsapi::Error>>,
+{
+    matches!(answer(call), Err(e) if e.status == Status::Invalid)
 }
 
 fn text(len: usize) -> String {
@@ -309,6 +313,16 @@ pub fn conformance_fulfilled_fulfiller_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_fulfilled_idempotency_key_rejected(len: usize) -> bool {
     fulfilled_rejected("f".into(), text(len))
+}
+
+/// A malformed request is a definite answer of this method, not an error.
+#[doc(hidden)]
+pub fn conformance_partial_refund_key_rejected(len: usize) -> bool {
+    let said = answer(|svc| async move {
+        svc.ask_partial_refund(PROBE_ID.into(), text(len), Vec::new(), 1, 0)
+            .await
+    });
+    matches!(said, Ok(PartialRefundAnswer::Refused(RefundRefusal::Malformed)))
 }
 
 #[doc(hidden)]

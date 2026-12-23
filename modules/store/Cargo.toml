@@ -19,7 +19,7 @@ edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 storeapi = { workspace = true }
-# The edge register_server faces of the four store contracts (its own glue).
+# The edge register_server faces of the five store contracts (its own glue).
 storerpc = { workspace = true }
 storeevents = { workspace = true }
 # The reservation sweep's raw subscription to `scheduler.fired`, guarding on its name.

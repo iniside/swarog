@@ -6,9 +6,11 @@
 use std::future::Future;
 use std::time::Duration;
 
+use bus::Bus;
 use opsapi::Error;
 use sqlx::PgConnection;
 
+use crate::partial_refund_events::tell_settled_on;
 use crate::partial_refunds::{parse_state, settle_attention_on, PartialRefund, PartialRefundState};
 use crate::payments::{
     PartRefusal, PaymentProvider, ProviderError, ProviderRefund, RefundQuery, RefundRequest, RefundStanding,
@@ -212,21 +214,29 @@ pub(crate) async fn lock_order_on(conn: &mut PgConnection, order_id: &str) -> Re
         .map_err(internal)
 }
 
-async fn fail_on(conn: &mut PgConnection, refund: &ClaimedRefund, why: &str) -> Result<(), Error> {
-    sqlx::query(FAIL_SQL)
+async fn fail_on(bus: &Bus, conn: &mut PgConnection, refund: &ClaimedRefund, why: &str) -> Result<(), Error> {
+    let failed = sqlx::query(FAIL_SQL)
         .bind(&refund.id)
         .bind(refund.generation)
         .bind(why)
         .execute(&mut *conn)
         .await
-        .map_err(internal)?;
+        .map_err(internal)?
+        .rows_affected();
+    if failed == 1 {
+        tell_settled_on(bus, conn, std::slice::from_ref(&refund.id)).await?;
+    }
     settle_attention_on(conn, &refund.order_id).await
 }
 
 /// Marks the refund as sent. When its order may no longer be refunded, one that was never sent is failed and one
 /// that was is barred. A refund already marked must have been looked up and not found. The caller commits before it
 /// calls the provider.
-pub(crate) async fn start_sending_on(conn: &mut PgConnection, refund: &ClaimedRefund) -> Result<Sending, Error> {
+pub(crate) async fn start_sending_on(
+    bus: &Bus,
+    conn: &mut PgConnection,
+    refund: &ClaimedRefund,
+) -> Result<Sending, Error> {
     // Each check is a statement of its own after the lock, so it sees what the lock's last holder committed.
     let order_state = lock_order_on(conn, &refund.order_id).await?;
     let state: Option<String> =
@@ -257,7 +267,7 @@ pub(crate) async fn start_sending_on(conn: &mut PgConnection, refund: &ClaimedRe
         if sending == Sending::Again {
             return Ok(Sending::Barred(why));
         }
-        fail_on(conn, refund, &format!("{why}; this refund was not made")).await?;
+        fail_on(bus, conn, refund, &format!("{why}; this refund was not made")).await?;
         return Ok(Sending::Stopped);
     }
     sqlx::query(MARK_SENT_SQL)
@@ -270,6 +280,7 @@ pub(crate) async fn start_sending_on(conn: &mut PgConnection, refund: &ClaimedRe
 
 /// Records how the provider says one of the store's refunds stands. It takes the order's lock.
 pub(crate) async fn record_standing_on(
+    bus: &Bus,
     conn: &mut PgConnection,
     order_id: &str,
     refund_id: &str,
@@ -314,6 +325,9 @@ pub(crate) async fn record_standing_on(
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
+    if matches!(next, PartialRefundState::Done | PartialRefundState::Failed) {
+        tell_settled_on(bus, conn, &[refund_id.to_owned()]).await?;
+    }
     settle_attention_on(conn, order_id).await
 }
 
@@ -358,7 +372,7 @@ impl Service {
 
     pub(crate) async fn start_sending(&self, refund: &ClaimedRefund) -> Result<Sending, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        let sending = start_sending_on(&mut tx, refund).await?;
+        let sending = start_sending_on(&self.bus, &mut tx, refund).await?;
         tx.commit().await.map_err(internal)?;
         Ok(sending)
     }
@@ -453,14 +467,16 @@ impl Service {
         let last = refund.attempts >= MAX_JOB_ATTEMPTS;
         match answer {
             RefundAnswer::Settled => return Ok(()),
-            RefundAnswer::Held(held) => record_standing_on(&mut tx, &refund.order_id, &refund.id, &held).await?,
+            RefundAnswer::Held(held) => {
+                record_standing_on(&self.bus, &mut tx, &refund.order_id, &refund.id, &held).await?
+            }
             RefundAnswer::NotMade(m) => {
                 lock_order_on(&mut tx, &refund.order_id).await?;
-                fail_on(&mut tx, refund, &m).await?;
+                fail_on(&self.bus, &mut tx, refund, &m).await?;
             }
             RefundAnswer::NotSent(m) if last => {
                 lock_order_on(&mut tx, &refund.order_id).await?;
-                fail_on(&mut tx, refund, &m).await?;
+                fail_on(&self.bus, &mut tx, refund, &m).await?;
             }
             RefundAnswer::Unclear(m) if last => {
                 lock_order_on(&mut tx, &refund.order_id).await?;
@@ -513,11 +529,11 @@ impl Service {
         lock_order_on(&mut tx, &refund.order_id).await?;
         let unknown = match found {
             Lookup::Held(held) => {
-                record_standing_on(&mut tx, &refund.order_id, &refund.id, &held).await?;
+                record_standing_on(&self.bus, &mut tx, &refund.order_id, &refund.id, &held).await?;
                 None
             }
             Lookup::NotMade => {
-                fail_on(&mut tx, &refund, "the provider holds no such refund").await?;
+                fail_on(&self.bus, &mut tx, &refund, "the provider holds no such refund").await?;
                 None
             }
             Lookup::NotYet => {

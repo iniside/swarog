@@ -12,7 +12,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment` (wire-only); events `store.order_paid`, `store.order_refunded` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
@@ -21,7 +21,7 @@ Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
 The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `store`, `store` calls nothing. Products and
-stock reach `store` through `CatalogFeed`; order facts leave it as the two durable events, which carry no address.
+stock reach `store` through `CatalogFeed`; order facts leave it as the three durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
@@ -59,6 +59,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    `paid_at`, `paid_provider`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
    and are absent while it did not; an order paid after its cancel has both times. `refund_requested_at` is the first request
    for the payment that paid the order: without `refunded_at` the refund is in progress, and a parked request is not told.
+   `refunded_in_parts` is the sum of the partial refunds the provider made so far, absent while there is none; it shrinks when
+   one of them fails later and `state` does not follow it.
    The wire-only `Orders::find_order` answers the same order to another module, and nothing for an unknown one.
    Two more wire-only reads (`modules/store/src/received.rs`) serve other modules: `Orders::received_products` tells for up to
    100 products whether a user has a delivered piece that was not refunded, and `Orders::family_product_ids` gives every product
@@ -380,7 +382,7 @@ or raises an attention row when the picking is already done. A refund that fails
 `refund_failed`.
 
 A partial refund is a row of `store.partial_refunds` with its own key, beside the refund queue
-(`modules/store/src/partial_refunds.rs`). Nothing outside the tests asks for one yet. Under the
+(`modules/store/src/partial_refunds.rs`). Another module asks for one through `PartialRefunds`; none does yet. Under the
 order's lock the store keeps what was asked for and made within the paid total, the bought pieces and the delivery price;
 only a failed one gives its part back. A whole refund and a partial one exclude each other: every request for a whole
 refund, `STORE_AUTO_REFUND_AFTER` included, goes through `store.queue_refund`, which refuses while a partial one stands.
@@ -399,7 +401,27 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
   finds none more than 2 minutes after its last request ended. A refused repeat alone does not say so.
 - It is `done` or `failed` by the provider's word, from an event or a lookup. A failure after `done` makes it
   `failed` and frees its part. `refund_failed` then stays until a later refund of the same lines was made.
-- It never changes the order's state and emits no `store.order_refunded`.
+- It never changes the order's state and emits no `store.order_refunded`. Each time it becomes `done` or `failed` the same
+  transaction emits `store.partial_refund_settled` with `outcome` `made` or `failed`, so one made and failed later gives two
+  events, in that order. A `parked` one gives none, also when a failed refund is taken back: a consumer then sees `failed` and,
+  once the provider confirms the refund, `made`. `audit` logs the event.
+
+The wire-only `PartialRefunds` (`api/store/api/src/lib.rs`) is how another module asks and reads:
+
+| Answer | Means | The caller |
+|---|---|---|
+| `Ok(Accepted { refund_id, state })` | The store holds the refund under this key, from now or from before | Waits for the event, or reads the state |
+| `Ok(Refused(reason))` | The store asks for nothing; the reason is a code (`RefundRefusal`) | Stops; asking again takes a new key |
+| `Ok(UnknownOrder)`, `Ok(None)` from a read | The store has no such order, or keeps nothing under the id or key | Stops |
+| any `Err`, `NotFound` included | Unclear: the request may have been taken. An older store answers `NotFound` | Repeats under the same key |
+
+A refusal is kept under its key in `store.partial_refund_refusals`: the same request stays refused with the same reason, also
+when the limit is free again. So a first attempt that arrives after its repeat was refused moves no money. Other content
+under the key is `KeyUsed`. `Malformed`, `NoSuchLine` and `UnknownOrder` are not kept. One key belongs to one request over
+all orders, accepted or refused. `find_partial_refund_by_key` answers `Accepted` with the refund or `Refused` with the reason.
+
+A read tells `asked` (`pending` or `sent`), `made`, `failed` or `waiting_for_operator` (`parked`). `failed` gives the amount and the
+pieces back. It is not surely final: a refund the provider holds after all becomes `waiting_for_operator`, and `made` once the provider confirms it.
 
 A report that the whole payment was returned does not refund the order by itself while the order has a partial refund that
 has not failed, or a failed one the provider had accepted (`provider_ref` is set): parts can add up to the whole, and the
@@ -419,7 +441,7 @@ shows the money returned, and parks with `refund_failed` when eight attempts did
 providers make partial refunds ([store-stripe](store-stripe.md), Partial refunds).
 
 **Upgrade order.** A store process from before partial refunds queues a whole refund without looking for a partial one.
-All store processes are upgraded before anything can ask for a partial refund.
+All store processes are upgraded before anything can ask for a partial refund: an older one also records an outcome without its event.
 
 A reversal can arrive before its paid event. If the provider's event names the order, the store keeps it in
 `store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:471-487`,

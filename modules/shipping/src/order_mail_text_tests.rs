@@ -45,6 +45,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         refund_requested_at: None,
         refunded_at: None,
         charged_back_at: None,
+        refunded_in_parts: None,
     }
 }
 

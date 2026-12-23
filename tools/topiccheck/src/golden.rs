@@ -381,6 +381,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             storeapi::fulfillment_rpc::describe().ops,
         ),
         (
+            "storeapi::partial_refunds_rpc",
+            storeapi::partial_refunds_rpc::route_bindings(),
+            storeapi::partial_refunds_rpc::wire_ops(),
+            storeapi::partial_refunds_rpc::body_shapes(),
+            storeapi::partial_refunds_rpc::describe().ops,
+        ),
+        (
             "shippingapi::shipments_rpc",
             shippingapi::shipments_rpc::route_bindings(),
             shippingapi::shipments_rpc::wire_ops(),

@@ -3,7 +3,9 @@ use std::sync::Arc;
 use lifecycle::{Context, Module};
 use opsapi::{Identity, Status};
 use sqlx::PgPool;
-use storeapi::{CatalogFeed, Fulfillment, OrderState, Orders, Storefront};
+use storeapi::{
+    CatalogFeed, Fulfillment, OrderState, Orders, PartialRefundAnswer, PartialRefundByKey, PartialRefunds, Storefront,
+};
 use testdb::test_pool;
 
 use crate::order_tests::{level, line, payment, user};
@@ -16,6 +18,7 @@ struct Caps {
     feed: Arc<dyn CatalogFeed>,
     orders: Arc<dyn Orders>,
     fulfillment: Arc<dyn Fulfillment>,
+    refunds: Arc<dyn PartialRefunds>,
     _transport: asyncevents::testing::TestTransport,
 }
 
@@ -33,6 +36,7 @@ async fn caps(pool: &PgPool) -> Caps {
         feed: reg.require::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY),
         orders: reg.require::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY),
         fulfillment: reg.require::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY),
+        refunds: reg.require::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY),
         _transport: transport,
     }
 }
@@ -126,6 +130,18 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
         .report_fulfilled(shipped.id.clone(), "shipping".into(), "k1".into())
         .await
         .unwrap();
+    let key = unique("rk-");
+    let asked = c
+        .refunds
+        .ask_partial_refund(shipped.id.clone(), key.clone(), Vec::new(), 1, 0);
+    let PartialRefundAnswer::Accepted { refund_id, .. } = asked.await.unwrap() else {
+        panic!("a fulfilled order is refunded in part");
+    };
+    let by_key = c.refunds.find_partial_refund_by_key(key).await.unwrap();
+    let found = c.refunds.find_partial_refund(refund_id).await.unwrap();
+    assert!(found.is_some());
+    assert_eq!(by_key, found.map(PartialRefundByKey::Accepted));
+    crate::partial_refund_tests::done_with(&pool, &shipped.id).await;
     let mine = c.front.my_orders(who.clone(), String::new(), 0).await.unwrap();
     let ids: Vec<&str> = mine.items.iter().map(|x| x.id.as_str()).collect();
     assert_eq!(ids, [shipped.id.as_str(), o.id.as_str()]);

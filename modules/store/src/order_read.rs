@@ -39,7 +39,9 @@ const ORDERS_SQL: &str = concat!(
     ts!("rf.created_at"),
     " AS refunded_at, ",
     ts!("cb.created_at"),
-    " AS charged_back_at \
+    " AS charged_back_at, \
+       (SELECT sum(p.lines_amount + p.delivery_amount)::bigint FROM store.partial_refunds p \
+         WHERE p.order_id = o.id AND p.state = 'done') AS refunded_in_parts \
        FROM store.orders o \
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
@@ -88,6 +90,7 @@ struct OrderRow {
     refund_requested_at: Option<String>,
     refunded_at: Option<String>,
     charged_back_at: Option<String>,
+    refunded_in_parts: Option<i64>,
 }
 
 type LineRow = (String, i32, String, String, String, String, i64, i64);
@@ -221,6 +224,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             refund_requested_at: row.refund_requested_at,
             refunded_at: row.refunded_at,
             charged_back_at: row.charged_back_at,
+            refunded_in_parts: row.refunded_in_parts,
         };
         orders.insert(id, order);
     }

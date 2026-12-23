@@ -163,6 +163,10 @@ impl Service {
         returned: &ReturnedPayment,
         answer: Result<Vec<ProviderRefund>, String>,
     ) -> Result<(), Error> {
+        let answer = match answer {
+            Ok(refunds) => self.record_listed(returned, &refunds).await?,
+            Err(m) => Err(m),
+        };
         let mut tx = self.pool.begin().await.map_err(internal)?;
         // The order's products are locked before the order, as every reversal does.
         sqlx::query(LOCK_ORDER_PRODUCTS_SQL)
@@ -171,36 +175,8 @@ impl Service {
             .await
             .map_err(internal)?;
         lock_order_on(&mut tx, &returned.order_id).await?;
-        let ours: Vec<String> = sqlx::query_scalar("SELECT id FROM store.partial_refunds WHERE order_id = $1")
-            .bind(&returned.order_id)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(internal)?;
-        let is_ours = |held: &ProviderRefund| held.refund_id.as_ref().is_some_and(|id| ours.contains(id));
-        // Only the store's ids are unique: other refunds may share whatever stands in that place.
-        let answer = answer.and_then(|refunds| {
-            made_once(refunds.iter().filter(|held| is_ours(held)))?;
-            Ok(refunds)
-        });
         match answer {
-            Ok(refunds) => {
-                let standing: Vec<String> = refunds
-                    .iter()
-                    .filter(|held| held.stands() && is_ours(held))
-                    .filter_map(|held| held.refund_id.clone())
-                    .collect();
-                let mut outside: i64 = 0;
-                for held in &refunds {
-                    match held.refund_id.as_ref().filter(|id| ours.contains(id)) {
-                        // The same id also failed once; the refund that stands speaks for it.
-                        Some(id) if !held.stands() && standing.contains(id) => {}
-                        Some(id) => record_standing_on(&mut tx, &returned.order_id, id, held).await?,
-                        None if matches!(held.standing, RefundStanding::Failed(_)) => {}
-                        None => outside = outside.saturating_add(held.amount.max(0)),
-                    }
-                }
-                let back: Vec<String> = standing.into_iter().filter(|id| returned.failed.contains(id)).collect();
-                take_back_on(&mut tx, &back).await?;
+            Ok(outside) => {
                 let settled = sqlx::query(SETTLE_SQL)
                     .bind(&returned.provider)
                     .bind(&returned.payment_ref)
@@ -238,5 +214,47 @@ impl Service {
         }
         settle_attention_on(&mut tx, &returned.order_id).await?;
         tx.commit().await.map_err(internal)
+    }
+
+    /// Records what the listing says of the store's own refunds; the money returned outside them. The transaction
+    /// takes the order's lock first: locking the products before it would number the transaction too early, and the
+    /// events of one refund would reach consumers out of order.
+    async fn record_listed(
+        &self,
+        returned: &ReturnedPayment,
+        refunds: &[ProviderRefund],
+    ) -> Result<Result<i64, String>, Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        lock_order_on(&mut tx, &returned.order_id).await?;
+        let ours: Vec<String> = sqlx::query_scalar("SELECT id FROM store.partial_refunds WHERE order_id = $1")
+            .bind(&returned.order_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let is_ours = |held: &ProviderRefund| held.refund_id.as_ref().is_some_and(|id| ours.contains(id));
+        // Only the store's ids are unique: other refunds may share whatever stands in that place.
+        if let Err(m) = made_once(refunds.iter().filter(|held| is_ours(held))) {
+            return Ok(Err(m));
+        }
+        let standing: Vec<String> = refunds
+            .iter()
+            .filter(|held| held.stands() && is_ours(held))
+            .filter_map(|held| held.refund_id.clone())
+            .collect();
+        let mut outside: i64 = 0;
+        for held in refunds {
+            match held.refund_id.as_ref().filter(|id| ours.contains(id)) {
+                // The same id also failed once; the refund that stands speaks for it.
+                Some(id) if !held.stands() && standing.contains(id) => {}
+                Some(id) => record_standing_on(&self.bus, &mut tx, &returned.order_id, id, held).await?,
+                None if matches!(held.standing, RefundStanding::Failed(_)) => {}
+                None => outside = outside.saturating_add(held.amount.max(0)),
+            }
+        }
+        let back: Vec<String> = standing.into_iter().filter(|id| returned.failed.contains(id)).collect();
+        take_back_on(&mut tx, &back).await?;
+        settle_attention_on(&mut tx, &returned.order_id).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(Ok(outside))
     }
 }
