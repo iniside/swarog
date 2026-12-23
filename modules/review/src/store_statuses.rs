@@ -52,6 +52,7 @@ impl Store {
     /// reads the whole repository for each.
     pub(crate) async fn required_states(
         &self,
+        conn: impl sqlx::PgExecutor<'_>,
         heads: &[(&str, &str)],
     ) -> Result<HashMap<(String, String), States>, sqlx::Error> {
         let (repositories, revisions): (Vec<&str>, Vec<&str>) = heads.iter().copied().unzip();
@@ -65,7 +66,7 @@ impl Store {
         )
         .bind(repositories)
         .bind(revisions)
-        .fetch_all(&self.pool)
+        .fetch_all(conn)
         .await?;
         let mut states: HashMap<(String, String), States> = HashMap::new();
         for (repository, revision, context, state) in rows {

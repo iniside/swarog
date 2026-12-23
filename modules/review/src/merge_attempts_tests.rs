@@ -11,7 +11,7 @@ use super::merge_checks::{merged_by, open_request, pass, push_by, PASSES};
 use super::purge::{fired, reader, repository_changed, sweep, user_deleted, with_purge_cleanup};
 use super::*;
 use crate::branch_deletes::Outcome as DeleteOutcome;
-use crate::checks::MERGE_RUNNING;
+use crate::checks::{EARLIER_MERGE_UNKNOWN, MERGE_RUNNING};
 use crate::merge_attempts::{
     run_pass, Kind, NewAttempt, Outcome, Settled, NOT_SENT, TARGET_GONE, TARGET_MOVED, TIMED_OUT,
 };
@@ -721,21 +721,24 @@ async fn a_new_merge_first_records_one_the_target_already_holds() {
         );
         f.lore.calls.lock().unwrap().clear();
         assert!(!f.svc.record_if_landed(&mr).await.unwrap());
-        assert_eq!(
-            f.lore.calls.lock().unwrap().len(),
-            1,
+        assert!(
+            f.lore.calls.lock().unwrap().is_empty(),
             "a push never sent is not looked for"
         );
 
         let attempt = try_attempt(&f, &mr, &person, Kind::Squash).await.unwrap();
         deadline_ago(&p, &attempt, 301.0).await;
         assert_eq!(look(&f, &p, &repository).await, closed(TIMED_OUT));
-        assert!(!f.svc.record_if_landed(&mr).await.unwrap());
         *f.lore.truncated.lock().unwrap() = true;
+        assert!(
+            !f.svc.record_if_landed(&mr).await.unwrap(),
+            "the head it was built on does not hold it"
+        );
+        target_at(&f, &mr, &rev('d'), &[]);
         assert_err(
             f.svc.record_if_landed(&mr).await,
-            Status::Unavailable,
-            "cut short",
+            Status::Conflict,
+            EARLIER_MERGE_UNKNOWN,
             "a cut-short walk",
         );
         *f.lore.truncated.lock().unwrap() = false;
@@ -746,14 +749,6 @@ async fn a_new_merge_first_records_one_the_target_already_holds() {
         assert_eq!(recorded(&p, &mr).await.0, 1);
         assert_eq!(merged_by(&p, &mr.id).await, (Some(person), "Mia#0003".to_string()));
         assert_eq!(state(&p, &attempt).await, "merged");
-
-        let mr = open_request(&f, &repository, &lore_id(), &lore_id()).await;
-        target_at(&f, &mr, &rev('d'), &[&mr.source_head]);
-        f.lore.matches.lock().unwrap().insert(mr.source_head.clone(), rev('b'));
-        assert!(f.svc.record_if_landed(&mr).await.unwrap());
-        assert_eq!(recorded(&p, &mr).await.0, 1);
-        assert_eq!(stored(&f, &mr).await.merge_revision, rev('b'));
-        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()));
     })
     .await;
 }

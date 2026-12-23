@@ -124,7 +124,11 @@ impl Revisions for LorehubRevisions {
             .iter()
             .map(|candidate| revision("a candidate", candidate))
             .collect::<Result<Vec<_>, _>>()?;
-        let budget = Budget::per_request();
+        let budget = if stop_at == NONE && wanted.len() == 1 {
+            Budget::per_history()
+        } else {
+            Budget::per_request()
+        };
         let (reached, truncated) = ancestry::merged(self.lore()?, &repository, head, stop_at, &wanted, budget).await?;
         let mut merged = Vec::new();
         let mut matches = Vec::new();

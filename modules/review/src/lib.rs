@@ -14,8 +14,8 @@
 //! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default
 //! branch, which the same worker opens (`auto_open`). Whether a source branch still exists is asked of lorehub
 //! by the same worker whenever an event says that it may have changed (`source_checks`), and it deletes the source
-//! branch after a merge where the repository's rule says so (`branch_deletes`). A merge asked for in review is an
-//! attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
+//! branch after a merge where the repository's rule says so (`branch_deletes`). `merge_now` pushes a merge as the person who
+//! asks for it, with their own token, on a task the module owns (`merging`). Each is an attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
 //! detection record a merge the same way (`merged`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
@@ -46,12 +46,15 @@ pub mod conformance;
 mod conformance_branches;
 mod conformance_drafts;
 mod conformance_lorehub;
+mod conformance_merging;
 mod conformance_owners;
 mod conformance_revisions;
 mod drafts;
 mod merge_attempts;
 mod merge_checks;
+mod merge_refusals;
 mod merged;
+mod merging;
 mod override_review;
 mod owner_gate;
 mod owner_reads;
@@ -74,6 +77,7 @@ mod store_branch_deletes;
 mod store_drafts;
 mod store_merge_attempts;
 mod store_merge_checks;
+mod store_merging;
 mod store_owner_reads;
 mod store_path_owners;
 mod store_purge;
@@ -95,7 +99,7 @@ use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
-use lorehubapi::Revisions;
+use lorehubapi::{Merges, Revisions};
 use reviewapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -126,7 +130,9 @@ use tokio::task::JoinHandle;
 /// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
 /// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. A `merge_attempts`
 /// row is one push of a merge by `person_id`, committed before the push and kept: `closed` for `reason` when it
-/// cannot land (`sent` false: nothing was sent), `merged` as `landed_revision`. It holds no token. In a
+/// cannot land (`sent` false: nothing was sent), `merged` as `landed_revision`. `refused_paths[i]` is a file that
+/// was in the way, `refused_owner_ids[i]` and `refused_owners[i]` hold its lock or are empty; one refused before a
+/// push has an empty `revision`. It holds no token. In a
 /// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
 /// `path_owners` row `owner_rules[i]` is the position in `patterns`, from 0, of the rule `owner_ids[i]` is an owner
 /// of; a rule may have none. An `owner_reads` row holds the last answer to which rules a merge request touches:
@@ -335,13 +341,21 @@ CREATE TABLE IF NOT EXISTS review.merge_attempts (
     reason           text NOT NULL DEFAULT '',
     sent             boolean NOT NULL DEFAULT true,
     landed_revision  text NOT NULL DEFAULT '',
+    refused_paths    text[] NOT NULL DEFAULT '{}',
+    refused_kinds    text[] NOT NULL DEFAULT '{}',
+    refused_owner_ids text[] NOT NULL DEFAULT '{}',
+    refused_owners   text[] NOT NULL DEFAULT '{}',
+    refused_total    bigint NOT NULL DEFAULT 0,
     failures         int NOT NULL DEFAULT 0,
     not_before       timestamptz NOT NULL,
     created_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
     settled_at       timestamptz,
     CONSTRAINT merge_attempts_kind_check CHECK (kind IN ('merge','squash')),
     CONSTRAINT merge_attempts_state_check CHECK (state IN ('open','closed','merged')),
-    CONSTRAINT merge_attempts_settled_check CHECK ((state = 'open') = (settled_at IS NULL))
+    CONSTRAINT merge_attempts_settled_check CHECK ((state = 'open') = (settled_at IS NULL)),
+    CONSTRAINT merge_attempts_refused_check CHECK (cardinality(refused_paths) = cardinality(refused_kinds)
+        AND cardinality(refused_paths) = cardinality(refused_owner_ids)
+        AND cardinality(refused_paths) = cardinality(refused_owners))
 );
 CREATE TABLE IF NOT EXISTS review.branch_cleanup (
     repository text PRIMARY KEY,
@@ -451,7 +465,7 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 19] = [
+const ADDED_COLUMNS: [(&str, &str); 20] = [
     ("merge_requests", "number"),
     ("merge_requests", "closed_by_id"),
     ("merge_requests", "closed_by_handle"),
@@ -471,6 +485,7 @@ const ADDED_COLUMNS: [(&str, &str); 19] = [
     ("merge_requests", "override_by"),
     ("merge_requests", "override_reason"),
     ("merge_requests", "override_at"),
+    ("merge_attempts", "refused_total"),
 ];
 
 /// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table
@@ -725,6 +740,9 @@ impl Module for Review {
             .revisions
             .set(registry.require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY));
         let _ = svc
+            .merges
+            .set(registry.require::<dyn Merges>(lorehubapi::merges_rpc::REGISTRY_KEY));
+        let _ = svc
             .directory
             .set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
         let _ = svc
@@ -838,7 +856,11 @@ impl Module for Review {
         self.owner_reads_liveness.set_stopping();
         let stop_tx = self.stop_tx.lock().unwrap().take();
         let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
-        merge_checks::stop_tasks(stop_tx, tasks).await;
+        let merging = self.svc().merging.clone();
+        futures::join!(
+            merge_checks::stop_tasks(stop_tx, tasks),
+            merging.stop(merge_checks::STOP_GRACE)
+        );
         let redeclaring = self.redeclaring.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(task) = redeclaring {
             task.abort();

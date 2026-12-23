@@ -252,6 +252,7 @@ pub(crate) fn is_open_pair_violation(e: &sqlx::Error) -> bool {
         if db.code().as_deref() == Some("23505") && db.constraint() == Some(OPEN_PAIR_INDEX))
 }
 
+#[derive(Clone)]
 pub(crate) struct Store {
     pub(crate) pool: PgPool,
 }

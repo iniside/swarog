@@ -51,7 +51,7 @@ pub(crate) const BACKOFF_MAX: Duration = Duration::from_secs(300);
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const ROWS_PER_PASS: usize = 64;
 /// Under the app's 5 s module stop grace.
-const STOP_GRACE: Duration = Duration::from_secs(4);
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(4);
 
 pub(crate) fn on_branch_pushed<'a>(
     svc: Arc<Service>,

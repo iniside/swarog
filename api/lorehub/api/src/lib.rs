@@ -377,7 +377,7 @@ pub trait Revisions: Send + Sync {
     /// revision and answers them merged. An ancestor of `stop_at` is outside the asked range: it
     /// may be reported (reached through a merge parent) or not. With an all-zero `stop_at` and one
     /// candidate the walk reads only revisions numbered above the candidate's, so asking whether an
-    /// old history holds a recent revision is cheap. A walk that runs past its deadline
+    /// old history holds a recent revision is cheap; that walk goes ten times as far before it answers truncated. A walk that runs past its deadline
     /// (a slow loreserver) is Unavailable, never a truncated answer.
     #[retry_safe]
     async fn merged_heads(

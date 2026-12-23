@@ -172,7 +172,7 @@ pub struct MergeRequestView {
     pub comments: Vec<ReviewComment>,
     pub next_cursor: String,
     /// Whether the repository's [`RepositoryRules`] let the author merge now: `merge_blockers` is empty.
-    /// The gate is advisory; a merge is a Lore push review only observes.
+    /// [`crate::User::merge_now`] refuses while it is false; a merge pushed to Lore without review is only observed.
     #[serde(default)]
     pub merge_allowed: bool,
     /// Why the merge is not allowed, one sentence each: the merge request is not open, its source branch was
@@ -223,6 +223,12 @@ pub struct MergeRequestView {
     /// What the merge request waits for from the code owners ([`RepositoryRules::path_owners`]).
     #[serde(default)]
     pub code_owners: CodeOwnersGate,
+    /// The merge under way; closing the merge request and merging it again are Conflict meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_merge: Option<RunningMerge>,
+    /// Why the last merge at the current source head did not happen, while the merge request is open and none is under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_refusal: Option<MergeRefusal>,
 }
 
 /// A file the caller marked viewed by [`crate::User::viewed`], at the `revision` of its latest

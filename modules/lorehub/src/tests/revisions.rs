@@ -562,6 +562,26 @@ async fn the_walk_answers_truncated_after_max_walk_revisions() {
 }
 
 #[tokio::test]
+async fn one_candidate_is_looked_for_far_below_the_head() {
+    let count = crate::ancestry::MAX_CALLS as u64 + 10;
+    let (known, merge_commits, branches) = merges(count);
+    let (_fake, revisions) = history(known, vec![]).await;
+    let head = merge_commits.last().unwrap();
+    let whole = || "0".repeat(64);
+    let answer = merged_heads(&revisions, head, whole(), &[&merge_commits[0]])
+        .await
+        .unwrap();
+    assert_eq!(answer, found(&[(&merge_commits[0], &merge_commits[0])], false));
+    let elsewhere = revision_item(1, [ZERO, ZERO]);
+    let answer = merged_heads(&revisions, head, whole(), &[&elsewhere]).await.unwrap();
+    assert_eq!(answer, found(&[], false), "read to the end, {count} merges on");
+    let answer = merged_heads(&revisions, head, whole(), &[&elsewhere, &branches[0]])
+        .await
+        .unwrap();
+    assert!(answer.truncated, "two candidates share the budget of a push");
+}
+
+#[tokio::test]
 async fn more_than_max_candidates_or_a_malformed_revision_is_invalid() {
     let t0 = revision_item(0, [ZERO, ZERO]);
     let (fake, revisions) = history(vec![t0.clone()], vec![]).await;

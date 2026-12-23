@@ -105,7 +105,12 @@ impl Service {
         let (mut reviewers, rules, states, touched) = futures::try_join!(
             async { self.store.reviewers_of(&ids).await.map_err(internal) },
             self.rules_of(items.iter().map(|item| item.repository.as_str())),
-            async { self.store.required_states(&heads).await.map_err(internal) },
+            async {
+                self.store
+                    .required_states(&self.store.pool, &heads)
+                    .await
+                    .map_err(internal)
+            },
             async {
                 self.store
                     .owners_touched(&self.store.pool, &ids)
@@ -157,17 +162,25 @@ impl Service {
         let limit = resolve_limit(limit)?;
         let merge_request = self.readable(reader, &id).await?;
         let ids = [id.clone()];
-        let (reviewers, (rules, owners), touched, rows, (override_head, override_by, override_reason), statuses) =
-            futures::try_join!(
-                self.store.reviewers(&id),
-                self.store.rules_and_owners(&merge_request.repository),
-                self.store.owners_touched(&self.store.pool, &ids),
-                self.store.comments(&id, after.as_ref(), limit + 1),
-                self.store.override_of(&id),
-                self.store
-                    .statuses(&merge_request.repository, &merge_request.source_head),
-            )
-            .map_err(internal)?;
+        let (
+            reviewers,
+            (rules, owners),
+            touched,
+            rows,
+            (override_head, override_by, override_reason),
+            statuses,
+            (running_merge, last_refusal),
+        ) = futures::try_join!(
+            self.store.reviewers(&id),
+            self.store.rules_and_owners(&merge_request.repository),
+            self.store.owners_touched(&self.store.pool, &ids),
+            self.store.comments(&id, after.as_ref(), limit + 1),
+            self.store.override_of(&id),
+            self.store
+                .statuses(&merge_request.repository, &merge_request.source_head),
+            self.store.merge_standing(&merge_request),
+        )
+        .map_err(internal)?;
         let states: States = statuses
             .iter()
             .map(|status| (status.context.clone(), status.state.clone()))
@@ -206,6 +219,8 @@ impl Service {
             statuses,
             approvals_required: blockers.approvals_required,
             code_owners,
+            running_merge,
+            last_refusal,
         })
     }
 
@@ -363,10 +378,13 @@ impl WithoutUserIds for MergeRequestPage {
     }
 }
 
-/// The touched rules go too: a rule names its owners and a changed path.
+/// The touched rules go too: a rule names its owners and a changed path. So do the merges asked for, which are
+/// about who may merge.
 impl WithoutUserIds for MergeRequestView {
     fn without_user_ids(mut self) -> Self {
         self.code_owners.rules.clear();
+        self.running_merge = None;
+        self.last_refusal = None;
         self.merge_request = self.merge_request.without_user_ids();
         self.reviewers.iter_mut().for_each(|reviewer| reviewer.user_id.clear());
         self.comments.iter_mut().for_each(|comment| comment.author_id.clear());

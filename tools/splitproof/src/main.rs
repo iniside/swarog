@@ -63,6 +63,7 @@ mod review_approvals_checks;
 mod review_branch_checks;
 mod review_checks;
 mod review_drafts_checks;
+mod review_merging_checks;
 mod review_owners_checks;
 mod review_schema_checks;
 mod review_watch_checks;

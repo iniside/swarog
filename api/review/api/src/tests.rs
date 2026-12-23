@@ -39,7 +39,7 @@ const BRANCH_AND_OWNER_WRITES: [&str; 4] = [
     "review.setPathOwners",
 ];
 
-const MUTATIONS: [&str; 21] = [
+const MUTATIONS: [&str; 22] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -47,6 +47,7 @@ const MUTATIONS: [&str; 21] = [
     "review.deleteDraft",
     "review.deleteSourceBranches",
     "review.edit",
+    "review.mergeNow",
     "review.overrideReview",
     "review.ready",
     "review.reopen",
@@ -409,6 +410,7 @@ fn every_op_answers_its_success_code() {
         ("review.edit", 200),
         ("review.get", 200),
         ("review.list", 200),
+        ("review.mergeNow", 200),
         ("review.mergedBySource", 200),
         ("review.openCounts", 200),
         ("review.overrideReview", 200),

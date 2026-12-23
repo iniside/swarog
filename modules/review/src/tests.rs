@@ -31,6 +31,7 @@ use crate::checks::{
 };
 use crate::{Review, Service};
 use lore_fake::{head_of, ArchiveScript, FakeLore};
+use merges_fake::FakeMerges;
 
 #[path = "activity_tests.rs"]
 mod activity;
@@ -66,8 +67,12 @@ mod mentions;
 mod merge_attempts;
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
+#[path = "merge_now_tests.rs"]
+mod merge_now;
 #[path = "merge_revisions_tests.rs"]
 mod merge_revisions;
+#[path = "merges_fake.rs"]
+mod merges_fake;
 #[path = "open_counts_tests.rs"]
 mod open_counts;
 #[path = "override_tests.rs"]
@@ -523,6 +528,7 @@ struct Fixture {
     svc: Arc<Service>,
     authz: Arc<FakeAuthz>,
     lore: Arc<FakeLore>,
+    merges: Arc<FakeMerges>,
     directory: Arc<FakeDirectory>,
     agents: Arc<FakeAgents>,
     report_tokens: Arc<FakeReportTokens>,
@@ -531,6 +537,10 @@ struct Fixture {
 fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     let authz = Arc::new(FakeAuthz::new());
     let lore = Arc::new(FakeLore::default());
+    let merges = Arc::new(FakeMerges {
+        lore: lore.clone(),
+        ..FakeMerges::default()
+    });
     let directory = Arc::new(FakeDirectory {
         users: Mutex::new(HashMap::new()),
         down: Mutex::new(false),
@@ -540,6 +550,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone()));
     svc.query.set(authz.clone()).ok().expect("authz set once");
     svc.revisions.set(lore.clone()).ok().expect("lore set once");
+    svc.merges.set(merges.clone()).ok().expect("merges set once");
     svc.directory.set(directory.clone()).ok().expect("directory set once");
     let agents = Arc::new(FakeAgents::default());
     svc.agents.set(agents.clone()).ok().expect("agents set once");
@@ -552,6 +563,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
         svc,
         authz,
         lore,
+        merges,
         directory,
         agents,
         report_tokens,

@@ -168,7 +168,7 @@ impl Store {
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
     /// still carries a handle, a build status `user_id` reported, a comment `user_id` resolved, a timeline event of
-    /// `user_id`, a rule `user_id` owns, a merge attempt of `user_id`, or a
+    /// `user_id`, a rule `user_id` owns, a merge attempt of `user_id` or one a lock of theirs was in the way of, or a
     /// merge request `user_id` closed or merged, on merge requests not authored by `user_id`.
     pub(crate) async fn handle_repositories_tx(
         &self,
@@ -191,7 +191,7 @@ impl Store {
                 UNION \
                 SELECT a.repository FROM review.merge_attempts a \
                     JOIN review.merge_requests m ON m.id = a.merge_request_id \
-                    WHERE a.person_id = $1 AND m.author_id <> $1 \
+                    WHERE (a.person_id = $1 OR $1 = ANY(a.refused_owner_ids)) AND m.author_id <> $1 \
                 UNION \
                 SELECT repository FROM review.path_owners WHERE $1 = ANY(owner_ids)\
              ) AS repos \
@@ -205,7 +205,7 @@ impl Store {
 
     /// Clears `user_id`'s handle on their comments and reviewer rows in `repositories` (the ids
     /// stay), and their id and handle as the resolver of a comment, the closer or merger of a merge
-    /// request, the reporter of a build status or the person of a merge attempt there, and takes them out of the code owners. The caller holds those repositories' locks.
+    /// request, the reporter of a build status or the person or a lock holder of a merge attempt there, and takes them out of the code owners. The caller holds those repositories' locks.
     pub(crate) async fn clear_handles_tx(
         &self,
         conn: &mut PgConnection,
@@ -281,6 +281,16 @@ impl Store {
         sqlx::query(
             "UPDATE review.merge_attempts SET person_id = NULL, person_handle = '' \
              WHERE repository = ANY($2) AND person_id = $1",
+        )
+        .bind(user_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.merge_attempts SET refused_owner_ids = array_replace(refused_owner_ids, $1, ''), \
+             refused_owners = ARRAY(SELECT CASE WHEN held.id = $1 THEN '' ELSE held.handle END \
+                 FROM unnest(refused_owner_ids, refused_owners) WITH ORDINALITY AS held (id, handle, at) ORDER BY held.at) \
+             WHERE repository = ANY($2) AND $1 = ANY(refused_owner_ids)",
         )
         .bind(user_id)
         .bind(repositories)

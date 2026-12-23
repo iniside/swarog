@@ -26,6 +26,7 @@ use rpc_macro::rpc;
 
 mod cleanup;
 mod drafts;
+mod merging;
 mod owners;
 mod rules;
 mod statuses;
@@ -33,6 +34,7 @@ mod timeline;
 mod types;
 pub use cleanup::*;
 pub use drafts::*;
+pub use merging::*;
 pub use owners::*;
 pub use rules::*;
 pub use statuses::*;
@@ -313,6 +315,29 @@ pub trait User: Send + Sync {
         path_args(merge_request_id = "id")
     )]
     async fn ask_owners(&self, identity: Identity, merge_request_id: String) -> Result<OwnersAsked, Error>;
+
+    /// Merges the open merge request into its target branch as the caller, who holds `write` and is no agent
+    /// (both [`opsapi::Status::Forbidden`] otherwise; Unavailable while either cannot be read). `token` is the
+    /// caller's token of the repository, used for this call only and neither stored nor logged. `head` is the
+    /// source head the caller saw: another one is [`opsapi::Status::Conflict`], as are a merge request that is not
+    /// open, one the merge gate of [`MergeRequestView`] holds back and one with a merge under way. `kind` is
+    /// [`MERGE_KIND_MERGE`]. Answers within 8 seconds; a merge still under way then answers [`MERGE_PENDING`] and goes
+    /// on without the caller.
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/merge",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn merge_now(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        kind: String,
+        token: String,
+    ) -> Result<MergeAnswer, Error>;
 
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
     /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`

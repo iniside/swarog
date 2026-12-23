@@ -5,13 +5,13 @@ use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use bus::Bus;
-use lorehubapi::Revisions;
+use lorehubapi::{Merges, Revisions};
 use opsapi::{Error, Identity};
 use reviewapi::{
-    BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeRequest, MergeRequestPage, MergeRequestView,
-    MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, RepositoryCount, RepositoryRules, RequiredChecks,
-    ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus, SetOwnerRule,
-    SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES,
+    BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeAnswer, MergeRequest, MergeRequestPage,
+    MergeRequestView, MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, RepositoryCount, RepositoryRules,
+    RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus,
+    SetOwnerRule, SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES,
     MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
 };
 use sqlx::PgPool;
@@ -22,6 +22,7 @@ use crate::checks::{
     NOT_AUTHOR, NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, SOURCE_DELETED, VIEWED_FULL,
 };
 use crate::internal;
+use crate::merging::Merging;
 use crate::public_reads::WithoutUserIds;
 use crate::revision_comments_store::NewRevisionComment;
 use crate::service_helpers::Reader;
@@ -31,15 +32,19 @@ use crate::store::{is_open_pair_violation, NewMergeRequest, Store};
 use crate::store_source_checks::CheckFor;
 use crate::webhook_source;
 
+/// A clone is the same service: every field is shared.
+#[derive(Clone)]
 pub struct Service {
     pub(crate) store: Store,
     pub(crate) bus: Arc<Bus>,
     /// Resolved in `init`; in a split process a `remote::Stub` provides each under the same key.
     pub(crate) query: OnceLock<Arc<dyn AuthzQuery>>,
     pub(crate) revisions: OnceLock<Arc<dyn Revisions>>,
+    pub(crate) merges: OnceLock<Arc<dyn Merges>>,
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
     pub(crate) agents: OnceLock<Arc<dyn Agents>>,
     pub(crate) report_tokens: OnceLock<Arc<dyn ReportTokens>>,
+    pub(crate) merging: Arc<Merging>,
 }
 
 impl Service {
@@ -49,9 +54,11 @@ impl Service {
             bus,
             query: OnceLock::new(),
             revisions: OnceLock::new(),
+            merges: OnceLock::new(),
             directory: OnceLock::new(),
             agents: OnceLock::new(),
             report_tokens: OnceLock::new(),
+            merging: Arc::default(),
         }
     }
 
@@ -61,6 +68,12 @@ impl Service {
 
     pub(crate) fn revisions(&self) -> &Arc<dyn Revisions> {
         self.revisions
+            .get()
+            .expect("review.init must resolve lorehub before any op")
+    }
+
+    pub(crate) fn merges(&self) -> &Arc<dyn Merges> {
+        self.merges
             .get()
             .expect("review.init must resolve lorehub before any op")
     }
@@ -378,6 +391,18 @@ impl User for Service {
     async fn ask_owners(&self, identity: Identity, merge_request_id: String) -> Result<OwnersAsked, Error> {
         let caller = Self::caller(&identity)?;
         self.ask_rule_owners(&caller, &merge_request_id).await
+    }
+
+    async fn merge_now(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        kind: String,
+        token: String,
+    ) -> Result<MergeAnswer, Error> {
+        let caller = Self::caller(&identity)?;
+        self.merge_as(&caller, &merge_request_id, &head, &kind, token).await
     }
 
     async fn comment(

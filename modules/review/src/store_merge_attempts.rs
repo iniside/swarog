@@ -32,7 +32,6 @@ pub(crate) struct Attempt {
     pub(crate) person_handle: String,
     /// Milliseconds of Unix time by the database's clock after which the push is not started, for
     /// `lorehubapi::PushMerge::start_by`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the merge operation"))]
     pub(crate) start_by_ms: i64,
     /// Read failures in a row.
     pub(crate) failures: i32,
@@ -185,7 +184,8 @@ impl Store {
     ) -> Result<bool, sqlx::Error> {
         let merged = sqlx::query(
             "UPDATE review.merge_attempts SET state = 'merged', landed_revision = $2, reason = '', \
-             settled_at = clock_timestamp() WHERE id = $1::uuid AND state <> 'merged'",
+             refused_paths = '{}', refused_kinds = '{}', refused_owner_ids = '{}', refused_owners = '{}', \
+             refused_total = 0, settled_at = clock_timestamp() WHERE id = $1::uuid AND state <> 'merged'",
         )
         .bind(id)
         .bind(revision)

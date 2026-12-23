@@ -41,6 +41,17 @@ pub(crate) const NOT_OPEN: &str = "merge request is not open";
 /// What closing a merge request, or merging it once more, answers while a merge of it is under way (Conflict).
 pub(crate) const MERGE_RUNNING: &str = "a merge is running";
 
+/// What `merge_now` answers when the source head is another than the caller saw (Conflict).
+pub(crate) const MERGE_HEAD_MOVED: &str = "the merge request moved on; reload it before you merge";
+
+/// What `merge_now` answers an agent (Forbidden).
+pub(crate) const AGENT_MAY_NOT_MERGE: &str = "an agent may not merge in the portal";
+
+/// What `merge_now` answers when the target's history could not be read as far as needed to rule out that an earlier
+/// merge is in it (Conflict).
+pub(crate) const EARLIER_MERGE_UNKNOWN: &str = "an earlier merge of this request may be in the target branch, whose \
+     history is too long to tell; if its changes are there close the merge request, else merge in a working copy";
+
 /// What `comment` and `resolve` answer for a comment id that names no comment of this merge
 /// request, whether it names another merge request's or none.
 pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";

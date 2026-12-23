@@ -1,0 +1,106 @@
+//! `[RV23]` (tag `m` in the monolith): `review.mergeNow` through the front door, refused by name, and a merge whose
+//! process stopped before its push, settled by the worker.
+//!
+//! In the split the call crosses the gateway's data-driven bind to review-svc, which asks accounts-svc whether the
+//! caller is an agent, authz-svc for their right and lorehub-svc for the source branch, then hands lorehub-svc the
+//! merge over its edge. The token posted is none accounts minted, so lorehub-svc refuses it by name before loreserver
+//! is asked: a refusal that needs every hop, and nothing is built or pushed. The gate is opened by A's override and the
+//! rule that lets it.
+//!
+//! The recovery is an attempt row as a review-svc that died after its commit leaves it: open, its push long out of
+//! time, built on another head than the target has. Its revision is S2, one the fake holds and `main` does not. review-svc's worker reads the target's history from the fake
+//! loreserver, does not find the revision and closes it as `target_moved`; the view shows the running merge and then
+//! the refusal, and closing the merge request is refused while it runs.
+//!
+//! Not break-run: it needs a full run, which is the owner's gate. By its assertions it catches an op that is not
+//! registered on the gateway or on review-svc's edge, a review-svc without lorehub's `Merges`, a token in the answer,
+//! and a worker that leaves an attempt open.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result};
+use reviewapi::{MERGE_KIND_MERGE, MERGE_REFUSED, REFUSED_TARGET_MOVED};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::lorehub_bridge_checks::hex;
+use crate::review_schema_checks::{server_call, ReviewContext};
+use crate::{Ctx, Proof};
+
+/// How long the pass waits for review's worker: a few of its polls, with room.
+const WAIT: Duration = Duration::from_secs(45);
+const TOKEN: &str = "splitproof-no-token-of-accounts";
+
+/// `[RV23]`, after `[RV22]`: MR2 is open at S2, its target `main` at M.
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    tag: &str,
+    r: &ReviewContext<'_>,
+) -> Result<()> {
+    let a = Some(r.a.token.as_str());
+    let request = format!("/review/merge-requests/{}", r.mr2);
+    let head = hex(r.s2);
+    let merge = json!({ "head": head, "kind": MERGE_KIND_MERGE, "token": TOKEN });
+    let (gated_code, gated) = server_call(ctx, front, a, &format!("{request}/merge"), merge.clone()).await?;
+    let (override_code, _) = server_call(
+        ctx,
+        front,
+        a,
+        &format!("{request}/override"),
+        json!({ "head": head, "reason": "splitproof merges" }),
+    )
+    .await?;
+    let (merge_code, merged) = server_call(ctx, front, a, &format!("{request}/merge"), merge).await?;
+
+    sqlx::query(
+        "INSERT INTO review.merge_attempts \
+           (id, merge_request_id, repository, kind, source_head, target_head, revision, person_id, person_handle, \
+            start_by, not_before) \
+         VALUES (gen_random_uuid(), $1::uuid, $2, 'merge', $3, repeat('d', 64), $3, $4, $5, \
+                 now() - interval '1 hour', now() + interval '10 seconds')",
+    )
+    .bind(r.mr2)
+    .bind(r.repo)
+    .bind(&head)
+    .bind(&r.a.user_id)
+    .bind(&r.a.handle)
+    .execute(pool)
+    .await
+    .context("leave an open merge attempt")?;
+    let get = json!({ "cursor": "", "limit": 0 });
+    let (_, during) = server_call(ctx, front, a, &format!("{request}/get"), get.clone()).await?;
+    let (close_code, _) = server_call(ctx, front, a, &format!("{request}/close"), json!({})).await?;
+    let deadline = Instant::now() + WAIT;
+    let after = loop {
+        let (_, view) = server_call(ctx, front, a, &format!("{request}/get"), get.clone()).await?;
+        if view["running_merge"].is_null() || Instant::now() >= deadline {
+            break view;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let refusal = &after["last_refusal"];
+    let answers = [&gated, &merged].map(Value::to_string);
+    p.check(
+        &format!("[RV23{tag}] review.mergeNow of MR2 waits for its gate -> 409; overridden, with a token accounts did not mint -> 200 refused as token_refused, the token in no answer; an attempt left open by a stopped process is shown as running, refuses a close with 409, and review's worker closes it as target_moved, which the view then shows"),
+        gated_code == 409
+            && override_code == 200
+            && merge_code == 200
+            && merged["state"] == json!(MERGE_REFUSED)
+            && merged["refusal"]["reason"] == json!("token_refused")
+            && answers.iter().all(|answer| !answer.contains(TOKEN))
+            && during["running_merge"]["by_handle"] == json!(r.a.handle)
+            && close_code == 409
+            && after["merge_request"]["state"] == json!("open")
+            && after["running_merge"].is_null()
+            && refusal["reason"] == json!(REFUSED_TARGET_MOVED)
+            && refusal["by_handle"] == json!(r.a.handle),
+        format!(
+            "gated={gated_code} {gated} override={override_code} merge={merge_code} {merged} during={} close={close_code} after={refusal}",
+            during["running_merge"]
+        ),
+    );
+    Ok(())
+}

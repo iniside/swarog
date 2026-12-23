@@ -47,6 +47,12 @@ pub(crate) const MAX_WALK: usize = 500;
 /// keeps one request to 32 sequential calls rather than one per revision.
 pub(crate) const MAX_CALLS: usize = 32;
 
+/// The revisions and calls of a walk for one candidate with no `stop_at`. It reads what is newer than the
+/// candidate and nothing else, and its caller decides by the answer whether something happened, so it gets room for
+/// a target some 300 merges further on.
+pub(crate) const MAX_HISTORY_WALK: usize = 5_000;
+pub(crate) const MAX_HISTORY_CALLS: usize = 320;
+
 /// One request's time. Each call has `READ_DEADLINE` (10 s) of its own, so [`MAX_CALLS`] alone
 /// would let a slow loreserver hold the caller (review's merge-check worker) for minutes; 30 s is
 /// three slow calls, after which the walk is Unavailable and finds nothing.
@@ -88,6 +94,15 @@ impl Budget {
             revisions: MAX_WALK,
             calls: MAX_CALLS,
             deadline: Instant::now() + WALK_DEADLINE,
+        }
+    }
+
+    /// [`MAX_HISTORY_WALK`], [`MAX_HISTORY_CALLS`] and [`WALK_DEADLINE`] from now.
+    pub(crate) fn per_history() -> Budget {
+        Budget {
+            revisions: MAX_HISTORY_WALK,
+            calls: MAX_HISTORY_CALLS,
+            ..Budget::per_request()
         }
     }
 }

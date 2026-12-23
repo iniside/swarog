@@ -28,6 +28,7 @@ use crate::Service;
 
 pub use crate::conformance_branches::*;
 pub use crate::conformance_drafts::*;
+pub use crate::conformance_merging::*;
 pub use crate::conformance_owners::*;
 pub use crate::conformance_revisions::*;
 
@@ -38,7 +39,7 @@ pub const ID_HEX_BYTES: usize = LORE_ID_LEN;
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 
 /// A well-formed merge request id that names no merge request.
-const MERGE_REQUEST_ID: &str = "00000000-0000-4000-8000-000000000000";
+pub(crate) const MERGE_REQUEST_ID: &str = "00000000-0000-4000-8000-000000000000";
 
 /// An authz that answers every call Unavailable, as an unreachable authz-svc does.
 struct DownAuthz;

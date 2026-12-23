@@ -50,6 +50,8 @@ fn view_without_ids(mut view: MergeRequestView) -> MergeRequestView {
     view.reviewers.iter_mut().for_each(|r| r.user_id.clear());
     view.comments.iter_mut().for_each(|c| c.author_id.clear());
     view.override_by.clear();
+    view.running_merge = None;
+    view.last_refusal = None;
     view
 }
 

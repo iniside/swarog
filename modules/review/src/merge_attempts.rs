@@ -5,18 +5,20 @@
 //! reads the target's history. Every way ends in `merged` or in one guarded update of an open row, and what it
 //! rests on stays true, so two that settle one attempt at once do no harm.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt};
 use lorehubapi::{PushOutcome, PushRefusal, MERGE_PUSH_SETTLED_SECS};
 use opsapi::{Error, Status};
-use reviewapi::MergeRequest;
+use reviewapi::{MergeRequest, REFUSED_TARGET_MOVED};
 use sqlx::PgConnection;
 use tokio::sync::watch;
 
-use crate::checks::MERGE_RUNNING;
+use crate::checks::{EARLIER_MERGE_UNKNOWN, MERGE_RUNNING};
 use crate::internal;
 use crate::merge_checks::{backoff, bounded, no_branch_head, LEASE, ROWS_PER_PASS};
+use crate::merge_refusals::{of_locks, of_push};
 use crate::merged::{Found, Merger, Target};
 use crate::service::Service;
 use crate::store_merge_attempts::{is_second_open_attempt, Attempt};
@@ -37,19 +39,22 @@ pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(10);
 /// A walk down to a branch's first revision.
 const FIRST_REVISION: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+/// How long the handles of the lock holders in a merge's way are waited for.
+const HANDLES_WITHIN: Duration = Duration::from_secs(1);
+
 /// How many histories are asked for at once.
 const HISTORIES_AT_ONCE: usize = 4;
 
 /// Why an attempt was closed (`merge_attempts.reason`).
-pub(crate) const TARGET_MOVED: &str = "target_moved";
+pub(crate) const TARGET_MOVED: &str = REFUSED_TARGET_MOVED;
 pub(crate) const TARGET_GONE: &str = "target_gone";
 pub(crate) const TIMED_OUT: &str = "timed_out";
 pub(crate) const NOT_SENT: &str = "not_sent";
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "made by the merge operation"))]
 pub(crate) enum Kind {
     Merge,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no operation squashes yet"))]
     Squash,
 }
 
@@ -63,7 +68,6 @@ impl Kind {
 }
 
 /// A built merge about to be pushed.
-#[cfg_attr(not(test), expect(dead_code, reason = "made by the merge operation"))]
 pub(crate) struct NewAttempt<'a> {
     pub(crate) merge_request: &'a MergeRequest,
     pub(crate) kind: Kind,
@@ -108,25 +112,19 @@ enum Seen {
     TargetGone,
 }
 
-fn refused(refusal: &PushRefusal) -> &'static str {
-    match refusal {
-        PushRefusal::TargetMoved => TARGET_MOVED,
-        PushRefusal::Locked { .. } => "locked",
-        PushRefusal::TooLate => "too_late",
-        PushRefusal::NotTheMerge => "not_the_merge",
-        PushRefusal::NotFound => "not_found",
-        PushRefusal::TokenRefused => "token_refused",
-        PushRefusal::NotAllowed => "not_allowed",
-        PushRefusal::NotSetUp { .. } => "not_set_up",
-        PushRefusal::Unreachable => "unreachable",
-    }
+/// What a history says about one revision.
+enum Held {
+    /// This revision on the first-parent line brought it.
+    By(String),
+    No,
+    /// The walk ended before it met the revision or the end.
+    CutShort,
 }
 
 impl Service {
     /// Writes the attempt of a push that is to follow its commit. The transaction holds the lock of the person
     /// and of the open request's row ([`Service::begin_write`]) and has read the gate. While another attempt is open
     /// it is Conflict [`MERGE_RUNNING`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "called by the merge operation"))]
     pub(crate) async fn open_attempt_tx(
         &self,
         conn: &mut PgConnection,
@@ -147,7 +145,6 @@ impl Service {
 
     /// Settles `attempt` by lorehub's answer to its push. Without a clear one it reads the target's history
     /// first, and leaves the attempt to the worker when that does not decide it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called by the merge operation"))]
     pub(crate) async fn settle_answer(
         &self,
         attempt: &Attempt,
@@ -162,13 +159,19 @@ impl Service {
                     "review: loreserver holds a merge as another revision than the one pushed");
                 return self.record(attempt, &revision, &revision).await;
             }
-            Ok(PushOutcome::NotSent(refusal)) => return self.close(attempt, refused(&refusal), false).await,
+            Ok(PushOutcome::NotSent(refusal)) => {
+                self.note_locks(attempt, &refusal).await;
+                return self.close(attempt, of_push(&refusal), false).await;
+            }
             Err(e) if matches!(e.status, Status::Invalid | Status::NotFound) => {
                 tracing::error!(merge_request_id = %attempt.merge_request_id, error = %e.msg,
                     "review: lorehub did not take a merge to push");
                 return self.close(attempt, NOT_SENT, false).await;
             }
-            Ok(PushOutcome::Refused(refusal)) => Some(refusal),
+            Ok(PushOutcome::Refused(refusal)) => {
+                self.note_locks(attempt, &refusal).await;
+                Some(refusal)
+            }
             Ok(PushOutcome::Unanswered) => None,
             Err(e) => {
                 tracing::warn!(merge_request_id = %attempt.merge_request_id, error = %e.msg,
@@ -176,7 +179,7 @@ impl Service {
                 None
             }
         };
-        let reason = refusal.as_ref().map(refused);
+        let reason = refusal.as_ref().map(of_push);
         match self.look(attempt).await {
             Ok(Seen::Landed { head }) => return self.record(attempt, &attempt.revision, &head).await,
             Ok(Seen::Moved) => return self.close(attempt, reason.unwrap_or(TARGET_MOVED), true).await,
@@ -193,54 +196,83 @@ impl Service {
         Ok(Settled::Running)
     }
 
+    /// Keeps the locks that were in the way with the open `attempt`, their holders by handle where the directory
+    /// answers in time. A failure loses only what the person is shown.
+    async fn note_locks(&self, attempt: &Attempt, refusal: &PushRefusal) {
+        let PushRefusal::Locked { locks, total } = refusal else {
+            return;
+        };
+        let mut details = of_locks(locks, *total);
+        let holders: BTreeSet<String> = details.paths.iter().map(|p| p.owner_id.clone()).collect();
+        let holders: Vec<String> = holders.into_iter().filter(|id| !id.is_empty()).collect();
+        if !holders.is_empty() {
+            let asked = self.directory().users_by_id(holders.clone());
+            match tokio::time::timeout(HANDLES_WITHIN, asked).await {
+                Ok(Ok(users)) => {
+                    for held in &mut details.paths {
+                        let holder = users.iter().find(|u| u.user_id.eq_ignore_ascii_case(&held.owner_id));
+                        held.owner_handle = holder.map(|u| u.handle.clone()).unwrap_or_default();
+                    }
+                }
+                _ => tracing::warn!("review: the handles of lock holders were not read"),
+            }
+        }
+        let noted = async {
+            let mut tx = self.store.pool.begin().await?;
+            let ids: Vec<&str> = holders.iter().map(String::as_str).collect();
+            if !ids.is_empty() {
+                let purged = self.store.lock_users_tx(&mut tx, &ids).await?;
+                for held in details.paths.iter_mut().filter(|p| purged.contains(&p.owner_id)) {
+                    held.owner_id.clear();
+                    held.owner_handle.clear();
+                }
+            }
+            self.store.note_refused_paths_tx(&mut tx, &attempt.id, &details).await?;
+            tx.commit().await
+        };
+        if let Err(e) = noted.await {
+            tracing::warn!(merge_request_id = %attempt.merge_request_id, error = %e, "review: the locks in a merge's way were not kept");
+        }
+    }
+
     /// Before a new merge of the open `merge_request` is built: whether its target's history already holds the
-    /// revision of an earlier attempt or the source head, recorded as merged then. Nothing may be built on true,
-    /// nor on an error, which leaves it open.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called by the merge operation"))]
+    /// revision of an earlier attempt, recorded as merged then. Nothing may be built on true, nor on an error,
+    /// which leaves it open. A source head somebody else merged is found by the build.
     pub(crate) async fn record_if_landed(&self, merge_request: &MergeRequest) -> Result<bool, Error> {
         let (repository, branch) = (&merge_request.repository, &merge_request.target_branch);
+        let earlier = self.store.sent_attempts(&merge_request.id, LANDS_WITHIN).await;
+        let mut earlier = earlier.map_err(internal)?;
+        if earlier.is_empty() {
+            return Ok(false);
+        }
         let Some(head) = self.head_of(repository, branch).await? else {
             return Ok(false);
         };
-        let earlier = self.store.sent_attempts(&merge_request.id, LANDS_WITHIN).await;
-        let earlier = earlier.map_err(internal)?;
+        // A revision is no ancestor of the head it was built on.
+        earlier.retain(|attempt| attempt.target_head != head);
         let histories = earlier
             .iter()
             .map(|attempt| self.brought_by(repository, &head, &attempt.revision));
-        let landed: Vec<Option<String>> = futures::stream::iter(histories.collect::<Vec<_>>())
+        let landed: Vec<Held> = futures::stream::iter(histories.collect::<Vec<_>>())
             .buffered(HISTORIES_AT_ONCE)
             .try_collect()
             .await?;
-        if let Some((attempt, _)) = earlier.iter().zip(&landed).find(|(_, landed)| landed.is_some()) {
+        if let Some((attempt, _)) = earlier
+            .iter()
+            .zip(&landed)
+            .find(|(_, landed)| matches!(landed, Held::By(_)))
+        {
             self.record(attempt, &attempt.revision, &head).await?;
             return Ok(true);
         }
-        let source_head = &merge_request.source_head;
-        let Some(merge_revision) = self.brought_by(repository, &head, source_head).await? else {
-            return Ok(false);
-        };
-        let is_default = self.is_default_branch(repository, branch).await;
-        let Some((mut tx, merger)) = self.begin_record(repository, Merger::default()).await? else {
-            return Ok(true);
-        };
-        let target = Target {
-            repository,
-            branch,
-            head: &head,
-            is_default,
-        };
-        let found = Found {
-            merge_request: Some(&merge_request.id),
-            source_head,
-            merge_revision: &merge_revision,
-        };
-        self.record_merged_tx(&mut tx, &target, &[found], &merger).await?;
-        tx.commit().await.map_err(internal)?;
-        Ok(true)
+        if landed.iter().any(|landed| matches!(landed, Held::CutShort)) {
+            return Err(Error::conflict(EARLIER_MERGE_UNKNOWN));
+        }
+        Ok(false)
     }
 
     /// The head of `branch`, `None` when it is deleted or has no revision.
-    async fn head_of(&self, repository: &str, branch: &str) -> Result<Option<String>, Error> {
+    pub(crate) async fn head_of(&self, repository: &str, branch: &str) -> Result<Option<String>, Error> {
         let asked = self.revisions().branch_head(repository.to_string(), branch.to_string());
         match bounded("lorehub: branch_head", asked).await {
             Ok(branch) => Ok(Some(branch.head)),
@@ -249,9 +281,24 @@ impl Service {
         }
     }
 
-    /// The revision on the first-parent line of `head` that brought `revision` into its history, `None` when the
-    /// history does not hold it. A history not read to the end is an error.
-    async fn brought_by(&self, repository: &str, head: &str, revision: &str) -> Result<Option<String>, Error> {
+    /// The revision that brought `revision` into the history of `head`, or `head` when that is not read `within`;
+    /// `None` when the history does not hold it.
+    pub(crate) async fn brought_or_head(
+        &self,
+        repository: &str,
+        head: &str,
+        revision: &str,
+        within: Duration,
+    ) -> Option<String> {
+        match tokio::time::timeout(within, self.brought_by(repository, head, revision)).await {
+            Ok(Ok(Held::By(brought))) => Some(brought),
+            Ok(Ok(Held::No)) => None,
+            Ok(Ok(Held::CutShort) | Err(_)) | Err(_) => Some(head.to_string()),
+        }
+    }
+
+    /// Whether the history of `head` holds `revision`.
+    async fn brought_by(&self, repository: &str, head: &str, revision: &str) -> Result<Held, Error> {
         // Alone and down to the first revision, a candidate is walked for only above its own number.
         let asked = self.revisions().merged_heads(
             repository.to_string(),
@@ -263,12 +310,9 @@ impl Service {
         if held.merged.iter().any(|merged| merged == revision) {
             let brought = held.matches.into_iter().find(|m| m.source_head == revision);
             let brought = brought.map(|m| m.merge_revision).filter(|r| !r.is_empty());
-            return Ok(Some(brought.unwrap_or_else(|| head.to_string())));
+            return Ok(Held::By(brought.unwrap_or_else(|| head.to_string())));
         }
-        if held.truncated {
-            return Err(Error::unavailable("lorehub: the history walk was cut short"));
-        }
-        Ok(None)
+        Ok(if held.truncated { Held::CutShort } else { Held::No })
     }
 
     async fn look(&self, attempt: &Attempt) -> Result<Seen, Error> {
@@ -279,10 +323,11 @@ impl Service {
             return Ok(Seen::Unmoved);
         }
         let brought = self.brought_by(&attempt.repository, &head, &attempt.revision).await?;
-        Ok(match brought {
-            Some(_) => Seen::Landed { head },
-            None => Seen::Moved,
-        })
+        match brought {
+            Held::By(_) => Ok(Seen::Landed { head }),
+            Held::No => Ok(Seen::Moved),
+            Held::CutShort => Err(Error::unavailable("lorehub: the history walk was cut short")),
+        }
     }
 
     /// Records that `attempt` landed as `revision`, and its request as merged at the attempt's source head

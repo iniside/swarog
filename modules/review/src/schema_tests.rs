@@ -44,6 +44,10 @@ async fn stale_table_guard_names_every_added_column() {
             "reviewers",
             "reviewers (merge_request_id uuid NOT NULL, user_id text NOT NULL)",
         ),
+        (
+            "merge_attempts",
+            "merge_attempts (id uuid PRIMARY KEY, state text NOT NULL)",
+        ),
     ];
     let mut checked = 0;
     for (table, ddl) in tables {

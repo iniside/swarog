@@ -338,7 +338,10 @@ async fn at_the_cap_statistics_older_than_the_rows_slow_no_statement() {
         let heads: Vec<String> = (1..=100).map(|i| format!("{i:064x}")).collect();
         let heads: Vec<(&str, &str)> = heads.iter().map(|h| (repository.as_str(), h.as_str())).collect();
         let before = rows_read(&timed).await;
-        let states = store.required_states(&heads).await.expect("the states of a full page");
+        let states = store
+            .required_states(&store.pool, &heads)
+            .await
+            .expect("the states of a full page");
         assert_eq!(states.len(), 100);
         // One key lookup per head, not the whole repository for each.
         let read = rows_read(&timed).await - before;
@@ -404,7 +407,12 @@ async fn a_head_of_two_requests_keeps_its_status_until_both_are_closed() {
             .await
             .unwrap();
         let head = (repository.as_str(), shared.as_str());
-        let states = f.svc.store.required_states(&[head, head]).await.unwrap();
+        let states = f
+            .svc
+            .store
+            .required_states(&f.svc.store.pool, &[head, head])
+            .await
+            .unwrap();
         assert_eq!(
             states[&(repository.clone(), shared.clone())],
             vec![("build".to_string(), STATUS_SUCCESS.to_string())],

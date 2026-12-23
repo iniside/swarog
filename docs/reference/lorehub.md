@@ -405,8 +405,8 @@ Limits:
 
 ## Merge attempts
 
-A merge review pushes itself is a `review.merge_attempts` row, committed before the push (`modules/review/src/merge_attempts.rs`). No
-operation starts one yet. The row names the kind (`merge` or `squash`), the source head, the target head the revision was
+A merge review pushes itself is a `review.merge_attempts` row, committed before the push (`modules/review/src/merge_attempts.rs`),
+by **Merging in the portal** below. The row names the kind (`merge` or `squash`), the source head, the target head the revision was
 built on, the revision, the person and the push's start deadline, never a token. A request has at most one open attempt (a
 unique index); while it is open, closing the request is Conflict "a merge is running".
 
@@ -419,6 +419,25 @@ unique index); while it is open, closing the request is Conflict "a merge is run
 - A read that failed or was cut short decides nothing, however old the attempt is; it is repeated with a backoff up to 5 min.
 - The record is the detection's (`modules/review/src/merged.rs`), so one of the two writes it, once. An attempt merges the
   request at its own source head, also when the source was pushed since; the cleanup rule then keeps the branch.
+
+**Merging in the portal.** `review.mergeNow` (`POST /review/merge-requests/{id}/merge`, `modules/review/src/merging.rs`) takes
+the head the person saw, the kind (`merge`; `squash` is Invalid until it is built) and the person's own repository token. The
+token is passed to lorehub's `Merges` and is in no table, log line, event or answer. The caller needs `write` and may not
+be an agent; while accounts cannot say that, it is Unavailable.
+
+- Order: Conflict "a merge is running" before anything else is read; an earlier push of the request that landed after all is recorded;
+  the merge gate; the build; then, on a task the module owns, the gate once more under the request's lock with the attempt in the
+  same transaction, the push and the record. A caller that leaves changes nothing about it. A stopping process waits 4 s for its
+  merges, and the worker settles the rest.
+- The gate is the one `review.get` shows, with the reviewers' rights read just before. A closed gate is Conflict with its blockers.
+- The answer comes within 8 s: `merged` with the revision, `refused` with a reason, a text and the files in the way, or
+  `running`. `review.get` then has `running_merge` or `last_refusal`; the public twin has neither.
+- Clashing files and locks (up to 50, each with its holder) are kept with the attempt and shown until the source moves; the user
+  purge clears the holders. The other build refusals pass with the answer.
+- A source head the target already holds is recorded as the detection records it, naming nobody. The build finds it, however
+  far ahead the target is. Only an earlier push of the same request is looked for in the target's history, up to 5000 revisions
+  or 320 calls; past that the merge is refused, since a second one could be made.
+- A changed answer `landed_as` lost with its process is not found again by the worker; the detection still marks the request.
 
 ## Source branches
 
@@ -466,7 +485,8 @@ reviewer's `rounds` reaches `round_limit`; changes requested at the current head
 are waited for exactly while the approvals are. An author's override at
 the current head lifts all three. On an open request each required check (below) that is not `success` at the source head adds
 one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is
-among the blockers, since `merge_blockers` is text for people. The gate is advisory: the merge is a Lore push that review only observes.
+among the blockers, since `merge_blockers` is text for people. `review.mergeNow` refuses while it is closed; a push made
+outside review is only observed.
 
 **Approvals per target branch.** `review.setBranchApprovals` (`POST /review/repositories/{id}/branch-approvals`, lorehub
 `admin` or `owner`) saves the whole list of up to 50 branches with 0 to 10 approvals each (`review.branch_approvals`),
