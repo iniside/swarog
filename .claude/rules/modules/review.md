@@ -28,6 +28,7 @@ paths:
   never reused (a purged merge request's number included), and rides every `review.*` event; ops still address it by id. `reopen` reads whether the source branch exists before its transaction. `lorehub.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
   when the loop died) drains them through `lorehubapi::Revisions::merged_heads` and marks matches merged.
+  **Merge attempts** (`merge_attempts.rs`, `review.merge_attempts`): the row of a merge review pushes itself, committed before the push, at most one open per request (a unique index), and `close` is Conflict `MERGE_RUNNING` meanwhile; nothing opens one yet. `settle_answer` settles it by lorehub's answer, else the same worker by the target's history: recorded when it holds the revision, closed when the target moved without it or 5 minutes after the push's start deadline; a failed or cut-short read decides nothing. It and the detection record a merge through `merged.rs` alone.
   A draft opens on the first push of a new branch, as lorehub marks it: `lorehub.branch_created` naming a pusher with
   `seeded` false, or `lorehub.branch_pushed` with `first_push` naming a pusher, queues a `review.auto_opens` row (none
   for a purged repository or a branch that ever had a merge request); the same worker opens a draft from it into the default branch

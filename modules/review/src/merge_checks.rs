@@ -8,8 +8,8 @@
 //! when that read fails). A claim
 //! leases its row under a claim token; the lease is renewed after every lorehub call, and a worker whose
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
-//! source head instead. The same loop runs the draft auto-opens (`auto_open`), the source checks
-//! (`source_checks`) and the branch deletions (`branch_deletes`).
+//! source head instead. The same loop settles the open merge attempts (`merge_attempts`) and runs the draft
+//! auto-opens (`auto_open`), the source checks (`source_checks`) and the branch deletions (`branch_deletes`).
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -28,11 +28,11 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::internal;
+use crate::merged::{Found, Merger, Target};
 use crate::service::Service;
 use crate::source_checks::queue_check;
 use crate::store_merge_checks::MergeCheck;
 use crate::store_source_checks::CheckFor;
-use crate::webhook_source;
 
 /// `AfterRegistration`: a push from before this module's first boot moves no merge request.
 pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -159,7 +159,7 @@ async fn finish(svc: &Service, check: &MergeCheck, outcome: Outcome) -> Result<O
 }
 
 /// Whether lorehub answered that `branch` has no head or does not exist.
-fn no_branch_head(e: &Error) -> bool {
+pub(crate) fn no_branch_head(e: &Error) -> bool {
     e.status == Status::NotFound && (e.msg == NO_HEAD || e.msg == UNKNOWN_BRANCH)
 }
 
@@ -324,7 +324,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
         let into_default_branch = match into_default {
             Some(into) => into,
             None => {
-                let into = is_default_branch(svc, check).await;
+                let into = svc.is_default_branch(&check.repository, &check.target_branch).await;
                 if !renew(svc, check).await? {
                     return Ok(Outcome::Lost);
                 }
@@ -369,10 +369,8 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
     }
 }
 
-/// Marks merged the open merge requests whose source head is in `merged` and emits `review.merged`
-/// for each, in one transaction under the repository's lock, so a purged repository is never marked. The same
-/// transaction queues the deletion of their source branches where the repository's rule is on.
-/// The check's pusher is credited with `merged_by_handle` unless purged, checked under their lock.
+/// Records the open merge requests whose source head is in `merged` as merged, credited to the check's pusher
+/// with `merged_by_handle`.
 async fn mark_merged(
     svc: &Service,
     check: &MergeCheck,
@@ -382,104 +380,37 @@ async fn mark_merged(
     merged_by_handle: &str,
     into_default_branch: bool,
 ) -> Result<usize, Error> {
-    if merged.is_empty() {
-        return Ok(0);
-    }
     let by_source: HashMap<&str, &str> = matches
         .iter()
         .filter(|m| !m.merge_revision.is_empty())
         .map(|m| (m.source_head.as_str(), m.merge_revision.as_str()))
         .collect();
     let mut seen = HashSet::new();
-    let head_revisions: Vec<(&str, &str)> = merged
+    let found: Vec<Found> = merged
         .iter()
         .filter(|source_head| seen.insert(source_head.as_str()))
-        .map(|source_head| {
-            let merge_revision = by_source.get(source_head.as_str()).copied().unwrap_or(head);
-            (source_head.as_str(), merge_revision)
+        .map(|source_head| Found {
+            merge_request: None,
+            source_head,
+            merge_revision: by_source.get(source_head.as_str()).copied().unwrap_or(head),
         })
         .collect();
-    let mut tx = svc.store.pool.begin().await.map_err(internal)?;
-    let (merged_by_id, merged_by_handle) = match check.pushed_by.as_deref() {
-        Some(pusher)
-            if svc
-                .store
-                .lock_users_tx(&mut tx, &[pusher])
-                .await
-                .map_err(internal)?
-                .is_empty() =>
-        {
-            (Some(pusher.to_string()), merged_by_handle.to_string())
-        }
-        _ => (None, String::new()),
+    let pusher = Merger {
+        id: check.pushed_by.clone(),
+        handle: merged_by_handle.to_string(),
     };
-    svc.store
-        .lock_repository_tx(&mut tx, &check.repository)
-        .await
-        .map_err(internal)?;
-    if svc
-        .store
-        .repository_purged_tx(&mut tx, &check.repository)
-        .await
-        .map_err(internal)?
-    {
+    let Some((mut tx, merger)) = svc.begin_record(&check.repository, pusher).await? else {
         return Ok(0);
-    }
-    let marked = svc
-        .store
-        .mark_merged_tx(
-            &mut tx,
-            &check.repository,
-            &check.target_branch,
-            &head_revisions,
-            merged_by_id.as_deref(),
-            &merged_by_handle,
-        )
-        .await
-        .map_err(internal)?;
-    let ids: Vec<String> = marked.iter().map(|merge_request| merge_request.id.clone()).collect();
-    svc.store.queue_rule_deletes_tx(&mut tx, &ids).await.map_err(internal)?;
-    for merge_request in &marked {
-        let event = reviewevents::Merged {
-            merge_request_id: merge_request.id.clone(),
-            repository: merge_request.repository.clone(),
-            number: merge_request.number,
-            title: merge_request.title.clone(),
-            description: merge_request.description.clone(),
-            author_id: merge_request.author_id.clone(),
-            source_branch: merge_request.source_branch.clone(),
-            target_branch: merge_request.target_branch.clone(),
-            source_head: merge_request.source_head.clone(),
-            target_head: head.to_string(),
-            merged_by_id: merged_by_id.clone(),
-            merged_by_handle: merged_by_handle.clone(),
-            into_default_branch,
-            merge_revision: merge_request.merge_revision.clone(),
-        };
-        webhook_source::emit(&svc.bus, &mut tx, &reviewevents::MERGED, &event)
-            .await
-            .map_err(internal)?;
-    }
+    };
+    let target = Target {
+        repository: &check.repository,
+        branch: &check.target_branch,
+        head,
+        is_default: into_default_branch,
+    };
+    let marked = svc.record_merged_tx(&mut tx, &target, &found, &merger).await?;
     tx.commit().await.map_err(internal)?;
-    Ok(marked.len())
-}
-
-/// Whether the check's target is its repository's default branch, read from lorehub's
-/// `default_branch`. A failed, timed-out or empty read is false: the merge is marked all the same and
-/// closes no tracker item, rather than waiting on lorehub.
-async fn is_default_branch(svc: &Service, check: &MergeCheck) -> bool {
-    let asked = svc.revisions().default_branch(check.repository.clone());
-    match tokio::time::timeout(CALL_TIMEOUT, asked).await {
-        Ok(Ok(default)) => default.is_some_and(|default| default.branch == check.target_branch),
-        Ok(Err(e)) => {
-            tracing::warn!(repository = %check.repository, error = %e.msg, "review: the default branch read failed; the merge is not into the default branch");
-            false
-        }
-        Err(_) => {
-            tracing::warn!(repository = %check.repository, "review: the default branch read timed out; the merge is not into the default branch");
-            false
-        }
-    }
+    Ok(marked)
 }
 
 /// The handle of `pusher`, empty when the directory does not know them or cannot answer: a merge
@@ -542,6 +473,9 @@ async fn run_loop(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
         }
         if *stop.borrow() {
             break;
+        }
+        if let Err(e) = crate::merge_attempts::run_pass(&svc, &stop).await {
+            tracing::error!(error = %e.msg, "review merge-attempt pass failed");
         }
         if let Err(e) = run_pass(&svc, &stop).await {
             tracing::error!(error = %e.msg, "review merge-check pass failed");

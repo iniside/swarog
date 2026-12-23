@@ -18,8 +18,8 @@ use sqlx::PgPool;
 
 use crate::checks::{
     check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles, check_revision, check_text,
-    check_title_description, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit, NOT_AUTHOR,
-    NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, SOURCE_DELETED, VIEWED_FULL,
+    check_title_description, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit, MERGE_RUNNING,
+    NOT_AUTHOR, NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, SOURCE_DELETED, VIEWED_FULL,
 };
 use crate::internal;
 use crate::public_reads::WithoutUserIds;
@@ -552,6 +552,9 @@ impl User for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        if self.store.attempt_open_tx(&mut tx, &id).await.map_err(internal)? {
+            return Err(Error::conflict(MERGE_RUNNING));
+        }
         let closed = self
             .store
             .close_tx(&mut tx, &id, &caller, &actor_handle)

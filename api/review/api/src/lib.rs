@@ -493,7 +493,7 @@ pub trait User: Send + Sync {
     ) -> Result<ViewedFilePage, Error>;
 
     /// Closes an open merge request; the author or a `write` holder may, anyone else is Forbidden. A closed or merged one is
-    /// [`opsapi::Status::Conflict`].
+    /// [`opsapi::Status::Conflict`], as is one a merge is running for.
     #[http(
         verb = "POST",
         path = "/review/merge-requests/{id}/close",

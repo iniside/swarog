@@ -38,6 +38,9 @@ pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 /// What a write on a closed or merged merge request answers (Conflict).
 pub(crate) const NOT_OPEN: &str = "merge request is not open";
 
+/// What closing a merge request, or merging it once more, answers while a merge of it is under way (Conflict).
+pub(crate) const MERGE_RUNNING: &str = "a merge is running";
+
 /// What `comment` and `resolve` answer for a comment id that names no comment of this merge
 /// request, whether it names another merge request's or none.
 pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";

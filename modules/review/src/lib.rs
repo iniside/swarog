@@ -14,7 +14,9 @@
 //! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default
 //! branch, which the same worker opens (`auto_open`). Whether a source branch still exists is asked of lorehub
 //! by the same worker whenever an event says that it may have changed (`source_checks`), and it deletes the source
-//! branch after a merge where the repository's rule says so (`branch_deletes`).
+//! branch after a merge where the repository's rule says so (`branch_deletes`). A merge asked for in review is an
+//! attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
+//! detection record a merge the same way (`merged`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -47,7 +49,9 @@ mod conformance_lorehub;
 mod conformance_owners;
 mod conformance_revisions;
 mod drafts;
+mod merge_attempts;
 mod merge_checks;
+mod merged;
 mod override_review;
 mod owner_gate;
 mod owner_reads;
@@ -68,6 +72,7 @@ mod store_ask_owners;
 mod store_auto_open;
 mod store_branch_deletes;
 mod store_drafts;
+mod store_merge_attempts;
 mod store_merge_checks;
 mod store_owner_reads;
 mod store_path_owners;
@@ -119,7 +124,9 @@ use tokio::task::JoinHandle;
 /// deletes it with the row. A `source_checks` row asks lorehub whether a branch exists (`take_head`: take its head
 /// too); an event that queues it again clears its `claim`. A `deleted_branches` row marks a source branch
 /// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
-/// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. In a
+/// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. A `merge_attempts`
+/// row is one push of a merge by `person_id`, committed before the push and kept: `closed` for `reason` when it
+/// cannot land (`sent` false: nothing was sent), `merged` as `landed_revision`. It holds no token. In a
 /// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
 /// `path_owners` row `owner_rules[i]` is the position in `patterns`, from 0, of the rule `owner_ids[i]` is an owner
 /// of; a rule may have none. An `owner_reads` row holds the last answer to which rules a merge request touches:
@@ -312,6 +319,29 @@ CREATE TABLE IF NOT EXISTS review.branch_deletes (
     asked            boolean NOT NULL DEFAULT false,
     not_before       timestamptz NOT NULL DEFAULT now(),
     created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS review.merge_attempts (
+    id               uuid PRIMARY KEY,
+    merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
+    repository       text NOT NULL,
+    kind             text NOT NULL,
+    source_head      text NOT NULL,
+    target_head      text NOT NULL,
+    revision         text NOT NULL,
+    person_id        text,
+    person_handle    text NOT NULL,
+    start_by         timestamptz NOT NULL,
+    state            text NOT NULL DEFAULT 'open',
+    reason           text NOT NULL DEFAULT '',
+    sent             boolean NOT NULL DEFAULT true,
+    landed_revision  text NOT NULL DEFAULT '',
+    failures         int NOT NULL DEFAULT 0,
+    not_before       timestamptz NOT NULL,
+    created_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
+    settled_at       timestamptz,
+    CONSTRAINT merge_attempts_kind_check CHECK (kind IN ('merge','squash')),
+    CONSTRAINT merge_attempts_state_check CHECK (state IN ('open','closed','merged')),
+    CONSTRAINT merge_attempts_settled_check CHECK ((state = 'open') = (settled_at IS NULL))
 );
 CREATE TABLE IF NOT EXISTS review.branch_cleanup (
     repository text PRIMARY KEY,
@@ -614,6 +644,24 @@ impl Module for Review {
             .index(
                 "review.branch_deletes_request_idx",
                 "CREATE INDEX branch_deletes_request_idx ON review.branch_deletes (merge_request_id)",
+            )
+            .index(
+                "review.merge_attempts_open_idx",
+                "CREATE UNIQUE INDEX merge_attempts_open_idx \
+                 ON review.merge_attempts (merge_request_id) WHERE state = 'open'",
+            )
+            .index(
+                "review.merge_attempts_due_idx",
+                "CREATE INDEX merge_attempts_due_idx ON review.merge_attempts (not_before, id) WHERE state = 'open'",
+            )
+            .index(
+                "review.merge_attempts_request_idx",
+                "CREATE INDEX merge_attempts_request_idx ON review.merge_attempts (merge_request_id)",
+            )
+            .index(
+                "review.merge_attempts_person_idx",
+                "CREATE INDEX merge_attempts_person_idx \
+                 ON review.merge_attempts (person_id) WHERE person_id IS NOT NULL",
             )
             .index(
                 "review.merge_checks_due_idx",

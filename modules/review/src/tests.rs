@@ -62,6 +62,8 @@ mod list_review_state;
 mod lore_fake;
 #[path = "mentions_tests.rs"]
 mod mentions;
+#[path = "merge_attempts_tests.rs"]
+mod merge_attempts;
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
 #[path = "merge_revisions_tests.rs"]

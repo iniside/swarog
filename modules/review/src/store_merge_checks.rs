@@ -5,6 +5,7 @@ use std::time::Duration;
 use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN};
 use sqlx::PgConnection;
 
+use crate::merged::{Found, Merger};
 use crate::store::{merge_request, Store, MR_COLUMNS};
 
 /// A queued merge check as a worker claimed it; `previous_head` is where the walk stops. With a
@@ -236,27 +237,28 @@ impl Store {
         .await
     }
 
-    /// Marks merged the open merge requests into `target_branch` matching `(source_head, merge_revision)`
-    /// in `head_revisions`, crediting `merged_by_id` and `merged_by_handle` (`None` and empty for no pusher).
+    /// Marks the open merge requests into `target_branch` that `found` tells merged, crediting `merger`. One
+    /// named by its id takes the source head it was merged at.
     pub(crate) async fn mark_merged_tx(
         &self,
         conn: &mut PgConnection,
         repository: &str,
         target_branch: &str,
-        head_revisions: &[(&str, &str)],
-        merged_by_id: Option<&str>,
-        merged_by_handle: &str,
+        found: &[Found<'_>],
+        merger: &Merger,
     ) -> Result<Vec<MergeRequest>, sqlx::Error> {
-        if head_revisions.is_empty() {
+        if found.is_empty() {
             return Ok(Vec::new());
         }
-        let (heads, merge_revisions): (Vec<&str>, Vec<&str>) = head_revisions.iter().copied().unzip();
+        let ids: Vec<Option<&str>> = found.iter().map(|f| f.merge_request).collect();
+        let heads: Vec<&str> = found.iter().map(|f| f.source_head).collect();
+        let merge_revisions: Vec<&str> = found.iter().map(|f| f.merge_revision).collect();
         let sql = format!(
             "UPDATE review.merge_requests SET state = $5, merged_at = clock_timestamp(), updated_at = clock_timestamp(), \
-             merged_by_id = $7, merged_by_handle = $8, merge_revision = m.matched_rev \
-             FROM unnest($3::text[], $4::text[]) AS m(matched_head, matched_rev) \
-             WHERE repository = $1 AND target_branch = $2 \
-               AND state = $6 AND source_head = m.matched_head \
+             merged_by_id = $7, merged_by_handle = $8, merge_revision = m.matched_rev, source_head = m.matched_head \
+             FROM unnest($3::text[], $4::text[], $9::uuid[]) AS m(matched_head, matched_rev, matched_id) \
+             WHERE repository = $1 AND target_branch = $2 AND state = $6 \
+               AND (id = m.matched_id OR (m.matched_id IS NULL AND source_head = m.matched_head)) \
              RETURNING {}",
             *MR_COLUMNS
         );
@@ -267,13 +269,14 @@ impl Store {
             .bind(&merge_revisions)
             .bind(STATE_MERGED)
             .bind(STATE_OPEN)
-            .bind(merged_by_id)
-            .bind(merged_by_handle)
+            .bind(&merger.id)
+            .bind(&merger.handle)
+            .bind(&ids)
             .fetch_all(&mut *conn)
             .await?;
         let marked: Vec<MergeRequest> = rows.iter().map(merge_request).collect::<Result<Vec<_>, _>>()?;
         if !marked.is_empty() {
-            self.insert_timeline_merged_tx(conn, &marked, merged_by_id, merged_by_handle)
+            self.insert_timeline_merged_tx(conn, &marked, merger.id.as_deref(), &merger.handle)
                 .await?;
         }
         Ok(marked)

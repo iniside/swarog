@@ -403,6 +403,23 @@ Limits:
 - `StateData` has no version Swarog controls (`STATE_FORMATS` accepts formats 1 and 2); a layout change fails
   closed as above.
 
+## Merge attempts
+
+A merge review pushes itself is a `review.merge_attempts` row, committed before the push (`modules/review/src/merge_attempts.rs`). No
+operation starts one yet. The row names the kind (`merge` or `squash`), the source head, the target head the revision was
+built on, the revision, the person and the push's start deadline, never a token. A request has at most one open attempt (a
+unique index); while it is open, closing the request is Conflict "a merge is running".
+
+- An answer that nothing was sent closes the attempt. An answer that it landed records the merge, under the
+  revision loreserver answered. After any other answer the target's history decides.
+- The review worker settles what is left open, at the earliest 10 s after the row was written and then every 10 s. It has no token
+  and pushes nothing: it reads the target's head and asks `merged_heads` whether the history from it holds the revision. If so, the merge is
+  recorded. If not and the head is another than the one built on, the attempt is closed. While the head is still that one,
+  or the target is deleted, it is closed 5 minutes after the start deadline, by the database's clock.
+- A read that failed or was cut short decides nothing, however old the attempt is; it is repeated with a backoff up to 5 min.
+- The record is the detection's (`modules/review/src/merged.rs`), so one of the two writes it, once. An attempt merges the
+  request at its own source head, also when the source was pushed since; the cleanup rule then keeps the branch.
+
 ## Source branches
 
 **A deleted source.** `lorehub.branch_deleted`, `branch_created` and `branch_pushed` have no order between them, so
