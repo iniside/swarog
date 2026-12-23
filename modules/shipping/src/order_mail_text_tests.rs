@@ -1,4 +1,4 @@
-use storeapi::{LocalText, Order, OrderDelivery, OrderLine, OrderState, ProductKind};
+use storeapi::{LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderState, ProductKind};
 use url::Url;
 
 use crate::order_mail::MailKind;
@@ -117,6 +117,62 @@ fn each_kind_is_written_in_polish_and_in_english() {
                 (en_subject, format!("{en_body}{EN_END}"))
             );
         }
+    }
+}
+
+/// [`paid_order`] with 10% off the helmets; the code does not cover the screw.
+fn discounted_order() -> Order {
+    let mut order = paid_order("o-1", "u-1");
+    order.lines = vec![line("Kask Żuraw", 2, 11_610), line("Śruba", 1, 50)];
+    order.lines[0].list_price = Some(12_900);
+    order.lines[1].list_price = Some(50);
+    order.lines_total = Some(23_270);
+    order.total = 24_770;
+    order.code = Some(OrderCode {
+        code: "LATO10".into(),
+        percent: 10,
+        taken_off: 2_580,
+    });
+    order
+}
+
+#[test]
+fn a_code_is_one_row_under_lines_at_list_prices() {
+    let order = discounted_order();
+    let body = |language| order_mail(MailKind::Paid, &shop(), Some(language), &order, "").body;
+    assert_eq!(
+        body("pl"),
+        format!(
+            "Otrzymaliśmy płatność za zamówienie KV-1024 w sklepie shop.example.\n\n\
+             - Kask Żuraw, 2 szt. po 129,00 PLN: 258,00 PLN\n- Śruba, 1 szt. po 0,50 PLN: 0,50 PLN\n\
+             Rabat LATO10: -25,80 PLN\nDostawa: Kurier, 15,00 PLN\nRazem: 247,70 PLN\n{PL_END}"
+        )
+    );
+    assert_eq!(
+        body("en"),
+        format!(
+            "We have received the payment for order KV-1024 at shop.example.\n\n\
+             - Kask Żuraw, 2 at 129.00 PLN each: 258.00 PLN\n- Śruba, 1 at 0.50 PLN each: 0.50 PLN\n\
+             Discount LATO10: -25.80 PLN\nDelivery: Courier, 15.00 PLN\nTotal: 247.70 PLN\n{EN_END}"
+        )
+    );
+}
+
+#[test]
+fn without_the_code_or_a_list_price_the_lines_keep_the_prices_paid() {
+    let mut no_code = discounted_order();
+    no_code.code = None;
+    let mut no_list_price = discounted_order();
+    no_list_price.lines[1].list_price = None;
+    for order in [no_code, no_list_price] {
+        let body = order_mail(MailKind::Paid, &shop(), None, &order, "").body;
+        assert!(
+            body.contains(
+                "- Kask Żuraw, 2 at 116.10 PLN each: 232.20 PLN\n- Śruba, 1 at 0.50 PLN each: 0.50 PLN\n\
+                 Delivery: Courier, 15.00 PLN\nTotal: 247.70 PLN\n"
+            ),
+            "{body}"
+        );
     }
 }
 

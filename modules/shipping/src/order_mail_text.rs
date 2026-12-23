@@ -46,12 +46,19 @@ pub(crate) fn order_page(shop: &Url, order_id: &str, polish: bool) -> String {
     }
 }
 
+/// The order's lines, delivery and total. An order with a promo code whose every line tells its list price is written
+/// at list prices, with one row for what the code took off; any other at the prices paid. Either way the rows add up.
 fn lines(order: &Order, polish: bool) -> String {
     let amount = |minor: i128| money(minor, &order.currency, polish);
+    let discount = order
+        .code
+        .as_ref()
+        .filter(|_| order.lines.iter().all(|l| l.list_price.is_some()));
     let line = |l: &OrderLine| {
+        let price = discount.and(l.list_price).unwrap_or(l.unit_price);
         let title = clean(&l.title, MAX_TITLE_BYTES);
-        let sum = amount(i128::from(l.quantity) * i128::from(l.unit_price));
-        let each = amount(i128::from(l.unit_price));
+        let sum = amount(i128::from(l.quantity) * i128::from(price));
+        let each = amount(i128::from(price));
         if polish {
             format!("- {title}, {} szt. po {each}: {sum}\n", l.quantity)
         } else {
@@ -66,6 +73,11 @@ fn lines(order: &Order, polish: bool) -> String {
         } else {
             format!("- further lines: {more}\n")
         });
+    }
+    if let Some(discount) = discount {
+        let label = if polish { "Rabat" } else { "Discount" };
+        let off = amount(-i128::from(discount.taken_off));
+        text.push_str(&format!("{label} {}: {off}\n", code(&discount.code)));
     }
     if let Some(delivery) = &order.delivery {
         let (first, second) = if polish {
