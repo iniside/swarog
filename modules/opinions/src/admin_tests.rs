@@ -458,6 +458,69 @@ async fn the_queue_goes_by_arrival_with_the_waiting_first_and_the_stars_change_n
     d.clean(&[&first, &second, &third, &fourth], &product).await;
 }
 
+fn product_cells(q: &WorkQueue) -> Vec<(&str, Vec<&str>)> {
+    q.items
+        .iter()
+        .map(|i| {
+            let cell = &i.cells[3];
+            assert_eq!(cell.link, None, "the admin has no page of one product");
+            (
+                cell.value.as_str(),
+                cell.more.iter().map(|c| c.value.as_str()).collect(),
+            )
+        })
+        .collect()
+}
+
+/// Off sale or not; a product `store` leaves out keeps its id alone. One call for the whole page.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_queue_names_each_product_by_its_title_beside_the_id() {
+    let Some(pool) = test_pool().await else { return };
+    let d = desk(&pool).await;
+    let (first, mug, a) = d.waiting(5).await;
+    let (second, b) = d.another(&mug, 1).await;
+    let (third, lamp, c) = d.waiting(4).await;
+    let tag = uuid(&pool).await;
+    for review in [&a, &b, &c] {
+        sqlx::query("UPDATE opinions.review_versions SET signature = $2 WHERE review_id = $1")
+            .bind(review)
+            .bind(&tag)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    d.k.store.titles.lock().unwrap().insert(mug.clone(), "Blue mug".into());
+    d.k.store.off_sale.lock().unwrap().insert(mug.clone());
+    d.k.store.unlisted.lock().unwrap().insert(lamp.clone());
+    d.k.store.checked.lock().unwrap().clear();
+
+    let q = d.queue(&tag, None, None).await;
+    assert_eq!(ids(&q), [&*a, &*b, &*c]);
+    let named = ("Blue mug", vec![&*mug]);
+    assert_eq!(product_cells(&q), [named.clone(), named, (&*lamp, vec![])]);
+    let mut asked = vec![mug.clone(), lamp.clone()];
+    asked.sort();
+    assert_eq!(*d.k.store.checked.lock().unwrap(), [asked]);
+
+    d.clean(&[&first, &second], &mug).await;
+    d.clean(&[&third], &lamp).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_queue_shows_the_id_when_store_is_away_too_old_or_silent() {
+    let Some(pool) = test_pool().await else { return };
+    let d = desk(&pool).await;
+    let (user, product, review) = d.waiting(5).await;
+    for failure in [Some(Status::Unavailable), Some(Status::NotFound), None] {
+        *d.k.store.check_fails.lock().unwrap() = failure;
+        *d.k.store.check_silent.lock().unwrap() = failure.is_none();
+        let q = d.queue(&product, None, None).await;
+        assert_eq!(ids(&q), [&*review], "{failure:?}");
+        assert_eq!(product_cells(&q), [(&*product, vec![])], "{failure:?}");
+    }
+    d.clean(&[&user], &product).await;
+}
+
 /// The last row of the first page is decided before the second is read: no review that waits is skipped.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_goes_on_from_its_place_when_its_last_review_was_decided() {

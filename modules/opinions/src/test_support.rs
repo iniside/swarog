@@ -33,6 +33,14 @@ pub(crate) struct FakeStore {
     pub(crate) off_sale: Mutex<HashSet<String>>,
     /// `check_products` alone fails.
     pub(crate) check_fails: Mutex<Option<Status>>,
+    /// `check_products` alone never answers.
+    pub(crate) check_silent: Mutex<bool>,
+    /// The ids of each `check_products` call.
+    pub(crate) checked: Mutex<Vec<Vec<String>>>,
+    /// A product with no title here is titled "A product".
+    pub(crate) titles: Mutex<HashMap<String, String>>,
+    /// Products `check_products` leaves out.
+    pub(crate) unlisted: Mutex<HashSet<String>>,
     pub(crate) fails: Mutex<Option<Status>>,
     /// The orders and products it fails about.
     pub(crate) broken: Mutex<HashMap<String, Status>>,
@@ -109,15 +117,22 @@ impl Orders for FakeStore {
 #[async_trait]
 impl Storefront for FakeStore {
     async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        self.checked.lock().unwrap().push(product_ids.clone());
+        if *self.check_silent.lock().unwrap() {
+            return std::future::pending().await;
+        }
         if let Some(status) = *self.check_fails.lock().unwrap() {
             return Err(Error::new(status, "scripted answer"));
         }
         assert!(product_ids.len() <= storeapi::MAX_CART_LINES);
         let off_sale = self.off_sale.lock().unwrap();
+        let titles = self.titles.lock().unwrap();
+        let unlisted = self.unlisted.lock().unwrap();
         Ok(product_ids
             .into_iter()
+            .filter(|id| !unlisted.contains(id))
             .map(|product_id| ProductCheck {
-                title: String::new(),
+                title: titles.get(&product_id).cloned().unwrap_or_else(|| "A product".into()),
                 source: String::new(),
                 price: 1,
                 currency: "PLN".into(),

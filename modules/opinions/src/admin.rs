@@ -4,8 +4,9 @@
 //! change how a row looks. A move names its review in the audit row; the texts travel as form fields,
 //! which the portal does not write there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use controlplane::{
@@ -15,6 +16,7 @@ use controlplane::{
     SearchQuery, Then, WorkQueue, DEFAULT_PANEL_DEADLINE_MS,
 };
 use opsapi::Error;
+use storeapi::MAX_CART_LINES;
 
 use crate::moderate::{Moved, ReviewMove, SeenReview, MAX_REASON_BYTES, MAX_REPLY_BYTES};
 use crate::service::{internal, Service};
@@ -31,6 +33,9 @@ pub(crate) const FIELD_TEXT: &str = "text";
 pub(crate) const FIELD_VERSION: &str = "version";
 
 const PAGE_SIZE: usize = 25;
+/// Below the panel's deadline: a silent `store` costs the titles, not the queue.
+const TITLES_TIMEOUT: Duration = Duration::from_millis(500);
+const _: () = assert!(PAGE_SIZE <= MAX_CART_LINES);
 /// The characters of a review a row shows; the forms show all of it.
 const PREVIEW_CHARS: usize = 200;
 /// The most bytes of a review in one form field, below the cap on an input value.
@@ -367,7 +372,19 @@ fn preview(body: &str) -> String {
     }
 }
 
-fn review_item(r: ReviewRow) -> QueueItem {
+/// The id alone when `store` told no title.
+fn product_cell(id: &str, title: Option<&str>) -> Cell {
+    let id = text(CellKind::Mono, id);
+    match title {
+        Some(title) => Cell {
+            more: vec![id],
+            ..text(CellKind::Text, title)
+        },
+        None => id,
+    }
+}
+
+fn review_item(r: ReviewRow, title: Option<&str>) -> QueueItem {
     let actions = ReviewMove::ALL
         .into_iter()
         .filter(|m| r.takes(*m))
@@ -377,7 +394,7 @@ fn review_item(r: ReviewRow) -> QueueItem {
         text(CellKind::Text, format!("{} of 5", r.stars)),
         text(CellKind::Text, preview(&r.body)),
         text(CellKind::Text, r.signature.as_str()),
-        text(CellKind::Mono, r.product_id.as_str()),
+        product_cell(&r.product_id, title),
         Cell {
             link: Some(Link::Entity(EntityRef {
                 kind: "user".to_string(),
@@ -499,6 +516,27 @@ fn done(message: &str) -> InvokeOutcome {
 }
 
 impl OpinionsAdmin {
+    /// The titles of the rows' products, off sale and retired ones too; none when `store` does not tell.
+    async fn titles(&self, rows: &[ReviewRow]) -> HashMap<String, String> {
+        let mut ids: Vec<String> = rows.iter().map(|r| r.product_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let asked = async { self.svc.storefront()?.check_products(ids).await };
+        let answer = tokio::time::timeout(TITLES_TIMEOUT, asked)
+            .await
+            .unwrap_or_else(|_| Err(Error::unavailable("store did not answer in time")));
+        match answer {
+            Ok(products) => products.into_iter().map(|p| (p.product_id, p.title)).collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "opinions: store did not tell the titles of the reviewed products");
+                HashMap::new()
+            }
+        }
+    }
+
     async fn queue(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let selected = match req.queue_state.as_deref() {
             None => 0,
@@ -531,6 +569,7 @@ impl OpinionsAdmin {
         } else {
             None
         };
+        let titles = self.titles(&rows).await;
         let queue = WorkQueue {
             states: TABS
                 .iter()
@@ -543,7 +582,13 @@ impl OpinionsAdmin {
                 })
                 .collect(),
             selected: tab.to_string(),
-            items: rows.into_iter().map(review_item).collect(),
+            items: rows
+                .into_iter()
+                .map(|r| {
+                    let title = titles.get(&r.product_id).map(String::as_str);
+                    review_item(r, title)
+                })
+                .collect(),
             item_label: "Review".to_string(),
             item_noun: Noun::new("review", "reviews"),
             columns: vec![
@@ -553,7 +598,10 @@ impl OpinionsAdmin {
                     ..column("text", "Text", CellKind::Text)
                 },
                 column("signed", "Signed", CellKind::Text),
-                column("product", "Product", CellKind::Mono),
+                Column {
+                    wrap: true,
+                    ..column("product", "Product", CellKind::Text)
+                },
                 column("author", "Author", CellKind::User),
                 column("verified", "Verified purchase", CellKind::Text),
                 column("visitors", "Visitors see", CellKind::Text),
