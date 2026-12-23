@@ -17,9 +17,15 @@ use crate::merge_action::Outcome;
 use crate::merge_request_forms::{checked, refusal, Kept};
 use crate::merge_request_pages::{query_value, render, token, Shown};
 use crate::pages::encode_path;
-use crate::reasons::{MERGE_HEAD_MOVED, MERGE_NOT_OPEN, MERGE_RUNNING};
 use crate::session::Session;
 use crate::Portal;
+
+/// `review.mergeNow` and `review.close`, Conflict: a merge of the request is under way.
+const MERGE_RUNNING: &str = "a merge is running";
+/// `review.mergeNow`, Conflict: the request was merged or closed meanwhile.
+const MERGE_NOT_OPEN: &str = "merge request is not open";
+/// `review.mergeNow`, Conflict: the source head is another than the one sent.
+const MERGE_HEAD_MOVED: &str = "the merge request moved on; reload it before you merge";
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new().route("/r/{id}/mr/{mr}/merge", post(merge))
@@ -32,6 +38,8 @@ struct MergeForm {
     cursor: String,
     /// The source head the page showed.
     head: String,
+    /// `squash` for the second button; a page drawn before there was one sends none.
+    kind: String,
 }
 
 async fn merge(
@@ -48,6 +56,7 @@ async fn merge(
         mr: &mr,
         cursor: &form.cursor,
     };
+    let kind = if form.kind == "squash" { "squash" } else { "merge" };
     let repository = crate::lore::RepositoryId::parse(&id).map_or_else(|| id.clone(), |id| id.hex());
     let outcome = match repo_token(&portal, &session, &repository, Instant::now()).await {
         Ok(repository_token) => {
@@ -55,7 +64,7 @@ async fn merge(
             let sent = portal
                 .gateway
                 .review(&login)
-                .merge_now(&mr, &form.head, &repository_token)
+                .merge_now(&mr, &form.head, kind, &repository_token)
                 .await;
             match sent {
                 Ok(answer) => match (answer.state.as_str(), answer.refusal) {
@@ -68,6 +77,10 @@ async fn merge(
                 Err(OpError::Conflict(reason)) if reason == MERGE_HEAD_MOVED => Some(Outcome::SourceMoved),
                 Err(OpError::Conflict(reason)) => Some(Outcome::Closed(reason)),
                 Err(OpError::Forbidden(reason)) => Some(Outcome::Forbidden(reason)),
+                // An older server squashes nothing and says so before it reads anything.
+                Err(OpError::Invalid(reason)) if kind == "squash" && reason.contains("squash") => {
+                    Some(Outcome::NoSquash)
+                }
                 // An older gateway has no such route; a merge request that is gone answers its own page below.
                 Err(OpError::NotFound) => Some(Outcome::Unoffered),
                 Err(error @ (OpError::Unavailable(_) | OpError::Failed(_))) => {

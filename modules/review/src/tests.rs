@@ -71,6 +71,8 @@ mod merge_checks;
 mod merge_now;
 #[path = "merge_revisions_tests.rs"]
 mod merge_revisions;
+#[path = "merge_squash_tests.rs"]
+mod merge_squash;
 #[path = "merges_fake.rs"]
 mod merges_fake;
 #[path = "open_counts_tests.rs"]

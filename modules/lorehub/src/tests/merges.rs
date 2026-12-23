@@ -170,6 +170,7 @@ fn build_as(person: &str, token: &str) -> BuildMerge {
         source_head: "a".repeat(64),
         target_branch: "2".repeat(32),
         message: "Merge topic: a title".into(),
+        squash: false,
     }
 }
 
@@ -186,6 +187,7 @@ fn push_as(person: &str, token: &str, start_within: u64) -> PushMerge {
         target_branch: "2".repeat(32),
         revision: "b".repeat(64),
         target_head: "c".repeat(64),
+        squash_of: None,
         start_by: unix_ms() + start_within,
     }
 }
@@ -416,6 +418,7 @@ fn every_answer_to_a_push_keeps_its_case() {
         target_branch: [2; 16],
         revision: [3; 32],
         onto: [4; 32],
+        squash_of: None,
         person: "p1".into(),
         start_by: tokio::time::Instant::now(),
         answer_within: Duration::ZERO,

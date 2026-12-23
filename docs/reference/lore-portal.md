@@ -308,14 +308,20 @@ owners are awaited: no pattern, no name, no button. From a gateway without `code
 author's override is active) to a signed-in caller with `write` while the view's `merge_allowed` holds; a visitor, a
 public reader and a caller without `write` see no button, and the Lore client commands stay. The portal cannot read
 branch protection: on a protected target a caller without push right is offered the button too, and review's refusal
-says who can merge. The button opens a confirmation (`?confirm=merge` without script), and `POST /r/{id}/mr/{mr}/merge`
+says who can merge. **Squash** is the second button, with its own confirmation (`?confirm=squash`): the changes become one revision on the
+target, and the dialog and the merged box say that the source branch should not be used further. It is not shown when an
+item linked to the request is a plan step or gives the source branch its name, since `step finish` needs the merge form, nor when
+the linked items could not be read or are more than one page; the box says which. A project the caller cannot read answers as
+none, so Squash is offered then. A server that does not squash refuses it, and the box offers the merge.
+Each button opens its confirmation (`?confirm=merge` without script), and `POST /r/{id}/mr/{mr}/merge`
 (CSRF) sends one `review.mergeNow` with the person's own repository token, which no page and no log holds. Review takes
 one merge of a request at a time, so a second press finds it running or done. While `running_merge` is set the box says
 who is merging, the request has no button and no Close, and the page reads itself again unless it holds typed text. `last_refusal` draws "The last
 merge did not go through" with its files and lock owners after a reload, on a box that is still ready: conflicts, locks,
 a deleted source branch or a closed gate read since are shown instead. A lost or failed answer (a timeout, a 5xx)
 says the merge may have happened or may still run, offers Reload and no second press, and never says nothing was
-merged. A gateway without the op leaves the page as it is and, after a press, says merging from the page is not
+merged. A refused press that could be tried again, on a box that is no longer ready, is said in a banner over the box as it is
+now, such as conflicts the moved target brought. A gateway without the op leaves the page as it is and, after a press, says merging from the page is not
 available. Agents merge through the tracker; review refuses them here.
 
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks

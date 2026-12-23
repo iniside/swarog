@@ -3,6 +3,7 @@
 //! fails then leaves nothing behind. The rest, from the gate read once more under the request's lock to the record
 //! of the push, runs on a task the module owns ([`Merging`]), since dropping it between the push and its answer
 //! would leave a merge nobody recorded. What a stopped process leaves is settled by `merge_attempts`.
+//! A squash goes the same way; only the revision lorehub builds is another.
 //! The token is in memory for as long as its calls take and nowhere else.
 
 use std::future::Future;
@@ -28,7 +29,7 @@ use crate::checks::{
     NO_MERGE_REQUEST,
 };
 use crate::internal;
-use crate::merge_attempts::{Kind, NewAttempt, Settled, START_WITHIN};
+use crate::merge_attempts::{Kind, NewAttempt, Settled, START_WITHIN, TARGET_MOVED};
 use crate::merge_refusals;
 use crate::merged::{Found, Merger, Target};
 use crate::owner_gate::{OwnersAnswer, Rights};
@@ -129,11 +130,19 @@ fn too_slow() -> Error {
     Error::unavailable("preparing the merge took too long and nothing was merged; try again")
 }
 
+fn no_squash() -> Error {
+    Error::invalid("this server does not squash; merge the request instead")
+}
+
+fn target_changed() -> Error {
+    Error::conflict("the target branch changed meanwhile; reload the merge request and try again")
+}
+
 fn kind_of(kind: &str) -> Result<Kind, Error> {
     match kind {
         MERGE_KIND_MERGE => Ok(Kind::Merge),
-        MERGE_KIND_SQUASH => Err(Error::invalid("a squash merge is not offered yet")),
-        _ => Err(Error::invalid("kind must be merge")),
+        MERGE_KIND_SQUASH => Ok(Kind::Squash),
+        _ => Err(Error::invalid("kind must be merge or squash")),
     }
 }
 
@@ -146,16 +155,20 @@ fn check_token(token: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The message of the merge revision. Its last paragraph is ours, so nothing a person wrote stands where the
-/// tracker reads trailers from.
-fn message(source: &str, merge_request: &MergeRequest) -> String {
+/// The message of the merge or squash revision. Its last paragraph is ours, so nothing a person wrote stands where
+/// the tracker reads trailers from.
+fn message(source: &str, merge_request: &MergeRequest, kind: Kind) -> String {
     let mut source = source.split_whitespace().collect::<Vec<_>>().join(" ");
     while source.len() > MAX_NAME_BYTES {
         source.pop();
     }
     let title = merge_request.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let number = merge_request.number;
-    format!("Merge {source}: {title} (!{number})\n\nMerge request !{number}, merged in the portal.")
+    let how = match kind {
+        Kind::Merge => "merged",
+        Kind::Squash => "squashed",
+    };
+    format!("Merge {source}: {title} (!{number})\n\nMerge request !{number}, {how} in the portal.")
 }
 
 const _: () = assert!(MAX_NAME_BYTES + reviewapi::MAX_TITLE_BYTES + 128 < MAX_MERGE_MESSAGE_BYTES);
@@ -186,7 +199,7 @@ impl Service {
             Ok(Ok(Prepared::Built(merge, built))) => (merge, built),
             Ok(Ok(Prepared::Done(answer))) => return Ok(answer),
             Ok(Err(e)) => return Err(e),
-            Err(_) => return Err(too_slow()),
+            Err(_) => return self.not_built_in_time(&id).await,
         };
         let (tell, told) = oneshot::channel();
         let svc = self.clone();
@@ -206,6 +219,18 @@ impl Service {
             )),
             Err(_) => Ok(answered(MERGE_PENDING)),
         }
+    }
+
+    /// The time ran out before the push. A merge that was there already may have been recorded in it, or be on its way
+    /// into the record, so only a merged request has a certain answer.
+    async fn not_built_in_time(&self, id: &str) -> Result<MergeAnswer, Error> {
+        let merge_request = self.store.merge_request(id).await.map_err(internal)?;
+        if merge_request.is_some_and(|merge_request| merge_request.state == STATE_MERGED) {
+            return self.merged_answer(id).await;
+        }
+        Err(Error::unavailable(
+            "preparing the merge took too long; reload the merge request to see whether it is merged before you try again",
+        ))
     }
 
     /// Everything before the push: a built merge, or the answer when there is none to push.
@@ -242,7 +267,8 @@ impl Service {
             source_branch: merge_request.source_branch.clone(),
             source_head: head.to_string(),
             target_branch: target_branch.clone(),
-            message: message(&source.name, &merge_request),
+            message: message(&source.name, &merge_request, kind),
+            squash: kind == Kind::Squash,
         });
         let merge = Merge {
             merge_request,
@@ -252,6 +278,10 @@ impl Service {
             token,
         };
         match asked.await {
+            Ok(BuildOutcome::Built(built)) if built.squash != (kind == Kind::Squash) => {
+                tracing::error!(merge_request_id = %id, "review: lorehub is older than the squash and built a merge");
+                Err(no_squash())
+            }
             Ok(BuildOutcome::Built(built)) => Ok(Prepared::Built(Box::new(merge), built)),
             Ok(BuildOutcome::Refused(refusal)) => Ok(Prepared::Done(self.unbuilt(&merge, &refusal).await?)),
             Err(e) => {
@@ -382,13 +412,12 @@ impl Service {
     /// The target already holds the source head: records the merge as the detection would, credited to nobody.
     async fn record_contained(&self, merge_request: &MergeRequest) -> Result<MergeAnswer, Error> {
         let (repository, branch) = (&merge_request.repository, &merge_request.target_branch);
-        let moved = || Error::conflict("the target branch changed meanwhile; reload the merge request and try again");
-        let head = self.head_of(repository, branch).await?.ok_or_else(moved)?;
+        let head = self.head_of(repository, branch).await?.ok_or_else(target_changed)?;
         let source_head = &merge_request.source_head;
         let merge_revision = self
             .brought_or_head(repository, &head, source_head, CHECKS_WITHIN)
             .await;
-        let merge_revision = merge_revision.ok_or_else(moved)?;
+        let merge_revision = merge_revision.ok_or_else(target_changed)?;
         let is_default = self.is_default_branch(repository, branch).await;
         let Some((mut tx, merger)) = self.begin_record(repository, Merger::default()).await? else {
             return Err(Error::not_found(NO_MERGE_REQUEST));
@@ -403,6 +432,7 @@ impl Service {
             merge_request: Some(&merge_request.id),
             source_head,
             merge_revision: &merge_revision,
+            landed: false,
         };
         self.record_merged_tx(&mut tx, &target, &[found], &merger).await?;
         tx.commit().await.map_err(internal)?;
@@ -428,12 +458,29 @@ impl Service {
             merge_request, person, ..
         } = merge;
         let head = merge_request.source_head.as_str();
+        // An earlier push may have landed under the revision just built, and lorehub finds nothing wrong with a second
+        // squash of one source.
+        if self.record_if_landed(merge_request).await? {
+            return self.merged_answer(&merge_request.id).await;
+        }
         let (rights, _) = futures::try_join!(
             self.reviewers_rights(merge_request),
             in_time(self.may_merge(person, &merge_request.repository)),
         )?;
         let mut tx = self.begin_write(merge_request, Some(person), &[]).await?;
         self.pass_gate(&mut tx, &merge_request.id, head, &rights).await?;
+        let unproven = self
+            .store
+            .unproven_elsewhere_tx(&mut tx, &merge_request.id, &built.target_head)
+            .await;
+        if unproven.map_err(internal)? {
+            let details = merge_refusals::Details::default();
+            let refusal = merge_refusals::view(TARGET_MOVED, &details, merge.kind.name(), &merge.person_handle, "");
+            return Ok(MergeAnswer {
+                refusal: Some(refusal),
+                ..answered(MERGE_REFUSED)
+            });
+        }
         let new = NewAttempt {
             merge_request,
             kind: merge.kind,
@@ -454,6 +501,7 @@ impl Service {
             target_branch: merge_request.target_branch.clone(),
             revision: built.revision.clone(),
             target_head: built.target_head.clone(),
+            squash_of: (merge.kind == Kind::Squash).then(|| head.to_string()),
             start_by: u64::try_from(attempt.start_by_ms).unwrap_or(0),
         });
         let pushed = match tokio::time::timeout(PUSH_WITHIN, push).await {
@@ -474,7 +522,7 @@ impl Service {
             Settled::Gone => Err(Error::not_found(NO_MERGE_REQUEST)),
             Settled::Closed(reason) => {
                 let kept = self.store.merge_standing(merge_request).await;
-                let kept = kept.ok().and_then(|(_, refusal)| refusal);
+                let kept = kept.ok().and_then(|standing| standing.refusal);
                 let refusal = kept.unwrap_or_else(|| {
                     let details = merge_refusals::Details::default();
                     merge_refusals::view(&reason, &details, merge.kind.name(), &merge.person_handle, "")

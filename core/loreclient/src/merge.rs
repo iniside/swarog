@@ -1,6 +1,7 @@
 //! Building the merge of one branch into another as `lore branch merge` builds it, but in memory and
 //! with everything it cannot settle refused by name. The revision and what is new in it are on
-//! loreserver when it is answered; no branch holds it yet.
+//! loreserver when it is answered; no branch holds it yet. A squash is that revision with the target
+//! head as its only parent.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -37,13 +38,15 @@ pub struct Merge {
     /// The id loreserver knows the person by, recorded as author, committer and merger.
     pub person: String,
     pub message: String,
+    /// Builds the same tree as a plain commit on the target: the source is no parent and nobody its merger.
+    pub squash: bool,
 }
 
-/// A merge revision loreserver holds and no branch does.
+/// A merge or squash revision loreserver holds and no branch does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
     pub revision: [u8; 32],
-    /// The number loreserver gives it: one above the higher of its parents.
+    /// The number loreserver gives it: one above the higher of its parents, for a squash above the target head.
     pub number: u64,
     /// The head of the target branch it was built on, its first parent.
     pub onto: [u8; 32],
@@ -161,6 +164,9 @@ impl Repository {
             self.state(target_head),
             self.state(source_head)
         )?;
+        if merge.squash {
+            forget_revision(&source, &diff.changes);
+        }
         commit::merge_tree_changes(lore.clone(), tree.clone(), &source, &mut diff.changes)
             .await
             .map_err(|e| failure!(self, "the merged tree", e))?;
@@ -334,10 +340,27 @@ fn revision_metadata(merge: &Merge) -> Result<Metadata, metadata::MetadataError>
     metadata.set_branch(merge.target.id.into())?;
     metadata.set_u64(metadata::TIMESTAMP, lore_revision::util::time::timestamp())?;
     metadata.set_string(metadata::MESSAGE, &merge.message)?;
-    for key in [metadata::CREATED_BY, metadata::COMMITTED_BY, metadata::MERGED_BY] {
+    for key in [metadata::CREATED_BY, metadata::COMMITTED_BY] {
         metadata.set_string(key, &merge.person)?;
     }
+    if !merge.squash {
+        metadata.set_string(metadata::MERGED_BY, &merge.person)?;
+    }
     Ok(metadata)
+}
+
+/// Lore's merge takes the revision of `source` for the second parent: zero, it records none, numbers above the first
+/// parent alone and leaves the source out of the files' history. It finds the metadata of a changed file on the source by
+/// that same revision, so the source's states in `changes` lose it too.
+fn forget_revision(source: &State, changes: &[NodeChange]) {
+    let head = source.revision();
+    for change in changes {
+        let state = &change.to.mapping.state;
+        if state.revision() == head {
+            state.set_revision(Hash::default());
+        }
+    }
+    source.set_revision(Hash::default());
 }
 
 fn touches_link(lore: &Arc<RepositoryContext>, change: &NodeChange) -> bool {

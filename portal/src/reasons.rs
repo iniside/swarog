@@ -71,10 +71,3 @@ pub(crate) const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lorehub's 
 /// read and presign.
 pub(crate) const PUBLIC_ROLE_TOO_BROAD: &str = "Make public is refused: lorehub's public-viewer role holds more than \
      read and presign. An operator removes the other actions from the role on the Access control page.";
-
-/// `review.mergeNow` and `review.close`, Conflict: a merge of the request is under way.
-pub(crate) const MERGE_RUNNING: &str = "a merge is running";
-/// `review.mergeNow`, Conflict: the request was merged or closed meanwhile.
-pub(crate) const MERGE_NOT_OPEN: &str = "merge request is not open";
-/// `review.mergeNow`, Conflict: the source head is another than the one sent.
-pub(crate) const MERGE_HEAD_MOVED: &str = "the merge request moved on; reload it before you merge";

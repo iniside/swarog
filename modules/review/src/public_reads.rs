@@ -169,7 +169,7 @@ impl Service {
             rows,
             (override_head, override_by, override_reason),
             statuses,
-            (running_merge, last_refusal),
+            merges,
         ) = futures::try_join!(
             self.store.reviewers(&id),
             self.store.rules_and_owners(&merge_request.repository),
@@ -219,8 +219,9 @@ impl Service {
             statuses,
             approvals_required: blockers.approvals_required,
             code_owners,
-            running_merge,
-            last_refusal,
+            running_merge: merges.running,
+            last_refusal: merges.refusal,
+            merged_kind: merges.merged_kind,
         })
     }
 

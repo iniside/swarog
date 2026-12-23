@@ -12,6 +12,18 @@ use crate::source_branch::{self, Segment};
 
 /// The dialog that confirms the merge, and `?confirm=` naming it.
 pub(crate) const MERGE_DIALOG: &str = "merge";
+/// The same of the squash.
+pub(crate) const SQUASH_DIALOG: &str = "squash";
+
+/// Whether the squash is offered beside the merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Squash {
+    Offered,
+    /// The request implements a step in the tracker.
+    Step,
+    /// Whether it does was not read.
+    Unknown,
+}
 
 /// What one press of the button came to; a press that merged, or that a merge under way took, is a redirect.
 pub(crate) enum Outcome {
@@ -25,6 +37,8 @@ pub(crate) enum Outcome {
     Forbidden(String),
     /// The gateway has no such op.
     Unoffered,
+    /// The server merges but does not squash.
+    NoSquash,
     /// The repository token could not be had, so nothing was sent.
     NoSignIn,
     /// No answer: the merge may have happened or may still run.
@@ -48,6 +62,9 @@ pub(crate) struct Situation<'a> {
     pub(crate) writes: bool,
     /// Whether the repository deletes a merged source branch; none when its rules were not read.
     pub(crate) cleanup: Option<bool>,
+    pub(crate) squash: Squash,
+    /// The source's own revisions as the page counts them: "18", "100+".
+    pub(crate) revisions: Option<&'a str>,
     /// The active override's reason.
     pub(crate) overridden: Option<&'a str>,
     /// How long ago an RFC3339 time was.
@@ -75,7 +92,10 @@ struct FileRow {
 /// The button and the dialog that confirms it.
 #[derive(Serialize)]
 pub(crate) struct Button {
+    /// `merge` or `squash`: the kind sent and the dialog's id.
+    kind: &'static str,
     label: &'static str,
+    title: String,
     submit: String,
     source: String,
     head: String,
@@ -83,7 +103,7 @@ pub(crate) struct Button {
     target: String,
     message: String,
     /// What becomes of the source branch; none when the rules were not read.
-    branch: Option<&'static str>,
+    branch: Option<String>,
     overridden: Option<String>,
 }
 
@@ -99,6 +119,10 @@ pub(crate) struct Action {
     /// A link that reads the page again.
     reload: bool,
     pub(crate) button: Option<Button>,
+    /// The second button; never without the first.
+    pub(crate) squash: Option<Button>,
+    /// What a press came to that the box as it is now no longer lets retry: said over the page.
+    pub(crate) refused: Option<Vec<Segment>>,
     /// The running state reloads the page on its own.
     pub(crate) live: bool,
     /// The Lore client commands drawn under the box, with their heading.
@@ -386,6 +410,75 @@ fn message(source: &str, mr: &MergeRequest) -> String {
 }
 
 impl Situation<'_> {
+    /// The source branch after a squash, whose own revisions the target never gets.
+    fn squashed_branch(&self, target: &str) -> String {
+        let become_one = match self.revisions {
+            Some("1") => format!("Its revision becomes one new revision on {target}."),
+            Some(count) => format!("All {count} revisions become one revision on {target}."),
+            None => format!("All its revisions become one revision on {target}."),
+        };
+        let unused = format!("its own revisions are not on {target}.");
+        match self.cleanup {
+            Some(true) => format!(
+                "{become_one} The source branch is deleted after the merge (branch cleanup is on). It can be brought \
+                 back, but do not use it further: {unused}"
+            ),
+            Some(false) => format!("{become_one} The source branch stays. Do not use it further: {unused}"),
+            None => format!("{become_one} Do not use the source branch further: {unused}"),
+        }
+    }
+
+    /// `action` with the squash beside its button, and the hint beside both where it has none.
+    fn with_squash(&self, mut action: Action) -> Action {
+        let Some(button) = &action.button else {
+            return action;
+        };
+        let target = &button.target;
+        let overridden = button.overridden.is_some();
+        let mut hint = Vec::new();
+        if overridden {
+            hint.push("Locks and required checks still apply.".to_string());
+        }
+        let squash = match self.squash {
+            Squash::Offered => {
+                if !overridden {
+                    hint.push(format!("Squash makes one revision on {target}."));
+                }
+                Some(Button {
+                    kind: SQUASH_DIALOG,
+                    label: if overridden { "Squash with override" } else { "Squash" },
+                    title: format!("Squash and merge !{}?", self.mr.number),
+                    submit: format!("Squash into {target}{}", if overridden { " with override" } else { "" }),
+                    source: button.source.clone(),
+                    head: button.head.clone(),
+                    head_short: button.head_short.clone(),
+                    target: target.clone(),
+                    message: button.message.clone(),
+                    branch: Some(self.squashed_branch(target)),
+                    overridden: button.overridden.clone(),
+                })
+            }
+            Squash::Step => {
+                hint.push(
+                    "No Squash: this request implements a step in the tracker, and finishing the step needs a merge."
+                        .to_string(),
+                );
+                None
+            }
+            Squash::Unknown => {
+                hint.push(
+                    "No Squash: whether this request implements a step in the tracker could not be read.".to_string(),
+                );
+                None
+            }
+        };
+        action.squash = squash;
+        if action.hint.is_empty() {
+            action.hint = hint.join(" ");
+        }
+        action
+    }
+
     fn button(&self) -> Option<Button> {
         // The view alone says whether it may be merged, the box whether it is ready now, and only a user who may
         // write is offered it.
@@ -399,7 +492,9 @@ impl Situation<'_> {
             None => ("Merge", ""),
         };
         Some(Button {
+            kind: MERGE_DIALOG,
             label,
+            title: format!("Merge !{}?", self.mr.number),
             submit: format!("Merge into {target}{with}"),
             head: self.mr.source_head.clone(),
             head_short: self.mr.source_head.chars().take(7).collect(),
@@ -410,6 +505,7 @@ impl Situation<'_> {
                 } else {
                     "The source branch stays. You can delete it from this page afterwards."
                 }
+                .to_string()
             }),
             source,
             target,
@@ -449,14 +545,33 @@ impl Situation<'_> {
         }
     }
 
+    /// The box as it is now under what the press came to, when that could be tried again but the box is not ready any
+    /// more; the target that moved may have brought conflicts.
+    fn not_ready(&self, title: &[Segment], detail: &[Segment]) -> Option<Action> {
+        if self.kind == "ready" {
+            return None;
+        }
+        let said = title.iter().chain([&text(". ")]).chain(detail).cloned().collect();
+        Some(Action {
+            refused: Some(said),
+            ..Action::default()
+        })
+    }
+
     fn refusal_action(&self, refusal: &MergeRefusal, kept: bool) -> Action {
         let (source, target) = (self.ends.source_name(self.mr), self.ends.target_name());
-        let told = told(refusal, &source, &target);
+        let mut told = told(refusal, &source, &target);
+        if told.retry && !kept {
+            if let Some(action) = self.not_ready(&told.title, &told.detail) {
+                return action;
+            }
+        }
         let button = if told.retry || (kept && refusal.reason != "not_set_up") {
             self.button()
         } else {
             None
         };
+        told.reload |= told.retry && button.is_none();
         let (title, detail, hint) = if kept {
             let who = if refusal.by_handle.is_empty() {
                 "Somebody"
@@ -532,15 +647,26 @@ impl Situation<'_> {
                 solve: commands(self.mr, self.ends, false),
                 ..Action::default()
             },
-            Outcome::NoSignIn => Action {
-                head: refused(
-                    vec![text("Not merged: your sign-in could not be renewed")],
-                    vec![text("Nothing was merged.")],
-                ),
-                hint: "Try again. If it stays so, sign in again.".to_string(),
-                button: self.button(),
-                ..Action::default()
-            },
+            Outcome::NoSquash => {
+                let title = vec![text("Not merged: this server does not squash")];
+                let detail = vec![text("Nothing was merged.")];
+                self.not_ready(&title, &detail).unwrap_or_else(|| Action {
+                    head: refused(title, detail),
+                    hint: "Merge the request instead.".to_string(),
+                    button: self.button(),
+                    ..Action::default()
+                })
+            }
+            Outcome::NoSignIn => {
+                let title = vec![text("Not merged: your sign-in could not be renewed")];
+                let detail = vec![text("Nothing was merged.")];
+                self.not_ready(&title, &detail).unwrap_or_else(|| Action {
+                    head: refused(title, detail),
+                    hint: "Try again. If it stays so, sign in again.".to_string(),
+                    button: self.button(),
+                    ..Action::default()
+                })
+            }
             Outcome::Unanswered => Action {
                 head: head(
                     "warn",
@@ -566,18 +692,24 @@ impl Situation<'_> {
             return Some(self.running_action(running));
         }
         if let Some(outcome) = self.outcome {
-            return Some(self.outcome_action(outcome));
+            let action = self.outcome_action(outcome);
+            return Some(match outcome {
+                Outcome::NoSquash => action,
+                _ => self.with_squash(action),
+            });
         }
         // What the box reads now comes before what was kept: a kept refusal is said on a ready request only.
         if self.kind != "ready" {
             return None;
         }
         if let Some(refusal) = self.last {
-            return Some(self.refusal_action(refusal, true));
+            return Some(self.with_squash(self.refusal_action(refusal, true)));
         }
-        self.button().map(|button| Action {
-            button: Some(button),
-            ..Action::default()
+        self.button().map(|button| {
+            self.with_squash(Action {
+                button: Some(button),
+                ..Action::default()
+            })
         })
     }
 }

@@ -3146,6 +3146,7 @@ mod event_log;
 mod fake_diff;
 mod fake_lore;
 mod fake_storage;
+mod history_walk;
 mod leader;
 mod live_lore;
 mod live_merges;

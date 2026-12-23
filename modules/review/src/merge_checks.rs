@@ -390,6 +390,7 @@ async fn mark_merged(
         .iter()
         .filter(|source_head| seen.insert(source_head.as_str()))
         .map(|source_head| Found {
+            landed: false,
             merge_request: None,
             source_head,
             merge_revision: by_source.get(source_head.as_str()).copied().unwrap_or(head),

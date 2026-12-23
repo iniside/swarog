@@ -280,6 +280,8 @@ pub(crate) struct MergeBox {
     pub(crate) owners: Owners,
     /// What the box says and offers of a merge from the page.
     pub(crate) action: Option<Action>,
+    /// Merged from the page by a squash: the source's own revisions are not in the target.
+    pub(crate) squashed: bool,
 }
 
 /// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
@@ -392,6 +394,7 @@ pub(crate) fn merge_box(
         commands: Vec::new(),
         owners: Owners::default(),
         action: None,
+        squashed: false,
     };
     match mr.state.as_str() {
         "merged" => {

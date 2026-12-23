@@ -394,8 +394,8 @@ Limits:
 - A walk is bounded by `MAX_WALK` (500 revisions), `MAX_CALLS` (32 `RevisionList` calls) and `WALK_DEADLINE` (30 s).
   Spending the first two answers `truncated`: what was reached is marked, the rest stays open and review logs a
   warning. Spending the deadline answers Unavailable and the check is retried.
-- Only parent links count. A squash merge or a cherry-pick creates no link to the source head and is not detected;
-  the request stays open until someone closes it.
+- Only parent links count. A squash or a cherry-pick pushed with the Lore client creates no link to the source head and is not detected;
+  the request stays open until someone closes it. A squash made in the portal is recorded by its attempt (below).
 - A check that fails (Unavailable, Internal, a timeout) is retried with a backoff from 5 s up to 5 min and dropped
   with a warning after 7 days, losing that detection. Lore refusing a check as Invalid drops it at once.
 - A deleted source branch leaves an open request open, marked and blocked (**Source branches** below), so a merge found
@@ -412,16 +412,22 @@ unique index); while it is open, closing the request is Conflict "a merge is run
 
 - An answer that nothing was sent closes the attempt. An answer that it landed records the merge, under the
   revision loreserver answered. After any other answer the target's history decides.
+- The proof is the pushed revision itself, for a merge and a squash alike: loreserver v0.16.0 renumbers and re-signs a pushed revision
+  only when its number is not one above the higher of its parents, which `loreclient` checks before it sends one
+  (`check_push` in `core/loreclient/src/push.rs`), so it is stored under the signature it was built with. A push names the target
+  head it was built on, so once the head is another one and its whole history lacks the revision, it can never land.
 - The review worker settles what is left open, at the earliest 10 s after the row was written and then every 10 s. It has no token
   and pushes nothing: it reads the target's head and asks `merged_heads` whether the history from it holds the revision. If so, the merge is
   recorded. If not and the head is another than the one built on, the attempt is closed. While the head is still that one,
   or the target is deleted, it is closed 5 minutes after the start deadline, by the database's clock.
+- An attempt closed without that proof keeps `sent`. The worker looks at it every 10 minutes until the target moved, and records it if it
+  landed after all, also when the request was closed meanwhile. One proven dead has `sent` false and is never asked about again.
 - A read that failed or was cut short decides nothing, however old the attempt is; it is repeated with a backoff up to 5 min.
 - The record is the detection's (`modules/review/src/merged.rs`), so one of the two writes it, once. An attempt merges the
   request at its own source head, also when the source was pushed since; the cleanup rule then keeps the branch.
 
 **Merging in the portal.** `review.mergeNow` (`POST /review/merge-requests/{id}/merge`, `modules/review/src/merging.rs`) takes
-the head the person saw, the kind (`merge`; `squash` is Invalid until it is built) and the person's own repository token. The
+the head the person saw, the kind (`merge` or `squash`) and the person's own repository token. The
 token is passed to lorehub's `Merges` and is in no table, log line, event or answer. The caller needs `write` and may not
 be an agent; while accounts cannot say that, it is Unavailable.
 
@@ -429,6 +435,15 @@ be an agent; while accounts cannot say that, it is Unavailable.
   the merge gate; the build; then, on a task the module owns, the gate once more under the request's lock with the attempt in the
   same transaction, the push and the record. A caller that leaves changes nothing about it. A stopping process waits 4 s for its
   merges, and the worker settles the rest.
+- A squash has the tree the merge would have and one parent, the target head (`Merge::squash` in `core/loreclient/src/merge.rs`). Everything
+  else is the merge's: rights, gate, locks, limits, attempt, record, one `review.merged` with the squashed revision, one branch cleanup.
+  `review.get` answers how the request was merged as `merged_kind`. A lorehub that builds a merge when asked for a squash gets no push.
+  The source branch's own revisions are not in the target, so the branch is not to be used further: a new request from it
+  stays open until its own merge and shows the squashed changes again. A tracker step needs the merge form (`step finish`); the portal
+  offers no squash of one, and review does not guard it.
+- A second squash of one source would build, unlike a second merge. So before the build, and again before the push, review looks for the
+  revision of each earlier attempt that is not proven dead, and pushes nothing while one is unknown or was built on another head than the new one
+  and not disproved.
 - The gate is the one `review.get` shows, with the reviewers' rights read just before. A closed gate is Conflict with its blockers.
 - The answer comes within 8 s: `merged` with the revision, `refused` with a reason, a text and the files in the way, or
   `running`. `review.get` then has `running_merge` or `last_refusal`; the public twin has neither.
@@ -437,7 +452,7 @@ be an agent; while accounts cannot say that, it is Unavailable.
 - A source head the target already holds is recorded as the detection records it, naming nobody. The build finds it, however
   far ahead the target is. Only an earlier push of the same request is looked for in the target's history, up to 5000 revisions
   or 320 calls; past that the merge is refused, since a second one could be made.
-- A changed answer `landed_as` lost with its process is not found again by the worker; the detection still marks the request.
+- When the time to build runs out, the answer is `merged` if the request is recorded as merged, else Unavailable asking to reload.
 
 ## Source branches
 

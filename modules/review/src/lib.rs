@@ -129,8 +129,8 @@ use tokio::task::JoinHandle;
 /// too); an event that queues it again clears its `claim`. A `deleted_branches` row marks a source branch
 /// lorehub answered gone. A `branch_deletes` row is a wanted deletion of a merged request's source branch,
 /// by the rule (`branch_cleanup`) or by `requested_by`, `asked` once lorehub is asked for it. A `merge_attempts`
-/// row is one push of a merge by `person_id`, committed before the push and kept: `closed` for `reason` when it
-/// cannot land (`sent` false: nothing was sent), `merged` as `landed_revision`. `refused_paths[i]` is a file that
+/// row is one push of a merge or squash by `person_id`, committed before the push and kept: `closed` for `reason`
+/// when it did not land in time (`sent` until it is proven that it never lands), `merged` as `landed_revision`. `refused_paths[i]` is a file that
 /// was in the way, `refused_owner_ids[i]` and `refused_owners[i]` hold its lock or are empty; one refused before a
 /// push has an empty `revision`. It holds no token. In a
 /// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
@@ -666,8 +666,9 @@ impl Module for Review {
                  ON review.merge_attempts (merge_request_id) WHERE state = 'open'",
             )
             .index(
-                "review.merge_attempts_due_idx",
-                "CREATE INDEX merge_attempts_due_idx ON review.merge_attempts (not_before, id) WHERE state = 'open'",
+                "review.merge_attempts_watch_idx",
+                "CREATE INDEX merge_attempts_watch_idx \
+                 ON review.merge_attempts (not_before, id) WHERE state <> 'merged' AND sent",
             )
             .index(
                 "review.merge_attempts_request_idx",

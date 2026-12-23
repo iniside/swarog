@@ -70,6 +70,10 @@ pub(crate) struct Reviews {
     pub(crate) merge_delay: Option<std::time::Duration>,
     /// What `get` answers as `running_merge` and `last_refusal` of a merge request, by id.
     pub(crate) merge_standing: BTreeMap<String, (Option<Value>, Option<Value>)>,
+    /// What `get` answers as `merged_kind`, by id.
+    pub(crate) merged_kinds: BTreeMap<String, String>,
+    /// Refuse a squash as a gateway that only merges.
+    pub(crate) without_squash: bool,
     /// Answer as a gateway without `review.mergeNow`.
     pub(crate) without_merge: bool,
     /// The caller's viewed marks: (merge request id, file) to revision.
@@ -148,6 +152,8 @@ impl Default for Reviews {
             merge_answer: None,
             merge_delay: None,
             merge_standing: BTreeMap::new(),
+            merged_kinds: BTreeMap::new(),
+            without_squash: false,
             without_merge: false,
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
@@ -515,6 +521,9 @@ impl Reviews {
         });
         if let Some((owners, _)) = owners {
             view["code_owners"] = owners.clone();
+        }
+        if let Some(kind) = self.merged_kinds.get(id) {
+            view["merged_kind"] = json!(kind);
         }
         if let Some((running, refusal)) = self.merge_standing.get(id) {
             if let Some(running) = running {

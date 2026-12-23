@@ -33,7 +33,7 @@ impl Fixture {
     }
 
     /// Project ASH linked to `REPO` with one step task ASH-1 implementing `mine`.
-    fn implementing_item(&self) {
+    pub(super) fn implementing_item(&self) {
         let mut state = self.gateway.state.lock().unwrap();
         let tracker = &mut state.tracker;
         let project = tracker.add_project("ASH", "Ash", false);

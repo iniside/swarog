@@ -157,6 +157,7 @@ pub(crate) async fn merge_of(repository: &Repository, source: &str, target: &str
         target: repository.branch_head(target).await.expect("target"),
         person: "writer".to_owned(),
         message: "merged".to_owned(),
+        squash: false,
     }
 }
 
@@ -166,6 +167,7 @@ pub(crate) fn push_of(merge: &Merge, built: &Built) -> Push {
         target_branch: merge.target.id,
         revision: built.revision,
         onto: built.onto,
+        squash_of: merge.squash.then_some(merge.source.head),
         person: merge.person.clone(),
         start_by: tokio::time::Instant::now() + Duration::from_secs(30),
         answer_within: Duration::from_secs(30),

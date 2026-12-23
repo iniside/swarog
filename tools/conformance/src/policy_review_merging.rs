@@ -17,7 +17,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     vec![
         (key("merge_request_id"), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::checks::merge_request_id is the SAME authority review.get's row states; User::merge_now calls it first. The \"review merge now merge request id\" CapCase drives User::merge_now itself" }),
         (key("head"), Validated { cap: reviewapi::REVISION_LEN, basis: "review::checks::check_revision admits only REVISION_LEN lowercase hex characters before the merge request is read or anybody is asked. The \"review merge now head\" CapCase drives User::merge_now itself (exact: one admitted length)" }),
-        (key("kind"), Opaque { rationale: "a closed vocabulary, not free text: review::merging::kind_of admits only merge and answers Status::Invalid for anything else, squash included, before the merge request is read; what is stored is the matching constant, never the posted value" }),
+        (key("kind"), Opaque { rationale: "a closed vocabulary, not free text: review::merging::kind_of admits only merge and squash and answers Status::Invalid for anything else before the merge request is read; what is stored is the matching constant, never the posted value" }),
         (key("token"), Validated { cap: reviewapi::MAX_MERGE_TOKEN_BYTES, basis: "review::merging::check_token refuses an empty token and one over MAX_MERGE_TOKEN_BYTES before the merge request is read; the token is passed to lorehubapi::Merges only, never bound, logged or echoed. The \"review merge now token\" CapCase drives User::merge_now itself" }),
     ]
 }

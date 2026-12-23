@@ -61,6 +61,7 @@ async fn a_real_loreserver_takes_a_merge_with_the_persons_token() {
         source_head: source_head.clone(),
         target_branch: target.clone(),
         message: "Merge merge-source: a title (#1)".into(),
+        squash: false,
     };
     let refused = async |merge: BuildMerge| match merges.build_merge(merge).await.unwrap() {
         BuildOutcome::Refused(refusal) => refusal,
@@ -83,7 +84,7 @@ async fn a_real_loreserver_takes_a_merge_with_the_persons_token() {
         BuildOutcome::Built(built) => built,
         refused => panic!("{refused:?}"),
     };
-    assert_eq!(built.target_head, target_head);
+    assert_eq!((&built.target_head, built.squash), (&target_head, false));
     assert_eq!((built.paths.as_slice(), built.paths_total), (&[PATH.to_owned()][..], 1));
     assert_eq!(branch(&live, &repo, "merge-target").await.1, target_head);
 
@@ -95,9 +96,26 @@ async fn a_real_loreserver_takes_a_merge_with_the_persons_token() {
         target_branch: target.clone(),
         revision: built.revision.clone(),
         target_head: target_head.clone(),
+        squash_of: None,
         start_by: unix_ms() + 20_000,
     };
     let pushed = async |push: PushMerge| merges.push_merge(push).await.unwrap();
+
+    let mut squash = build("writer", &writer);
+    squash.squash = true;
+    let squash = match merges.build_merge(squash).await.unwrap() {
+        BuildOutcome::Built(built) => built,
+        refused => panic!("{refused:?}"),
+    };
+    assert!(squash.squash);
+    assert_eq!((&squash.target_head, &squash.paths), (&target_head, &built.paths));
+    // A squash passes for no merge and a merge for no squash.
+    let mut other = push("writer", &writer);
+    other.revision = squash.revision.clone();
+    assert_eq!(pushed(other).await, PushOutcome::NotSent(PushRefusal::NotTheMerge));
+    let mut other = push("writer", &writer);
+    other.squash_of = Some(source_head.clone());
+    assert_eq!(pushed(other).await, PushOutcome::NotSent(PushRefusal::NotTheMerge));
     let mut other = push("writer", &writer);
     other.target_head = source_head.clone();
     assert_eq!(pushed(other).await, PushOutcome::NotSent(PushRefusal::TargetMoved));

@@ -47,9 +47,16 @@ pub(crate) struct RunningMerge {
 }
 
 impl Review<'_> {
-    /// Merges `id` at the source head `head` with `token`, the caller's token of its repository. Sent once.
-    pub(crate) async fn merge_now(&self, id: &str, head: &str, token: &str) -> Result<MergeAnswer, OpError> {
-        let body = serde_json::json!({ "head": head, "kind": "merge", "token": token });
+    /// Merges `id` at the source head `head` by `kind` (`merge` or `squash`) with `token`, the caller's token of its
+    /// repository. Sent once.
+    pub(crate) async fn merge_now(
+        &self,
+        id: &str,
+        head: &str,
+        kind: &str,
+        token: &str,
+    ) -> Result<MergeAnswer, OpError> {
+        let body = serde_json::json!({ "head": head, "kind": kind, "token": token });
         self.call(&merge_request_path(id, "merge")?, &body).await
     }
 }

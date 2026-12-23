@@ -18,6 +18,9 @@ pub(crate) struct Found<'a> {
     pub(crate) source_head: &'a str,
     /// The revision on the target that brought it.
     pub(crate) merge_revision: &'a str,
+    /// The push of an attempt of this request landed: that merges a request closed meanwhile too, which nobody may
+    /// then reopen and merge again.
+    pub(crate) landed: bool,
 }
 
 /// Where the merges landed.
@@ -66,7 +69,7 @@ impl Service {
         Ok((!purged.map_err(internal)?).then_some((tx, merger)))
     }
 
-    /// Marks the open requests among `found` merged, emits `review.merged` for each and queues the deletion of
+    /// Marks the open requests among `found` merged, a closed one whose attempt landed too, emits `review.merged` for each and queues the deletion of
     /// their source branches where the rule is on; answers how many. In a transaction of
     /// [`Service::begin_record`].
     pub(crate) async fn record_merged_tx(

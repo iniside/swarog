@@ -19,11 +19,11 @@ use crate::merge_checks::ROWS_PER_PASS;
 use crate::store_merge_attempts::Attempt;
 
 /// The revision every attempt here pushes.
-fn merge() -> String {
+pub(super) fn merge() -> String {
     rev('c')
 }
 
-async fn try_attempt(f: &Fixture, mr: &MergeRequest, person: &str, kind: Kind) -> Result<Attempt, Error> {
+pub(super) async fn try_attempt(f: &Fixture, mr: &MergeRequest, person: &str, kind: Kind) -> Result<Attempt, Error> {
     let mut tx = f.svc.begin_write(mr, Some(person), &[]).await?;
     let new = NewAttempt {
         merge_request: mr,
@@ -48,7 +48,7 @@ async fn attempted(f: &Fixture, repository: &str) -> (MergeRequest, Attempt, Str
 }
 
 /// The target of `mr` is at `head`, over what was there and `below`.
-fn target_at(f: &Fixture, mr: &MergeRequest, head: &str, below: &[&str]) {
+pub(super) fn target_at(f: &Fixture, mr: &MergeRequest, head: &str, below: &[&str]) {
     let below = below.iter().map(|r| r.to_string());
     let history = below.chain([head_of(&mr.target_branch)]).collect();
     f.lore.histories.lock().unwrap().insert(head.to_string(), history);
@@ -65,7 +65,7 @@ fn land(f: &Fixture, mr: &MergeRequest) {
 }
 
 /// What the worker makes of `repository`'s attempts, all due now.
-async fn look(f: &Fixture, pool: &PgPool, repository: &str) -> Vec<Outcome> {
+pub(super) async fn look(f: &Fixture, pool: &PgPool, repository: &str) -> Vec<Outcome> {
     sqlx::query("UPDATE review.merge_attempts SET not_before = now() WHERE repository = $1")
         .bind(repository)
         .execute(pool)
@@ -74,7 +74,7 @@ async fn look(f: &Fixture, pool: &PgPool, repository: &str) -> Vec<Outcome> {
     attempts_pass(f, repository).await
 }
 
-async fn attempts_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
+pub(super) async fn attempts_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
     let (_stop_tx, stop) = watch::channel(false);
     let mut mine = Vec::new();
     loop {
@@ -88,7 +88,7 @@ async fn attempts_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
 }
 
 /// Moves the push's start deadline to `secs` ago.
-async fn deadline_ago(pool: &PgPool, attempt: &Attempt, secs: f64) {
+pub(super) async fn deadline_ago(pool: &PgPool, attempt: &Attempt, secs: f64) {
     sqlx::query("UPDATE review.merge_attempts SET start_by = now() - make_interval(secs => $2) WHERE id = $1::uuid")
         .bind(&attempt.id)
         .bind(secs)
@@ -98,7 +98,7 @@ async fn deadline_ago(pool: &PgPool, attempt: &Attempt, secs: f64) {
 }
 
 /// `(state, reason, landed_revision, sent, person_id, person_handle)` of an attempt.
-async fn row(pool: &PgPool, attempt: &Attempt) -> (String, String, String, bool, Option<String>, String) {
+pub(super) async fn row(pool: &PgPool, attempt: &Attempt) -> (String, String, String, bool, Option<String>, String) {
     sqlx::query_as(
         "SELECT state, reason, landed_revision, sent, person_id, person_handle FROM review.merge_attempts \
          WHERE id = $1::uuid",
@@ -117,7 +117,7 @@ async fn stored(f: &Fixture, mr: &MergeRequest) -> MergeRequest {
     f.svc.store.merge_request(&mr.id).await.unwrap().unwrap()
 }
 
-async fn cleanup_rule(pool: &PgPool, repository: &str) {
+pub(super) async fn cleanup_rule(pool: &PgPool, repository: &str) {
     sqlx::query(
         "INSERT INTO review.branch_cleanup (repository, enabled, revision, updated_by, updated_at) \
          VALUES ($1, true, 1, '', now())",
@@ -129,7 +129,7 @@ async fn cleanup_rule(pool: &PgPool, repository: &str) {
 }
 
 /// How often `mr` was recorded as merged: its `review.merged` events, timeline rows and queued branch deletions.
-async fn recorded(pool: &PgPool, mr: &MergeRequest) -> (usize, i64, i64) {
+pub(super) async fn recorded(pool: &PgPool, mr: &MergeRequest) -> (usize, i64, i64) {
     let (rows, deletes) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM review.timeline_events WHERE merge_request_id = $1::uuid AND kind = 'merged'), \
                 (SELECT count(*) FROM review.branch_deletes WHERE merge_request_id = $1::uuid)",
@@ -141,7 +141,7 @@ async fn recorded(pool: &PgPool, mr: &MergeRequest) -> (usize, i64, i64) {
     (events_of(pool, "review.merged", &mr.id).await.len(), rows, deletes)
 }
 
-fn closed(reason: &str) -> Vec<Outcome> {
+pub(super) fn closed(reason: &str) -> Vec<Outcome> {
     vec![Outcome::Settled(Settled::Closed(reason.to_string()))]
 }
 
@@ -149,7 +149,7 @@ fn running() -> Vec<Outcome> {
     vec![Outcome::Settled(Settled::Running)]
 }
 
-fn merged() -> Vec<Outcome> {
+pub(super) fn merged() -> Vec<Outcome> {
     vec![Outcome::Settled(Settled::Merged)]
 }
 
@@ -196,7 +196,17 @@ async fn an_attempt_stopped_before_its_push_closes_only_when_no_push_can_land() 
         assert_eq!(state(&p, &attempt).await, "closed");
         assert_eq!(stored(&f, &mr).await.state, STATE_OPEN);
         assert_eq!(recorded(&p, &mr).await, (0, 0, 0));
-        assert!(look(&f, &p, &repository).await.is_empty(), "a closed attempt is done");
+        assert_eq!(
+            look(&f, &p, &repository).await,
+            closed(TIMED_OUT),
+            "it is still watched"
+        );
+        assert!(attempts_pass(&f, &repository).await.is_empty(), "now and then");
+        target_at(&f, &mr, &rev('d'), &[]);
+        assert!(row(&p, &attempt).await.3);
+        assert_eq!(look(&f, &p, &repository).await, closed(TIMED_OUT));
+        assert!(!row(&p, &attempt).await.3, "another push was first, so it never lands");
+        assert!(look(&f, &p, &repository).await.is_empty(), "one proven dead is done");
     })
     .await;
 }
@@ -462,6 +472,11 @@ async fn an_unclear_answer_is_decided_by_the_history() {
             (|| Err(unread()), TARGET_MOVED, false, TIMED_OUT),
         ];
         for (n, (answer, moved, at_once, timed_out)) in answers.into_iter().enumerate() {
+            sqlx::query("UPDATE review.merge_attempts SET sent = false WHERE repository = $1 AND state = 'closed'")
+                .bind(&repository)
+                .execute(&p)
+                .await
+                .unwrap();
             let (mr, attempt, _) = attempted(&f, &repository).await;
             land(&f, &mr);
             let settled = f.svc.settle_answer(&attempt, answer()).await.unwrap();

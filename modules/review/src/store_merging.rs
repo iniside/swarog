@@ -1,15 +1,22 @@
 //! The statements of the merge operation and of what a merge request's view says about its merges.
 
 use reviewapi::{
-    MergeRefusal, MergeRequest, RunningMerge, PATH_BINARY, PATH_CONFLICT, PATH_LINK, PATH_LOCKED, STATE_OPEN,
+    MergeRefusal, MergeRequest, RunningMerge, PATH_BINARY, PATH_CONFLICT, PATH_LINK, PATH_LOCKED, STATE_MERGED,
+    STATE_OPEN,
 };
 use sqlx::PgConnection;
 
 use crate::merge_refusals::{self, Details, InTheWay};
 use crate::store::{merge_request, rfc3339, Store, MR_COLUMNS};
 
-/// The merge under way and the last refusal, as the view shows them; at most one is there.
-pub(crate) type Standing = (Option<RunningMerge>, Option<MergeRefusal>);
+/// What the view shows of a request's merges; at most one is there.
+#[derive(Default)]
+pub(crate) struct Standing {
+    pub(crate) running: Option<RunningMerge>,
+    pub(crate) refusal: Option<MergeRefusal>,
+    /// The kind of the merge that merged it, empty when none asked for here did.
+    pub(crate) merged_kind: String,
+}
 
 #[derive(sqlx::FromRow)]
 struct LastAttempt {
@@ -17,6 +24,7 @@ struct LastAttempt {
     kind: String,
     reason: String,
     source_head: String,
+    landed_revision: String,
     person_handle: String,
     created_at: String,
     settled_at: Option<String>,
@@ -133,13 +141,14 @@ impl Store {
         Ok(())
     }
 
-    /// The merge under way of `merge_request`, else why the last one at its source head did not happen while it is open.
+    /// The merge under way of `merge_request`, else why the last one at its source head did not happen while it is
+    /// open, else the kind of the one that merged it.
     pub(crate) async fn merge_standing(&self, merge_request: &MergeRequest) -> Result<Standing, sqlx::Error> {
         let sql = format!(
-            "SELECT state, kind, reason, source_head, person_handle, {} AS created_at, {} AS settled_at, \
+            "SELECT state, kind, reason, source_head, landed_revision, person_handle, {} AS created_at, {} AS settled_at, \
                     refused_paths, refused_kinds, refused_owners, refused_total \
              FROM review.merge_attempts WHERE merge_request_id = $1::uuid \
-             ORDER BY (state = 'open') DESC, created_at DESC, id LIMIT 1",
+             ORDER BY (state = 'open') DESC, (state = 'merged') DESC, created_at DESC, id LIMIT 1",
             rfc3339("created_at"),
             rfc3339("settled_at"),
         );
@@ -148,7 +157,7 @@ impl Store {
             .fetch_optional(&self.pool)
             .await?;
         let Some(last) = last else {
-            return Ok((None, None));
+            return Ok(Standing::default());
         };
         match last.state.as_str() {
             "open" => {
@@ -157,7 +166,10 @@ impl Store {
                     by_handle: last.person_handle,
                     started_at: last.created_at,
                 };
-                Ok((Some(running), None))
+                Ok(Standing {
+                    running: Some(running),
+                    ..Standing::default()
+                })
             }
             "closed" if merge_request.state == STATE_OPEN && last.source_head == merge_request.source_head => {
                 let paths = last
@@ -178,9 +190,19 @@ impl Store {
                 };
                 let at = last.settled_at.unwrap_or_default();
                 let refusal = merge_refusals::view(&last.reason, &details, &last.kind, &last.person_handle, &at);
-                Ok((None, Some(refusal)))
+                Ok(Standing {
+                    refusal: Some(refusal),
+                    ..Standing::default()
+                })
             }
-            _ => Ok((None, None)),
+            // One that landed under a request merged by another revision did not merge it.
+            "merged" if merge_request.state == STATE_MERGED && last.landed_revision == merge_request.merge_revision => {
+                Ok(Standing {
+                    merged_kind: last.kind,
+                    ..Standing::default()
+                })
+            }
+            _ => Ok(Standing::default()),
         }
     }
 }

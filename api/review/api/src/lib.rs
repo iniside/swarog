@@ -321,8 +321,9 @@ pub trait User: Send + Sync {
     /// caller's token of the repository, used for this call only and neither stored nor logged. `head` is the
     /// source head the caller saw: another one is [`opsapi::Status::Conflict`], as are a merge request that is not
     /// open, one the merge gate of [`MergeRequestView`] holds back and one with a merge under way. `kind` is
-    /// [`MERGE_KIND_MERGE`]. Answers within 8 seconds; a merge still under way then answers [`MERGE_PENDING`] and goes
-    /// on without the caller.
+    /// [`MERGE_KIND_MERGE`] or [`MERGE_KIND_SQUASH`], which differ in the revision alone; anything else is Invalid, as is
+    /// a squash the server cannot build. Answers within 8 seconds; a merge still under way then answers
+    /// [`MERGE_PENDING`] and goes on without the caller.
     #[http(
         verb = "POST",
         path = "/review/merge-requests/{id}/merge",

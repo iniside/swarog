@@ -85,7 +85,7 @@ const BUILD: [Field; 7] = [
     },
 ];
 
-const PUSH: [Field; 7] = [
+const PUSH: [Field; 8] = [
     Field {
         name: "lorehub push merge repository",
         proves: &[("lorehub.pushMerge", "push.repository")],
@@ -142,6 +142,14 @@ const PUSH: [Field; 7] = [
         exact: true,
         basis: REVISION,
     },
+    Field {
+        name: "lorehub push merge squash of",
+        proves: &[("lorehub.pushMerge", "push.squash_of")],
+        field: "squash_of",
+        cap: lorehub::conformance::REVISION_HEX_BYTES,
+        exact: true,
+        basis: REVISION,
+    },
 ];
 
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
@@ -162,18 +170,16 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
 }
 
 pub(crate) fn cap_cases() -> Vec<CapCase> {
-    let cases = |fields: [Field; 7], rejected: fn(&str, usize) -> bool| {
-        fields.map(|field| CapCase {
-            name: field.name,
-            cap: field.cap,
-            exact: field.exact,
-            writer: None,
-            credential: None,
-            proves: field.proves,
-            probe: Arc::new(move |len| rejected(field.field, len)),
-        })
+    let case = |field: Field, rejected: fn(&str, usize) -> bool| CapCase {
+        name: field.name,
+        cap: field.cap,
+        exact: field.exact,
+        writer: None,
+        credential: None,
+        proves: field.proves,
+        probe: Arc::new(move |len| rejected(field.field, len)),
     };
-    let mut all = Vec::from(cases(BUILD, lorehub::conformance::conformance_build_merge_rejected));
-    all.extend(cases(PUSH, lorehub::conformance::conformance_push_merge_rejected));
-    all
+    let build = BUILD.map(|field| case(field, lorehub::conformance::conformance_build_merge_rejected));
+    let push = PUSH.map(|field| case(field, lorehub::conformance::conformance_push_merge_rejected));
+    build.into_iter().chain(push).collect()
 }

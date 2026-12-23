@@ -12,6 +12,7 @@ use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::HANDLE;
 
 const BUTTON: &str = r#"data-open="merge">Merge</a>"#;
+const SQUASH: &str = r#"data-open="squash">Squash</a>"#;
 const FORM: &str = "data-merge>";
 const LOST: &str = "The merge may have happened, or may still be running. Reload to see before you merge again.";
 
@@ -45,6 +46,11 @@ impl Fixture {
         let mine = self.mine.clone();
         self.post(&mine, "merge", "head=abc").await
     }
+
+    async fn press_squash(&self) -> (StatusCode, String) {
+        let mine = self.mine.clone();
+        self.post(&mine, "merge", "head=abc&kind=squash").await
+    }
 }
 
 fn has(shown: &str, texts: &[&str]) {
@@ -70,8 +76,16 @@ async fn a_writer_is_offered_the_button_and_its_dialog_names_what_will_be_merged
     f.writer();
     let body = f.mine_page("").await;
     let shown = merge_box(&body);
-    has(shown, &["Ready to merge", BUTTON, "Or merge with the Lore client"]);
-    assert!(!shown.contains("Squash"), "squash comes later: {shown}");
+    has(
+        shown,
+        &[
+            "Ready to merge",
+            BUTTON,
+            SQUASH,
+            "Squash makes one revision on main.",
+            "Or merge with the Lore client",
+        ],
+    );
     has(
         &body,
         &[
@@ -482,4 +496,124 @@ async fn a_running_merge_never_reloads_a_page_that_hands_typed_text_back() {
     let (_, body) = f.post(&mine, "comment", "body=Keep+me").await;
     assert!(body.contains("Keep me</textarea>"), "{body}");
     assert!(!body.contains("data-live="), "{body}");
+}
+
+#[tokio::test]
+async fn the_squash_has_its_own_confirmation_and_the_merged_box_says_the_branch_is_done() {
+    let f = fixture().await;
+    f.writer();
+    let body = f.mine_page("?confirm=squash").await;
+    let start = body.find(r#"<dialog class="modal" id="squash""#).expect("the dialog");
+    let dialog = &body[start..start + body[start..].find("</dialog>").unwrap()];
+    has(
+        dialog,
+        &[
+            r#"open data-opened="1""#,
+            "Squash and merge !",
+            r#"name="kind" value="squash""#,
+            "become one revision on main. The source branch stays. Do not use it further: its own revisions are not \
+             on main.",
+            "Squash into main</button>",
+        ],
+    );
+    assert_eq!(
+        body.matches(r#"data-opened="1""#).count(),
+        1,
+        "the merge dialog stays closed"
+    );
+
+    let mine = f.mine.clone();
+    let location = f.redirect(&mine, "merge", "head=abc&kind=squash").await;
+    assert_eq!(location, f.path(&mine));
+    let sent = f.merges();
+    assert_eq!((sent.len(), &sent[0]["kind"]), (1, &json!("squash")));
+    let body = f.mine_page("").await;
+    has(
+        merge_box(&body),
+        &[
+            "Squashed and merged",
+            "Squashed into one revision on ",
+            "further: its own revisions are not on ",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_merged_box_without_a_squash_says_nothing_of_one() {
+    let f = fixture().await;
+    f.writer();
+    let mine = f.mine.clone();
+    f.redirect(&mine, "merge", "head=abc&kind=rebase").await;
+    assert_eq!(f.merges()[0]["kind"], "merge", "only the squash is another kind");
+    let body = f.mine_page("").await;
+    let shown = merge_box(&body);
+    has(shown, &["Merged into "]);
+    assert!(!shown.contains("quash") && !shown.contains("further"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_tracker_step_or_an_unread_tracker_offers_the_merge_alone() {
+    for unread in [false, true] {
+        let f = fixture().await;
+        f.writer();
+        f.implementing_item();
+        if unread {
+            let mut state = f.gateway.state.lock().unwrap();
+            state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+            state.tracker.status_when = Some(|path, _| path.ends_with("/items/linked"));
+        }
+        let why = if unread {
+            "No Squash: whether this request implements a step in the tracker could not be read."
+        } else {
+            "No Squash: this request implements a step in the tracker, and finishing the step needs a merge."
+        };
+        let body = f.mine_page("?confirm=squash").await;
+        has(merge_box(&body), &[BUTTON, why]);
+        assert!(
+            !body.contains(SQUASH)
+                && !body.contains(r#"id="squash""#)
+                && !body.contains(r#"name="kind" value="squash""#),
+            "{unread}: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_squash_refuses_plainly_and_still_merges() {
+    let f = fixture().await;
+    f.writer();
+    f.gateway.state.lock().unwrap().reviews.without_squash = true;
+    let (status, body) = f.press_squash().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let shown = merge_box(&body);
+    has(
+        shown,
+        &[
+            "Not merged: this server does not squash",
+            "Merge the request instead.",
+            BUTTON,
+        ],
+    );
+    assert!(!shown.contains(SQUASH), "{shown}");
+    let mine = f.mine.clone();
+    assert_eq!(f.redirect(&mine, "merge", "head=abc&kind=merge").await, f.path(&mine));
+}
+
+#[tokio::test]
+async fn a_target_that_moved_into_conflicts_shows_them_and_not_a_missing_button() {
+    let f = fixture().await;
+    f.writer();
+    f.answer(Ok(
+        json!({ "state": "refused", "refusal": refusal("target_moved", &[]) }),
+    ));
+    f.lore.state.lock().unwrap().diff = vec![conflict("Content/A.umap")];
+    let (status, body) = f.press().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let shown = merge_box(&body);
+    has(
+        shown,
+        &["Conflicts with ", "Content&#x2f;A.umap", "resolve the conflicts"],
+    );
+    assert!(!shown.contains("Try again") && !shown.contains(BUTTON), "{shown}");
+    has(&body, &["got a new revision while merging. Nothing was merged."]);
 }

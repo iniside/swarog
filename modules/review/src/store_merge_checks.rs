@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN};
+use reviewapi::{MergeRequest, STATE_CLOSED, STATE_MERGED, STATE_OPEN};
 use sqlx::PgConnection;
 
 use crate::merged::{Found, Merger};
@@ -237,8 +237,8 @@ impl Store {
         .await
     }
 
-    /// Marks the open merge requests into `target_branch` that `found` tells merged, crediting `merger`. One
-    /// named by its id takes the source head it was merged at.
+    /// Marks the open merge requests into `target_branch` that `found` tells merged, crediting `merger`, and a
+    /// closed one whose attempt landed. One named by its id takes the source head it was merged at.
     pub(crate) async fn mark_merged_tx(
         &self,
         conn: &mut PgConnection,
@@ -253,11 +253,13 @@ impl Store {
         let ids: Vec<Option<&str>> = found.iter().map(|f| f.merge_request).collect();
         let heads: Vec<&str> = found.iter().map(|f| f.source_head).collect();
         let merge_revisions: Vec<&str> = found.iter().map(|f| f.merge_revision).collect();
+        let landed: Vec<bool> = found.iter().map(|f| f.landed).collect();
         let sql = format!(
             "UPDATE review.merge_requests SET state = $5, merged_at = clock_timestamp(), updated_at = clock_timestamp(), \
              merged_by_id = $7, merged_by_handle = $8, merge_revision = m.matched_rev, source_head = m.matched_head \
-             FROM unnest($3::text[], $4::text[], $9::uuid[]) AS m(matched_head, matched_rev, matched_id) \
-             WHERE repository = $1 AND target_branch = $2 AND state = $6 \
+             FROM unnest($3::text[], $4::text[], $9::uuid[], $10::bool[]) \
+                    AS m(matched_head, matched_rev, matched_id, matched_landed) \
+             WHERE repository = $1 AND target_branch = $2 AND (state = $6 OR (state = $11 AND m.matched_landed)) \
                AND (id = m.matched_id OR (m.matched_id IS NULL AND source_head = m.matched_head)) \
              RETURNING {}",
             *MR_COLUMNS
@@ -272,6 +274,8 @@ impl Store {
             .bind(&merger.id)
             .bind(&merger.handle)
             .bind(&ids)
+            .bind(&landed)
+            .bind(STATE_CLOSED)
             .fetch_all(&mut *conn)
             .await?;
         let marked: Vec<MergeRequest> = rows.iter().map(merge_request).collect::<Result<Vec<_>, _>>()?;

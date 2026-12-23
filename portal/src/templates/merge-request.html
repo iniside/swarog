@@ -121,7 +121,7 @@
               {%- if act and act.head %}
               <div class="mbox-title">{{ segments(act.head.title) }}</div><div class="mbox-detail" style="overflow-wrap: anywhere">{{ segments(act.head.detail) }}</div>
               {%- elif merge.kind == "merged" %}
-              <div class="mbox-title">Merged{% if merge.by %} by {{ merge.by }}{% endif %}{% if merge.revision %} in <a class="mono" href="{{ merge.revision }}">rev:{{ merge.revision_short }}</a>{% endif %}</div><div class="mbox-detail">Merged into <span class="ref">{{ merge.target }}</span>{% if merge.when %} {{ merge.when }}{% endif %}.</div>
+              <div class="mbox-title">{% if merge.squashed %}Squashed and merged{% else %}Merged{% endif %}{% if merge.by %} by {{ merge.by }}{% endif %}{% if merge.revision %} in <a class="mono" href="{{ merge.revision }}">rev:{{ merge.revision_short }}</a>{% endif %}</div><div class="mbox-detail">{% if merge.squashed %}Squashed into one revision on{% else %}Merged into{% endif %} <span class="ref">{{ merge.target }}</span>{% if merge.when %} {{ merge.when }}{% endif %}.{% if merge.squashed %} Do not use <span class="ref">{{ merge.source }}</span> further: its own revisions are not on <span class="ref">{{ merge.target }}</span>.{% endif %}</div>
               {%- elif merge.kind == "closed" %}
               <div class="mbox-title">Closed without merging</div><div class="mbox-detail">Closed{% if merge.by %} by {{ merge.by }}{% endif %} {{ merge.when }}.{% if merge.source_exists %} The source branch <span class="ref">{{ merge.source }}</span> still exists.{% elif merge.source_deleted %} The source branch <span class="ref">{{ merge.source }}</span> was deleted.{% endif %}</div>
               {%- elif merge.kind == "source_deleted" %}
@@ -192,7 +192,7 @@
             {%- endif %}
             {%- if act and (act.head or act.button) %}
             {%- if act.button or act.hint or act.reload %}
-            <div class="mbox-foot">{% if act.button %}<a class="btn primary" href="{{ href }}?confirm=merge" data-open="merge">{{ act.button.label }}</a>{% endif %}<span class="dim small grow" style="flex-basis: 200px">{% if act.hint %}{{ act.hint }}{% elif act.button and act.button.overridden %}Locks and required checks still apply.{% endif %}</span>{% if act.reload %}<a class="btn sm" href="{{ act.page }}">Reload</a>{% endif %}</div>
+            <div class="mbox-foot">{% if act.button %}<a class="btn primary" href="{{ href }}?confirm=merge" data-open="merge">{{ act.button.label }}</a>{% endif %}{% if act.squash %}<a class="btn" href="{{ href }}?confirm=squash" data-open="squash">{{ act.squash.label }}</a>{% endif %}<span class="dim small grow" style="flex-basis: 200px">{{ act.hint }}</span>{% if act.reload %}<a class="btn sm" href="{{ act.page }}">Reload</a>{% endif %}</div>
             {%- endif %}
             {%- if act.live %}<span data-live="{{ act.page }}" hidden></span>{% endif %}
             {%- if act.button %}
@@ -282,15 +282,16 @@
         </div>
       </div>
       {%- if merge.action and merge.action.button %}
-      {%- set button = merge.action.button %}
-      <dialog class="modal" id="merge" aria-labelledby="merge-title" style="max-width: 520px"{% if open == "merge" %} open data-opened="1"{% endif %}>
+      {%- for button in [merge.action.button, merge.action.squash] if button %}
+      <dialog class="modal" id="{{ button.kind }}" aria-labelledby="{{ button.kind }}-title" style="max-width: 520px"{% if open == button.kind %} open data-opened="1"{% endif %}>
         <form method="post" action="{{ href }}/merge" data-page="{{ merge.action.page }}" data-merge>
-          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ button.head }}">
-          <div class="modal-head"><div class="modal-icon ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 8v8"></path><path d="M6 8c0 4 4 4 10 4"></path></svg></div><div class="grow"><h2 id="merge-title">Merge !{{ head.number }}?</h2></div></div>
+          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ button.head }}"><input type="hidden" name="kind" value="{{ button.kind }}">
+          <div class="modal-head"><div class="modal-icon {% if button.kind == "squash" %}warn{% else %}ok{% endif %}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if button.kind == "squash" %}<path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path>{% else %}<circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 8v8"></path><path d="M6 8c0 4 4 4 10 4"></path>{% endif %}</svg></div><div class="grow"><h2 id="{{ button.kind }}-title">{{ button.title }}</h2></div></div>
           <div class="modal-body"><dl class="props"><dt>Source</dt><dd><span class="ref" style="overflow-wrap: anywhere">{{ button.source }}</span> at <span class="mono">rev:{{ button.head_short }}</span></dd><dt>Target</dt><dd><span class="ref" style="overflow-wrap: anywhere">{{ button.target }}</span></dd><dt>Message</dt><dd class="mono small" style="overflow-wrap: anywhere">{{ button.message }}</dd>{% if button.branch %}<dt>Branch</dt><dd>{{ button.branch }}</dd>{% endif %}{% if button.overridden %}<dt>Override</dt><dd style="overflow-wrap: anywhere">You merge without the review: {{ button.overridden }}</dd>{% endif %}</dl></div>
           <div class="modal-foot"><a class="btn" href="{{ href }}" data-close>Cancel</a><button class="btn primary" type="submit">{{ button.submit }}</button></div>
         </form>
       </dialog>
+      {%- endfor %}
       {%- endif %}
       {%- if cleanup and cleanup.offer %}
       <dialog class="modal" id="delete-source" aria-labelledby="delete-source-title" style="max-width: 520px"{% if open == "delete-source" %} open data-opened="1"{% endif %}>

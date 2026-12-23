@@ -157,7 +157,13 @@ impl LorehubMerges {
         Ok(server)
     }
 
-    async fn build(&self, asked: Asked, source_head: Signature, message: String) -> Result<BuiltMerge, BuildRefusal> {
+    async fn build(
+        &self,
+        asked: Asked,
+        source_head: Signature,
+        message: String,
+        squash: bool,
+    ) -> Result<BuiltMerge, BuildRefusal> {
         let server = self.admit(&asked.person, &asked.token).await?;
         // After the token check, so that nobody holds a place under another's name.
         let _place = self.place(&asked.person).ok_or(BuildRefusal::Busy)?;
@@ -177,6 +183,7 @@ impl LorehubMerges {
             target,
             person: asked.person,
             message,
+            squash,
         };
         match repository.build_merge(&merge).await {
             Ok(built) => {
@@ -185,6 +192,7 @@ impl LorehubMerges {
                     revision: to_hex(&built.revision),
                     number: built.number,
                     target_head: to_hex(&built.onto),
+                    squash,
                     paths: listed(built.paths, String::len),
                     paths_total: total,
                 })
@@ -241,7 +249,7 @@ impl Merges for LorehubMerges {
             &merge.source_branch,
             &merge.target_branch,
         )?;
-        let building = Box::pin(self.build(asked, source_head, merge.message));
+        let building = Box::pin(self.build(asked, source_head, merge.message, merge.squash));
         let built = tokio::time::timeout(self.build_within, building).await;
         Ok(match built.unwrap_or(Err(BuildRefusal::TooSlow)) {
             Ok(built) => BuildOutcome::Built(built),
@@ -252,6 +260,11 @@ impl Merges for LorehubMerges {
     async fn push_merge(&self, push: PushMerge) -> Result<PushOutcome, Error> {
         let built = revision("revision", &push.revision)?;
         let onto = revision("target_head", &push.target_head)?;
+        let squash_of = push
+            .squash_of
+            .as_deref()
+            .map(|head| revision("squash_of", head))
+            .transpose()?;
         let asked = Asked::new(
             &push.repository,
             push.person,
@@ -271,6 +284,7 @@ impl Merges for LorehubMerges {
             target_branch: asked.target,
             revision: built,
             onto,
+            squash_of,
             person: asked.person,
             start_by,
             answer_within: Duration::from_secs(MERGE_PUSH_ANSWER_SECS),

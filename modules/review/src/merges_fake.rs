@@ -17,6 +17,12 @@ type PushAnswer = fn() -> Result<PushOutcome, Error>;
 #[derive(Default)]
 pub(super) struct FakeMerges {
     pub(super) lore: Arc<FakeLore>,
+    /// Builds a merge whatever is asked for, as a lorehub without the squash does.
+    pub(super) old: Mutex<bool>,
+    /// The head a build finds instead of the branch's.
+    pub(super) build_on: Mutex<Option<String>>,
+    /// Lands every push and answers that nothing was heard of it.
+    pub(super) lose_answer: Mutex<bool>,
     /// Answers every build instead.
     pub(super) refuse_build: Mutex<Option<BuildRefusal>>,
     /// Answers every push instead, which does not land.
@@ -47,8 +53,9 @@ impl FakeMerges {
 impl Merges for FakeMerges {
     async fn build_merge(&self, merge: BuildMerge) -> Result<BuildOutcome, Error> {
         self.builds.lock().unwrap().push(merge.clone());
-        let target_head = self.head(&merge.target_branch);
         pass(&self.build_gate).await;
+        let found = self.build_on.lock().unwrap().clone();
+        let target_head = found.unwrap_or_else(|| self.head(&merge.target_branch));
         if let Some(refusal) = self.refuse_build.lock().unwrap().clone() {
             return Ok(BuildOutcome::Refused(refusal));
         }
@@ -58,6 +65,7 @@ impl Merges for FakeMerges {
             target_head,
             paths: Vec::new(),
             paths_total: 0,
+            squash: merge.squash && !*self.old.lock().unwrap(),
         }))
     }
 
@@ -70,13 +78,19 @@ impl Merges for FakeMerges {
         if self.head(&push.target_branch) != push.target_head {
             return Ok(PushOutcome::Refused(PushRefusal::TargetMoved));
         }
-        let below = vec![push.target_head, self.head(&push.source_branch)];
+        let mut below = vec![push.target_head];
+        if push.squash_of.is_none() {
+            below.push(self.head(&push.source_branch));
+        }
         self.lore.histories.lock().unwrap().insert(push.revision.clone(), below);
         self.lore
             .heads
             .lock()
             .unwrap()
             .insert(push.target_branch, push.revision);
+        if *self.lose_answer.lock().unwrap() {
+            return Ok(PushOutcome::Unanswered);
+        }
         Ok(PushOutcome::Landed { number: 7 })
     }
 }

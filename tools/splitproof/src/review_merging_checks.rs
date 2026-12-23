@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use reviewapi::{MERGE_KIND_MERGE, MERGE_REFUSED, REFUSED_TARGET_MOVED};
+use reviewapi::{MERGE_KIND_MERGE, MERGE_KIND_SQUASH, MERGE_REFUSED, REFUSED_TARGET_MOVED};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
@@ -54,12 +54,14 @@ pub(super) async fn assertions(
     )
     .await?;
     let (merge_code, merged) = server_call(ctx, front, a, &format!("{request}/merge"), merge).await?;
+    let squash = json!({ "head": head, "kind": MERGE_KIND_SQUASH, "token": TOKEN });
+    let (squash_code, squashed) = server_call(ctx, front, a, &format!("{request}/merge"), squash).await?;
 
     sqlx::query(
         "INSERT INTO review.merge_attempts \
            (id, merge_request_id, repository, kind, source_head, target_head, revision, person_id, person_handle, \
             start_by, not_before) \
-         VALUES (gen_random_uuid(), $1::uuid, $2, 'merge', $3, repeat('d', 64), $3, $4, $5, \
+         VALUES (gen_random_uuid(), $1::uuid, $2, 'squash', $3, repeat('d', 64), $3, $4, $5, \
                  now() - interval '1 hour', now() + interval '10 seconds')",
     )
     .bind(r.mr2)
@@ -82,14 +84,17 @@ pub(super) async fn assertions(
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
     let refusal = &after["last_refusal"];
-    let answers = [&gated, &merged].map(Value::to_string);
+    let answers = [&gated, &merged, &squashed].map(Value::to_string);
     p.check(
-        &format!("[RV23{tag}] review.mergeNow of MR2 waits for its gate -> 409; overridden, with a token accounts did not mint -> 200 refused as token_refused, the token in no answer; an attempt left open by a stopped process is shown as running, refuses a close with 409, and review's worker closes it as target_moved, which the view then shows"),
+        &format!("[RV23{tag}] review.mergeNow of MR2 waits for its gate -> 409; overridden, with a token accounts did not mint -> 200 refused as token_refused, a squash too, the token in no answer; a squash attempt left open by a stopped process is shown as running, refuses a close with 409, and review's worker closes it as target_moved, which the view then shows"),
         gated_code == 409
             && override_code == 200
             && merge_code == 200
             && merged["state"] == json!(MERGE_REFUSED)
             && merged["refusal"]["reason"] == json!("token_refused")
+            && squash_code == 200
+            && squashed["refusal"]["reason"] == json!("token_refused")
+            && during["running_merge"]["kind"] == json!(MERGE_KIND_SQUASH)
             && answers.iter().all(|answer| !answer.contains(TOKEN))
             && during["running_merge"]["by_handle"] == json!(r.a.handle)
             && close_code == 409
@@ -98,7 +103,7 @@ pub(super) async fn assertions(
             && refusal["reason"] == json!(REFUSED_TARGET_MOVED)
             && refusal["by_handle"] == json!(r.a.handle),
         format!(
-            "gated={gated_code} {gated} override={override_code} merge={merge_code} {merged} during={} close={close_code} after={refusal}",
+            "gated={gated_code} {gated} override={override_code} merge={merge_code} {merged} squash={squash_code} {squashed} during={} close={close_code} after={refusal}",
             during["running_merge"]
         ),
     );

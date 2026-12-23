@@ -22,9 +22,15 @@ use crate::checks::{
     AGENT_MAY_NOT_MERGE, EARLIER_MERGE_UNKNOWN, MERGE_HEAD_MOVED, MERGE_RUNNING, NOT_OPEN, NOT_WRITER,
 };
 
-const TOKEN: &str = "the-repository-token";
+pub(super) const TOKEN: &str = "the-repository-token";
 
-async fn merge_with(f: &Fixture, who: &str, mr: &MergeRequest, kind: &str, token: &str) -> Result<MergeAnswer, Error> {
+pub(super) async fn merge_with(
+    f: &Fixture,
+    who: &str,
+    mr: &MergeRequest,
+    kind: &str,
+    token: &str,
+) -> Result<MergeAnswer, Error> {
     let (head, kind, token) = (mr.source_head.clone(), kind.to_string(), token.to_string());
     f.svc
         .merge_now(Identity::user(who), mr.id.clone(), head, kind, token)
@@ -36,13 +42,13 @@ async fn merge(f: &Fixture, who: &str, mr: &MergeRequest) -> Result<MergeAnswer,
 }
 
 /// A merge request whose gate is open by its author's override, and a person who may merge it.
-async fn ready(f: &Fixture, repository: &str) -> (MergeRequest, String) {
+pub(super) async fn ready(f: &Fixture, repository: &str) -> (MergeRequest, String) {
     let mr = open_request(f, repository, &lore_id(), &lore_id()).await;
     override_gate(f, &mr).await;
     (mr, reader(f, repository, "Mia#0003"))
 }
 
-async fn override_gate(f: &Fixture, mr: &MergeRequest) {
+pub(super) async fn override_gate(f: &Fixture, mr: &MergeRequest) {
     let (author, head) = (Identity::user(&mr.author_id), mr.source_head.clone());
     f.svc
         .override_review(author, mr.id.clone(), head, "hotfix".into())
@@ -59,19 +65,19 @@ async fn verdict(f: &Fixture, who: &str, mr: &MergeRequest, verdict: &str) {
         .unwrap();
 }
 
-async fn view(f: &Fixture, who: &str, mr: &MergeRequest) -> MergeRequestView {
+pub(super) async fn view(f: &Fixture, who: &str, mr: &MergeRequest) -> MergeRequestView {
     f.svc
         .get(Identity::user(who), mr.id.clone(), String::new(), 0)
         .await
         .unwrap()
 }
 
-async fn stored(f: &Fixture, mr: &MergeRequest) -> MergeRequest {
+pub(super) async fn stored(f: &Fixture, mr: &MergeRequest) -> MergeRequest {
     f.svc.store.merge_request(&mr.id).await.unwrap().unwrap()
 }
 
 /// The states of the attempts of `mr`, oldest first.
-async fn attempts(pool: &PgPool, mr: &MergeRequest) -> Vec<String> {
+pub(super) async fn attempts(pool: &PgPool, mr: &MergeRequest) -> Vec<String> {
     sqlx::query_scalar("SELECT state FROM review.merge_attempts WHERE merge_request_id = $1::uuid ORDER BY created_at")
         .bind(&mr.id)
         .fetch_all(pool)
@@ -79,11 +85,11 @@ async fn attempts(pool: &PgPool, mr: &MergeRequest) -> Vec<String> {
         .unwrap()
 }
 
-fn gate() -> Gate {
+pub(super) fn gate() -> Gate {
     (Arc::new(Notify::new()), Arc::new(Notify::new()))
 }
 
-async fn entered(gate: &Gate) {
+pub(super) async fn entered(gate: &Gate) {
     tokio::time::timeout(Duration::from_secs(60), gate.0.notified())
         .await
         .expect("lorehub is asked");
@@ -279,7 +285,7 @@ async fn a_closed_gate_builds_nothing() {
             "an unread agent",
         );
         *f.agents.down.lock().unwrap() = false;
-        for (kind, token) in [("squash", TOKEN), ("", TOKEN), ("merge", "")] {
+        for (kind, token) in [("rebase", TOKEN), ("", TOKEN), ("merge", "")] {
             refused(
                 merge_with(&f, &person, &mr, kind, token).await,
                 Status::Invalid,

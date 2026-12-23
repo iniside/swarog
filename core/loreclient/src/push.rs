@@ -24,6 +24,8 @@ pub struct Push {
     pub revision: [u8; 32],
     /// The target head it was built on.
     pub onto: [u8; 32],
+    /// The source head a squash was built from. None for a merge, whose second parent names it.
+    pub squash_of: Option<[u8; 32]>,
     /// The id loreserver knows the person by, whose own locks do not stand against the push.
     pub person: String,
     /// No push is started after it.
@@ -68,7 +70,8 @@ pub enum PushRefusal {
     /// `start_by` passed before the push could be sent.
     #[error("too late to start a push")]
     TooLate,
-    /// The revision is no merge onto `onto` that loreserver would take under its number.
+    /// The revision is no merge, or with `squash_of` no squash, onto `onto` that loreserver would take under its
+    /// number.
     #[error("{0}")]
     NotAMerge(String),
     #[error(transparent)]
@@ -126,11 +129,17 @@ impl Repository {
         }
         let built = self.state(revision).await?;
         let [first, second] = built.parents();
-        let (first, second) = tokio::try_join!(self.state(first), self.state(second))?;
-        let number = first.revision_number().max(second.revision_number()) + 1;
-        if first.revision() != head || second.revision().is_zero() || built.revision_number() != number {
+        let source = push.squash_of.map_or(second, Hash::from);
+        let (first, source) = tokio::try_join!(self.state(first), self.state(source))?;
+        // loreserver numbers a revision above its parents, and stores one numbered otherwise as another revision.
+        let (kind, shaped, above) = match push.squash_of {
+            None => ("merge", !second.is_zero(), source.revision_number()),
+            Some(_) => ("squash", second.is_zero(), 0),
+        };
+        let number = first.revision_number().max(above) + 1;
+        if first.revision() != head || !shaped || source.revision().is_zero() || built.revision_number() != number {
             return Err(PushRefusal::NotAMerge(format!(
-                "{revision} is no merge onto {head} with the number {number}"
+                "{revision} is no {kind} onto {head} with the number {number}"
             )));
         }
         let locks = self.foreign_locks(push).await?;
@@ -148,13 +157,13 @@ impl Repository {
             let base = branch::resolve_diff3_base(
                 self.lore.clone(),
                 push.source_branch.into(),
-                second.revision(),
+                source.revision(),
                 push.target_branch.into(),
                 first.revision(),
             )
             .await
             .map_err(|e| failure!(self, "the common revision", e))?;
-            let mut changes = self.changes(&self.state(base).await?, &second).await?;
+            let mut changes = self.changes(&self.state(base).await?, &source).await?;
             changes.retain(|change| files(change).any(|file| merged.files.contains(&file)));
             let on_source = Touched::by(&changes);
             held.extend(others.filter(|lock| on_source.has(&lock.path)));

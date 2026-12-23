@@ -47,6 +47,7 @@ mod merge_request_files;
 mod merge_request_forms;
 mod merge_request_merge;
 mod merge_request_new;
+mod merge_request_offers;
 mod merge_request_pages;
 mod merge_request_panel;
 mod merge_request_review;

@@ -25,6 +25,7 @@ pub fn conformance_build_merge_rejected(field: &str, len: usize) -> bool {
         source_head: revision(),
         target_branch: id(),
         message: hex(1),
+        squash: false,
     };
     *match field {
         "repository" => &mut merge.repository,
@@ -50,6 +51,7 @@ pub fn conformance_push_merge_rejected(field: &str, len: usize) -> bool {
         target_branch: id(),
         revision: revision(),
         target_head: revision(),
+        squash_of: Some(revision()),
         start_by: u64::MAX,
     };
     *match field {
@@ -60,6 +62,7 @@ pub fn conformance_push_merge_rejected(field: &str, len: usize) -> bool {
         "target_branch" => &mut push.target_branch,
         "revision" => &mut push.revision,
         "target_head" => &mut push.target_head,
+        "squash_of" => push.squash_of.get_or_insert_default(),
         other => panic!("PushMerge has no field {other}"),
     } = hex(len);
     super::invalid(async { LorehubMerges::default().push_merge(push).await })

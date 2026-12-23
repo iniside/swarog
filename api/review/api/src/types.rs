@@ -229,6 +229,11 @@ pub struct MergeRequestView {
     /// Why the last merge at the current source head did not happen, while the merge request is open and none is under way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_refusal: Option<MergeRefusal>,
+    /// How [`crate::User::merge_now`] merged a merged merge request: [`crate::MERGE_KIND_MERGE`] or
+    /// [`crate::MERGE_KIND_SQUASH`], whose source branch's own revisions are not in the target branch. Empty for a
+    /// merge pushed to Lore by other means, and from a server without the field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub merged_kind: String,
 }
 
 /// A file the caller marked viewed by [`crate::User::viewed`], at the `revision` of its latest

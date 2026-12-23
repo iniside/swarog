@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 /// The merge kind that keeps the source branch's revisions as the second parent of the merge.
 pub const MERGE_KIND_MERGE: &str = "merge";
 
-/// The merge kind that brings the changes as one revision; [`crate::User::merge_now`] does not offer it yet (Invalid).
+/// The merge kind that brings the same changes as one revision with one parent. The source branch's own revisions stay
+/// out of the target branch, so the branch is not to be used further.
 pub const MERGE_KIND_SQUASH: &str = "squash";
 
 /// Byte cap on the repository token of [`crate::User::merge_now`].

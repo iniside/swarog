@@ -13,6 +13,7 @@ fn the_token_is_not_in_the_debug_text() {
         source_head: text(),
         target_branch: text(),
         message: text(),
+        squash: true,
     };
     let push = PushMerge {
         repository: text(),
@@ -22,10 +23,30 @@ fn the_token_is_not_in_the_debug_text() {
         target_branch: text(),
         revision: text(),
         target_head: text(),
+        squash_of: Some(text()),
         start_by: 1,
     };
     let shown = format!("{build:?} {push:?}");
     assert!(!shown.contains("secret-token"), "{shown}");
+}
+
+/// A peer without squash sends neither field and answers what it built without `squash`.
+#[test]
+fn a_merge_without_the_squash_fields_is_a_merge() {
+    let build = json!({
+        "repository": "r", "person": "p", "token": "t", "source_branch": "s", "source_head": "h", "target_branch": "b",
+        "message": "m"
+    });
+    assert!(!serde_json::from_value::<BuildMerge>(build).unwrap().squash);
+    let push = json!({
+        "repository": "r", "person": "p", "token": "t", "source_branch": "s", "target_branch": "b", "revision": "v",
+        "target_head": "h", "start_by": 1
+    });
+    let merge: PushMerge = serde_json::from_value(push.clone()).unwrap();
+    assert_eq!(merge.squash_of, None);
+    assert_eq!(serde_json::to_value(merge).unwrap(), push);
+    let built = json!({"revision": "v", "number": 1, "target_head": "h", "paths": [], "paths_total": 0});
+    assert!(!serde_json::from_value::<BuiltMerge>(built).unwrap().squash);
 }
 
 // Review matches on these; a change is a contract break.

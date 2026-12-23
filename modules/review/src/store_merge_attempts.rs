@@ -37,13 +37,14 @@ pub(crate) struct Attempt {
     pub(crate) failures: i32,
     /// No push of it could still land when it was read here.
     pub(crate) waited_out: bool,
+    pub(crate) closed: bool,
 }
 
 /// `$1` is the seconds after `start_by` in which a push may still land.
 const COLUMNS: &str = "a.id::text, a.merge_request_id::text, a.repository, m.target_branch, a.source_head, \
      a.target_head, a.revision, a.person_id, a.person_handle, \
      (extract(epoch FROM a.start_by) * 1000)::bigint AS start_by_ms, a.failures, \
-     a.start_by + make_interval(secs => $1) <= now() AS waited_out";
+     a.start_by + make_interval(secs => $1) <= now() AS waited_out, a.state = 'closed' AS closed";
 
 impl Store {
     /// Writes an open attempt whose push starts within `start_within`, first looked at after `first_look`.
@@ -80,7 +81,8 @@ impl Store {
             .await
     }
 
-    /// The next open attempt that is due, in a repository that is not purged; it is not due again for `lease`.
+    /// The next attempt that is due, open or closed and not proven dead, in a repository that is not purged; it is not
+    /// due again for `lease`.
     pub(crate) async fn claim_attempt(
         &self,
         lands_within: Duration,
@@ -88,7 +90,7 @@ impl Store {
     ) -> Result<Option<Attempt>, sqlx::Error> {
         let sql = format!(
             "WITH a AS (UPDATE review.merge_attempts SET not_before = now() + make_interval(secs => $2) \
-                 WHERE id = (SELECT id FROM review.merge_attempts w WHERE state = 'open' AND not_before <= now() \
+                 WHERE id = (SELECT id FROM review.merge_attempts w WHERE state <> 'merged' AND sent AND not_before <= now() \
                                AND NOT EXISTS (SELECT 1 FROM review.purged_repositories p \
                                                WHERE p.repository = w.repository) \
                              ORDER BY not_before, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *) \
@@ -101,7 +103,7 @@ impl Store {
             .await
     }
 
-    /// The closed attempts of a request that were sent to loreserver, newest first.
+    /// The closed attempts of a request that nothing proved dead, newest first.
     pub(crate) async fn sent_attempts(
         &self,
         merge_request_id: &str,
@@ -116,6 +118,33 @@ impl Store {
             .bind(merge_request_id)
             .fetch_all(&self.pool)
             .await
+    }
+
+    /// Whether a closed attempt that nothing proved dead was built on another head than `target_head`, so a revision
+    /// built on that one may stand on top of it.
+    pub(crate) async fn unproven_elsewhere_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        target_head: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM review.merge_attempts WHERE merge_request_id = $1::uuid \
+                              AND state = 'closed' AND sent AND target_head <> $2)",
+        )
+        .bind(merge_request_id)
+        .bind(target_head)
+        .fetch_one(conn)
+        .await
+    }
+
+    /// Keeps that a closed attempt can never land.
+    pub(crate) async fn never_lands(&self, id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE review.merge_attempts SET sent = false WHERE id = $1::uuid AND state = 'closed'")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub(crate) async fn attempt_open_tx(
@@ -135,7 +164,7 @@ impl Store {
     pub(crate) async fn delay_attempt(&self, id: &str, failures: i32, delay: Duration) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE review.merge_attempts SET failures = $2, not_before = now() + make_interval(secs => $3) \
-             WHERE id = $1::uuid AND state = 'open'",
+             WHERE id = $1::uuid AND state <> 'merged' AND sent",
         )
         .bind(id)
         .bind(failures)
@@ -156,12 +185,12 @@ impl Store {
     }
 
     /// Closes an open attempt, for the refusal kept on it or else for `reason`; answers the reason, `None` when
-    /// it is not open any more.
+    /// it is not open any more. One that is `unproven` may have landed or still land.
     pub(crate) async fn close_attempt(
         &self,
         id: &str,
         reason: &str,
-        sent: bool,
+        unproven: bool,
     ) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
             "UPDATE review.merge_attempts SET state = 'closed', sent = $3, settled_at = clock_timestamp(), \
@@ -170,7 +199,7 @@ impl Store {
         )
         .bind(id)
         .bind(reason)
-        .bind(sent)
+        .bind(unproven)
         .fetch_optional(&self.pool)
         .await
     }

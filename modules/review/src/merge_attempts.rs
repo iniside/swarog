@@ -4,6 +4,12 @@
 //! one that is still open is settled by the worker loop in `merge_checks`, which has no token, pushes nothing and
 //! reads the target's history. Every way ends in `merged` or in one guarded update of an open row, and what it
 //! rests on stays true, so two that settle one attempt at once do no harm.
+//!
+//! The proof is the pushed revision itself in the target's history, for a squash too, whose source head is never
+//! there: loreserver stores a revision numbered as `loreclient` checks it under the signature that was pushed. The
+//! proof that it never lands is a head other than the one it was built on whose whole history lacks it. An attempt
+//! closed with neither keeps `sent`: the worker goes on watching it, and no merge of the request is pushed onto
+//! another head before that is settled ([`Service::record_if_landed`]).
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -36,6 +42,9 @@ const _: () = assert!(LANDS_WITHIN.as_secs() > MERGE_PUSH_SETTLED_SECS + START_W
 /// When the worker first looks at an attempt, and how often while its push may still land.
 pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(10);
 
+/// How often the worker looks at a closed attempt that is not proven dead.
+pub(crate) const WATCH_EVERY: Duration = Duration::from_secs(10 * 60);
+
 /// A walk down to a branch's first revision.
 const FIRST_REVISION: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -51,10 +60,9 @@ pub(crate) const TARGET_GONE: &str = "target_gone";
 pub(crate) const TIMED_OUT: &str = "timed_out";
 pub(crate) const NOT_SENT: &str = "not_sent";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Merge,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no operation squashes yet"))]
     Squash,
 }
 
@@ -182,7 +190,7 @@ impl Service {
         let reason = refusal.as_ref().map(of_push);
         match self.look(attempt).await {
             Ok(Seen::Landed { head }) => return self.record(attempt, &attempt.revision, &head).await,
-            Ok(Seen::Moved) => return self.close(attempt, reason.unwrap_or(TARGET_MOVED), true).await,
+            Ok(Seen::Moved) => return self.close(attempt, reason.unwrap_or(TARGET_MOVED), false).await,
             Ok(Seen::Unmoved) if refusal == Some(PushRefusal::TargetMoved) => {
                 return self.close(attempt, TARGET_MOVED, true).await;
             }
@@ -235,9 +243,10 @@ impl Service {
         }
     }
 
-    /// Before a new merge of the open `merge_request` is built: whether its target's history already holds the
-    /// revision of an earlier attempt, recorded as merged then. Nothing may be built on true, nor on an error,
-    /// which leaves it open. A source head somebody else merged is found by the build.
+    /// Before a new merge of the open `merge_request` is built, and again before it is pushed: whether its target's
+    /// history already holds the revision of an earlier attempt, recorded as merged then. Nothing may be built or
+    /// pushed on true, nor on an error, which leaves it open. An attempt this proves dead is never asked about again.
+    /// A source head somebody else merged is found by the build.
     pub(crate) async fn record_if_landed(&self, merge_request: &MergeRequest) -> Result<bool, Error> {
         let (repository, branch) = (&merge_request.repository, &merge_request.target_branch);
         let earlier = self.store.sent_attempts(&merge_request.id, LANDS_WITHIN).await;
@@ -248,7 +257,8 @@ impl Service {
         let Some(head) = self.head_of(repository, branch).await? else {
             return Ok(false);
         };
-        // A revision is no ancestor of the head it was built on.
+        // The head was read after the attempts, so another one is a later one. A revision is no ancestor of the head
+        // it was built on, and of two built on one head loreserver takes one.
         earlier.retain(|attempt| attempt.target_head != head);
         let histories = earlier
             .iter()
@@ -265,7 +275,14 @@ impl Service {
             self.record(attempt, &attempt.revision, &head).await?;
             return Ok(true);
         }
-        if landed.iter().any(|landed| matches!(landed, Held::CutShort)) {
+        let mut unknown = false;
+        for (attempt, landed) in earlier.iter().zip(&landed) {
+            match landed {
+                Held::No => self.store.never_lands(&attempt.id).await.map_err(internal)?,
+                _ => unknown = true,
+            }
+        }
+        if unknown {
             return Err(Error::conflict(EARLIER_MERGE_UNKNOWN));
         }
         Ok(false)
@@ -357,15 +374,16 @@ impl Service {
             merge_request: Some(&attempt.merge_request_id),
             source_head: &attempt.source_head,
             merge_revision: revision,
+            landed: true,
         };
         self.record_merged_tx(&mut tx, &target, &[found], &merger).await?;
         tx.commit().await.map_err(internal)?;
         Ok(Settled::Merged)
     }
 
-    /// Closes `attempt`, which cannot land; `sent` is false when nothing reached loreserver.
-    async fn close(&self, attempt: &Attempt, reason: &str, sent: bool) -> Result<Settled, Error> {
-        let closed = self.store.close_attempt(&attempt.id, reason, sent).await;
+    /// Closes `attempt`; `unproven` when nothing shows that its push never lands.
+    async fn close(&self, attempt: &Attempt, reason: &str, unproven: bool) -> Result<Settled, Error> {
+        let closed = self.store.close_attempt(&attempt.id, reason, unproven).await;
         match closed.map_err(internal)? {
             Some(reason) => {
                 tracing::info!(merge_request_id = %attempt.merge_request_id, %reason, "review: a merge did not land");
@@ -387,7 +405,7 @@ impl Service {
     }
 }
 
-/// Looks at the due open attempts until none is due, `ROWS_PER_PASS` were looked at or `stop` is set; answers each
+/// Looks at the due attempts, open or closed and not proven dead, until none is due, `ROWS_PER_PASS` were looked at or `stop` is set; answers each
 /// one's repository and outcome.
 pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Result<Vec<(String, Outcome)>, Error> {
     let mut outcomes = Vec::new();
@@ -406,10 +424,13 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
 }
 
 async fn run_one(svc: &Service, attempt: &Attempt) -> Result<Outcome, Error> {
+    if attempt.closed {
+        return watch_closed(svc, attempt).await;
+    }
     // `waited_out` was read before the head: a push that landed in time shows in it.
     let settled = match svc.look(attempt).await {
         Ok(Seen::Landed { head }) => svc.record(attempt, &attempt.revision, &head).await?,
-        Ok(Seen::Moved) => svc.close(attempt, TARGET_MOVED, true).await?,
+        Ok(Seen::Moved) => svc.close(attempt, TARGET_MOVED, false).await?,
         Ok(Seen::Unmoved) if attempt.waited_out => svc.close(attempt, TIMED_OUT, true).await?,
         Ok(Seen::TargetGone) if attempt.waited_out => svc.close(attempt, TARGET_GONE, true).await?,
         Ok(Seen::Unmoved | Seen::TargetGone) => {
@@ -428,4 +449,29 @@ async fn run_one(svc: &Service, attempt: &Attempt) -> Result<Outcome, Error> {
         }
     };
     Ok(Outcome::Settled(settled))
+}
+
+/// A closed attempt whose push nothing proved dead: it is recorded when it is there after all.
+async fn watch_closed(svc: &Service, attempt: &Attempt) -> Result<Outcome, Error> {
+    match svc.look(attempt).await {
+        Ok(Seen::Landed { head }) => {
+            tracing::warn!(repository = %attempt.repository, merge_request_id = %attempt.merge_request_id,
+                "review: a merge given up landed after all");
+            return Ok(Outcome::Settled(svc.record(attempt, &attempt.revision, &head).await?));
+        }
+        Ok(Seen::Moved) => svc.store.never_lands(&attempt.id).await.map_err(internal)?,
+        Ok(Seen::Unmoved | Seen::TargetGone) => {
+            let delayed = svc.store.delay_attempt(&attempt.id, 0, WATCH_EVERY).await;
+            delayed.map_err(internal)?;
+        }
+        Err(e) => {
+            tracing::warn!(repository = %attempt.repository, merge_request_id = %attempt.merge_request_id, error = %e.msg,
+                "review: what became of a merge given up was not read");
+            let failures = attempt.failures.saturating_add(1);
+            let delayed = svc.store.delay_attempt(&attempt.id, failures, WATCH_EVERY).await;
+            delayed.map_err(internal)?;
+            return Ok(Outcome::Retry);
+        }
+    }
+    Ok(Outcome::Settled(svc.standing(attempt).await?))
 }

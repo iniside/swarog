@@ -37,9 +37,12 @@ pub struct BuildMerge {
     pub target_branch: String,
     /// The whole message of the merge revision, not empty.
     pub message: String,
+    /// Builds a squash: the same tree with the target head as its only parent.
+    #[serde(default)]
+    pub squash: bool,
 }
 
-/// A built merge to push.
+/// A built merge or squash to push.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushMerge {
     pub repository: String,
@@ -53,6 +56,9 @@ pub struct PushMerge {
     pub revision: String,
     /// [`BuiltMerge::target_head`].
     pub target_head: String,
+    /// The source head a squash was built from, which its revision does not name; none for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub squash_of: Option<String>,
     /// Milliseconds of Unix time after which no push is started; one over 30 seconds ahead counts as
     /// 30 seconds.
     pub start_by: u64,
@@ -68,6 +74,7 @@ impl fmt::Debug for BuildMerge {
             .field("source_head", &self.source_head)
             .field("target_branch", &self.target_branch)
             .field("message", &self.message)
+            .field("squash", &self.squash)
             .finish()
     }
 }
@@ -82,6 +89,7 @@ impl fmt::Debug for PushMerge {
             .field("target_branch", &self.target_branch)
             .field("revision", &self.revision)
             .field("target_head", &self.target_head)
+            .field("squash_of", &self.squash_of)
             .field("start_by", &self.start_by)
             .finish()
     }
@@ -96,7 +104,7 @@ pub enum BuildOutcome {
     Refused(BuildRefusal),
 }
 
-/// A merge revision loreserver holds and no branch does.
+/// A merge or squash revision loreserver holds and no branch does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuiltMerge {
     /// Its signature.
@@ -105,6 +113,9 @@ pub struct BuiltMerge {
     pub number: u64,
     /// The target branch's head it was built on, its first parent.
     pub target_head: String,
+    /// [`BuildMerge::squash`] as built; false from a lorehub that builds no squash, which made a merge.
+    #[serde(default)]
+    pub squash: bool,
     /// The paths it changes on the target, sorted, at most [`MAX_MERGE_LISTED`]; of a moved file or
     /// folder both the old and the new. They name files of the repository, so they are not for a log.
     pub paths: Vec<String>,
@@ -193,7 +204,8 @@ pub enum PushRefusal {
     Locked { locks: Vec<MergeLock>, total: u64 },
     /// `start_by` passed first.
     TooLate,
-    /// The revision is no merge onto `target_head`, or not numbered as loreserver would.
+    /// The revision is no merge, or with `squash_of` no squash, onto `target_head`, or not numbered as loreserver
+    /// would.
     NotTheMerge,
     /// loreserver does not know the repository, the branch or the revision.
     NotFound,

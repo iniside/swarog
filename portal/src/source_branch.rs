@@ -16,7 +16,7 @@ pub(crate) const UNCONFIRMED: &str = "Could not confirm the delete: the server c
 
 /// One run of a sentence; `kind` is how it is drawn: empty, `ref` (a branch), `mono` (a revision or command) or `b`
 /// (a person).
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Segment {
     pub(crate) text: String,
     pub(crate) kind: &'static str,

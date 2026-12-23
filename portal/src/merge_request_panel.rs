@@ -12,6 +12,7 @@ use crate::gateway::tracker::LinkedItem;
 use crate::gateway::OpError;
 use crate::lore::browse::Repo;
 use crate::lore::history::RevisionRef;
+use crate::merge_action::Squash;
 use crate::merge_request_pages::counted;
 use crate::pages_history::{hex, unhex};
 use crate::tracker_pages::item_link;
@@ -56,6 +57,8 @@ pub(crate) struct ImplementsRow {
     badge: &'static str,
     /// "plan <slug> step <id>" when the item is a plan step.
     plan: Option<String>,
+    #[serde(skip)]
+    step: bool,
 }
 
 /// The Implements block: the items linked to the merge request, and whether more exist than are shown.
@@ -87,20 +90,40 @@ fn row(project_key: &str, repo_href: &str, item: LinkedItem) -> ImplementsRow {
         title: item.title,
         state: item.state,
         plan,
+        step: !item.step.is_empty(),
+    }
+}
+
+/// Whether a request whose source branch is `source` may be squashed: `step finish` takes the merge form alone, of a
+/// plan step and of any item worked on in a branch named after it.
+pub(crate) fn squash_offer(implements: Option<&Option<Implements>>, source: &str) -> Squash {
+    match implements {
+        None => Squash::Unknown,
+        Some(None) => Squash::Offered,
+        Some(Some(implements)) => {
+            let worked_on = |row: &ImplementsRow| row.step || row.key.eq_ignore_ascii_case(source);
+            if implements.rows.iter().any(worked_on) {
+                Squash::Step
+            } else if implements.more {
+                Squash::Unknown
+            } else {
+                Squash::Offered
+            }
+        }
     }
 }
 
 /// The items implementing merge request `mr` of the repository `hex` (page links under `repo_href`), read with
 /// `bearer` (none: the public reads) within [`COUNT_BUDGET`] of their own: the project linked to the repository, then
-/// its items linked to the merge request. None for no linked project (or one the caller cannot read), no items, or a
-/// failed or late read.
+/// its items linked to the merge request. `Some(None)` for no linked project (or one the caller cannot read) or no items,
+/// none for a failed or late read.
 pub(crate) async fn read_implements(
     portal: &Portal,
     bearer: Option<&str>,
     hex: &str,
     repo_href: &str,
     mr: &str,
-) -> Option<Implements> {
+) -> Option<Option<Implements>> {
     let tracker = portal.gateway.tracker(bearer);
     let what = format!("the tracker items implementing merge request {mr}");
     let read = async {
@@ -115,17 +138,55 @@ pub(crate) async fn read_implements(
             Err(error) => Err(error),
         }
     };
-    let (key, linked) = read_budget::within(COUNT_BUDGET, &what, read).await.flatten()?;
-    if linked.items.is_empty() {
-        return None;
+    let Some((key, linked)) = read_budget::within(COUNT_BUDGET, &what, read).await? else {
+        return Some(None);
+    };
+    if linked.items.is_empty() && !linked.more {
+        return Some(None);
     }
     let rows = linked
         .items
         .into_iter()
         .map(|item| row(&key, repo_href, item))
         .collect();
-    Some(Implements {
+    Some(Some(Implements {
         rows,
         more: linked.more,
-    })
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn linked(key: &str, step: &str, more: bool) -> Option<Implements> {
+        let item = LinkedItem {
+            key: key.to_string(),
+            step: step.to_string(),
+            ..LinkedItem::default()
+        };
+        Some(Implements {
+            rows: vec![row("ASH", "/r", item)],
+            more,
+        })
+    }
+
+    #[test]
+    fn a_squash_is_offered_only_when_no_step_can_be_waiting_for_the_merge() {
+        let offer = |implements: Option<Option<Implements>>| squash_offer(implements.as_ref(), "ash-1");
+        assert_eq!(offer(Some(None)), Squash::Offered);
+        assert_eq!(offer(Some(linked("ASH-2", "", false))), Squash::Offered);
+        assert_eq!(offer(Some(linked("ASH-2", "4", false))), Squash::Step);
+        assert_eq!(
+            offer(Some(linked("ASH-1", "", false))),
+            Squash::Step,
+            "a branch named after it"
+        );
+        assert_eq!(
+            offer(Some(linked("ASH-2", "", true))),
+            Squash::Unknown,
+            "not all were read"
+        );
+        assert_eq!(offer(None), Squash::Unknown);
+    }
 }

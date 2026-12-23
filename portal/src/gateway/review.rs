@@ -217,6 +217,9 @@ pub(crate) struct MergeRequestView {
     /// Why the last merge at the current source head did not happen.
     #[serde(default)]
     pub(crate) last_refusal: Option<MergeRefusal>,
+    /// `merge` or `squash` of a request merged from the page; empty for any other.
+    #[serde(default)]
+    pub(crate) merged_kind: String,
 }
 
 /// The last report of one check on one revision (`reviewapi::RevisionStatus`). A public read fills only `context`,
