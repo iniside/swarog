@@ -102,6 +102,14 @@ pub struct PartialRefundSettled {
     pub lines: Vec<RefundedPieces>,
 }
 
+/// A paid order was marked `out_of_stock`: the shop cannot send all of it now. One event per order, when it is
+/// first marked; a chargeback or a refund of the whole order may already stand when it is read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderShortOfStock {
+    pub order_id: String,
+    pub user_id: String,
+}
+
 pub static ORDER_PAID: LazyLock<EventType<OrderPaid>> =
     LazyLock::new(|| define("store.order_paid", 1, HistoryPolicy::MinRetention { days: 30 }));
 
@@ -111,6 +119,14 @@ pub static ORDER_REFUNDED: LazyLock<EventType<OrderRefunded>> =
 pub static PARTIAL_REFUND_SETTLED: LazyLock<EventType<PartialRefundSettled>> = LazyLock::new(|| {
     define(
         "store.partial_refund_settled",
+        1,
+        HistoryPolicy::MinRetention { days: 30 },
+    )
+});
+
+pub static ORDER_SHORT_OF_STOCK: LazyLock<EventType<OrderShortOfStock>> = LazyLock::new(|| {
+    define(
+        "store.order_short_of_stock",
         1,
         HistoryPolicy::MinRetention { days: 30 },
     )
@@ -185,6 +201,15 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 lines: vec![RefundedPieces { index: 0, quantity: 1 }],
             })
             .expect("PartialRefundSettled serializes to json"),
+        ),
+        (
+            "store.order_short_of_stock",
+            1,
+            serde_json::to_value(OrderShortOfStock {
+                order_id: "order-1".to_string(),
+                user_id: "user-1".to_string(),
+            })
+            .expect("OrderShortOfStock serializes to json"),
         ),
     ]
 }

@@ -13,7 +13,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -24,7 +24,7 @@ Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
 The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `store` calls nothing. Products and
-stock reach `store` through `CatalogFeed`; order facts leave it as the three durable events, which carry no address.
+stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail, product alerts), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
@@ -602,7 +602,23 @@ checkout with the total shown, sets the address with the email and begins the pa
   `SHIPPING_SHOP_BASE_URL`, the same in every process that hosts shipping. Changes from before it was set are not mailed.
 - **Turning it off.** Unset it and restart those processes. No job is added and none is sent. The waiting jobs stay, the purge of a deleted user still
   removes theirs, and once the setting is back the ones still true are sent, however old. To drop them instead, run
-  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off, and the same on `shipping.return_mail_jobs` and `shipping.return_notice_jobs`.
+  `UPDATE shipping.order_mail_jobs SET state = 'closed' WHERE state = 'pending'` while it is off, and the same on `shipping.return_mail_jobs`, `shipping.return_notice_jobs` and `shipping.short_mail_jobs`.
+
+#### The mail that an order is short of stock
+
+The same setting turns it on. When `store` first marks a paid order `out_of_stock`, at the payment or in a later stock update, it emits
+`store.order_short_of_stock` in that transaction, once per order (`modules/store/src/short_orders.rs`). `shipping` keeps one job per order in
+`shipping.short_mail_jobs` (`modules/shipping/src/short_mail.rs`) and mails, as `order-short`, that the order may be delayed because a
+product is short, not which one, and that the customer can wait or have all the money back, with the link to the order page.
+
+- **Not sent**, as checked when the mail goes out: once the order was sent, delivered, refunded or charged back, its shipment was cancelled,
+  the customer has chosen, or a refund was asked for. A refund that failed is seen by the reason `refund_failed`, and so is any other open refund
+  problem of the order, for which the mail is held too. Not seen are a partial refund still on its way and a parked refund the operator has
+  marked as settled: such an order is mailed, and the store then refuses the choice.
+- **The hourly limit** is the one of the other mails, so one stock drop can delay them and these by hours.
+- **Upgrade order.** An older `store` marks orders without the event, and those are never mailed; an older `shipping` does not read it, and a
+  newer one started within 30 days reads what it missed. The text sends the customer to the page only if the page shows the choice, so the mail
+  may go out before the page has its buttons; until then only the operator can give the money back.
 
 #### The mails about a return
 

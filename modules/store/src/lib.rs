@@ -57,6 +57,7 @@ mod search;
 mod secrets;
 mod service;
 mod shop_texts;
+mod short_orders;
 mod stock;
 mod sweep;
 mod webhooks;

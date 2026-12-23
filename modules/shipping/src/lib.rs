@@ -13,7 +13,8 @@
 //! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one, and an
 //! operator moves it on from the admin (`returns_operator`). The refund of a received one (`return_refunds`) is asked
 //! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended. The mails
-//! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`).
+//! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`),
+//! and so does the one mail that `store.order_short_of_stock` brings (`short_mail_jobs`).
 
 mod address;
 mod address_book;
@@ -37,6 +38,8 @@ mod returns_operator;
 mod returns_schema;
 mod service;
 mod shipment;
+mod short_mail;
+mod short_mail_text;
 mod status;
 mod worker;
 
@@ -213,6 +216,7 @@ impl Module for ShippingModule {
             .sql(return_refunds_schema::RETURN_REFUNDS_DDL)
             .sql(return_mail::RETURN_MAIL_DDL)
             .sql(return_notice::RETURN_NOTICE_DDL)
+            .sql(short_mail::SHORT_MAIL_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
@@ -258,6 +262,14 @@ impl Module for ShippingModule {
                 "shipping.return_notice_jobs_due_idx",
                 "CREATE INDEX return_notice_jobs_due_idx ON shipping.return_notice_jobs (next_attempt_at) \
                   WHERE state = 'pending'",
+            )
+            .index(
+                "shipping.short_mail_jobs_due_idx",
+                "CREATE INDEX short_mail_jobs_due_idx ON shipping.short_mail_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "shipping.short_mail_jobs_user_idx",
+                "CREATE INDEX short_mail_jobs_user_idx ON shipping.short_mail_jobs (user_id)",
             )
             .index(
                 "shipping.purged_users_pending_idx",
@@ -316,6 +328,19 @@ impl Module for ShippingModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     parts.on_refund_settled(conn, &e).await
+                })
+            },
+        );
+
+        let shorts = svc.clone();
+        ctx.bus().on_tx(
+            short_mail::ORDER_SHORT_SUB,
+            &storeevents::ORDER_SHORT_OF_STOCK,
+            move |mut delivery, e: storeevents::OrderShortOfStock| {
+                let shorts = shorts.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    shorts.on_order_short(conn, &e).await
                 })
             },
         );
@@ -384,6 +409,14 @@ impl Module for ShippingModule {
                         .await
                 }
             }));
+            let mails = svc.clone();
+            workers.push(worker::Worker::spawn("short mail", move || {
+                let svc = mails.clone();
+                async move {
+                    svc.drain_mails::<short_mail::ClaimedShortMail>(fulfil::WORKER_BATCH)
+                        .await
+                }
+            }));
         }
         let refunds = svc.clone();
         workers.push(worker::Worker::spawn("return refund", move || {
@@ -427,6 +460,8 @@ mod return_refunds_tests;
 mod returns_tests;
 #[cfg(test)]
 mod shipment_tests;
+#[cfg(test)]
+mod short_mail_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

@@ -2,8 +2,8 @@ use bus::HistoryPolicy;
 use serde_json::json;
 
 use crate::{
-    Delivery, Line, OrderPaid, OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason, ORDER_PAID,
-    ORDER_REFUNDED, PARTIAL_REFUND_SETTLED,
+    Delivery, Line, OrderPaid, OrderRefunded, OrderShortOfStock, PartialRefundOutcome, PartialRefundSettled,
+    RefundReason, ORDER_PAID, ORDER_REFUNDED, ORDER_SHORT_OF_STOCK, PARTIAL_REFUND_SETTLED,
 };
 
 #[test]
@@ -12,6 +12,7 @@ fn every_topic_is_version_1_retained_30_days() {
         (*ORDER_PAID.contract(), "store.order_paid"),
         (*ORDER_REFUNDED.contract(), "store.order_refunded"),
         (*PARTIAL_REFUND_SETTLED.contract(), "store.partial_refund_settled"),
+        (*ORDER_SHORT_OF_STOCK.contract(), "store.order_short_of_stock"),
     ] {
         assert_eq!(contract.topic, topic);
         assert_eq!(contract.version, 1, "{topic}");
@@ -30,7 +31,8 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             ("store.order_paid", 1),
             ("store.order_paid", 1),
             ("store.order_refunded", 1),
-            ("store.partial_refund_settled", 1)
+            ("store.partial_refund_settled", 1),
+            ("store.order_short_of_stock", 1)
         ]
     );
     for (topic, _, value) in samples {
@@ -41,6 +43,11 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             }
             "store.partial_refund_settled" => {
                 let parsed: PartialRefundSettled = serde_json::from_value(value.clone()).expect("settled parses");
+                assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
+            }
+            "store.order_short_of_stock" => {
+                assert_eq!(value, json!({"order_id": "order-1", "user_id": "user-1"}));
+                let parsed: OrderShortOfStock = serde_json::from_value(value.clone()).expect("short parses");
                 assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
             }
             _ => {

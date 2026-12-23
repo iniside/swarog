@@ -106,7 +106,7 @@ async fn utc_today(pool: &PgPool) -> String {
 #[test]
 fn topic_options_are_the_logged_topics() {
     assert_eq!(topic_options(), DURABLE_TOPICS);
-    assert_eq!(topic_options().len(), 33);
+    assert_eq!(topic_options().len(), 34);
 }
 
 #[test]
@@ -667,6 +667,19 @@ async fn derives_every_logged_topic() {
                 "partial_refund_settled".into(),
                 format!("order:o-{m}"),
                 "made · 4200 + 500 EUR".into(),
+            ],
+        ),
+        (
+            "store.order_short_of_stock",
+            payload(storeevents::OrderShortOfStock {
+                order_id: format!("o-{m}"),
+                user_id: p.clone(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "order_short_of_stock".into(),
+                format!("order:o-{m}"),
+                format!("user:{p}"),
             ],
         ),
         (

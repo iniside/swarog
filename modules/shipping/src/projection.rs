@@ -129,6 +129,11 @@ impl Service {
                 .execute(&mut *conn)
                 .await
                 .map_err(bus::Error::transport)?;
+            sqlx::query("DELETE FROM shipping.short_mail_jobs WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(bus::Error::transport)?;
             sqlx::query(
                 "DELETE FROM shipping.return_mail_jobs j USING shipping.returns r \
                   WHERE j.return_id = r.id AND r.user_id = $1",

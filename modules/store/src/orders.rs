@@ -20,6 +20,7 @@ use crate::payments::VerifiedReversal;
 use crate::promo_codes::code_of;
 use crate::promo_rule::{at_list_prices, list_total, ListLine, Refusal};
 use crate::service::{caller, internal, Service};
+use crate::short_orders::{mark_below_committed_on, mark_order_on};
 use crate::stock::check_levels;
 
 pub const CHECKOUT_TTL: Duration = Duration::from_secs(35 * 60);
@@ -115,20 +116,6 @@ INSERT INTO store.order_attention (order_id, reason) VALUES ($1, $2) ON CONFLICT
 const RECORD_MISMATCH_SQL: &str = "\
 INSERT INTO store.payment_mismatches (provider, payment_ref, order_id, amount, currency) \
 VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING";
-
-const FLAG_SHORT_SQL: &str = "\
-WITH short AS ( \
-  SELECT u.pid FROM unnest($1::text[]) AS u(pid) \
-   WHERE COALESCE((SELECT s.level FROM store.stock_levels s WHERE s.product_id = u.pid), 0) \
-       < COALESCE((SELECT sum(l.quantity) FROM store.order_lines l \
-                    WHERE l.product_id = u.pid AND l.committed), 0) \
-) \
-INSERT INTO store.order_attention (order_id, reason) \
-SELECT o.id, 'out_of_stock' FROM store.orders o \
- WHERE o.id IN (SELECT l.order_id FROM store.order_lines l JOIN short ON short.pid = l.product_id \
-                 WHERE l.committed) \
-   AND o.state = 'paid' AND ($2::text IS NULL OR o.id = $2) \
-ON CONFLICT DO NOTHING";
 
 const RELEASE_REFLECTED_SQL: &str = "\
 UPDATE store.order_lines l SET committed = false \
@@ -238,20 +225,11 @@ pub(crate) fn reason_name(reason: AttentionReason) -> &'static str {
     }
 }
 
+/// `OutOfStock` goes through `short_orders` instead, which also tells of it.
 pub(crate) async fn flag_on(conn: &mut PgConnection, order_id: &str, reason: AttentionReason) -> Result<(), Error> {
     sqlx::query(FLAG_ORDER_SQL)
         .bind(order_id)
         .bind(reason_name(reason))
-        .execute(conn)
-        .await
-        .map_err(internal)?;
-    Ok(())
-}
-
-async fn flag_short_on(conn: &mut PgConnection, products: &[String], only: Option<&str>) -> Result<(), Error> {
-    sqlx::query(FLAG_SHORT_SQL)
-        .bind(products)
-        .bind(only)
         .execute(conn)
         .await
         .map_err(internal)?;
@@ -426,7 +404,7 @@ impl Service {
                 .await
                 .map_err(internal)?;
             if short {
-                flag_on(conn, &fact.order_id, AttentionReason::OutOfStock).await?;
+                mark_order_on(&self.bus, conn, &fact.order_id).await?;
             }
         } else {
             let products: Vec<String> = sqlx::query_scalar(
@@ -436,7 +414,7 @@ impl Service {
             .fetch_all(&mut *conn)
             .await
             .map_err(internal)?;
-            flag_short_on(conn, &products, Some(&fact.order_id)).await?;
+            mark_below_committed_on(&self.bus, conn, &products, Some(&fact.order_id)).await?;
         }
         let paid = storeevents::OrderPaid {
             order_id: fact.order_id.clone(),
@@ -510,7 +488,7 @@ impl Service {
                 .execute(&mut *tx)
                 .await
                 .map_err(internal)?;
-            flag_short_on(&mut tx, &applied, None).await?;
+            mark_below_committed_on(&self.bus, &mut tx, &applied, None).await?;
         }
         tx.commit().await.map_err(internal)
     }

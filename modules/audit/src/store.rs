@@ -170,6 +170,7 @@ fn derived_columns() -> String {
          WHEN 'store.order_paid' THEN {order} \
          WHEN 'store.order_refunded' THEN {order} \
          WHEN 'store.partial_refund_settled' THEN {order} \
+         WHEN 'store.order_short_of_stock' THEN {order} \
          WHEN 'shipping.status_changed' THEN {order} \
          WHEN 'opinions.totals_changed' THEN {product} \
          ELSE '{MISSING}' END",
@@ -221,6 +222,7 @@ fn derived_columns() -> String {
          WHEN 'store.order_refunded' THEN {reason} \
          WHEN 'store.partial_refund_settled' THEN {outcome} || ' · ' || {lines_amount} || ' + ' || \
               {delivery_amount} || ' ' || {currency} \
+         WHEN 'store.order_short_of_stock' THEN {owner} \
          WHEN 'shipping.status_changed' THEN {status} || ' · ' || {tracking} \
          WHEN 'opinions.totals_changed' THEN 'stars ' || {stars_1} || ' · ' || {stars_2} || ' · ' || {stars_3} || ' · ' || \
               {stars_4} || ' · ' || {stars_5} \
