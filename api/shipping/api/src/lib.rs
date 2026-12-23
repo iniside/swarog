@@ -11,6 +11,10 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod returns;
+
+pub use returns::*;
+
 /// Where a shipment is. On the wire as `"awaiting"`, `"shipped"`, `"delivered"` or
 /// `"cancelled"`. A status only moves forward: `awaiting` to `shipped` or `cancelled`,
 /// `shipped` to `delivered`; `delivered` and `cancelled` are final.
@@ -229,6 +233,54 @@ pub trait Delivery: Send + Sync {
     )]
     #[retry_safe]
     async fn get_my_shipment(&self, identity: Identity, order_id: String) -> Result<OrderShipment, Error>;
+
+    /// The returns of one of the caller's orders and whether another can be asked for. An order without an
+    /// address, another user's and an unknown one are the same `Status::NotFound`.
+    #[http(
+        verb = "GET",
+        path = "/shipping/orders/{id}/returns",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn my_returns(&self, identity: Identity, order_id: String) -> Result<OrderReturns, Error>;
+
+    /// Asks to return pieces of the caller's own delivered order. A `request` that breaks the rules on
+    /// `ReturnRequest` and a line the order does not have are `Status::Invalid`.
+    ///
+    /// Another user's and an unknown order are the same `Status::NotFound`. `Status::Conflict` is an order that is
+    /// not delivered, whose last day has passed, whose payment was given back, which has an open return, more
+    /// pieces than were bought less those held by other returns, or more than `MAX_RETURNS_PER_DAY`.
+    /// `Status::Unavailable` means that the order could not be checked now.
+    ///
+    /// NOT `#[retry_safe]`: a replay is a `Status::Conflict` with the return the first call opened.
+    #[http(
+        verb = "POST",
+        path = "/shipping/orders/{id}/returns",
+        auth = "user",
+        success = 201,
+        path_args(order_id = "id")
+    )]
+    async fn ask_return(
+        &self,
+        identity: Identity,
+        order_id: String,
+        request: ReturnRequest,
+    ) -> Result<OrderReturn, Error>;
+
+    /// Takes back a return the operator has not answered yet; its pieces can be returned again. One that is
+    /// withdrawn already is answered as it is, and one in any other state is `Status::Conflict`. Another user's
+    /// and an unknown id are the same `Status::NotFound`.
+    #[http(
+        verb = "POST",
+        path = "/shipping/returns/{id}/withdraw",
+        auth = "user",
+        success = 200,
+        path_args(return_id = "id")
+    )]
+    #[retry_safe]
+    async fn withdraw_return(&self, identity: Identity, return_id: String) -> Result<OrderReturn, Error>;
 
     /// The caller's shipments, one page, newest first. A paged read starts at an empty
     /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above

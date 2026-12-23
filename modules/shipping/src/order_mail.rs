@@ -6,7 +6,7 @@ use sqlx::PgConnection;
 use url::Url;
 
 use crate::fulfil::JOB_LEASE;
-use crate::service::{internal, Service};
+use crate::service::{env_text, internal, Service};
 
 /// The shop's public address, which the links in the mails start with.
 pub(crate) const SHOP_BASE_URL_ENV: &str = "SHIPPING_SHOP_BASE_URL";
@@ -87,13 +87,8 @@ pub(crate) struct OrderMail {
 impl OrderMail {
     /// `None` when the shop's address is unset or blank; an error when either setting is malformed.
     pub(crate) fn from_env() -> anyhow::Result<Option<OrderMail>> {
-        let read = |key: &str| match std::env::var(key) {
-            Ok(value) => Ok(value),
-            Err(std::env::VarError::NotPresent) => Ok(String::new()),
-            Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {key}: not UTF-8"),
-        };
-        let per_hour = parse_mails_per_hour(&read(MAILS_PER_HOUR_ENV)?)?;
-        let shop = parse_shop_base_url(&read(SHOP_BASE_URL_ENV)?)?;
+        let per_hour = parse_mails_per_hour(&env_text(MAILS_PER_HOUR_ENV)?)?;
+        let shop = parse_shop_base_url(&env_text(SHOP_BASE_URL_ENV)?)?;
         Ok(shop.map(|shop| OrderMail { shop, per_hour }))
     }
 }

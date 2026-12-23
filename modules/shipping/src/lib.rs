@@ -9,7 +9,8 @@
 //! only through the wire-only `Shipments::address_for`. The language of its mails (`order_languages`) is
 //! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer; while order mail is on
 //! a worker reads each order from `storeapi::Orders` and hands its mail to `mail`, at most so many in an hour
-//! (`order_mail_quota`).
+//! (`order_mail_quota`). `returns` holds what customers ask to send back of a delivered order, at most
+//! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one.
 
 mod address;
 mod address_book;
@@ -21,6 +22,8 @@ mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
 mod projection;
+mod returns;
+mod returns_schema;
 mod service;
 mod shipment;
 mod status;
@@ -175,7 +178,9 @@ impl Module for ShippingModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?
             .clone();
-        let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
+        let mut svc = Service::new(pool, ctx.bus().clone());
+        svc.return_days = returns::return_days_from_env()?;
+        let svc = Arc::new(svc);
         if let Some(settings) = order_mail::OrderMail::from_env()? {
             let _ = svc.order_mail.set(settings);
         }
@@ -193,6 +198,7 @@ impl Module for ShippingModule {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .sql(returns_schema::RETURNS_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
@@ -216,6 +222,14 @@ impl Module for ShippingModule {
             .index(
                 "shipping.order_mail_jobs_user_idx",
                 "CREATE INDEX order_mail_jobs_user_idx ON shipping.order_mail_jobs (user_id)",
+            )
+            .index(
+                "shipping.returns_order_idx",
+                "CREATE INDEX returns_order_idx ON shipping.returns (order_id, created_at)",
+            )
+            .index(
+                "shipping.returns_user_idx",
+                "CREATE INDEX returns_user_idx ON shipping.returns (user_id)",
             )
             .index(
                 "shipping.purged_users_pending_idx",
@@ -335,6 +349,8 @@ mod order_mail_send_tests;
 mod order_mail_tests;
 #[cfg(test)]
 mod order_mail_text_tests;
+#[cfg(test)]
+mod returns_tests;
 #[cfg(test)]
 mod shipment_tests;
 #[cfg(test)]

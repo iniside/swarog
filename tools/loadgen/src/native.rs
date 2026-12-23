@@ -764,6 +764,10 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
         "the load run pays no order, so there is none to mail about",
     ),
     ("SHIPPING_SHOP_MAILS_PER_HOUR", "read only with SHIPPING_SHOP_BASE_URL"),
+    (
+        "SHIPPING_RETURN_DAYS",
+        "the load run delivers no order, so none can be returned",
+    ),
 ];
 
 /// The run-specific values of the native server env.

@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use storeapi::{Fulfillment, Orders};
 
 use crate::order_mail::OrderMail;
+use crate::returns::DEFAULT_RETURN_DAYS;
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
@@ -15,6 +16,8 @@ pub(crate) struct Service {
     pub(crate) fulfillment: OnceLock<Arc<dyn Fulfillment>>,
     /// While it is not set no mail job is queued and none is sent.
     pub(crate) order_mail: OnceLock<OrderMail>,
+    /// How many days after the delivery a customer can ask for a return.
+    pub(crate) return_days: i32,
 }
 
 impl Service {
@@ -25,6 +28,7 @@ impl Service {
             orders: OnceLock::new(),
             fulfillment: OnceLock::new(),
             order_mail: OnceLock::new(),
+            return_days: DEFAULT_RETURN_DAYS,
         }
     }
 
@@ -38,6 +42,15 @@ impl Service {
         self.fulfillment
             .get()
             .ok_or_else(|| Error::internal("shipping: store fulfillment is not wired"))
+    }
+}
+
+/// The value of an environment variable, empty when it is unset.
+pub(crate) fn env_text(key: &str) -> anyhow::Result<String> {
+    match std::env::var(key) {
+        Ok(value) => Ok(value),
+        Err(std::env::VarError::NotPresent) => Ok(String::new()),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {key}: not UTF-8"),
     }
 }
 

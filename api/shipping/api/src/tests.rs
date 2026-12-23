@@ -13,17 +13,17 @@ fn method_names_are_distinct_and_counted() {
         .collect();
     let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
     assert_eq!(names.len(), ops.len());
-    assert_eq!(ops.len(), 9);
+    assert_eq!(ops.len(), 12);
 }
 
 #[test]
-fn every_method_but_adding_and_deleting_an_address_is_retry_safe() {
+fn every_method_but_adding_or_deleting_an_address_and_asking_for_a_return_is_retry_safe() {
     for op in [shipments_rpc::wire_ops(), delivery_rpc::wire_ops()]
         .into_iter()
         .flatten()
     {
         let expected = match op.method {
-            "shipping.addAddress" | "shipping.deleteAddress" => RetryMode::Never,
+            "shipping.addAddress" | "shipping.deleteAddress" | "shipping.askReturn" => RetryMode::Never,
             _ => RetryMode::OnceAfterReconnect,
         };
         assert_eq!(op.retry_mode, expected, "{}", op.method);
@@ -53,6 +53,9 @@ fn delivery_routes_are_user_authenticated() {
         ("shipping.addAddress", "POST", "/shipping/addresses"),
         ("shipping.updateAddress", "PUT", "/shipping/addresses/{id}"),
         ("shipping.deleteAddress", "DELETE", "/shipping/addresses/{id}"),
+        ("shipping.myReturns", "GET", "/shipping/orders/{id}/returns"),
+        ("shipping.askReturn", "POST", "/shipping/orders/{id}/returns"),
+        ("shipping.withdrawReturn", "POST", "/shipping/returns/{id}/withdraw"),
     ]
     .into_iter()
     .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
@@ -242,4 +245,39 @@ fn paged_read_takes_cursor_and_limit_from_the_body() {
     let params: std::collections::BTreeSet<String> = op.args.into_iter().map(|a| a.param).collect();
     let expected: std::collections::BTreeSet<String> = ["cursor", "limit"].into_iter().map(String::from).collect();
     assert_eq!(params, expected);
+}
+
+#[test]
+fn a_return_request_names_its_lines_and_its_reason() {
+    let wire = json!({"lines": [{"index": 0, "quantity": 1}], "reason": "too_small"});
+    let request: ReturnRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!((request.reason, request.note), (ReturnReason::TooSmall, None));
+    for field in ["lines", "reason"] {
+        let mut cut = wire.clone();
+        cut.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<ReturnRequest>(cut).is_err(),
+            "{field} left out"
+        );
+    }
+    let mut unknown = wire;
+    unknown["reason"] = json!("bored");
+    assert!(serde_json::from_value::<ReturnRequest>(unknown).is_err());
+}
+
+#[test]
+fn return_states_are_spelled_in_snake_case() {
+    for (state, text) in [
+        (ReturnState::Requested, "requested"),
+        (ReturnState::Accepted, "accepted"),
+        (ReturnState::Received, "received"),
+        (ReturnState::RefundAsked, "refund_asked"),
+        (ReturnState::Refunded, "refunded"),
+        (ReturnState::Rejected, "rejected"),
+        (ReturnState::Withdrawn, "withdrawn"),
+        (ReturnState::Closed, "closed"),
+        (ReturnState::Stopped, "stopped"),
+    ] {
+        assert_eq!(serde_json::to_value(state).unwrap(), json!(text));
+    }
 }

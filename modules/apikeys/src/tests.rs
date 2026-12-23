@@ -93,6 +93,9 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("shipping.deleteAddress", "user"),
         ("shipping.setAddress", "user"),
         ("shipping.getMyShipment", "user"),
+        ("shipping.myReturns", "user"),
+        ("shipping.askReturn", "user"),
+        ("shipping.withdrawReturn", "user"),
         ("opinions.myReview", "user"),
     ];
     assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
@@ -171,6 +174,9 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("shipping.updateAddress", STOREFRONT_ONLY),
     ("shipping.deleteAddress", STOREFRONT_ONLY),
     ("shipping.getMyShipment", STOREFRONT_ONLY),
+    ("shipping.myReturns", STOREFRONT_ONLY),
+    ("shipping.askReturn", STOREFRONT_ONLY),
+    ("shipping.withdrawReturn", STOREFRONT_ONLY),
     ("opinions.myReview", STOREFRONT_ONLY),
 ];
 

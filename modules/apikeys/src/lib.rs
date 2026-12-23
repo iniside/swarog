@@ -162,7 +162,9 @@ store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.can
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
 shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteAddress,shipping.setAddress,\
-shipping.getMyShipment,opinions.myReview";
+shipping.getMyShipment,\
+shipping.myReturns,shipping.askReturn,shipping.withdrawReturn,\
+opinions.myReview";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

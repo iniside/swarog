@@ -11,6 +11,8 @@ mod policy_review_drafts;
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
 mod policy_saved_views;
+#[path = "policy_shipping_returns.rs"]
+mod policy_shipping_returns;
 #[path = "policy_store_families.rs"]
 mod policy_store_families;
 #[path = "policy_store_listing.rs"]
@@ -909,6 +911,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.search", "req.q", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
     ];
     rows.extend(policy_address_book::input_policies());
+    rows.extend(policy_shipping_returns::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
@@ -5027,11 +5030,17 @@ fn shipping() -> Entry {
                         bad_value: "0",
                         expect: "invalid SHIPPING_SHOP_MAILS_PER_HOUR",
                     },
+                    EnvCase {
+                        var: "SHIPPING_RETURN_DAYS",
+                        bad_value: "0",
+                        expect: "invalid SHIPPING_RETURN_DAYS",
+                    },
                 ])),
             ),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(policy_address_book::with_cap_cases(vec![
+                    policy_shipping_returns::note_case(),
                     CapCase {
                         name: "shipping set address recipient",
                         cap: shippingapi::MAX_RECIPIENT_BYTES,
@@ -5135,23 +5144,26 @@ fn shipping() -> Entry {
             ),
             (
                 Convention::InfraOutage503,
-                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
-                    name: "shipping set_address over an Orders capability that answers Unavailable",
-                    probe: Arc::new(|| {
-                        Box::pin(async {
-                            match shipping::conformance::conformance_orders_outage().await {
-                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                                Err(error) => OutageClass::Other(format!(
-                                    "unexpected error status {:?}: {}",
-                                    error.status, error.msg
-                                )),
-                                Ok(_) => {
-                                    OutageClass::Other("set_address succeeded with the Orders capability down".into())
+                Stance::Applies(Fixture::InfraOutage503(vec![
+                    OutageCase {
+                        name: "shipping set_address over an Orders capability that answers Unavailable",
+                        probe: Arc::new(|| {
+                            Box::pin(async {
+                                match shipping::conformance::conformance_orders_outage().await {
+                                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                    Err(error) => OutageClass::Other(format!(
+                                        "unexpected error status {:?}: {}",
+                                        error.status, error.msg
+                                    )),
+                                    Ok(_) => OutageClass::Other(
+                                        "set_address succeeded with the Orders capability down".into(),
+                                    ),
                                 }
-                            }
-                        })
-                    }),
-                }])),
+                            })
+                        }),
+                    },
+                    policy_shipping_returns::outage_case(),
+                ])),
             ),
             (Convention::ArgonParity, na("shipping performs no password hashing")),
         ],

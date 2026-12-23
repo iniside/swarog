@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opsapi::{Identity, Status};
-use shippingapi::{Address, AddressEntry, ShipmentStatus, MAX_EMAIL_BYTES, SOURCE_ADMIN};
+use shippingapi::{Address, AddressEntry, ReturnPieces, ReturnRequest, ShipmentStatus, MAX_EMAIL_BYTES, SOURCE_ADMIN};
 
 use async_trait::async_trait;
 use opsapi::Error;
@@ -210,6 +210,22 @@ pub fn conformance_saved_address_rejected(field: &str, len: usize) -> bool {
     added
 }
 
+fn return_request(note_len: usize) -> ReturnRequest {
+    ReturnRequest {
+        lines: vec![ReturnPieces { index: 0, quantity: 1 }],
+        note: Some(text(note_len)),
+        ..ReturnRequest::default()
+    }
+}
+
+#[doc(hidden)]
+pub fn conformance_return_note_rejected(len: usize) -> bool {
+    rejected(|svc| async move {
+        svc.ask_return(Identity::user(PROBE_USER), PROBE_ID.into(), return_request(len))
+            .await
+    })
+}
+
 #[doc(hidden)]
 pub fn conformance_record_tracking_rejected(len: usize) -> bool {
     record_rejected(text(len), "k".into())
@@ -252,8 +268,7 @@ pub fn conformance_admin_status_key_rejected(len: usize) -> bool {
     delivered_rejected(BTreeMap::new(), text(len.saturating_sub(ADMIN_KEY_PREFIX.len())))
 }
 
-#[doc(hidden)]
-pub async fn conformance_orders_outage() -> Result<(), Error> {
+fn without_orders() -> Service {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy(DEAD_DSN)
@@ -262,7 +277,21 @@ pub async fn conformance_orders_outage() -> Result<(), Error> {
     svc.orders
         .set(Arc::new(UnavailableOrders) as Arc<dyn Orders>)
         .unwrap_or_else(|_| panic!("orders OnceLock set once"));
-    svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None)
+    svc
+}
+
+#[doc(hidden)]
+pub async fn conformance_orders_outage() -> Result<(), Error> {
+    without_orders()
+        .set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None)
+        .await
+        .map(|_| ())
+}
+
+#[doc(hidden)]
+pub async fn conformance_return_orders_outage() -> Result<(), Error> {
+    without_orders()
+        .ask_return(Identity::user(PROBE_USER), PROBE_ID.into(), return_request(1))
         .await
         .map(|_| ())
 }

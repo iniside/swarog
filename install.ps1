@@ -77,6 +77,8 @@ Write-Host "      Unset, no payment provider is registered. STORE_RETURN_ORIGINS
 Write-Host "  - SHIPPING_SHOP_BASE_URL=https://<your-shop>/   on the process hosting shipping (optional): the shop's public"
 Write-Host "      address. Set, customers get mail when an order is paid, shipped, delivered and refunded; unset, none."
 Write-Host "      SHIPPING_SHOP_MAILS_PER_HOUR (optional, unset = 100) limits these mails."
+Write-Host "  - SHIPPING_RETURN_DAYS=30   on the process hosting shipping (optional, unset = 30): how many days after the"
+Write-Host "      delivery a customer can ask for a return."
 Write-Host "  - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with"
 Write-Host "      ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST."
 Write-Host "      Keep the KEK; a changed one strands the stored Odoo key."

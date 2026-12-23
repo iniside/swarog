@@ -43,8 +43,12 @@ pub(crate) const PROOF_ORDER_MAIL_ENV: (&str, &str) = (
     concat!(crate::split_gateway_origin!(), "/kovan/"),
 );
 
-/// Drops every shop key of accounts and shipping, by prefix, so none from an operator's shell reaches a `Proof`
-/// fleet.
+/// Drops every shop key of accounts and shipping, by prefix, and the days to ask for a return, so none from an
+/// operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
-    env.retain(|key, _| !key.starts_with("ACCOUNTS_SHOP_") && !key.starts_with("SHIPPING_SHOP_"));
+    env.retain(|key, _| {
+        !key.starts_with("ACCOUNTS_SHOP_")
+            && !key.starts_with("SHIPPING_SHOP_")
+            && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
+    });
 }

@@ -386,8 +386,12 @@ shipping.addAddress	entry.address.postal_code	external
 shipping.addAddress	entry.address.recipient	external
 shipping.addAddress	entry.label	external
 shipping.addressFor	order_id	wire
+shipping.askReturn	order_id	external
+shipping.askReturn	request.note	external
+shipping.askReturn	request.reason	external
 shipping.deleteAddress	address_id	external
 shipping.getMyShipment	order_id	external
+shipping.myReturns	order_id	external
 shipping.myShipments	cursor	external
 shipping.recordStatus	idempotency_key	wire
 shipping.recordStatus	order_id	wire
@@ -413,6 +417,7 @@ shipping.updateAddress	entry.address.phone	external
 shipping.updateAddress	entry.address.postal_code	external
 shipping.updateAddress	entry.address.recipient	external
 shipping.updateAddress	entry.label	external
+shipping.withdrawReturn	return_id	external
 storage.delete	collection	external
 storage.delete	key	external
 storage.get	collection	external

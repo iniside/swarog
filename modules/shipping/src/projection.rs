@@ -6,6 +6,7 @@ use shippingapi::ShipmentStatus;
 use sqlx::PgConnection;
 
 use crate::order_mail::MailKind;
+use crate::returns::stop_open_returns;
 use crate::service::{emit_status, lock_user, Service};
 
 pub(crate) const ORDER_PAID_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -89,6 +90,9 @@ impl Service {
             )
             .await?;
         }
+        stop_open_returns(&mut *conn, &e.order_id, e.reason)
+            .await
+            .map_err(bus::Error::transport)?;
         if e.reason == storeevents::RefundReason::Refund {
             self.queue_order_mail(conn, &e.order_id, None, MailKind::Refunded)
                 .await
@@ -125,6 +129,14 @@ impl Service {
                 .execute(&mut *conn)
                 .await
                 .map_err(bus::Error::transport)?;
+            sqlx::query(
+                "DELETE FROM shipping.return_texts t USING shipping.returns r \
+                  WHERE t.return_id = r.id AND r.user_id = $1",
+            )
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(bus::Error::transport)?;
             sqlx::query("UPDATE shipping.purged_users SET swept_at = now() WHERE user_id = $1")
                 .bind(user_id)
                 .execute(&mut *conn)

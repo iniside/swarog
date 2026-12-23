@@ -94,6 +94,26 @@ number, address, and when it was shipped, delivered or cancelled. A time is the 
 so a corrected tracking number moves nothing; a cancel by a refund has the refund's time. It never answers the email. An
 order without an address, another user's and an unknown one are the same `NotFound` (`modules/shipping/src/shipment.rs`).
 
+### Returns
+
+The owner of a delivered order asks for a return, withdraws it and reads it (`modules/shipping/src/returns.rs`):
+
+| Operation | Route | What it does |
+|---|---|---|
+| `shipping.myReturns` | `GET /shipping/orders/{id}/returns` | The last day to ask, whether another return can be asked for, the pieces held by returns, and the returns with every state and its text |
+| `shipping.askReturn` | `POST /shipping/orders/{id}/returns` | `{"request": {"lines": [{"index", "quantity"}], "reason", "note"}}`; the `index` is the order line's |
+| `shipping.withdrawReturn` | `POST /shipping/returns/{id}/withdraw` | Takes back a return still `requested` |
+
+- **The last day** is the UTC day of the first `delivered` record plus `SHIPPING_RETURN_DAYS`, to its end. A changed setting counts for
+  orders already delivered.
+- **The pieces.** A return holds its pieces until it is rejected, withdrawn or closed. An order has one open return at a time, and its customer
+  asks at most 3 times in 24 hours. `shipping.ask_return` decides all of it under the user's lock and the order's row in `order_facts`.
+- **What was bought and paid** comes from `Orders::find_order`. A store that is away or does not know the method is a 503, never a refusal.
+- **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted` or `received`. A partial refund stops none.
+- **Another user's order or return** is the same `NotFound` as an unknown one.
+- **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Nothing writes
+  `return_refunds` and `return_refund_lines` yet: they are for the operator's refund of a return.
+
 ### Stock
 
 An ERP-fed product's level comes only through `CatalogFeed::set_stock`; a sale is counted as committed until the ERP's
@@ -546,6 +566,7 @@ a boot, in this order:
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns order mail on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many order mails the whole deployment sends in an hour, a whole number from 1; the others wait. Another value fails startup. |
+| `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -590,13 +611,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
+  | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | Reviews | `opinions.myReview` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
-  Add `shipping.getMyShipment` only once every gateway, store and shipping process runs the release that has it, and
+  Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
   `opinions.myReview` only once every gateway and opinions process does.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
@@ -675,7 +697,8 @@ masked (SWG-525).
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
   user's addresses, those of the orders with their emails and languages and those of the address book, and the user's
-  mail jobs; shipment status rows stay (`modules/shipping/src/lib.rs:1-5`).
+  mail jobs, and the note and the operator's texts of the user's returns; shipment status rows stay, and so do a
+  return's lines, states and amounts (`modules/shipping/src/lib.rs:1-5`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
