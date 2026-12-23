@@ -80,13 +80,17 @@ pub(crate) const FIELD_STRIPE_WEBHOOK: &str = "webhook_secret";
 
 const FILTER_SOURCE: &str = "source";
 const FILTER_OFFER: &str = "offer";
+const FILTER_CUSTOMER: &str = "customer";
+const CUSTOMER_WAITS: &str = "waits";
 const OFFER_STATES: [&str; 3] = ["active", "inactive", "retired"];
 
 const PAGE_SIZE: usize = 25;
 const LIST_CAP: i64 = 100;
 
-const WAIT_NOTE: &str = "Wait records nothing: the order stays in the queue until it is handled by hand (restocked, \
-                         refunded by payment ref, or refunded automatically after STORE_AUTO_REFUND_AFTER).";
+const WAIT_NOTE: &str =
+    "An order marked out of stock stays in the queue until its money is refunded in full. A customer \
+                         who asks for the money back is refunded without an operator. A customer's choice to wait is \
+                         shown on the order, and the automatic refund after STORE_AUTO_REFUND_AFTER skips it.";
 const ERP_NOTE: &str = "ERP products come from the sync and cannot be edited here; their price, active flag and stock \
                         level follow the ERP. Skipped invalid ERP products are listed on the ERP page.";
 const SECRET_NOTE: &str =
@@ -339,7 +343,7 @@ pub(crate) fn manifest() -> Manifest {
                 "Orders, the attention queue and refunds by payment ref.",
                 Vec::new(),
                 &[ORDERS, PARTIALS, MISMATCHES, REFUNDS],
-                &[],
+                &[FILTER_CUSTOMER],
             ),
             page(
                 DELIVERY_PAGE,

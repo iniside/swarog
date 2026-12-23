@@ -499,6 +499,13 @@ impl StoreAdmin {
                 Some(n.max(0) as u64)
             }
         };
+        // The portal draws no banner over an empty table, and before the first code the warning matters most.
+        if total == Some(0) {
+            return Ok(PanelBody::new(Primitive::Empty {
+                title: "No promo codes yet".to_string(),
+                detail: PROMO_NOTE.to_string(),
+            }));
+        }
         let table = DataTable {
             columns: vec![
                 column("code", "Code", CellKind::Mono, Align::Left),

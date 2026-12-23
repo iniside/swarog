@@ -581,7 +581,7 @@ checkout with the total shown, sets the address with the email and begins the pa
 
   | Mail | After | Says | Not sent |
   |---|---|---|---|
-  | `paid` | `store.order_paid` | The lines with quantities and amounts, the delivery with its price, the total | Once the payment was refunded or charged back; it waits while a refund is in progress |
+  | `paid` | `store.order_paid` | The lines with quantities and amounts, the delivery with its price, the total. With a promo code the lines are at list prices and one row says what the code took off | Once the payment was refunded or charged back; it waits while a refund is in progress |
   | `shipped` | The first `shipped` status; a corrected tracking number sends nothing | The tracking number, when there is one | Once the payment was refunded or charged back |
   | `delivered` | The `delivered` status | That the order is marked as delivered | Once the payment was refunded or charged back |
   | `refunded` | `store.order_refunded`, never a chargeback | The total, and that the bank may take a few days | For an order without a shipment, which has no email |
@@ -658,6 +658,8 @@ not know. The store decides under the order's lock.
   amount and currency of each such payment and whether it is `held`, `asked` back or `returned`. `store.mismatch_returns` keeps it
   after the mismatch is cleared; one that an older store process cleared without a refund job is not listed.
 - **A second payment of a paid order** stays with the operator.
+- **On the Orders page** an order shows the choice and its time, the "Customer: waits" filter lists the `paid` orders whose customer
+  waits, and a mismatch the customer asked back says so. The refund buttons stay.
 
 #### Partial refunds
 

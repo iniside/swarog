@@ -344,6 +344,27 @@ async fn a_removal_that_could_mean_something_else_is_refused_and_removes_nothing
     drop_database(&shared, &database, pool).await;
 }
 
+/// The portal hides a banner over an empty table, so before the first code the warning is the panel's own text.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_warning_is_on_the_page_before_the_first_code() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let svc = service(&pool).await;
+    let a = admin(&svc, &pool, None);
+
+    let body = a.panel(query(PROMO, None, None)).await.unwrap();
+    let Primitive::Empty { detail, .. } = body.primitive else {
+        panic!("expected an empty panel, got {body:?}");
+    };
+    assert_eq!(detail, PROMO_NOTE);
+    let new = promo_actions().into_iter().find(|x| x.id == NEW_PROMO).unwrap();
+    assert!(new.when_empty, "the button stays on the empty page");
+
+    drop(a);
+    drop(svc);
+    drop_database(&shared, &database, pool).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_list_says_each_state_and_is_paged_by_code() {
     let Some(shared) = test_pool().await else { return };

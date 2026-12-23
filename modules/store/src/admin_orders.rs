@@ -30,6 +30,15 @@ fn reason_tone(reason: &str) -> Tone {
     }
 }
 
+/// Only a paid order's customer still waits; the choice stays on the order after it.
+fn choice_label(choice: &str, state: &str) -> &'static str {
+    match (choice, state) {
+        ("wait", "paid") => "customer waits",
+        ("wait", _) => "customer chose to wait",
+        _ => "customer asked for money back",
+    }
+}
+
 pub(super) fn order_item(item: Option<&str>) -> Result<&str, Error> {
     item.filter(|s| !s.is_empty())
         .ok_or_else(|| Error::invalid("store: this action needs an order"))
@@ -117,6 +126,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
               WHERE a.order_id = o.id ORDER BY a.since, a.reason) AS sinces, \
        EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id) AS has_mismatch, \
        n.number, d.name_en AS delivery_name, d.price AS delivery_price, \
+       sc.choice, to_char(sc.chosen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS chosen_at, \
        (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id) AS lines_total, \
        CASE WHEN o.state = 'pending' AND o.expires_at > now() \
             THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END AS payable_until, \
@@ -134,6 +144,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
   LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
   LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
+  LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
  WHERE CASE $1 WHEN 'attention' THEN EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = o.id) \
                WHEN 'closed' THEN o.state IN ('refunded', 'chargeback', 'cancelled') \
                ELSE o.state = $1 END \
@@ -141,6 +152,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
         OR EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id AND m.payment_ref ILIKE $2)) \
    AND ($3::text IS NULL OR (o.created_at, o.id) < \
         (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
+   AND (NOT $5 OR (o.state = 'paid' AND sc.choice = 'wait')) \
  ORDER BY o.created_at DESC, o.id DESC LIMIT $4";
 
 #[derive(sqlx::FromRow)]
@@ -160,6 +172,9 @@ struct OrderRow {
     delivery_name: Option<String>,
     delivery_price: Option<i64>,
     lines_total: Option<i64>,
+    /// The row of `store.stock_choices`, which outlives a refund.
+    choice: Option<String>,
+    chosen_at: Option<String>,
     payable_until: Option<String>,
     code: Option<String>,
     code_percent: Option<i32>,
@@ -172,11 +187,24 @@ struct OrderRow {
 
 const MISMATCHES_SQL: &str = "\
 SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, o.total, o.currency, \
-       to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), count(*) OVER () \
+       to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
+       to_char(r.asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), count(*) OVER () \
   FROM store.payment_mismatches m JOIN store.orders o ON o.id = m.order_id \
+  LEFT JOIN store.mismatch_returns r ON r.provider = m.provider AND r.payment_ref = m.payment_ref \
  ORDER BY m.created_at DESC, m.provider, m.payment_ref LIMIT $1";
 
-type MismatchRow = (String, String, String, i64, String, i64, String, String, i64);
+type MismatchRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
+    i64,
+);
 
 const MISMATCH_SQL: &str = "\
 SELECT order_id, amount, currency FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2";
@@ -225,6 +253,11 @@ impl StoreAdmin {
         };
         let tab = TABS[selected].0;
         let needle = search(req);
+        let waiting = match param(req, FILTER_CUSTOMER) {
+            None => false,
+            Some(CUSTOMER_WAITS) => true,
+            Some(other) => return Err(Error::invalid(format!("store: unknown customer filter {other:?}"))),
+        };
         let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(ORDER_COUNTS_SQL)
             .fetch_one(&self.svc.pool)
             .await
@@ -235,6 +268,7 @@ impl StoreAdmin {
             .bind(needle.as_deref())
             .bind(req.cursor.as_deref())
             .bind(PAGE_SIZE as i64 + 1)
+            .bind(waiting)
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
@@ -275,9 +309,13 @@ impl StoreAdmin {
             page: PageInfo {
                 next_cursor,
                 size: PAGE_SIZE as u32,
-                total: needle.is_none().then(|| counts[selected].max(0) as u64),
+                total: (needle.is_none() && !waiting).then(|| counts[selected].max(0) as u64),
             },
-            filters: Vec::new(),
+            filters: vec![FilterDef {
+                key: FILTER_CUSTOMER.to_string(),
+                label: "Customer".to_string(),
+                kind: FilterKind::Select(vec![CUSTOMER_WAITS.to_string()]),
+            }],
             search_placeholder: Some("Order id or number, user or payment ref".to_string()),
             selectable: false,
         };
@@ -293,7 +331,7 @@ impl StoreAdmin {
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let total = rows.first().map_or(0, |r| r.8);
+        let total = rows.first().map_or(0, |r| r.9);
         let table = DataTable {
             columns: vec![
                 column("payment", "Payment", CellKind::Ref, Align::Left),
@@ -305,7 +343,7 @@ impl StoreAdmin {
             rows: rows
                 .into_iter()
                 .map(
-                    |(provider, payment_ref, order_id, amount, currency, total, order_currency, seen, _)| {
+                    |(provider, payment_ref, order_id, amount, currency, total, order_currency, seen, asked, _)| {
                         let why = if amount == total && currency == order_currency {
                             "the order was paid by another payment".to_string()
                         } else {
@@ -315,13 +353,20 @@ impl StoreAdmin {
                                 money(total, &order_currency)
                             )
                         };
+                        let mut why = text(CellKind::Text, why);
+                        if let Some(at) = asked {
+                            why.more.extend([
+                                toned(CellKind::Badge, "customer asked for it back", Some(Tone::Warn)),
+                                text(CellKind::Time, format!("asked {at}")),
+                            ]);
+                        }
                         Row {
                             entity: None,
                             cells: vec![
                                 text(CellKind::Ref, format!("{provider}:{payment_ref}")),
                                 text(CellKind::Mono, order_id),
                                 text(CellKind::Mono, money(amount, &currency)),
-                                text(CellKind::Text, why),
+                                why,
                                 text(CellKind::Time, seen),
                             ],
                             highlight: false,
@@ -536,6 +581,8 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         delivery_name,
         delivery_price,
         lines_total,
+        choice,
+        chosen_at,
         payable_until,
         code,
         code_percent,
@@ -572,20 +619,27 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         (Some(name), Some(price)) => text(CellKind::Text, format!("{name}, {}", money(price, &currency))),
         _ => dash(),
     };
-    let mut attention = if reasons.is_empty() {
-        dash()
-    } else {
-        let mut cells = reasons.iter().zip(&sinces).flat_map(|(reason, since)| {
+    let mut cells: Vec<Cell> = reasons
+        .iter()
+        .zip(&sinces)
+        .flat_map(|(reason, since)| {
             [
                 toned(CellKind::Badge, reason.replace('_', " "), Some(reason_tone(reason))),
                 text(CellKind::Time, format!("since {since}")),
             ]
-        });
-        let first = cells.next().unwrap_or_else(dash);
-        Cell {
-            more: cells.collect(),
-            ..first
-        }
+        })
+        .collect();
+    if let (Some(choice), Some(at)) = (choice, chosen_at) {
+        cells.extend([
+            toned(CellKind::Badge, choice_label(&choice, &state), Some(Tone::Info)),
+            text(CellKind::Time, format!("chosen {at}")),
+        ]);
+    }
+    let mut cells = cells.into_iter();
+    let first = cells.next().unwrap_or_else(dash);
+    let mut attention = Cell {
+        more: cells.collect(),
+        ..first
     };
     attention.more.extend(handled.map(|h| text(CellKind::Text, h)));
     let mut actions = Vec::new();
@@ -634,3 +688,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         ],
     }
 }
+
+#[cfg(test)]
+#[path = "admin_orders_tests.rs"]
+mod tests;
