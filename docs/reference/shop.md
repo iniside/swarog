@@ -612,9 +612,10 @@ The same setting turns it on. When `store` first marks a paid order `out_of_stoc
 product is short, not which one, and that the customer can wait or have all the money back, with the link to the order page.
 
 - **Not sent**, as checked when the mail goes out: once the order was sent, delivered, refunded or charged back, its shipment was cancelled,
-  the customer has chosen, or a refund was asked for. A refund that failed is seen by the reason `refund_failed`, and so is any other open refund
-  problem of the order, for which the mail is held too. Not seen are a partial refund still on its way and a parked refund the operator has
-  marked as settled: such an order is mailed, and the store then refuses the choice.
+  the customer has chosen, or `open_stock_choices` of the order is empty (**What the customer chooses**). The job is then `closed` for good,
+  also when a choice opens again later. An order whose choices are open again after a failed refund, when the mail goes out, still gets its one mail.
+  An older `store` does not send that field: then a refund that was asked for, a part already refunded or the reason `refund_failed` closes the job, and a partial
+  refund on its way or a parked refund the operator has marked as settled is not seen.
 - **The hourly limit** is the one of the other mails, so one stock drop can delay them and these by hours.
 - **Upgrade order.** An older `store` marks orders without the event, and those are never mailed; an older `shipping` does not read it, and a
   newer one started within 30 days reads what it missed. The text sends the customer to the page only if the page shows the choice, so the mail
@@ -673,6 +674,10 @@ not know. The store decides under the order's lock. The customer's own operation
 - **On the order.** `stock_choice` holds the decision, its time and a revision (`store.stock_choices`). `mismatched_payments` lists the
   amount and currency of each such payment and whether it is `held`, `asked` back or `returned`. `store.mismatch_returns` keeps it
   after the mismatch is cleared; one that an older store process cleared without a refund job is not listed.
+- **What is open now.** `open_stock_choices` of an order lists which of `wait` and `refund` the store would newly take: both, only
+  `refund` after `wait`, or none. It is there, maybe empty, for a `paid` order marked `out_of_stock`, and absent for any other order and
+  from an older store. One function, `store.stock_choice_answers`, serves the field and the decision under the lock. The store does not
+  know of a sent parcel, so `shipping` can still refuse an open choice.
 - **A second payment of a paid order** stays with the operator.
 - **On the Orders page** an order shows the choice and its time, the "Customer: waits" filter lists the `paid` orders whose customer
   waits, and a mismatch the customer asked back says so. The refund buttons stay.

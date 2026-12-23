@@ -46,6 +46,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         refunded_in_parts: None,
         code: None,
         stock_choice: None,
+        open_stock_choices: None,
         mismatched_payments: Vec::new(),
     }
 }

@@ -225,7 +225,15 @@ async fn a_whole_refund_is_refused_beside_a_partial_one_until_it_failed() {
     short_since(&pool, &o.id, "3 hours").await;
     let before = order(s.svc(), &o.id).await;
     let refund = asked(&s, &ask(&o, &[(0, 1)], UNIT, 0)).await;
-    assert_eq!(order(s.svc(), &o.id).await, before, "the order reads as it did");
+    let closed = Order {
+        open_stock_choices: Some(Vec::new()),
+        ..before
+    };
+    assert_eq!(
+        order(s.svc(), &o.id).await,
+        closed,
+        "nothing but the customer's choice changes"
+    );
 
     for state in ["pending", "sent", "parked", "done"] {
         set_state(&pool, &refund, state).await;

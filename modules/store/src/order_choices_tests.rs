@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use opsapi::Identity;
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 use storeapi::{
     MismatchState, MismatchedPayment, Order, OrderProblems, OrderState, ProblemAnswer, ProblemChoice, ProblemRefusal,
     StockDecision,
@@ -13,6 +13,8 @@ use storeapi::{
 use storeevents::RefundReason;
 use testdb::test_pool;
 
+use super::CHOOSE_FOR_SHORT_SQL;
+use crate::order_read::load_order_on;
 use crate::order_tests::{fed_product, level, line, order, payment, user, wired, Wired};
 use crate::orders::cancel_expired_on;
 use crate::partial_refunds::PartialRefundRequest;
@@ -293,8 +295,135 @@ async fn only_a_paid_order_short_of_stock_takes_a_stock_choice() {
             k.refused(b, choice, why).await;
         }
         assert!(k.jobs(b).await.is_empty(), "{why:?}");
-        assert_eq!(k.read(b).await.stock_choice, None);
+        let read = k.read(b).await;
+        assert_eq!((read.stock_choice, read.open_stock_choices), (None, None));
     }
+    k.close().await;
+}
+
+/// Every refund that can stand beside an order, as the statement that makes it: `$1` is the order, `$2` its payment.
+const REFUNDS: [&str; 13] = [
+    "SELECT $1::text, $2::text",
+    "INSERT INTO store.payment_jobs (kind, order_id, provider, ref, state) VALUES ('refund', $1, 'bank', $2, 'pending')",
+    "INSERT INTO store.payment_jobs (kind, order_id, provider, ref, state) VALUES ('refund', $1, 'bank', $2, 'parked')",
+    "INSERT INTO store.payment_jobs (kind, order_id, provider, ref, state) VALUES ('refund', $1, 'bank', $2, 'done')",
+    "INSERT INTO store.partial_refunds (request_key, order_id, provider, payment_ref, lines_amount, delivery_amount, \
+     currency, state) VALUES ('open-' || $1, $1, 'bank', $2, 10, 0, 'PLN', 'pending')",
+    "INSERT INTO store.partial_refunds (request_key, order_id, provider, payment_ref, lines_amount, delivery_amount, \
+     currency, state) VALUES ('open-' || $1, $1, 'bank', $2, 10, 0, 'PLN', 'sent')",
+    "INSERT INTO store.partial_refunds (request_key, order_id, provider, payment_ref, lines_amount, delivery_amount, \
+     currency, state) VALUES ('open-' || $1, $1, 'bank', $2, 10, 0, 'PLN', 'parked')",
+    "INSERT INTO store.partial_refunds (request_key, order_id, provider, payment_ref, lines_amount, delivery_amount, \
+     currency, state) VALUES ('open-' || $1, $1, 'bank', $2, 10, 0, 'PLN', 'done')",
+    "INSERT INTO store.partial_refunds (request_key, order_id, provider, payment_ref, lines_amount, delivery_amount, \
+     currency, state) VALUES ('open-' || $1, $1, 'bank', $2, 10, 0, 'PLN', 'failed')",
+    "INSERT INTO store.returned_payments (provider, payment_ref, order_id, reversal_ref, state) \
+     VALUES ('bank', $2, $1, 're', 'open')",
+    "INSERT INTO store.returned_payments (provider, payment_ref, order_id, reversal_ref, state) \
+     VALUES ('bank', $2, $1, 're', 'unclear')",
+    "INSERT INTO store.returned_payments (provider, payment_ref, order_id, reversal_ref, state) \
+     VALUES ('bank', $2, $1, 're', 'settled')",
+    "INSERT INTO store.returned_payments (provider, payment_ref, order_id, reversal_ref, state, outside_amount) \
+     VALUES ('bank', $2, $1, 're', 'settled', 10)",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_offers_exactly_the_choices_the_store_would_newly_take() {
+    let Some(k) = Kit::new().await else { return };
+    let b = k.short().await;
+    let who = b.who.user_id().unwrap();
+    let mut offers = 0;
+    for state in ["pending", "paid", "fulfilled", "refunded", "chargeback", "cancelled"] {
+        for short in [true, false] {
+            for chosen in [None, Some("wait"), Some("refund")] {
+                for refund in REFUNDS {
+                    let case = format!("{state}, short {short}, chosen {chosen:?}, {refund}");
+                    let mut tx = k.pool.begin().await.unwrap();
+                    sqlx::query("UPDATE store.orders SET state = $2 WHERE id = $1")
+                        .bind(&b.id)
+                        .bind(state)
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    sqlx::query("DELETE FROM store.order_attention WHERE order_id = $1 AND NOT $2")
+                        .bind(&b.id)
+                        .bind(short)
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    sqlx::query(
+                        "INSERT INTO store.stock_choices (order_id, choice, chosen_at) \
+                         SELECT $1, $2, now() WHERE $2::text IS NOT NULL",
+                    )
+                    .bind(&b.id)
+                    .bind(chosen)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                    sqlx::query(refund)
+                        .bind(&b.id)
+                        .bind(&b.fact.payment_ref)
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+
+                    let read = load_order_on(&mut tx, &b.id).await.unwrap().unwrap();
+                    let mut taken = Vec::new();
+                    for (choice, decision) in [("wait", StockDecision::Wait), ("refund", StockDecision::Refund)] {
+                        let mut attempt = tx.begin().await.unwrap();
+                        let said: String = sqlx::query_scalar(CHOOSE_FOR_SHORT_SQL)
+                            .bind(&b.id)
+                            .bind(who)
+                            .bind(choice)
+                            .fetch_one(&mut *attempt)
+                            .await
+                            .unwrap();
+                        attempt.rollback().await.unwrap();
+                        if said == "accepted" && chosen != Some(choice) {
+                            taken.push(decision);
+                        }
+                    }
+                    offers += taken.len();
+                    let told = (state == "paid" && short).then(|| taken.clone());
+                    assert_eq!(read.open_stock_choices, told, "{case}");
+                    assert!(told.is_some() || taken.is_empty(), "{case}");
+                    tx.rollback().await.unwrap();
+                }
+            }
+        }
+    }
+    // Nothing standing, a failed part and a settled report without money: both choices, or one after a wait.
+    assert_eq!(offers, 3 * (2 + 1));
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_listed_order_tells_its_own_open_choices_and_the_rule_runs_inside_the_lists_statement() {
+    let Some(k) = Kit::new().await else { return };
+    let (waits, open, whole) = (k.short().await, k.short().await, k.paid().await);
+    k.accepted(&waits, ProblemChoice::Wait).await;
+    sqlx::query("UPDATE store.orders SET user_id = $1")
+        .bind(open.who.user_id().unwrap())
+        .execute(&k.pool)
+        .await
+        .unwrap();
+    let mine = k.svc().my_orders(open.who.clone(), String::new(), 0).await.unwrap();
+    assert_eq!(mine.items.len(), 3);
+    for (b, told) in [
+        (&waits, Some(vec![StockDecision::Refund])),
+        (&open, Some(vec![StockDecision::Wait, StockDecision::Refund])),
+        (&whole, None),
+    ] {
+        let listed = mine.items.iter().find(|o| o.id == b.id).unwrap();
+        assert_eq!(listed.open_stock_choices, told);
+        assert_eq!(*listed, k.read(b).await);
+    }
+    let plan: Vec<String> = sqlx::query_scalar("EXPLAIN SELECT s.choice FROM store.stock_choice_answers('o') s")
+        .fetch_all(&k.pool)
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    assert!(!plan.contains("Function Scan"), "the rule is inlined:\n{plan}");
     k.close().await;
 }
 
@@ -325,12 +454,16 @@ async fn waiting_can_become_the_money_back_and_the_money_back_is_final() {
     let Some(k) = Kit::new().await else { return };
     let b = k.short().await;
     let before = k.read(&b).await;
+    let both = vec![StockDecision::Wait, StockDecision::Refund];
+    assert_eq!(before.open_stock_choices, Some(both.clone()));
 
     let waits = k.accepted(&b, ProblemChoice::Wait).await;
     let choice = waits.stock_choice.clone().unwrap();
     assert_eq!((choice.decision, choice.revision), (StockDecision::Wait, 1));
+    assert_eq!(waits.open_stock_choices, Some(vec![StockDecision::Refund]));
     let unchosen = Order {
         stock_choice: None,
+        open_stock_choices: Some(both),
         ..waits.clone()
     };
     assert_eq!(unchosen, before, "a choice changes nothing else of the order");
@@ -342,6 +475,7 @@ async fn waiting_can_become_the_money_back_and_the_money_back_is_final() {
     assert_eq!((choice.decision, choice.revision), (StockDecision::Refund, 2));
     assert!(choice.chosen_at > waits.stock_choice.unwrap().chosen_at);
     assert_eq!((asked.state, asked.total), (OrderState::Paid, before.total));
+    assert_eq!(asked.open_stock_choices, Some(Vec::new()));
     assert!(asked.refund_requested_at.is_some());
     assert_eq!(
         k.job_states(&b).await,
@@ -446,6 +580,7 @@ async fn a_partial_refund_that_stands_or_money_returned_outside_refuses_the_choi
             .unwrap();
         k.refused(&b, ProblemChoice::Wait, ProblemRefusal::RefundBegun).await;
         k.refused(&b, ProblemChoice::Refund, ProblemRefusal::RefundBegun).await;
+        assert_eq!(k.read(&b).await.open_stock_choices, Some(Vec::new()), "{state}");
     }
     sqlx::query("UPDATE store.partial_refunds SET state = 'failed' WHERE order_id = $1")
         .bind(&b.id)

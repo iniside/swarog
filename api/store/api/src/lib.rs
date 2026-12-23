@@ -220,6 +220,11 @@ pub struct Order {
     /// after the order was refunded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_choice: Option<StockChoice>,
+    /// The stock choices the store would newly take from the customer now: a recorded one is not among them, nor is
+    /// any once a refund stands. It does not know of a sent parcel: `shipping` decides about that. Present, though it may be empty,
+    /// for a paid order marked `out_of_stock`; absent for any other and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_stock_choices: Option<Vec<StockDecision>>,
     /// The payments that came for the order and did not pay it, in the order they came; those given back too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mismatched_payments: Vec<MismatchedPayment>,

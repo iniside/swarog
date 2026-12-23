@@ -32,11 +32,35 @@ CREATE TABLE IF NOT EXISTS store.mismatch_returns (
 /// In both `choose_*` functions what is checked is read after the lock, in statements of their own: a snapshot
 /// older than it misses what its holder committed.
 pub(crate) const ORDER_CHOICES_FUNCTIONS_DDL: &str = r#"
+-- What each choice for a paid order short of stock would be answered: NULL when it would be newly taken.
+CREATE OR REPLACE FUNCTION store.stock_choice_answers(p_order text) RETURNS TABLE (choice text, answer text)
+LANGUAGE sql STABLE AS $fn$
+	SELECT k.choice,
+	       CASE WHEN c.choice = k.choice THEN 'accepted'
+	            WHEN c.choice = 'refund' THEN 'refund_chosen'
+	            WHEN o.state = 'chargeback' THEN 'charged_back'
+	            WHEN o.state = 'refunded' THEN 'refund_begun'
+	            WHEN o.state = 'fulfilled' THEN 'fulfilled'
+	            WHEN o.state <> 'paid' THEN 'not_paid'
+	            WHEN NOT EXISTS (SELECT 1 FROM store.order_attention a
+	                              WHERE a.order_id = o.id AND a.reason = 'out_of_stock') THEN 'not_short'
+	            WHEN EXISTS (SELECT 1 FROM store.payment_jobs j
+	                          WHERE j.kind = 'refund' AND j.provider = o.paid_provider AND j.ref = o.payment_ref)
+	              OR EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.order_id = o.id AND r.state <> 'failed')
+	              OR EXISTS (SELECT 1 FROM store.returned_payments t
+	                          WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref
+	                            AND (t.state <> 'settled' OR t.outside_amount > 0)) THEN 'refund_begun' END
+	  FROM store.orders o
+	 CROSS JOIN (VALUES ('wait'::text), ('refund'::text)) k (choice)
+	  LEFT JOIN store.stock_choices c ON c.order_id = o.id
+	 WHERE o.id = p_order
+$fn$;
+
 CREATE OR REPLACE FUNCTION store.choose_for_short_order(p_order text, p_user text, p_choice text) RETURNS text
 LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
 	v_order  store.orders%ROWTYPE;
-	v_old    text;
+	v_answer text;
 	v_queued text;
 BEGIN
 	SELECT o.* INTO v_order FROM store.orders o WHERE o.id = p_order AND o.user_id = p_user FOR NO KEY UPDATE;
@@ -44,32 +68,9 @@ BEGIN
 		RETURN 'no_order';
 	END IF;
 
-	SELECT c.choice INTO v_old FROM store.stock_choices c WHERE c.order_id = p_order;
-	IF v_old = p_choice THEN
-		RETURN 'accepted';
-	ELSIF v_old = 'refund' THEN
-		RETURN 'refund_chosen';
-	END IF;
-
-	IF v_order.state = 'chargeback' THEN
-		RETURN 'charged_back';
-	ELSIF v_order.state = 'refunded' THEN
-		RETURN 'refund_begun';
-	ELSIF v_order.state = 'fulfilled' THEN
-		RETURN 'fulfilled';
-	ELSIF v_order.state <> 'paid' THEN
-		RETURN 'not_paid';
-	END IF;
-	IF NOT EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = p_order AND a.reason = 'out_of_stock') THEN
-		RETURN 'not_short';
-	END IF;
-	IF EXISTS (SELECT 1 FROM store.payment_jobs j
-	            WHERE j.kind = 'refund' AND j.provider = v_order.paid_provider AND j.ref = v_order.payment_ref)
-	   OR EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.order_id = p_order AND r.state <> 'failed')
-	   OR EXISTS (SELECT 1 FROM store.returned_payments t
-	               WHERE t.provider = v_order.paid_provider AND t.payment_ref = v_order.payment_ref
-	                 AND (t.state <> 'settled' OR t.outside_amount > 0)) THEN
-		RETURN 'refund_begun';
+	SELECT s.answer INTO v_answer FROM store.stock_choice_answers(p_order) s WHERE s.choice = p_choice;
+	IF v_answer IS NOT NULL THEN
+		RETURN v_answer;
 	END IF;
 
 	IF p_choice = 'refund' THEN

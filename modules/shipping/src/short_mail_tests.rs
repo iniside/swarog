@@ -125,7 +125,7 @@ async fn an_order_marked_twice_is_mailed_once_in_its_language() {
     drop_database(&shared, database, pool).await;
 }
 
-/// The order as store has it, and why it is not told of its choices.
+/// The order as an older store has it, and why it is not told of its choices.
 fn not_told(id: &str, owner: &Identity) -> Vec<(Order, &'static str)> {
     let order = || short(id, owner);
     let state = |state| Order { state, ..order() };
@@ -197,6 +197,46 @@ async fn what_happened_since_the_mark_is_checked_when_the_mail_goes_out() {
         assert_eq!(job(&pool, &id).await, is("closed", reason));
         assert!(mails(&pool, &id).await.is_empty());
     }
+    drop_database(&shared, database, pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_open_choices_of_store_decide_and_not_the_marks() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let k = mailing(&pool).await;
+    let owner = user();
+    let failed = |id: &str, open| Order {
+        attention: vec![
+            attention(AttentionReason::OutOfStock),
+            attention(AttentionReason::RefundFailed),
+        ],
+        open_stock_choices: open,
+        ..short(id, &owner)
+    };
+
+    let open_again = waiting(&k, &owner, None).await;
+    let both = vec![StockDecision::Wait, StockDecision::Refund];
+    answer(&k, failed(&open_again, Some(both)));
+    drain(&k).await;
+    assert_eq!(mails(&pool, &open_again).await.len(), 1);
+    assert_eq!(job(&pool, &open_again).await, Some(("sent".into(), None)));
+
+    // A partial refund on its way shows in no other field of the order.
+    let closed = waiting(&k, &owner, None).await;
+    let begun = Order {
+        open_stock_choices: Some(Vec::new()),
+        ..short(&closed, &owner)
+    };
+    answer(&k, begun);
+    drain(&k).await;
+    assert_eq!(job(&pool, &closed).await, is("closed", "no choice is open"));
+    assert!(mails(&pool, &closed).await.is_empty());
+
+    let older_store = waiting(&k, &owner, None).await;
+    answer(&k, failed(&older_store, None));
+    drain(&k).await;
+    assert_eq!(job(&pool, &older_store).await, is("closed", "a refund was asked for"));
     drop_database(&shared, database, pool).await;
 }
 

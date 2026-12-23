@@ -35,7 +35,12 @@ const ORDERS_SQL: &str = concat!(
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
     ts!("sc.chosen_at"),
-    " AS stock_chosen_at, mp.amounts AS mismatch_amounts, mp.currencies AS mismatch_currencies, \
+    " AS stock_chosen_at, \
+       CASE WHEN o.state = 'paid' AND EXISTS (SELECT 1 FROM store.order_attention oa \
+                                               WHERE oa.order_id = o.id AND oa.reason = 'out_of_stock') \
+            THEN ARRAY(SELECT s.choice FROM store.stock_choice_answers(o.id) s WHERE s.answer IS NULL \
+                        ORDER BY s.choice DESC) END AS open_stock_choices, \
+       mp.amounts AS mismatch_amounts, mp.currencies AS mismatch_currencies, \
        mp.states AS mismatch_states, ",
     ts!("o.paid_at"),
     " AS paid_at, o.paid_provider, ",
@@ -106,6 +111,7 @@ struct OrderRow {
     stock_choice: Option<String>,
     stock_choice_revision: Option<i64>,
     stock_chosen_at: Option<String>,
+    open_stock_choices: Option<Vec<String>>,
     mismatch_amounts: Option<Vec<i64>>,
     mismatch_currencies: Option<Vec<String>>,
     mismatch_states: Option<Vec<String>>,
@@ -244,6 +250,10 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
                 revision,
             }),
         };
+        let open_stock_choices = row
+            .open_stock_choices
+            .map(|open| open.iter().map(|choice| parse_decision(choice)).collect())
+            .transpose()?;
         let mismatched_payments = mismatched(
             row.mismatch_amounts.unwrap_or_default(),
             row.mismatch_currencies.unwrap_or_default(),
@@ -273,6 +283,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             refunded_in_parts: row.refunded_in_parts,
             code,
             stock_choice,
+            open_stock_choices,
             mismatched_payments,
         };
         orders.insert(id, order);

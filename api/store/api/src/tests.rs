@@ -567,6 +567,7 @@ fn wire_types_round_trip() {
             chosen_at: "2026-12-20T00:09:00Z".into(),
             revision: 1,
         }),
+        open_stock_choices: Some(vec![StockDecision::Refund]),
         mismatched_payments: vec![MismatchedPayment {
             amount: 9_000,
             currency: "EUR".into(),
@@ -632,10 +633,27 @@ fn an_order_of_an_older_store_reads_without_the_later_fields() {
     assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
     assert_eq!(order.code, None);
     assert_eq!((&order.stock_choice, order.mismatched_payments.len()), (&None, 0));
+    assert_eq!(order.open_stock_choices, None);
     assert_eq!(
         serde_json::to_value(order).unwrap(),
         wire,
         "an absent field is not sent"
+    );
+}
+
+#[test]
+fn no_open_choice_is_told_apart_from_a_store_that_does_not_say() {
+    let wire = json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "paid", "currency": "PLN", "total": 100,
+        "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z", "open_stock_choices": [],
+    });
+    let mut order: Order = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(order.open_stock_choices, Some(Vec::new()));
+    assert_eq!(serde_json::to_value(&order).unwrap(), wire);
+    order.open_stock_choices = Some(vec![StockDecision::Wait, StockDecision::Refund]);
+    assert_eq!(
+        serde_json::to_value(&order).unwrap()["open_stock_choices"],
+        json!(["wait", "refund"])
     );
 }
 

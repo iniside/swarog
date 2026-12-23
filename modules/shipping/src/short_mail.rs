@@ -52,13 +52,16 @@ pub(crate) struct ClaimedShortMail {
 }
 
 /// Why store would take no choice for `order`, or needs none; `None` while the customer still has both.
-/// `refund_requested_at` does not tell of a refund that failed and waits for the operator: `RefundFailed` does.
+/// An older store does not send `open_stock_choices`. Its `refund_requested_at` does not tell of a refund that failed and
+/// waits for the operator: `RefundFailed` does.
 pub(crate) fn withheld(order: &Order) -> Option<Outcome> {
     let marked = |reason| order.attention.iter().any(|a| a.reason == reason);
     let reason = match order.state {
         OrderState::Refunded | OrderState::Chargeback => "the payment was returned",
         OrderState::Pending | OrderState::Fulfilled | OrderState::Cancelled => "the order is not waiting to be sent",
         OrderState::Paid if order.stock_choice.is_some() => "the customer has chosen",
+        OrderState::Paid if order.open_stock_choices.as_ref().is_some_and(Vec::is_empty) => "no choice is open",
+        OrderState::Paid if order.open_stock_choices.is_some() => return None,
         OrderState::Paid
             if order.refund_requested_at.is_some()
                 || order.refunded_in_parts.is_some()
