@@ -61,7 +61,9 @@ The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on wit
 address and the delivery method (`GET /store/delivery-methods`). What was given stays in this tab's session storage and is
 cleared on sign-out or a change of user. The review page orders and pays (`placeOrder.ts`): the guest, the order, its address and
 the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. That page shows
-the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. The server must list the app's
+the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. A paid order's page also asks for a return, shows each return with its
+history and the shop's texts, and withdraws one not answered yet (`src/live/ReturnsSection.tsx`); a server without the
+returns operations shows none of it. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails

@@ -23,7 +23,10 @@ export interface LiveOrder {
   payableUntil?: string;
   /** How long it could still be paid when the server answered, counted on the server's clock. */
   timeLeft?: number;
-  lines: { title: string; quantity: number; unitPrice: number }[];
+  /** `index` is the store's name for the line, which a return asks by; absent from an older server. */
+  lines: { index?: number; title: string; quantity: number; unitPrice: number }[];
+  /** What was given back by refunds of a part of the order; absent while there is none. */
+  refundedInParts?: number;
   /** The sum of the lines. */
   linesTotal: number;
   delivery?: { key: string; names: LocalText; price: number };
@@ -62,7 +65,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const { id, number, state, currency, total, payable_until: until } = body;
   const known = STATES.find((name) => name === state);
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
-  const lines = list(body.lines).map((line) => ({ title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0 }));
+  const lines = list(body.lines).map((line) => ({ index: amount(line.index), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0 }));
   const delivery = fields(body.delivery);
   const made = time(body.created_at);
   const payable = known === 'pending' && typeof until === 'string';
@@ -77,6 +80,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(payable && { payableUntil: until }),
     ...(Number.isFinite(left) && { timeLeft: left }),
     lines,
+    ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0 } }),
     createdAt: made,

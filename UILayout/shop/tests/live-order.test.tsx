@@ -122,6 +122,8 @@ class Shop {
       order.state = 'cancelled';
       return json(this.view(order));
     }
+    // A server without returns: the page shows nothing of them.
+    if (action === 'returns') return json({}, 404);
     if (action === 'shipment') {
       if (this.fail.shipment) return json({}, this.fail.shipment);
       return order.shipment ? json({ order_id: id, address: home, tracking: '', ...order.shipment }) : json({}, 404);

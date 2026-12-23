@@ -23,6 +23,7 @@ import { listPaymentProviders } from './orders';
 import type { LiveOrder } from './orders';
 import { History, Shipment, useShipment } from './OrderHistory';
 import { orderText, stateName } from './orderText';
+import { Returns } from './ReturnsSection';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
 
@@ -147,6 +148,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       <Summary order={order} />
       <History order={order} shipment={shipment.shipment ?? undefined} />
       <Shipment order={order} read={shipment} />
+      {paid && <Returns order={order} userId={userId} again={read.again} />}
       {me.status === 'ready' && me.data.guest && <p className="type-small text-muted">{x.keep(name)}</p>}
       {paid && (
         <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
@@ -328,6 +330,7 @@ function Summary({ order }: { order: LiveOrder }) {
         totalLabel={x.total}
         total={money(order.total)}
       />
+      {order.refundedInParts !== undefined && <p className="font-semibold">{x.refundedPart(money(order.refundedInParts))}</p>}
     </section>
   );
 }
