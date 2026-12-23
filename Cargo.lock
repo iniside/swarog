@@ -1235,6 +1235,8 @@ dependencies = [
  "match_module",
  "notifications",
  "notificationsapi",
+ "opinions",
+ "opinionsapi",
  "party",
  "partyapi",
  "pgpipe",
@@ -3681,6 +3683,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "edge",
+ "invisiblechars",
  "lifecycle",
  "opinionsapi",
  "opinionsrpc",
@@ -3691,6 +3694,7 @@ dependencies = [
  "testdb",
  "tokio",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]

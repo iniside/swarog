@@ -2,12 +2,17 @@
 //! reply. Nothing is public before an operator accepted exactly that version. The module requires
 //! `store`, which alone knows who received a product, and nothing requires this one.
 //!
-//! `Author::my_review` is the author's read of their own review. The tables, and the rules each
-//! writer of them keeps, are described in `schema`.
+//! `Author` is the author's side: they read, write and delete their own review, a guest like a signed-in
+//! customer. The tables, and the rules each writer of them keeps, are described in `schema`; `links`
+//! tells which texts hold a link.
 
+#[doc(hidden)]
+pub mod conformance;
+mod links;
 mod mine;
 mod schema;
 mod service;
+mod write;
 
 pub(crate) use service::Service;
 

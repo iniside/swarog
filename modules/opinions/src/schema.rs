@@ -1,5 +1,6 @@
 //! Schema `opinions`, laid out for the whole reviews plan, and the rules every writer of it keeps.
-//! Until writing a review lands, only `mine` reads these tables and nothing fills them.
+//! A writer takes the user's lock (`opinions.lock_user`), then the `reviews` row, then the totals of the
+//! product. `opinions.save_review` and `opinions.delete_review` are the author's writes.
 //!
 //! - `reviews`: one row per user and product, whatever its state. `last_version` numbers the versions
 //!   the author sent; a review deleted and written again is a new `id`, so an operator's id and version
@@ -21,7 +22,8 @@
 //! - `daily_changes`: what a user sent on `day`, the UTC date. It is no part of `reviews`, so deleting a
 //!   review does not give the day's changes back.
 //! - `product_totals`: the published reviews of a product that are not hidden, by star. The row is the
-//!   lock its totals change under, and it stays at zero reviews: `revision` never restarts.
+//!   lock its totals change under, and it stays at zero reviews: `revision` never restarts. Whoever
+//!   changes what is public calls `opinions.recount_product` in the same transaction, after the change.
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
 //!   nothing is stored for them afterwards. The sweep deletes their `reviews`, which takes the versions,
 //!   replies and checks along, and their `daily_changes`.
@@ -111,6 +113,93 @@ CREATE TABLE IF NOT EXISTS opinions.purged_users (
 );
 "#;
 
+const FUNCTIONS_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION opinions.lock_user(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT pg_advisory_xact_lock(hashtextextended('opinions.user/' || p_user, 0))
+$$;
+
+-- The totals row is locked before the count, so the count sees every change committed under it.
+CREATE OR REPLACE FUNCTION opinions.recount_product(p_product text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	INSERT INTO opinions.product_totals AS t (product_id, revision) VALUES (p_product, 1)
+	ON CONFLICT (product_id) DO UPDATE SET revision = t.revision + 1, updated_at = clock_timestamp();
+	UPDATE opinions.product_totals t
+	   SET stars_1 = c.s1, stars_2 = c.s2, stars_3 = c.s3, stars_4 = c.s4, stars_5 = c.s5
+	  FROM (SELECT count(*) FILTER (WHERE v.stars = 1) AS s1, count(*) FILTER (WHERE v.stars = 2) AS s2,
+	               count(*) FILTER (WHERE v.stars = 3) AS s3, count(*) FILTER (WHERE v.stars = 4) AS s4,
+	               count(*) FILTER (WHERE v.stars = 5) AS s5
+	          FROM opinions.reviews r
+	          JOIN opinions.review_versions v ON v.review_id = r.id AND v.state = 'published'
+	         WHERE r.product_id = p_product AND r.hidden_at IS NULL) c
+	 WHERE t.product_id = p_product;
+END;
+$$;
+
+-- o_outcome is 'saved', 'purged' or 'limit'; the other columns are set only when saved. A call that
+-- waited for the lock past midnight counts on the newer day.
+CREATE OR REPLACE FUNCTION opinions.save_review(
+	p_user text, p_product text, p_stars smallint, p_body text, p_signature text, p_language text, p_daily integer)
+RETURNS TABLE (o_outcome text, o_version bigint, o_sent_at timestamptz)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_review text;
+BEGIN
+	PERFORM opinions.lock_user(p_user);
+	IF EXISTS (SELECT 1 FROM opinions.purged_users WHERE user_id = p_user) THEN
+		o_outcome := 'purged';
+		RETURN NEXT;
+		RETURN;
+	END IF;
+	INSERT INTO opinions.daily_changes AS d (user_id, day, changes)
+	VALUES (p_user, (clock_timestamp() AT TIME ZONE 'UTC')::date, 1)
+	ON CONFLICT (user_id) DO UPDATE
+	   SET day = GREATEST(d.day, excluded.day),
+	       changes = CASE WHEN d.day < excluded.day THEN 1 ELSE d.changes + 1 END
+	 WHERE d.day < excluded.day OR d.changes < p_daily;
+	IF NOT FOUND THEN
+		o_outcome := 'limit';
+		RETURN NEXT;
+		RETURN;
+	END IF;
+	INSERT INTO opinions.reviews AS r (user_id, product_id, verified) VALUES (p_user, p_product, true)
+	ON CONFLICT (user_id, product_id) DO UPDATE SET last_version = r.last_version + 1
+	RETURNING r.id, r.last_version INTO v_review, o_version;
+	DELETE FROM opinions.review_versions WHERE review_id = v_review AND state <> 'published';
+	INSERT INTO opinions.review_versions (review_id, version, stars, body, signature, language, sent_at)
+	VALUES (v_review, o_version, p_stars, p_body, p_signature, p_language, clock_timestamp())
+	RETURNING sent_at INTO o_sent_at;
+	INSERT INTO opinions.review_checks (review_id) VALUES (v_review)
+	ON CONFLICT (review_id) DO UPDATE
+	   SET token = excluded.token, attempts = 0, next_attempt_at = excluded.next_attempt_at, last_error = NULL;
+	o_outcome := 'saved';
+	RETURN NEXT;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION opinions.delete_review(p_user text, p_product text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_review text;
+	v_public boolean;
+BEGIN
+	PERFORM opinions.lock_user(p_user);
+	SELECT id INTO v_review FROM opinions.reviews WHERE user_id = p_user AND product_id = p_product FOR UPDATE;
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
+	SELECT r.hidden_at IS NULL AND EXISTS (
+	         SELECT 1 FROM opinions.review_versions v WHERE v.review_id = r.id AND v.state = 'published')
+	  INTO v_public FROM opinions.reviews r WHERE r.id = v_review;
+	DELETE FROM opinions.reviews WHERE id = v_review;
+	IF v_public THEN
+		PERFORM opinions.recount_product(p_product);
+	END IF;
+END;
+$$;
+"#;
+
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
@@ -142,4 +231,5 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
             "opinions.purged_users_pending_idx",
             "CREATE INDEX purged_users_pending_idx ON opinions.purged_users (user_id) WHERE swept_at IS NULL",
         )
+        .sql(FUNCTIONS_DDL)
 }

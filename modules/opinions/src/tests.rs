@@ -35,21 +35,25 @@ impl Orders for NoStore {
     }
 }
 
-/// The module registered, migrated and wired; the capability it provides.
 async fn author(pool: &PgPool) -> Arc<dyn Author> {
+    author_over(pool, Arc::new(NoStore)).await
+}
+
+/// The module registered, migrated and wired over this `store`; the capability it provides.
+pub(crate) async fn author_over(pool: &PgPool, orders: Arc<dyn Orders>) -> Arc<dyn Author> {
     let ctx = Context::with_db(pool.clone());
     ctx.registry()
-        .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, Arc::new(NoStore));
+        .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders);
     let m = OpinionsModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 1);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 3);
     ctx.registry()
         .require::<dyn Author>(opinionsapi::author_rpc::REGISTRY_KEY)
 }
 
-async fn uuid(pool: &PgPool) -> String {
+pub(crate) async fn uuid(pool: &PgPool) -> String {
     sqlx::query_scalar("SELECT gen_random_uuid()::text")
         .fetch_one(pool)
         .await
@@ -101,12 +105,16 @@ fn content(version: i64) -> ReviewVersion {
     }
 }
 
-async fn forget(pool: &PgPool, user: &str) {
-    sqlx::query("DELETE FROM opinions.reviews WHERE user_id = $1")
+pub(crate) async fn forget(pool: &PgPool, user: &str) {
+    for table in ["reviews", "daily_changes", "purged_users"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM opinions.{table} WHERE user_id = $1"
+        )))
         .bind(user)
         .execute(pool)
         .await
         .unwrap();
+    }
 }
 
 #[tokio::test]

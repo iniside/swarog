@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use opinionsapi::{Author, MyReview};
+use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 use storeapi::Orders;
@@ -18,12 +18,31 @@ impl Service {
             orders: OnceLock::new(),
         }
     }
+
+    pub(crate) fn orders(&self) -> Result<&Arc<dyn Orders>, Error> {
+        self.orders
+            .get()
+            .ok_or_else(|| Error::internal("opinions: store orders are not wired"))
+    }
 }
 
 #[async_trait]
 impl Author for Service {
     async fn my_review(&self, identity: Identity, product_id: String) -> Result<Option<MyReview>, Error> {
         self.read_my_review(&identity, product_id).await
+    }
+
+    async fn save_review(
+        &self,
+        identity: Identity,
+        product_id: String,
+        review: ReviewDraft,
+    ) -> Result<SentVersion, Error> {
+        self.write_review(&identity, product_id, review).await
+    }
+
+    async fn delete_review(&self, identity: Identity, product_id: String) -> Result<(), Error> {
+        self.remove_review(&identity, product_id).await
     }
 }
 
@@ -38,7 +57,12 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> Error {
     Error::internal("opinions: database error")
 }
 
-pub(crate) fn is_uuid_text(s: &str) -> bool {
+/// The product id as `store` writes it; `None` for one of another shape.
+pub(crate) fn product_key(id: &str) -> Option<String> {
+    is_uuid_text(id).then(|| id.to_ascii_lowercase())
+}
+
+fn is_uuid_text(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {

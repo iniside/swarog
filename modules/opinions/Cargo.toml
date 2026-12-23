@@ -20,6 +20,12 @@ opinionsapi = { workspace = true }
 opinionsrpc = { workspace = true }
 # Who received a product is asked of store through its contract.
 storeapi = { workspace = true }
+# Which characters a review refuses because a reader cannot see them.
+invisiblechars = { workspace = true }
+# A link written with look-alike characters is read in its plain form.
+unicode-normalization = { workspace = true }
+# The conformance probes run their own current-thread runtime.
+tokio = { workspace = true, features = ["rt"] }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

@@ -4,21 +4,27 @@ use serde_json::json;
 use crate::*;
 
 #[test]
-fn my_review_is_a_retry_safe_read_of_the_signed_in_user() {
+fn every_operation_is_the_signed_in_users_and_only_a_save_is_not_replayed() {
     let ops = author_rpc::describe().ops;
-    assert_eq!(ops.len(), 1);
-    let op = &ops[0];
-    assert_eq!(op.method, "opinions.myReview");
-    assert_eq!(
-        (op.verb.as_str(), op.path.as_str()),
-        ("GET", "/opinions/products/{id}/mine")
-    );
-    assert_eq!(op.auth, AuthReq::User);
-    let product = op.args.iter().find(|a| a.param == "product_id").expect("product_id");
-    assert_eq!(product.source, ArgSource::Path { wildcard: "id".into() });
     let wire = author_rpc::wire_ops();
-    assert_eq!(wire.len(), 1);
-    assert_eq!(wire[0].retry_mode, RetryMode::OnceAfterReconnect);
+    let want = [
+        ("opinions.myReview", "GET", RetryMode::OnceAfterReconnect),
+        ("opinions.saveReview", "PUT", RetryMode::Never),
+        ("opinions.deleteReview", "DELETE", RetryMode::OnceAfterReconnect),
+    ];
+    assert_eq!((ops.len(), wire.len()), (want.len(), want.len()));
+    for (method, verb, retry) in want {
+        let op = ops.iter().find(|op| op.method == method).expect(method);
+        assert_eq!(
+            (op.verb.as_str(), op.path.as_str()),
+            (verb, "/opinions/products/{id}/mine")
+        );
+        assert_eq!(op.auth, AuthReq::User);
+        let product = op.args.iter().find(|a| a.param == "product_id").expect("product_id");
+        assert_eq!(product.source, ArgSource::Path { wildcard: "id".into() });
+        let wire = wire.iter().find(|op| op.method == method).expect(method);
+        assert_eq!(wire.retry_mode, retry, "{method}");
+    }
 }
 
 fn version(version: i64) -> ReviewVersion {

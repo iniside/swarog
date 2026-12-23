@@ -5,7 +5,7 @@ use opsapi::{Error, Identity};
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 
-use crate::service::{caller, internal, is_uuid_text, Service};
+use crate::service::{caller, internal, product_key, Service};
 
 macro_rules! version_columns {
     ($v:literal) => {
@@ -57,9 +57,9 @@ impl Service {
         product_id: String,
     ) -> Result<Option<MyReview>, Error> {
         let user = caller(identity, "my review")?;
-        if !is_uuid_text(&product_id) {
+        let Some(product_id) = product_key(&product_id) else {
             return Ok(None);
-        }
+        };
         let row = sqlx::query(MY_REVIEW_SQL)
             .bind(user)
             .bind(&product_id)

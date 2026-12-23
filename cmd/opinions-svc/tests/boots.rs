@@ -1,6 +1,6 @@
 //! The real opinions-svc binary against the test database: ready once it reaches the edge of its
 //! `store` peer, here a server that knows no method, it answers `opinions.myReview` over its own edge,
-//! as gateway-svc calls it.
+//! as gateway-svc calls it, and refuses a save as one to try again.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opinionsapi::Author;
-use opsapi::{Caller, Identity};
+use opinionsapi::{Author, ReviewDraft};
+use opsapi::{Caller, Identity, Status};
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -93,7 +93,7 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn opinions_svc_boots_and_answers_my_review_over_the_edge() {
+async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_ask() {
     let Some(pool) = testdb::test_pool().await else { return };
     drop(pool);
     let dir = std::env::temp_dir().join(format!("opinions-svc-boots-{}", std::process::id()));
@@ -116,8 +116,29 @@ async fn opinions_svc_boots_and_answers_my_review_over_the_edge() {
     let author = opinionsrpc::author_rpc::Client::new(caller);
     let nobody = Identity::user("00000000-0000-4000-8000-0000000000aa".to_string());
     let product = "00000000-0000-4000-8000-0000000000bb".to_string();
-    let answer = author.my_review(nobody, product).await.map_err(|e| e.msg);
+    let answer = author
+        .my_review(nobody.clone(), product.clone())
+        .await
+        .map_err(|e| e.msg);
     assert_eq!(answer, Ok(None), "log:\n{}", svc.log_text());
+    let review = ReviewDraft {
+        stars: 5,
+        text: String::new(),
+        signature: "Ann".into(),
+        language: "en".into(),
+    };
+    let refused = author
+        .save_review(nobody.clone(), product.clone(), review)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.status,
+        Status::Unavailable,
+        "{refused:?}; log:\n{}",
+        svc.log_text()
+    );
+    let answer = author.delete_review(nobody, product).await.map_err(|e| e.msg);
+    assert_eq!(answer, Ok(()), "log:\n{}", svc.log_text());
     drop(svc);
     let _ = std::fs::remove_dir_all(&dir);
 }

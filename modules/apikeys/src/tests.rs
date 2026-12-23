@@ -97,6 +97,8 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("shipping.askReturn", "user"),
         ("shipping.withdrawReturn", "user"),
         ("opinions.myReview", "user"),
+        ("opinions.saveReview", "user"),
+        ("opinions.deleteReview", "user"),
     ];
     assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
     for (method, auth) in pinned {
@@ -178,6 +180,8 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("shipping.askReturn", STOREFRONT_ONLY),
     ("shipping.withdrawReturn", STOREFRONT_ONLY),
     ("opinions.myReview", STOREFRONT_ONLY),
+    ("opinions.saveReview", STOREFRONT_ONLY),
+    ("opinions.deleteReview", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

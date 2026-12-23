@@ -259,7 +259,12 @@ notifications.markAllRead	kind	external
 notifications.markAllRead	repository	external
 notifications.markAllRead	up_to	external
 notifications.markRead	notification_id	external
+opinions.deleteReview	product_id	external
 opinions.myReview	product_id	external
+opinions.saveReview	product_id	external
+opinions.saveReview	review.language	external
+opinions.saveReview	review.signature	external
+opinions.saveReview	review.text	external
 party.accept	invite_id	external
 party.decline	invite_id	external
 party.invite	target_handle	external
