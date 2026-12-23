@@ -116,18 +116,57 @@ async fn a_started_module_drops_expired_rows_nobody_asked_for_and_keeps_the_rest
     cleanup(&pool, &run).await;
 }
 
+/// An empty database holding the admin schema, its name and a pool over it. Every sweep in the
+/// shared database takes every expired row, so a test that says which rows one sweep leaves needs
+/// its own. The caller ends with [`drop_database`].
+async fn own_database(shared: &PgPool) -> (String, PgPool) {
+    let database: String = sqlx::query_scalar("SELECT 'admin_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(shared)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database);
+    let own = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let ctx = Context::with_db(own.clone());
+    let admin = Admin::new();
+    admin.register(&ctx).unwrap();
+    admin.migrate(&ctx).await.unwrap();
+    (database, own)
+}
+
+/// No `FORCE`: the server then stops an autovacuum worker in the database itself, which
+/// `FORCE` may not do without superuser.
+async fn drop_database(shared: &PgPool, database: &str, own: PgPool) {
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+}
+
 /// Another process's sweep, or a request holding a row, is stood in for by a row lock.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sweep_passes_a_locked_row_takes_more_than_a_batch_and_repeats() {
-    let Some(pool) = test_pool().await else { return };
-    ensure_schema(&pool).await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let run = uniq("sweep-batch");
     let held = format!("{run}:held");
     form_row(&pool, &held, -2, false).await;
     let mut other = pool.begin().await.unwrap();
+    // Fails when there is no row to lock: a lock on nothing holds nothing.
     sqlx::query("SELECT 1 FROM admin.forms WHERE id = $1 FOR UPDATE")
         .bind(&held)
-        .execute(&mut *other)
+        .fetch_one(&mut *other)
         .await
         .unwrap();
     for n in 0..=BATCH {
@@ -137,8 +176,11 @@ async fn the_sweep_passes_a_locked_row_takes_more_than_a_batch_and_repeats() {
     tokio::time::timeout(Duration::from_secs(10), sweep::drain(&pool))
         .await
         .expect("the sweep must not wait for a locked row");
-    // More than one batch; another test's prune may still be committing its share.
-    gone(&pool, &format!("{run}:many-")).await;
+    assert_eq!(
+        forms_like(&pool, &format!("{run}:many-")).await,
+        0,
+        "one drain takes more than one batch"
+    );
     assert_eq!(forms_like(&pool, &held).await, 1, "the locked row is skipped");
 
     let task = sweep::spawn_every(pool.clone(), Duration::from_millis(50));
@@ -148,5 +190,5 @@ async fn the_sweep_passes_a_locked_row_takes_more_than_a_batch_and_repeats() {
     gone(&pool, &format!("{run}:later")).await;
     task.abort();
     let _ = task.await;
-    cleanup(&pool, &run).await;
+    drop_database(&shared, &database, pool).await;
 }
