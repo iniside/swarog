@@ -51,16 +51,15 @@ const en = {
     thumb: { knife: 'Chef’s knife 210', pan: 'Carbon-steel pan', axe: 'Splitting axe', bottle: 'Care oil' },
     issues: {
       stock: {
-        title: 'One item ran out after you paid',
-        body: 'The last santoku was sold in the forge shop a minute before your payment arrived. You can wait about three weeks for the next batch, or we refund that item today. The rest of the order ships as planned.',
-        item: 'Item', itemValue: 'Santoku 165', back: 'Back in stock', backValue: 'about 10 January', refund: 'Refund if you choose it',
-        wait: 'I will wait', refundAction: 'Refund this item',
+        title: 'This order may be delayed',
+        body: 'A product is short. You can wait, or take the money for the whole order back.',
+        paid: 'Paid for the order',
+        wait: 'I will wait', refundAction: 'Take the money back',
       },
       revived: {
         title: 'Your payment arrived after the order closed, so we reopened it',
         body: 'The bank took longer than the 35-minute hold. The money reached us anyway, so nothing is lost: we reserved the items again and the order goes ahead.',
         received: 'Received', when: 'Order closed at', whenValue: '14:35', reopened: 'Reopened at', reopenedValue: '14:52',
-        ok: 'Fine, carry on', cancel: 'Cancel and refund',
       },
       refund: {
         title: 'Your refund is on its way',
@@ -70,9 +69,9 @@ const en = {
       },
       mismatch: {
         title: 'The amount paid does not match the order',
-        body: 'The provider reported a payment lower than the order total. We are holding the order instead of guessing. Pay the difference or we return what arrived.',
+        body: 'The payment provider reported another amount than the order total, so the order is not paid. You can ask for this payment back.',
         expectedLabel: 'Order total', paidLabel: 'Paid', diffLabel: 'Difference',
-        payDiff: 'Pay the difference', returnMoney: 'Return my payment',
+        returnMoney: 'Ask for this payment back',
       },
       toneLabel: (tone: string) => `Tone: ${tone}`,
     },
@@ -206,16 +205,15 @@ const pl: typeof en = {
     thumb: { knife: 'Nóż szefa kuchni 210', pan: 'Patelnia ze stali węglowej', axe: 'Siekiera do łupania', bottle: 'Olej do pielęgnacji' },
     issues: {
       stock: {
-        title: 'Jeden produkt skończył się po opłaceniu zamówienia',
-        body: 'Ostatni santoku sprzedał się w sklepie przy kuźni minutę przed nadejściem płatności. Można poczekać około trzech tygodni na następną partię albo dziś zwrócimy pieniądze za ten produkt. Reszta zamówienia wyjdzie zgodnie z planem.',
-        item: 'Produkt', itemValue: 'Santoku 165', back: 'Znów dostępny', backValue: 'około 10 stycznia', refund: 'Zwrot, jeśli go wybierzesz',
-        wait: 'Poczekam', refundAction: 'Zwróć pieniądze za ten produkt',
+        title: 'To zamówienie może się opóźnić',
+        body: 'Brakuje produktu. Możesz poczekać albo odzyskać pieniądze za całe zamówienie.',
+        paid: 'Zapłacono za zamówienie',
+        wait: 'Poczekam', refundAction: 'Chcę zwrotu pieniędzy',
       },
       revived: {
         title: 'Płatność dotarła po zamknięciu zamówienia, więc je wznowiliśmy',
         body: 'Bankowi zajęło to dłużej niż 35 minut rezerwacji. Pieniądze i tak do nas dotarły, więc nic nie przepadło: ponownie zarezerwowaliśmy towar i zamówienie idzie dalej.',
         received: 'Wpłynęło', when: 'Zamknięte o', whenValue: '14:35', reopened: 'Wznowione o', reopenedValue: '14:52',
-        ok: 'W porządku, kontynuujcie', cancel: 'Anuluj i zwróć pieniądze',
       },
       refund: {
         title: 'Zwrot jest w drodze',
@@ -225,9 +223,9 @@ const pl: typeof en = {
       },
       mismatch: {
         title: 'Wpłacona kwota nie zgadza się z zamówieniem',
-        body: 'Operator zgłosił wpłatę niższą niż wartość zamówienia. Zamiast zgadywać, wstrzymujemy zamówienie. Można dopłacić różnicę albo oddamy to, co wpłynęło.',
+        body: 'Operator zgłosił inną kwotę niż wartość zamówienia, więc zamówienie nie jest opłacone. Można poprosić o zwrot tej płatności.',
         expectedLabel: 'Wartość zamówienia', paidLabel: 'Wpłacono', diffLabel: 'Różnica',
-        payDiff: 'Dopłać różnicę', returnMoney: 'Oddajcie moją wpłatę',
+        returnMoney: 'Poproś o zwrot tej płatności',
       },
       toneLabel: (tone: string) => `Ton: ${tone}`,
     },

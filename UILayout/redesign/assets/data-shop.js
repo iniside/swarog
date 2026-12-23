@@ -24,8 +24,8 @@ DATA.shop = (() => {
   const orders = [
 { id: "o-7d31", user: "NightOwl_77", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-20 18:20", note: "reservation expires in 14 min", attention: [] },
 { id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", attention: [] },
-{ id: "o-7b52", user: "kestrel", source: "erp", state: "refunded", total: 12900, currency: CUR, provider: "fake", ref: "pay_fk_8d20", at: "2026-12-19 11:05", attention: [] },
-{ id: "o-7a90", user: "Volkhv", source: "own", state: "paid", total: 10000, currency: CUR, provider: "fake", ref: "pay_fk_77c3", at: "2026-12-20 09:12", attention: [{ reason: "out_of_stock", since: "2026-12-20 09:12" }] },
+{ id: "o-7b52", user: "kestrel", source: "erp", state: "refunded", total: 12900, currency: CUR, provider: "fake", ref: "pay_fk_8d20", at: "2026-12-19 11:05", choice: "refund", chosenAt: "2026-12-20 10:10", attention: [] },
+{ id: "o-7a90", user: "Volkhv", source: "own", state: "paid", total: 10000, currency: CUR, provider: "fake", ref: "pay_fk_77c3", at: "2026-12-20 09:12", choice: "wait", chosenAt: "2026-12-20 11:40", attention: [{ reason: "out_of_stock", since: "2026-12-20 09:12" }] },
 { id: "o-79e4", user: "MiraVoss", source: "erp", state: "paid", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_5b2e", at: "2026-12-19 22:48", attention: [{ reason: "paid_after_cancel", since: "2026-12-19 23:31" }] },
 { id: "o-79a0", user: "kestrel", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-19 16:02", attention: [{ reason: "payment_mismatch", since: "2026-12-19 16:09" }] },
 { id: "o-78a7", user: "Volkhv", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_41dd", at: "2026-12-18 13:30", attention: [{ reason: "refund_failed", since: "2026-12-19 08:00" }] },
@@ -34,7 +34,7 @@ DATA.shop = (() => {
   ];
   // store.payment_mismatches: a verified payment that does not match its order (amount, currency or another payment).
   const mismatches = [
-{ provider: "fake", ref: "pay_fk_c409", order: "o-79a0", amount: 38900, currency: CUR, at: "2026-12-19 16:09", why: "amount 389.00 PLN paid, order total 489.00 PLN" },
+{ provider: "fake", ref: "pay_fk_c409", order: "o-79a0", amount: 38900, currency: CUR, at: "2026-12-19 16:09", asked: "2026-12-19 17:20", why: "amount 389.00 PLN paid, order total 489.00 PLN" },
   ];
   // store.payment_jobs kind=refund: the refund history, by payment ref.
   const refunds = [

@@ -294,7 +294,7 @@ const en = {
     steps: {
       placed: { label: 'Order placed', detail: 'KV-1008, two items' },
       paid: { label: 'Payment confirmed by Stripe', detail: 'BLIK, 489,00 zł' },
-      problem: { label: 'One item went out of stock', detail: 'We refund it or you wait three weeks for the next batch.' },
+      problem: { label: 'A product is short', detail: 'You can wait, or take the money for the whole order back.' },
       forging: { label: 'At the anvil', detail: 'The rest of the order is being finished.' },
       shipped: { label: 'Shipped', detail: 'Tracking number once it leaves.' },
     },
@@ -647,7 +647,7 @@ const pl: typeof en = {
     steps: {
       placed: { label: 'Zamówienie złożone', detail: 'KV-1008, dwie pozycje' },
       paid: { label: 'Stripe potwierdził płatność', detail: 'BLIK, 489,00 zł' },
-      problem: { label: 'Jednej pozycji zabrakło', detail: 'Zwrócimy za nią pieniądze albo poczekasz trzy tygodnie na nową partię.' },
+      problem: { label: 'Brakuje produktu', detail: 'Możesz poczekać albo odzyskać pieniądze za całe zamówienie.' },
       forging: { label: 'Przy kowadle', detail: 'Reszta zamówienia jest kończona.' },
       shipped: { label: 'Wysłane', detail: 'Numer przesyłki, gdy paczka wyjedzie.' },
     },

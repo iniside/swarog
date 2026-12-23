@@ -160,8 +160,8 @@ export function seedOrders(): Order[] {
       extra: [h(35 * MIN, 'Reservation ran out before payment', 'Rezerwacja wygasła przed płatnością', 'checkout.expired'), h(35 * MIN + 2000, 'Items returned to stock', 'Produkty wróciły na stan', 'erp.reservation_released')],
     }),
     make({
-      id: 'o-1008', customer: 'c-anna', ago: 1 * DAY, state: 'paid', ship: 'awaiting', issue: 'out_of_stock_after_payment', lines: [seedLine('chef-210-oak-forge', 1, { unavailable: true }), seedLine('care-oil-50', 1)],
-      extra: [h(3 * HOUR, 'The warehouse found one item missing', 'Magazyn nie znalazł jednego produktu', 'erp.picking_short')],
+      id: 'o-1008', customer: 'c-anna', ago: 1 * DAY, state: 'paid', ship: 'awaiting', issue: 'out_of_stock_after_payment', lines: [seedLine('chef-210-oak-forge', 1), seedLine('care-oil-50', 1)],
+      extra: [h(3 * HOUR, 'The warehouse is short of a product', 'W magazynie brakuje produktu', 'erp.picking_short')],
     }),
     make({
       id: 'o-1009', customer: 'c-anna', ago: 3 * DAY, state: 'paid', ship: 'awaiting', issue: 'late_payment_revived', method: 'blik', lines: [seedLine('fire-poker', 1), seedLine('hook-rail-40', 1)],

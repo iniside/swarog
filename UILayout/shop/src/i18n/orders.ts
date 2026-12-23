@@ -61,7 +61,6 @@ interface OrdersDict {
   qty: (n: number) => string;
   engraving: (text: string) => string;
   giftWrap: string;
-  unavailable: string;
   totals: string;
   linesTotal: string;
   discount: string;
@@ -91,11 +90,17 @@ interface OrdersDict {
   advanced: string;
   issue: {
     oosTitle: string;
-    oosBody: (items: string) => string;
+    oosBody: string;
     oosRefund: string;
     oosWait: string;
     oosWaitingTitle: string;
     oosWaitingBody: string;
+    askTitle: string;
+    askBody: (amount: string) => string;
+    askFinal: string;
+    askConfirm: (amount: string) => string;
+    askCancel: string;
+    askClose: string;
     lateTitle: string;
     lateBody: string;
     refundTitle: string;
@@ -107,9 +112,9 @@ interface OrdersDict {
     mismatchBody: string;
     received: string;
     dueLabel: string;
-    missing: string;
-    payRest: string;
-    cancelRefund: string;
+    returnPayment: string;
+    returnAsked: string;
+    mismatchAskedBody: string;
     chargebackTitle: string;
     chargebackBody: string;
     cancelledTitle: string;
@@ -121,8 +126,7 @@ interface OrdersDict {
     pendingBody: string;
     doneRefund: string;
     doneWait: string;
-    donePayRest: string;
-    doneCancel: string;
+    doneReturn: string;
     failed: string;
   };
 }
@@ -188,7 +192,6 @@ const en: OrdersDict = {
   qty: (n) => `Qty ${n}`,
   engraving: (text) => `Engraving: "${text}"`,
   giftWrap: 'Gift wrapped',
-  unavailable: 'Out of stock',
   totals: 'Summary',
   linesTotal: 'Items',
   discount: 'Discount',
@@ -217,12 +220,18 @@ const en: OrdersDict = {
   advanceNone: 'This shipment has nowhere further to go',
   advanced: 'Shipment moved one step',
   issue: {
-    oosTitle: 'One item ran out after you paid',
-    oosBody: (items) => `${items} sold out at the warehouse moments after the payment went through. Everything else is ready. Choose what suits you better.`,
-    oosRefund: 'Refund this item',
-    oosWait: 'Wait for the next batch',
-    oosWaitingTitle: 'Waiting for the next batch',
-    oosWaitingBody: 'The missing item is reserved from the next forging. We will send the whole order together and email you when it leaves.',
+    oosTitle: 'This order may be delayed',
+    oosBody: 'A product is short. You can wait, or take the money for the whole order back.',
+    oosRefund: 'Take the money back',
+    oosWait: 'I will wait',
+    oosWaitingTitle: 'You chose to wait',
+    oosWaitingBody: 'The order may be delayed because a product is short. Until it is sent, you can still take the money for the whole order back instead.',
+    askTitle: 'Take the money for the whole order back?',
+    askBody: (amount) => `You get back what you paid for the whole order: ${amount}. The whole order ends, not only the missing product.`,
+    askFinal: 'This is final: it cannot be changed back to waiting.',
+    askConfirm: (amount) => `Take back ${amount}`,
+    askCancel: 'Not now',
+    askClose: 'Close',
     lateTitle: 'Your payment arrived late, and the order is back',
     lateBody: 'The reservation had already expired when the payment provider confirmed the money. We put the order back together, so there is nothing to do.',
     refundTitle: 'Your refund is on its way',
@@ -230,13 +239,13 @@ const en: OrdersDict = {
     refundAmount: 'Amount',
     refundBy: 'Expected by',
     refundReturn: 'See the return',
-    mismatchTitle: 'The payment did not cover the whole order',
-    mismatchBody: 'The payment provider confirmed less than the order total, so we are holding the order. Pay the difference, or cancel and get back what arrived.',
+    mismatchTitle: 'A payment arrived that does not match this order',
+    mismatchBody: 'Its amount is not that of the order, so the order is not paid. You can ask for it back. It goes back the way it came.',
     received: 'Received',
     dueLabel: 'Order total',
-    missing: 'Missing',
-    payRest: 'Pay the rest',
-    cancelRefund: 'Cancel and refund',
+    returnPayment: 'Ask for this payment back',
+    returnAsked: 'Return asked for',
+    mismatchAskedBody: 'Its amount is not that of the order, so the order is not paid. A return can take a while. This page says when it is made.',
     chargebackTitle: 'This payment is disputed',
     chargebackBody: 'The bank reversed the payment after a dispute. The order is on hold while the bank reviews it. If the dispute was a mistake, contact your bank; we will be in touch by email.',
     cancelledTitle: 'This order was cancelled',
@@ -246,10 +255,9 @@ const en: OrdersDict = {
     refundedBody: (amount) => `${amount} went back to the original payment method.`,
     pendingTitle: 'Waiting for the payment provider',
     pendingBody: 'The order is paid only when the provider confirms it in the background. This usually takes under a minute.',
-    doneRefund: 'Refund started for the missing item',
-    doneWait: 'We will wait for the next batch',
-    donePayRest: 'Remaining amount paid',
-    doneCancel: 'Order cancelled, money on its way back',
+    doneRefund: 'You asked for the money for the whole order back',
+    doneWait: 'Your choice to wait is recorded',
+    doneReturn: 'You asked for the payment back',
     failed: 'That did not go through. Try again in a moment.',
   },
 };
@@ -315,7 +323,6 @@ const pl: OrdersDict = {
   qty: (n) => `Ilość: ${n}`,
   engraving: (text) => `Grawer: „${text}”`,
   giftWrap: 'Zapakowane na prezent',
-  unavailable: 'Brak w magazynie',
   totals: 'Podsumowanie',
   linesTotal: 'Produkty',
   discount: 'Rabat',
@@ -344,12 +351,18 @@ const pl: OrdersDict = {
   advanceNone: 'Ta przesyłka nie ma już dalszego etapu',
   advanced: 'Przesyłka przeszła o krok dalej',
   issue: {
-    oosTitle: 'Jeden produkt skończył się po opłaceniu',
-    oosBody: (items) => `${items} — zapas wyczerpał się w magazynie chwilę po przyjęciu płatności. Reszta jest gotowa. Wybierz, co bardziej pasuje.`,
-    oosRefund: 'Zwróć pieniądze za ten produkt',
-    oosWait: 'Poczekam na następną partię',
-    oosWaitingTitle: 'Czekamy na następną partię',
-    oosWaitingBody: 'Brakujący produkt jest zarezerwowany z najbliższego kucia. Wyślemy całe zamówienie razem i damy znać e-mailem, gdy wyjedzie.',
+    oosTitle: 'To zamówienie może się opóźnić',
+    oosBody: 'Brakuje produktu. Możesz poczekać albo odzyskać pieniądze za całe zamówienie.',
+    oosRefund: 'Chcę zwrotu pieniędzy',
+    oosWait: 'Poczekam',
+    oosWaitingTitle: 'Wybrano czekanie',
+    oosWaitingBody: 'Zamówienie może się opóźnić, bo brakuje produktu. Do wysłania paczki możesz jeszcze zamiast tego odzyskać pieniądze za całe zamówienie.',
+    askTitle: 'Odzyskać pieniądze za całe zamówienie?',
+    askBody: (amount) => `Wróci do Ciebie kwota zapłacona za całe zamówienie: ${amount}. Kończy to całe zamówienie, nie tylko brakujący produkt.`,
+    askFinal: 'To ostateczny wybór: nie można go zmienić z powrotem na czekanie.',
+    askConfirm: (amount) => `Odzyskaj ${amount}`,
+    askCancel: 'Nie teraz',
+    askClose: 'Zamknij',
     lateTitle: 'Płatność dotarła po czasie, zamówienie wróciło',
     lateBody: 'Rezerwacja zdążyła wygasnąć, zanim operator potwierdził wpłatę. Złożyliśmy zamówienie z powrotem, więc nie trzeba nic robić.',
     refundTitle: 'Zwrot pieniędzy jest w drodze',
@@ -357,13 +370,13 @@ const pl: OrdersDict = {
     refundAmount: 'Kwota',
     refundBy: 'Spodziewany do',
     refundReturn: 'Zobacz zwrot',
-    mismatchTitle: 'Wpłata nie pokryła całego zamówienia',
-    mismatchBody: 'Operator potwierdził mniej, niż wynosi kwota zamówienia, więc wstrzymujemy je. Można dopłacić różnicę albo anulować zamówienie i odzyskać to, co już wpłynęło.',
+    mismatchTitle: 'Dotarła płatność, która nie zgadza się z zamówieniem',
+    mismatchBody: 'Jej kwota jest inna niż w zamówieniu, więc zamówienie nie jest opłacone. Możesz poprosić o jej zwrot. Wróci tą samą drogą, którą przyszła.',
     received: 'Wpłynęło',
     dueLabel: 'Kwota zamówienia',
-    missing: 'Brakuje',
-    payRest: 'Dopłać resztę',
-    cancelRefund: 'Anuluj i zwróć pieniądze',
+    returnPayment: 'Poproś o zwrot tej płatności',
+    returnAsked: 'Zlecono zwrot',
+    mismatchAskedBody: 'Jej kwota jest inna niż w zamówieniu, więc zamówienie nie jest opłacone. Zwrot może potrwać. Ta strona pokaże, kiedy zostanie wykonany.',
     chargebackTitle: 'Ta płatność jest zakwestionowana',
     chargebackBody: 'Bank cofnął płatność po reklamacji. Zamówienie czeka, aż bank ją rozpatrzy. Jeśli reklamacja to pomyłka, warto skontaktować się z bankiem; odezwiemy się e-mailem.',
     cancelledTitle: 'To zamówienie zostało anulowane',
@@ -373,10 +386,9 @@ const pl: OrdersDict = {
     refundedBody: (amount) => `${amount} wróciło tą samą metodą płatności.`,
     pendingTitle: 'Czekamy na operatora płatności',
     pendingBody: 'Zamówienie jest opłacone dopiero wtedy, gdy operator potwierdzi to w tle. Zwykle trwa to krócej niż minutę.',
-    doneRefund: 'Rozpoczęto zwrot za brakujący produkt',
-    doneWait: 'Czekamy na następną partię',
-    donePayRest: 'Dopłata przyjęta',
-    doneCancel: 'Zamówienie anulowane, pieniądze wracają',
+    doneRefund: 'Zlecono zwrot pieniędzy za całe zamówienie',
+    doneWait: 'Zapisano wybór: czekanie',
+    doneReturn: 'Poproszono o zwrot płatności',
     failed: 'Nie udało się. Spróbuj ponownie za chwilę.',
   },
 };

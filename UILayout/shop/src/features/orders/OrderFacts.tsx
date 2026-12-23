@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Panel } from '@kovan/ds/components/Account';
-import { Badge, Tag } from '@kovan/ds/components/Feedback';
+import { Tag } from '@kovan/ds/components/Feedback';
 import { HoodMarker } from '@kovan/ds/components/Platform';
 import { ImageSlot } from '@kovan/ds/components/Product';
 import type { Order } from '../../api/contract/orders';
@@ -35,7 +35,6 @@ export function OrderLines({ order }: { order: Order }) {
               <div className="flex flex-wrap gap-2">
                 {line.engraving ? <Tag>{tx.engraving(line.engraving)}</Tag> : null}
                 {line.gift_wrap ? <Tag>{tx.giftWrap}</Tag> : null}
-                {line.unavailable ? <Badge tone="warning">{tx.unavailable}</Badge> : null}
               </div>
             </div>
             <div className="flex flex-col items-end gap-1 text-right">

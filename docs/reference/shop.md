@@ -539,6 +539,10 @@ checkout with the total shown, sets the address with the email and begins the pa
   all, and then offers to check again. No field tells a declined payment from an unfinished one, so it only says the payment is not confirmed.
   An order that can no longer be paid, while this browser had opened its payment page, gets one such round first, as the payment may still be on its way.
   The time left is counted against the `Date` header of the answer. "Pay again" goes to the provider this browser remembers; "Cancel the order" frees the stock.
+- **A problem on that page** (`OrderProblem.tsx`; the operation is in **What the customer chooses**). A paid order marked `out_of_stock` is told as one that may be
+  delayed, until its shipment is sent or delivered or a refund is asked for, with a button for each of `open_stock_choices`; without that field there are none. The money back is asked about first.
+  `return_mismatched` is offered on an unpaid order with a `held` payment. After every answer the order is read again, and after a 409 its shipment too; every other failure
+  says to try later. A `paid_after_cancel` order is told that it is back, unless it is also short of stock.
 - **The cart is emptied on that page** once the order is seen paid, by that order's lines only. A customer who never opens it keeps the lines
   until the next press of "Order and pay", which shows the paid order first. The page sends no mail and shows no address.
 

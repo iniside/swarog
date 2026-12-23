@@ -92,12 +92,13 @@ UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="
   { label: "Amount", value: mm ? m(mm.amount, mm.currency) : "full payment", disabled: true, help: "The store refunds the whole payment." },
 ] })}${mm ? `<div class="banner info" style="margin-top:10px">${icon("info")} After the provider verifies the refund, the <span class="tag">payment_mismatch</span> reason on ${esc(mm.order)} is cleared and its mismatch row is removed. The refund stays in the refund history.</div>` : ""}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn danger" onclick="UI.closeModal();UI.toast('Refund requested')">Request refund</button></div>`);
   };
-  P.waitOrder = id => UI.toast(`${id} left in the queue; nothing was changed`, "info");
+  const sub = text => `<div class="muted" style="font-size:11.5px">${text}</div>`;
+  // Only a paid order's customer still waits; the choice stays on the order after it.
+  const choiceLabel = o => o.choice === "refund" ? "customer asked for money back" : o.state === "paid" ? "customer waits" : "customer chose to wait";
   const ordActions = o => {
-const refundable = o.attention.some(a => ["payment_mismatch", "paid_after_cancel", "out_of_stock", "refund_failed"].includes(a.reason));
 const ref = o.ref || (S.mismatches.find(x => x.order === o.id) || {}).ref;
 if (!o.attention.length || !ref) return "";
-return `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('fake','${ref}')">${icon("coins")} Refund</button><button class="btn sm" title="Records nothing; the order stays in the queue" onclick="PAGES.waitOrder('${o.id}')">${icon("clock")} Wait</button></span>`;
+return `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('fake','${ref}')">${icon("coins")} Refund</button></span>`;
   };
   P.storeOrders = {
 meta: { nav: "store.orders", crumbs: [shop, ["Orders"]] },
@@ -109,29 +110,30 @@ render: () => {
   const mism = after ? [] : S.mismatches;
   const hist = after ? [S.mismatchRefund, ...S.refunds] : S.refunds;
   const counts = [["attention", "Needs attention", orders.filter(o => o.attention.length).length], ["pending", "Pending", orders.filter(o => o.state === "pending").length], ["paid", "Paid", orders.filter(o => o.state === "paid").length], ["fulfilled", "Fulfilled", orders.filter(o => o.state === "fulfilled").length], ["closed", "Refunded, chargeback, cancelled", orders.filter(o => ["refunded", "chargeback", "cancelled"].includes(o.state)).length]];
-  const list = orders.filter(o => tab === "attention" ? o.attention.length : tab === "closed" ? ["refunded", "chargeback", "cancelled"].includes(o.state) : o.state === tab);
+  const waits = P.ordCustomer === "waits";
+  const list = orders.filter(o => !waits || (o.state === "paid" && o.choice === "wait")).filter(o => tab === "attention" ? o.attention.length : tab === "closed" ? ["refunded", "chargeback", "cancelled"].includes(o.state) : o.state === tab);
   const stageBar = `<div class="banner ${after ? "ok" : "info"}">${icon(after ? "check" : "info")} Page state: <b>${after ? "after the verified refund of pay_fk_c409" : "before refunding the mismatch payment pay_fk_c409"}</b>. <a href="store-orders.html?stage=${after ? "before" : "after"}" style="margin-left:8px">Show ${after ? "before" : "after"}</a></div>`;
+  const waitNote = `<div class="muted" style="font-size:12px;padding:8px 14px">An order marked out of stock stays in the queue until its money is refunded in full. A customer who asks for the money back is refunded without an operator. A customer's choice to wait is shown on the order, and the automatic refund after STORE_AUTO_REFUND_AFTER skips it.</div>`;
   const q = panel({ c: pg("store", "WorkQueue"), flush: true, title: "Orders", meta: "attention queue",
     body: `<div class="q-counts">${counts.map(([k, l, n]) => `<div class="q-count ${tab === k ? "on" : ""}" onclick="PAGES.ordTab='${k}';REG.render()"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>` +
-      (list.length ? table({ searchPlaceholder: "Order id, user or payment ref", filters: [{ k: "Source", v: "any" }],
+      (list.length || waits ? table({ searchPlaceholder: "Order id, user or payment ref", filters: [P.pick("ordCustomer", "Customer", ["waits"], P.ordCustomer)],
         cols: [{ label: "Order" }, { label: "User" }, { label: "State" }, { label: "Needs attention" }, { label: "Total", num: true }, { label: "Payment" }, { label: "Created" }, { label: "" }],
         rows: list.map(o => [mono(o.id), UI.userCell(o.user), badge(o.state, orderTone[o.state]),
-          o.attention.length ? o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + `<div class="muted" style="font-size:11.5px">since ${a.since}</div>`).join("") : dash,
+          o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + sub("since " + a.since)).join("") + (o.choice ? badge(choiceLabel(o), "info") + sub("chosen " + o.chosenAt) : "") || dash,
           `<span class="mono">${m(o.total, o.currency)}</span>`, o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
           dim(o.at), ordActions(o)]),
-        total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) });
+        total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) + waitNote });
   const mp = panel({ c: pg("store", "DataTable"), flush: true, title: "Payment mismatches", meta: String(mism.length),
     body: mism.length ? table({ pager: false, cols: [{ label: "Payment" }, { label: "Order" }, { label: "Paid", num: true }, { label: "Why" }, { label: "Seen" }, { label: "" }],
-      rows: mism.map(x => [`<span class="tag">${x.provider}:${x.ref}</span>`, mono(x.order), `<span class="mono">${m(x.amount, x.currency)}</span>`, esc(x.why), dim(x.at),
-        `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('${x.provider}','${x.ref}')">${icon("coins")} Refund this payment</button><button class="btn sm" title="Records nothing; the order stays in the queue" onclick="PAGES.waitOrder('${x.order}')">${icon("clock")} Wait</button></span>`]) })
+      rows: mism.map(x => [`<span class="tag">${x.provider}:${x.ref}</span>`, mono(x.order), `<span class="mono">${m(x.amount, x.currency)}</span>`, esc(x.why) + (x.asked ? "<br>" + badge("customer asked for it back", "warn") + sub("asked " + x.asked) : ""), dim(x.at),
+        `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('${x.provider}','${x.ref}')">${icon("coins")} Refund this payment</button></span>`]) })
       : UI.stateBlock("empty", { title: "No mismatched payments", detail: "A refund that the provider verified removed the row.", icon: "check", actions: "" }) });
   const rh = panel({ c: pg("store", "DataTable"), flush: true, title: "Refund history", meta: "by payment ref",
     tools: `<button class="btn sm" onclick="PAGES.refundByRef('fake','')">${icon("coins")} Refund by payment ref…</button>`,
     body: table({ pager: false, cols: [{ label: "Payment" }, { label: "Order" }, { label: "Amount", num: true }, { label: "State" }, { label: "Requested" }, { label: "Last error", wrap: true }],
       rows: hist.map(x => [`<span class="tag">${x.provider}:${x.ref}</span>`, mono(x.order), `<span class="mono">${m(x.amount, x.currency)}</span>`, badge(x.state, x.state === "done" ? "ok" : x.state === "parked" ? "err" : "info"),
         dim(x.at), x.err ? `<span class="mono" style="font-size:11.5px">${esc(x.err)}</span>` : (x.ref === "pay_fk_c409" ? none("mismatch cleared") : dash)]) }) });
-  const waitNote = `<div class="muted" style="font-size:12px;margin-top:8px">Wait records nothing: the order stays in the queue until it is handled by hand (restocked, refunded by payment ref, or refunded automatically after STORE_AUTO_REFUND_AFTER).</div>`;
-  return P.head("Orders", "Orders, the attention queue and refunds by payment ref.", "") + stageBar + waitNote + `<div class="stack" style="margin-top:12px">${q}${mp}${rh}</div>`;
+  return P.head("Orders", "Orders, the attention queue and refunds by payment ref.", "") + stageBar + `<div class="stack" style="margin-top:12px">${q}${mp}${rh}</div>`;
 },
   };
 

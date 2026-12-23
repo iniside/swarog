@@ -83,14 +83,12 @@ function Issues() {
           title={t.stock.title}
           facts={
             <>
-              <IssueFact label={t.stock.item} value={t.stock.itemValue} />
-              <IssueFact label={t.stock.back} value={t.stock.backValue} />
-              <IssueFact label={t.stock.refund} value={money(54900)} tone="warning" />
+              <IssueFact label={t.stock.paid} value={money(54900)} />
             </>
           }
           actions={
             <>
-              <Button size="sm">{t.stock.wait}</Button>
+              <Button variant="secondary" size="sm">{t.stock.wait}</Button>
               <Button variant="secondary" size="sm">{t.stock.refundAction}</Button>
             </>
           }
@@ -107,12 +105,6 @@ function Issues() {
               <IssueFact label={t.revived.received} value={money(89800)} tone="success" />
               <IssueFact label={t.revived.when} value={t.revived.whenValue} />
               <IssueFact label={t.revived.reopened} value={t.revived.reopenedValue} />
-            </>
-          }
-          actions={
-            <>
-              <Button size="sm">{t.revived.ok}</Button>
-              <Button variant="ghost" size="sm">{t.revived.cancel}</Button>
             </>
           }
         >
@@ -148,7 +140,6 @@ function Issues() {
           }
           actions={
             <>
-              <Button size="sm">{t.mismatch.payDiff}</Button>
               <Button variant="secondary" size="sm">{t.mismatch.returnMoney}</Button>
             </>
           }

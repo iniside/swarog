@@ -2,12 +2,10 @@ export interface ExplainCtx {
   number: string;
   placed: string;
   items: string;
-  missing: string;
   due: string;
   paid: string;
   refunded: string;
   received: string;
-  diff: string;
   method: string;
   confirmed: string;
   carrier: string;
@@ -180,7 +178,7 @@ const en: AgentCareText = {
       refunded: (c) => `We refunded ${c.refunded} for ${c.number}.`,
       chargeback: (c) => `Your bank reversed the payment of ${c.paid} for ${c.number} after a dispute.`,
       cancelled: (c) => `${c.number} was cancelled because the 35-minute reservation ran out before the payment came in.`,
-      out_of_stock_after_payment: (c) => `Your payment of ${c.paid} went through, but ${c.missing} sold out at the warehouse before we could pack it.`,
+      out_of_stock_after_payment: (c) => `Your payment of ${c.paid} went through, but the warehouse is short of a product.`,
       late_payment_revived: (c) => `The reservation for ${c.number} ran out and the order was cancelled, then your payment of ${c.paid} arrived after all.`,
       refund_in_progress: (c) => `We started a refund of ${c.refunded} for ${c.number}.`,
       amount_mismatch: (c) => `Stripe confirmed ${c.received} for ${c.number}, but the order total is ${c.due}.`,
@@ -195,13 +193,13 @@ const en: AgentCareText = {
       refunded: (c) => `The money is on its way back to your ${c.method}. Banks usually show it within 3 to 5 working days.`,
       chargeback: () => 'Your bank now decides the dispute. We sent them the order and delivery details, and the order is on hold meanwhile.',
       cancelled: () => 'The items went back on the shelf and nothing was charged.',
-      oos_refund: (c) => `We are refunding the missing piece to your ${c.method} and sending the rest as normal.`,
-      oos_wait: () => 'We forge the missing piece in the next batch and send everything together. We will write when it leaves.',
-      oos_open: () => 'Nothing moves until you choose: a refund for the missing piece, or waiting for the next batch.',
+      oos_refund: (c) => `We are sending the money for the whole order back to your ${c.method}.`,
+      oos_wait: () => 'You chose to wait. The order goes out once the product is there. Until then you can still take the money for the whole order back.',
+      oos_open: () => 'The order may be delayed. You can wait, or take the money for the whole order back.',
       revived: () => 'We revived the order instead of refunding it: everything was still in stock, so it is packed as normal.',
       refund_in_progress: (c) => `Stripe passes the refund to your bank. It usually shows on your ${c.method} statement within 3 to 5 working days.`,
-      mismatch_open: (c) => `We hold the order and ship nothing until the difference of ${c.diff} is settled.`,
-      chosen: () => 'Your choice is recorded. We will write as soon as it is done.',
+      mismatch_open: () => 'That payment did not pay the order, so nothing is sent.',
+      chosen: () => 'The return of that payment was asked for. This page says when it is made.',
     },
     todoText: {
       nothing: () => 'Nothing. We will write if anything changes.',
@@ -209,8 +207,8 @@ const en: AgentCareText = {
       delivered: (c) => `Nothing. If something is not right, you can return it until ${c.returnBy}.`,
       chargeback: () => 'If the dispute was a mistake, tell your bank. Otherwise, nothing.',
       cancelled: () => 'Nothing. If you still want these pieces, put them in the cart again.',
-      oos_open: () => 'Choose on this page: a refund or waiting. Neither costs anything extra.',
-      mismatch_open: (c) => `Pay the remaining ${c.diff}, or cancel and get everything back. Both options are on this page.`,
+      oos_open: () => 'Choose on this page: waiting, or the money back. If you do nothing, the order waits.',
+      mismatch_open: (c) => `Ask for the ${c.received} back on this page.`,
       refund: () => 'Nothing. If the money has not appeared after 5 working days, write to us.',
     },
   },
@@ -306,7 +304,7 @@ const pl: AgentCareText = {
       refunded: (c) => `Zwróciliśmy ${c.refunded} za zamówienie ${c.number}.`,
       chargeback: (c) => `Bank cofnął płatność ${c.paid} za zamówienie ${c.number} po zgłoszeniu reklamacji.`,
       cancelled: (c) => `Zamówienie ${c.number} anulowano, bo 35-minutowa rezerwacja minęła przed wpłatą.`,
-      out_of_stock_after_payment: (c) => `Płatność ${c.paid} przeszła, ale zanim zdążyliśmy spakować paczkę, w magazynie zabrakło: ${c.missing}.`,
+      out_of_stock_after_payment: (c) => `Płatność ${c.paid} przeszła, ale w magazynie brakuje produktu.`,
       late_payment_revived: (c) => `Rezerwacja zamówienia ${c.number} minęła i zamówienie anulowano, a potem jednak dotarła płatność ${c.paid}.`,
       refund_in_progress: (c) => `Rozpoczęliśmy zwrot ${c.refunded} za zamówienie ${c.number}.`,
       amount_mismatch: (c) => `Stripe potwierdził wpłatę ${c.received} za zamówienie ${c.number}, a jego wartość to ${c.due}.`,
@@ -321,13 +319,13 @@ const pl: AgentCareText = {
       refunded: (c) => `Pieniądze wracają tą samą metodą płatności (${c.method}). Banki pokazują je zwykle w ciągu 3–5 dni roboczych.`,
       chargeback: () => 'O reklamacji decyduje teraz bank. Przekazaliśmy mu dane zamówienia i doręczenia, a zamówienie czeka do rozstrzygnięcia.',
       cancelled: () => 'Produkty wróciły na półkę i nic nie zostało pobrane.',
-      oos_refund: (c) => `Zwracamy pieniądze za brakujący produkt tą samą metodą płatności (${c.method}), a resztę wysyłamy normalnie.`,
-      oos_wait: () => 'Brakujący produkt wykujemy w następnej partii i wyślemy wszystko razem. Napiszemy, gdy paczka wyjedzie.',
-      oos_open: () => 'Nic nie ruszy, dopóki nie zapadnie wybór: zwrot pieniędzy za brakujący produkt albo czekanie na następną partię.',
+      oos_refund: (c) => `Zwracamy pieniądze za całe zamówienie tą samą metodą płatności (${c.method}).`,
+      oos_wait: () => 'Wybrano czekanie. Zamówienie wyjedzie, gdy produkt będzie dostępny. Do tego czasu można jeszcze odzyskać pieniądze za całe zamówienie.',
+      oos_open: () => 'Zamówienie może się opóźnić. Można poczekać albo odzyskać pieniądze za całe zamówienie.',
       revived: () => 'Zamiast zwracać pieniądze, przywróciliśmy zamówienie: wszystko było jeszcze w magazynie, więc pakujemy je normalnie.',
       refund_in_progress: (c) => `Stripe przekazuje zwrot do banku. Zwykle widać go na wyciągu (${c.method}) w ciągu 3–5 dni roboczych.`,
-      mismatch_open: (c) => `Wstrzymujemy zamówienie i niczego nie wysyłamy, dopóki różnica ${c.diff} nie zostanie wyrównana.`,
-      chosen: () => 'Wybór jest zapisany. Napiszemy, gdy tylko sprawa będzie załatwiona.',
+      mismatch_open: () => 'Ta płatność nie opłaciła zamówienia, więc nic nie zostanie wysłane.',
+      chosen: () => 'Zlecono zwrot tej płatności. Ta strona pokaże, kiedy zostanie wykonany.',
     },
     todoText: {
       nothing: () => 'Nic. Napiszemy, jeśli coś się zmieni.',
@@ -335,8 +333,8 @@ const pl: AgentCareText = {
       delivered: (c) => `Nic. Jeśli coś jest nie tak, zwrot jest możliwy do ${c.returnBy}.`,
       chargeback: () => 'Jeśli reklamacja to pomyłka, wystarczy dać znać bankowi. W przeciwnym razie nic.',
       cancelled: () => 'Nic. Jeśli te przedmioty są nadal potrzebne, wystarczy znowu dodać je do koszyka.',
-      oos_open: () => 'Wybór jest na tej stronie: zwrot pieniędzy albo czekanie. Żadna z opcji nic dodatkowo nie kosztuje.',
-      mismatch_open: (c) => `Można dopłacić brakujące ${c.diff} albo anulować zamówienie i odzyskać całość. Obie opcje są na tej stronie.`,
+      oos_open: () => 'Wybór jest na tej stronie: czekanie albo zwrot pieniędzy. Bez wyboru zamówienie czeka.',
+      mismatch_open: (c) => `Na tej stronie można poprosić o zwrot kwoty ${c.received}.`,
       refund: () => 'Nic. Jeśli pieniądze nie pojawią się po 5 dniach roboczych, prosimy o wiadomość.',
     },
   },

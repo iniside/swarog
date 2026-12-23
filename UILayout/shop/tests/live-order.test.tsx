@@ -996,18 +996,6 @@ describe('what the order page tells', () => {
   });
 
   it.each([
-    ['paid_after_cancel', 'paid', 'The payment arrived after the time to pay had run out.'],
-    ['out_of_stock', 'paid', 'Something in this order is out of stock.'],
-    ['payment_mismatch', 'cancelled', 'A payment arrived that does not match this order.'],
-  ])('says the shop will be in touch: %s', async (reason, state, words) => {
-    await ordered();
-    Object.assign(shop.orders[0]!, { state, attention: [reason] });
-    await reload('/orders/o1');
-    await says('The shop will contact you');
-    expect(screen.getByText(words)).toBeTruthy();
-  });
-
-  it.each([
     ['refunded', 'Refunded'],
     ['chargeback', 'The payment was taken back'],
   ])('names a %s order in plain words', async (state, words) => {

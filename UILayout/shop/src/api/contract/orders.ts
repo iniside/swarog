@@ -27,7 +27,6 @@ export interface OrderLine {
   unit_price: number;
   engraving?: string;
   gift_wrap?: boolean;
-  unavailable?: boolean;
 }
 
 export interface TrackingEvent {
@@ -70,7 +69,7 @@ export interface OrderHistoryEntry {
 }
 
 export type PaymentFailure = 'declined';
-export type IssueChoice = 'refund' | 'wait' | 'pay_rest' | 'cancel';
+export type IssueChoice = 'refund' | 'wait' | 'return_mismatched';
 
 export interface Order {
   id: string;

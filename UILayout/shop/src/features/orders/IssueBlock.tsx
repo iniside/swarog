@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { HoodMarker } from '@kovan/ds/components/Platform';
 import { IssueFact, IssuePanel } from '@kovan/ds/components/Orders';
-import { useToast } from '@kovan/ds/components/Overlay';
+import { Modal, useToast } from '@kovan/ds/components/Overlay';
 import type { IssueChoice, Order } from '../../api/contract/orders';
 import { orders } from '../../api/orders';
 import { emit } from '../../state/hood';
@@ -17,25 +17,26 @@ const DAY = 24 * 3600 * 1000;
 type HoodEvent = Omit<PlatformEvent, 'id' | 'at'>;
 
 const choiceEvents: Record<IssueChoice, HoodEvent> = {
-  refund: { name: 'payment.refund_created', plain: { en: 'Refund for the missing item sent to Stripe', pl: 'Zlecono w Stripe zwrot za brakujący produkt' }, source: 'swarog', destination: 'stripe', path: ['shop', 'swarog', 'stripe'], proposed: false },
-  wait: { name: 'erp.backorder_created', plain: { en: 'Odoo reserved the item from the next batch', pl: 'Odoo zarezerwowało produkt z następnej partii' }, source: 'swarog', destination: 'odoo', path: ['shop', 'swarog', 'odoo'], proposed: true },
-  pay_rest: { name: 'payment.top_up_confirmed', plain: { en: 'Stripe confirmed the remaining amount', pl: 'Stripe potwierdził dopłatę' }, source: 'stripe', destination: 'swarog', path: ['shop', 'stripe', 'swarog'], proposed: true },
-  cancel: { name: 'order.cancelled', plain: { en: 'Order cancelled, Odoo released the stock, Stripe refunds the money', pl: 'Zamówienie anulowane, Odoo zwolniło towar, Stripe zwraca pieniądze' }, source: 'swarog', destination: 'odoo', path: ['shop', 'swarog', 'odoo', 'stripe'], proposed: false },
+  refund: { name: 'payment.refund_created', plain: { en: 'Refund for the whole order sent to Stripe', pl: 'Zlecono w Stripe zwrot za całe zamówienie' }, source: 'swarog', destination: 'stripe', path: ['shop', 'swarog', 'stripe'], proposed: false },
+  wait: { name: 'order.stock_choice_recorded', plain: { en: 'The shop recorded that the customer waits', pl: 'Sklep zapisał, że klient czeka' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], proposed: false },
+  return_mismatched: { name: 'payment.refund_created', plain: { en: 'Return of the mismatched payment sent to Stripe', pl: 'Zlecono w Stripe zwrot niezgodnej płatności' }, source: 'swarog', destination: 'stripe', path: ['shop', 'swarog', 'stripe'], proposed: false },
 };
 
 export function IssueBlock({ order }: { order: Order }) {
   const tx = useText(ordersText).issue;
-  const { money, date, pick } = useT();
+  const { money, date } = useT();
   const hood = useSettings((s) => s.hood);
   const toast = useToast();
   const [busy, setBusy] = useState<IssueChoice | undefined>();
+  const [asking, setAsking] = useState(false);
 
   const choose = async (choice: IssueChoice) => {
+    setAsking(false);
     setBusy(choice);
     try {
       await orders.resolveIssue?.(order.id, choice);
       emit({ ...choiceEvents[choice], payload: { order_id: order.id, choice } });
-      const done = { refund: tx.doneRefund, wait: tx.doneWait, pay_rest: tx.donePayRest, cancel: tx.doneCancel }[choice];
+      const done = { refund: tx.doneRefund, wait: tx.doneWait, return_mismatched: tx.doneReturn }[choice];
       toast({ title: done, tone: 'success' });
     } catch {
       toast({ title: tx.failed, tone: 'danger' });
@@ -44,21 +45,40 @@ export function IssueBlock({ order }: { order: Order }) {
     }
   };
 
-  const action = (choice: IssueChoice, label: string, variant: 'primary' | 'secondary') => (
-    <Button variant={variant} loading={busy === choice} disabled={busy !== undefined && busy !== choice} onClick={() => void choose(choice)}>
+  const action = (choice: IssueChoice, label: string, onClick: () => void = () => void choose(choice)) => (
+    <Button variant="secondary" loading={busy === choice} disabled={busy !== undefined && busy !== choice} onClick={onClick}>
       {label}
     </Button>
   );
 
   if (order.issue === 'out_of_stock_after_payment') {
-    const missing = order.lines.filter((l) => l.unavailable).map((l) => pick(l.name)).join(', ');
-    if (order.issue_choice === 'wait') {
-      return <IssuePanel tone="info" title={tx.oosWaitingTitle}>{tx.oosWaitingBody}</IssuePanel>;
-    }
+    const waits = order.issue_choice === 'wait';
+    const paid = money(order.totals.amount_paid);
     return (
-      <IssuePanel tone="warning" title={tx.oosTitle} actions={<>{action('refund', tx.oosRefund, 'primary')}{action('wait', tx.oosWait, 'secondary')}</>}>
-        {tx.oosBody(missing)}
-      </IssuePanel>
+      <>
+        <IssuePanel
+          tone={waits ? 'info' : 'warning'}
+          title={waits ? tx.oosWaitingTitle : tx.oosTitle}
+          actions={<>{!waits && action('wait', tx.oosWait)}{action('refund', tx.oosRefund, () => setAsking(true))}</>}
+        >
+          {waits ? tx.oosWaitingBody : tx.oosBody}
+        </IssuePanel>
+        <Modal
+          open={asking}
+          onClose={() => setAsking(false)}
+          title={tx.askTitle}
+          closeLabel={tx.askClose}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setAsking(false)}>{tx.askCancel}</Button>
+              <Button variant="danger" onClick={() => void choose('refund')}>{tx.askConfirm(paid)}</Button>
+            </>
+          }
+        >
+          <p>{tx.askBody(paid)}</p>
+          <p className="font-semibold">{tx.askFinal}</p>
+        </Modal>
+      </>
     );
   }
 
@@ -78,7 +98,7 @@ export function IssueBlock({ order }: { order: Order }) {
             <HoodMarker on={hood} label="stripe.refund">
               <IssueFact label={tx.refundAmount} value={money(order.totals.amount_refunded)} />
             </HoodMarker>
-            <IssueFact label={tx.refundBy} value={date(expected)} />
+            {order.return_id && <IssueFact label={tx.refundBy} value={date(expected)} />}
           </>
         }
         actions={order.return_id ? <Link to={`/account/returns/${order.return_id}`} className={buttonClass({ variant: 'secondary' })}>{tx.refundReturn}</Link> : undefined}
@@ -89,24 +109,22 @@ export function IssueBlock({ order }: { order: Order }) {
   }
 
   if (order.issue === 'amount_mismatch') {
-    const received = order.payment.amount_received ?? order.totals.amount_paid;
-    const due = order.totals.amount_due;
+    const asked = order.issue_choice === 'return_mismatched';
     return (
       <IssuePanel
-        tone="warning"
+        tone={asked ? 'info' : 'warning'}
         title={tx.mismatchTitle}
         facts={
           <>
             <HoodMarker on={hood} label="stripe.payment_intent.amount_received">
-              <IssueFact label={tx.received} value={money(received)} />
+              <IssueFact label={asked ? tx.returnAsked : tx.received} value={money(order.payment.amount_received ?? order.totals.amount_paid)} />
             </HoodMarker>
-            <IssueFact label={tx.dueLabel} value={money(due)} />
-            <IssueFact label={tx.missing} value={money(Math.max(0, due - received))} tone="warning" />
+            <IssueFact label={tx.dueLabel} value={money(order.totals.amount_due)} />
           </>
         }
-        actions={<>{action('pay_rest', tx.payRest, 'primary')}{action('cancel', tx.cancelRefund, 'secondary')}</>}
+        actions={!asked && action('return_mismatched', tx.returnPayment)}
       >
-        {tx.mismatchBody}
+        {asked ? tx.mismatchAskedBody : tx.mismatchBody}
       </IssuePanel>
     );
   }

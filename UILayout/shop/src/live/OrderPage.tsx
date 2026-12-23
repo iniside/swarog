@@ -22,6 +22,7 @@ import { localized } from './family';
 import { listPaymentProviders } from './orders';
 import type { LiveOrder } from './orders';
 import { History, Shipment, useShipment } from './OrderHistory';
+import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
 import { orderText, stateName } from './orderText';
 import { Returns } from './ReturnsSection';
@@ -120,12 +121,6 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           pending: { body: x.expiredBody, seal: 'failed' as const },
         }[order.state];
   const shipment = useShipment(order, userId);
-  const reasons = [
-    order.attention.includes('paid_after_cancel') && x.paidLate,
-    order.attention.includes('out_of_stock') && x.short,
-    order.attention.includes('payment_mismatch') && x.mismatch,
-  ].filter(Boolean);
-  const contact = order.state !== 'refunded' && order.state !== 'chargeback' && reasons.length > 0;
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
@@ -135,11 +130,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       {read.failed && (
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
-      {contact && (
-        <Banner tone="warning" title={x.contactTitle}>
-          {reasons.join(' ')}
-        </Banner>
-      )}
+      <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
       {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} />}
       {!paid && !order.payable && !late && (
         <Link to="/cart" className={buttonClass({ variant: 'primary', size: 'lg' })}>

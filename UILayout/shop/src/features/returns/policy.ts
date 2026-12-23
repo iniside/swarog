@@ -59,8 +59,7 @@ export function returnBlock(order: Order): ReturnBlock | undefined {
   return undefined;
 }
 
-export function lineBlock(line: OrderLine): 'engraved' | 'unavailable' | undefined {
-  if (line.unavailable) return 'unavailable';
+export function lineBlock(line: OrderLine): 'engraved' | undefined {
   if (line.engraving) return 'engraved';
   return undefined;
 }

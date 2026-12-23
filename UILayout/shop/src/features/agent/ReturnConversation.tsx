@@ -44,7 +44,7 @@ function Conversation({ order, onDone }: { order: Order; onDone?: (return_id: st
   const x = useText(agentCareText).returns;
   const common = useText(agentCareText);
   const { pick, money } = useT();
-  const lines = order.lines.filter((l) => !l.unavailable);
+  const { lines } = order;
 
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<string[]>(() => lines.map((l) => l.product_id).slice(0, 1));

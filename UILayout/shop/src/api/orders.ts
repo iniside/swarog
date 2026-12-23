@@ -12,7 +12,7 @@ interface OrderStore {
 }
 
 export const useOrderStore = create<OrderStore>()(
-  persist(() => ({ orders: seedOrders(), returns: seedReturns(), seq: 3000 }), { name: 'kovan-orders', version: 2 }),
+  persist(() => ({ orders: seedOrders(), returns: seedReturns(), seq: 3000 }), { name: 'kovan-orders', version: 3 }),
 );
 
 export function resetOrders() {
@@ -65,17 +65,13 @@ function visibleTo(order: Order, customer_id: string) {
 function resolve(order: Order, choice: IssueChoice): Order {
   const now = Date.now();
   if (order.issue === 'out_of_stock_after_payment' && choice === 'refund') {
-    const missing = order.lines.filter((l) => l.unavailable).reduce((s, l) => s + l.unit_price * l.quantity, 0);
-    return withHistory({ ...order, issue: 'refund_in_progress', issue_choice: choice, totals: { ...order.totals, amount_refunded: order.totals.amount_refunded + missing } }, { at: now, label: { en: 'You chose a refund for the missing item', pl: 'Wybrano zwrot pieniędzy za brakujący produkt' }, technical: 'payment.refund_created' });
+    return withHistory({ ...order, issue: 'refund_in_progress', issue_choice: choice, shipment: { ...order.shipment, state: 'cancelled' }, totals: { ...order.totals, amount_refunded: order.totals.amount_paid } }, { at: now, label: { en: 'You chose the money back for the whole order', pl: 'Wybrano zwrot pieniędzy za całe zamówienie' }, technical: 'payment.refund_created' });
   }
   if (order.issue === 'out_of_stock_after_payment' && choice === 'wait') {
-    return withHistory({ ...order, issue_choice: choice }, { at: now, label: { en: 'You chose to wait for the next batch', pl: 'Wybrano czekanie na następną partię' }, technical: 'erp.backorder_created' });
+    return withHistory({ ...order, issue_choice: choice }, { at: now, label: { en: 'You chose to wait', pl: 'Wybrano czekanie' }, technical: 'order.stock_choice_recorded' });
   }
-  if (order.issue === 'amount_mismatch' && choice === 'pay_rest') {
-    return withHistory({ ...order, state: 'paid', issue: undefined, issue_choice: choice, totals: { ...order.totals, amount_paid: order.totals.amount_due }, payment: { ...order.payment, confirmed_at: now } }, { at: now, label: { en: 'The remaining amount arrived, order paid', pl: 'Dopłata dotarła, zamówienie opłacone' }, technical: 'order.paid' });
-  }
-  if (choice === 'cancel') {
-    return withHistory({ ...order, state: order.totals.amount_paid > 0 ? 'refunded' : 'cancelled', issue: undefined, issue_choice: choice, shipment: { ...order.shipment, state: 'cancelled' }, totals: { ...order.totals, amount_refunded: order.totals.amount_paid } }, { at: now, label: { en: 'Order cancelled at your request, money returned', pl: 'Zamówienie anulowane na twoją prośbę, pieniądze zwrócone' }, technical: 'payment.refund_created' });
+  if (order.issue === 'amount_mismatch' && choice === 'return_mismatched') {
+    return withHistory({ ...order, issue_choice: choice }, { at: now, label: { en: 'You asked for the payment back', pl: 'Poproszono o zwrot płatności' }, technical: 'payment.refund_created' });
   }
   throw new ApiError('Invalid', `Choice ${choice} does not apply to order ${order.id}`);
 }

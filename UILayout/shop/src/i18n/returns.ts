@@ -21,7 +21,6 @@ interface ReturnsDict {
   qtyMax: (n: number) => string;
   bought: (n: number) => string;
   engraved: string;
-  unavailable: string;
   reasonLabel: string;
   reasonPlaceholder: string;
   reasons: Record<Reason, string>;
@@ -95,7 +94,6 @@ const en: ReturnsDict = {
   qtyMax: (n) => (n === 1 ? 'There was only one in the order' : `There were ${n} in the order`),
   bought: (n) => (n === 1 ? '1 in the order' : `${n} in the order`),
   engraved: 'Engraved for you, so it cannot be returned',
-  unavailable: 'This item was never sent, so it was refunded separately',
   reasonLabel: 'Why is it going back?',
   reasonPlaceholder: 'Choose a reason',
   reasons: {
@@ -215,7 +213,6 @@ const pl: ReturnsDict = {
   qtyMax: (n) => (n === 1 ? 'W zamówieniu była tylko jedna sztuka' : `W zamówieniu było ${n} szt.`),
   bought: (n) => `${n} szt. w zamówieniu`,
   engraved: 'Grawer zrobiony na zamówienie, więc tej sztuki nie można zwrócić',
-  unavailable: 'Ta pozycja nie została wysłana, więc jej koszt zwrócono osobno',
   reasonLabel: 'Powód zwrotu',
   reasonPlaceholder: 'Wybierz powód',
   reasons: {

@@ -74,7 +74,8 @@ cleared on sign-out or a change of user. The review page orders and pays (`place
 the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. That page shows
 the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. A paid order's page also asks for a return, shows each return with its
 history and the shop's texts, and withdraws one not answered yet (`src/live/ReturnsSection.tsx`); a server without the
-returns operations shows none of it. The product page shows a family's public reviews and lets a signed-in customer write, change and
+returns operations shows none of it. When a paid order is short of stock its customer waits or takes all the money back there, and asks for a
+mismatched payment of an unpaid order back (`src/live/OrderProblem.tsx`). The product page shows a family's public reviews and lets a signed-in customer write, change and
 delete theirs (`src/live/ReviewsSection.tsx`, `src/live/OwnReview.tsx`), as does a delivered order's page; a server without the
 reviews operations shows none of it. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
@@ -231,8 +232,8 @@ Not everything was looked at by eye, and nothing was tested with a screen reader
   undoing a swap restores the cart, not the reservation list.
 - **Cart:** the "stock moved since you added this" banner is coded but the mock stock never changes, so it
   does not show. Saved-for-later items can be moved back but not deleted.
-- **Orders:** "Pay the rest" on an amount mismatch resolves through the mock without a payment page.
-  The expected refund date is an estimate (5 days).
+- **Orders:** the money back for an order short of stock and the return of a mismatched payment stay asked for; no mock confirms them.
+  The expected date of a return's refund is an estimate (5 days).
 - **Returns:** whole lines only in the guided flow; an exchange is recorded as a reason; no seeded return
   is in the rejected state; the note in the classic form is not stored.
 - **Notifications:** the loyalty topic and "pause everything" are kept locally, not in the account API.

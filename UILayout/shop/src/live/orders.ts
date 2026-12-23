@@ -1,4 +1,4 @@
-/** The customer's orders and how they are paid (`api/store`: `Order`, `CheckoutSession`, `PaymentOption`). */
+/** The customer's orders and how they are paid (`api/store`: `Order`, `CheckoutSession`, `PaymentOption`), and what is chosen on a problem (`api/shipping`: `ProblemChoice`). */
 import type { Lang } from '../api/contract/catalog';
 import { ApiError } from '../api/error';
 import type { Address } from './account/addresses';
@@ -8,6 +8,12 @@ import { connect } from './client';
 
 const STATES = ['pending', 'paid', 'fulfilled', 'refunded', 'chargeback', 'cancelled'] as const;
 export type OrderState = (typeof STATES)[number];
+
+const STOCK_CHOICES = ['wait', 'refund'] as const;
+export type StockChoice = (typeof STOCK_CHOICES)[number];
+export type ProblemChoice = StockChoice | 'return_mismatched';
+
+const MISMATCH_STATES = ['held', 'asked', 'returned'] as const;
 
 export interface LiveOrder {
   id: string;
@@ -48,6 +54,12 @@ export interface LiveOrder {
   refunding: boolean;
   /** Why the shop has to look at it (`api/store`: AttentionReason). */
   attention: string[];
+  /** What the customer chose while the paid order lacked stock; it stays after the refund. */
+  stockChoice?: StockChoice;
+  /** The stock choices to offer; empty also from an older server. It does not know of a sent parcel. */
+  openStockChoices: StockChoice[];
+  /** The payments that came for the order and did not pay it; `unknown` is a state this page does not know. */
+  mismatched: { amount: number; currency: string; state: (typeof MISMATCH_STATES)[number] | 'unknown' }[];
 }
 
 export interface OrderLine {
@@ -101,6 +113,13 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     chargedBackAt: time(body.charged_back_at),
     refunding: typeof body.refund_requested_at === 'string' && typeof body.refunded_at !== 'string' && known !== 'refunded' && known !== 'chargeback',
     attention: list(body.attention).map((item) => String(item.reason)),
+    stockChoice: STOCK_CHOICES.find((name) => name === fields(body.stock_choice).decision),
+    openStockChoices: STOCK_CHOICES.filter((name) => Array.isArray(body.open_stock_choices) && body.open_stock_choices.includes(name)),
+    mismatched: list(body.mismatched_payments).flatMap((payment) => {
+      const received = amount(payment.amount);
+      if (received === undefined || typeof payment.currency !== 'string' || !/^[A-Z]{3}$/i.test(payment.currency)) return [];
+      return [{ amount: received, currency: payment.currency, state: MISMATCH_STATES.find((name) => name === payment.state) ?? 'unknown' }];
+    }),
   };
 }
 
@@ -140,6 +159,9 @@ const shipping = (id: string) => `/shipping/orders/${encodeURIComponent(id)}`;
 /** `language` is that of the order's mails. Each call replaces all three, so it can be repeated. */
 export const setOrderAddress = (id: string, address: Address, email: string, language: Lang, as: string) =>
   send('PUT', `${shipping(id)}/address`, { address, email, language }, as);
+
+/** Repeatable: the same choice sent again changes nothing. What became of it is read from the order. */
+export const chooseOnProblem = (id: string, choice: ProblemChoice, as: string) => send('POST', `${shipping(id)}/problem-choice`, { choice }, as);
 
 const SHIPMENT_STATES = ['awaiting', 'shipped', 'delivered', 'cancelled'] as const;
 
