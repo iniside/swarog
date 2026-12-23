@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
 # and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs), or with `portal` the portal's
-# download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk).
+# download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), or with
+# `loreclient` that crate's connection over Lore's own crates (core/loreclient/src/tests.rs).
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #
-#   bash scripts/lore-live-test/loreserver.sh [portal]
+#   bash scripts/lore-live-test/loreserver.sh [portal|loreclient]
 #
 # LORE_TEST_IMAGE, LORE_TEST_PORT and LORE_TEST_ISSUER_PORT override the server image (v0.16.0) and the ports.
 set -euo pipefail
 
 case ${1:-lorehub} in
-  lorehub | portal) suite=${1:-lorehub} ;;
+  lorehub | portal | loreclient) suite=${1:-lorehub} ;;
   *)
-    echo "lore-live-test: no suite '$1'; it is lorehub or portal" >&2
+    echo "lore-live-test: no suite '$1'; it is lorehub, portal or loreclient" >&2
     exit 2
     ;;
 esac
@@ -80,7 +81,7 @@ mkdir -p "$work/global" "$work/auth" "$work/repo"
 (
   cd "$work/repo"
   echo content >text.txt
-  [ "$suite" = lorehub ] || head -c 1200000000 /dev/urandom >large.bin
+  [ "$suite" != portal ] || head -c 1200000000 /dev/urandom >large.bin
   wait_for "loreserver" lore repository create "lore://127.0.0.1:$port/live"
   lore stage --scan . >/dev/null
   lore commit init >/dev/null
@@ -97,6 +98,16 @@ if [ "$suite" = portal ]; then
     LORE_TEST_REPOSITORY_ID=$repository LORE_TEST_FILE="$work/repo/large.bin" \
     LORE_TEST_FILE_HASH=$(field hash <<<"$file") LORE_TEST_FILE_CONTEXT=$(field context <<<"$file") \
     cargo run -q -p verifyctl -- test -- -p portal a_real_loreserver -- --ignored --nocapture
+  exit
+fi
+
+if [ "$suite" = loreclient ]; then
+  repository=$(cd "$work/repo" && lore repository info | sed -n '1s/.*(\([0-9a-f]*\)).*/\1/p')
+  head=$(cd "$work/repo" && lore --json revision info | sed -n 's/.*"revision":"\([0-9a-f]\{64\}\)".*/\1/p' | head -n 1)
+  cd "$here/../.."
+  LORE_TEST_LORE_URL="lore://127.0.0.1:$port" LORE_TEST_REPOSITORY_ID=$repository LORE_TEST_HEAD=$head \
+    LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
+    cargo run -q -p verifyctl -- test -- -p loreclient a_real_loreserver -- --ignored
   exit
 fi
 

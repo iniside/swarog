@@ -110,6 +110,7 @@ mod event_log;
 mod grpc;
 mod leader;
 mod locks;
+mod lore_link;
 mod marks;
 mod members;
 mod metadata;

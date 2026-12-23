@@ -48,11 +48,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
+mod http_clients;
 mod isolation;
+mod lore_crates;
 mod migrations;
 
 use isolation::{isolation_violations, parse_lock, Lock, PORTAL, TRACKER_CLI};
 
+#[cfg(test)]
+mod http_clients_tests;
+#[cfg(test)]
+mod lore_crates_tests;
 #[cfg(test)]
 mod tests;
 
@@ -498,7 +504,7 @@ fn main() {
     );
 
     if report.violations.is_empty() {
-        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>) except the one forward migration, ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT <constant>] in a modules/<name>/ const NAME_MIGRATIONS: &str = <one literal>; whose bare name is the whole .migration( argument (no other .migration( call anywhere), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, no *_MIGRATIONS outside a .migration( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on shared/ crates only, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and reaches no tokio, tonic or sqlx crate through Cargo.lock");
+        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>) except the one forward migration, ALTER TABLE <own schema>.<table> ADD COLUMN IF NOT EXISTS <col> <type> [NULL | DEFAULT <constant>] in a modules/<name>/ const NAME_MIGRATIONS: &str = <one literal>; whose bare name is the whole .migration( argument (no other .migration( call anywhere), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, no *_MIGRATIONS outside a .migration( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on shared/ crates only, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and reaches no tokio, tonic or sqlx crate through Cargo.lock, only core/loreclient depends on Lore's crates, and production source makes reqwest clients in core/outbound/src/http.rs alone");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", report.violations.len());
@@ -902,6 +908,12 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     // on none but another shared/ crate and reaches no tokio, tonic or sqlx crate through
     // Cargo.lock. See `isolation_violations`.
     violations.extend(isolation_violations(&ws, packages, lock));
+
+    // --- 25: Lore's own crates have one owner ---------------------------------
+    violations.extend(lore_crates::lore_crate_violations(&ws, packages));
+
+    // --- 26: production HTTP clients have one builder --------------------------
+    violations.extend(http_clients::http_client_violations(root));
 
     Report {
         violations,

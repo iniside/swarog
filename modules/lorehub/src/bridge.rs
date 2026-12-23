@@ -77,6 +77,8 @@ pub(crate) struct BridgeConfig {
 pub(crate) struct Tls {
     pub(crate) config: Arc<rustls::ClientConfig>,
     pub(crate) server_name: ServerName<'static>,
+    /// Whether `config` trusts the certificates of `LORE_GRPC_CA_FILE` alone.
+    pub(crate) own_ca: bool,
 }
 
 impl fmt::Debug for Tls {
@@ -334,6 +336,7 @@ fn tls(name: &str, url: &Uri, trust: Trust, system: &SystemTrust, alpn: &[u8]) -
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| anyhow::anyhow!("{name} TLS: {e}"))?;
+    let own_ca = matches!(trust, Trust::Anchor(_));
     let builder = match trust {
         Trust::Anchor(roots) => builder.with_root_certificates(roots),
         Trust::System => {
@@ -346,5 +349,6 @@ fn tls(name: &str, url: &Uri, trust: Trust, system: &SystemTrust, alpn: &[u8]) -
     Ok(Tls {
         config: Arc::new(config),
         server_name,
+        own_ca,
     })
 }

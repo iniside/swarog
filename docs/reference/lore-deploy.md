@@ -48,7 +48,7 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    `LOREHUB_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
    a file from before webhooks gets a generated `WEBHOOKS_SECRETS_KEK` appended the same way. `WEBHOOKS_OUTBOUND_ALLOWLIST`
    is never written (unset is empty; [webhooks](webhooks.md)).
-4. Starts `swarog.service`, then creates five OIDC clients with `accountsctl create-client` and records them in
+4. Writes `swarog.service` (with `Environment=LORE_ALLOCATOR=system`, see [lorehub](lorehub.md)), starts it, then creates five OIDC clients with `accountsctl create-client` and records them in
    `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code, audience `lore-cli`), the portal
    (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lorehub user
    ops with its login token), the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,

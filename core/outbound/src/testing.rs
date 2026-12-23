@@ -167,12 +167,14 @@ fn mint() -> (String, TlsAcceptor) {
         .expect("the CA-signed leaf");
 
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
         .expect("the ring provider supports the default versions")
         .with_no_client_auth()
         .with_single_cert(vec![leaf.der().clone()], key)
         .expect("the leaf and its key form a server identity");
+    // Preferring h2, which the receiver does not speak, fails a client that offers it.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     (ca.pem(), TlsAcceptor::from(Arc::new(config)))
 }
 

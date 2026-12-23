@@ -442,13 +442,13 @@ LOREHUB_PUBLIC_CLIENT_ID=c_pub"
 # The units.
 u="$(swarog_service_unit "Swarog" /etc/swarog/swarog.env /etc/swarog/bridge.env /opt/swarog/bin/server postgresql.service)"
 if grep -qx 'EnvironmentFile=/etc/swarog/swarog.env' <<<"$u" && grep -qx 'EnvironmentFile=-/etc/swarog/bridge.env' <<<"$u" \
-  && ! grep -q CAP_NET_BIND_SERVICE <<<"$u"; then
-  pass "swarog unit: optional bridge.env, no bind capability"
+  && grep -qx 'Environment=LORE_ALLOCATOR=system' <<<"$u" && ! grep -q CAP_NET_BIND_SERVICE <<<"$u"; then
+  pass "swarog unit: optional bridge.env, the system allocator, no bind capability"
 else
   fail "swarog unit: $u"
 fi
 u="$(swarog_service_unit "Lore portal" /etc/swarog/portal.env "" /opt/swarog/bin/portal swarog.service)"
-if ! grep -q 'EnvironmentFile=-' <<<"$u" && grep -qx 'After=network-online.target swarog.service' <<<"$u"; then
+if ! grep -q 'EnvironmentFile=-' <<<"$u" && ! grep -q LORE_ALLOCATOR <<<"$u" && grep -qx 'After=network-online.target swarog.service' <<<"$u"; then
   pass "portal unit: after swarog, no optional env file"
 else
   fail "portal unit: $u"

@@ -235,8 +235,12 @@ Wants=network-online.target
 Type=simple
 User=swarog
 Group=swarog
-EnvironmentFile=$2
 UNIT
+  # Read by Lore's crates, which only the server links.
+  case "$4" in
+    */server) echo "Environment=LORE_ALLOCATOR=system" ;;
+  esac
+  echo "EnvironmentFile=$2"
   if [ -n "$3" ]; then
     # '-': the file is optional; it exists only once its clients exist.
     echo "EnvironmentFile=-$3"

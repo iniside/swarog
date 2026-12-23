@@ -199,6 +199,7 @@ impl Session for BridgeSession {
             Ok(lore) => lore,
             Err(e) => return e,
         };
+        crate::lore_link::check_if_logged(&self.bridge, &self.pool);
         let mut streams = Streams::new(self.pool.clone(), self.bus.clone(), lore, health.streams().clone());
         match streams.run(self.bridge.config.sweep, health).await {}
     }

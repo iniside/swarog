@@ -52,6 +52,7 @@ futures = { workspace = true }
 # response body back (`bytes_stream`). The request body streams via `Body::wrap` (axum
 # `Body` is an `http_body::Body`), no extra crate needed.
 reqwest = { workspace = true, features = ["stream"] }
+outbound = { workspace = true }
 # The gRPC passthrough (`Gateway::with_grpc_passthrough`): reqwest has no HTTP/2 here and
 # drops trailers, so gRPC routes go through hyper-util's legacy client, HTTP/2 only over
 # h2c. Both crates and h2 are already in the lock (axum and tonic build them), so these

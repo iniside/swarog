@@ -50,8 +50,7 @@ impl ClientBuilder {
     /// itself, ignores the proxy env, follows no redirect and, under
     /// [`SchemePolicy::HttpsOnly`] validation, speaks only HTTPS.
     pub fn build(self) -> Result<PinnedClient, reqwest::Error> {
-        let mut builder = reqwest::Client::builder()
-            .no_proxy()
+        let mut builder = crate::http_builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(self.timeout)
             .connect_timeout(self.connect_timeout)

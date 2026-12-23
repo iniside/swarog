@@ -173,6 +173,7 @@ Wants=network-online.target
 Type=simple
 User=swarog
 Group=swarog
+Environment=LORE_ALLOCATOR=system
 EnvironmentFile=$env_file
 ExecStart=$bin/server
 # /var/lib/swarog: the ACME cache (ACME_CACHE_DIR) and the only writable path.

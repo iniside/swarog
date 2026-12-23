@@ -202,6 +202,26 @@ fn compose_files_give_the_server_the_lore_login_audience() {
     }
 }
 
+/// Every image and compose file that starts the server selects the system allocator, and the images
+/// carry the licence notices of Lore's crates.
+#[test]
+fn the_server_of_every_image_and_compose_file_runs_on_the_system_allocator() {
+    for file in ["compose.yaml", "scripts/lorehub-export/compose.yaml"] {
+        let items = server_environment(file);
+        assert!(items.iter().any(|item| item == "LORE_ALLOCATOR=system"), "{file}");
+    }
+    for file in ["Dockerfile", "scripts/lorehub-export/Dockerfile"] {
+        let text = std::fs::read_to_string(repo(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let server = text.split("\nFROM ").nth(1).expect("the stage after the builder");
+        for line in [
+            "ENV LORE_ALLOCATOR=system",
+            "COPY --from=builder /src/core/loreclient/THIRD-PARTY-NOTICES.md /usr/share/doc/swarog/THIRD-PARTY-NOTICES.md",
+        ] {
+            assert!(server.lines().any(|l| l == line), "{file}: {line}");
+        }
+    }
+}
+
 /// The host-port expression compose.yaml publishes the server's 8080 on.
 fn compose_http_port() -> String {
     let text = std::fs::read_to_string(repo("compose.yaml")).expect("read compose.yaml");

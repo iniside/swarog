@@ -10,7 +10,7 @@ use crate::fleet_env::{ACCOUNTS_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV};
 use crate::{
     check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
     EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec, PgSessionCapacity, PoolBudget,
-    ProofWebhooksTls, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET, PROOF_ACCOUNTS_ISSUER_MONOLITH,
+    ProofWebhooksTls, ServiceSpec, HARNESS_RESERVE, LORE_ALLOCATOR, PG_SESSION_BUDGET, PROOF_ACCOUNTS_ISSUER_MONOLITH,
     PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID,
     PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS,
     PROOF_LOREHUB_PUBLIC_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_GRPC_URL, PROOF_LORE_LOGIN_AUDIENCE,
@@ -785,12 +785,14 @@ fn lore_resource_server_env_in_both_topologies() {
         "LORE_RESOURCE_TEMPLATE",
         "LORE_ROOT_DOMAINS",
         "LORE_LOGIN_AUDIENCE",
+        "LORE_ALLOCATOR",
     ]);
     let pinned = [
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS),
         ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE),
+        ("LORE_ALLOCATOR", LORE_ALLOCATOR),
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);

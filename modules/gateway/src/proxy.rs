@@ -132,7 +132,7 @@ impl ProxyTable {
         connector.set_nodelay(true);
         ProxyTable {
             routes,
-            client: reqwest::Client::builder()
+            client: outbound::http_builder_env_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(connect)
                 .read_timeout(read)

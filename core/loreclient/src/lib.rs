@@ -1,0 +1,285 @@
+//! A connection to a loreserver over Lore's own crates, which this crate wraps completely: no Lore
+//! type is in its interface. Stores are in memory; nothing is read from or written to the home or
+//! the working directory, and the credentials are the caller's token alone.
+//!
+//! Lore acts on the process in these ways:
+//! - `lore-base` is the global allocator of every binary that links it, with no feature to turn it
+//!   off; `LORE_ALLOCATOR=system` in the environment selects the system allocator instead.
+//! - The first [`Server::open`] starts Lore's network runtime and its heap thread, at most
+//!   [`LORE_THREADS`] threads in its pools; work polled here runs on the caller's runtime.
+//! - On Unix the first open raises the soft limit of open files (up to the hard one).
+//! - Its log callback is never set, so it logs nothing.
+//! - The `LORE_*` variables its crates read are refused by name ([`Error::Environment`]).
+//! - Cargo unifies features over a binary, so linking Lore turns on reqwest's OS trust store, HTTP/2
+//!   and system proxy, which `outbound::http_builder` turns off again for our own clients, and
+//!   tracing's `release_max_level_debug`, which compiles every TRACE log out of a release build.
+//!
+//! TLS (`lores://`) trusts the bundled webpki roots and the OS trust store together. Lore's crates
+//! take no CA from a caller: the QUIC client's `CertificateSettings::custom_ca` is always `None` and
+//! the gRPC client has no such setting. A private CA therefore has to be in the OS trust store, or in
+//! the file `SSL_CERT_FILE` names in its place, and always beside the webpki roots, never alone.
+
+use std::fmt;
+use std::panic;
+use std::path::PathBuf;
+use std::sync::{Arc, Once, OnceLock};
+use std::time::Duration;
+
+use lore_base::env::CallEnvironment;
+use lore_base::runtime::LORE_CONTEXT;
+use lore_base::types::Partition;
+use lore_revision::interface::{ExecutionContext, LoreGlobalArgs, LoreString};
+use lore_revision::protocol::RemoteEndpoint;
+use lore_revision::relay::EventDispatcher;
+use lore_revision::repository::{RepositoryContext, RepositoryContextCreationArgs};
+use lore_storage::local::immutable_store::{create, ImmutableStoreCreateOptions, ImmutableStoreSettings};
+use lore_storage::local::mutable_store::{LocalMutableStore, MutableStoreSettings};
+use lore_transport::ProtocolError;
+
+/// The threads of Lore's pools together, its smallest working size.
+const LORE_THREADS: usize = 8;
+
+/// How long Lore keeps a connection no [`Repository`] uses.
+const IDLE_CONNECTION: Duration = Duration::from_secs(60);
+
+/// The variables Lore v0.16.0 reads outside a call's own environment, but for `LORE_ALLOCATOR` and
+/// `LORE_MEMORY_STATS`, which act before `main`, and `LORE_KEEP_TEST_DATA` of its test helpers.
+const REFUSED_VARIABLES: &[&str] = &[
+    "LORE_BLOCKING_THREADS",
+    "LORE_CACHE_GETS",
+    "LORE_COMPRESSION_LEVEL",
+    "LORE_COMPUTE_THREADS",
+    "LORE_CORE_TIMER",
+    "LORE_FRAGMENT_BUDGET_MIB",
+    "LORE_FUSE_RECORD_DIR",
+    "LORE_GENERATE_RETRY_RATE",
+    "LORE_GRPC_PORT",
+    "LORE_HTTP2_KEEP_ALIVE_INTERVAL",
+    "LORE_HTTP2_KEEP_ALIVE_TIMEOUT",
+    "LORE_IMMUTABLE_NO_OODLE_MIGRATION",
+    "LORE_IMMUTABLE_STORE_VERIFY_WRITE",
+    "LORE_IO_BACKEND",
+    "LORE_IO_IOCP_REAPERS",
+    "LORE_IO_POOL_THREADS",
+    "LORE_IO_POOL_WAIT_WEIGHT",
+    "LORE_MAX_THREADS",
+    "LORE_MISS_FRAGMENT_WRITES",
+    "LORE_NET_THREADS",
+    "LORE_P4_CHANGELIST",
+    "LORE_QUIC_CONGESTION_ALGORITHM",
+    "LORE_REFUSE_FRAGMENT_WRITES",
+    "LORE_STORE_RETAIN",
+    "LORE_THROTTLE_COPIES",
+    "LORE_TREE_PREFETCH_DEPTH",
+    "LORE_UDS_SOCKET",
+    "LORE_USER_AGENT",
+    "LORE_USER_AGENT_PRODUCT",
+    "LORE_VIRTUAL_FILE_LOG",
+    "LORE_WORKER_THREADS",
+];
+
+/// Why a call failed; the text never holds the token.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A variable that would change how Lore's crates act is set.
+    #[error("{0} is set, which Lore's crates would act on")]
+    Environment(&'static str),
+    #[error("not a loreserver address: {0}")]
+    Address(String),
+    /// loreserver refused the token.
+    #[error("loreserver refused the token: {0}")]
+    Refused(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("loreserver failed or is not reachable: {0}")]
+    Unavailable(String),
+}
+
+/// Whose token a connection carries. Lore shares connections by address and label and replaces the
+/// token of a shared one, so two people never go under one label.
+#[derive(Clone)]
+pub struct Credentials {
+    label: String,
+    token: String,
+}
+
+impl Credentials {
+    /// `label` is any text that is not empty and names the token's holder and repository.
+    pub fn new(label: impl Into<String>, token: impl Into<String>) -> Result<Credentials, Error> {
+        let (label, token) = (label.into(), token.into());
+        // Lore looks an empty label or token up in the login store of the home directory.
+        if label.is_empty() || token.is_empty() {
+            return Err(Error::Refused("an empty label or token".to_owned()));
+        }
+        Ok(Credentials { label, token })
+    }
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials")
+            .field("label", &self.label)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A loreserver.
+#[derive(Clone, Debug)]
+pub struct Server {
+    url: String,
+}
+
+impl Server {
+    /// `url` is `lore://<host>:<port>`, or `lores://` for TLS (what it trusts: the crate
+    /// doc). Opens nothing.
+    pub fn new(url: &str) -> Result<Server, Error> {
+        let address = url.strip_prefix("lore://").or_else(|| url.strip_prefix("lores://"));
+        let port = address
+            .and_then(|address| address.rsplit_once(':'))
+            .filter(|(host, _)| !host.is_empty() && !host.contains(['/', '@']))
+            .and_then(|(_, port)| port.parse::<u16>().ok());
+        if port.is_none() {
+            return Err(Error::Address(url.to_owned()));
+        }
+        Ok(Server { url: url.to_owned() })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Opens `repository` with `credentials`, over a connection Lore may already hold for them.
+    pub async fn open(&self, repository: [u8; 16], credentials: Credentials) -> Result<Repository, Error> {
+        if let Some(name) = refused_variable(&|name| std::env::var_os(name).is_some()) {
+            return Err(Error::Environment(name));
+        }
+        prepare();
+        let Credentials { label, token } = credentials;
+        let globals = LoreGlobalArgs {
+            identity: LoreString::from(label.as_str()),
+            access_token: LoreString::from(token.as_str()),
+            in_memory: 1,
+            ..Default::default()
+        };
+        let context = keeping_panic_hook(|| ExecutionContext::new_client(globals, EventDispatcher::no_dispatch()))
+            .with_environment(CallEnvironment::default());
+        let context = Arc::new(context);
+        let id = Partition::from(repository);
+        let endpoint = RemoteEndpoint::new(self.url.clone(), Some(&label));
+        let opening = async {
+            let remote = endpoint.connection(id).await.map_err(|e| error(e, &token))?;
+            let internal = |e: &dyn fmt::Display| Error::Unavailable(without(&token, &e.to_string()));
+            let immutable = create(
+                None::<PathBuf>,
+                ImmutableStoreCreateOptions::none(),
+                false,
+                ImmutableStoreSettings::default(),
+            )
+            .await
+            .map_err(|e| internal(&e))?;
+            let mutable = LocalMutableStore::new(None::<PathBuf>, MutableStoreSettings::default(), immutable.clone())
+                .await
+                .map_err(|e| internal(&e))?;
+            Ok(RepositoryContext::new(RepositoryContextCreationArgs {
+                paths: None,
+                immutable_store: immutable,
+                mutable_store: Arc::new(mutable),
+                id,
+                instance_id: Default::default(),
+                remote: Ok(remote),
+                filter: Arc::default(),
+                filesystem_provider: None,
+            }))
+        };
+        let lore = LORE_CONTEXT.scope(context.clone(), opening).await?;
+        Ok(Repository {
+            lore: Arc::new(lore),
+            context,
+            token,
+        })
+    }
+}
+
+/// An open repository, whose calls all carry the token it was opened with.
+pub struct Repository {
+    lore: Arc<RepositoryContext>,
+    context: Arc<ExecutionContext>,
+    token: String,
+}
+
+/// A branch as loreserver holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub id: [u8; 16],
+    pub head: [u8; 32],
+}
+
+impl Repository {
+    /// The branch named `name` with its head, read from loreserver.
+    pub async fn branch_head(&self, name: &str) -> Result<Branch, Error> {
+        let reading = async {
+            let remote = self.lore.remote().await?;
+            let revisions = remote.revision(self.lore.id).await?;
+            revisions.branch_query(None, Some(name)).await
+        };
+        let branch = LORE_CONTEXT
+            .scope(self.context.clone(), reading)
+            .await
+            .map_err(|e| error(e, &self.token))?;
+        Ok(Branch {
+            id: branch.id.into(),
+            head: branch.latest.into(),
+        })
+    }
+}
+
+fn refused_variable(is_set: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    REFUSED_VARIABLES.iter().copied().find(|name| is_set(name))
+}
+
+/// Sizes Lore's pools and starts the closing of idle connections, once per process.
+fn prepare() {
+    static CLOSING: OnceLock<Box<dyn std::any::Any + Send + Sync>> = OnceLock::new();
+    CLOSING.get_or_init(|| {
+        lore_base::runtime::set_thread_limit(LORE_THREADS);
+        lore_base::log::set_log_level(lore_base::log::LoreLogLevel::Error);
+        Box::new(lore_transport::connection::close_idle_connections(IDLE_CONNECTION))
+    });
+}
+
+/// Runs `first` and, the first time, puts back the panic hook that a debug build of Lore replaces.
+fn keeping_panic_hook<T>(first: impl FnOnce() -> T) -> T {
+    static HOOK: Once = Once::new();
+    let mut first = Some(first);
+    let mut made = None;
+    HOOK.call_once(|| {
+        let hook = panic::take_hook();
+        made = first.take().map(|first| first());
+        panic::set_hook(hook);
+    });
+    match (made, first) {
+        (Some(made), _) => made,
+        (None, Some(first)) => first(),
+        (None, None) => unreachable!("either the first call ran it or it is still here"),
+    }
+}
+
+fn error(e: ProtocolError, token: &str) -> Error {
+    let text = without(token, &e.to_string());
+    if e.is_not_authorized() || e.is_not_authenticated() {
+        Error::Refused(text)
+    } else if e.is_not_found() || e.is_address_not_found() {
+        Error::NotFound(text)
+    } else {
+        Error::Unavailable(text)
+    }
+}
+
+/// `text` with `token` cut out.
+fn without(token: &str, text: &str) -> String {
+    text.replace(token, "<token>")
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

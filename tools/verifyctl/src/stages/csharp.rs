@@ -214,6 +214,7 @@ fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
         ),
         ("INVENTORY_DEV_GRANT", "1".into()),
         ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
+        ("LORE_ALLOCATOR", processctl::LORE_ALLOCATOR.into()),
     ]
 }
 

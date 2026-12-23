@@ -75,10 +75,12 @@ never a silent last-writer-wins overwrite.
 1. **Foundations (`core/*`) never depend on a module or an `api/` crate.**
    Dependency only ever points module → core. (`core/` = app, bus, contrib, edge, push,
    lifecycle, opsapi, registry, asyncevents, invalidation, remote, metrics, httpmw, outbound,
-   controlplane, controlplane-rpc, admin —
+   loreclient, controlplane, controlplane-rpc, admin —
    `asyncevents` (durable event log + pull workers) and `invalidation` (broadcast
    cache refresh) are app-owned planes (DB ⇒ plane), NOT modules; remote/metrics/
-   httpmw/outbound are process infrastructure, not domains; `admin` (`core/admin`, the GameOps
+   httpmw/outbound are process infrastructure, not domains (every production HTTP client starts at
+   `outbound::http_builder`, archcheck rule 26); `loreclient` wraps Lore's own crates, which no
+   other crate names (archcheck rule 25) and whose allocator every binary that links it runs on; `admin` (`core/admin`, the GameOps
    portal) is core, not a module, and `controlplane`/`controlplane-rpc` are the
    provider contract and its `cp.*` edge glue; `push` is the server→client
    delivery model (`Target`/`Message`/`Sink`), transport-free — the socket-owning

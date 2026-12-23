@@ -48,6 +48,7 @@ services:
       - CLIENT_EDGE_ADDR=:9100
       - DATABASE_POOL_MAX_CONNECTIONS=20
       - ACME_CACHE_DIR=/var/lib/swarog/acme
+      - LORE_ALLOCATOR=system
       - TLS_MODE
       - TLS_CERT_PATH
       - TLS_KEY_PATH

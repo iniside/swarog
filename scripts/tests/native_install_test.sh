@@ -65,6 +65,9 @@ else
   fi
 fi
 
+grep -qx 'Environment=LORE_ALLOCATOR=system' "$script" \
+  && pass "the unit selects the system allocator" || fail "the unit has no LORE_ALLOCATOR=system"
+
 # The tls.sh helpers, sourced the way the installers source them.
 SWAROG_INSTALLER=tls-test
 # shellcheck source=../lib/env.sh

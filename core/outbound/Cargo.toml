@@ -6,7 +6,8 @@ license.workspace = true
 publish = false
 
 # Process infrastructure for HTTP calls to operator-configured hosts (payment providers, ERP,
-# webhook receivers): the SSRF guard and the client pinned to the address it validated.
+# webhook receivers): the SSRF guard and the client pinned to the address it validated; and the
+# builder every production HTTP client starts from.
 [dependencies]
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["net"] }
@@ -22,6 +23,8 @@ tokio-rustls = { workspace = true, optional = true }
 testing = ["dep:rcgen", "dep:rustls", "dep:tokio-rustls", "tokio/io-util", "tokio/rt"]
 
 [dev-dependencies]
+# The features Lore's crates bring to `server` and `lorehub-svc`, so the tests of `http.rs` run under them.
+reqwest = { workspace = true, features = ["rustls-tls-native-roots", "http2", "system-proxy"] }
 tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread"] }
 rcgen = { workspace = true }
 rustls = { workspace = true }

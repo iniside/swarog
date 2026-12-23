@@ -21,6 +21,8 @@ members = [
     # HTTP calls to operator-configured hosts: the SSRF guard and the client pinned to the
     # address it validated.
     "core/outbound",
+    # Lore's own crates behind one interface: a connection to a loreserver with a given token.
+    "core/loreclient",
     # Server->client delivery model (hub shape): connection/target/message vocabulary,
     # the backplane batch codec, and the Sink seam. A leaf — owns no socket, and the
     # gateway's WebSocket transport is what installs a sink behind it.
@@ -438,6 +440,12 @@ minijinja = "2"
 # blocks and standard Zstd frames, the two codecs loreserver stores content with.
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 ruzstd = "0.9"
+# Lore's own crates, named by core/loreclient alone. The revision is the tag v0.16.0; the patches at
+# the end of this file name the same one.
+lore-base = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }
+lore-revision = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }
+lore-storage = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }
+lore-transport = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }
 # Gzip of the portal's model viewer, made once from the embedded file.
 flate2 = "1"
 
@@ -468,6 +476,7 @@ asyncevents = { path = "core/asyncevents" }
 invalidation = { path = "core/invalidation" }
 remote = { path = "core/remote" }
 outbound = { path = "core/outbound" }
+loreclient = { path = "core/loreclient" }
 push = { path = "core/push" }
 metrics = { path = "core/metrics" }
 httpmw = { path = "core/httpmw" }
@@ -637,3 +646,7 @@ tracker-svc = { path = "cmd/tracker-svc" }
 [patch.crates-io]
 # sqlx's pool flushes instead of pinging a connection on release (`vendor/sqlx-core/SWAROG-PATCH.md`).
 sqlx-core = { path = "vendor/sqlx-core" }
+# Both patches of Lore's own workspace, which a git dependency does not bring along: Lore's crates
+# are built and tested against them. `quinn-proto` is then Lore's copy for core/edge too.
+quinn-proto = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }
+glob-match = { git = "https://github.com/EpicGames/lore", rev = "5a7cf46c69694332c54149c14b733dbbb571ddc9" }

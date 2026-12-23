@@ -183,6 +183,9 @@ pub const PROOF_LORE_ROOT_DOMAINS: &str = "127.0.0.1";
 /// CLI login client's tokens, which lorehub accepts beside [`PROOF_LORE_AUDIENCE`]. Not a web audience
 /// and not `swarog`, so lorehub boots; the portal accepts it as a client's audience.
 pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
+/// `LORE_ALLOCATOR` of every process that links Lore's crates: their own allocator keeps several
+/// times the memory (`docs/reference/lorehub.md`).
+pub const LORE_ALLOCATOR: &str = "system";
 /// lorehub's `LORE_GRPC_URL` in the `Proof` flavor, in both topologies: the fake loreserver
 /// `tools/splitproof` serves on loopback h2c, so the event bridge runs in the proof fleet. Plain
 /// http: the bridge's TLS dial is proven by lorehub's unit tests, not here.
@@ -903,6 +906,7 @@ pub fn game_backend_fleet_with_environment(
         .insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
     lore.env
         .insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
+    lore.env.insert("LORE_ALLOCATOR".into(), LORE_ALLOCATOR.into());
     // review asks authz-svc for its grants, lorehub-svc for revisions and accounts-svc's
     // directory for reviewer handles.
     let mut review = service(
@@ -1343,6 +1347,7 @@ pub fn game_backend_monolith(
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),
         ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
+        ("LORE_ALLOCATOR", LORE_ALLOCATOR.into()),
         // The monolith rate limits per client IP by default; every harness reaches it from
         // one loopback address, so both flavors pin a bucket no run can drain.
         ("RATE_LIMIT_RPS", MONOLITH_HARNESS_RATE_LIMIT.into()),

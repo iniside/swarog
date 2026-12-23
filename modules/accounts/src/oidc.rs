@@ -142,7 +142,7 @@ impl OidcVerifier {
             audiences,
             issuer,
             jwks_url: jwks_url.to_string(),
-            http: reqwest::Client::builder()
+            http: outbound::http_builder_env_proxy()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()?,
             keys: RwLock::new(None),

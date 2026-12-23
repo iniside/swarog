@@ -2477,7 +2477,19 @@ fn workspace_violations_runs_every_rule() {
     write_file(&root, "api/alpha/api/src/lib.rs", http);
     write_file(&root, "api/omega/api/src/lib.rs", http);
 
+    let client = "fn f() { reqwest::Client::new(); }\n";
+    write_file(&root, "modules/alpha/src/fetch.rs", client);
+    write_file(&root, "modules/alpha/src/fetch_tests.rs", client);
+    write_file(&root, "tools/t/src/main.rs", client);
+
+    let lore = |mut package: serde_json::Value| {
+        let source = "git+https://github.com/EpicGames/lore?rev=5a7cf46c";
+        package["dependencies"] = serde_json::json!([{ "name": "lore-base", "kind": "dev", "source": source }]);
+        package
+    };
     let packages = vec![
+        lore(member(&ws, "lender", "tools/lender", &[])),
+        lore(member(&ws, "loreclient", "core/loreclient", &[])),
         member(&ws, "stray", "modules/alpha/sub", &[]),
         member(&ws, "tool", "tools/t", &[]),
         member(&ws, "weles", "weles", &[]),
@@ -2546,6 +2558,8 @@ fn workspace_violations_runs_every_rule() {
             "lorefragment (shared/lore-fragment/) depends on workspace crate `bus`",
         ),
         ("24", "which reaches `tokio` in Cargo.lock (reqwest -> hyper -> tokio)"),
+        ("25", "tools/lender/Cargo.toml depends on Lore's crate `lore-base`"),
+        ("26", "modules/alpha/src/fetch.rs:1: `reqwest::Client::new`"),
     ];
     let all = report.violations.join("\n");
     for (rule, needle) in expected {

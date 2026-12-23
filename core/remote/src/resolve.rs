@@ -286,30 +286,12 @@ async fn resolve_peer_within(
     // hidden state is the smaller surface. `timeout` covers
     // the WHOLE call (connect through body), which is what makes "never a
     // hang" a property of this function rather than of its caller.
-    let client = reqwest::Client::builder()
+    // No proxy: `processctl`'s fleet env forwards `http_proxy`/`all_proxy` into every process and a
+    // weles fleet may, and a proxy's 200 with `addrs` in it would be an address the agent never
+    // authored. Pinned by `a_proxy_in_the_env_cannot_hijack_the_resolve_question`.
+    let client = outbound::http_builder()
         .timeout(budget)
-        // `reqwest::Client::builder()` defaults `auto_sys_proxy: true`, which
-        // reads `ALL_PROXY`/`HTTP_PROXY`/`http_proxy`/… at `build()` and has NO
-        // automatic loopback bypass (only an explicit `NO_PROXY` grants one).
-        // That would make "core/* never reads env" a lie told one dependency
-        // deep, and it is not hypothetical: `processctl`'s fleet env
-        // deliberately forwards `http_proxy`/`all_proxy` into every spawned
-        // process. weles's floor (`weles::manifest::SERVICE_ENV_ALLOWLIST`)
-        // does NOT forward proxy vars, but an operator CAN opt a service into
-        // the same forwarding via a fleet's per-fleet `passthrough` list
-        // (naming e.g. `http_proxy` as a key to forward from weles's own env).
-        // Either way, the one env var that hijacks this call CAN be plumbed
-        // into gateway-svc BY DESIGN, deliberately.
-        // A local dev proxy would send the resolve question to whatever it
-        // pleases — including the gateway's own HTTP port — and any 200 whose
-        // body happens to carry `addrs` would hand back addresses the agent
-        // never authored. A wrong address is strictly worse than no address.
-        // Pinned by `a_proxy_in_the_env_cannot_hijack_the_resolve_question`.
-        .no_proxy()
-        // The house convention every other `reqwest::Client::builder()` in this
-        // repo follows (`modules/gateway/src/proxy.rs`, `tools/splitproof`,
-        // `modules/accounts`), and it is load-bearing HERE specifically: a
-        // followed `302` becomes a GET (reqwest drops the body), weles serves
+        // A followed `302` becomes a GET (reqwest drops the body), weles serves
         // no `GET /resolve`, and the answer comes back `404 unknown_route` —
         // i.e. "this agent does not speak the contract", a lie about the agent,
         // which is the exact confusion `ErrorCode` exists to prevent. A `307`

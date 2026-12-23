@@ -51,6 +51,8 @@ reviewevents = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tonic = { workspace = true }
+# Lore's own crates behind one interface: a connection to loreserver with a given token.
+loreclient = { workspace = true }
 # The event bridge's https dial to loreserver through its own connector: rustls on the ring
 # provider (tokio-rustls), the OS trust store (rustls-platform-verifier), and hyper-util's
 # TokioIo, which tonic's custom connector takes. aws-lc-rs must stay out.

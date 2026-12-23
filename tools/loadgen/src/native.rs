@@ -687,10 +687,11 @@ const LIMIT_OFF: &str = "1000000";
 const PER_IP_OFF: &str = "100000";
 
 /// The dev profile values of `compose.yaml` + `compose.dev.yaml` the native server gets unchanged.
-pub const DEV_PROFILE: [(&str, &str); 14] = [
+pub const DEV_PROFILE: [(&str, &str); 15] = [
     ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE="),
     ("WEBHOOKS_SECRETS_KEK", "c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE="),
     ("LORE_LOGIN_AUDIENCE", "lore-cli"),
+    ("LORE_ALLOCATOR", "system"),
     ("APIKEYS_DEV_SEED", "1"),
     ("ACCOUNTS_DEV_SEED", "1"),
     ("ACCOUNTS_OPEN_REGISTRATION", "1"),

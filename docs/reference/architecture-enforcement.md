@@ -35,7 +35,9 @@ logs, and reports one authoritative result table.
   `weles/*`, `opscatalog` and `vendor/*`, or a place with no member. A small leaf crate
   shared across seams lives at `shared/<name>/` (`shared/<a>/<b>` is refused); rule 24
   holds it, at normal and build kind, to no workspace crate but another `shared/` crate
-  and to no tokio, tonic or sqlx. A `vendor/*` crate
+  and to no tokio, tonic or sqlx. Rule 25 lets `core/loreclient` alone depend on a crate of Lore's
+  own repository (any git source named `lore`, or one of its package names). Rule 26 lets only
+  `core/outbound/src/http.rs` make a reqwest client in production source outside `tools/`. A `vendor/*` crate
   is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
   the one patch; `vendor/sqlx-core` is such a crate, wired through `[patch.crates-io]`
   and excluded from the members.

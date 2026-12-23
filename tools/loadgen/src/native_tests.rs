@@ -423,6 +423,7 @@ fn the_native_server_env_is_pinned() {
             "c3dhcm9nLWRldi13ZWJob29rcy1zZWNyZXRzLWtlayE=".to_string(),
         ),
         ("LORE_LOGIN_AUDIENCE", "lore-cli".to_string()),
+        ("LORE_ALLOCATOR", "system".to_string()),
         ("APIKEYS_DEV_SEED", "1".to_string()),
         ("ACCOUNTS_DEV_SEED", "1".to_string()),
         ("ACCOUNTS_OPEN_REGISTRATION", "1".to_string()),

@@ -69,7 +69,7 @@ fn extra_roots(raw: Option<OsString>) -> anyhow::Result<Vec<reqwest::Certificate
     }
     // The parse above reads only the PEM armour; building a client is what checks each
     // certificate, which every send would otherwise fail on.
-    let mut client = reqwest::Client::builder();
+    let mut client = outbound::http_builder();
     for root in &roots {
         client = client.add_root_certificate(root.clone());
     }

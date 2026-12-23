@@ -39,6 +39,7 @@ futures = { workspace = true }
 # puts this client so `Stub` can use it at re-resolve, and rustls is already in the graph
 # via `edge`/quinn. `rustls-tls` is ring-backed — `aws-lc-rs` must never enter the tree.
 reqwest = { workspace = true }
+outbound = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

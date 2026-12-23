@@ -62,6 +62,7 @@ httpmw = { workspace = true }
 ipnet = { workspace = true }
 # JWKS fetch + OAuth code exchange (rustls, json).
 reqwest = { workspace = true }
+outbound = { workspace = true }
 # Identity stack: argon2id hashing (Go-compatible PHC strings), OIDC verification,
 # 32-byte base64url session tokens, authorize-URL building.
 argon2 = { workspace = true }

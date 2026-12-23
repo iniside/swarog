@@ -1,0 +1,18 @@
+[package]
+name = "loreclient"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Lore's own crates (MIT, Epic Games), named by no other crate of the workspace. Linking
+# `lore-base` sets the process's global allocator (Lore's rpmalloc, a C build).
+[dependencies]
+lore-base = { workspace = true }
+lore-revision = { workspace = true }
+lore-storage = { workspace = true }
+lore-transport = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

@@ -132,7 +132,9 @@ impl OAuthFlow {
             spec,
             client,
             verifier,
-            http: reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?,
+            http: outbound::http_builder_env_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()?,
             cookie_secure,
             pool,
         })
