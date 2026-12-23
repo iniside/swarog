@@ -65,6 +65,12 @@ pub enum PushRefusal {
     /// The token does not carry the right to push this branch.
     #[error("no right to push: {0}")]
     NotAllowed(String),
+    /// `start_by` passed before the push could be sent.
+    #[error("too late to start a push")]
+    TooLate,
+    /// The revision is no merge onto `onto` that loreserver would take under its number.
+    #[error("{0}")]
+    NotAMerge(String),
     #[error(transparent)]
     Failed(#[from] Error),
 }
@@ -89,10 +95,10 @@ impl Repository {
                 Box::pin(async {
                     match timeout_at(push.start_by, self.check_push(push)).await {
                         Ok(checked) => checked.map_err(PushError::NotSent)?,
-                        Err(_) => return Err(PushError::NotSent(too_late().into())),
+                        Err(_) => return Err(PushError::NotSent(PushRefusal::TooLate)),
                     }
                     if Instant::now() >= push.start_by {
-                        return Err(PushError::NotSent(too_late().into()));
+                        return Err(PushError::NotSent(PushRefusal::TooLate));
                     }
                     self.send_push(push).await
                 }),
@@ -103,11 +109,14 @@ impl Repository {
     /// Everything that can refuse the push before it is sent.
     pub(crate) async fn check_push(&self, push: &Push) -> Result<(), PushRefusal> {
         let remote = self.remote_revisions().await?;
-        let head = remote
+        let target = remote
             .branch_query(Some(push.target_branch.into()), None)
             .await
-            .map_err(|e| error(e, &self.token))?
-            .latest;
+            .map_err(|e| error(e, &self.token))?;
+        if target.deleted {
+            return Err(Error::NotFound(format!("{} is deleted", target.id)).into());
+        }
+        let head = target.latest;
         let revision = Hash::from(push.revision);
         if head == revision {
             return Ok(());
@@ -120,9 +129,9 @@ impl Repository {
         let (first, second) = tokio::try_join!(self.state(first), self.state(second))?;
         let number = first.revision_number().max(second.revision_number()) + 1;
         if first.revision() != head || second.revision().is_zero() || built.revision_number() != number {
-            return Err(
-                Error::Unavailable(format!("{revision} is no merge onto {head} with the number {number}")).into(),
-            );
+            return Err(PushRefusal::NotAMerge(format!(
+                "{revision} is no merge onto {head} with the number {number}"
+            )));
         }
         let locks = self.foreign_locks(push).await?;
         if locks.is_empty() {
@@ -280,8 +289,4 @@ fn files(change: &NodeChange) -> impl Iterator<Item = Context> {
     [change.from.address.context, change.to.address.context]
         .into_iter()
         .filter(|file| !file.is_zero())
-}
-
-fn too_late() -> Error {
-    Error::Unavailable("too late to start a push".to_owned())
 }

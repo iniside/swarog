@@ -28,19 +28,19 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request};
 
 /// A loreserver and the tokens `loreserver.sh` minted for it.
-struct Live {
-    url: String,
+pub(super) struct Live {
+    pub(super) url: String,
     /// Holds `read`, `write` and `admin`.
     admin: String,
-    channel: Channel,
+    pub(super) channel: Channel,
 }
 
-fn var(name: &str) -> String {
+pub(super) fn var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is unset: run scripts/lore-live-test/loreserver.sh"))
 }
 
 impl Live {
-    async fn connect() -> Live {
+    pub(super) async fn connect() -> Live {
         let url = var("LORE_TEST_URL");
         let channel = Endpoint::from_shared(url.clone()).unwrap().connect().await.unwrap();
         Live {
@@ -51,7 +51,7 @@ impl Live {
     }
 
     /// The script's repository: its id and its default branch's.
-    async fn repository(&self) -> (RepositoryId, Bytes) {
+    pub(super) async fn repository(&self) -> (RepositoryId, Bytes) {
         let by_name = RepositoryGetRequest {
             query: Some(Query::Name(var("LORE_TEST_REPOSITORY"))),
         };
@@ -66,7 +66,7 @@ impl Live {
         )
     }
 
-    fn request<M>(&self, message: M, repository: Option<&RepositoryId>) -> Request<M> {
+    pub(super) fn request<M>(&self, message: M, repository: Option<&RepositoryId>) -> Request<M> {
         let mut request = Request::new(message);
         let bearer = format!("Bearer {}", self.admin).parse().unwrap();
         request.metadata_mut().insert("authorization", bearer);

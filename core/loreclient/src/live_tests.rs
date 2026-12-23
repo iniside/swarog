@@ -338,6 +338,24 @@ async fn a_real_loreserver_leaves_a_moved_target_alone() {
         "{refused:?}"
     );
     assert_eq!(repository.branch_head("main").await.expect("head"), head);
+    assert_eq!(repository.branch(head.id).await.expect("by id"), head);
+
+    // loreserver still answers an archived branch that is asked for by its id.
+    live.branch("main", "gone");
+    let merge = merge_of(&repository, "source", "gone").await;
+    let built = repository.build_merge(&merge).await.expect("build");
+    live.switch("main");
+    live.lore(&["branch", "archive", "gone"]);
+    let gone = repository.branch(merge.target.id).await;
+    assert!(matches!(gone, Err(Error::NotFound(_))), "{gone:?}");
+    let refused = repository.push_merge(&push_of(&merge, &built)).await;
+    assert!(
+        matches!(
+            refused,
+            Err(PushError::NotSent(PushRefusal::Failed(Error::NotFound(_))))
+        ),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -547,7 +565,42 @@ async fn a_real_loreserver_that_goes_away_leaves_no_false_answer() {
     // Too late to start one.
     push.start_by = tokio::time::Instant::now();
     let refused = direct.push_merge(&push).await;
-    assert!(matches!(refused, Err(PushError::NotSent(_))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(PushError::NotSent(PushRefusal::TooLate))),
+        "{refused:?}"
+    );
+}
+
+static LORE_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Lore's own log, which nobody hears in production, holds no token at debug level either.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real loreserver"]
+async fn a_real_loreserver_token_is_in_no_log_of_lore() {
+    let live = simple("log");
+    let (reader, writer) = (token("reader", "read", "*"), token("writer", WRITE, "*"));
+    let url = format!("lore://127.0.0.1:{}", server_port());
+    // The first open sets the level.
+    drop(live.open("other", WRITE).await);
+    lore_base::log::set_log_callback(Some(|_, _, message| {
+        LORE_LOG.lock().expect("log").push(message.to_owned());
+    }));
+    lore_base::log::set_log_level(lore_base::log::LoreLogLevel::Debug);
+    let repository = live.open_with(&url, "writer", &writer).await.expect("open");
+    let merge = merge_of(&repository, "source", "main").await;
+    let built = repository.build_merge(&merge).await.expect("build");
+    let weak = live.open_with(&url, "reader", &reader).await.expect("open");
+    weak.push_merge(&push_of(&merge, &built)).await.expect_err("no right");
+    repository.push_merge(&push_of(&merge, &built)).await.expect("push");
+    lore_base::log::set_log_level(lore_base::log::LoreLogLevel::Error);
+    lore_base::log::set_log_callback(None);
+
+    let log = std::mem::take(&mut *LORE_LOG.lock().expect("log"));
+    assert!(log.iter().any(|line| line.contains("Query branch")), "{log:#?}");
+    for token in [&reader, &writer] {
+        let signature = token.rsplit('.').next().expect("a signature");
+        assert!(!log.iter().any(|line| line.contains(signature)));
+    }
 }
 
 /// Tokens that share a holder and a repository, used at once, each keep their own rights.

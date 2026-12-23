@@ -197,7 +197,7 @@ Setup, on the process hosting lorehub (monolith or lorehub-svc):
 |---|---|
 | `LORE_GRPC_URL` | loreserver's gRPC listener, `http://host:port` or `https://host:port` (no path, query or credentials). `http` logs a warning: the service token crosses the network in clear. |
 | `LOREHUB_BRIDGE_CLIENT_ID`, `LOREHUB_BRIDGE_CLIENT_SECRET` | The client above. These two and `LORE_GRPC_URL` are set together or not at all, and need `LORE_AUDIENCE`; otherwise startup fails. |
-| `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Lore's own crates cannot be held to it, so the debug check of `lorehub::lore_link` refuses to connect while it is set. Set without the bridge or with `http`, startup fails. |
+| `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Lore's own crates cannot be held to it, so `lorehubapi::Merges` refuses every merge with `not_set_up` while it is set. Set without the bridge or with `http`, startup fails. |
 | `LOREHUB_BRIDGE_SWEEP_SECS` | Whole seconds, 1 to 86400, default 60. |
 | `LORE_HTTP_URL` | Optional, needs no bridge: loreserver's HTTP listener (`[server.http] port`), same URL form as `LORE_GRPC_URL`; the health check calls `GET /health_check` there with a 5 s timeout. An `https` URL is verified like `LORE_GRPC_URL`. A malformed value fails startup. |
 
@@ -334,6 +334,29 @@ deletes a locked branch); a lock on another branch does not count. A push or a l
 delete cannot be refused. loreserver tells its refusals apart only by their words, which
 `modules/lorehub/src/tests/live_lore.rs` pins against a real one ([testing.md](testing.md)). The next reconcile emits
 the one `lorehub.branch_deleted`, as for a delete made with the Lore CLI; it names no one.
+
+`lorehubapi::Merges` (wire-only, no HTTP and no gateway route; `modules/lorehub/src/merges.rs`) builds a merge on loreserver
+and pushes it over Lore's own crates (`core/loreclient`). It uses the repository token of the person who asked, never the
+service token: accounts must name it a user token of that person for `LORE_AUDIENCE`, and loreserver decides what it may
+do. **It asks authz nothing and knows no merge request**: the caller owes its own rules. The token is not stored and is in
+no error or log line.
+
+- `build_merge` reads both heads, refuses a source that is not at the head asked for, uploads the merge revision and
+  answers its signature, its number, the target head it was built on and the paths it changes. No branch holds it yet. It ends
+  within 6 seconds (`too_slow`). One person builds one merge at a time and lorehub two; another call answers `busy`.
+  `no_common_history` may also be a read that failed or a branch deleted meanwhile, so it is not final.
+- `push_merge` pushes exactly that revision, after a look for locks somebody else holds on a path the merge changes. No push
+  starts after `start_by`; one that did can land until 110 s after it (60 s of waiting for the answer, in which Lore may send
+  it again, and loreserver's 50 s handler).
+- An open repository can hold about 150 MiB, so none is kept between the two calls.
+
+| Answer of `push_merge` | Meaning |
+|---|---|
+| `landed` | The target holds the revision, by this push or an earlier one. |
+| `landed_as` | The merge landed under another signature, which is named. |
+| `not_sent` with a reason | Nothing was sent; this push cannot land. |
+| `refused` with a reason | loreserver refused by name. An earlier copy of the push may have landed, and unless the reason is `target_moved` one may still land until 110 s after `start_by`. |
+| `unanswered`, or an error but Invalid | Open: it may have landed, or may until 110 s after `start_by`. |
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lorehub/src/token.rs`).

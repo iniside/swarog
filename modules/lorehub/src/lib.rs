@@ -40,6 +40,9 @@
 //! loreserver over the bridge's config and token cache (`ancestry.rs` walks the history). With
 //! `LORE_GRPC_URL` unset it answers Unavailable.
 //!
+//! `lorehubapi::Merges` (`merges.rs`), provided and served beside it, builds a merge on loreserver and
+//! pushes it with the repository token of the person who asked, over Lore's own crates (`loreclient`).
+//!
 //! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
 //! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable. `LORE_HTTP_URL`
@@ -110,9 +113,9 @@ mod event_log;
 mod grpc;
 mod leader;
 mod locks;
-mod lore_link;
 mod marks;
 mod members;
+mod merges;
 mod metadata;
 mod pins;
 mod prune;
@@ -352,6 +355,7 @@ pub struct Lorehub {
     declaring: Mutex<Option<JoinHandle<()>>>,
     bridge: OnceLock<leader::Supervisor<leader::PgCandidacy, leader::BridgeSession>>,
     revisions: Arc<revisions::LorehubRevisions>,
+    merges: Arc<merges::LorehubMerges>,
     /// The configured default global role and the roles query its `start` check asks; `None`
     /// when [`default_role::ROLE_VAR`] is unset.
     default_role: OnceLock<Option<(String, Arc<dyn AuthzQuery>)>>,
@@ -391,6 +395,7 @@ impl Lorehub {
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),
             revisions: Arc::default(),
+            merges: Arc::default(),
             default_role: OnceLock::new(),
             default_role_state: Arc::new(CatalogState::new("lorehub default global role not checked yet".into())),
             webhooks: OnceLock::new(),
@@ -425,6 +430,8 @@ impl Module for Lorehub {
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         ctx.registry()
             .provide::<dyn lorehubapi::Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY, self.revisions.clone());
+        ctx.registry()
+            .provide::<dyn lorehubapi::Merges>(lorehubapi::merges_rpc::REGISTRY_KEY, self.merges.clone());
         Ok(())
     }
 
@@ -537,11 +544,18 @@ impl Module for Lorehub {
             query: query.clone(),
             public_client: public_client.clone(),
         })?;
+        self.merges
+            .wire(bridge.as_ref().map(|(bridge, _)| bridge.clone()), verifier.clone())?;
         // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
         let revisions = self.revisions.clone();
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| lorehubrpc::revisions_rpc::register_server(server, revisions)),
+        );
+        let merges = self.merges.clone();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| lorehubrpc::merges_rpc::register_server(server, merges)),
         );
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.

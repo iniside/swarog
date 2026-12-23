@@ -355,8 +355,8 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
     assert_eq!(
         Arc::strong_count(bridge),
-        4,
-        "the bridge's session, the admin provider, Revisions and the user ops share it"
+        5,
+        "the bridge's session, the admin provider, Revisions, Merges and the user ops share it"
     );
     assert_eq!(
         ready_checks(&ctx, crate::leader::READY_CHECK).len(),

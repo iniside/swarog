@@ -1,8 +1,9 @@
 //! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
-//! loreserver and archives a branch there for a trusted peer, and the client-facing [`User`] capability, which lists,
+//! loreserver and archives a branch there for a trusted peer, the wire-only [`Merges`] capability, which
+//! builds and pushes a merge there with a person's own token, and the client-facing [`User`] capability, which lists,
 //! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, names who may review, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
-//! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
+//! into the child `revisions_rpc`, `merges_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorehubrpc`.
 //!
 //! Every id is lowercase hex, as in `lorehubevents`: a repository and a branch are 32 characters,
@@ -15,10 +16,16 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod history;
+mod merges;
 pub mod reasons;
 
 pub use history::{
     ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, TouchedPatterns,
+};
+pub use merges::{
+    BuildMerge, BuildOutcome, BuildRefusal, BuiltMerge, ClashKind, MergeClash, MergeLock, PushMerge, PushOutcome,
+    PushRefusal, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES, MERGE_BUILD_SECS,
+    MERGE_PUSH_ANSWER_SECS, MERGE_PUSH_SETTLED_SECS,
 };
 
 /// The authz kind lorehub declares: a repository is a resource of it, named by its 32-character id.
@@ -441,6 +448,31 @@ pub trait Revisions: Send + Sync {
         branch: String,
         expected_head: String,
     ) -> Result<ArchiveOutcome, Error>;
+}
+
+/// Makes merge revisions on loreserver with the repository token of the person who asked, never
+/// with lorehub's service token, so loreserver decides what that person may do.
+/// Wire-only: no `Identity`, no `#[http]`. Neither method is repeated by the edge.
+///
+/// The token has to be a user token of `person` for Lore's audience; it is used for the call alone,
+/// never stored and in no error or log line. A malformed or oversized field is Invalid, before
+/// anything is read. Neither method asks authz or knows of merge requests: the caller owes every rule
+/// of its own.
+#[rpc(prefix = "lorehub")]
+#[async_trait]
+pub trait Merges: Send + Sync {
+    /// Builds the merge of a source branch into the head its target branch has now and uploads it to
+    /// loreserver, where no branch holds it: nobody sees it until [`Merges::push_merge`]. It ends within
+    /// [`MERGE_BUILD_SECS`]. Building again is safe and makes another revision.
+    async fn build_merge(&self, merge: BuildMerge) -> Result<BuildOutcome, Error>;
+
+    /// Moves the target branch to exactly the revision a build answered, never forced. It looks for
+    /// foreign locks right before; one taken after that is not seen.
+    ///
+    /// An error is Invalid when nothing was sent, and NotFound only from a lorehub without the
+    /// method; **any other error leaves it open** whether the push lands, like
+    /// [`PushOutcome::Unanswered`].
+    async fn push_merge(&self, push: PushMerge) -> Result<PushOutcome, Error>;
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,

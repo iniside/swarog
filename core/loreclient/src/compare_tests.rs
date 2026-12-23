@@ -93,6 +93,30 @@ fn all_files_of_a_build_share_its_steps() {
     assert_eq!(steps, cost / 2 - 1, "finding out is not free");
 }
 
+#[test]
+fn a_long_text_with_scattered_edits_is_merged_within_the_steps() {
+    let base = text(0, LINES_MAX);
+    let ours = edited(&base, LINES_MAX / 260);
+    let mut steps = STEPS_MAX;
+    match compare(&base, &ours, &base, &mut steps) {
+        Compared::Merged(text) => assert_eq!(text, ours),
+        _ => panic!("not merged"),
+    }
+
+    // Texts too far apart are found out within the steps left, however few those are.
+    let far = text(1, LINES_MAX);
+    for left in [STEPS_MAX, 10_000_000, 200_000] {
+        let mut steps = left;
+        assert!(matches!(compare(&base, &far, &far, &mut steps), Compared::TooLarge));
+        let counted = cost(
+            &base.split_inclusive('\n').collect::<Vec<_>>(),
+            &far.split_inclusive('\n').collect::<Vec<_>>(),
+            left,
+        );
+        assert!(counted.counting <= left, "{} of {left}", counted.counting);
+    }
+}
+
 /// `scripts/lore-live-test/loreserver.sh loreclient-measure` prints it: texts with nothing in common,
 /// texts that share lines at random, and long ones with the edits [`cost`] counts.
 #[test]
@@ -129,6 +153,7 @@ fn measures_merges_of_texts() {
         ("7000 lines of 5000 at random", random(7000, 5000)),
         ("7000 lines of 100 at random", random(7000, 100)),
         ("7000 lines of 2 at random", random(7000, 2)),
+        ("20000 lines, 490 changed", alike(490)),
         ("20000 lines, 240 changed", alike(240)),
         ("20000 lines, 100 changed", alike(100)),
     ] {

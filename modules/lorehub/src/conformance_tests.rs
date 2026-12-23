@@ -2,7 +2,7 @@ use super::*;
 
 /// An id of one admitted length is accepted at it and refused either side, at an even length
 /// too, which a hex decoder alone would accept.
-fn exact(probe: fn(usize) -> bool, len: usize) {
+fn exact(probe: impl Fn(usize) -> bool, len: usize) {
     assert!(!probe(len), "{len} bytes must pass the id check");
     for refused in [len + 1, len - 1, len + 2, len - 2] {
         assert!(probe(refused), "{refused} bytes must be refused");
@@ -46,7 +46,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
 }
 
 /// A capped field passes at its cap and is refused one byte over it.
-fn capped(probe: fn(usize) -> bool, cap: usize) {
+fn capped(probe: impl Fn(usize) -> bool, cap: usize) {
     assert!(!probe(cap), "{cap} bytes must pass");
     assert!(probe(cap + 1), "{} bytes must be refused", cap + 1);
 }
@@ -93,6 +93,29 @@ fn every_user_probe_refuses_one_byte_over_its_cap() {
     assert!(
         conformance_public_users_id_rejected(0),
         "an empty public user id must be refused"
+    );
+}
+
+#[test]
+fn every_merge_probe_refuses_around_its_cap() {
+    for field in ["repository", "source_branch", "target_branch"] {
+        exact(|len| conformance_build_merge_rejected(field, len), ID_HEX_BYTES);
+        exact(|len| conformance_push_merge_rejected(field, len), ID_HEX_BYTES);
+    }
+    exact(
+        |len| conformance_build_merge_rejected("source_head", len),
+        REVISION_HEX_BYTES,
+    );
+    for field in ["revision", "target_head"] {
+        exact(|len| conformance_push_merge_rejected(field, len), REVISION_HEX_BYTES);
+    }
+    for (field, cap) in [("person", MAX_USER_ID_BYTES), ("token", MAX_REPOSITORY_TOKEN_BYTES)] {
+        capped(|len| conformance_build_merge_rejected(field, len), cap);
+        capped(|len| conformance_push_merge_rejected(field, len), cap);
+    }
+    capped(
+        |len| conformance_build_merge_rejected("message", len),
+        MAX_MERGE_MESSAGE_BYTES,
     );
 }
 

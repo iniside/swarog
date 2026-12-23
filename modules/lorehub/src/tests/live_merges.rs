@@ -1,0 +1,150 @@
+//! `lorehubapi::Merges` against a real loreserver, `#[ignore]`d as `live_lore.rs`: what a person's own
+//! token may do there, each refusal lorehub names from loreserver's answers, a merge built and pushed,
+//! and no token in a log at debug level.
+
+use super::bridge_config::AUDIENCE;
+use super::live_lore::{var, Live};
+use super::merges::{merges, unix_ms, Recorder, Verifier};
+use super::*;
+use accountsapi::SubjectKind;
+use lore_wire::lore::revision::v1::branch_get_request::Query;
+use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
+use lore_wire::lore::revision::v1::BranchGetRequest;
+use lore_wire::urc::lock::lock_service_client::LockServiceClient;
+use lore_wire::urc::lock::{LockRequest, Resource, UnlockRequest};
+use lorehubapi::{
+    BuildMerge, BuildOutcome, BuildRefusal, MergeLock, Merges, PushMerge, PushOutcome, PushRefusal, MERGE_BUILD_SECS,
+};
+
+const PATH: &str = "Content/Maps/a.umap";
+
+/// The id and head of the live branch `name`, in hex.
+async fn branch(live: &Live, repository: &RepositoryId, name: &str) -> (String, String) {
+    let by_name = BranchGetRequest {
+        query: Some(Query::Name(name.into())),
+    };
+    let answer = RevisionServiceClient::new(live.channel.clone())
+        .branch_get(live.request(by_name, Some(repository)))
+        .await
+        .unwrap();
+    let found = answer.into_inner().branch.unwrap();
+    (to_hex(&found.id), to_hex(&found.latest))
+}
+
+/// `merge-source` edits a map and `merge-target` a text since they parted (`loreserver.sh`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real loreserver: scripts/lore-live-test/loreserver.sh starts one and runs this"]
+async fn a_real_loreserver_takes_a_merge_with_the_persons_token() {
+    let live = Live::connect().await;
+    let (writer, reader, foreign) = (
+        var("LORE_TEST_WRITE_TOKEN"),
+        var("LORE_TEST_READ_TOKEN"),
+        var("LORE_TEST_FOREIGN_TOKEN"),
+    );
+    let recorder = Recorder::watching(&writer);
+    Recorder::watching(&reader);
+    Recorder::watching(&foreign);
+    let verifier = Verifier::knowing(&[
+        (&writer, SubjectKind::User, "writer", AUDIENCE),
+        (&reader, SubjectKind::User, "reader", AUDIENCE),
+        (&foreign, SubjectKind::User, "writer", AUDIENCE),
+    ]);
+    let merges = merges(&live.url, verifier, Duration::from_secs(MERGE_BUILD_SECS));
+    let (repo, _) = live.repository().await;
+    let (source, source_head) = branch(&live, &repo, "merge-source").await;
+    let (target, target_head) = branch(&live, &repo, "merge-target").await;
+    let build = |person: &str, token: &str| BuildMerge {
+        repository: to_hex(&repo),
+        person: person.into(),
+        token: token.into(),
+        source_branch: source.clone(),
+        source_head: source_head.clone(),
+        target_branch: target.clone(),
+        message: "Merge merge-source: a title (#1)".into(),
+    };
+    let refused = async |merge: BuildMerge| match merges.build_merge(merge).await.unwrap() {
+        BuildOutcome::Refused(refusal) => refusal,
+        built => panic!("{built:?}"),
+    };
+
+    assert_eq!(refused(build("reader", &reader)).await, BuildRefusal::NotAllowed);
+    assert_eq!(refused(build("writer", &foreign)).await, BuildRefusal::NotAllowed);
+    let mut merge = build("writer", &writer);
+    merge.source_head = target_head.clone();
+    let moved = BuildRefusal::SourceMoved {
+        head: source_head.clone(),
+    };
+    assert_eq!(refused(merge).await, moved);
+    let mut merge = build("writer", &writer);
+    merge.target_branch = "9".repeat(32);
+    assert_eq!(refused(merge).await, BuildRefusal::NotFound);
+
+    let built = match merges.build_merge(build("writer", &writer)).await.unwrap() {
+        BuildOutcome::Built(built) => built,
+        refused => panic!("{refused:?}"),
+    };
+    assert_eq!(built.target_head, target_head);
+    assert_eq!((built.paths.as_slice(), built.paths_total), (&[PATH.to_owned()][..], 1));
+    assert_eq!(branch(&live, &repo, "merge-target").await.1, target_head);
+
+    let push = |person: &str, token: &str| PushMerge {
+        repository: to_hex(&repo),
+        person: person.into(),
+        token: token.into(),
+        source_branch: source.clone(),
+        target_branch: target.clone(),
+        revision: built.revision.clone(),
+        target_head: target_head.clone(),
+        start_by: unix_ms() + 20_000,
+    };
+    let pushed = async |push: PushMerge| merges.push_merge(push).await.unwrap();
+    let mut other = push("writer", &writer);
+    other.target_head = source_head.clone();
+    assert_eq!(pushed(other).await, PushOutcome::NotSent(PushRefusal::TargetMoved));
+    let mut other = push("writer", &writer);
+    other.revision = source_head.clone();
+    assert_eq!(pushed(other).await, PushOutcome::NotSent(PushRefusal::NotTheMerge));
+    assert_eq!(
+        pushed(push("reader", &reader)).await,
+        PushOutcome::Refused(PushRefusal::NotAllowed)
+    );
+    assert_eq!(
+        pushed(push("writer", &foreign)).await,
+        PushOutcome::NotSent(PushRefusal::NotAllowed)
+    );
+
+    let resource = Resource {
+        branch: from_hex(&target).unwrap().to_vec().into(),
+        hash: vec![6; 32].into(),
+        description: PATH.into(),
+    };
+    let resources = vec![resource];
+    let mut locks = LockServiceClient::new(live.channel.clone());
+    let lock = LockRequest {
+        resources: resources.clone(),
+    };
+    locks.lock(live.request(lock, Some(&repo))).await.unwrap();
+    let locked = PushRefusal::Locked {
+        locks: vec![MergeLock {
+            path: PATH.into(),
+            owner_id: "admin".into(),
+            branch: target.clone(),
+        }],
+        total: 1,
+    };
+    assert_eq!(pushed(push("writer", &writer)).await, PushOutcome::NotSent(locked));
+    locks
+        .unlock(live.request(UnlockRequest { resources }, Some(&repo)))
+        .await
+        .unwrap();
+    assert_eq!(branch(&live, &repo, "merge-target").await.1, target_head);
+
+    let landed = PushOutcome::Landed { number: built.number };
+    assert_eq!(pushed(push("writer", &writer)).await, landed);
+    assert_eq!(branch(&live, &repo, "merge-target").await.1, built.revision);
+    assert_eq!(pushed(push("writer", &writer)).await, landed, "the same push again");
+    assert_eq!(refused(build("writer", &writer)).await, BuildRefusal::NothingToMerge);
+
+    assert!(recorder.heard_the_transport(), "nothing of the transport was logged");
+    assert_eq!(recorder.leaks(), Vec::<String>::new());
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
-# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs), or with `portal` the portal's
+# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
 # live_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
@@ -149,10 +149,12 @@ heads="$work/heads"
   echo edited >Content/Maps/a.umap
   save source
   mark SOURCE
+  branch source merge-source
   branch fork target
   echo edited >Texts/one.txt
   save target
   mark TARGET
+  branch target merge-target
   lore branch switch source >/dev/null
   lore branch merge target --message "merge target" >/dev/null
   lore push >/dev/null
@@ -169,6 +171,11 @@ heads="$work/heads"
 )
 # shellcheck disable=SC1090
 . "$heads"
+
+mint() { node -e 'fetch(process.argv[1]).then((r) => r.text()).then((t) => console.log(t.trim()))' "http://127.0.0.1:$issuer_port/mint?$1"; }
+LORE_TEST_WRITE_TOKEN=$(mint "sub=writer&permission=read,write&resource=*")
+LORE_TEST_FOREIGN_TOKEN=$(mint "sub=writer&permission=read,write&resource=$(printf '0%.0s' $(seq 32))")
+export LORE_TEST_WRITE_TOKEN LORE_TEST_FOREIGN_TOKEN
 
 cd "$here/../.."
 LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_REPOSITORY=live \

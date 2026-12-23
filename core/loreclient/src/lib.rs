@@ -237,14 +237,27 @@ pub struct Branch {
 }
 
 impl Repository {
-    /// The branch named `name` with its head, read from loreserver.
+    /// The live branch named `name` with its head, read from loreserver; a deleted one is
+    /// [`Error::NotFound`].
     pub async fn branch_head(&self, name: &str) -> Result<Branch, Error> {
+        self.live_branch(None, Some(name)).await
+    }
+
+    /// [`Repository::branch_head`] of the branch with the id `id`.
+    pub async fn branch(&self, id: [u8; 16]) -> Result<Branch, Error> {
+        self.live_branch(Some(id), None).await
+    }
+
+    async fn live_branch(&self, id: Option<[u8; 16]>, name: Option<&str>) -> Result<Branch, Error> {
         let reading = async {
             let revisions = self.remote_revisions().await?;
-            let found = revisions.branch_query(None, Some(name)).await;
+            let found = revisions.branch_query(id.map(Into::into), name).await;
             found.map_err(|e| error(e, &self.token))
         };
         let branch = LORE_CONTEXT.scope(self.context.clone(), reading).await?;
+        if branch.deleted {
+            return Err(Error::NotFound(format!("{} is deleted", branch.id)));
+        }
         Ok(Branch {
             id: branch.id.into(),
             head: branch.latest.into(),

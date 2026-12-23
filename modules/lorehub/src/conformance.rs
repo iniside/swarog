@@ -795,12 +795,20 @@ where
     F: FnOnce(LorehubRevisions) -> Fut,
     Fut: Future<Output = Result<T, Error>>,
 {
+    invalid(op(LorehubRevisions::default()))
+}
+
+fn invalid<T>(answer: impl Future<Output = Result<T, Error>>) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("current-thread runtime");
-    matches!(rt.block_on(op(LorehubRevisions::default())), Err(e) if e.status == opsapi::Status::Invalid)
+    matches!(rt.block_on(answer), Err(e) if e.status == opsapi::Status::Invalid)
 }
+
+#[path = "conformance_merges.rs"]
+mod merges;
+pub use merges::*;
 
 #[cfg(test)]
 #[path = "conformance_tests.rs"]

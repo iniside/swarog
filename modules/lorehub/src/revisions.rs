@@ -67,17 +67,17 @@ impl LorehubRevisions {
 }
 
 /// The repository `hex` names, Invalid unless it is 32 lowercase hex characters.
-fn repository_id(hex: &str) -> Result<RepositoryId, Error> {
+pub(crate) fn repository_id(hex: &str) -> Result<RepositoryId, Error> {
     from_hex(hex).ok_or_else(|| Error::invalid("lorehub: a repository id is 32 lowercase hex characters"))
 }
 
 /// The branch `hex` names, Invalid unless it is 32 lowercase hex characters.
-fn branch_id(hex: &str) -> Result<RepositoryId, Error> {
+pub(crate) fn branch_id(hex: &str) -> Result<RepositoryId, Error> {
     from_hex(hex).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))
 }
 
 /// The revision `hex` names, Invalid unless it is 64 lowercase hex characters.
-fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
+pub(crate) fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
     hex_array(hex).ok_or_else(|| Error::invalid(format!("lorehub: {what} is not 64 lowercase hex characters")))
 }
 
