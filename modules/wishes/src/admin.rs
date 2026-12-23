@@ -37,17 +37,26 @@ macro_rules! open_alerts {
     };
 }
 
+/// The mails of the limit's current hour.
+macro_rules! mails_this_hour {
+    () => {
+        "(SELECT coalesce(sum(mails), 0) FROM wishes.mail_quota WHERE window_started_at > now() - interval '1 hour')"
+    };
+}
+
+const THIS_HOUR_SQL: &str = concat!("SELECT ", mails_this_hour!());
+
 /// The met alerts that wait, those of this hour of the limit, and the ended ones whose mail was requested.
 const COUNTS_SQL: &str = concat!(
     "SELECT (SELECT count(*) FROM wishes.alert_mails m JOIN wishes.alerts a ON a.id = m.alert_id WHERE",
     open_alerts!(),
-    "), \
-     (SELECT coalesce(sum(mails), 0) FROM wishes.mail_quota WHERE window_started_at > now() - interval '1 hour'), \
-     (SELECT count(*) FROM wishes.alerts WHERE ended_as = 'mailed')"
+    "), ",
+    mails_this_hour!(),
+    ", (SELECT count(*) FROM wishes.alerts WHERE ended_as = 'mailed')"
 );
 
 const WAITING_SQL: &str = concat!(
-    "SELECT coalesce(m.last_error, 'waits for its turn') AS reason, count(*) \
+    "SELECT m.last_error AS reason, count(*) \
        FROM wishes.alert_mails m JOIN wishes.alerts a ON a.id = m.alert_id \
       WHERE",
     open_alerts!(),
@@ -109,29 +118,51 @@ impl WishesAdmin {
             code: None,
         }));
         body.foot = Some(format!(
-            "To turn the mails off or on, set {MAILS_ENV} to off or on in every process that hosts wishes and \
-             restart it. Without {SHOP_BASE_URL_ENV} no alert is taken, noticed or mailed."
+            "These are the settings of the process that answered. Each process that hosts wishes has its own, so \
+             another may still send while this one reads Off. To turn the mails off or on, set {MAILS_ENV} to off \
+             or on in every such process and restart it. Without {SHOP_BASE_URL_ENV} no alert is taken, noticed or mailed."
         ));
         body
     }
 
+    /// Why this process hands no mail over now; none when it does.
+    async fn held(&self) -> Result<Option<&'static str>, Error> {
+        if !self.svc.sending.on {
+            return Ok(Some("the mails are off"));
+        }
+        if self.svc.shop.is_none() {
+            return Ok(Some("the shop's address is not set"));
+        }
+        let this_hour: i64 = sqlx::query_scalar(THIS_HOUR_SQL)
+            .fetch_one(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        let used_up = this_hour >= i64::from(self.svc.sending.per_hour);
+        Ok(used_up.then_some("the hourly limit is used up"))
+    }
+
     async fn waiting(&self) -> Result<PanelBody, Error> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(WAITING_SQL)
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(WAITING_SQL)
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
         if rows.is_empty() {
-            return Ok(empty("No alert waits for its mail", "Every met alert was mailed."));
+            return Ok(empty(
+                "No alert waits for its mail",
+                "The queue of met alerts is empty.",
+            ));
         }
+        let held = self.held().await?;
         // One row per reason of `sending`, so all of them fit.
         let size = rows.len() as u32;
         let rows = rows.into_iter().map(|(reason, alerts)| {
+            let reason = reason.unwrap_or_else(|| held.unwrap_or("waits for its turn").to_string());
             row(vec![
                 text(CellKind::Text, reason),
                 text(CellKind::Number, alerts.to_string()),
             ])
         });
-        Ok(PanelBody::new(Primitive::DataTable(table(
+        let mut body = PanelBody::new(Primitive::DataTable(table(
             vec![
                 column("why", "Why it waits", CellKind::Text, Align::Left),
                 column("alerts", "Alerts", CellKind::Number, Align::Right),
@@ -143,7 +174,9 @@ impl WishesAdmin {
                 total: Some(u64::from(size)),
             },
             Noun::new("reason", "reasons"),
-        ))))
+        )));
+        body.foot = held.map(|why| format!("This process sends no alert mail now: {why}."));
+        Ok(body)
     }
 
     /// The names of the products; none when `store` does not tell.

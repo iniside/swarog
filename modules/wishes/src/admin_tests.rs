@@ -216,6 +216,57 @@ async fn the_products_are_paged_the_most_waited_for_first_and_a_silent_store_cos
 }
 
 #[tokio::test]
+async fn the_waiting_alerts_say_why_no_mail_goes_out_now() {
+    let Some(d) = Desk::open().await else { return };
+    let lamp = uuid(&d.pool).await;
+    d.store.sells(&lamp, 1_000, 0);
+    let fresh = d.alert("user-ann", &lamp, "stock").await;
+    let tried = d.alert("user-bob", &lamp, "stock").await;
+    d.met(&fresh, None).await;
+    d.met(&tried, Some("the user has no address")).await;
+    let waiting = async |shop, sending| {
+        let body = panel(&d.admin(shop, sending), WAITING, None).await.unwrap();
+        let reasons: Vec<String> = values(&body).into_iter().map(|mut row| row.swap_remove(0)).collect();
+        (reasons, body.foot)
+    };
+    let held = |why: &str| {
+        (
+            vec![why.to_string(), "the user has no address".to_string()],
+            Some(format!("This process sends no alert mail now: {why}.")),
+        )
+    };
+    let shop = Some("https://shop.example/");
+    let sending = Sending { on: true, per_hour: 7 };
+    let off = Sending { on: false, ..sending };
+
+    d.run(
+        "INSERT INTO wishes.mail_quota VALUES ($1::boolean, now() - interval '59 minutes', 6)",
+        "true",
+    )
+    .await;
+    let (reasons, foot) = waiting(shop, sending).await;
+    assert_eq!(reasons, ["the user has no address", "waits for its turn"]);
+    assert_eq!(foot, None);
+    let sorted = |(mut reasons, foot): (Vec<String>, Option<String>)| {
+        reasons.sort_by_key(|r| r == "the user has no address");
+        (reasons, foot)
+    };
+    assert_eq!(sorted(waiting(shop, off).await), held("the mails are off"));
+    assert_eq!(
+        sorted(waiting(None, sending).await),
+        held("the shop's address is not set")
+    );
+
+    d.run("UPDATE wishes.mail_quota SET mails = 7 WHERE id = $1::boolean", "true")
+        .await;
+    assert_eq!(
+        sorted(waiting(shop, sending).await),
+        held("the hourly limit is used up")
+    );
+    d.close().await;
+}
+
+#[tokio::test]
 async fn the_settings_say_what_this_process_was_started_with() {
     let Some(d) = Desk::open().await else { return };
     let state = async |shop, sending| {
@@ -234,6 +285,8 @@ async fn the_settings_say_what_this_process_was_started_with() {
         ..Sending::default()
     };
     assert_eq!(state(None, off).await, ["Off", "Not set"]);
+    let foot = panel(&d.admin(None, off), SETTINGS, None).await.unwrap().foot.unwrap();
+    assert!(foot.contains("of the process that answered"), "{foot}");
     let quiet = panel(&d.admin(None, off), WAITING, None).await.unwrap();
     assert!(matches!(quiet.primitive, Primitive::Empty { .. }), "{quiet:?}");
     d.close().await;
