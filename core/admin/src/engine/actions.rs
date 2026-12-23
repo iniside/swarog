@@ -639,14 +639,20 @@ pub(crate) async fn record(
     let evt = controlplane::events::AdminAction {
         actor: operator.login.clone(),
         action: format!("{}.{}", req.module, req.action),
-        target: req
-            .entity
-            .as_ref()
-            .map(|e| format!("{}:{}", e.kind, e.id))
-            .unwrap_or_default(),
+        target: audit_target(req),
         detail: audit_detail(invoked, req.items.len(), req.reason.as_deref()),
     };
     st.emit_action(&evt).await
+}
+
+/// The `admin.action` `target`: the entity as `kind:id`, else the bound element as `item <id>`
+/// (no `:` after a leading word, so it never reads as an entity), else empty.
+fn audit_target(req: &controlplane::InvokeCall) -> String {
+    match (&req.entity, &req.item) {
+        (Some(e), _) => format!("{}:{}", e.kind, e.id),
+        (None, Some(item)) => format!("item {item}"),
+        (None, None) => String::new(),
+    }
 }
 
 /// The `admin.action` `detail` of one invoke attempt: `<n> items: ` for a call on `items`

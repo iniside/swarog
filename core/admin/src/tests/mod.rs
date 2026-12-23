@@ -3,6 +3,7 @@
 //! the local Postgres (the test DB) and gets its pool from `testdb`: an unreachable
 //! cluster FAILS the run.
 
+mod audit;
 mod auth;
 mod claims;
 mod env;

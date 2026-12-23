@@ -346,6 +346,28 @@ fn a_timeline_actor_and_target_and_a_queue_entity_draw_the_label_or_the_plain_id
     assert_eq!([value(0), value(1)], ["Anna#1", "p-2"]);
 }
 
+/// A queue item's entity draws only for a kind with a page, and a queue with none has no
+/// `Ref` column.
+#[test]
+fn a_queue_draws_only_entities_that_have_a_page() {
+    let queued = |kind: &str| QueueItem {
+        entity: Some(entity(kind, "7")),
+        ..queue_item(kind, "failed", 1, 5, &[])
+    };
+    let view = |items: Vec<QueueItem>| {
+        let queue = Primitive::WorkQueue(work_queue("failed", items));
+        PanelCase::new(PanelState::Ok, Some(body(queue))).view()
+    };
+
+    let mixed = view(vec![queued("order"), queued("user")]);
+    assert_eq!(mixed["body"]["has_entity"], true);
+    assert!(mixed["body"]["items"][0]["entity"].is_null(), "no page, no link");
+    assert_eq!(mixed["body"]["items"][1]["entity"]["href"], "/admin/e/user/7");
+
+    let pageless = view(vec![queued("order")]);
+    assert_eq!(pageless["body"]["has_entity"], false, "no empty column");
+}
+
 /// A list column's cell is no part of the slot's body: one drawing `p-1` as its raw id draws
 /// the id, though the body's own `p-1` cell draws the label.
 #[test]
