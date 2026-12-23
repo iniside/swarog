@@ -4,14 +4,17 @@
 //!
 //! `Author` is the author's side: they read, write and delete their own review, a guest like a signed-in
 //! customer. `store.order_refunded` and `store.partial_refund_settled` have the "verified purchase" mark
-//! checked again (`checks`), and `user.deleted` takes the user's reviews away (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`; `links`
-//! tells which texts hold a link.
+//! checked again (`checks`), and `user.deleted` takes the user's reviews away (`purge`). The operator's side
+//! is the Reviews page of the admin (`admin`) and its moves (`moderate`). The tables, and the rules each
+//! writer of them keeps, are described in `schema`; `links` tells which texts hold a link.
 
+mod admin;
 mod checks;
 #[doc(hidden)]
 pub mod conformance;
 mod links;
 mod mine;
+mod moderate;
 mod purge;
 mod schema;
 mod service;
@@ -114,6 +117,8 @@ impl Module for OpinionsModule {
             Arc::new(purge::PurgeSweepHandler),
         );
 
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::OpinionsAdmin::new(svc.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in opinionsapi::author_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);

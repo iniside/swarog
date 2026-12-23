@@ -11,7 +11,9 @@
 //!   it is `waiting` or `rejected`. Sending replaces the second, accepting makes it the first. A review
 //!   is public when it has a `published` version and is not hidden. The waiting ones in the order of
 //!   `sent_at` are the operator's queue.
-//! - `replies`: the shop's one answer to a review; `revision` is what an operator saw when changing it.
+//! - `replies`: the shop's one answer to a review; `revision` is the move of `review_moves` that wrote it.
+//! - `review_moves`: how many moves operators made on a review, which is what an operator names as seen
+//!   when making the next one. The row stays when the reply is removed, so neither count restarts.
 //! - `refund_checks`: an order whose refund was reported, kept also when none of its products has a
 //!   review. A worker asks `store` for the order's owner and adds `review_checks` for all reviews of that
 //!   user.
@@ -24,7 +26,8 @@
 //!   review does not give the day's changes back.
 //! - `product_totals`: the published reviews of a product that are not hidden, by star. The row is the
 //!   lock its totals change under, and it stays at zero reviews: `revision` never restarts. Whoever
-//!   changes what is public calls `opinions.recount_product` in the same transaction, after the change.
+//!   changes which version is public calls `opinions.recount_product` in the same transaction, after the
+//!   change, and nothing else writes the row.
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
 //!   nothing is stored for them afterwards, and by a read of the user's own reviews. The sweep deletes
 //!   their `reviews`, which takes the versions, replies and checks along, and their `daily_changes`.
@@ -70,6 +73,11 @@ CREATE TABLE IF NOT EXISTS opinions.replies (
 	revision   bigint      NOT NULL DEFAULT 1,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS opinions.review_moves (
+	review_id text   CONSTRAINT review_moves_pkey PRIMARY KEY REFERENCES opinions.reviews (id) ON DELETE CASCADE,
+	moves     bigint NOT NULL CHECK (moves >= 1)
 );
 
 CREATE TABLE IF NOT EXISTS opinions.refund_checks (
@@ -202,6 +210,83 @@ BEGIN
 	IF v_public THEN
 		PERFORM opinions.recount_product(p_product);
 	END IF;
+END;
+$$;
+
+-- One move of an operator who saw p_seen moves before it and, to accept or reject, the version p_version.
+-- Answers 'moved', 'missing', 'purged' or, when the review is not as they saw it, 'stale'.
+CREATE OR REPLACE FUNCTION opinions.move_review(
+	p_review text, p_move text, p_seen bigint, p_version bigint, p_text text) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_user    text;
+	v_product text;
+	v_hidden  boolean;
+	v_public  boolean;
+	v_moves   bigint;
+BEGIN
+	SELECT user_id INTO v_user FROM opinions.reviews WHERE id = p_review;
+	IF NOT FOUND THEN
+		RETURN 'missing';
+	END IF;
+	PERFORM opinions.lock_user(v_user);
+	IF EXISTS (SELECT 1 FROM opinions.purged_users WHERE user_id = v_user) THEN
+		RETURN 'purged';
+	END IF;
+	SELECT product_id, hidden_at IS NOT NULL INTO v_product, v_hidden
+	  FROM opinions.reviews WHERE id = p_review FOR UPDATE;
+	IF NOT FOUND THEN
+		RETURN 'missing';
+	END IF;
+	v_moves := COALESCE((SELECT moves FROM opinions.review_moves WHERE review_id = p_review), 0);
+	IF v_moves <> p_seen THEN
+		RETURN 'stale';
+	END IF;
+	v_public := EXISTS (SELECT 1 FROM opinions.review_versions WHERE review_id = p_review AND state = 'published');
+	CASE p_move
+	WHEN 'accept' THEN
+		IF NOT EXISTS (SELECT 1 FROM opinions.review_versions
+		                WHERE review_id = p_review AND version = p_version AND state = 'waiting') THEN
+			RETURN 'stale';
+		END IF;
+		DELETE FROM opinions.review_versions WHERE review_id = p_review AND state = 'published';
+		UPDATE opinions.review_versions SET state = 'published', decided_at = clock_timestamp()
+		 WHERE review_id = p_review AND version = p_version;
+	WHEN 'reject' THEN
+		UPDATE opinions.review_versions SET state = 'rejected', reason = p_text, decided_at = clock_timestamp()
+		 WHERE review_id = p_review AND version = p_version AND state = 'waiting';
+		IF NOT FOUND THEN
+			RETURN 'stale';
+		END IF;
+	WHEN 'hide' THEN
+		IF v_hidden OR NOT v_public THEN
+			RETURN 'stale';
+		END IF;
+		UPDATE opinions.reviews SET hidden_at = clock_timestamp(), hidden_reason = p_text WHERE id = p_review;
+	WHEN 'show' THEN
+		IF NOT v_hidden THEN
+			RETURN 'stale';
+		END IF;
+		UPDATE opinions.reviews SET hidden_at = NULL, hidden_reason = NULL WHERE id = p_review;
+	WHEN 'reply' THEN
+		IF NOT v_public THEN
+			RETURN 'stale';
+		END IF;
+		INSERT INTO opinions.replies (review_id, body, revision) VALUES (p_review, p_text, v_moves + 1)
+		ON CONFLICT (review_id) DO UPDATE
+		   SET body = excluded.body, revision = excluded.revision, updated_at = clock_timestamp();
+	WHEN 'remove-reply' THEN
+		DELETE FROM opinions.replies WHERE review_id = p_review;
+		IF NOT FOUND THEN
+			RETURN 'stale';
+		END IF;
+	END CASE;
+	INSERT INTO opinions.review_moves AS m (review_id, moves) VALUES (p_review, 1)
+	ON CONFLICT (review_id) DO UPDATE SET moves = m.moves + 1;
+	IF p_move IN ('hide', 'show') OR (p_move = 'accept' AND NOT v_hidden) THEN
+		PERFORM opinions.recount_product(v_product);
+	END IF;
+	RETURN 'moved';
 END;
 $$;
 

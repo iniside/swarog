@@ -26,6 +26,8 @@ tracing-subscriber = { workspace = true }
 accountsevents = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }
+controlplane = { workspace = true }
+controlplanerpc = { workspace = true }
 schedulerevents = { workspace = true }
 sqlx = { workspace = true }
 storeevents = { workspace = true }

@@ -68,6 +68,15 @@ pub(crate) fn entry() -> Entry {
                         proves: &[("opinions.saveReview", "review.signature")],
                         probe: Arc::new(opinions::conformance::conformance_review_signature_rejected),
                     },
+                    CapCase {
+                        name: "cp.invoke opinions input value",
+                        cap: opinions::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                        exact: false,
+                        writer: Some("opinions"),
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(opinions::conformance::conformance_cp_invoke_input_rejected),
+                    },
                 ])),
             ),
             (

@@ -16,6 +16,8 @@ registry = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The Reviews page of the control plane.
+controlplane = { workspace = true }
 opinionsapi = { workspace = true }
 # The edge register_server face of the opinions contract (its own glue).
 opinionsrpc = { workspace = true }

@@ -1,6 +1,7 @@
 //! The real opinions-svc binary against the test database: ready once it reaches the edge of its
 //! `store` peer, here a server that knows no method, it answers `opinions.myReview` over its own edge,
-//! as gateway-svc calls it, and refuses a save as one to try again. Its subscriptions take the refund and
+//! as gateway-svc calls it, and refuses a save as one to try again. It serves the Reviews page there too, as
+//! admin-svc asks for it. Its subscriptions take the refund and
 //! deletion events from the log, and a refund's check waits while the store cannot answer it.
 
 use std::net::SocketAddr;
@@ -9,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use controlplane::{ControlPlane, PanelQuery, Primitive};
 use opinionsapi::{Author, ReviewDraft};
 use opsapi::{Caller, Identity, Status};
 
@@ -183,7 +185,8 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
 
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
     let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
-    let author = opinionsrpc::author_rpc::Client::new(caller);
+    let author = opinionsrpc::author_rpc::Client::new(caller.clone());
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
     let nobody = Identity::user("00000000-0000-4000-8000-0000000000aa".to_string());
     let product = "00000000-0000-4000-8000-0000000000bb".to_string();
     let answer = author
@@ -209,6 +212,23 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
     );
     let answer = author.delete_review(nobody, product).await.map_err(|e| e.msg);
     assert_eq!(answer, Ok(()), "log:\n{}", svc.log_text());
+
+    let manifests = portal.manifests().await.expect("the control-plane face");
+    assert_eq!(manifests.len(), 1);
+    let queue = PanelQuery {
+        module: "opinions".into(),
+        contribution: manifests[0].contributions[0].id.clone(),
+        entity: None,
+        search: None,
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: Default::default(),
+        refs: Vec::new(),
+    };
+    let body = portal.panel(queue).await.expect("the queue over the edge");
+    assert!(matches!(body.primitive, Primitive::WorkQueue(_)), "{body:?}");
 
     let mut ids: Vec<String> = sqlx::query_scalar("SELECT gen_random_uuid()::text FROM generate_series(1, 3)")
         .fetch_all(&pool)

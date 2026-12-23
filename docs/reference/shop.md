@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
-| `opinions` (`modules/opinions`) | Product reviews; so far a customer, a guest too, reads, writes and deletes their own review of a product they received, and nobody can accept one yet; the "verified purchase" mark follows refunds and a deleted user's reviews go; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
+| `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them; the "verified purchase" mark follows refunds and a deleted user's reviews go. Visitors cannot read one yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -37,7 +37,7 @@ Each of the four is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/o
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
-| `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`) | the three admin pages; `cmd/admin-svc/src/main.rs:47-49` |
+| `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR` | the shop's admin pages; `cmd/admin-svc/src/main.rs:48-51` |
 | `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
@@ -739,6 +739,24 @@ webhook signing secret on Shop → Payment providers → Stripe (test mode); poi
 `STORE_RETURN_ORIGINS`, because `begin_payment` with `stripe` needs a `return_url` at an allowed origin. In the split the
 passthrough `STORE_HTTP_ADDR` must be set on gateway-svc. The admin forms for secrets are plain text fields, not
 masked (SWG-525).
+
+## Reviews: the operator's queue
+
+The Shop → Reviews admin page (`modules/opinions/src/admin.rs`) lists every review, those that wait first and each
+group in the order it came. The stars neither sort it nor change how a row looks, because visitors are told that good and
+bad reviews are treated alike. An edit of a review sends it to the end of those that wait.
+
+- **Accept** and **reject** name the version the form showed; when the author sent another meanwhile, or another operator
+  made a move on the review, the answer is a conflict. The author reads the reason of a rejection. Rejecting an edit leaves
+  the version accepted before.
+- **Hide** takes the review and its stars away from visitors, with a reason kept while it is hidden; the author sees that it
+  is hidden, but no answer gives them that reason yet. Only **show again** ends it: an edit accepted meanwhile stays hidden.
+- **Reply** writes the shop's one public answer or changes it, for a review with an accepted version.
+- For a deleted user nothing is stored: their reviews leave the queue at once and a form still open changes nothing.
+- The audit log names the review of every move. The review, its signature, the reasons and the reply are not in it.
+
+The moves are `opinions.move_review` (`modules/opinions/src/schema.rs`), which recounts the product's totals in the same
+transaction when a public version changes.
 
 ## The "verified purchase" mark of a review
 

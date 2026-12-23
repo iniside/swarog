@@ -33,7 +33,8 @@ fn joins_emoji(before: &str, after: &str) -> bool {
     emoji(before.trim_end_matches('\u{fe0f}').chars().next_back()) && emoji(after.chars().next())
 }
 
-fn plain(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
+/// Refuses what a reader cannot see; `breaks` allows line breaks and tabs.
+pub(crate) fn visible(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
     let refused = |(at, c): (usize, char)| match c {
         '\n' | '\t' => !breaks,
         '\u{200d}' => !joins_emoji(&value[..at], &value[at + c.len_utf8()..]),
@@ -44,6 +45,11 @@ fn plain(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
             "{field} must not contain control or invisible characters"
         )));
     }
+    Ok(())
+}
+
+fn plain(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
+    visible(field, value, breaks)?;
     if has_link(value) {
         return Err(Error::invalid(format!(
             "{field} must not contain a link, a web address or an email address"
@@ -52,7 +58,7 @@ fn plain(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
     Ok(())
 }
 
-fn at_most(field: &str, value: &str, cap: usize) -> Result<(), Error> {
+pub(crate) fn at_most(field: &str, value: &str, cap: usize) -> Result<(), Error> {
     if value.len() > cap {
         return Err(Error::invalid(format!("{field} must be at most {cap} bytes")));
     }
