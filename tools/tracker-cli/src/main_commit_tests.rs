@@ -259,7 +259,7 @@ fn lore_steps(dir: &Path, targets: &str) -> Vec<String> {
     vec![
         head_read(),
         format!("lore sync main@LATEST @{dir}"),
-        format!("lore stage --targets {targets} @{dir}"),
+        format!("lore stage --targets {targets} --offline @{dir}"),
         format!("lore commit {MESSAGE} @{dir}"),
         format!("lore push @{dir}"),
     ]
@@ -270,7 +270,7 @@ fn targets_arg(journal: &[String]) -> String {
         .iter()
         .find(|line| line.starts_with("lore stage"))
         .expect("a stage");
-    stage["lore stage --targets ".len()..stage.rfind(" @").unwrap()].to_string()
+    stage["lore stage --targets ".len()..stage.rfind(" --offline @").unwrap()].to_string()
 }
 
 #[test]

@@ -168,7 +168,8 @@ pub(crate) fn commit(
         &steps,
         &[
             vec!["sync", "main@LATEST"],
-            vec!["stage", "--targets", listed.as_str()],
+            // Staging is local work. Online, Lore can end while it renews an expired login and lose the refresh token.
+            vec!["stage", "--targets", listed.as_str(), "--offline"],
             vec!["commit", request.message.as_str()],
             vec!["push"],
         ],

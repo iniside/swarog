@@ -63,6 +63,8 @@ Not this skill: the implementer merges in Lore and makes the git copy itself
 - Something staged that you did not stage (`lore status` after a failed run): `lore unstage <path>`
   only what this skill staged, report the rest.
 - A failed Lore commit never undoes the git commit; tell the owner.
+- A `lore stage` run by hand always takes `--offline`: online, Lore 0.16 can end while it renews an expired login and
+  lose the refresh token, and the owner has to log in again ("the login token has expired and there is no refresh token").
 
 ## Ignore rules
 
