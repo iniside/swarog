@@ -43,7 +43,7 @@ pub struct MyAlerts {
 }
 
 /// A user's own alerts, for a signed-in customer and a guest alike. An alert ends with its mail, when it is
-/// stopped and after a set time.
+/// stopped and after a set time, and a price alert also when the store changes the currency of the product.
 ///
 /// Whether the user has a verified address to mail to is not checked: one verified later is enough. A page reads
 /// it from `accountsapi::CustomerProfile`.

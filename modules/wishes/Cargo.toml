@@ -37,9 +37,11 @@ sha2 = { workspace = true }
 # The shop's public address.
 shopaddress = { workspace = true }
 url = { workspace = true }
+# The worker that notices, with its ticker, its stop signal and the bound of a call.
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 
 [dev-dependencies]
 # The module subscribes to durable events, so a test context needs `bus::Transport`.
 asyncevents = { workspace = true }
 testdb = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

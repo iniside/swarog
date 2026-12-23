@@ -9,7 +9,7 @@ use thiserror::Error;
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, MAIL_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV,
     SERVICE_ENV_ALLOWLIST, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
-    WISHES_SHOP_BASE_URL_ENV,
+    WISHES_ALERT_DAYS_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     clear_shop_env, DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
@@ -1120,7 +1120,11 @@ pub fn game_backend_fleet_with_environment(
         SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
         SHIPPING_RETURN_DAYS_ENV,
     ];
-    wishes.overrideable_env = &[WISHES_SHOP_BASE_URL_ENV];
+    wishes.overrideable_env = &[
+        WISHES_SHOP_BASE_URL_ENV,
+        WISHES_ALERT_READ_SECONDS_ENV,
+        WISHES_ALERT_DAYS_ENV,
+    ];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());

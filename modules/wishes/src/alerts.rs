@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use storeapi::ProductCheck;
 use wishesapi::{Alert, AlertKind, MyAlerts, MAX_ALERTS};
 
+use crate::notice::can_be_bought;
 use crate::service::{account_deleted, caller, internal, no_product, uuid_key, Service};
 
 /// The shop's public address, which the links in the alert mails start with.
@@ -76,9 +77,7 @@ fn stop_digest(token: &str) -> Option<Vec<u8>> {
 /// Whether there is something to wait for: `now` is what the store says of the product.
 fn check_waitable(kind: AlertKind, target: Option<i64>, now: &ProductCheck) -> Result<(), Error> {
     match (kind, target) {
-        (AlertKind::Stock, _) if now.on_sale && now.available > 0 => {
-            Err(Error::conflict("the product can be bought now"))
-        }
+        (AlertKind::Stock, _) if can_be_bought(now) => Err(Error::conflict("the product can be bought now")),
         (AlertKind::Price, Some(target)) if target >= now.price => {
             Err(Error::invalid("the target must be below the price now"))
         }
@@ -145,7 +144,11 @@ impl Service {
             return Err(Error::invalid("the target must be at least 1"));
         }
         let now = self.product_now(&product_id).await?;
-        check_waitable(kind, target, &now)?;
+        if let Err(refused) = check_waitable(kind, target, &now) {
+            let same = |a: &Alert| a.product_id == product_id && a.kind == kind && a.target == target;
+            let open = self.read_my_alerts(identity).await?.items;
+            return open.into_iter().find(same).ok_or(refused);
+        }
         let asked = (kind == AlertKind::Price).then_some((now.price, now.currency));
         let (price, currency) = asked.unzip();
         let row: AskedRow = sqlx::query_as(ASK_SQL)

@@ -1,5 +1,7 @@
 //! Schema `wishes` and the rules every writer of it keeps. A writer takes the user's lock
-//! (`wishes.lock_user`) first; one that needs several users takes them sorted by id.
+//! (`wishes.lock_user`) first; one that needs several users takes them sorted by id. The pass that notices
+//! (`notice`) has the alerts of any number of users before it: it locks their rows instead and skips those another
+//! writer holds, so it never waits for one and the next read of the product finds what it skipped.
 //!
 //! - `items`: a product a user keeps, by the id `store` gave it and not by its family, which can change.
 //!   A list holds at most `wishesapi::MAX_WISHES` rows, which a writer counts under the user's lock. No
@@ -7,9 +9,17 @@
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
 //!   nothing is stored for them afterwards, and by the reads. The sweep deletes their rows of the other tables.
 //! - `alerts`: a mail a user asked for once. A row never changes but to end: `ended_at` is null while the alert
-//!   is open, and `ended_as` says why it ended, `mailed` for one whose mail was handed over. Its `id` is never
+//!   is open, and `ended_as` says why it ended: `mailed` for one whose mail was handed over, `expired` for one past
+//!   its time, `currency` for a price alert whose product is sold in another currency. Its `id` is never
 //!   used again, so it names the mail. A stopped alert is deleted. A user holds one open alert of a kind per
 //!   product and at most `wishesapi::MAX_ALERTS`, counted under the user's lock.
+//! - `alert_mails`: an open alert that was met and whose mail is to be sent, at most one row per alert. It goes with
+//!   its alert, and `end_alerts` deletes it. While it is there the alert is not noticed again; a sender that finds the
+//!   product gone or dear deletes the row, and the alert waits on. The other columns are the sender's lease and pauses.
+//! - `watched_products`: a product with an open alert that has no row in `alert_mails`. Whoever wrote `lease` reads it
+//!   from `store`; `due_at` is when it may be claimed, by another once a lease lapsed. `claimed_at` is the time just
+//!   before the read, `read_at` that of the last read `store` answered, and `buyable_since` that of the first of the
+//!   reads in a row that could sell it.
 //! - `stop_tokens`: the digest of the token in the stop link of an alert mail, which stops every open alert of
 //!   its user until `expires_at`. The token itself is only in the mail.
 
@@ -55,6 +65,24 @@ CREATE TABLE IF NOT EXISTS wishes.stop_tokens (
 	user_id      text        NOT NULL CHECK (octet_length(user_id) BETWEEN 1 AND 128),
 	created_at   timestamptz NOT NULL DEFAULT now(),
 	expires_at   timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wishes.alert_mails (
+	alert_id        text        CONSTRAINT alert_mails_pkey PRIMARY KEY REFERENCES wishes.alerts (id) ON DELETE CASCADE,
+	noticed_at      timestamptz NOT NULL DEFAULT now(),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text
+);
+
+CREATE TABLE IF NOT EXISTS wishes.watched_products (
+	product_id    text        CONSTRAINT watched_products_pkey PRIMARY KEY,
+	due_at        timestamptz NOT NULL DEFAULT now(),
+	lease         text,
+	claimed_at    timestamptz,
+	read_at       timestamptz,
+	buyable_since timestamptz
 );
 "#;
 
@@ -220,6 +248,97 @@ BEGIN
 END;
 $$;
 
+-- Ends the alerts, whose rows the caller has locked, with their mails.
+CREATE OR REPLACE FUNCTION wishes.end_alerts(p_ids text[], p_as text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	UPDATE wishes.alerts SET ended_at = now(), ended_as = p_as WHERE id = ANY (p_ids);
+	DELETE FROM wishes.alert_mails WHERE alert_id = ANY (p_ids)
+$$;
+
+-- Ends at most p_limit alerts that are p_days old.
+CREATE OR REPLACE FUNCTION wishes.expire_alerts(p_days integer, p_limit bigint) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM wishes.end_alerts(ARRAY(
+		SELECT id FROM wishes.alerts WHERE ended_at IS NULL AND asked_at <= now() - make_interval(days => p_days)
+		 ORDER BY asked_at LIMIT p_limit FOR UPDATE SKIP LOCKED), 'expired');
+END;
+$$;
+
+-- Makes watched_products the products of the alerts that wait.
+CREATE OR REPLACE FUNCTION wishes.watch_products() RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	DELETE FROM wishes.watched_products WHERE product_id = ANY (ARRAY(
+		SELECT w.product_id FROM wishes.watched_products w
+		 WHERE NOT EXISTS (SELECT 1 FROM wishes.alerts a
+		                    WHERE a.product_id = w.product_id AND a.ended_at IS NULL
+		                      AND NOT EXISTS (SELECT 1 FROM wishes.alert_mails m WHERE m.alert_id = a.id))
+		   FOR UPDATE SKIP LOCKED));
+	INSERT INTO wishes.watched_products (product_id)
+	SELECT DISTINCT a.product_id FROM wishes.alerts a
+	 WHERE a.ended_at IS NULL
+	   AND NOT EXISTS (SELECT 1 FROM wishes.alert_mails m WHERE m.alert_id = a.id)
+	   AND NOT EXISTS (SELECT 1 FROM wishes.watched_products w WHERE w.product_id = a.product_id)
+	 ORDER BY a.product_id
+	ON CONFLICT (product_id) DO NOTHING;
+END;
+$$;
+
+-- Ends the lease with what store answered, a product per place of the arrays. A leased product that is not among them
+-- got no answer: it keeps what is known of it and comes up again after a random half to whole p_every seconds, so
+-- products that failed in one call do not all share the next one.
+-- Only an alert asked for before the claim is judged by the read. A product counts as back at a read p_every seconds
+-- after the first of the reads in a row that could sell it. A stock alert is asked for only while the product cannot be
+-- bought, so one asked for in between proves the row broken, and it starts over.
+CREATE OR REPLACE FUNCTION wishes.record_reads(
+	p_lease text, p_products text[], p_prices bigint[], p_currencies text[], p_buyable boolean[],
+	p_every double precision) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_every interval := make_interval(secs => p_every);
+	v_since timestamptz;
+	r       record;
+BEGIN
+	FOR r IN
+		SELECT w.product_id, w.claimed_at, w.buyable_since, n.price, n.currency, n.buyable
+		  FROM wishes.watched_products w
+		  JOIN unnest(p_products, p_prices, p_currencies, p_buyable) AS n(product_id, price, currency, buyable)
+		    ON n.product_id = w.product_id
+		 WHERE w.lease = p_lease
+		 ORDER BY w.product_id FOR UPDATE OF w
+	LOOP
+		PERFORM wishes.end_alerts(ARRAY(
+			SELECT id FROM wishes.alerts
+			 WHERE product_id = r.product_id AND ended_at IS NULL AND kind = 'price'
+			   AND currency <> r.currency AND asked_at < r.claimed_at
+			   FOR UPDATE SKIP LOCKED), 'currency');
+		v_since := CASE
+			WHEN NOT r.buyable THEN NULL
+			WHEN r.buyable_since IS NULL OR EXISTS (
+				SELECT 1 FROM wishes.alerts
+				 WHERE product_id = r.product_id AND ended_at IS NULL AND kind = 'stock' AND asked_at >= r.buyable_since)
+			THEN r.claimed_at
+			ELSE r.buyable_since END;
+		IF v_since <= r.claimed_at - v_every THEN
+			INSERT INTO wishes.alert_mails (alert_id)
+			SELECT a.id FROM wishes.alerts a
+			 WHERE a.product_id = r.product_id AND a.ended_at IS NULL AND a.asked_at < r.claimed_at
+			   AND (a.kind = 'stock' OR r.price <= coalesce(a.target, a.asked_price - 1) AND a.currency = r.currency)
+			   AND NOT EXISTS (SELECT 1 FROM wishes.alert_mails m WHERE m.alert_id = a.id)
+			   AND NOT EXISTS (SELECT 1 FROM wishes.purged_users u WHERE u.user_id = a.user_id)
+			   FOR UPDATE OF a SKIP LOCKED
+			ON CONFLICT (alert_id) DO NOTHING;
+		END IF;
+		UPDATE wishes.watched_products
+		   SET lease = NULL, read_at = r.claimed_at, buyable_since = v_since, due_at = r.claimed_at + v_every
+		 WHERE product_id = r.product_id;
+	END LOOP;
+	UPDATE wishes.watched_products SET lease = NULL, due_at = now() + v_every * (0.5 + random() / 2)
+	 WHERE lease = p_lease;
+END;
+$$;
+
 -- Deletes what is left of at most p_limit deleted users, and at most p_limit stop tokens that are too old.
 CREATE OR REPLACE FUNCTION wishes.sweep_purged_users(p_limit bigint) RETURNS void
 LANGUAGE plpgsql VOLATILE AS $$
@@ -264,6 +383,14 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .index(
             "wishes.alerts_user_idx",
             "CREATE INDEX alerts_user_idx ON wishes.alerts (user_id)",
+        )
+        .index(
+            "wishes.alerts_open_asked_idx",
+            "CREATE INDEX alerts_open_asked_idx ON wishes.alerts (asked_at) WHERE ended_at IS NULL",
+        )
+        .index(
+            "wishes.watched_products_due_idx",
+            "CREATE INDEX watched_products_due_idx ON wishes.watched_products (due_at)",
         )
         .index(
             "wishes.stop_tokens_user_idx",

@@ -267,8 +267,8 @@ asks `store` for the families; while it is away the answer is 503 and nothing ch
 ### Product alerts
 
 A user, a guest too, asks for one mail when a product can be bought again (`stock`) or costs less (`price`)
-(`modules/wishes/src/alerts.rs`). An alert is about one variant. Nothing notices or mails them yet, so leave
-`WISHES_SHOP_BASE_URL` unset on a real host: without it asking answers 409 and `can_ask` is false.
+(`modules/wishes/src/alerts.rs`). An alert is about one variant. A met alert is noticed but nothing mails it yet, so leave
+`WISHES_SHOP_BASE_URL` unset on a real host: without it asking answers 409, `can_ask` is false and no product is read.
 
 | Call | Does |
 |---|---|
@@ -279,7 +279,15 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
 
 - **One per product and kind.** The same alert asked for twice is one, with its first price. A price alert with another
   `target` takes the place of the open one under a new id. After its mail an alert asked for again is a new one.
-- **Refusals.** 409: a stock alert while the product can be bought, 50 open alerts, a shop that takes none. 400: a wrong
+- **Noticing** (`modules/wishes/src/notice.rs`). A pass runs every 5 seconds in each process that hosts `wishes` and asks
+  `store.checkProducts` at most 4 times for 50 products. A product with a waiting alert is read every
+  `WISHES_ALERT_READ_SECONDS`, the longest due first. It counts as back when two reads that far apart, and every answered one
+  between them, could sell it. Then its stock alerts are met, and its price alerts whose `target` the price reached or, without
+  one, whose price at asking it is below. A met alert gets one row in `wishes.alert_mails` and stays open until its mail.
+  An answer that does not come, or leaves the product out, changes nothing.
+- **Ends without a mail.** After `WISHES_ALERT_DAYS` (`ended_as` `expired`), and a price alert when the product's currency is
+  no longer that of its price (`currency`); the user may ask again.
+- **Refusals.** 409: a stock alert while the product can be bought and none is open, 50 open alerts, a shop that takes none. 400: a wrong
   `target` or no `kind`. 404: an unknown product. 503: `store` is away, nothing changed.
 - **The address.** Asking does not check for a verified contact email. A page reads `contact_email_verified_at` from
   `GET /accounts/customer-profile`, as the profile page does.
@@ -702,6 +710,8 @@ a boot, in this order:
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
 | `WISHES_SHOP_BASE_URL` | wishes | empty | The shop's public address for the links in the alert mails, by the rule of `SHIPPING_SHOP_BASE_URL` (`shared/shop-address`). Another value fails startup. Unset, no alert can be asked for (**Product alerts**). |
+| `WISHES_ALERT_READ_SECONDS` | wishes | 300 | The seconds between two reads of a product with a waiting alert, a whole number from 1 to 86400; a pass runs every 5 seconds, so less than that is no faster. Another value fails startup. |
+| `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.

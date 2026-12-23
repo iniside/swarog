@@ -45,11 +45,23 @@ pub(crate) fn entry() -> Entry {
         stances: vec![
             (
                 Convention::EnvValidation,
-                Stance::Applies(Fixture::EnvValidation(vec![EnvCase {
-                    var: "WISHES_SHOP_BASE_URL",
-                    bad_value: "shop.example/kovan/",
-                    expect: "invalid WISHES_SHOP_BASE_URL: must be an absolute http or https URL",
-                }])),
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "WISHES_SHOP_BASE_URL",
+                        bad_value: "shop.example/kovan/",
+                        expect: "invalid WISHES_SHOP_BASE_URL: must be an absolute http or https URL",
+                    },
+                    EnvCase {
+                        var: "WISHES_ALERT_READ_SECONDS",
+                        bad_value: "0",
+                        expect: "invalid WISHES_ALERT_READ_SECONDS",
+                    },
+                    EnvCase {
+                        var: "WISHES_ALERT_DAYS",
+                        bad_value: "a year",
+                        expect: "invalid WISHES_ALERT_DAYS",
+                    },
+                ])),
             ),
             (
                 Convention::InputByteCaps,

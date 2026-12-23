@@ -7,12 +7,15 @@ use storeapi::{Orders, Storefront};
 use url::Url;
 use wishesapi::{Alert, AlertKind, Alerts, ImportAnswer, MyAlerts, MyList, Wish, Wishlist};
 
+use crate::notice::Noticing;
+
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
     pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
     /// The shop the alert mails link to; without one no alert is taken.
     pub(crate) shop: Option<Url>,
+    pub(crate) noticing: Noticing,
 }
 
 impl Service {
@@ -22,6 +25,7 @@ impl Service {
             orders: OnceLock::new(),
             storefront: OnceLock::new(),
             shop,
+            noticing: Noticing::default(),
         }
     }
 

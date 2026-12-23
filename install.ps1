@@ -82,6 +82,8 @@ Write-Host "  - SHIPPING_RETURN_DAYS=30   on the process hosting shipping (optio
 Write-Host "      delivery a customer can ask for a return."
 Write-Host "  - WISHES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting wishes (optional): the shop's public"
 Write-Host "      address. Unset, customers cannot ask for a product alert. No alert mail is sent yet: leave it unset."
+Write-Host "      WISHES_ALERT_READ_SECONDS (optional, unset = 300) is the time between two reads of a product somebody"
+Write-Host "      waits for, WISHES_ALERT_DAYS (optional, unset = 365) how long an alert waits."
 Write-Host "  - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with"
 Write-Host "      ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST."
 Write-Host "      Keep the KEK; a changed one strands the stored Odoo key."

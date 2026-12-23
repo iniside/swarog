@@ -49,13 +49,14 @@ pub(crate) const DEV_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_B
 /// The shop the alerts of the split `Proof` wishes-svc link to; no process of that fleet serves it.
 pub(crate) const PROOF_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_BASE_URL_ENV, PROOF_ORDER_MAIL_ENV.1);
 
-/// Drops every shop key of accounts, shipping and wishes, by prefix, and the days to ask for a return, so none from an
+/// Drops every shop key of accounts, shipping and wishes and the alert settings, by prefix, and the days to ask for a return, so none from an
 /// operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
     env.retain(|key, _| {
         !key.starts_with("ACCOUNTS_SHOP_")
             && !key.starts_with("SHIPPING_SHOP_")
             && !key.starts_with("WISHES_SHOP_")
+            && !key.starts_with("WISHES_ALERT_")
             && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
     });
 }

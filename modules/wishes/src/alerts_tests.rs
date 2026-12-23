@@ -206,6 +206,26 @@ async fn an_alert_with_nothing_to_wait_for_is_refused() {
     k.done().await;
 }
 
+/// The product came back, or its price fell, before the pass that notices it.
+#[tokio::test]
+async fn an_open_alert_is_answered_also_when_there_is_nothing_to_wait_for_any_more() {
+    let Some(pool) = test_pool().await else { return };
+    let k = Kit::new(&pool).await;
+    let product = k.product(0).await;
+    let stock = k.ask(&product, AlertKind::Stock, None).await.unwrap();
+    let price = k.ask(&product, AlertKind::Price, Some(900)).await.unwrap();
+
+    k.store.sells(&product, 850, 2);
+    assert_eq!(k.ask(&product, AlertKind::Stock, None).await.unwrap(), stock);
+    assert_eq!(k.ask(&product, AlertKind::Price, Some(900)).await.unwrap(), price);
+    let other_target = k.ask(&product, AlertKind::Price, Some(870)).await;
+    assert_eq!(status(other_target), Status::Invalid);
+    let neighbour = k.neighbour().await.ask(&product, AlertKind::Stock, None).await;
+    assert_eq!(status(neighbour), Status::Conflict);
+    assert_eq!(k.open().await, [price, stock]);
+    k.done().await;
+}
+
 #[tokio::test]
 async fn a_store_that_does_not_answer_and_one_too_old_are_both_a_reason_to_try_again() {
     let Some(pool) = test_pool().await else { return };

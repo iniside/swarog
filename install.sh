@@ -68,6 +68,8 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       delivery a customer can ask for a return.
   - WISHES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting wishes (optional): the shop's public
       address. Unset, customers cannot ask for a product alert. No alert mail is sent yet: leave it unset.
+      WISHES_ALERT_READ_SECONDS (optional, unset = 300) is the time between two reads of a product somebody
+      waits for, WISHES_ALERT_DAYS (optional, unset = 365) how long an alert waits.
   - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with
       ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST.
       Keep the KEK; a changed one strands the stored Odoo key.

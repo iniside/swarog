@@ -70,6 +70,11 @@ async fn a_purge_fire_takes_the_alerts_and_tokens_of_a_deleted_user_and_the_old_
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("INSERT INTO wishes.alert_mails (alert_id) SELECT id FROM wishes.alerts WHERE user_id = $1")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             "INSERT INTO wishes.stop_tokens (token_digest, user_id, expires_at) \
              VALUES (sha256(convert_to($1 || 'old', 'UTF8')), $1, now() - interval '1 second'), \
@@ -89,6 +94,15 @@ async fn a_purge_fire_takes_the_alerts_and_tokens_of_a_deleted_user_and_the_old_
             count(&pool, left).await
         ),
         (2, 2)
+    );
+    let of_gone = "SELECT count(*) FROM wishes.alert_mails WHERE alert_id NOT IN \
+                   (SELECT id FROM wishes.alerts WHERE user_id = 'stays')";
+    assert_eq!(
+        (
+            count(&pool, "SELECT count(*) FROM wishes.alert_mails").await,
+            count(&pool, of_gone).await
+        ),
+        (2, 0)
     );
     let live = "SELECT count(*) FROM wishes.stop_tokens WHERE user_id = 'stays' AND expires_at > now()";
     assert_eq!(

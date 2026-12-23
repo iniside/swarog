@@ -33,6 +33,10 @@ pub(crate) struct FakeStore {
     /// The answers of `check_products` by product id; a product without one is unknown.
     pub(crate) checks: Mutex<HashMap<String, ProductCheck>>,
     pub(crate) fails: Mutex<Option<Status>>,
+    /// A product that fails every call of `check_products` it is in.
+    pub(crate) poison: Mutex<Option<String>>,
+    /// The ids of each `check_products` call that was answered.
+    pub(crate) checked: Mutex<Vec<Vec<String>>>,
     hold: Mutex<Option<Hold>>,
 }
 
@@ -165,6 +169,12 @@ impl Storefront for FakeStore {
 
     async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
         self.failure()?;
+        assert!(product_ids.len() <= storeapi::MAX_CART_LINES);
+        let poison = self.poison.lock().unwrap().clone();
+        if poison.is_some_and(|id| product_ids.contains(&id)) {
+            return Err(Error::internal("scripted poison"));
+        }
+        self.checked.lock().unwrap().push(product_ids.clone());
         let checks = self.checks.lock().unwrap();
         Ok(product_ids.iter().filter_map(|id| checks.get(id).cloned()).collect())
     }

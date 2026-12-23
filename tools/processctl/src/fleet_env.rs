@@ -91,6 +91,10 @@ pub(crate) const WISHES_SHOP_BASE_URL_ENV: &str = "WISHES_SHOP_BASE_URL";
 pub(crate) const SHIPPING_SHOP_MAILS_PER_HOUR_ENV: &str = "SHIPPING_SHOP_MAILS_PER_HOUR";
 /// How many days after the delivery a customer can ask for a return.
 pub(crate) const SHIPPING_RETURN_DAYS_ENV: &str = "SHIPPING_RETURN_DAYS";
+/// The seconds between two reads of a product somebody waits for.
+pub(crate) const WISHES_ALERT_READ_SECONDS_ENV: &str = "WISHES_ALERT_READ_SECONDS";
+/// How many days an open alert waits.
+pub(crate) const WISHES_ALERT_DAYS_ENV: &str = "WISHES_ALERT_DAYS";
 
 /// Every `MAIL_*` key an operator's shell may reach `mail-svc` with — the SOLE source
 /// list for both the split `mail-svc` and (composed below into
@@ -113,7 +117,7 @@ pub(crate) const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// other than mail's — one process hosts accounts, so the provider keys are read from
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 37] = &[
+const MONOLITH_BASE_ENV: &[&str; 39] = &[
     "APIKEYS_DEV_SEED",
     "ACCOUNTS_DEV_SEED",
     "ACCOUNTS_OPEN_REGISTRATION",
@@ -151,30 +155,32 @@ const MONOLITH_BASE_ENV: &[&str; 37] = &[
     SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
     SHIPPING_RETURN_DAYS_ENV,
     WISHES_SHOP_BASE_URL_ENV,
+    WISHES_ALERT_READ_SECONDS_ENV,
+    WISHES_ALERT_DAYS_ENV,
     // cmd/server hands these to `demos/shop`, which serves the built storefront app at `/kovan/`.
     "SHOP_APP_DIR",
     "SHOP_APP_API_KEY",
 ];
 
-/// Concatenates [`MONOLITH_BASE_ENV`] (37 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// Concatenates [`MONOLITH_BASE_ENV`] (39 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
 /// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
 /// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
 /// is monomorphic to the two callers' concrete sizes rather than generic; a length
 /// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_37_10(a: &[&'static str; 37], b: &[&'static str; 10]) -> [&'static str; 47] {
-    let mut out = [""; 47];
+const fn concat_env_39_10(a: &[&'static str; 39], b: &[&'static str; 10]) -> [&'static str; 49] {
+    let mut out = [""; 49];
     let mut i = 0;
-    while i < 37 {
+    while i < 39 {
         out[i] = a[i];
         i += 1;
     }
     let mut j = 0;
     while j < 10 {
-        out[37 + j] = b[j];
+        out[39 + j] = b[j];
         j += 1;
     }
     out
 }
 
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 47] = concat_env_37_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 49] = concat_env_39_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
 pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;

@@ -188,6 +188,8 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
         let alert = alert.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
         assert_eq!(alert.price, (kind == AlertKind::Price).then_some(PRICE));
     }
+    let sql = "SELECT EXISTS (SELECT 1 FROM wishes.watched_products WHERE read_at IS NOT NULL)";
+    wait_true(&pool, sql, "a read of the product over the edge", &svc).await;
     let open = async |user: &str| {
         let mine = alerts.my_alerts(Identity::user(user.to_string())).await.unwrap();
         mine.items.len()

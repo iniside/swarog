@@ -4,7 +4,8 @@
 //!
 //! `Wishlist` is the user's side, for a guest like a signed-in customer: reading the list (`mine`),
 //! adding, removing and importing (`keep`). `Alerts` takes, lists and stops the alerts they ask for
-//! (`alerts`), and only while `WISHES_SHOP_BASE_URL` names the shop. `user.deleted` takes the
+//! (`alerts`), and only while `WISHES_SHOP_BASE_URL` names the shop. A worker asks `store` about the products of the open
+//! ones and marks those that are met for their mail (`notice`). `user.deleted` takes the
 //! user's list and alerts away (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
@@ -13,13 +14,15 @@ mod alerts;
 pub mod conformance;
 mod keep;
 mod mine;
+mod notice;
 mod purge;
 mod schema;
 mod service;
+mod worker;
 
 pub(crate) use service::Service;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
@@ -29,6 +32,7 @@ use wishesapi::{Alerts, Wishlist};
 #[derive(Default)]
 pub struct WishesModule {
     svc: OnceLock<Arc<Service>>,
+    worker: Mutex<Option<worker::Worker>>,
 }
 
 impl WishesModule {
@@ -57,7 +61,9 @@ impl Module for WishesModule {
             .ok_or_else(|| anyhow::anyhow!("wishes requires a DB pool"))?
             .clone();
         let shop = shopaddress::from_env(alerts::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
-        let svc = Arc::new(Service::new(pool, shop));
+        let mut svc = Service::new(pool, shop);
+        svc.noticing = notice::Noticing::from_env()?;
+        let svc = Arc::new(svc);
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("wishes.register ran twice"))?;
@@ -113,6 +119,23 @@ impl Module for WishesModule {
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, wishesrpc::wishlist_rpc::describe());
         ctx.contribute(opsapi::DESCRIBE_SLOT, wishesrpc::alerts_rpc::describe());
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+        *self.worker.lock().unwrap() = Some(worker::Worker::spawn("noticing", move || {
+            let svc = svc.clone();
+            async move { svc.notice().await }
+        }));
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let worker = self.worker.lock().unwrap().take();
+        if let Some(worker) = worker {
+            worker.stop().await;
+        }
         Ok(())
     }
 }

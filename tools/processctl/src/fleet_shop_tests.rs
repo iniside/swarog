@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
-    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, WISHES_SHOP_BASE_URL_ENV,
+    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, WISHES_ALERT_DAYS_ENV,
+    WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
@@ -153,6 +154,24 @@ fn the_return_days_reach_only_the_process_that_hosts_shipping() {
         for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
             let want = want.filter(|_| svc.name == "shipping-svc");
             assert_eq!(svc.env.get(SHIPPING_RETURN_DAYS_ENV), want, "{flavor:?} {}", svc.name);
+        }
+    }
+}
+
+/// A shell sets how often the products of the alerts are read and how long an alert waits in the development
+/// fleets, and there only for the process that hosts wishes.
+#[test]
+fn the_alert_settings_reach_only_the_process_that_hosts_wishes() {
+    for key in [WISHES_ALERT_READ_SECONDS_ENV, WISHES_ALERT_DAYS_ENV] {
+        let shell = ambient(&[key]);
+        let value = shell.value(key).unwrap().to_owned();
+        for (flavor, want) in [(FleetFlavor::Development, Some(&value)), (FleetFlavor::Proof, None)] {
+            let monolith = game_backend_monolith(&inputs(), flavor, &shell);
+            assert_eq!(monolith.env.get(key), want, "{flavor:?} monolith {key}");
+            for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
+                let want = want.filter(|_| svc.name == "wishes-svc");
+                assert_eq!(svc.env.get(key), want, "{flavor:?} {} {key}", svc.name);
+            }
         }
     }
 }
