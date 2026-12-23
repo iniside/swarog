@@ -135,6 +135,10 @@ impl ShippingAdmin {
             Opened::Stale { returns } => InvokeOutcome::Conflict {
                 current_revision: returns.max(0) as u64,
             },
+            Opened::Short { index, free } => field_error(
+                &format!("{LINE_PREFIX}{index}"),
+                format!("Only {free} can be returned now"),
+            ),
         })
     }
 }

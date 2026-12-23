@@ -8,7 +8,10 @@ use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
 use shippingapi::{Address, Delivery, OrderAddress, ShipmentStatus, Shipments, SOURCE_ADMIN};
 use sqlx::PgPool;
-use storeapi::{Fulfillment, Orders};
+use storeapi::{
+    Fulfillment, Orders, PartialRefund, PartialRefundAnswer, PartialRefundByKey, PartialRefundState, PartialRefunds,
+    RefundPieces,
+};
 use testdb::test_pool;
 
 use crate::projection::{self, PurgeSweepHandler};
@@ -93,6 +96,99 @@ impl FakeFulfillment {
     }
 }
 
+/// One call of `ask_partial_refund`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) order_id: String,
+    pub(crate) key: String,
+    pub(crate) lines: Vec<RefundPieces>,
+    pub(crate) lines_amount: i64,
+    pub(crate) delivery_amount: i64,
+}
+
+/// Keeps what it accepted under its key, as store does, unless the order has a scripted answer.
+#[derive(Default)]
+pub(crate) struct FakeRefunds {
+    pub(crate) asked: Mutex<Vec<Asked>>,
+    pub(crate) held: Mutex<HashMap<String, PartialRefund>>,
+    pub(crate) answers: Mutex<HashMap<String, PartialRefundAnswer>>,
+    /// Every call about the order fails with this status; with `true` the request is taken all the same.
+    pub(crate) down: Mutex<HashMap<String, (Status, bool)>>,
+}
+
+impl FakeRefunds {
+    pub(crate) fn asked_for(&self, order_id: &str) -> Vec<Asked> {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|a| a.order_id == order_id).cloned().collect()
+    }
+
+    pub(crate) fn stands(&self, key: &str, state: PartialRefundState) {
+        self.held.lock().unwrap().get_mut(key).unwrap().state = state;
+    }
+
+    fn is_down(&self, order_id: &str) -> Option<(Error, bool)> {
+        let down = self.down.lock().unwrap();
+        down.get(order_id)
+            .map(|(status, taken)| (Error::new(*status, "scripted answer"), *taken))
+    }
+}
+
+#[async_trait]
+impl PartialRefunds for FakeRefunds {
+    async fn ask_partial_refund(
+        &self,
+        order_id: String,
+        key: String,
+        lines: Vec<RefundPieces>,
+        lines_amount: i64,
+        delivery_amount: i64,
+    ) -> Result<PartialRefundAnswer, Error> {
+        self.asked.lock().unwrap().push(Asked {
+            order_id: order_id.clone(),
+            key: key.clone(),
+            lines,
+            lines_amount,
+            delivery_amount,
+        });
+        let down = self.is_down(&order_id);
+        if let Some((e, false)) = down {
+            return Err(e);
+        }
+        if let Some(answer) = self.answers.lock().unwrap().get(&order_id) {
+            return Ok(answer.clone());
+        }
+        let mut held = self.held.lock().unwrap();
+        let refund = held.entry(key.clone()).or_insert_with(|| PartialRefund {
+            id: uuid(),
+            key,
+            order_id,
+            state: PartialRefundState::Asked,
+            lines_amount,
+            delivery_amount,
+            currency: "PLN".into(),
+        });
+        match down {
+            Some((e, _)) => Err(e),
+            None => Ok(PartialRefundAnswer::Accepted {
+                refund_id: refund.id.clone(),
+                state: refund.state,
+            }),
+        }
+    }
+
+    async fn find_partial_refund(&self, _refund_id: String) -> Result<Option<PartialRefund>, Error> {
+        Err(Error::new(Status::Unavailable, "shipping does not ask this"))
+    }
+
+    async fn find_partial_refund_by_key(&self, key: String) -> Result<Option<PartialRefundByKey>, Error> {
+        let held = self.held.lock().unwrap().get(&key).cloned();
+        match held.as_ref().and_then(|h| self.is_down(&h.order_id)) {
+            Some((e, _)) => Err(e),
+            None => Ok(held.map(PartialRefundByKey::Accepted)),
+        }
+    }
+}
+
 pub(crate) struct Kit {
     pub(crate) pool: PgPool,
     pub(crate) svc: Arc<Service>,
@@ -100,6 +196,7 @@ pub(crate) struct Kit {
     pub(crate) delivery: Arc<dyn Delivery>,
     pub(crate) orders: Arc<FakeOrders>,
     pub(crate) fulfil: Arc<FakeFulfillment>,
+    pub(crate) refunds: Arc<FakeRefunds>,
     _transport: asyncevents::testing::TestTransport,
 }
 
@@ -108,10 +205,13 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let orders = Arc::new(FakeOrders::default());
     let fulfil = Arc::new(FakeFulfillment::default());
+    let refunds = Arc::new(FakeRefunds::default());
     ctx.registry()
         .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders.clone());
     ctx.registry()
         .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, fulfil.clone());
+    ctx.registry()
+        .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, refunds.clone());
     let m = ShippingModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
@@ -124,6 +224,7 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
         delivery: reg.require::<dyn Delivery>(shippingapi::delivery_rpc::REGISTRY_KEY),
         orders,
         fulfil,
+        refunds,
         _transport: transport,
     }
 }

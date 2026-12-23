@@ -264,7 +264,7 @@ impl Service {
     }
 }
 
-/// Stops the returns that have no refund asked for yet, once the whole payment was given back. The caller holds
+/// Stops the open returns, once the whole payment was given back. The caller holds
 /// the order's row in `order_facts`, so no return opens beside it.
 pub(crate) async fn stop_open_returns(
     conn: &mut PgConnection,

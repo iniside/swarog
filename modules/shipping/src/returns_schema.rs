@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS shipping.return_lines (
 );
 
 -- `operator` names the one who made an operator's change, `cause` what led to a change nobody pressed: 'refund' or
--- 'chargeback' of the whole payment, or 'given_back' where only `order_facts` told of it.
+-- 'chargeback' of the whole payment, 'given_back' where only `order_facts` told of it, or 'refund_made',
+-- 'refund_failed' or 'refund_refused' of the return's own refund.
 CREATE TABLE IF NOT EXISTS shipping.return_changes (
 	return_id text        NOT NULL REFERENCES shipping.returns (id),
 	seq       integer     NOT NULL,
@@ -48,7 +49,7 @@ CREATE TABLE IF NOT EXISTS shipping.return_texts (
 );
 
 -- One row per press of the refund. `asking` until store gives a definite answer under `request_key`; `last_answer`
--- is store's own word for it.
+-- is store's own word for it, or 'given_back' for one that store was never asked for.
 CREATE TABLE IF NOT EXISTS shipping.return_refunds (
 	return_id       text        NOT NULL REFERENCES shipping.returns (id),
 	press           integer     NOT NULL CHECK (press > 0),
@@ -212,12 +213,14 @@ BEGIN
 END
 $fn$;
 
--- Stops the returns of an order that have no refund asked for yet. The caller holds the order's row in `order_facts`.
+-- Stops the open returns of an order whose whole payment was given back. A refund already asked for keeps its row:
+-- its worker still learns what store made of it. The caller holds the order's row in `order_facts`.
 CREATE OR REPLACE FUNCTION shipping.stop_open_returns(p_order text, p_cause text) RETURNS void
 LANGUAGE sql VOLATILE AS $fn$
 	WITH stopped AS (
 		UPDATE shipping.returns SET state = 'stopped', changes = changes + 1, updated_at = now()
-		 WHERE order_id = p_order AND state IN ('requested', 'accepted', 'received') RETURNING id, changes
+		 WHERE order_id = p_order AND state IN ('requested', 'accepted', 'received', 'refund_asked')
+		 RETURNING id, changes
 	)
 	INSERT INTO shipping.return_changes (return_id, seq, state, made_by, cause)
 	SELECT id, changes, 'stopped', 'store', p_cause FROM stopped

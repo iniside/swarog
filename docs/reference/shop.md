@@ -109,26 +109,57 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 - **The pieces.** A return holds its pieces until it is rejected, withdrawn or closed. An order has one open return at a time, and its customer
   asks at most 3 times in 24 hours. `shipping.ask_return` decides all of it under the user's lock and the order's row in `order_facts`.
 - **What was bought and paid** comes from `Orders::find_order`. A store that is away or does not know the method is a 503, never a refusal.
-- **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted` or `received`. A partial refund stops none.
+- **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted`, `received` or `refund_asked`. A partial refund
+  stops none.
 - **Another user's order or return** is the same `NotFound` as an unknown one.
 - **The operator** works on the Shop → Returns admin page (`modules/shipping/src/admin_returns.rs`): accepts a requested return with a text on
   how and where to send the parcel, or rejects it with a reason; marks an accepted one received; closes an accepted or received one with a
-  reason and without a refund. The customer reads these texts with the return; each holds at most 2000 bytes and no invisible character.
+  reason and without a refund; or refunds a received one (below). The customer reads these texts with the return; each holds at most 2000
+  bytes and no invisible character.
 - **One return** has its own page, the `return` entity kind of the `shipping` provider (`modules/shipping/src/admin_return_page.rs`), linked from
   the queue's Ref column: its lines and value, the note it was opened with, the times, and every change with who made it and the text written
   with it. No panel of it is cached. Once the customer's account is deleted the page hides the note and the texts, before the purge deletes
   them, and says so.
 - **Opening for a customer.** "Open a return…" on a delivered shipment of Shop → Shipping (`modules/shipping/src/admin_return_open.rs`) shows
   the free pieces of each line of the order as store has it. The last day and the daily limit do not hold the operator; one open return at a
-  time and the free pieces do. The form carries the number of returns the order had, so a form sent again opens nothing, also after its return
-  has ended. A store that is away or too old is an error to try again. The history names the operator; the audit log names the order and holds
+  time and the free pieces do: more pieces than are free is an error on that line of the form. The form carries the number of returns the
+  order had, so a form sent again opens nothing, also after its return has ended. A store that is away or too old is an error to try again. The history names the operator; the audit log names the order and holds
   no note.
 - **A move** is made only while the return has the state and the number of changes that the form showed. `shipping.move_return` decides it under
   the locks of `shipping.ask_return`, and stops the return instead when `order_facts.refunded_at` says that the whole payment was given back,
   which holds also beside an older process that left the return open. The return of a deleted user can be finished, and no text is kept for it.
 - **The ERP** is not told about a return: its return and its credit note are made there by hand.
-- **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Nothing writes
-  `return_refunds` and `return_refund_lines` yet: they are for the operator's refund of a return.
+- **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Each press of the refund is
+  a row of `return_refunds` with its pieces in `return_refund_lines`.
+
+#### The refund of a return
+
+*Refund…* on a received return names an amount for the products, at most what they cost, and one for the delivery, at most its price. An amount
+for the products below their price needs a reason, which the customer reads. The press only stores these with a key and moves the return to
+`refund_asked` (`shipping.press_refund`); a worker then asks store (`modules/shipping/src/return_refund_worker.rs`).
+
+| What store says | The return |
+|---|---|
+| An error, no answer in 10 seconds, or `NotFound` of an older store | Stays `refund_asked`. Asked again under the same key, after 1 second and up to 5 minutes; other returns go on |
+| Refused, or an unknown order | Back to `received` with the reason on the Returns page. A new press has a new key |
+| Accepted | Stays `refund_asked`; read again every 5 minutes |
+| Parked | Stays `refund_asked`. The Returns page says so: look it up on Shop → Orders, Partial refunds |
+| The event `store.partial_refund_settled` with `made` | `refunded`, with the amounts of the event |
+| The same event with `failed` | Back to `received`, also after `refunded` and beside a newer open return |
+
+- **Made or failed comes only from the event**, matched by key, since the events come in order. It counts also before the worker has its answer.
+  `made` after `failed` makes the return `refunded`, also a closed one.
+- **`shipping.follow_refunds` decides the state** from all presses of the return: one that was made makes it `refunded`; else it is `stopped` when
+  the whole payment was given back, `refund_asked` while one is open, and `received` otherwise. So the order of the events does not matter.
+- **A whole refund or a chargeback meanwhile** stops the return. A refund never sent to store is dropped; one that may have reached store is
+  still asked for under its key, because only store knows whether it took it, and store refuses a new one. If that refund was made, the return
+  is `refunded`.
+- **A deleted user.** A refund asked for finishes, and one can still be asked for, both without a text.
+
+**Upgrade order.** First every store process, so that each outcome has its event; then the refund events at the payment provider
+([store-stripe](store-stripe.md)); then every shipping process; and only then is the first return refunded. With an older store a press waits
+and is refused nothing. An older shipping process that starts again after a newer one puts back its own `shipping.stop_open_returns`, which leaves
+`refund_asked` alone; the worker of a newer one stops such a return at its next call.
 
 ### Stock
 

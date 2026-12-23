@@ -2,6 +2,7 @@
 
 use opsapi::Error;
 use shippingapi::{OrderReturn, ReturnPieces, ReturnRequest};
+use storeapi::OrderLine;
 
 use crate::returns::{check_lines, check_payment, checked_note, customer_deleted, decode, no_such_order};
 use crate::service::{internal, is_uuid_text, lock_user, Service};
@@ -10,6 +11,11 @@ use crate::service::{internal, is_uuid_text, lock_user, Service};
 pub(crate) const MAX_RETURN_TEXT_BYTES: usize = 2000;
 
 const MOVE_SQL: &str = "SELECT outcome, now_changes, user_gone FROM shipping.move_return($1, $2, $3, $4, $5, $6, $7)";
+
+const HELD_SQL: &str = "\
+SELECT (SELECT count(*) FROM shipping.returns r WHERE r.order_id = $1), \
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object('index', h.line_index, 'quantity', h.quantity)), '[]')::text \
+          FROM shipping.held_pieces($1) h)";
 
 const OPENABLE_SQL: &str = "\
 SELECT shipping.has_open_return(s.order_id), shipping.return_last_day(s.order_id, $2)::text, \
@@ -74,6 +80,20 @@ pub(crate) enum Moved {
     Stopped,
 }
 
+impl Moved {
+    /// Reads the outcome of `shipping.move_return`.
+    pub(crate) fn parse(outcome: &str, changes: Option<i32>, user_gone: Option<bool>) -> Result<Moved, Error> {
+        match (outcome, changes, user_gone) {
+            ("moved", _, Some(user_gone)) => Ok(Moved::Done { user_gone }),
+            ("stale", Some(changes), _) => Ok(Moved::Stale { changes }),
+            ("stopped", ..) => Ok(Moved::Stopped),
+            ("text", ..) => Err(Error::invalid("this move needs a text for the customer")),
+            ("missing", ..) => Err(Error::not_found("no such return")),
+            (other, ..) => Err(internal(format!("unknown answer to a move of a return {other:?}"))),
+        }
+    }
+}
+
 /// A line of an order with the pieces that a new return can take.
 pub(crate) struct FreeLine {
     pub(crate) index: u32,
@@ -90,12 +110,23 @@ pub(crate) struct Openable {
     pub(crate) returns: i64,
 }
 
+/// The pieces of a line of an order that no return holds.
+fn free_pieces(line: &OrderLine, held: &[ReturnPieces]) -> i64 {
+    let held = held.iter().find(|h| h.index == line.index).map_or(0, |h| h.quantity);
+    (line.quantity - held).max(0)
+}
+
 #[derive(Debug)]
 pub(crate) enum Opened {
     Done(OrderReturn),
     /// The order has another number of returns than the operator saw.
     Stale {
         returns: i64,
+    },
+    /// Fewer pieces of a line are free than were asked for.
+    Short {
+        index: u32,
+        free: i64,
     },
 }
 
@@ -128,7 +159,7 @@ impl Service {
             .lines
             .into_iter()
             .map(|l| FreeLine {
-                free: l.quantity - held.iter().find(|h| h.index == l.index).map_or(0, |h| h.quantity),
+                free: free_pieces(&l, &held),
                 index: l.index,
                 title: l.title,
                 bought: l.quantity,
@@ -166,13 +197,27 @@ impl Service {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         // Every return of the order is opened under this lock.
         lock_user(&mut tx, &order.user_id).await.map_err(internal)?;
-        let returns: i64 = sqlx::query_scalar("SELECT count(*) FROM shipping.returns WHERE order_id = $1")
+        let (returns, held): (i64, String) = sqlx::query_as(HELD_SQL)
             .bind(&order.id)
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
         if returns != seen {
             return Ok(Opened::Stale { returns });
+        }
+        check_payment(&order)?;
+        let held: Vec<ReturnPieces> = decode(&held)?;
+        for asked in &request.lines {
+            let Some(line) = order.lines.iter().find(|l| l.index == asked.index) else {
+                continue;
+            };
+            let free = free_pieces(line, &held);
+            if asked.quantity > free {
+                return Ok(Opened::Short {
+                    index: line.index,
+                    free,
+                });
+            }
         }
         let made = self.open_return(&mut tx, &order, request, note, Some(operator)).await?;
         tx.commit().await.map_err(internal)?;
@@ -206,14 +251,7 @@ impl Service {
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-        let moved = match (outcome.as_str(), changes, user_gone) {
-            ("moved", _, Some(user_gone)) => Moved::Done { user_gone },
-            ("stale", Some(changes), _) => Moved::Stale { changes },
-            ("stopped", ..) => Moved::Stopped,
-            ("text", ..) => return Err(Error::invalid("this move needs a text for the customer")),
-            ("missing", ..) => return Err(Error::not_found("no such return")),
-            (other, ..) => return Err(internal(format!("unknown answer to a move of a return {other:?}"))),
-        };
+        let moved = Moved::parse(&outcome, changes, user_gone)?;
         tx.commit().await.map_err(internal)?;
         Ok(moved)
     }

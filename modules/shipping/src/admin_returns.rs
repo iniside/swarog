@@ -1,5 +1,6 @@
 //! The Returns page: the queue of returns and the operator's moves. The queue's Ref links to the page of one return.
 
+use super::return_refund::{refund_action, refund_text, takes_refund, RefundOf, REFUND_RETURN};
 use super::*;
 use crate::order_mail_text::money;
 use crate::returns::checked_text;
@@ -37,14 +38,22 @@ macro_rules! return_rows {
     ($rest:literal) => {
         concat!(
             "SELECT r.id, r.order_id, r.user_id, r.state, r.changes, r.reason, r.currency, \
-                    r.delivery_price, l.pieces, l.value, \
+                    r.delivery_price, l.pieces, l.value, x.refund_state, x.refund_answer, x.refund_error, \
+                    x.refund_amount, \
+                    (SELECT sum(m.lines_amount + m.delivery_amount)::bigint FROM shipping.return_refunds m \
+                      WHERE m.return_id = r.id AND m.state = 'made') AS refunded, \
                     EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = r.user_id) AS user_gone, \
                     to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
                     to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
                FROM shipping.returns r \
               CROSS JOIN LATERAL (SELECT COALESCE(sum(x.quantity), 0)::bigint AS pieces, \
                                          COALESCE(sum(x.quantity * x.unit_price), 0)::bigint AS value \
-                                    FROM shipping.return_lines x WHERE x.return_id = r.id) l ",
+                                    FROM shipping.return_lines x WHERE x.return_id = r.id) l \
+               LEFT JOIN LATERAL (SELECT p.state AS refund_state, p.last_answer AS refund_answer, \
+                                         p.last_error AS refund_error, \
+                                         p.lines_amount + p.delivery_amount AS refund_amount \
+                                    FROM shipping.return_refunds p WHERE p.return_id = r.id \
+                                   ORDER BY p.press DESC LIMIT 1) x ON true ",
             $rest
         )
     };
@@ -70,12 +79,14 @@ pub(super) struct ReturnRow {
     pub(super) order_id: String,
     pub(super) user_id: String,
     pub(super) state: String,
-    changes: i32,
+    pub(super) changes: i32,
     pub(super) reason: String,
     pub(super) currency: String,
     pub(super) delivery_price: i64,
     pieces: i64,
     pub(super) value: i64,
+    #[sqlx(flatten)]
+    pub(super) refund: RefundOf,
     pub(super) user_gone: bool,
     pub(super) asked: String,
     pub(super) changed: String,
@@ -173,6 +184,7 @@ pub(super) fn return_actions() -> Vec<ActionDecl> {
                 )
             }
         })
+        .chain([refund_action()])
         .collect()
 }
 
@@ -187,7 +199,7 @@ pub(super) fn returns_page() -> PageDecl {
     PageDecl {
         id: RETURNS_PAGE.to_string(),
         title: "Returns".to_string(),
-        subtitle: "What customers send back: accept or reject, then receive the parcel.".to_string(),
+        subtitle: "What customers send back: accept or reject, receive the parcel, then refund it.".to_string(),
         head_actions: Vec::new(),
         tiles: Vec::new(),
         layout: Layout::Stack(vec![RETURNS.to_string()]),
@@ -203,11 +215,10 @@ pub(super) fn return_ref(id: &str) -> EntityRef {
 }
 
 fn return_item(r: ReturnRow) -> QueueItem {
-    let actions = ReturnMove::ALL
-        .into_iter()
-        .filter(|m| m.takes(&r.state))
-        .map(|m| action_of(m).to_string())
-        .collect();
+    let refund = takes_refund(&r.state).then_some(REFUND_RETURN);
+    let moves = ReturnMove::ALL.into_iter().filter(|m| m.takes(&r.state)).map(action_of);
+    let actions = refund.into_iter().chain(moves).map(str::to_string).collect();
+    let refund = refund_text(&r.refund, &r.order_id, &r.currency).map_or_else(dash, |t| text(CellKind::Text, t));
     let pieces = Noun::new("piece", "pieces");
     QueueItem {
         // Links to the return's page and names the return in the audit row of its moves.
@@ -227,6 +238,7 @@ fn return_item(r: ReturnRow) -> QueueItem {
             text(CellKind::Mono, price(r.value, &r.currency)),
             text(CellKind::Text, words(&r.reason)),
             text(CellKind::Mono, r.order_id),
+            refund,
             user_cell(&r.user_id, r.user_gone),
             text(CellKind::Time, r.asked),
             text(CellKind::Time, r.changed),
@@ -321,6 +333,10 @@ impl ShippingAdmin {
                 column("value", "Value", CellKind::Mono, Align::Right),
                 column("reason", "Reason", CellKind::Text, Align::Left),
                 column("order", "Order", CellKind::Mono, Align::Left),
+                Column {
+                    wrap: true,
+                    ..column("refund", "Refund", CellKind::Text, Align::Left)
+                },
                 column("buyer", "Buyer", CellKind::User, Align::Left),
                 column("asked", "Asked", CellKind::Time, Align::Left),
                 column("changed", "Changed", CellKind::Time, Align::Left),
@@ -339,13 +355,18 @@ impl ShippingAdmin {
         Ok(body)
     }
 
-    pub(super) async fn move_form(&self, what: ReturnMove, item: Option<&str>) -> Result<FormSpec, Error> {
+    /// The return behind a form that `takes` its state, and the field that shows its products.
+    pub(super) async fn return_for_form(
+        &self,
+        item: Option<&str>,
+        takes: impl Fn(&str) -> bool,
+    ) -> Result<(ReturnRow, Field), Error> {
         let id = picked_item(item)?;
         let r = self
             .find_return(id)
             .await?
             .ok_or_else(|| Error::not_found("shipping: no such return"))?;
-        if !what.takes(&r.state) {
+        if !takes(&r.state) {
             return Err(Error::conflict(format!(
                 "shipping: the return is {} now; reload the page",
                 words(&r.state)
@@ -365,11 +386,17 @@ impl ShippingAdmin {
             products.truncate(products.floor_char_boundary(MAX_PRODUCTS_BYTES));
             products.push('…');
         }
-        let mut fields = vec![Field {
+        let shown = Field {
             readonly: true,
             default: Some(products),
             ..field(FIELD_PRODUCTS, "Products", FieldKind::Text)
-        }];
+        };
+        Ok((r, shown))
+    }
+
+    pub(super) async fn move_form(&self, what: ReturnMove, item: Option<&str>) -> Result<FormSpec, Error> {
+        let (r, products) = self.return_for_form(item, |state| what.takes(state)).await?;
+        let mut fields = vec![products];
         if what.needs_text() && !r.user_gone {
             fields.push(customer_text(what));
         }
@@ -394,36 +421,57 @@ impl ShippingAdmin {
     }
 
     pub(super) async fn move_return(&self, what: ReturnMove, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let id = picked_item(req.item.as_deref())?;
-        if req.entity.as_ref().is_some_and(|e| e.kind != RETURN_KIND || e.id != id) {
-            return Err(Error::invalid("shipping: the action names another return"));
-        }
-        let seen = SeenReturn {
-            id,
-            state: req.input.get(FIELD_STATE).map_or("", String::as_str),
-            changes: req
-                .expected_revision
-                .and_then(|r| i32::try_from(r).ok())
-                .ok_or_else(|| Error::invalid("shipping: the form carries no revision"))?,
-        };
-        let raw = typed(req, FIELD_TEXT);
-        let words = match checked_text("the text", MAX_RETURN_TEXT_BYTES, Some(&raw)) {
+        let seen = seen_return(req)?;
+        let words = match customer_words(req) {
             Ok(words) => words.filter(|_| what.needs_text()),
-            Err(e) => return Ok(field_error(FIELD_TEXT, e.msg)),
+            Err(why) => return Ok(field_error(FIELD_TEXT, why)),
         };
-        Ok(match self.svc.move_return(what, &seen, &req.operator, words).await? {
-            Moved::Done { user_gone } if user_gone && words.is_some() => done(format!(
-                "The return is {}. The customer's account was deleted, so the text was not kept",
-                what.to()
-            )),
-            Moved::Done { .. } => done(format!("The return is {}", what.to())),
-            Moved::Stale { changes } => InvokeOutcome::Conflict {
-                current_revision: changes.max(0) as u64,
-            },
-            Moved::Stopped => InvokeOutcome::NoOp {
-                message: "The whole payment of this order was given back, so the return is stopped".to_string(),
-            },
-        })
+        let moved = self
+            .svc
+            .move_return(what, &seen, &req.operator, words.as_deref())
+            .await?;
+        let mut message = format!("The return is {}", what.to());
+        if matches!(moved, Moved::Done { user_gone: true }) && words.is_some() {
+            message.push_str(". The customer's account was deleted, so the text was not kept");
+        }
+        Ok(moved_outcome(moved, message))
+    }
+}
+
+/// The return an action was pressed on, as its form showed it.
+pub(super) fn seen_return(req: &InvokeCall) -> Result<SeenReturn<'_>, Error> {
+    let id = picked_item(req.item.as_deref())?;
+    if req.entity.as_ref().is_some_and(|e| e.kind != RETURN_KIND || e.id != id) {
+        return Err(Error::invalid("shipping: the action names another return"));
+    }
+    Ok(SeenReturn {
+        id,
+        state: req.input.get(FIELD_STATE).map_or("", String::as_str),
+        changes: req
+            .expected_revision
+            .and_then(|r| i32::try_from(r).ok())
+            .ok_or_else(|| Error::invalid("shipping: the form carries no revision"))?,
+    })
+}
+
+/// What the operator wrote to the customer, or why it is refused.
+pub(super) fn customer_words(req: &InvokeCall) -> Result<Option<String>, String> {
+    let raw = typed(req, FIELD_TEXT);
+    checked_text("the text", MAX_RETURN_TEXT_BYTES, Some(&raw))
+        .map(|words| words.map(str::to_owned))
+        .map_err(|e| e.msg)
+}
+
+/// The answer to a press; `message` is for one that was done.
+pub(super) fn moved_outcome(moved: Moved, message: String) -> InvokeOutcome {
+    match moved {
+        Moved::Done { .. } => done(message),
+        Moved::Stale { changes } => InvokeOutcome::Conflict {
+            current_revision: changes.max(0) as u64,
+        },
+        Moved::Stopped => InvokeOutcome::NoOp {
+            message: "The whole payment of this order was given back, so the return is stopped".to_string(),
+        },
     }
 }
 

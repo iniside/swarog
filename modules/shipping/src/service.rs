@@ -4,7 +4,7 @@ use bus::Bus;
 use opsapi::{Error, Identity};
 use shippingapi::ShipmentStatus;
 use sqlx::PgPool;
-use storeapi::{Fulfillment, Orders};
+use storeapi::{Fulfillment, Orders, PartialRefunds};
 
 use crate::order_mail::OrderMail;
 use crate::returns::DEFAULT_RETURN_DAYS;
@@ -14,6 +14,7 @@ pub(crate) struct Service {
     pub(crate) bus: Arc<Bus>,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
     pub(crate) fulfillment: OnceLock<Arc<dyn Fulfillment>>,
+    pub(crate) refunds: OnceLock<Arc<dyn PartialRefunds>>,
     /// While it is not set no mail job is queued and none is sent.
     pub(crate) order_mail: OnceLock<OrderMail>,
     /// How many days after the delivery a customer can ask for a return.
@@ -27,6 +28,7 @@ impl Service {
             bus,
             orders: OnceLock::new(),
             fulfillment: OnceLock::new(),
+            refunds: OnceLock::new(),
             order_mail: OnceLock::new(),
             return_days: DEFAULT_RETURN_DAYS,
         }
@@ -42,6 +44,12 @@ impl Service {
         self.fulfillment
             .get()
             .ok_or_else(|| Error::internal("shipping: store fulfillment is not wired"))
+    }
+
+    pub(crate) fn refunds(&self) -> Result<&Arc<dyn PartialRefunds>, Error> {
+        self.refunds
+            .get()
+            .ok_or_else(|| Error::internal("shipping: store partial refunds are not wired"))
     }
 }
 

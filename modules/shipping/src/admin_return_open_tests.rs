@@ -173,9 +173,12 @@ async fn only_the_free_pieces_can_be_returned() {
     let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
     assert_eq!(keys, ["line-0", FIELD_REASON, FIELD_NOTE], "line 1 has no free piece");
     assert_eq!(form.fields[0].help.as_deref(), Some("1 of 2 bought can be returned."));
-    for pieces in [&[("0", "2")][..], &[("1", "1")]] {
-        let more = a.invoke(send(&order, 1, pieces, "")).await;
-        refused(more, Status::Conflict, "more pieces");
+    for (pieces, line, words) in [
+        (&[("0", "2")][..], "line-0", "Only 1 can be returned now"),
+        (&[("0", "1"), ("1", "1")], "line-1", "Only 0 can be returned now"),
+    ] {
+        let more = a.invoke(send(&order, 1, pieces, "")).await.unwrap();
+        assert_eq!(more, field_error(line, words));
     }
     assert_eq!(count(&pool, &order).await, 1);
     let second = opened(a.invoke(send(&order, 1, &[("0", "1")], "")).await.unwrap());
@@ -316,7 +319,14 @@ async fn the_audit_row_names_the_order_and_never_holds_the_note() {
     let mut mislabelled = send(&order, 0, &[("0", "1")], "secret");
     mislabelled.entity = Some(order_ref("another"));
     refused(a.invoke(mislabelled).await, Status::Invalid, "another order");
-    let e = a.invoke(send(&order, 0, &[("0", "9")], "secret")).await.unwrap_err();
+    let short = a.invoke(send(&order, 0, &[("0", "9")], "secret")).await.unwrap();
+    assert!(!format!("{short:?}").contains("secret"), "{short:?}");
+    let back = Order {
+        state: OrderState::Refunded,
+        ..bought(&order, &owner)
+    };
+    store_has(&k, &order, Ok(back));
+    let e = a.invoke(send(&order, 0, &[("0", "1")], "secret")).await.unwrap_err();
     assert!(!e.msg.contains("secret"), "{}", e.msg);
     assert_eq!(count(&pool, &order).await, 0);
     cleanup(&pool, &order).await;

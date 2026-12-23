@@ -22,10 +22,13 @@ use crate::service::{internal, Service};
 mod return_open;
 #[path = "admin_return_page.rs"]
 mod return_page;
+#[path = "admin_return_refund.rs"]
+mod return_refund;
 #[path = "admin_returns.rs"]
 mod returns;
 use return_open::{open_action, order_ref, OPEN_RETURN};
 use return_page::{return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_NOTE};
+use return_refund::REFUND_RETURN;
 use returns::{move_named, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
 
 pub(crate) const MODULE: &str = "shipping";
@@ -661,6 +664,7 @@ impl Provider for ShippingAdmin {
         match req.action.as_str() {
             MARK_SHIPPED => self.mark_shipped(&req).await,
             MARK_DELIVERED => self.mark_delivered(&req).await,
+            REFUND_RETURN => self.refund_return(&req).await,
             OPEN_RETURN => self.open_return(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
@@ -673,6 +677,7 @@ impl Provider for ShippingAdmin {
         match req.action.as_str() {
             OPEN_RETURN => self.open_return_form(req.item.as_deref()).await.map(Then::Form),
             MARK_DELIVERED => Ok(Then::Confirm(delivered_confirm(order_item(req.item.as_deref())?))),
+            REFUND_RETURN => self.refund_form(req.item.as_deref()).await.map(Then::Form),
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }

@@ -457,6 +457,7 @@ async fn a_refund_or_a_chargeback_of_the_order_stops_an_open_return() {
             ("requested", true),
             ("accepted", true),
             ("received", true),
+            ("refund_asked", true),
             ("refunded", false),
             ("rejected", false),
         ] {

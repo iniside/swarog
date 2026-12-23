@@ -54,7 +54,7 @@ pub(crate) fn order_link(shop: &Url, order_id: &str) -> String {
 
 /// How many digits of an amount follow the decimal mark: the ISO 4217 minor units the shop's pages use
 /// (`UILayout/shop/src/lib/money.ts`).
-fn minor_digits(currency: &str) -> u32 {
+pub(crate) fn minor_digits(currency: &str) -> u32 {
     match currency {
         "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "UYI" | "VND"
         | "VUV" | "XAF" | "XOF" | "XPF" => 0,

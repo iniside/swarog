@@ -36,7 +36,7 @@ pub(crate) struct ClaimedJob {
     pub(crate) generation: i32,
 }
 
-fn backoff_secs(attempts: i32) -> f64 {
+pub(crate) fn backoff_secs(attempts: i32) -> f64 {
     let exp = attempts.clamp(1, 16) as u32 - 1;
     f64::from(2u32.pow(exp)).min(BACKOFF_MAX_SECS)
 }

@@ -11,7 +11,8 @@
 //! a worker reads each order from `storeapi::Orders` and hands its mail to `mail`, at most so many in an hour
 //! (`order_mail_quota`). `returns` holds what customers ask to send back of a delivered order, at most
 //! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one, and an
-//! operator moves it on from the admin (`returns_operator`).
+//! operator moves it on from the admin (`returns_operator`). The refund of a received one (`return_refunds`) is asked
+//! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended.
 
 mod address;
 mod address_book;
@@ -23,6 +24,9 @@ mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
 mod projection;
+mod return_refund_worker;
+mod return_refunds;
+mod return_refunds_schema;
 mod returns;
 mod returns_operator;
 mod returns_schema;
@@ -39,7 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use shippingapi::{Delivery, Shipments};
-use storeapi::{Fulfillment, Orders};
+use storeapi::{Fulfillment, Orders, PartialRefunds};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS shipping;
@@ -201,6 +205,7 @@ impl Module for ShippingModule {
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .sql(returns_schema::RETURNS_DDL)
+            .sql(return_refunds_schema::RETURN_REFUNDS_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
@@ -234,6 +239,11 @@ impl Module for ShippingModule {
                 "CREATE INDEX returns_user_idx ON shipping.returns (user_id)",
             )
             .index(
+                "shipping.return_refunds_due_idx",
+                "CREATE INDEX return_refunds_due_idx ON shipping.return_refunds (next_attempt_at) \
+                  WHERE state IN ('asking', 'asked', 'parked')",
+            )
+            .index(
                 "shipping.purged_users_pending_idx",
                 "CREATE INDEX purged_users_pending_idx ON shipping.purged_users (user_id) WHERE swept_at IS NULL",
             )
@@ -249,6 +259,10 @@ impl Module for ShippingModule {
         let _ = svc.fulfillment.set(
             ctx.registry()
                 .require::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY),
+        );
+        let _ = svc.refunds.set(
+            ctx.registry()
+                .require::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY),
         );
 
         let payments = svc.clone();
@@ -273,6 +287,19 @@ impl Module for ShippingModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     refunds.on_order_refunded(conn, &e).await
+                })
+            },
+        );
+
+        let parts = svc.clone();
+        ctx.bus().on_tx(
+            return_refunds::REFUND_SETTLED_SUB,
+            &storeevents::PARTIAL_REFUND_SETTLED,
+            move |mut delivery, e: storeevents::PartialRefundSettled| {
+                let parts = parts.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    parts.on_refund_settled(conn, &e).await
                 })
             },
         );
@@ -326,6 +353,11 @@ impl Module for ShippingModule {
                 async move { svc.drain_order_mails(fulfil::WORKER_BATCH).await }
             }));
         }
+        let refunds = svc.clone();
+        workers.push(worker::Worker::spawn("return refund", move || {
+            let svc = refunds.clone();
+            async move { svc.drain_return_refunds(fulfil::WORKER_BATCH).await }
+        }));
         workers.push(worker::Worker::spawn("fulfil", move || {
             let svc = svc.clone();
             async move { svc.drain_fulfil_jobs(fulfil::WORKER_BATCH).await }
@@ -351,6 +383,8 @@ mod order_mail_send_tests;
 mod order_mail_tests;
 #[cfg(test)]
 mod order_mail_text_tests;
+#[cfg(test)]
+mod return_refunds_tests;
 #[cfg(test)]
 mod returns_tests;
 #[cfg(test)]
