@@ -37,7 +37,7 @@ build time; if its config or the server fails it shows an error with a retry, ne
 
 ```bash
 npm run build:live   # writes dist-live/
-npm run dev:live     # development server; /store, /accounts and /shipping are proxied to GATEWAY_URL (default http://127.0.0.1:8080)
+npm run dev:live     # development server; the server's routes are proxied to GATEWAY_URL (default http://127.0.0.1:8080)
 ```
 
 To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute path of `dist-live/` and
@@ -49,6 +49,9 @@ Sign-in and registration (`src/live/account/`) use the server's shop session rou
 their orders, the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion. `/forgot`
 asks for a password reset; `/reset` and `/verify` are where the mailed links lead, and take the token out of the address
 before anything else runs.
+
+Hearts on the listing and the product page put a product on a list, shown at `/wishlist` (`src/live/wishes.ts`,
+`src/live/WishlistPage.tsx`; `docs/reference/shop.md`, **The list of wishes**).
 
 The live listing keeps its filters, sort and query in the address (`src/live/question.ts`); `store` answers them, so
 nothing is filtered in the browser.

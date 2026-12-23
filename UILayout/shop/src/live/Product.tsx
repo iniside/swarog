@@ -15,6 +15,7 @@ import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
 import { Gallery } from './Gallery';
+import { HeartButton } from './Heart';
 import { ReviewsSection } from './ReviewsSection';
 import { liveText } from './text';
 import { useFamily } from './useFamily';
@@ -145,6 +146,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           </div>
           {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
           {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
+          {reviewed && <HeartButton target={{ familyId: family.id, productId: reviewed, productIds: [reviewed, ...family.variants.map((v) => v.id)] }} name={name} />}
           {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}
           {specs.length > 0 && (
             <section className="flex flex-col gap-2">

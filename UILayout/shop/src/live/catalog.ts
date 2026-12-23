@@ -195,13 +195,19 @@ function rating(value: unknown): LiveRating | undefined {
 }
 
 export function toCard(value: unknown): LiveCard {
+  const read = readCard(value);
+  if (read.variants.length === 0) throw malformed();
+  return read;
+}
+
+/** A card with no variant is a family with nothing on sale. */
+function readCard(value: unknown): LiveCard {
   const view = fields(value);
   const variants = list(view.variants).map((item) => {
     const v = fields(item);
     const read = { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp), lowestPrice: lowestPrice(v.reduction) };
     return v.filtered_out === true ? { ...read, filteredOut: true } : read;
   });
-  if (variants.length === 0) throw malformed();
   return { ...head(view), image: view.image === undefined ? undefined : image(view.image), rating: rating(view.rating), variants };
 }
 
@@ -295,6 +301,26 @@ export async function listPage(asked: object, cursor: string): Promise<Page> {
     facets: body.facets === undefined ? undefined : toFacets(body.facets),
     suggestion: typeof body.suggestion === 'string' && body.suggestion !== '' ? body.suggestion : undefined,
   };
+}
+
+/** How many products one `familyCards` names (`api/store`). */
+export const MAX_CARD_PRODUCTS = 50;
+
+export interface AskedFamily {
+  /** Those of the asked products that are in the family. */
+  productIds: string[];
+  card: LiveCard;
+}
+
+/** The families of up to 50 products, those with nothing on sale too; an id the shop does not know is left out. */
+export async function familyCards(productIds: string[]): Promise<AskedFamily[]> {
+  const { post } = await connect();
+  const body = await post('/store/families/cards', { product_ids: productIds });
+  if (!Array.isArray(body)) throw malformed();
+  return body.map((item) => {
+    const view = fields(item);
+    return { productIds: list(view.product_ids).map(id), card: readCard(view.card) };
+  });
 }
 
 /** A product of a cart as it is now. */

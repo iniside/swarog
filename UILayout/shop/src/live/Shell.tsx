@@ -2,14 +2,18 @@ import { useEffect } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { Logo } from '@kovan/ds/components/Brand';
 import { Segmented } from '@kovan/ds/components/Choice';
+import { ToastProvider } from '@kovan/ds/components/Overlay';
 import { PageBoundary } from '../app/PageBoundary';
 import { useI18n, useText } from '../i18n/core';
 import { applySettings, useSettings } from '../state/settings';
 import type { Mode } from '../state/settings';
 import { HeaderAccount } from './account/HeaderAccount';
 import { HeaderCart } from './HeaderCart';
+import { HeaderWishes } from './HeaderWishes';
 import { RegisteredNotice } from './account/RegisteredNotice';
 import { liveText } from './text';
+import { WishNotice } from './WishNotice';
+import { useWishSync } from './wishes';
 
 export function Shell() {
   const { t } = useI18n();
@@ -17,8 +21,9 @@ export function Shell() {
   const settings = useSettings();
   const { pathname } = useLocation();
   useEffect(() => applySettings(settings), [settings]);
+  useWishSync();
   return (
-    <>
+    <ToastProvider dismissLabel={t.common.dismiss}>
       <a
         href="#main"
         className="focus-ring sr-only focus:not-sr-only"
@@ -43,6 +48,7 @@ export function Shell() {
             </Link>
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-3">
+            <HeaderWishes />
             <HeaderCart />
             <HeaderAccount />
             <Segmented label={x.language} size="sm" value={settings.lang} onChange={(lang) => settings.set({ lang })} options={[{ value: 'pl', label: 'PL' }, { value: 'en', label: 'EN' }]} />
@@ -52,11 +58,12 @@ export function Shell() {
       </header>
       <main id="main" className="mx-auto w-full max-w-screen-2xl px-4 py-8">
         <RegisteredNotice />
+        <WishNotice />
         {/* One key for every product address, and one for the account: moving within either must not remount the page and drop focus. */}
         <PageBoundary key={pathname.startsWith('/product/') ? '/product' : pathname.startsWith('/account') ? '/account' : pathname}>
           <Outlet />
         </PageBoundary>
       </main>
-    </>
+    </ToastProvider>
   );
 }

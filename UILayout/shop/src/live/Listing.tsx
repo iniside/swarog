@@ -11,6 +11,7 @@ import { useI18n, useText } from '../i18n/core';
 import { browseText } from '../i18n/browse';
 import { percentOff } from '../lib/reduction';
 import { placed, summary } from './cards';
+import { HeartIcon } from './Heart';
 import type { LiveCard } from './catalog';
 import { localized } from './family';
 import { ActiveFilters, FilterPanel } from './ListingFilters';
@@ -48,6 +49,7 @@ function Card({ card, search }: { card: LiveCard; search: string }) {
         </>
       }
       stock={stock}
+      actions={<HeartIcon target={{ familyId: card.id, productId: target.id, productIds: card.variants.map((v) => v.id) }} name={localized(card.names, lang, card.name)} />}
     />
   );
 }

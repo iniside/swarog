@@ -22,6 +22,7 @@ import { Listing } from './Listing';
 import { OrderPage } from './OrderPage';
 import { Product } from './Product';
 import { Shell } from './Shell';
+import { WishlistPage } from './WishlistPage';
 
 export const routes: RouteObject[] = [
   {
@@ -31,6 +32,7 @@ export const routes: RouteObject[] = [
       { path: '/products', element: <Listing /> },
       { path: '/product/:id', element: <Product /> },
       { path: '/cart', element: <CartPage /> },
+      { path: '/wishlist', element: <WishlistPage /> },
       { path: '/checkout', element: <StartPage /> },
       { path: '/checkout/address', element: <AddressStep /> },
       { path: '/checkout/delivery', element: <DeliveryStep /> },

@@ -16,7 +16,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
-| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The shop's pages show neither yet, and no alert is noticed or mailed yet. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
+| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page); its pages show no alerts yet, and no alert is noticed or mailed yet. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -263,6 +263,15 @@ A user, a guest too, keeps up to 100 products (`modules/wishes/src/keep.rs`). Pr
 
 When two families are joined after a product of each was added, both stay, count as two of the 100 and leave together. A write
 asks `store` for the families; while it is away the answer is 503 and nothing changed.
+
+The live shop (`UILayout/shop/src/live/wishes.ts`) keeps a visitor's list, a guest's too, as product ids in the browser and
+makes no account for a heart. In a session with a real account it imports that copy, takes out of it what the server
+confirmed (the ids of no product too) and keeps what did not fit, with a message. As soon as `/accounts/me` says the account
+is real, and before its list is read, the copy is marked with that account's user id, and a heart of that account kept in the
+browser is marked too: what is marked is shown to that account only and handed over when its owner signs in again, and a
+visitor or another account neither sees nor receives it. What a visitor or a guest hearted carries no mark and goes to whoever
+signs in. A press belongs to the user who made it and does nothing once they have left. Against a server or a key without the
+list (404 or 403 to reading it) the hearts stay in the browser, a real account's marked; the list page needs `store.familyCards`.
 
 ### Product alerts
 
