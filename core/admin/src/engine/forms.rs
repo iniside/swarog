@@ -6,6 +6,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use super::actions::{Claimant, FormRow, StoredSpec, CLAIM_WINDOW, CLICK_REPEAT_WINDOW, FORM_TTL};
+use crate::sweep::BATCH;
 
 /// The row columns every statement returns, timestamps as epoch microseconds.
 const COLUMNS: &str = "id, login, module, action, contribution, entity_kind, entity_id, item, spec::text AS spec, \
@@ -53,16 +54,23 @@ fn split_items(stored: Option<String>) -> (Option<String>, Vec<String>) {
     }
 }
 
-/// Deletes expired rows, except one claimed within [`CLAIM_WINDOW`], whose settle must find
-/// it. Best-effort: a failure is logged.
-async fn prune(pool: &PgPool) {
+/// Deletes up to [`BATCH`] expired rows and returns how many, leaving a row claimed within
+/// [`CLAIM_WINDOW`], whose settle must find it, and a row another transaction has locked.
+/// Best-effort: a failure is logged and counts as none.
+pub(crate) async fn prune(pool: &PgPool) -> u64 {
     let sql = format!(
-        "DELETE FROM admin.forms WHERE expires_at < now() \
-         AND (claimed_at IS NULL OR claimed_at < now() - interval '{} seconds')",
+        "DELETE FROM admin.forms WHERE id = ANY(ARRAY( \
+             SELECT id FROM admin.forms WHERE expires_at < now() \
+             AND (claimed_at IS NULL OR claimed_at < now() - interval '{} seconds') \
+             ORDER BY expires_at LIMIT {BATCH} FOR UPDATE SKIP LOCKED))",
         CLAIM_WINDOW.as_secs()
     );
-    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await {
-        tracing::warn!(%err, "admin forms: expired-row prune failed");
+    match sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await {
+        Ok(done) => done.rows_affected(),
+        Err(err) => {
+            tracing::warn!(%err, "admin forms: expired-row prune failed");
+            0
+        }
     }
 }
 

@@ -16,6 +16,9 @@
 //!
 //! `POST /admin/logout` requires a `_csrf` field matching the session's CSRF token.
 //!
+//! Expired `admin.forms` and `admin.reveals` rows are deleted by the writes that add new ones
+//! and, on a portal nobody uses, by the module's own timer ([`sweep`]).
+//!
 //! Durable audit trail: `admin.action` (`controlplane::events::ACTION`) is emitted via
 //! `emit_tx` for `login-succeeded` / `login-locked` (user-row threshold) / `logout`,
 //! each atomic with its own session or lockout write, and once per control-plane invoke
@@ -60,6 +63,7 @@ mod portal_provider;
 mod render;
 mod routes;
 mod session;
+mod sweep;
 pub(crate) use assets::{
     asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS,
     PORTAL_CSS, TOKENS_CSS,
@@ -97,6 +101,8 @@ pub struct Admin {
     /// and awaits it, leaving the same module instance restartable after normal teardown
     /// or a later module's start-unwind.
     login_reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The expired-row sweep ([`sweep`]), owned from `start` to `stop`.
+    expiry_sweep: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Created in `init` and shared with the router; `start` installs its sources.
     engine: OnceLock<Arc<engine::Engine>>,
     /// The manifest refresh task and its stop signal, owned from `start` to `stop`.
@@ -149,6 +155,21 @@ impl Admin {
             Ok(()) => Ok(()),
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(anyhow::anyhow!("admin login reaper failed: {error}")),
+        }
+    }
+
+    fn start_expiry_sweep(&self, pool: PgPool) {
+        let mut sweep = self.expiry_sweep.lock().unwrap_or_else(|e| e.into_inner());
+        if sweep.is_none() {
+            *sweep = Some(sweep::spawn(pool));
+        }
+    }
+
+    async fn stop_expiry_sweep(&self) {
+        let task = self.expiry_sweep.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
         }
     }
 
@@ -322,10 +343,12 @@ impl Module for Admin {
         // failure does stop this successfully-started prefix, aborting the tasks below.
         self.start_login_reaper()?;
         self.start_manifest_refresh(engine);
+        self.start_expiry_sweep(deps.pool.clone());
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        self.stop_expiry_sweep().await;
         self.stop_manifest_refresh().await;
         self.stop_login_reaper().await
     }

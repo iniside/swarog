@@ -14,6 +14,7 @@ mod resolve_forms;
 mod resolve_queries;
 mod settle;
 mod support;
+mod sweep;
 
 use self::support::*;
 

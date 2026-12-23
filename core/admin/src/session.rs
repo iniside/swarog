@@ -407,17 +407,22 @@ pub(crate) fn token_digest(raw: &str) -> String {
     engine::actions::sha256_hex(&[raw])
 }
 
-/// Opportunistic GC of expired reveals (no background task). Best-effort: a prune
-/// failure is logged, never fatal.
-pub(crate) async fn prune_expired_reveals(pool: &PgPool) {
-    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM admin.reveals WHERE created_at <= now() - interval '{} seconds'",
-        REVEAL_TTL.as_secs()
-    )))
-    .execute(pool)
-    .await
-    {
-        tracing::warn!(%err, "admin reveal: expired-row prune failed");
+/// Deletes up to [`BATCH`](crate::sweep::BATCH) expired reveals, skipping a locked one, and
+/// returns how many. Best-effort: a failure is logged and counts as none.
+pub(crate) async fn prune_expired_reveals(pool: &PgPool) -> u64 {
+    let sql = format!(
+        "DELETE FROM admin.reveals WHERE token = ANY(ARRAY( \
+             SELECT token FROM admin.reveals WHERE created_at <= now() - interval '{} seconds' \
+             ORDER BY created_at LIMIT {} FOR UPDATE SKIP LOCKED))",
+        REVEAL_TTL.as_secs(),
+        crate::sweep::BATCH
+    );
+    match sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await {
+        Ok(done) => done.rows_affected(),
+        Err(err) => {
+            tracing::warn!(%err, "admin reveal: expired-row prune failed");
+            0
+        }
     }
 }
 
