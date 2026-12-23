@@ -96,14 +96,14 @@ fn entries() -> Vec<std::ffi::OsString> {
 async fn a_real_loreserver_answers_a_branch_head() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
     let server = Server::new(&var("LORE_TEST_LORE_URL")).expect("server");
-    let id: [u8; 16] = unhex(&var("LORE_TEST_REPOSITORY_ID"))
+    let id: [u8; 16] = super::live_support::unhex(&var("LORE_TEST_REPOSITORY_ID"))
         .try_into()
         .expect("repository id");
     let token = Credentials::new("reader@live", var("LORE_TEST_READ_TOKEN")).expect("credentials");
 
     let repository = server.open(id, token).await.expect("open");
     let branch = repository.branch_head("main").await.expect("branch head");
-    assert_eq!(branch.head.to_vec(), unhex(&var("LORE_TEST_HEAD")));
+    assert_eq!(branch.head.to_vec(), super::live_support::unhex(&var("LORE_TEST_HEAD")));
     assert!(matches!(
         repository.branch_head("absent").await,
         Err(Error::NotFound(_))
@@ -117,11 +117,4 @@ async fn a_real_loreserver_answers_a_branch_head() {
     let e = refused.expect_err("a token that is no token");
     assert!(matches!(e, Error::Refused(_)), "{e:?}");
     assert!(!format!("{e} {e:?}").contains("secret-payload"));
-}
-
-fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex"))
-        .collect()
 }

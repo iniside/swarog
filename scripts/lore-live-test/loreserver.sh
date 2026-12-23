@@ -2,18 +2,20 @@
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
 # and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), or with
-# `loreclient` that crate's connection over Lore's own crates (core/loreclient/src/tests.rs).
+# `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
+# live_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
+# crate in a release build, which prints memory and threads.
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #
-#   bash scripts/lore-live-test/loreserver.sh [portal|loreclient]
+#   bash scripts/lore-live-test/loreserver.sh [portal|loreclient [name]|loreclient-measure]
 #
 # LORE_TEST_IMAGE, LORE_TEST_PORT and LORE_TEST_ISSUER_PORT override the server image (v0.16.0) and the ports.
 set -euo pipefail
 
 case ${1:-lorehub} in
-  lorehub | portal | loreclient) suite=${1:-lorehub} ;;
+  lorehub | portal | loreclient | loreclient-measure) suite=${1:-lorehub} ;;
   *)
-    echo "lore-live-test: no suite '$1'; it is lorehub, portal or loreclient" >&2
+    echo "lore-live-test: no suite '$1'; it is lorehub, portal, loreclient or loreclient-measure" >&2
     exit 2
     ;;
 esac
@@ -101,13 +103,20 @@ if [ "$suite" = portal ]; then
   exit
 fi
 
-if [ "$suite" = loreclient ]; then
+if [ "$suite" = loreclient ] || [ "$suite" = loreclient-measure ]; then
   repository=$(cd "$work/repo" && lore repository info | sed -n '1s/.*(\([0-9a-f]*\)).*/\1/p')
   head=$(cd "$work/repo" && lore --json revision info | sed -n 's/.*"revision":"\([0-9a-f]\{64\}\)".*/\1/p' | head -n 1)
   cd "$here/../.."
-  LORE_TEST_LORE_URL="lore://127.0.0.1:$port" LORE_TEST_REPOSITORY_ID=$repository LORE_TEST_HEAD=$head \
-    LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
-    cargo run -q -p verifyctl -- test -- -p loreclient a_real_loreserver -- --ignored
+  export LORE_TEST_LORE_URL="lore://127.0.0.1:$port" LORE_TEST_REPOSITORY_ID=$repository LORE_TEST_HEAD=$head
+  LORE_TEST_READ_TOKEN=$(cat "$work/reader")
+  export LORE_TEST_READ_TOKEN LORE_TEST_WORK="$work" LORE_TEST_ISSUER="127.0.0.1:$issuer_port"
+  if [ "$suite" = loreclient-measure ]; then
+    LORE_ALLOCATOR=system \
+      cargo run -q -p verifyctl -- test -- --release -p loreclient measures_merges -- --ignored --nocapture --test-threads=1
+    exit
+  fi
+  # One at a time: the tests are one process, which caps the merges it builds.
+  cargo run -q -p verifyctl -- test -- -p loreclient "a_real_loreserver${2:+_$2}" -- --ignored --test-threads=1
   exit
 fi
 

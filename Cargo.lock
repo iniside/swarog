@@ -3918,6 +3918,7 @@ dependencies = [
 name = "loreclient"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "lore-base",
  "lore-revision",
  "lore-storage",

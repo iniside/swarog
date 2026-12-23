@@ -37,8 +37,10 @@ logs, and reports one authoritative result table.
   holds it, at normal and build kind, to no workspace crate but another `shared/` crate
   and to no tokio, tonic or sqlx. Rule 25 lets `core/loreclient` alone depend on a crate of Lore's
   own repository (any git source named `lore`, or one of its package names). Rule 26 lets only
-  `core/outbound/src/http.rs` make a reqwest client in production source outside `tools/`. A `vendor/*` crate
-  is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
+  `core/outbound/src/http.rs` make a reqwest client in production source outside `tools/`. It does not
+  scan `portal/`: the portal is a binary of its own that depends on none of Lore's crates and is built in
+  a cargo call without them (`scripts/lore-install.sh`), so their features do not reach its clients. A
+  `vendor/*` crate is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
   the one patch; `vendor/sqlx-core` is such a crate, wired through `[patch.crates-io]`
   and excluded from the members.
 - **routecheck** compares the declared HTTP/client route surface with the process

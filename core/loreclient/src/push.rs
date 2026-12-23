@@ -1,0 +1,287 @@
+//! Pushing a built merge revision, with the checks loreserver does not make itself.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use lore_base::runtime::LORE_CONTEXT;
+use lore_base::types::{Context, Hash};
+use lore_revision::branch;
+use lore_revision::change::NodeChange;
+use lore_revision::filter::FilterMode;
+use lore_revision::state::{self, State};
+use lore_revision::util::path::RelativePath;
+use lore_transport::error::BranchPushError;
+use tokio::time::{timeout, timeout_at, Instant};
+
+use crate::{error, failure, without, Error, Repository};
+
+/// A built revision to put on its target branch.
+#[derive(Clone, Debug)]
+pub struct Push {
+    pub source_branch: [u8; 16],
+    pub target_branch: [u8; 16],
+    pub revision: [u8; 32],
+    /// The target head it was built on.
+    pub onto: [u8; 32],
+    /// The id loreserver knows the person by, whose own locks do not stand against the push.
+    pub person: String,
+    /// No push is started after it.
+    pub start_by: Instant,
+    /// How long an answer is waited for once the push was sent.
+    pub answer_within: Duration,
+}
+
+/// The revision the target branch holds after a push: the pushed one, unless loreserver renumbered it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub revision: [u8; 32],
+    pub number: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PushError {
+    /// Nothing was sent, so this push cannot have landed.
+    #[error("not pushed: {0}")]
+    NotSent(PushRefusal),
+    /// loreserver refused the push by name. A lost connection sends a push again, and this may be the
+    /// answer to the second: the first may have landed, which the branch's history tells, or may still
+    /// land for as long as the branch's head is the one the revision was built on.
+    #[error("loreserver refused the push: {0}")]
+    Refused(PushRefusal),
+    /// The push may have landed or may still land.
+    #[error("no clear answer to the push: {0}")]
+    Unanswered(Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PushRefusal {
+    /// Paths the revision changes, in any spelling of their case, locked by somebody else on the target or the source branch.
+    #[error("{} paths are locked", .0.len())]
+    Locked(Vec<Lock>),
+    /// The target's head is no longer the one the revision was built on.
+    #[error("the target branch has moved")]
+    Moved,
+    /// The token does not carry the right to push this branch.
+    #[error("no right to push: {0}")]
+    NotAllowed(String),
+    #[error(transparent)]
+    Failed(#[from] Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Lock {
+    /// As its holder spelled it.
+    pub path: String,
+    /// The id loreserver knows the holder by.
+    pub owner: String,
+    pub branch: [u8; 16],
+}
+
+impl Repository {
+    /// Pushes exactly `push.revision`, never forced and never merged by loreserver. Pushing a revision
+    /// that is the head already succeeds. Dropping the future after the push was sent leaves it open
+    /// whether it lands.
+    pub async fn push_merge(&self, push: &Push) -> Result<Landed, PushError> {
+        LORE_CONTEXT
+            .scope(
+                self.context.clone(),
+                Box::pin(async {
+                    match timeout_at(push.start_by, self.check_push(push)).await {
+                        Ok(checked) => checked.map_err(PushError::NotSent)?,
+                        Err(_) => return Err(PushError::NotSent(too_late().into())),
+                    }
+                    if Instant::now() >= push.start_by {
+                        return Err(PushError::NotSent(too_late().into()));
+                    }
+                    self.send_push(push).await
+                }),
+            )
+            .await
+    }
+
+    /// Everything that can refuse the push before it is sent.
+    pub(crate) async fn check_push(&self, push: &Push) -> Result<(), PushRefusal> {
+        let remote = self.remote_revisions().await?;
+        let head = remote
+            .branch_query(Some(push.target_branch.into()), None)
+            .await
+            .map_err(|e| error(e, &self.token))?
+            .latest;
+        let revision = Hash::from(push.revision);
+        if head == revision {
+            return Ok(());
+        }
+        if head != Hash::from(push.onto) {
+            return Err(PushRefusal::Moved);
+        }
+        let built = self.state(revision).await?;
+        let [first, second] = built.parents();
+        let (first, second) = tokio::try_join!(self.state(first), self.state(second))?;
+        let number = first.revision_number().max(second.revision_number()) + 1;
+        if first.revision() != head || second.revision().is_zero() || built.revision_number() != number {
+            return Err(
+                Error::Unavailable(format!("{revision} is no merge onto {head} with the number {number}")).into(),
+            );
+        }
+        let locks = self.foreign_locks(push).await?;
+        if locks.is_empty() {
+            return Ok(());
+        }
+        let merged = Touched::by(&self.changes(&first, &built).await?);
+        let (mut held, others): (Vec<Lock>, Vec<Lock>) = locks.into_iter().partition(|lock| merged.has(&lock.path));
+        // A lock on the source names a file as the source does, which the target may have moved.
+        let mut others = others
+            .into_iter()
+            .filter(|lock| lock.branch == push.source_branch)
+            .peekable();
+        if others.peek().is_some() {
+            let base = branch::resolve_diff3_base(
+                self.lore.clone(),
+                push.source_branch.into(),
+                second.revision(),
+                push.target_branch.into(),
+                first.revision(),
+            )
+            .await
+            .map_err(|e| failure!(self, "the common revision", e))?;
+            let mut changes = self.changes(&self.state(base).await?, &second).await?;
+            changes.retain(|change| files(change).any(|file| merged.files.contains(&file)));
+            let on_source = Touched::by(&changes);
+            held.extend(others.filter(|lock| on_source.has(&lock.path)));
+        }
+        if held.is_empty() {
+            return Ok(());
+        }
+        held.sort();
+        Err(PushRefusal::Locked(held))
+    }
+
+    async fn changes(&self, from: &Arc<State>, to: &Arc<State>) -> Result<Vec<NodeChange>, Error> {
+        let (from, to) = (from.clone(), to.clone());
+        state::diff_collect(self.lore.clone(), from, self.lore.clone(), to, None, FilterMode::View)
+            .await
+            .map_err(|e| failure!(self, "the changes of the merge", e))
+    }
+
+    /// The locks of both branches that somebody else holds.
+    async fn foreign_locks(&self, push: &Push) -> Result<Vec<Lock>, Error> {
+        let reading = async {
+            let locks = self.lore.remote().await?.lock(self.lore.id).await?;
+            tokio::try_join!(
+                locks.query(Some(push.target_branch.into()), None, None),
+                locks.query(Some(push.source_branch.into()), None, None),
+            )
+        };
+        let (target, source) = reading.await.map_err(|e| error(e, &self.token))?;
+        Ok(target
+            .into_iter()
+            .chain(source)
+            .filter(|lock| lock.owner != push.person)
+            .map(|lock| Lock {
+                path: lock.resource.description,
+                owner: lock.owner,
+                branch: lock.resource.branch.into(),
+            })
+            .collect())
+    }
+
+    pub(crate) async fn send_push(&self, push: &Push) -> Result<Landed, PushError> {
+        let sending = async {
+            let remote = match self.remote_revisions().await {
+                Ok(remote) => remote,
+                Err(e) => return Err(PushError::NotSent(e.into())),
+            };
+            remote
+                .branch_push(push.target_branch.into(), push.revision.into(), false, false)
+                .await
+                .map_err(|e| self.push_error(e))
+        };
+        let Ok(answer) = timeout(push.answer_within, sending).await else {
+            return Err(PushError::Unanswered(Error::Unavailable(
+                "no answer in time".to_owned(),
+            )));
+        };
+        let answer = answer?;
+        // loreserver declines with the number 0 when the head is no parent of the revision.
+        if answer.revision_number == 0 {
+            return Err(PushError::Refused(PushRefusal::Moved));
+        }
+        Ok(Landed {
+            revision: answer.revision.into(),
+            number: answer.revision_number,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn check_push_scoped(&self, push: &Push) -> Result<(), PushRefusal> {
+        let checking = Box::pin(self.check_push(push));
+        LORE_CONTEXT.scope(self.context.clone(), checking).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn send_push_scoped(&self, push: &Push) -> Result<Landed, PushError> {
+        let sending = Box::pin(self.send_push(push));
+        LORE_CONTEXT.scope(self.context.clone(), sending).await
+    }
+
+    /// Only an answer loreserver gives before it moves the branch is a refusal. Lore's crates hand on
+    /// a hook's refusal and an internal failure alike, so both leave the push unanswered.
+    fn push_error(&self, e: BranchPushError) -> PushError {
+        let text = without(&self.token, &e.to_string());
+        if e.is_branch_advanced() {
+            PushError::Refused(PushRefusal::Moved)
+        } else if e.is_not_authorized() || e.is_not_authenticated() {
+            PushError::Refused(PushRefusal::NotAllowed(text))
+        } else if e.is_not_found() || e.is_address_not_found() {
+            PushError::Refused(Error::NotFound(text).into())
+        } else {
+            PushError::Unanswered(Error::Unavailable(text))
+        }
+    }
+}
+
+/// What changes touch, with the paths folded as Lore folds them to find a file: a lock is kept as its
+/// holder typed it, which finds the file in any case.
+struct Touched {
+    /// Of a folder added, moved or deleted whole, every file is a change of its own.
+    paths: HashSet<String>,
+    files: HashSet<Context>,
+}
+
+impl Touched {
+    fn by(changes: &[NodeChange]) -> Touched {
+        let mut touched = Touched {
+            paths: HashSet::new(),
+            files: changes.iter().flat_map(files).collect(),
+        };
+        for path in changes
+            .iter()
+            .flat_map(|change| [Some(change.path()), change.relocated_from()])
+        {
+            touched
+                .paths
+                .extend(path.map(|path| path.as_lowercase_str().to_owned()));
+        }
+        touched
+    }
+
+    /// Whether `path` is touched. As in Lore a lock on a folder is one on that path alone: it does not
+    /// stand for the files below.
+    fn has(&self, path: &str) -> bool {
+        let folded = RelativePath::new_from_initial_path(path)
+            .map_or_else(|_| path.to_lowercase(), |path| path.as_lowercase_str().to_owned());
+        self.paths.contains(&folded)
+    }
+}
+
+/// The ids of the file `change` is of, which a move keeps.
+fn files(change: &NodeChange) -> impl Iterator<Item = Context> {
+    [change.from.address.context, change.to.address.context]
+        .into_iter()
+        .filter(|file| !file.is_zero())
+}
+
+fn too_late() -> Error {
+    Error::Unavailable("too late to start a push".to_owned())
+}

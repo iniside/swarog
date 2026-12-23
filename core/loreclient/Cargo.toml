@@ -8,11 +8,13 @@ publish = false
 # Lore's own crates (MIT, Epic Games), named by no other crate of the workspace. Linking
 # `lore-base` sets the process's global allocator (Lore's rpmalloc, a C build).
 [dependencies]
+futures = { workspace = true }
 lore-base = { workspace = true }
 lore-revision = { workspace = true }
 lore-storage = { workspace = true }
 lore-transport = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }

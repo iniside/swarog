@@ -19,6 +19,10 @@
 //! the gRPC client has no such setting. A private CA therefore has to be in the OS trust store, or in
 //! the file `SSL_CERT_FILE` names in its place, and always beside the webpki roots, never alone.
 
+mod compare;
+mod merge;
+mod push;
+
 use std::fmt;
 use std::panic;
 use std::path::PathBuf;
@@ -27,14 +31,20 @@ use std::time::Duration;
 
 use lore_base::env::CallEnvironment;
 use lore_base::runtime::LORE_CONTEXT;
-use lore_base::types::Partition;
+use lore_base::types::{Hash, Partition};
 use lore_revision::interface::{ExecutionContext, LoreGlobalArgs, LoreString};
 use lore_revision::protocol::RemoteEndpoint;
 use lore_revision::relay::EventDispatcher;
-use lore_revision::repository::{RepositoryContext, RepositoryContextCreationArgs};
+use lore_revision::repository::{
+    InMemoryContext, RepositoryContext, RepositoryContextCreationArgs, RepositoryWriteToken,
+};
+use lore_revision::state::State;
 use lore_storage::local::immutable_store::{create, ImmutableStoreCreateOptions, ImmutableStoreSettings};
 use lore_storage::local::mutable_store::{LocalMutableStore, MutableStoreSettings};
-use lore_transport::ProtocolError;
+use lore_transport::{ProtocolError, Revision};
+
+pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
+pub use push::{Landed, Lock, Push, PushError, PushRefusal};
 
 /// The threads of Lore's pools together, its smallest working size.
 const LORE_THREADS: usize = 8;
@@ -96,7 +106,7 @@ pub enum Error {
 }
 
 /// Whose token a connection carries. Lore shares connections by address and label and replaces the
-/// token of a shared one, so two people never go under one label.
+/// token of a shared one, so the label Lore gets names the token too: no two tokens share a connection.
 #[derive(Clone)]
 pub struct Credentials {
     label: String,
@@ -104,14 +114,18 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// `label` is any text that is not empty and names the token's holder and repository.
+    /// `label` is any text that is not empty; it names the holder in Lore's own messages.
     pub fn new(label: impl Into<String>, token: impl Into<String>) -> Result<Credentials, Error> {
         let (label, token) = (label.into(), token.into());
         // Lore looks an empty label or token up in the login store of the home directory.
         if label.is_empty() || token.is_empty() {
             return Err(Error::Refused("an empty label or token".to_owned()));
         }
-        Ok(Credentials { label, token })
+        let digest = lore_storage::hash::hash_slice(token.as_bytes());
+        Ok(Credentials {
+            label: format!("{label}#{digest}"),
+            token,
+        })
     }
 }
 
@@ -180,7 +194,7 @@ impl Server {
             let mutable = LocalMutableStore::new(None::<PathBuf>, MutableStoreSettings::default(), immutable.clone())
                 .await
                 .map_err(|e| internal(&e))?;
-            Ok(RepositoryContext::new(RepositoryContextCreationArgs {
+            let context = RepositoryContext::new(RepositoryContextCreationArgs {
                 paths: None,
                 immutable_store: immutable,
                 mutable_store: Arc::new(mutable),
@@ -189,7 +203,11 @@ impl Server {
                 remote: Ok(remote),
                 filter: Arc::default(),
                 filesystem_provider: None,
-            }))
+            });
+            // Without it the connection keeps the storage sessions of every repository opened on it.
+            Ok(context
+                .holding_its_sessions()
+                .with_write_token(RepositoryWriteToken::in_memory(&InMemory)))
         };
         let lore = LORE_CONTEXT.scope(context.clone(), opening).await?;
         Ok(Repository {
@@ -199,6 +217,10 @@ impl Server {
         })
     }
 }
+
+struct InMemory;
+
+impl InMemoryContext for InMemory {}
 
 /// An open repository, whose calls all carry the token it was opened with.
 pub struct Repository {
@@ -218,18 +240,44 @@ impl Repository {
     /// The branch named `name` with its head, read from loreserver.
     pub async fn branch_head(&self, name: &str) -> Result<Branch, Error> {
         let reading = async {
-            let remote = self.lore.remote().await?;
-            let revisions = remote.revision(self.lore.id).await?;
-            revisions.branch_query(None, Some(name)).await
+            let revisions = self.remote_revisions().await?;
+            let found = revisions.branch_query(None, Some(name)).await;
+            found.map_err(|e| error(e, &self.token))
         };
-        let branch = LORE_CONTEXT
-            .scope(self.context.clone(), reading)
-            .await
-            .map_err(|e| error(e, &self.token))?;
+        let branch = LORE_CONTEXT.scope(self.context.clone(), reading).await?;
         Ok(Branch {
             id: branch.id.into(),
             head: branch.latest.into(),
         })
+    }
+}
+
+/// The [`Error`] of any of Lore's error sets, which share no trait that tells their variants.
+macro_rules! failure {
+    ($repository:expr, $what:literal, $e:expr) => {{
+        let e = $e;
+        let text = $crate::without(&$repository.token, &format!("{}: {e}", $what));
+        if e.is_not_authorized() || e.is_not_authenticated() {
+            $crate::Error::Refused(text)
+        } else if e.is_not_found() || e.is_address_not_found() {
+            $crate::Error::NotFound(text)
+        } else {
+            $crate::Error::Unavailable(text)
+        }
+    }};
+}
+use failure;
+
+impl Repository {
+    async fn remote_revisions(&self) -> Result<Arc<dyn Revision>, Error> {
+        let opening = async { self.lore.remote().await?.revision(self.lore.id).await };
+        opening.await.map_err(|e| error(e, &self.token))
+    }
+
+    async fn state(&self, revision: Hash) -> Result<Arc<State>, Error> {
+        State::deserialize(self.lore.clone(), revision)
+            .await
+            .map_err(|e| failure!(self, "a revision", e))
     }
 }
 
@@ -283,3 +331,15 @@ fn without(token: &str, text: &str) -> String {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "live_support.rs"]
+mod live_support;
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod live_tests;
+
+#[cfg(test)]
+#[path = "live_measure.rs"]
+mod live_measure;

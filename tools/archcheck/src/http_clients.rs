@@ -40,10 +40,13 @@ pub(crate) fn client_makers(text: &str) -> Vec<(usize, String)> {
     let word = |at: usize| tokens.get(at).map_or("", |(token, _)| *token);
     let mut found = Vec::new();
     let mut in_use = false;
+    let mut in_alias = false;
     for (at, (token, offset)) in tokens.iter().enumerate() {
         match *token {
             "use" => in_use = true,
-            ";" => in_use = false,
+            // `r#type` is a name.
+            "type" => in_alias = at == 0 || word(at - 1) != "#",
+            ";" => (in_use, in_alias) = (false, false),
             "reqwest" => {
                 let what = if in_use {
                     imported(&tokens[at + 1..])
@@ -51,10 +54,14 @@ pub(crate) fn client_makers(text: &str) -> Vec<(usize, String)> {
                     None
                 } else if MAKERS.contains(&word(at + 2)) {
                     Some(word(at + 2).to_owned())
-                } else if word(at + 2) == "Client" && word(at + 3) == "::" {
-                    Some(format!("Client::{}", word(at + 4)))
-                } else {
+                } else if word(at + 2) != "Client" {
                     None
+                } else if word(at + 3) == "::" {
+                    Some(format!("Client::{}", word(at + 4)))
+                } else if in_alias {
+                    Some("Client".to_owned())
+                } else {
+                    qualified(&tokens, at).map(|made| format!("Client::{made}"))
                 };
                 if let Some(what) = what {
                     found.push((crate::line_of(text, *offset), format!("reqwest::{what}")));
@@ -64,6 +71,21 @@ pub(crate) fn client_makers(text: &str) -> Vec<(usize, String)> {
         }
     }
     found
+}
+
+/// The function a qualified path calls on the client named at `at`: `<reqwest::Client>::new` or
+/// `<reqwest::Client as Default>::default`. The type argument of `Arc::<reqwest::Client>::new` is no such path.
+fn qualified<'a>(tokens: &[(&'a str, usize)], at: usize) -> Option<&'a str> {
+    let word = |at: usize| tokens.get(at).map_or("", |(token, _)| *token);
+    let before = |back: usize| at.checked_sub(back).map_or("", word);
+    let open = if before(1) == "::" { 2 } else { 1 };
+    if before(open) != "<" || before(open + 1) == "::" {
+        return None;
+    }
+    let close = (at + 3..tokens.len()).find(|&at| word(at) == ">")?;
+    let as_default = word(at + 3) == "as" && word(close - 1) == "Default";
+    let whole = close == at + 3 || as_default;
+    (whole && word(close + 1) == "::").then(|| word(close + 2))
 }
 
 /// What a `use` item takes from reqwest that makes a client; `rest` starts after `reqwest`.
