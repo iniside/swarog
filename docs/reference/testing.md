@@ -48,6 +48,19 @@ stage: see `docs/reference/loadtest.md`.
 
 - `node` on `PATH` for `cargo run -p admindiff -- mock|diff`, which render the UILayout
   mockup through it; a missing `node` is an error, not a skip.
+- `node` 24 or newer and `npm` for a change in `portal/viewer` (below). Building and testing the portal needs neither.
+
+## The portal's model viewer (`portal/viewer`)
+
+TypeScript sources with their own pinned packages; the portal ships the built file, so both are committed.
+
+- `cd portal/viewer && npm ci` once, then `npm test` (Node's own runner over `tests/*.test.ts`; no database, no machine
+  lock). `verifyctl` does not run these tests: run them on every change there.
+- `npm run build` type-checks and writes `built/viewer.js` and three.js's licence beside it. Commit both with the sources.
+  `portal/src/viewer_tests.rs` fails with this command when the built file is not the build of the sources, the lock file
+  and the build settings; it compares hashes, with CRLF read as LF, and needs no Node.
+- `npm run samples -- [--full] <folder or file>...` checks real `.glb` files, read only: their headers, with `--full` the
+  whole files, which three.js then loads with the JSON of the file and with the one the check wrote and must show the same. Models are not copied into the repository; the tests make their own.
 
 ## Placement
 

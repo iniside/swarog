@@ -588,3 +588,5 @@ mod fake_issuer;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+mod viewer_tests;

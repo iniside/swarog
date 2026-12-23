@@ -62,5 +62,7 @@ tls/
 /UILayout/shop/node_modules/
 /UILayout/shop/dist/
 /UILayout/shop/dist-live/
+# portal/viewer/.gitignore
+/portal/viewer/node_modules/
 # global git excludes (~/.config/git/ignore)
 **/.claude/settings.local.json

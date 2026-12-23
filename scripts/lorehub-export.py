@@ -98,7 +98,7 @@ OVERLAY_DIRS = {
     "screenshots": "docs/screenshots",
 }
 
-SKIP_DIR_NAMES = {"target", ".git", "__pycache__", ".pytest_cache"}
+SKIP_DIR_NAMES = {"target", ".git", "__pycache__", ".pytest_cache", "node_modules"}
 SKIP_SUFFIXES = {".exe", ".pdb", ".pyc"}
 
 
