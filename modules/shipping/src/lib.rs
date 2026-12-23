@@ -10,7 +10,8 @@
 //! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer; while order mail is on
 //! a worker reads each order from `storeapi::Orders` and hands its mail to `mail`, at most so many in an hour
 //! (`order_mail_quota`). `returns` holds what customers ask to send back of a delivered order, at most
-//! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one.
+//! `SHIPPING_RETURN_DAYS` days after the delivery; a refund or a chargeback of the whole order stops an open one, and an
+//! operator moves it on from the admin (`returns_operator`).
 
 mod address;
 mod address_book;
@@ -23,6 +24,7 @@ mod order_mail_send;
 mod order_mail_text;
 mod projection;
 mod returns;
+mod returns_operator;
 mod returns_schema;
 mod service;
 mod shipment;

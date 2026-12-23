@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS shipping.return_lines (
 	CONSTRAINT return_lines_pkey PRIMARY KEY (return_id, line_index)
 );
 
--- `operator` names the one who made an operator's change, `cause` what led to a change nobody pressed.
+-- `operator` names the one who made an operator's change, `cause` what led to a change nobody pressed: 'refund' or
+-- 'chargeback' of the whole payment, or 'given_back' where only `order_facts` told of it.
 CREATE TABLE IF NOT EXISTS shipping.return_changes (
 	return_id text        NOT NULL REFERENCES shipping.returns (id),
 	seq       integer     NOT NULL,
@@ -208,6 +209,70 @@ BEGIN
 	END IF;
 	RETURN (SELECT shipping.return_doc(r.id)::text FROM shipping.returns r
 	         WHERE r.id = p_return AND r.user_id = p_user);
+END
+$fn$;
+
+-- Stops the returns of an order that have no refund asked for yet. The caller holds the order's row in `order_facts`.
+CREATE OR REPLACE FUNCTION shipping.stop_open_returns(p_order text, p_cause text) RETURNS void
+LANGUAGE sql VOLATILE AS $fn$
+	WITH stopped AS (
+		UPDATE shipping.returns SET state = 'stopped', changes = changes + 1, updated_at = now()
+		 WHERE order_id = p_order AND state IN ('requested', 'accepted', 'received') RETURNING id, changes
+	)
+	INSERT INTO shipping.return_changes (return_id, seq, state, made_by, cause)
+	SELECT id, changes, 'stopped', 'store', p_cause FROM stopped
+$fn$;
+
+-- Moves a return to `p_to` for an operator who saw it in `p_from` after `p_seen` changes. `outcome` is 'moved', or
+-- why it was not: 'missing', 'stale' when it changed since, 'text' when `p_needs_text` and none is given, 'stopped'
+-- when the whole payment was given back. The text of a deleted user's return is not kept, nor asked for.
+CREATE OR REPLACE FUNCTION shipping.move_return(
+	p_return text, p_seen integer, p_from text, p_to text, p_operator text, p_needs_text boolean, p_text text,
+	OUT outcome text, OUT now_changes integer, OUT user_gone boolean
+)
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_user     text;
+	v_order    text;
+	v_state    text;
+	v_refunded boolean;
+BEGIN
+	SELECT r.user_id, r.order_id INTO v_user, v_order FROM shipping.returns r WHERE r.id = p_return;
+	IF NOT FOUND THEN
+		outcome := 'missing';
+		RETURN;
+	END IF;
+	-- The locks of `shipping.ask_return`, in its order.
+	PERFORM pg_advisory_xact_lock(hashtextextended('shipping.user/' || v_user, 0));
+	user_gone := EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = v_user);
+	INSERT INTO shipping.order_facts AS f (order_id) VALUES (v_order)
+	ON CONFLICT (order_id) DO UPDATE SET order_id = EXCLUDED.order_id
+	RETURNING f.refunded_at IS NOT NULL INTO v_refunded;
+	IF v_refunded THEN
+		PERFORM shipping.stop_open_returns(v_order, 'given_back');
+	END IF;
+	SELECT r.state, r.changes INTO v_state, now_changes FROM shipping.returns r WHERE r.id = p_return FOR UPDATE;
+	IF v_refunded AND v_state = 'stopped' THEN
+		outcome := 'stopped';
+		RETURN;
+	END IF;
+	IF v_state <> p_from OR now_changes <> p_seen THEN
+		outcome := 'stale';
+		RETURN;
+	END IF;
+	IF p_needs_text AND p_text IS NULL AND NOT user_gone THEN
+		outcome := 'text';
+		RETURN;
+	END IF;
+
+	UPDATE shipping.returns r SET state = p_to, changes = r.changes + 1, updated_at = now()
+	 WHERE r.id = p_return RETURNING r.changes INTO now_changes;
+	INSERT INTO shipping.return_changes (return_id, seq, state, made_by, operator)
+	VALUES (p_return, now_changes, p_to, 'operator', p_operator);
+	IF p_text IS NOT NULL AND NOT user_gone THEN
+		INSERT INTO shipping.return_texts (return_id, seq, text) VALUES (p_return, now_changes, p_text);
+	END IF;
+	outcome := 'moved';
 END
 $fn$;
 "#;

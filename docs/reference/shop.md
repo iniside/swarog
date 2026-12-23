@@ -111,6 +111,13 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 - **What was bought and paid** comes from `Orders::find_order`. A store that is away or does not know the method is a 503, never a refusal.
 - **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted` or `received`. A partial refund stops none.
 - **Another user's order or return** is the same `NotFound` as an unknown one.
+- **The operator** works on the Shop → Returns admin page (`modules/shipping/src/admin_returns.rs`): accepts a requested return with a text on
+  how and where to send the parcel, or rejects it with a reason; marks an accepted one received; closes an accepted or received one with a
+  reason and without a refund. The customer reads these texts with the return; each holds at most 2000 bytes and no invisible character.
+- **A move** is made only while the return has the state and the number of changes that the form showed. `shipping.move_return` decides it under
+  the locks of `shipping.ask_return`, and stops the return instead when `order_facts.refunded_at` says that the whole payment was given back,
+  which holds also beside an older process that left the return open. The return of a deleted user can be finished, and no text is kept for it.
+- **The ERP** is not told about a return: its return and its credit note are made there by hand.
 - **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Nothing writes
   `return_refunds` and `return_refund_lines` yet: they are for the operator's refund of a return.
 

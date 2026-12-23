@@ -35,13 +35,7 @@ SELECT d.last_day::text, \
 const ASK_SQL: &str =
     "SELECT outcome, doc FROM shipping.ask_return($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
 
-const STOP_SQL: &str = "\
-WITH stopped AS ( \
-  UPDATE shipping.returns SET state = 'stopped', changes = changes + 1, updated_at = now() \
-   WHERE order_id = $1 AND state IN ('requested', 'accepted', 'received') RETURNING id, changes \
-) \
-INSERT INTO shipping.return_changes (return_id, seq, state, made_by, cause) \
-SELECT id, changes, 'stopped', 'store', $2 FROM stopped";
+const STOP_SQL: &str = "SELECT shipping.stop_open_returns($1, $2)";
 
 /// How many days after the delivery a customer can ask for a return.
 pub(crate) fn return_days_from_env() -> anyhow::Result<i32> {
@@ -89,23 +83,25 @@ fn check_lines(lines: &[ReturnPieces]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The note as it is stored; `None` for an absent or blank one.
 fn checked_note(note: Option<&str>) -> Result<Option<&str>, Error> {
-    let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) else {
+    checked_text("note", MAX_RETURN_NOTE_BYTES, note)
+}
+
+/// A text of a return as it is stored; `None` for an absent or blank one.
+pub(crate) fn checked_text<'a>(what: &str, cap: usize, text: Option<&'a str>) -> Result<Option<&'a str>, Error> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
-    if note.len() > MAX_RETURN_NOTE_BYTES {
-        return Err(Error::invalid(format!(
-            "note must be at most {MAX_RETURN_NOTE_BYTES} bytes"
-        )));
+    if text.len() > cap {
+        return Err(Error::invalid(format!("{what} must be at most {cap} bytes")));
     }
     let refused = |c: char| (c.is_control() && c != '\n' && c != '\t') || invisiblechars::is_invisible(c);
-    if note.chars().any(refused) {
-        return Err(Error::invalid(
-            "note must not contain control or invisible characters other than newlines and tabs",
-        ));
+    if text.chars().any(refused) {
+        return Err(Error::invalid(format!(
+            "{what} must not contain control or invisible characters other than newlines and tabs"
+        )));
     }
-    Ok(Some(note))
+    Ok(Some(text))
 }
 
 /// Refuses an order whose payment there is nothing left of. `refunded_at` in `order_facts` follows it by an event.

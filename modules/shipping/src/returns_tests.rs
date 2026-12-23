@@ -51,7 +51,7 @@ fn store_has(k: &Kit, order_id: &str, order: Result<Order, Error>) {
 }
 
 /// A delivered order of `owner`.
-async fn delivered(k: &Kit, owner: &Identity) -> String {
+pub(crate) async fn delivered(k: &Kit, owner: &Identity) -> String {
     let id = shipment(k, owner).await;
     record(k, &id, ShipmentStatus::Shipped, "T-1", "k1").await.unwrap();
     record(k, &id, ShipmentStatus::Delivered, "", "k2").await.unwrap();
@@ -59,7 +59,7 @@ async fn delivered(k: &Kit, owner: &Identity) -> String {
     id
 }
 
-fn request(pieces: &[(u32, i64)]) -> ReturnRequest {
+pub(crate) fn request(pieces: &[(u32, i64)]) -> ReturnRequest {
     ReturnRequest {
         lines: pieces
             .iter()
@@ -70,17 +70,17 @@ fn request(pieces: &[(u32, i64)]) -> ReturnRequest {
     }
 }
 
-async fn ask(k: &Kit, who: &Identity, order_id: &str, pieces: &[(u32, i64)]) -> Result<OrderReturn, Error> {
+pub(crate) async fn ask(k: &Kit, who: &Identity, order_id: &str, pieces: &[(u32, i64)]) -> Result<OrderReturn, Error> {
     k.delivery
         .ask_return(who.clone(), order_id.into(), request(pieces))
         .await
 }
 
-async fn withdraw(k: &Kit, who: &Identity, return_id: &str) -> Result<OrderReturn, Error> {
+pub(crate) async fn withdraw(k: &Kit, who: &Identity, return_id: &str) -> Result<OrderReturn, Error> {
     k.delivery.withdraw_return(who.clone(), return_id.into()).await
 }
 
-async fn read(k: &Kit, who: &Identity, order_id: &str) -> OrderReturns {
+pub(crate) async fn read(k: &Kit, who: &Identity, order_id: &str) -> OrderReturns {
     k.delivery.my_returns(who.clone(), order_id.into()).await.unwrap()
 }
 
@@ -94,8 +94,8 @@ fn states(r: &OrderReturn) -> Vec<ReturnState> {
     r.changes.iter().map(|c| c.state).collect()
 }
 
-/// Puts a return in `state` as the operator's side will.
-async fn put(pool: &PgPool, return_id: &str, state: &str) {
+/// Puts a return in `state` without counting a change.
+pub(crate) async fn put(pool: &PgPool, return_id: &str, state: &str) {
     sqlx::query("UPDATE shipping.returns SET state = $2 WHERE id = $1")
         .bind(return_id)
         .bind(state)
@@ -115,6 +115,24 @@ async fn delivered_days_ago(pool: &PgPool, order_id: &str, days: i32) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// Waits until a statement waits for a lock of the backend `holder`.
+pub(crate) async fn wait_blocked_by(pool: &PgPool, holder: i32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let blocked: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))")
+                .bind(holder)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        if blocked {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "nothing waited for the held lock");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }
 
 async fn count(pool: &PgPool, order_id: &str) -> i64 {
@@ -416,24 +434,7 @@ async fn a_request_beside_the_refund_of_the_order_is_refused() {
         .unwrap();
     let pieces = [(0, 1)];
     let (asked, ()) = tokio::join!(ask(&k, &owner, &id, &pieces), async {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
-            )
-            .bind(holder)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if blocked {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the request never waited for the order's row"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        wait_blocked_by(&pool, holder).await;
         refund.commit().await.unwrap();
     });
     assert_eq!(

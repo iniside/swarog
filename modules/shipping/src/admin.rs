@@ -1,6 +1,6 @@
 //! The shipping control-plane provider: the Shop section's Shipping page, with shipments by
 //! status, "Mark shipped" with a tracking number, "Mark delivered" and the fulfil jobs that
-//! need attention.
+//! need attention, and its Returns page.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,6 +17,10 @@ use opsapi::Error;
 use shippingapi::{ShipmentStatus, MAX_TRACKING_BYTES, SOURCE_ADMIN};
 
 use crate::service::{internal, Service};
+
+#[path = "admin_returns.rs"]
+mod returns;
+use returns::{move_named, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
 
 pub(crate) const MODULE: &str = "shipping";
 const SECTION: &str = "shop";
@@ -235,29 +239,44 @@ pub(crate) fn manifest() -> Manifest {
             label: SECTION_LABEL.to_string(),
             order: SECTION_ORDER,
         }],
-        entries: vec![NavEntry {
-            section: SECTION.to_string(),
-            id: SHIPPING_PAGE.to_string(),
-            label: "Shipping".to_string(),
-            icon: "send".to_string(),
-            order: 25,
-            page: SHIPPING_PAGE.to_string(),
-            counter: None,
-        }],
-        pages: vec![PageDecl {
-            id: SHIPPING_PAGE.to_string(),
-            title: "Shipping".to_string(),
-            subtitle: "Shipments of paid orders: mark shipped with a tracking number, then delivered.".to_string(),
-            head_actions: Vec::new(),
-            tiles: vec![TILES.to_string()],
-            layout: Layout::Stack(vec![SHIPMENTS.to_string(), JOBS.to_string()]),
-            params: Vec::new(),
-        }],
+        entries: vec![
+            NavEntry {
+                section: SECTION.to_string(),
+                id: SHIPPING_PAGE.to_string(),
+                label: "Shipping".to_string(),
+                icon: "send".to_string(),
+                order: 25,
+                page: SHIPPING_PAGE.to_string(),
+                counter: None,
+            },
+            NavEntry {
+                section: SECTION.to_string(),
+                id: RETURNS_PAGE.to_string(),
+                label: "Returns".to_string(),
+                icon: "refresh".to_string(),
+                order: 27,
+                page: RETURNS_PAGE.to_string(),
+                counter: None,
+            },
+        ],
+        pages: vec![
+            PageDecl {
+                id: SHIPPING_PAGE.to_string(),
+                title: "Shipping".to_string(),
+                subtitle: "Shipments of paid orders: mark shipped with a tracking number, then delivered.".to_string(),
+                head_actions: Vec::new(),
+                tiles: vec![TILES.to_string()],
+                layout: Layout::Stack(vec![SHIPMENTS.to_string(), JOBS.to_string()]),
+                params: Vec::new(),
+            },
+            returns_page(),
+        ],
         entity_kinds: Vec::new(),
         contributions: vec![
             contribution(TILES, 0, "Shipments"),
             contribution(SHIPMENTS, 10, "Shipments"),
             contribution(JOBS, 20, "Fulfilment jobs needing attention"),
+            returns_queue(),
         ],
         actions: vec![
             ActionDecl {
@@ -280,7 +299,10 @@ pub(crate) fn manifest() -> Manifest {
                     Then::Confirm(delivered_confirm("this order")),
                 )
             },
-        ],
+        ]
+        .into_iter()
+        .chain(return_actions())
+        .collect(),
         search: Vec::new(),
         writes: true,
     }
@@ -601,6 +623,7 @@ impl Provider for ShippingAdmin {
             TILES => self.tiles().await,
             SHIPMENTS => self.shipments(&req).await,
             JOBS => self.jobs().await,
+            RETURNS => self.returns(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -616,6 +639,9 @@ impl Provider for ShippingAdmin {
                 controlplane::MAX_INPUT_VALUE_BYTES
             )));
         }
+        if let Some(what) = move_named(&req.action) {
+            return self.move_return(what, &req).await;
+        }
         match req.action.as_str() {
             MARK_SHIPPED => self.mark_shipped(&req).await,
             MARK_DELIVERED => self.mark_delivered(&req).await,
@@ -624,6 +650,9 @@ impl Provider for ShippingAdmin {
     }
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
+        if let Some(what) = move_named(&req.action) {
+            return self.move_form(what, req.item.as_deref()).await.map(Then::Form);
+        }
         match req.action.as_str() {
             MARK_DELIVERED => Ok(Then::Confirm(delivered_confirm(order_item(req.item.as_deref())?))),
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),

@@ -1,0 +1,426 @@
+//! The Returns page: the queue of returns and the operator's moves.
+
+use super::*;
+use crate::order_mail_text::money;
+use crate::returns::checked_text;
+use crate::returns_operator::{Moved, ReturnMove, SeenReturn, MAX_RETURN_TEXT_BYTES};
+
+pub(crate) const RETURNS_PAGE: &str = "returns";
+pub(crate) const RETURNS: &str = "returns.queue";
+pub(crate) const FIELD_TEXT: &str = "text";
+const FIELD_PRODUCTS: &str = "products";
+pub(crate) const FIELD_STATE: &str = "state";
+const RETURN_KIND: &str = "return";
+
+/// The most bytes of the products a form shows; its input is capped.
+const MAX_PRODUCTS_BYTES: usize = 3_000;
+
+const ERP_NOTE: &str = "The ERP is not told about a return: make its return and its credit note by hand in the ERP.";
+
+const ENDED: &str = "ended";
+pub(crate) const RETURN_TABS: [(&str, &str); 5] = [
+    ("requested", "To answer"),
+    ("accepted", "Awaiting the parcel"),
+    ("received", "Received"),
+    ("refund_asked", "Refund asked for"),
+    (ENDED, "Ended"),
+];
+
+const COUNTS_SQL: &str = "\
+SELECT count(*) FILTER (WHERE state = 'requested'), count(*) FILTER (WHERE state = 'accepted'), \
+       count(*) FILTER (WHERE state = 'received'), count(*) FILTER (WHERE state = 'refund_asked'), \
+       count(*) FILTER (WHERE state NOT IN ('requested', 'accepted', 'received', 'refund_asked')) \
+  FROM shipping.returns";
+
+macro_rules! return_rows {
+    ($rest:literal) => {
+        concat!(
+            "SELECT r.id, r.order_id, r.user_id, r.state, r.changes, r.reason, r.currency, \
+                    l.pieces, l.value, \
+                    EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = r.user_id) AS user_gone, \
+                    to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
+                    to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
+               FROM shipping.returns r \
+              CROSS JOIN LATERAL (SELECT COALESCE(sum(x.quantity), 0)::bigint AS pieces, \
+                                         COALESCE(sum(x.quantity * x.unit_price), 0)::bigint AS value \
+                                    FROM shipping.return_lines x WHERE x.return_id = r.id) l ",
+            $rest
+        )
+    };
+}
+
+const RETURNS_SQL: &str = return_rows!(
+    "WHERE CASE $1 WHEN 'ended' THEN r.state NOT IN ('requested', 'accepted', 'received', 'refund_asked') \
+                   ELSE r.state = $1 END \
+       AND ($2::text IS NULL OR r.id ILIKE $2 OR r.order_id ILIKE $2 OR r.user_id ILIKE $2) \
+       AND ($3::text IS NULL OR (r.created_at, r.id) < \
+            (SELECT c.created_at, c.id FROM shipping.returns c WHERE c.id = $3)) \
+     ORDER BY r.created_at DESC, r.id DESC LIMIT $4"
+);
+
+const RETURN_SQL: &str = return_rows!("WHERE r.id = $1");
+
+const LINES_SQL: &str = "\
+SELECT title, quantity FROM shipping.return_lines WHERE return_id = $1 ORDER BY line_index";
+
+#[derive(sqlx::FromRow)]
+struct ReturnRow {
+    id: String,
+    order_id: String,
+    user_id: String,
+    state: String,
+    changes: i32,
+    reason: String,
+    currency: String,
+    pieces: i64,
+    value: i64,
+    user_gone: bool,
+    asked: String,
+    changed: String,
+}
+
+fn words(name: &str) -> String {
+    name.replace('_', " ")
+}
+
+fn price(minor: i64, currency: &str) -> String {
+    money(i128::from(minor), currency, false)
+}
+
+fn user_cell(user_id: &str, gone: bool) -> Cell {
+    Cell {
+        link: Some(Link::Entity(EntityRef {
+            kind: "user".to_string(),
+            id: user_id.to_string(),
+        })),
+        more: if gone {
+            vec![toned(CellKind::Badge, "deleted", Some(Tone::Err))]
+        } else {
+            Vec::new()
+        },
+        ..text(CellKind::User, user_id)
+    }
+}
+
+pub(crate) fn action_of(what: ReturnMove) -> &'static str {
+    match what {
+        ReturnMove::Accept => "accept-return",
+        ReturnMove::Reject => "reject-return",
+        ReturnMove::Receive => "receive-return",
+        ReturnMove::Close => "close-return",
+    }
+}
+
+pub(super) fn move_named(action: &str) -> Option<ReturnMove> {
+    ReturnMove::ALL.into_iter().find(|m| action_of(*m) == action)
+}
+
+fn submit_label(what: ReturnMove) -> &'static str {
+    match what {
+        ReturnMove::Accept => "Accept",
+        ReturnMove::Reject => "Reject",
+        ReturnMove::Receive => "Parcel received",
+        ReturnMove::Close => "Close without a refund",
+    }
+}
+
+fn form(fields: Vec<Field>, submit_label: &str) -> FormSpec {
+    FormSpec {
+        fields,
+        submit_label: submit_label.to_string(),
+        title: None,
+        ..mark_shipped_form()
+    }
+}
+
+fn field(key: &str, label: &str, kind: FieldKind) -> Field {
+    Field {
+        key: key.to_string(),
+        label: label.to_string(),
+        kind,
+        required: false,
+        help: None,
+        default: None,
+        readonly: false,
+        mono: false,
+        placeholder: None,
+    }
+}
+
+pub(super) fn return_actions() -> Vec<ActionDecl> {
+    ReturnMove::ALL
+        .into_iter()
+        .zip([10, 20, 30, 40])
+        .map(|(what, order)| {
+            let (label, icon) = match what {
+                ReturnMove::Accept => ("Accept…", "check"),
+                ReturnMove::Receive => ("Parcel received…", "download"),
+                ReturnMove::Reject => ("Reject…", "x"),
+                ReturnMove::Close => ("Close…", "x"),
+            };
+            ActionDecl {
+                point: ActionPoint::QueueRow(RETURNS.to_string()),
+                danger: matches!(what, ReturnMove::Reject | ReturnMove::Close),
+                prepare: true,
+                ..action(
+                    action_of(what),
+                    label,
+                    icon,
+                    order,
+                    Then::Form(form(Vec::new(), submit_label(what))),
+                )
+            }
+        })
+        .collect()
+}
+
+pub(super) fn returns_queue() -> ContributionDecl {
+    ContributionDecl {
+        point: Point::Page(RETURNS_PAGE.to_string()),
+        ..contribution(RETURNS, 0, "Returns")
+    }
+}
+
+pub(super) fn returns_page() -> PageDecl {
+    PageDecl {
+        id: RETURNS_PAGE.to_string(),
+        title: "Returns".to_string(),
+        subtitle: "What customers send back: accept or reject, then receive the parcel.".to_string(),
+        head_actions: Vec::new(),
+        tiles: Vec::new(),
+        layout: Layout::Stack(vec![RETURNS.to_string()]),
+        params: Vec::new(),
+    }
+}
+
+fn return_item(r: ReturnRow) -> QueueItem {
+    let actions = ReturnMove::ALL
+        .into_iter()
+        .filter(|m| m.takes(&r.state))
+        .map(|m| action_of(m).to_string())
+        .collect();
+    let pieces = Noun::new("piece", "pieces");
+    QueueItem {
+        // Names the return in the audit row of its moves.
+        entity: Some(EntityRef {
+            kind: RETURN_KIND.to_string(),
+            id: r.id.clone(),
+        }),
+        state: words(&r.state),
+        attempts: 0,
+        max_attempts: 0,
+        next_attempt_at: None,
+        last_error: None,
+        payload_preview: None,
+        actions,
+        cells: vec![
+            text(
+                CellKind::Text,
+                format!("{} {}", thousands(r.pieces), pieces.of(r.pieces.max(0) as u64)),
+            ),
+            text(CellKind::Mono, price(r.value, &r.currency)),
+            text(CellKind::Text, words(&r.reason)),
+            text(CellKind::Mono, r.order_id),
+            user_cell(&r.user_id, r.user_gone),
+            text(CellKind::Time, r.asked),
+            text(CellKind::Time, r.changed),
+        ],
+        id: r.id,
+    }
+}
+
+fn customer_text(what: ReturnMove) -> Field {
+    let label = match what {
+        ReturnMove::Accept => "How and where to send the parcel",
+        _ => "Reason",
+    };
+    Field {
+        required: true,
+        help: Some(format!(
+            "The customer reads this text with the return. At most {MAX_RETURN_TEXT_BYTES} bytes."
+        )),
+        ..field(FIELD_TEXT, label, FieldKind::Text)
+    }
+}
+
+fn picked_item(item: Option<&str>) -> Result<&str, Error> {
+    item.filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::invalid("shipping: this action needs a return"))
+}
+
+impl ShippingAdmin {
+    async fn find_return(&self, id: &str) -> Result<Option<ReturnRow>, Error> {
+        sqlx::query_as(RETURN_SQL)
+            .bind(id)
+            .fetch_optional(&self.svc.pool)
+            .await
+            .map_err(internal)
+    }
+
+    pub(super) async fn returns(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(like);
+        let selected = match req.queue_state.as_deref() {
+            None => 0,
+            Some(key) => RETURN_TABS
+                .iter()
+                .position(|(k, _)| *k == key)
+                .ok_or_else(|| Error::invalid(format!("shipping: unknown return state {key:?}")))?,
+        };
+        let tab = RETURN_TABS[selected].0;
+        let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(COUNTS_SQL)
+            .fetch_one(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        let counts = [counts.0, counts.1, counts.2, counts.3, counts.4];
+        let mut rows: Vec<ReturnRow> = sqlx::query_as(RETURNS_SQL)
+            .bind(tab)
+            .bind(needle.as_deref())
+            .bind(req.cursor.as_deref())
+            .bind(PAGE_SIZE as i64 + 1)
+            .fetch_all(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        let next_cursor = if rows.len() > PAGE_SIZE {
+            rows.truncate(PAGE_SIZE);
+            rows.last().map(|r| r.id.clone())
+        } else {
+            None
+        };
+        let queue = WorkQueue {
+            states: RETURN_TABS
+                .iter()
+                .zip(counts)
+                .map(|((key, label), count)| QueueState {
+                    key: key.to_string(),
+                    label: label.to_string(),
+                    count: count.max(0) as u64,
+                    tone: None,
+                })
+                .collect(),
+            selected: tab.to_string(),
+            items: rows.into_iter().map(return_item).collect(),
+            item_label: "Return".to_string(),
+            item_noun: Noun::new("return", "returns"),
+            columns: vec![
+                column("products", "Products", CellKind::Text, Align::Left),
+                column("value", "Value", CellKind::Mono, Align::Right),
+                column("reason", "Reason", CellKind::Text, Align::Left),
+                column("order", "Order", CellKind::Mono, Align::Left),
+                column("buyer", "Buyer", CellKind::User, Align::Left),
+                column("asked", "Asked", CellKind::Time, Align::Left),
+                column("changed", "Changed", CellKind::Time, Align::Left),
+            ],
+            page: PageInfo {
+                next_cursor,
+                size: PAGE_SIZE as u32,
+                total: needle.is_none().then(|| counts[selected].max(0) as u64),
+            },
+            filters: Vec::new(),
+            search_placeholder: Some("Return id, order id or user".to_string()),
+            selectable: false,
+        };
+        let mut body = PanelBody::new(Primitive::WorkQueue(queue));
+        body.foot = Some(ERP_NOTE.to_string());
+        Ok(body)
+    }
+
+    pub(super) async fn move_form(&self, what: ReturnMove, item: Option<&str>) -> Result<FormSpec, Error> {
+        let id = picked_item(item)?;
+        let r = self
+            .find_return(id)
+            .await?
+            .ok_or_else(|| Error::not_found("shipping: no such return"))?;
+        if !what.takes(&r.state) {
+            return Err(Error::conflict(format!(
+                "shipping: the return is {} now; reload the page",
+                words(&r.state)
+            )));
+        }
+        let lines: Vec<(String, i64)> = sqlx::query_as(LINES_SQL)
+            .bind(id)
+            .fetch_all(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        let mut products = lines
+            .iter()
+            .map(|(title, quantity)| format!("{quantity} × {title}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if products.len() > MAX_PRODUCTS_BYTES {
+            products.truncate(products.floor_char_boundary(MAX_PRODUCTS_BYTES));
+            products.push('…');
+        }
+        let mut fields = vec![Field {
+            readonly: true,
+            default: Some(products),
+            ..field(FIELD_PRODUCTS, "Products", FieldKind::Text)
+        }];
+        if what.needs_text() && !r.user_gone {
+            fields.push(customer_text(what));
+        }
+        let mut notes = vec![match what {
+            ReturnMove::Accept => "The customer is asked to send the parcel.",
+            ReturnMove::Reject => "The return ends, and its pieces can be asked for again.",
+            ReturnMove::Receive => "Confirms that the parcel is back. No money moves.",
+            ReturnMove::Close => "The return ends without a refund, and its pieces can be asked for again.",
+        }];
+        if r.user_gone {
+            notes.push("The customer's account was deleted, so no text is kept or shown.");
+        }
+        if what == ReturnMove::Receive {
+            notes.push(ERP_NOTE);
+        }
+        Ok(FormSpec {
+            hidden: BTreeMap::from([(FIELD_STATE.to_string(), r.state)]),
+            revision: Some(r.changes.max(0) as u64),
+            note: Some(notes.join(" ")),
+            ..form(fields, submit_label(what))
+        })
+    }
+
+    pub(super) async fn move_return(&self, what: ReturnMove, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let id = picked_item(req.item.as_deref())?;
+        if req.entity.as_ref().is_some_and(|e| e.kind != RETURN_KIND || e.id != id) {
+            return Err(Error::invalid("shipping: the action names another return"));
+        }
+        let seen = SeenReturn {
+            id,
+            state: req.input.get(FIELD_STATE).map_or("", String::as_str),
+            changes: req
+                .expected_revision
+                .and_then(|r| i32::try_from(r).ok())
+                .ok_or_else(|| Error::invalid("shipping: the form carries no revision"))?,
+        };
+        // A browser sends the line breaks of a textarea as CRLF.
+        let raw = req
+            .input
+            .get(FIELD_TEXT)
+            .map_or(String::new(), |t| t.replace("\r\n", "\n"));
+        let words = match checked_text("the text", MAX_RETURN_TEXT_BYTES, Some(&raw)) {
+            Ok(words) => words.filter(|_| what.needs_text()),
+            Err(e) => {
+                return Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
+                    FIELD_TEXT.to_string(),
+                    e.msg,
+                )])))
+            }
+        };
+        Ok(match self.svc.move_return(what, &seen, &req.operator, words).await? {
+            Moved::Done { user_gone } if user_gone && words.is_some() => done(format!(
+                "The return is {}. The customer's account was deleted, so the text was not kept",
+                what.to()
+            )),
+            Moved::Done { .. } => done(format!("The return is {}", what.to())),
+            Moved::Stale { changes } => InvokeOutcome::Conflict {
+                current_revision: changes.max(0) as u64,
+            },
+            Moved::Stopped => InvokeOutcome::NoOp {
+                message: "The whole payment of this order was given back, so the return is stopped".to_string(),
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "admin_returns_tests.rs"]
+mod tests;
