@@ -38,6 +38,11 @@ use bus::HistoryPolicy;
 
 use crate::workspace_root;
 
+#[path = "golden_checks.rs"]
+mod checks;
+
+use checks::{self_check_event_samples, self_check_option_none_samples, self_check_rpc_list};
+
 /// Header written at the top of the golden file; `#`-prefixed lines are ignored when
 /// comparing, so the header never participates in the diff.
 const GOLDEN_HEADER: &str = "\
@@ -430,6 +435,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             wishesapi::wishlist_rpc::describe().ops,
         ),
         (
+            "wishesapi::alerts_rpc",
+            wishesapi::alerts_rpc::route_bindings(),
+            wishesapi::alerts_rpc::wire_ops(),
+            wishesapi::alerts_rpc::body_shapes(),
+            wishesapi::alerts_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),
@@ -499,129 +511,6 @@ fn event_samples() -> Vec<TopicSample> {
         .collect()
 }
 
-/// Text-scan tripwire input (a comment-filtered line scan, NO lexer): every field
-/// declared `pub <name>: Option<` on one line. Its tolerance: a `//`-leading line is
-/// skipped (so `Option<` in a doc comment is not a phantom hit), and a multi-line
-/// field declaration or a `#[serde(rename)]`d Option field (whose sample key would
-/// differ from the Rust name) is out of scope — neither exists in any events crate
-/// today, and introducing one lands here as a loud false-fail to resolve consciously,
-/// not a silent pass.
-fn scan_option_fields(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t.starts_with("//") {
-            continue;
-        }
-        let Some(rest) = t.strip_prefix("pub ") else { continue };
-        let Some((name, ty)) = rest.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        if ty.trim_start().starts_with("Option<")
-            && !name.is_empty()
-            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-        {
-            out.insert(name.to_string());
-        }
-    }
-    out
-}
-
-/// The pure core of the Option-None tripwire: for one crate's scanned Option fields,
-/// require that flattening the crate's samples yields a `…<field>:null` leaf for each —
-/// i.e. at least one sample carries the field as `None`. Returns per-field gap messages.
-fn option_none_gaps(
-    source: &str,
-    option_fields: &BTreeSet<String>,
-    samples: &[(&'static str, u32, serde_json::Value)],
-) -> Vec<String> {
-    let mut leaves = BTreeSet::new();
-    for (_, _, v) in samples {
-        flatten_shape("payload", v, &mut leaves);
-    }
-    option_fields
-        .iter()
-        .filter(|f| {
-            let needle = format!(".{f}:null");
-            !leaves.iter().any(|l| l.ends_with(&needle))
-        })
-        .map(|f| {
-            format!(
-                "events source {source} field `{f}` is Option but no golden \
-                 sample covers its None case -- add a None-populated sample to that \
-                 crate's golden_samples()"
-            )
-        })
-        .collect()
-}
-
-/// Gate-path enforcement of the Option-None convention (Step 5b follow-up): the
-/// convention was previously prose-only, so the NEXT Option field added to any events
-/// crate would silently reopen the Option→T blindness. This scans every
-/// `api/*/events/src/lib.rs` and `core/controlplane/src/events.rs` for
-/// `pub <name>: Option<` fields and fails the run with a per-field fix unless that
-/// crate's samples pin the field's `:null` shape. A crate with Option fields that is
-/// missing from [`event_samples_by_crate`] is itself a finding.
-fn self_check_option_none_samples() -> anyhow::Result<()> {
-    let by_crate: std::collections::BTreeMap<&str, Vec<(&'static str, u32, serde_json::Value)>> =
-        event_samples_by_crate().into_iter().collect();
-    let root = workspace_root();
-    let api_root = root.join("api");
-    let mut sources = Vec::new();
-    for entry in std::fs::read_dir(&api_root)? {
-        let dir = entry?.path();
-        let dir_name = dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_string)
-            .ok_or_else(|| anyhow::anyhow!("non-utf8 dir name under {}", api_root.display()))?;
-        let label = format!("api/{dir_name}/events");
-        sources.push((dir_name, label, dir.join("events").join("src").join("lib.rs"), false));
-    }
-    sources.push((
-        "controlplane".to_string(),
-        "core/controlplane/src/events.rs".to_string(),
-        root.join("core").join("controlplane").join("src").join("events.rs"),
-        true,
-    ));
-    let mut findings = Vec::new();
-    for (key, label, path, required) in sources {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if required => {
-                findings.push(format!(
-                    "{label} could not be read ({e}) -- this scan hardcodes its path; \
-                     update tools/topiccheck/src/golden.rs if the file moved"
-                ));
-                continue;
-            }
-            Err(_) => continue, // domain has no events crate -- nothing to scan
-        };
-        let fields = scan_option_fields(&text);
-        if fields.is_empty() {
-            continue;
-        }
-        match by_crate.get(key.as_str()) {
-            Some(samples) => findings.extend(option_none_gaps(&label, &fields, samples)),
-            None => findings.push(format!(
-                "{label} declares Option payload fields but is missing from \
-                 event_samples_by_crate() -- add its golden_samples() to \
-                 tools/topiccheck/src/golden.rs"
-            )),
-        }
-    }
-    if findings.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "contract-golden: Option-None sample convention violated (fix before any diff \
-             runs):\n  {}",
-            findings.join("\n  ")
-        )
-    }
-}
-
 /// Flattens a serialized sample into stable `<prefix>.<serde-key>:<type>` leaf lines —
 /// the serde WIRE shape (actual JSON keys, post-`#[serde(rename)]`), which cargo-public-api
 /// (Rust field names) and the topic/version/history golden lines both miss. Recursive:
@@ -658,161 +547,6 @@ fn flatten_shape(prefix: &str, v: &serde_json::Value, out: &mut BTreeSet<String>
         Value::Null => {
             out.insert(format!("{prefix}:null"));
         }
-    }
-}
-
-/// Didn't-forget check (house rule: hand-maintained lists self-verify): every
-/// `(topic, version)` in `defined_topics()` MUST have at least one `golden_samples()`
-/// entry, and every sample must map to a defined topic. A new durable event with no
-/// populated sample would otherwise ship its wire shape unpinned — the exact blind gate
-/// this step closes.
-fn self_check_event_samples() -> anyhow::Result<()> {
-    let defined: BTreeSet<(String, u32)> = crate::defined_topics()
-        .into_iter()
-        .map(|c| (c.topic, c.version))
-        .collect();
-    let sampled: BTreeSet<(String, u32)> = event_samples()
-        .into_iter()
-        .map(|(t, v, _)| (t.to_string(), v))
-        .collect();
-    let drift = event_sample_drift(&defined, &sampled);
-    if drift.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "contract-golden: event golden_samples() drifted from defined_topics() (fix \
-             before any diff runs):\n  {}",
-            drift.join("\n  ")
-        )
-    }
-}
-
-/// The pure set-difference core of [`self_check_event_samples`], factored out so a test
-/// can execute the MISSING/STALE branches on a fixture (proving the failing branch, not
-/// merely asserting its absence on the real crate).
-fn event_sample_drift(defined: &BTreeSet<(String, u32)>, sampled: &BTreeSet<(String, u32)>) -> Vec<String> {
-    let mut drift = Vec::new();
-    for (t, v) in defined.difference(sampled) {
-        drift.push(format!(
-            "MISSING golden_samples() for defined topic {t} v{v} -- add a POPULATED entry \
-             to the owning api/*/events/src/lib.rs golden_samples() (every field Some/non-empty)"
-        ));
-    }
-    for (t, v) in sampled.difference(defined) {
-        drift.push(format!(
-            "STALE golden_samples() entry {t} v{v} -- topiccheck's defined_topics() names \
-             no contract for it. If the bus::define still EXISTS, defined_topics() is the \
-             stale hand-list: add of(<crate>::<CONST>.contract()) there. Remove the sample \
-             ONLY when the define is genuinely gone -- deleting it beside a live define \
-             greens this check and ships the topic with its wire shape unpinned"
-        ));
-    }
-    drift
-}
-
-/// `OwnerOf` -> `owner_of` — the module-name derivation `rpc_macro::to_snake` applies,
-/// duplicated here for the filesystem self-check (4 lines, stable by contract: the
-/// generated module name IS part of every api crate's public surface).
-fn to_snake(pascal: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in pascal.chars().enumerate() {
-        if c.is_uppercase() {
-            if i != 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The source of truth for the [`rpc_modules`] hand-list: every `#[rpc]`-annotated
-/// trait under `api/*/api/src/` and `core/controlplane/src/`, rendered as
-/// `"<crate>::<snake>_rpc"` labels. The file set comes from
-/// [`rpc_contract_model::contract_sources`], so a trait moved out of `lib.rs` into a
-/// sibling module is still seen.
-fn rpc_modules_from_fs() -> anyhow::Result<BTreeSet<String>> {
-    let root = workspace_root();
-    let api_root = root.join("api");
-    let mut crates = Vec::new();
-    for entry in std::fs::read_dir(&api_root)? {
-        crates.push(entry?.path().join("api"));
-    }
-    crates.push(root.join("core").join("controlplane"));
-    let mut expected = BTreeSet::new();
-    for crate_dir in crates {
-        let cargo = crate_dir.join("Cargo.toml");
-        let src_dir = crate_dir.join("src");
-        if !cargo.is_file() || !src_dir.is_dir() {
-            continue;
-        }
-        let crate_name = std::fs::read_to_string(&cargo)?
-            .lines()
-            .find_map(|l| {
-                l.strip_prefix("name = \"")
-                    .and_then(|r| r.strip_suffix('"'))
-                    .map(String::from)
-            })
-            .ok_or_else(|| anyhow::anyhow!("no `name = \"..\"` in {}", cargo.display()))?
-            .replace('-', "_");
-        for file in rpc_contract_model::contract_sources(&src_dir)? {
-            let src = std::fs::read_to_string(&file)?;
-            let lines: Vec<&str> = src.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                if !line.trim_start().starts_with("#[rpc(") {
-                    continue;
-                }
-                // The trait item follows the attribute (possibly after more attributes).
-                let trait_name = lines[i + 1..].iter().find_map(|l| {
-                    let t = l.trim_start();
-                    t.strip_prefix("pub trait ")
-                        .map(|r| r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string())
-                });
-                match trait_name {
-                    Some(t) if !t.is_empty() => {
-                        expected.insert(format!("{crate_name}::{}_rpc", to_snake(&t)));
-                    }
-                    _ => anyhow::bail!(
-                        "{}:{}: found `#[rpc(` with no following `pub trait`",
-                        file.display(),
-                        i + 1
-                    ),
-                }
-            }
-        }
-    }
-    Ok(expected)
-}
-
-/// Dies (per house rule) if the [`rpc_modules`] hand-list drifts from the `#[rpc]`
-/// traits actually present under `api/*/api/` and `core/controlplane/`, with a per-entry
-/// fix.
-fn self_check_rpc_list(listed: &[&'static str]) -> anyhow::Result<()> {
-    let expected = rpc_modules_from_fs()?;
-    let listed: BTreeSet<String> = listed.iter().map(|s| s.to_string()).collect();
-    let mut drift = Vec::new();
-    for m in expected.difference(&listed) {
-        drift.push(format!(
-            "MISSING from rpc_modules(): {m} -- add `(\"{m}\", {m}::route_bindings())` \
-             to tools/topiccheck/src/golden.rs"
-        ));
-    }
-    for m in listed.difference(&expected) {
-        drift.push(format!(
-            "STALE in rpc_modules(): {m} -- no matching #[rpc] trait under api/*/api or \
-             core/controlplane; remove it from tools/topiccheck/src/golden.rs"
-        ));
-    }
-    if drift.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "contract-golden: rpc-module hand-list drifted from its #[rpc] traits (fix before \
-             any diff runs):\n  {}",
-            drift.join("\n  ")
-        )
     }
 }
 

@@ -4,6 +4,7 @@
 //! verify stage. DB-free: `defined_topics()` reads statics and `route_bindings()` is
 //! impl-free.
 
+use super::checks::{event_sample_drift, option_none_gaps, scan_option_fields};
 use super::*;
 
 /// The committed golden must exist and match the live `define(...)` +
