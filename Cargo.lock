@@ -5383,6 +5383,7 @@ dependencies = [
  "shippingapi",
  "shippingevents",
  "shippingrpc",
+ "shopaddress",
  "sqlx",
  "storeapi",
  "storeevents",
@@ -5463,6 +5464,13 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http 0.7.1",
+]
+
+[[package]]
+name = "shopaddress"
+version = "0.1.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]
@@ -7342,11 +7350,14 @@ dependencies = [
  "schedulerevents",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "shopaddress",
  "sqlx",
  "storeapi",
  "testdb",
  "tokio",
  "tracing",
+ "url",
  "wishesapi",
  "wishesrpc",
 ]

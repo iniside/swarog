@@ -261,7 +261,11 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "webhooks.sources", verb: "POST", path: "/webhooks/sources/list", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "webhooks.update", verb: "POST", path: "/webhooks/subscriptions/{id}/update", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
     OpInfo { method: "wishes.addWish", verb: "PUT", path: "/wishes/mine/{id}", auth: "user", success: 200, path_args: &[("product_id", "id")] },
+    OpInfo { method: "wishes.askAlert", verb: "POST", path: "/wishes/alerts", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "wishes.importWishes", verb: "POST", path: "/wishes/mine/import", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "wishes.myAlerts", verb: "GET", path: "/wishes/alerts", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "wishes.myList", verb: "GET", path: "/wishes/mine", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "wishes.removeWish", verb: "DELETE", path: "/wishes/mine/{id}", auth: "user", success: 204, path_args: &[("product_id", "id")] },
+    OpInfo { method: "wishes.stopAlert", verb: "DELETE", path: "/wishes/alerts/{id}", auth: "user", success: 204, path_args: &[("alert_id", "id")] },
+    OpInfo { method: "wishes.stopAlertsByLink", verb: "POST", path: "/wishes/alerts/stop", auth: "none", success: 204, path_args: &[] },
 ];

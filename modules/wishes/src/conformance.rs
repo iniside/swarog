@@ -48,7 +48,7 @@ pub async fn conformance_store_outage() -> Result<(), Error> {
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy(DEAD_DSN)
         .expect("lazy pool from a well-formed DSN");
-    let svc = Service::new(pool);
+    let svc = Service::new(pool, None);
     let _ = svc.orders.set(Arc::new(UnavailableOrders) as Arc<dyn Orders>);
     svc.add_wish(Identity::user(PROBE_ID), PROBE_ID.into())
         .await

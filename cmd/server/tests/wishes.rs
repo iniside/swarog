@@ -1,5 +1,5 @@
 //! The real monolith against an empty database of its own: it migrates and gets ready with the wishes
-//! module in it, and a guest keeps their list with the storefront key through the front door.
+//! module in it, and a guest keeps their list and their alerts with the storefront key through the front door.
 #![cfg(feature = "wishes")]
 
 use std::path::{Path, PathBuf};
@@ -58,6 +58,7 @@ fn spawn_server(dir: &Path, port: u16, dsn: &str) -> ServerProcess {
             "SHIPPING_",
             "ERP_",
             "SHOP_",
+            "WISHES_",
         ];
         if ambient.iter().any(|prefix| key.starts_with(prefix)) {
             cmd.env_remove(&key);
@@ -78,6 +79,7 @@ fn spawn_server(dir: &Path, port: u16, dsn: &str) -> ServerProcess {
         .env("MAIL_PROVIDER", "log")
         .env("MAIL_FROM", "dev@localhost")
         .env("ERP_PROVIDER", "fake")
+        .env("WISHES_SHOP_BASE_URL", "https://shop.example/kovan/")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -216,6 +218,59 @@ async fn the_monolith_boots_and_a_guest_keeps_their_list_with_the_storefront_key
     assert_eq!(list["items"].as_array().map(Vec::len), Some(1), "{list}");
     assert_eq!(list["items"][0]["product_id"], lamp);
     assert_eq!(mine(None).await.unwrap().status().as_u16(), 401);
+
+    // Nobody has stock of the lamp, so its alert can be asked for.
+    let alerts = async |method: reqwest::Method, path: &str, bearer: Option<&str>, body: Option<Value>| {
+        let mut request = http
+            .request(method, format!("{origin}/wishes/alerts{path}"))
+            .header("X-Api-Key", "dev-key-storefront");
+        if let Some(bearer) = bearer {
+            request = request.bearer_auth(bearer);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let resp = request.send().await.unwrap();
+        let status = resp.status().as_u16();
+        (status, resp.json::<Value>().await.unwrap_or_default())
+    };
+    let (get, post) = (reqwest::Method::GET, reqwest::Method::POST);
+    let (status, stock) = alerts(
+        post.clone(),
+        "",
+        Some(token),
+        Some(json!({"product_id": lamp, "kind": "stock"})),
+    )
+    .await;
+    assert_eq!((status, &stock["kind"]), (200, &json!("stock")), "{stock}");
+    let cheaper = json!({"product_id": lamp, "kind": "price", "target": 90, "price": 1});
+    let (status, price) = alerts(post.clone(), "", Some(token), Some(cheaper)).await;
+    assert_eq!(
+        (status, &price["price"]),
+        (200, &json!(100)),
+        "the store's price: {price}"
+    );
+    assert_eq!(alerts(get.clone(), "", None, None).await.0, 401);
+
+    let user = guest["user_id"].as_str().expect("the guest's id");
+    let stop_token = "k".repeat(43);
+    sqlx::query("SELECT wishes.add_stop_token($1, sha256(convert_to($2, 'UTF8')))")
+        .bind(user)
+        .bind(&stop_token)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let opened = alerts(get.clone(), "/stop", None, None).await.0;
+    assert!((400..500).contains(&opened), "{opened}");
+    let wrong = json!({"token": "w".repeat(43)});
+    assert_eq!(alerts(post.clone(), "/stop", None, Some(wrong)).await.0, 404);
+    let (_, open) = alerts(get.clone(), "", Some(token), None).await;
+    assert_eq!(open, json!({"items": [price, stock], "can_ask": true}));
+    let link = json!({"token": stop_token});
+    assert_eq!(alerts(post, "/stop", None, Some(link)).await.0, 204);
+    let (_, open) = alerts(get, "", Some(token), None).await;
+    assert_eq!(open["items"], json!([]));
+    assert!(!server.log_text().contains(&stop_token));
 
     drop(server);
     pool.close().await;

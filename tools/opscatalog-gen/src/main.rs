@@ -292,6 +292,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             opinionsapi::reviews_rpc::describe(),
         ),
         (
+            "wishesapi::alerts_rpc",
+            wishesapi::alerts_rpc::route_bindings(),
+            wishesapi::alerts_rpc::describe(),
+        ),
+        (
             "wishesapi::wishlist_rpc",
             wishesapi::wishlist_rpc::route_bindings(),
             wishesapi::wishlist_rpc::describe(),

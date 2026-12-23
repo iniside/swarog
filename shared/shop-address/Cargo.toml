@@ -1,0 +1,11 @@
+[package]
+name = "shopaddress"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The setting that holds the shop's public address, read by the modules that link to it in mails (shipping, wishes).
+# A shared/ crate: no workspace crate but another shared one, no tokio, tonic or sqlx (archcheck rule 24).
+[dependencies]
+url = { workspace = true }

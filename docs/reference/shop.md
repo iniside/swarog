@@ -2,7 +2,7 @@
 
 The real-world shop sells physical goods. Five modules carry it: `store` (catalog, stock, orders, payments),
 `shipping` (delivery address and shipment status), `opinions` (product reviews), `wishes` (the products a
-customer keeps on a list) and `erp` (a sync with the seller's ERP). A sixth, `shop`
+customer keeps on a list and the alerts they ask for) and `erp` (a sync with the seller's ERP). A sixth, `shop`
 (`demos/shop`), serves the built storefront app. The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
@@ -16,7 +16,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
-| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and a deleted user's list goes; see **The list of wishes**. The shop's pages do not show it yet, and there are no alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops) |
+| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The shop's pages show neither yet, and no alert is noticed or mailed yet. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -263,6 +263,30 @@ A user, a guest too, keeps up to 100 products (`modules/wishes/src/keep.rs`). Pr
 
 When two families are joined after a product of each was added, both stay, count as two of the 100 and leave together. A write
 asks `store` for the families; while it is away the answer is 503 and nothing changed.
+
+### Product alerts
+
+A user, a guest too, asks for one mail when a product can be bought again (`stock`) or costs less (`price`)
+(`modules/wishes/src/alerts.rs`). An alert is about one variant. Nothing notices or mails them yet, so leave
+`WISHES_SHOP_BASE_URL` unset on a real host: without it asking answers 409 and `can_ask` is false.
+
+| Call | Does |
+|---|---|
+| `GET /wishes/alerts` | The open alerts, newest first, and `can_ask`, false in a shop that takes none. |
+| `POST /wishes/alerts` | Takes `product_id`, `kind` and, for `price`, an optional `target` in minor units below the price now; without one any price below the one now counts. The price now is the store's. |
+| `DELETE /wishes/alerts/{id}` | Stops one alert; 204 also when it is not the caller's. |
+| `POST /wishes/alerts/stop` | Needs no user: takes the `token` of the stop link in an alert mail and stops every open alert of its user. |
+
+- **One per product and kind.** The same alert asked for twice is one, with its first price. A price alert with another
+  `target` takes the place of the open one under a new id. After its mail an alert asked for again is a new one.
+- **Refusals.** 409: a stock alert while the product can be bought, 50 open alerts, a shop that takes none. 400: a wrong
+  `target` or no `kind`. 404: an unknown product. 503: `store` is away, nothing changed.
+- **The address.** Asking does not check for a verified contact email. A page reads `contact_email_verified_at` from
+  `GET /accounts/customer-profile`, as the profile page does.
+- **The stop token** is 32 random bytes, 43 characters in base64url. `wishes.stop_tokens` holds only its SHA-256. It works for 365 days,
+  also after its alert ended and more than once. The page takes it from the URL fragment and posts it in the body; a GET changes
+  nothing. A wrong or old token and one of a deleted user get the same 404. The front's limit per client address
+  (`RATE_LIMIT_RPS`) holds for it as for every public call.
 
 The store decides what is on sale: an active offer whose window holds the database clock, on a product not retired. A
 variant off sale is not in `variants`; a sold-out one is, with stock 0. A family with nothing on sale is not listed.
@@ -677,6 +701,7 @@ a boot, in this order:
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in the mails about orders and returns: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns these mails on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
+| `WISHES_SHOP_BASE_URL` | wishes | empty | The shop's public address for the links in the alert mails, by the rule of `SHIPPING_SHOP_BASE_URL` (`shared/shop-address`). Another value fails startup. Unset, no alert can be asked for (**Product alerts**). |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -709,7 +734,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers` and `POST /opinions/products/{id}/list` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
   `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
@@ -724,6 +749,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
   | The list of wishes | `wishes.myList`, `wishes.addWish`, `wishes.removeWish`, `wishes.importWishes` |
+  | Product alerts | `wishes.myAlerts`, `wishes.askAlert`, `wishes.stopAlert`, `wishes.stopAlertsByLink` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
@@ -733,7 +759,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
   the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
   the public ones answer 503.
-  For the list of wishes upgrade store and accounts first, then the wishes processes, then the gateways; then add the wishes operations to a
+  For the list of wishes and the alerts upgrade store and accounts first, then the wishes processes, then the gateways; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
@@ -861,8 +887,9 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
 - `opinions` stores the reviews with their signatures. `user.deleted` plants a tombstone, from which on the user's
   reviews are neither read by them nor written, and the shared `user-purge` sweep deletes the reviews with their texts,
   stars and replies and recounts the products (`modules/opinions/src/purge.rs`).
-- `wishes` stores the ids of the products on a user's list. `user.deleted` plants a tombstone, from which on the list reads
-  empty and takes nothing, and the shared `user-purge` sweep deletes it (`modules/wishes/src/purge.rs`).
+- `wishes` stores the ids of the products on a user's list and of those they ask an alert for, with its price and target, and digests of
+  stop tokens, but no email. `user.deleted` plants a tombstone, from which on the list and the alerts read empty and take nothing and
+  a stop link is dead, and the shared `user-purge` sweep deletes them (`modules/wishes/src/purge.rs`). It also deletes stop tokens that are too old.
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
@@ -882,7 +909,7 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
-sets `SHIPPING_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address.
+sets `SHIPPING_SHOP_BASE_URL` and `WISHES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`

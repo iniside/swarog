@@ -39,6 +39,8 @@ prometheus = { workspace = true }
 invisiblechars = { workspace = true }
 # What counts as one email address, the same as for accounts and mail.
 emailaddress = { workspace = true }
+# The setting of the shop's public address, the same as for wishes.
+shopaddress = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

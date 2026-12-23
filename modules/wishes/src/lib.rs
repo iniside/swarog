@@ -3,10 +3,12 @@
 //! this one.
 //!
 //! `Wishlist` is the user's side, for a guest like a signed-in customer: reading the list (`mine`),
-//! adding, removing and importing (`keep`). `user.deleted` takes the
-//! user's list away (`purge`). The tables, and the rules each writer of them keeps, are described in
+//! adding, removing and importing (`keep`). `Alerts` takes, lists and stops the alerts they ask for
+//! (`alerts`), and only while `WISHES_SHOP_BASE_URL` names the shop. `user.deleted` takes the
+//! user's list and alerts away (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+mod alerts;
 #[doc(hidden)]
 pub mod conformance;
 mod keep;
@@ -22,7 +24,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use storeapi::{Orders, Storefront};
-use wishesapi::Wishlist;
+use wishesapi::{Alerts, Wishlist};
 
 #[derive(Default)]
 pub struct WishesModule {
@@ -54,12 +56,15 @@ impl Module for WishesModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("wishes requires a DB pool"))?
             .clone();
-        let svc = Arc::new(Service::new(pool));
+        let shop = shopaddress::from_env(alerts::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
+        let svc = Arc::new(Service::new(pool, shop));
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("wishes.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn Wishlist>(wishesapi::wishlist_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn Wishlist>(wishesapi::wishlist_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Alerts>(wishesapi::alerts_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -93,16 +98,21 @@ impl Module for WishesModule {
             Arc::new(purge::PurgeSweepHandler),
         );
 
-        for op in wishesapi::wishlist_rpc::operations(svc.clone()) {
+        let list = wishesapi::wishlist_rpc::operations(svc.clone());
+        for op in list.into_iter().chain(wishesapi::alerts_rpc::operations(svc.clone())) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
         ctx.contribute(
             edge::EDGE_SLOT,
-            edge::EdgeReg::new(move |server| wishesrpc::wishlist_rpc::register_server(server, svc)),
+            edge::EdgeReg::new(move |server| {
+                wishesrpc::wishlist_rpc::register_server(server, svc.clone());
+                wishesrpc::alerts_rpc::register_server(server, svc);
+            }),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, wishesrpc::wishlist_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, wishesrpc::alerts_rpc::describe());
         Ok(())
     }
 }

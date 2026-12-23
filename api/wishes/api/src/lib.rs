@@ -1,10 +1,13 @@
 //! `wishesapi` — the wishes module's pure, transport-free capability contract: the products a customer
-//! keeps on their list. The edge glue lives in `wishesrpc`.
+//! keeps on their list, and the alerts they asked for. The edge glue lives in `wishesrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod alerts;
+pub use alerts::*;
 
 /// How many products one list holds. Products that joined one family after they were added count each.
 pub const MAX_WISHES: usize = 100;

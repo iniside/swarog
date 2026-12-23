@@ -1,4 +1,4 @@
-//! A deleted user's list goes. `user.deleted` plants a tombstone, after which nothing is stored for the
+//! A deleted user's list, alerts and stop tokens go. `user.deleted` plants a tombstone, after which nothing is stored for the
 //! user, and the shared `user-purge` fire deletes what is there.
 
 use bus::{Delivery, TxHandler};

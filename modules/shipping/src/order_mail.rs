@@ -12,8 +12,6 @@ pub(crate) const SHOP_BASE_URL_ENV: &str = "SHIPPING_SHOP_BASE_URL";
 const MAILS_PER_HOUR_ENV: &str = "SHIPPING_SHOP_MAILS_PER_HOUR";
 /// As many as accounts sends of its verification mails: the buyer types the email, and nobody has verified it.
 pub(crate) const DEFAULT_MAILS_PER_HOUR: i32 = 100;
-/// A link in a mail stays well inside a mail's own limits.
-const MAX_BASE_URL_BYTES: usize = 1024;
 
 const QUEUE_SQL: &str = "\
 INSERT INTO shipping.order_mail_jobs (order_id, kind, user_id) \
@@ -74,7 +72,7 @@ impl OrderMail {
     /// `None` when the shop's address is unset or blank; an error when either setting is malformed.
     pub(crate) fn from_env() -> anyhow::Result<Option<OrderMail>> {
         let per_hour = parse_mails_per_hour(&env_text(MAILS_PER_HOUR_ENV)?)?;
-        let shop = parse_shop_base_url(&env_text(SHOP_BASE_URL_ENV)?)?;
+        let shop = shopaddress::from_env(SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
         Ok(shop.map(|shop| OrderMail { shop, per_hour }))
     }
 }
@@ -89,27 +87,6 @@ pub(crate) fn parse_mails_per_hour(raw: &str) -> anyhow::Result<i32> {
             )
         }),
     }
-}
-
-pub(crate) fn parse_shop_base_url(raw: &str) -> anyhow::Result<Option<Url>> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    let url = Url::parse(raw).ok().filter(|u| {
-        matches!(u.scheme(), "http" | "https")
-            && u.username().is_empty()
-            && u.password().is_none()
-            && u.query().is_none()
-            && u.fragment().is_none()
-            && raw.len() <= MAX_BASE_URL_BYTES
-    });
-    url.map(Some).ok_or_else(|| {
-        anyhow::anyhow!(
-            "invalid {SHOP_BASE_URL_ENV}: must be an absolute http or https URL such as https://shop.example/, \
-             with no user, query or fragment and at most {MAX_BASE_URL_BYTES} bytes"
-        )
-    })
 }
 
 impl Service {

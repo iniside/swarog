@@ -55,6 +55,52 @@ async fn a_deleted_users_list_is_gone_at_once_and_its_rows_with_the_next_purge_f
     drop_database(&shared, &database, pool).await;
 }
 
+/// A token that is not old enough stays, and so do the alerts of its user.
+#[tokio::test]
+async fn a_purge_fire_takes_the_alerts_and_tokens_of_a_deleted_user_and_the_old_tokens_of_everyone() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    wishlist(&pool).await;
+    for user in ["gone", "stays"] {
+        sqlx::query(
+            "INSERT INTO wishes.alerts (user_id, product_id, kind, ended_at, ended_as) \
+             VALUES ($1, 'a', 'stock', NULL, NULL), ($1, 'a', 'stock', now(), 'mailed')",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO wishes.stop_tokens (token_digest, user_id, expires_at) \
+             VALUES (sha256(convert_to($1 || 'old', 'UTF8')), $1, now() - interval '1 second'), \
+                    (sha256(convert_to($1 || 'new', 'UTF8')), $1, now() + interval '1 hour')",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    user_deleted(&pool, "gone").await;
+    fired(&pool, schedulerevents::schedule_names::USER_PURGE).await;
+    let left = "SELECT count(*) FROM wishes.alerts WHERE user_id = 'stays'";
+    assert_eq!(
+        (
+            count(&pool, "SELECT count(*) FROM wishes.alerts").await,
+            count(&pool, left).await
+        ),
+        (2, 2)
+    );
+    let live = "SELECT count(*) FROM wishes.stop_tokens WHERE user_id = 'stays' AND expires_at > now()";
+    assert_eq!(
+        (
+            count(&pool, "SELECT count(*) FROM wishes.stop_tokens").await,
+            count(&pool, live).await
+        ),
+        (1, 1)
+    );
+    drop_database(&shared, &database, pool).await;
+}
+
 #[tokio::test]
 async fn a_backlog_of_deleted_users_drains_over_several_fires() {
     let Some(shared) = test_pool().await else { return };

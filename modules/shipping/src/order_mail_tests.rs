@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use storeevents::{OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
-use crate::order_mail::{parse_mails_per_hour, parse_shop_base_url, ClaimedMail, OrderMail, SHOP_BASE_URL_ENV};
+use crate::order_mail::{parse_mails_per_hour, ClaimedMail, OrderMail};
 use crate::projection;
 use crate::tests::*;
 
@@ -18,7 +18,7 @@ pub(crate) async fn mailing(pool: &PgPool) -> Kit {
 /// As [`mailing`], for a deployment that sends at most `per_hour` order mails in an hour.
 pub(crate) async fn limited(pool: &PgPool, per_hour: i32) -> Kit {
     let k = kit(pool).await;
-    let shop = parse_shop_base_url(SHOP).unwrap().unwrap();
+    let shop = url::Url::parse(SHOP).unwrap();
     k.svc.order_mail.set(OrderMail { shop, per_hour }).unwrap();
     k
 }
@@ -293,30 +293,5 @@ fn the_hourly_limit_is_a_whole_number_from_one_or_the_default() {
     for bad in ["0", "-1", "1.5", "many", "2147483648"] {
         let e = parse_mails_per_hour(bad).unwrap_err().to_string();
         assert!(e.contains("SHIPPING_SHOP_MAILS_PER_HOUR"), "{bad}: {e}");
-    }
-}
-
-#[test]
-fn the_shops_address_is_an_absolute_web_address_or_nothing() {
-    for off in ["", "   "] {
-        assert_eq!(parse_shop_base_url(off).unwrap(), None);
-    }
-    for good in [SHOP, "http://localhost:8080/kovan/", "https://shop.example"] {
-        assert!(parse_shop_base_url(good).unwrap().is_some(), "{good}");
-    }
-    let too_long = format!("{SHOP}{}", "a".repeat(1024));
-    for bad in [
-        "shop.example",
-        "/kovan/",
-        "ftp://shop.example/",
-        "mailto:jan@shop.example",
-        "https://",
-        "https://jan:secret@shop.example/",
-        "https://shop.example/?a=1",
-        "https://shop.example/#/orders",
-        &too_long,
-    ] {
-        let e = parse_shop_base_url(bad).unwrap_err().to_string();
-        assert!(e.contains(SHOP_BASE_URL_ENV) && !e.contains("secret"), "{bad}: {e}");
     }
 }

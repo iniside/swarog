@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use bus::AnyTx;
 use opsapi::{Caller, Identity};
-use store::{LAMP, LAMP_BLUE};
-use wishesapi::{ImportAnswer, Wishlist};
+use store::{LAMP, LAMP_BLUE, PRICE};
+use wishesapi::{AlertKind, Alerts, ImportAnswer, Wishlist};
 
 mod store;
 
@@ -62,6 +62,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr, dsn:
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
         .env("STORE_EDGE_ADDR", store.to_string())
+        .env("WISHES_SHOP_BASE_URL", "https://shop.example/kovan/")
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -153,7 +154,8 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
         .unwrap();
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
     let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
-    let wishlist = wishesrpc::wishlist_rpc::Client::new(caller);
+    let wishlist = wishesrpc::wishlist_rpc::Client::new(caller.clone());
+    let alerts = wishesrpc::alerts_rpc::Client::new(caller);
     let products = async || {
         let list = wishlist.my_list(Identity::user("ann".to_string())).await;
         let list = list.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
@@ -176,6 +178,36 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
         wishlist.add_wish(user, LAMP.into()).await.unwrap();
     }
 
+    for (user, kind) in [
+        ("ann", AlertKind::Stock),
+        ("ann", AlertKind::Price),
+        ("bob", AlertKind::Stock),
+    ] {
+        let user = Identity::user(user.to_string());
+        let alert = alerts.ask_alert(user, LAMP.into(), Some(kind), None).await;
+        let alert = alert.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+        assert_eq!(alert.price, (kind == AlertKind::Price).then_some(PRICE));
+    }
+    let open = async |user: &str| {
+        let mine = alerts.my_alerts(Identity::user(user.to_string())).await.unwrap();
+        mine.items.len()
+    };
+    let token = "a".repeat(43);
+    assert!(alerts.stop_alerts_by_link(token.clone()).await.is_err());
+    assert_eq!((open("ann").await, open("bob").await), (2, 1));
+    sqlx::query("SELECT wishes.add_stop_token('ann', sha256(convert_to($1, 'UTF8')))")
+        .bind(&token)
+        .execute(&pool)
+        .await
+        .unwrap();
+    alerts.stop_alerts_by_link(token.clone()).await.unwrap();
+    assert_eq!((open("ann").await, open("bob").await), (0, 1));
+    assert!(!svc.log_text().contains(&token));
+    alerts
+        .ask_alert(ann(), LAMP.into(), Some(AlertKind::Stock), None)
+        .await
+        .unwrap();
+
     let deleted = accountsevents::UserDeleted {
         user_id: "ann".into(),
         handle: "Gone#0000".into(),
@@ -190,6 +222,13 @@ async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted
     emit(&pool, &schedulerevents::FIRED, &fire).await;
     let sql = "SELECT array_agg(user_id) = ARRAY['bob'] FROM wishes.items";
     wait_true(&pool, sql, "the sweep", &svc).await;
+    let left: (Vec<String>, i64) = sqlx::query_as(
+        "SELECT (SELECT array_agg(user_id) FROM wishes.alerts), (SELECT count(*) FROM wishes.stop_tokens)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, (vec!["bob".to_string()], 0));
     wait_ready(&mut svc, http_port).await;
 
     drop(svc);

@@ -8,7 +8,7 @@ use opsapi::{Error, Identity};
 use storeapi::MAX_CARD_PRODUCTS;
 use wishesapi::{ImportAnswer, Wish, MAX_IMPORT_PRODUCTS, MAX_WISHES};
 
-use crate::service::{caller, internal, product_key, Service};
+use crate::service::{account_deleted, caller, internal, no_product, uuid_key, Service};
 
 const ADD_SQL: &str = "\
 SELECT o_outcome, o_product, to_char(o_added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -19,14 +19,6 @@ const IMPORT_SQL: &str = "SELECT o_purged, o_unasked, o_did_not_fit FROM wishes.
 /// An import starts over when the list holds products it did not ask `store` about. One start over is
 /// usual; more take another device adding between two of them.
 const IMPORT_ROUNDS: usize = 4;
-
-fn no_product() -> Error {
-    Error::not_found("no such product")
-}
-
-fn account_deleted() -> Error {
-    Error::forbidden("this account was deleted")
-}
 
 fn try_again() -> Error {
     Error::unavailable("the list could not be changed now, try again in a moment")
@@ -66,7 +58,7 @@ impl Service {
 
     pub(crate) async fn add(&self, identity: &Identity, product_id: &str) -> Result<Wish, Error> {
         let user = caller(identity, "adding a wish")?;
-        let product_id = product_key(product_id).ok_or_else(no_product)?;
+        let product_id = uuid_key(product_id).ok_or_else(no_product)?;
         let asked = [product_id.clone()];
         let (family, goods) = try_join(self.family_of(&product_id), self.families_of(&asked)).await?;
         if family.is_empty() || !goods.contains_key(&product_id) {
@@ -92,7 +84,7 @@ impl Service {
 
     pub(crate) async fn remove(&self, identity: &Identity, product_id: &str) -> Result<(), Error> {
         let user = caller(identity, "removing a wish")?;
-        let Some(product_id) = product_key(product_id) else {
+        let Some(product_id) = uuid_key(product_id) else {
             return Ok(());
         };
         let mut products = self.family_of(&product_id).await?;
@@ -116,11 +108,11 @@ impl Service {
         let mut seen = HashSet::new();
         let asked: Vec<String> = product_ids
             .iter()
-            .filter_map(|id| product_key(id))
+            .filter_map(|id| uuid_key(id))
             .filter(|id| seen.insert(id.clone()))
             .collect();
         let mut families = self.families_of(&asked).await?;
-        let is_known = |id: &String| product_key(id).is_some_and(|key| families.contains_key(&key));
+        let is_known = |id: &String| uuid_key(id).is_some_and(|key| families.contains_key(&key));
         let unknown = product_ids.iter().filter(|id| !is_known(id)).cloned().collect();
         let products: Vec<String> = asked.into_iter().filter(|id| families.contains_key(id)).collect();
         if products.is_empty() {

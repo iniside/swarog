@@ -4,20 +4,24 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 use storeapi::{Orders, Storefront};
-use wishesapi::{ImportAnswer, MyList, Wish, Wishlist};
+use url::Url;
+use wishesapi::{Alert, AlertKind, Alerts, ImportAnswer, MyAlerts, MyList, Wish, Wishlist};
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
     pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
+    /// The shop the alert mails link to; without one no alert is taken.
+    pub(crate) shop: Option<Url>,
 }
 
 impl Service {
-    pub(crate) fn new(pool: PgPool) -> Service {
+    pub(crate) fn new(pool: PgPool, shop: Option<Url>) -> Service {
         Service {
             pool,
             orders: OnceLock::new(),
             storefront: OnceLock::new(),
+            shop,
         }
     }
 
@@ -53,8 +57,33 @@ impl Wishlist for Service {
     }
 }
 
-/// The product id as `store` writes it; `None` for one of another shape.
-pub(crate) fn product_key(id: &str) -> Option<String> {
+#[async_trait]
+impl Alerts for Service {
+    async fn my_alerts(&self, identity: Identity) -> Result<MyAlerts, Error> {
+        self.read_my_alerts(&identity).await
+    }
+
+    async fn ask_alert(
+        &self,
+        identity: Identity,
+        product_id: String,
+        kind: Option<AlertKind>,
+        target: Option<i64>,
+    ) -> Result<Alert, Error> {
+        self.ask(&identity, &product_id, kind, target).await
+    }
+
+    async fn stop_alert(&self, identity: Identity, alert_id: String) -> Result<(), Error> {
+        self.stop(&identity, &alert_id).await
+    }
+
+    async fn stop_alerts_by_link(&self, token: String) -> Result<(), Error> {
+        self.stop_by_link(&token).await
+    }
+}
+
+/// The id of a product or an alert as it is stored; `None` for one of another shape.
+pub(crate) fn uuid_key(id: &str) -> Option<String> {
     let b = id.as_bytes();
     let uuid = b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {
@@ -62,6 +91,14 @@ pub(crate) fn product_key(id: &str) -> Option<String> {
             _ => c.is_ascii_hexdigit(),
         });
     uuid.then(|| id.to_ascii_lowercase())
+}
+
+pub(crate) fn no_product() -> Error {
+    Error::not_found("no such product")
+}
+
+pub(crate) fn account_deleted() -> Error {
+    Error::forbidden("this account was deleted")
 }
 
 pub(crate) fn caller<'a>(identity: &'a Identity, what: &str) -> Result<&'a str, Error> {

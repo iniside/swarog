@@ -45,7 +45,7 @@ async fn no_identity_is_refused_and_a_dead_database_is_an_error_and_not_an_empty
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable")
         .unwrap();
-    let svc = crate::Service::new(pool);
+    let svc = crate::Service::new(pool, None);
     let nobody = svc.my_list(Identity::default()).await.unwrap_err();
     assert_eq!(nobody.status, Status::Invalid);
     let dead = svc.my_list(Identity::user("u".to_string())).await.unwrap_err();

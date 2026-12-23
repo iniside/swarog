@@ -5,7 +5,13 @@
 //!   A list holds at most `wishesapi::MAX_WISHES` rows, which a writer counts under the user's lock. No
 //!   writer adds a product whose family is on the list; the families come from `store`, asked before the lock.
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
-//!   nothing is stored for them afterwards, and by the reads. The sweep deletes their `items`.
+//!   nothing is stored for them afterwards, and by the reads. The sweep deletes their rows of the other tables.
+//! - `alerts`: a mail a user asked for once. A row never changes but to end: `ended_at` is null while the alert
+//!   is open, and `ended_as` says why it ended, `mailed` for one whose mail was handed over. Its `id` is never
+//!   used again, so it names the mail. A stopped alert is deleted. A user holds one open alert of a kind per
+//!   product and at most `wishesapi::MAX_ALERTS`, counted under the user's lock.
+//! - `stop_tokens`: the digest of the token in the stop link of an alert mail, which stops every open alert of
+//!   its user until `expires_at`. The token itself is only in the mail.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
@@ -24,6 +30,31 @@ CREATE TABLE IF NOT EXISTS wishes.purged_users (
 	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS wishes.alerts (
+	id          text        CONSTRAINT alerts_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	user_id     text        NOT NULL CHECK (octet_length(user_id) BETWEEN 1 AND 128),
+	product_id  text        NOT NULL CHECK (octet_length(product_id) BETWEEN 1 AND 128),
+	kind        text        NOT NULL CHECK (kind IN ('stock', 'price')),
+	target      bigint      CHECK (target > 0),
+	asked_price bigint      CHECK (asked_price >= 0),
+	currency    text,
+	asked_at    timestamptz NOT NULL DEFAULT clock_timestamp(),
+	ended_at    timestamptz,
+	ended_as    text        CHECK (octet_length(ended_as) BETWEEN 1 AND 32),
+	CONSTRAINT alerts_price_check CHECK (
+		(kind = 'price') = (asked_price IS NOT NULL)
+		AND (kind = 'price') = (currency IS NOT NULL)
+		AND (kind = 'price' OR target IS NULL)),
+	CONSTRAINT alerts_ended_check CHECK ((ended_at IS NULL) = (ended_as IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS wishes.stop_tokens (
+	token_digest bytea       CONSTRAINT stop_tokens_pkey PRIMARY KEY CHECK (octet_length(token_digest) = 32),
+	user_id      text        NOT NULL CHECK (octet_length(user_id) BETWEEN 1 AND 128),
+	created_at   timestamptz NOT NULL DEFAULT now(),
+	expires_at   timestamptz NOT NULL
 );
 "#;
 
@@ -117,19 +148,99 @@ BEGIN
 END;
 $$;
 
--- Deletes what is left of at most p_limit deleted users.
+-- Opens the alert unless the same one is open; an open one with another target gives way to it. p_price and
+-- p_currency are null for a stock alert. o_outcome: 'open' with the alert, 'full' or 'purged'.
+CREATE OR REPLACE FUNCTION wishes.ask_alert(
+	p_user text, p_product text, p_kind text, p_target bigint, p_price bigint, p_currency text, p_cap bigint,
+	OUT o_outcome text, OUT o_id text, OUT o_target bigint, OUT o_price bigint, OUT o_currency text,
+	OUT o_asked_at timestamptz)
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM wishes.lock_user(p_user);
+	IF EXISTS (SELECT 1 FROM wishes.purged_users WHERE user_id = p_user) THEN
+		o_outcome := 'purged';
+		RETURN;
+	END IF;
+	SELECT id, target, asked_price, currency, asked_at INTO o_id, o_target, o_price, o_currency, o_asked_at
+	  FROM wishes.alerts
+	 WHERE user_id = p_user AND product_id = p_product AND kind = p_kind AND ended_at IS NULL;
+	IF FOUND THEN
+		IF o_target IS NOT DISTINCT FROM p_target THEN
+			o_outcome := 'open';
+			RETURN;
+		END IF;
+		DELETE FROM wishes.alerts WHERE id = o_id;
+	ELSIF (SELECT count(*) FROM wishes.alerts WHERE user_id = p_user AND ended_at IS NULL) >= p_cap THEN
+		o_outcome := 'full';
+		RETURN;
+	END IF;
+	INSERT INTO wishes.alerts (user_id, product_id, kind, target, asked_price, currency)
+	VALUES (p_user, p_product, p_kind, p_target, p_price, p_currency)
+	RETURNING id, target, asked_price, currency, asked_at INTO o_id, o_target, o_price, o_currency, o_asked_at;
+	o_outcome := 'open';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION wishes.stop_alert(p_user text, p_id text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT wishes.lock_user(p_user);
+	DELETE FROM wishes.alerts WHERE user_id = p_user AND id = p_id AND ended_at IS NULL
+$$;
+
+-- Keeps the digest of a token that is mailed in the same transaction, for 365 days. False for a deleted user.
+CREATE OR REPLACE FUNCTION wishes.add_stop_token(p_user text, p_digest bytea) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM wishes.lock_user(p_user);
+	IF EXISTS (SELECT 1 FROM wishes.purged_users WHERE user_id = p_user) THEN
+		RETURN false;
+	END IF;
+	INSERT INTO wishes.stop_tokens (token_digest, user_id, expires_at)
+	VALUES (p_digest, p_user, now() + interval '365 days');
+	RETURN true;
+END;
+$$;
+
+-- Stops every open alert of the token's user. False when the token is unknown or too old or its user deleted.
+CREATE OR REPLACE FUNCTION wishes.stop_alerts_by_token(p_digest bytea) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_user text;
+BEGIN
+	SELECT user_id INTO v_user FROM wishes.stop_tokens WHERE token_digest = p_digest AND expires_at > now();
+	IF NOT FOUND THEN
+		RETURN false;
+	END IF;
+	PERFORM wishes.lock_user(v_user);
+	IF EXISTS (SELECT 1 FROM wishes.purged_users WHERE user_id = v_user) THEN
+		RETURN false;
+	END IF;
+	DELETE FROM wishes.alerts WHERE user_id = v_user AND ended_at IS NULL;
+	RETURN true;
+END;
+$$;
+
+-- Deletes what is left of at most p_limit deleted users, and at most p_limit stop tokens that are too old.
 CREATE OR REPLACE FUNCTION wishes.sweep_purged_users(p_limit bigint) RETURNS void
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
 	v_users text[];
+	v_old   bytea[];
 	v_one   text;
 BEGIN
 	v_users := ARRAY(SELECT user_id FROM wishes.purged_users WHERE swept_at IS NULL
 	                  ORDER BY user_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-	FOREACH v_one IN ARRAY v_users LOOP
+	v_old := ARRAY(SELECT token_digest FROM wishes.stop_tokens WHERE expires_at <= now()
+	                ORDER BY expires_at LIMIT p_limit);
+	FOR v_one IN
+		SELECT unnest(v_users) UNION SELECT user_id FROM wishes.stop_tokens WHERE token_digest = ANY (v_old)
+		ORDER BY 1
+	LOOP
 		PERFORM wishes.lock_user(v_one);
 	END LOOP;
 	DELETE FROM wishes.items WHERE user_id = ANY (v_users);
+	DELETE FROM wishes.alerts WHERE user_id = ANY (v_users);
+	DELETE FROM wishes.stop_tokens WHERE user_id = ANY (v_users) OR token_digest = ANY (v_old);
 	UPDATE wishes.purged_users SET swept_at = now() WHERE user_id = ANY (v_users);
 END;
 $$;
@@ -141,6 +252,26 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .index(
             "wishes.purged_users_pending_idx",
             "CREATE INDEX purged_users_pending_idx ON wishes.purged_users (user_id) WHERE swept_at IS NULL",
+        )
+        .index(
+            "wishes.alerts_open_key",
+            "CREATE UNIQUE INDEX alerts_open_key ON wishes.alerts (user_id, product_id, kind) WHERE ended_at IS NULL",
+        )
+        .index(
+            "wishes.alerts_open_product_idx",
+            "CREATE INDEX alerts_open_product_idx ON wishes.alerts (product_id) WHERE ended_at IS NULL",
+        )
+        .index(
+            "wishes.alerts_user_idx",
+            "CREATE INDEX alerts_user_idx ON wishes.alerts (user_id)",
+        )
+        .index(
+            "wishes.stop_tokens_user_idx",
+            "CREATE INDEX stop_tokens_user_idx ON wishes.stop_tokens (user_id)",
+        )
+        .index(
+            "wishes.stop_tokens_expiry_idx",
+            "CREATE INDEX stop_tokens_expiry_idx ON wishes.stop_tokens (expires_at)",
         )
         .sql(FUNCTIONS_DDL)
 }

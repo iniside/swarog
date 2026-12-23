@@ -1,4 +1,4 @@
-//! The `store` wishes-svc dials: it knows one family.
+//! The `store` wishes-svc dials: it knows one family, whose products are sold out at [`PRICE`].
 
 use std::sync::Arc;
 
@@ -12,6 +12,8 @@ use storeapi::{
 
 pub const LAMP: &str = "00000000-0000-4000-8000-0000000000a1";
 pub const LAMP_BLUE: &str = "00000000-0000-4000-8000-0000000000a2";
+
+pub const PRICE: i64 = 1_000;
 
 struct OneFamily;
 
@@ -72,8 +74,18 @@ impl Storefront for OneFamily {
         Ok(vec![AskedFamily { product_ids, card }])
     }
 
-    async fn check_products(&self, _product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
-        unreachable!("no list asks this")
+    async fn check_products(&self, mut product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        product_ids.retain(|id| [LAMP, LAMP_BLUE].contains(&id.as_str()));
+        let sold_out = |product_id| ProductCheck {
+            product_id,
+            title: "Lamp".into(),
+            source: "own".into(),
+            price: PRICE,
+            currency: "PLN".into(),
+            on_sale: true,
+            available: 0,
+        };
+        Ok(product_ids.into_iter().map(sold_out).collect())
     }
 
     async fn list_products(&self, _cursor: String, _limit: i64) -> Result<ProductPage, Error> {

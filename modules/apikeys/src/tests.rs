@@ -105,6 +105,10 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("wishes.addWish", "user"),
         ("wishes.removeWish", "user"),
         ("wishes.importWishes", "user"),
+        ("wishes.myAlerts", "user"),
+        ("wishes.askAlert", "user"),
+        ("wishes.stopAlert", "user"),
+        ("wishes.stopAlertsByLink", "none"),
     ];
     assert_eq!(policy.split(',').collect::<Vec<_>>(), pinned.map(|(method, _)| method));
     for (method, auth) in pinned {
@@ -193,6 +197,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("wishes.addWish", STOREFRONT_ONLY),
     ("wishes.removeWish", STOREFRONT_ONLY),
     ("wishes.importWishes", STOREFRONT_ONLY),
+    ("wishes.myAlerts", STOREFRONT_ONLY),
+    ("wishes.askAlert", STOREFRONT_ONLY),
+    ("wishes.stopAlert", STOREFRONT_ONLY),
+    ("wishes.stopAlertsByLink", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

@@ -1,5 +1,6 @@
 //! The module over a test database and a scripted `store`, shared by the tests.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -14,7 +15,7 @@ use storeapi::{
 use tokio::sync::oneshot;
 use wishesapi::Wishlist;
 
-use crate::WishesModule;
+use crate::{Service, WishesModule};
 
 /// Stops one answer of the store between its reading and its return.
 struct Hold {
@@ -29,6 +30,8 @@ pub(crate) struct FakeStore {
     pub(crate) families: Mutex<Vec<Vec<String>>>,
     /// Products a delivery method is sold as: `family_cards` leaves them out.
     pub(crate) no_goods: Mutex<Vec<String>>,
+    /// The answers of `check_products` by product id; a product without one is unknown.
+    pub(crate) checks: Mutex<HashMap<String, ProductCheck>>,
     pub(crate) fails: Mutex<Option<Status>>,
     hold: Mutex<Option<Hold>>,
 }
@@ -40,6 +43,23 @@ impl FakeStore {
         let (go, release) = oneshot::channel();
         *self.hold.lock().unwrap() = Some(Hold { answered, release });
         (seen, go)
+    }
+
+    pub(crate) fn sells(&self, product: &str, price: i64, available: i64) {
+        self.sets(product, price, available, true);
+    }
+
+    pub(crate) fn sets(&self, product: &str, price: i64, available: i64, on_sale: bool) {
+        let check = ProductCheck {
+            product_id: product.into(),
+            title: "A product".into(),
+            source: "own".into(),
+            price,
+            currency: "PLN".into(),
+            on_sale,
+            available,
+        };
+        self.checks.lock().unwrap().insert(product.into(), check);
     }
 
     fn failure(&self) -> Result<(), Error> {
@@ -143,8 +163,10 @@ impl Storefront for FakeStore {
         unreachable!("no list asks this")
     }
 
-    async fn check_products(&self, _product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
-        unreachable!("no list asks this")
+    async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        self.failure()?;
+        let checks = self.checks.lock().unwrap();
+        Ok(product_ids.iter().filter_map(|id| checks.get(id).cloned()).collect())
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
@@ -211,9 +233,17 @@ pub(crate) async fn wishlist_over(pool: &PgPool, store: Arc<FakeStore>) -> Arc<d
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 4);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 8);
     ctx.registry()
         .require::<dyn Wishlist>(wishesapi::wishlist_rpc::REGISTRY_KEY)
+}
+
+/// The module's service of a shop at `shop`, over the tables [`wishlist_over`] makes.
+pub(crate) async fn alerts_over(pool: &PgPool, store: Arc<FakeStore>, shop: Option<&str>) -> Arc<Service> {
+    wishlist_over(pool, store.clone()).await;
+    let svc = Service::new(pool.clone(), shop.map(|shop| shop.parse().unwrap()));
+    let _ = svc.storefront.set(store);
+    Arc::new(svc)
 }
 
 pub(crate) async fn uuid(pool: &PgPool) -> String {

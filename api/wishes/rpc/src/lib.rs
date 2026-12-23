@@ -6,3 +6,4 @@ use opsapi::{Error, Identity};
 use wishesapi::*;
 
 wishesapi::wishes_wishlist_meta!(rpc_macro::generate_glue);
+wishesapi::wishes_alerts_meta!(rpc_macro::generate_glue);

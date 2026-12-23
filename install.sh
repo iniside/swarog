@@ -66,6 +66,8 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       SHIPPING_SHOP_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - SHIPPING_RETURN_DAYS=30   on the process hosting shipping (optional, unset = 30): how many days after the
       delivery a customer can ask for a return.
+  - WISHES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting wishes (optional): the shop's public
+      address. Unset, customers cannot ask for a product alert. No alert mail is sent yet: leave it unset.
   - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with
       ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST.
       Keep the KEK; a changed one strands the stored Odoo key.

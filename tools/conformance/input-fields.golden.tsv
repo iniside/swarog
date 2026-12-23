@@ -854,5 +854,9 @@ webhooks.update	event_types	external
 webhooks.update	subscription_id	external
 webhooks.update	url	external
 wishes.addWish	product_id	external
+wishes.askAlert	kind	external
+wishes.askAlert	product_id	external
 wishes.importWishes	product_ids	external
 wishes.removeWish	product_id	external
+wishes.stopAlert	alert_id	external
+wishes.stopAlertsByLink	token	external
