@@ -39,7 +39,7 @@ const order = (more: Body = {}) => ({
   ...more,
 });
 
-function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body } = {}) {
+function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body; order?: Body; onSale?: string[] } = {}) {
   const server = {
     /** Keyed by sort and cursor; absent: the operation is not there. */
     pages: init.pages ?? ({ 'newest ': { totals: totals(), items: [review('r1', { reply: 'Thank you.' }), review('r2', { stars: 5, product_id: 'b', verified: false })], next_cursor: '' } } as Body),
@@ -69,8 +69,8 @@ function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body } = {
     const body = request.body ? (JSON.parse(request.body as string) as Body) : {};
     server.calls.push({ route: `${method} ${url}`, body });
     if (url === '/store/families/a' || url === '/store/families/b') return json(family('f', [{ id: 'a', axes: { size: '1' } }, { id: 'b', axes: { size: '2' } }]));
-    if (url === '/store/orders/o1') return json(order());
-    if (url === '/store/products/check') return json([{ product_id: 'a', price: 1500, currency: 'EUR', on_sale: true, available: 3 }]);
+    if (url === '/store/orders/o1') return json(order(init.order));
+    if (url === '/store/products/check') return json((init.onSale ?? ['a']).map((product_id) => ({ product_id, price: 1500, currency: 'EUR', on_sale: true, available: 3 })));
     const listed = /^\/opinions\/products\/([ab])\/list$/.exec(url);
     if (listed) {
       if (server.listStatus) return json({}, server.listStatus);
@@ -356,6 +356,16 @@ describe('writing a review', () => {
 
 describe('my review', () => {
   it.each([
+    [null, 'Write a review'],
+    [mine({ published: version() }), 'Change my review'],
+  ])('heads the form on the product page without the name (%#)', async (answer, title) => {
+    shop({ mine: answer });
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: title }));
+    expect(within(screen.getByRole('form', { name: title })).getByRole('heading', { name: title })).toBeTruthy();
+  });
+
+  it.each([
     [mine({ sent: { state: 'rejected', reason: 'Names a courier', content: version() } }), ['Not published', 'Reason: Names a courier']],
     [mine({ published: version(), hidden: true, hidden_reason: 'Rude words' }), ['Hidden by the shop', 'Reason: Rude words']],
     [mine({ published: version({ text: 'Older' }), sent: waiting({ version: 2, text: 'Newer' }) }), ['Waiting', 'Newer', 'Visitors still see', 'Older']],
@@ -443,9 +453,40 @@ describe('a delivered order', () => {
     const server = shop();
     await open('/orders/o1');
     fireEvent.click(await screen.findByRole('button', { name: 'Write a review of Knife' }));
-    expect(screen.getByRole('form', { name: 'Your review' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Write a review of Knife' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Write a review of Old sheath' })).toBeNull();
     expect(server.made('GET /opinions/products/z/mine')).toHaveLength(1);
+  });
+
+  const two = {
+    onSale: ['a', 'b'],
+    order: {
+      lines: [
+        { index: 0, product_id: 'a', title: 'Knife', quantity: 1, unit_price: 1500 },
+        { index: 1, product_id: 'b', title: 'Sheath', quantity: 1, unit_price: 500 },
+      ],
+    },
+  };
+
+  it.each([
+    ['en', 'Write a review of Knife', 'Write a review of Sheath', 'Change my review', 'Change my review of Knife'],
+    ['pl', 'Napisz opinię o: Knife', 'Napisz opinię o: Sheath', 'Zmień moją opinię', 'Zmień moją opinię o: Knife'],
+  ] as const)('heads each open form with its product (%s)', async (lang, first, second, change, changing) => {
+    const server = shop(two);
+    server.mine.a = mine({ published: version() });
+    await open('/orders/o1', lang);
+    fireEvent.click(await screen.findByRole('button', { name: change }));
+    fireEvent.click(await screen.findByRole('button', { name: second }));
+    for (const title of [changing, second]) {
+      const form = screen.getByRole('form', { name: title });
+      expect(within(form).getByRole('heading', { name: title })).toBeTruthy();
+    }
+    expect(screen.queryByRole('form', { name: first })).toBeNull();
+    server.mine.a = null;
+    cleanup();
+    await open('/orders/o1', lang);
+    fireEvent.click(await screen.findByRole('button', { name: first }));
+    expect(within(screen.getByRole('form', { name: first })).getByRole('heading', { name: first })).toBeTruthy();
   });
 
   it('shows the review of a product no longer sold', async () => {

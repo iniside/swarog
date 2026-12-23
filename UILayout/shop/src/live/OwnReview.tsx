@@ -62,6 +62,7 @@ export function OwnReview({ productId, userId, name, canWrite, unchecked, delay,
       productId={productId}
       userId={userId}
       review={review}
+      title={review ? (name === undefined ? x.change : x.changeOf(name)) : name === undefined ? x.write : x.writeOf(name)}
       close={close}
       saved={(sent) => {
         close();
@@ -249,15 +250,17 @@ interface WriteProps {
   productId: string;
   userId: string;
   review: MyReview | null;
+  title: string;
   close: () => void;
   saved: (sent: NonNullable<MyReview['sent']>) => void;
   unanswered: () => void;
 }
 
-function Write({ draftKey, productId, userId, review, close, saved, unanswered }: WriteProps) {
+function Write({ draftKey, productId, userId, review, title, close, saved, unanswered }: WriteProps) {
   const x = useText(reviewText);
   const { lang } = useI18n();
   const id = useId();
+  const titleId = useId();
   const textId = useId();
   const signatureId = useId();
   const newest = review?.sent?.content ?? review?.published;
@@ -322,7 +325,10 @@ function Write({ draftKey, productId, userId, review, close, saved, unanswered }
   }
 
   return (
-    <form noValidate onSubmit={submit} aria-label={x.formTitle} className="flex w-full flex-col gap-4">
+    <form noValidate onSubmit={submit} aria-labelledby={titleId} className="flex w-full flex-col gap-4">
+      <h3 id={titleId} className="type-title wrap-anywhere">
+        {title}
+      </h3>
       <p className="type-small text-muted">{x.rules}</p>
       <div id={id}>
         <StarInput name={`${id}-stars`} legend={x.stars} value={draft.stars} label={x.star} error={tried && !draft.stars ? x.chooseStars : undefined} onChange={(stars) => change({ stars })} />
