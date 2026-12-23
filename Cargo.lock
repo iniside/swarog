@@ -1061,6 +1061,7 @@ dependencies = [
  "mail-svc",
  "match-svc",
  "notifications-svc",
+ "opinions-svc",
  "party-svc",
  "pgpipe",
  "rating-svc",
@@ -3674,6 +3675,71 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
+name = "opinions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "edge",
+ "lifecycle",
+ "opinionsapi",
+ "opinionsrpc",
+ "opsapi",
+ "registry",
+ "sqlx",
+ "storeapi",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "opinions-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "opinions",
+ "opinionsapi",
+ "opinionsrpc",
+ "opsapi",
+ "remote",
+ "reqwest",
+ "storerpc",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "opinionsapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opinionsrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opinionsapi",
+ "opsapi",
+ "registry",
+ "rpc-macro",
+ "serde_json",
+]
+
+[[package]]
 name = "opsapi"
 version = "0.1.0"
 dependencies = [
@@ -3708,6 +3774,7 @@ dependencies = [
  "lorehubapi",
  "matchapi",
  "notificationsapi",
+ "opinionsapi",
  "opsapi",
  "partyapi",
  "ratingapi",
@@ -5171,6 +5238,7 @@ dependencies = [
  "match_module",
  "metrics",
  "notifications",
+ "opinions",
  "party",
  "rating",
  "rcgen",
@@ -6258,6 +6326,7 @@ dependencies = [
  "matchapi",
  "matchevents",
  "notificationsapi",
+ "opinionsapi",
  "opsapi",
  "partyapi",
  "pgpipe",

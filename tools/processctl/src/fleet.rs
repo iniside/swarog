@@ -956,6 +956,8 @@ pub fn game_backend_fleet_with_environment(
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
     let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
     peer(&mut shipping.env, "STORE", 9022);
+    let mut opinions = service("opinions-svc", 8109, Some(9026), vec!["store-svc"]);
+    peer(&mut opinions.env, "STORE", 9022);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);
@@ -997,6 +999,7 @@ pub fn game_backend_fleet_with_environment(
         ("TRACKER", 9021),
         ("STORE", 9022),
         ("SHIPPING", 9023),
+        ("OPINIONS", 9026),
         ("WEBHOOKS", 9024),
     ] {
         peer(&mut gateway_env, name, port);
@@ -1030,6 +1033,7 @@ pub fn game_backend_fleet_with_environment(
             "tracker-svc",
             "store-svc",
             "shipping-svc",
+            "opinions-svc",
             "webhooks-svc",
         ],
         env: gateway_env,
@@ -1264,6 +1268,7 @@ pub fn game_backend_fleet_with_environment(
         party,
         store,
         shipping,
+        opinions,
         erp,
         webhooks,
         gateway,

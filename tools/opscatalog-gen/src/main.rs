@@ -277,6 +277,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             shippingapi::delivery_rpc::describe(),
         ),
         (
+            "opinionsapi::author_rpc",
+            opinionsapi::author_rpc::route_bindings(),
+            opinionsapi::author_rpc::describe(),
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::describe(),

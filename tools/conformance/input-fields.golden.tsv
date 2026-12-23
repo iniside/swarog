@@ -259,6 +259,7 @@ notifications.markAllRead	kind	external
 notifications.markAllRead	repository	external
 notifications.markAllRead	up_to	external
 notifications.markRead	notification_id	external
+opinions.myReview	product_id	external
 party.accept	invite_id	external
 party.decline	invite_id	external
 party.invite	target_handle	external

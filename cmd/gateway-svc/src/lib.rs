@@ -205,6 +205,10 @@ pub fn modules(
             "shipping",
             edge_peer(wiring, edge_list_resolver, "shipping", "127.0.0.1:9023"),
         )),
+        Box::new(remote::Stub::describe_peer(
+            "opinions",
+            edge_peer(wiring, edge_list_resolver, "opinions", "127.0.0.1:9026"),
+        )),
         // webhooks is pure-HTTP from this front door's point of view (its user-facing
         // subscription ops, routes arriving via `__describe`); the gateway consumes no webhooks
         // capability of its own. `describe_peer`, never `Stub::new`: `webhooksrpc` exposes no

@@ -1,7 +1,7 @@
 # Real-world shop: store, shipping, ERP
 
-The real-world shop sells physical goods. Three modules carry it: `store` (catalog, stock, orders, payments),
-`shipping` (delivery address and shipment status) and `erp` (a sync with the seller's ERP). A fourth, `shop`
+The real-world shop sells physical goods. Four modules carry it: `store` (catalog, stock, orders, payments),
+`shipping` (delivery address and shipment status), `opinions` (product reviews) and `erp` (a sync with the seller's ERP). A fifth, `shop`
 (`demos/shop`), serves the built storefront app. The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
@@ -14,29 +14,31 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
+| `opinions` (`modules/opinions`) | Product reviews; so far the tables and the author's read of their own review, the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
-The calls go one way: `erp` calls `store` and `shipping`, `shipping` calls `store`, `store` calls nothing. Products and
+The calls go one way: `erp` calls `store` and `shipping`, `shipping` and `opinions` require `store`, `store` calls nothing. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the three durable events, which carry no address.
 
-`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `notifications` (the shipped and delivered notices),
+`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
 ### The split
 
-Each of the three is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/erp-svc`.
+Each of the four is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/opinions-svc`, `cmd/erp-svc`.
 
 | Process | Dials | Notes |
 |---|---|---|
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
+| `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`) | the three admin pages; `cmd/admin-svc/src/main.rs:47-49` |
-| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`; `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs:262-272,312-318` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.
@@ -529,7 +531,7 @@ a boot, in this order:
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in order mail: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns order mail on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many order mails the whole deployment sends in an hour, a whole number from 1; the others wait. Another value fails startup. |
-| `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
+| `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
 
@@ -573,12 +575,14 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
+  | Reviews | `opinions.myReview` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
-  Add `shipping.getMyShipment` only once every gateway, store and shipping process runs the release that has it.
+  Add `shipping.getMyShipment` only once every gateway, store and shipping process runs the release that has it, and
+  `opinions.myReview` only once every gateway and opinions process does.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

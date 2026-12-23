@@ -173,11 +173,11 @@ dispatch in the transaction of the fact, and takes no `requires("webhooks")`. Co
 `modules/lorehub/src/webhook_source.rs` or `modules/review/src/webhook_source.rs`; the recipe and the receiver
 contract are in [webhooks](webhooks.md).
 
-## Shop modules: store, shipping, erp, shop
+## Shop modules: store, shipping, opinions, erp, shop
 
-The real-world shop is a four-module set; setup, order loop and limits are in [shop](shop.md). Entry points:
+The real-world shop is a five-module set; setup, order loop and limits are in [shop](shop.md). Entry points:
 `StoreModule` `modules/store/src/lib.rs:347` (`requires` :378, `register` :382), `ShippingModule`
-`modules/shipping/src/lib.rs:107`, `ErpModule` `modules/erp/src/lib.rs:184`, the storefront app host `demos/shop/src/lib.rs:21`.
+`modules/shipping/src/lib.rs:107`, `OpinionsModule` `modules/opinions/src/lib.rs`, `ErpModule` `modules/erp/src/lib.rs:184`, the storefront app host `demos/shop/src/lib.rs:21`.
 Copy `PaymentProvider` (`modules/store/src/payments.rs:141`) to add a payment provider and `ErpAdapter`
 (`modules/erp/src/adapter.rs:113`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs`). Another module asks for a partial
 refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`); what each answer means is in [shop](shop.md).

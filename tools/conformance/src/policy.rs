@@ -88,6 +88,7 @@ pub fn entries() -> Vec<Entry> {
         mail(),
         match_module(),
         notifications(),
+        opinions(),
         party(),
         rating(),
         review(),
@@ -400,6 +401,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("notifications.markAllRead", "repository", External), Opaque { rationale: "mark_all_read filter, the list's repository filter: bound as a text parameter in an equality predicate (repository = $4) of the UPDATE's own WHERE, which also binds the caller's user_id; it is never persisted, interpolated or echoed, so its length reaches no column" }),
         (key("notifications.markAllRead", "up_to", External), Validated { cap: notificationsapi::MAX_CURSOR_BYTES, basis: "up_to is a Page.newest position, decoded by the SAME notifications::service::decode_cursor notifications.list's cursor row states — User::mark_all_read calls it before the UPDATE, and refuses its empty arm too. The \"notifications mark all read up_to\" CapCase drives User::mark_all_read ITSELF against a pool that cannot connect, on the list case's verdict discrimination: at the cap the value answers the malformed-cursor verdict, over the cap the cap verdict answers first; delete the decode_cursor call and both arms reach the dead store and answer Internal" }),
         (key("notifications.markRead", "notification_id", External), Opaque { rationale: "opaque notification UUID, bound as $1::uuid in the UPDATE's own predicate alongside the caller's user_id; a value that is not a uuid raises 22P02, which notifications::is_invalid_uuid folds into the same 404 an unknown id gets, so it is never persisted, interpolated or echoed" }),
+        (key("opinions.myReview", "product_id", External), Opaque { rationale: "an opaque uuid: opinions::service::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers None for anything else before any statement; a well-formed id is only bound as a lookup parameter and never stored" }),
         (key("party.accept", "invite_id", External), Opaque { rationale: "opaque invite UUID: party::service::uuid_arg answers Status::Invalid for any value that is not a uuid shape before a statement runs, and an accepted value is lowercased and bound as a parameter, never interpolated or echoed" }),
         (key("party.decline", "invite_id", External), Opaque { rationale: "opaque invite UUID: party::service::uuid_arg answers Status::Invalid for any value that is not a uuid shape before a statement runs, and an accepted value is lowercased and bound as a parameter, never interpolated or echoed" }),
         (key("party.invite", "target_handle", External), Validated { cap: accountsapi::MAX_HANDLE_BYTES, basis: "party deliberately owns no second const for this bound: User::invite checks target_handle.len() against accountsapi::MAX_HANDLE_BYTES — the SAME authority accounts::handle_within_cap enforces for Directory::find_by_handle — before the leadership read and before the directory call. The \"party invite target handle\" CapCase drives User::invite ITSELF against a pool that cannot connect, discriminating on status: at the cap the handle passes the guard and the op answers Internal off the dead store, so only the cap's own rejection registers as Invalid" }),
@@ -4981,6 +4983,24 @@ fn storage() -> Entry {
                 Convention::ArgonParity,
                 na("storage performs no password hashing"),
             ),
+        ],
+    }
+}
+
+fn opinions() -> Entry {
+    Entry {
+        module: "opinions",
+        stances: vec![
+            (Convention::EnvValidation, na("opinions reads no environment variable")),
+            (
+                Convention::InputByteCaps,
+                na("opinions.myReview takes only a product id of a fixed uuid shape, and nothing it takes is stored"),
+            ),
+            (
+                Convention::InfraOutage503,
+                na("opinions.myReview reads the module's own tables and calls no other capability"),
+            ),
+            (Convention::ArgonParity, na("opinions performs no password hashing")),
         ],
     }
 }

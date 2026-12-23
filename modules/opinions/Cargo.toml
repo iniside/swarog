@@ -1,0 +1,30 @@
+[package]
+name = "opinions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The opinions impl module: owns schema `opinions` (product reviews, their versions and replies, the
+# purchase checks, daily limits, totals and purge tombstones). An impl crate — no OTHER module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+registry = { workspace = true }
+edge = { workspace = true }
+opsapi = { workspace = true }
+opinionsapi = { workspace = true }
+# The edge register_server face of the opinions contract (its own glue).
+opinionsrpc = { workspace = true }
+# Who received a product is asked of store through its contract.
+storeapi = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

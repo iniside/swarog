@@ -460,6 +460,14 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             vec!["store-svc"],
         ),
         (
+            "opinions-svc",
+            "opinions-svc",
+            8109,
+            Some(9026),
+            None,
+            vec!["store-svc"],
+        ),
+        (
             "erp-svc",
             "erp-svc",
             8108,
@@ -499,6 +507,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "tracker-svc",
                 "store-svc",
                 "shipping-svc",
+                "opinions-svc",
                 "webhooks-svc",
             ],
         ),

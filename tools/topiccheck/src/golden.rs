@@ -402,6 +402,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             shippingapi::delivery_rpc::describe().ops,
         ),
         (
+            "opinionsapi::author_rpc",
+            opinionsapi::author_rpc::route_bindings(),
+            opinionsapi::author_rpc::wire_ops(),
+            opinionsapi::author_rpc::body_shapes(),
+            opinionsapi::author_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),
