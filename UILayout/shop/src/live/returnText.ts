@@ -1,6 +1,7 @@
 export const returnText = {
   en: {
     title: 'Returns',
+    paidPrice: 'A returned piece counts at the price you paid for it, with the code.',
     failed: 'The returns did not load',
     start: 'Return products',
     until: (day: string) => `You can ask for a return until the end of ${day} (UTC).`,
@@ -82,6 +83,7 @@ export const returnText = {
   },
   pl: {
     title: 'Zwroty',
+    paidPrice: 'Zwracana sztuka liczy się po cenie, którą za nią zapłacono z kodem.',
     failed: 'Zwroty się nie wczytały',
     start: 'Zwróć produkty',
     until: (day: string) => `O zwrot można poprosić do końca dnia ${day} (UTC).`,

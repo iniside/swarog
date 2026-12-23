@@ -63,6 +63,7 @@ export function Returns({ order, userId, again }: { order: LiveOrder; userId: st
   return (
     <section aria-label={x.title} className="flex flex-col gap-4 border-t border-line pt-4">
       <h2 className="type-title">{x.title}</h2>
+      {order.code && <p className="type-small text-muted">{x.paidPrice}</p>}
       {failed && <Banner tone="warning" title={x.failed} action={retry} />}
       {data.returns.map((one) => (
         <Return key={one.id} one={one} order={order} userId={userId} changed={changed} moved={moved} />

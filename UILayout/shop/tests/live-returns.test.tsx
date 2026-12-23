@@ -480,3 +480,53 @@ describe('what was refunded in parts', () => {
     expect(document.body.textContent).not.toContain('Refunded from this order');
   });
 });
+
+describe('an order with a promo code', () => {
+  const coded = () =>
+    order({
+      total: 5300,
+      lines_total: 4350,
+      code: { code: 'SPRING10', percent: 10, taken_off: 450 },
+      lines: [
+        { index: 0, product_id: 'a', title: 'Knife', quantity: 2, unit_price: 1800, list_price: 2000 },
+        { index: 1, product_id: 'b', title: 'Sheath', quantity: 1, unit_price: 450, list_price: 500 },
+        { index: 2, product_id: 'c', title: 'Oil', quantity: 1, unit_price: 300, list_price: 300 },
+      ],
+      delivery: { key: 'courier', names: { en: 'Courier' }, price: 950 },
+    });
+  const text = () => document.body.textContent!.replace(/\s/g, ' ');
+  const products = async () => (await screen.findByRole('region', { name: /^(Products|Produkty)$/ })).textContent!.replace(/\s/g, ' ');
+
+  it('shows list prices, one row for the code and the price paid for a lowered piece', async () => {
+    shop({ order: coded() });
+    await open();
+    const shown = await products();
+    expect(shown).toContain('Knife × 2With the code: €18.00 a piece€40.00');
+    expect(shown).toContain('Sheath × 1With the code: €4.50 a piece€5.00');
+    // The code took nothing off this line: it has one price.
+    expect(shown).toContain('Oil × 1€3.00');
+    expect(shown).toContain('Sum of products€48.00');
+    expect(shown).toContain('Code SPRING10: 10% off the products−€4.50');
+    expect(shown).toContain('€9.50');
+    expect(shown).toContain('Total€53.00');
+    expect(await screen.findByText('A returned piece counts at the price you paid for it, with the code.')).toBeTruthy();
+  });
+
+  it.each([
+    ['en', 'Code SPRING10: −€4.50'],
+    ['pl', 'Kod SPRING10: −4,50 €'],
+  ] as const)('names the code in the list of orders in %s', async (lang, told) => {
+    shop({ order: coded() });
+    await open('/account/orders', lang);
+    await waitFor(() => expect(text()).toContain(told));
+  });
+
+  it('says nothing of a code for an order without one', async () => {
+    const server = shop();
+    await open();
+    const shown = await products();
+    expect(shown).toContain('Knife × 2€40.00');
+    await settled(server);
+    expect(text()).not.toMatch(/code/i);
+  });
+});

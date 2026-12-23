@@ -23,8 +23,13 @@ export interface LiveOrder {
   payableUntil?: string;
   /** How long it could still be paid when the server answered, counted on the server's clock. */
   timeLeft?: number;
-  /** `index` is the store's name for the line, which a return asks by; absent from an older server. */
-  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number }[];
+  /**
+   * `index` is the store's name for the line, which a return asks by; absent from an older server.
+   * `unitPrice` is what a piece is paid with; `listPrice`, its price without the order's code.
+   */
+  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number }[];
+  /** The promo code and what it took off `linesTotal`; present only when every line has its `listPrice`. */
+  code?: { code: string; percent: number; takenOff: number };
   /** What was given back by refunds of a part of the order; absent while there is none. */
   refundedInParts?: number;
   /** The sum of the lines. */
@@ -65,7 +70,10 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const { id, number, state, currency, total, payable_until: until } = body;
   const known = STATES.find((name) => name === state);
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
-  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0 }));
+  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price) }));
+  const coded = fields(body.code);
+  const percent = amount(coded.percent);
+  const takenOff = amount(coded.taken_off);
   const delivery = fields(body.delivery);
   const made = time(body.created_at);
   const payable = known === 'pending' && typeof until === 'string';
@@ -80,6 +88,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(payable && { payableUntil: until }),
     ...(Number.isFinite(left) && { timeLeft: left }),
     lines,
+    ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0 } }),

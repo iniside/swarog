@@ -118,6 +118,7 @@ function Row({ order }: { order: LiveOrder }) {
             ))}
           </ul>
           {rest > 0 && <p className="type-small text-muted">{x.moreLines(rest)}</p>}
+          {order.code && <p className="type-small">{x.codeTaken(order.code.code, moneyIn(order.code.takenOff, order.currency))}</p>}
           {order.refundedInParts !== undefined && <p className="type-small font-semibold">{x.refundedPart(moneyIn(order.refundedInParts, order.currency))}</p>}
           {order.payableUntil && <p className="type-small font-semibold">{x.payUntil(date(Date.parse(order.payableUntil)))}</p>}
         </div>

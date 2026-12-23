@@ -309,24 +309,28 @@ function Summary({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
   const { lang, moneyIn } = useI18n();
   const money = (minor: number) => moneyIn(minor, order.currency);
-  const { delivery } = order;
+  const { delivery, code } = order;
   return (
     <section aria-label={x.products} className="flex flex-col gap-3 border-t border-line pt-4">
       <h2 className="type-title">{x.products}</h2>
       <ul className="flex flex-col gap-2">
         {order.lines.map((line, at) => (
           <li key={at} className="flex justify-between gap-4">
-            <span>
-              {line.title} × {line.quantity}
+            <span className="flex flex-col">
+              <span>
+                {line.title} × {line.quantity}
+              </span>
+              {code && line.listPrice! > line.unitPrice && <span className="type-small text-muted">{x.withCode(money(line.unitPrice))}</span>}
             </span>
-            <span className="tabular-nums">{money(line.unitPrice * line.quantity)}</span>
+            <span className="tabular-nums">{money((code ? line.listPrice! : line.unitPrice) * line.quantity)}</span>
           </li>
         ))}
       </ul>
       <OrderSummary
         title={x.summary}
         rows={[
-          { label: x.sum, value: money(order.linesTotal) },
+          { label: x.sum, value: money(order.linesTotal + (code?.takenOff ?? 0)) },
+          ...(code ? [{ label: x.code(code.code, code.percent), value: `−${money(code.takenOff)}` }] : []),
           ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : money(delivery.price) }] : []),
         ]}
         totalLabel={x.total}
