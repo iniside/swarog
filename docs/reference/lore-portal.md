@@ -407,9 +407,9 @@ expires.
   for the anonymous client, so lost access shows up to 60 seconds later; each request still takes the caller's token,
   which loreserver checks, before a 304 as well. An empty file on a remembered address is the exception: it is
   answered without asking loreserver.
-- **Images, audio and video.** `/r/{id}/media/{*path}` serves a file inline only when its extension and its first bytes
-  both say one of PNG, JPEG, GIF, WebP, WAV, MP3, Ogg, MP4 or WebM (`portal/src/media.rs`); anything else, SVG, HTML and
-  PDF among it, is 415. The answer has that type, `nosniff`, `Cross-Origin-Resource-Policy: same-origin` and
+- **Images, audio, video and models.** `/r/{id}/media/{*path}` serves a file inline only when its extension and its
+  first bytes both say one of PNG, JPEG, GIF, WebP, WAV, MP3, Ogg, MP4, WebM or GLB (`portal/src/media.rs`; GLB is
+  `model/gltf-binary`); anything else, SVG, HTML, PDF and `.gltf` among it, is 415. The answer has that type, `nosniff`, `Cross-Origin-Resource-Policy: same-origin` and
   `Content-Security-Policy: default-src 'none'; sandbox`, a 304 and a 416 as well. Rights are checked as for Raw.
 - **Errors.** A repository the user may not read and one that does not exist answer the same "Not found" page; a
   timeout or an unreachable issuer or loreserver answers a retry page. No token or error detail reaches the browser.
@@ -429,8 +429,19 @@ expires.
 
 ## Limits
 
-- The file page shows an image or a player, read at the revision the page shows, for a file the media route serves. An
-  image over 32 MiB and a file whose bytes do not match its name keep the "No preview" box with the reason and Download.
+- The file page shows an image, a player or a 3D model, read at the revision the page shows, for a file the media route
+  serves. An image over 32 MiB and a file whose bytes do not match its name keep the "No preview" box with the reason and
+  Download.
+- **GLB preview.** The page of a `.glb` has a "No preview" box with Download that the viewer script replaces; without
+  script it stays. Only that page loads the script, and the page policy is the one of every page. The script asks only the
+  media address of the file at that revision: the header by ranges, then the whole file. It checks the file before drawing
+  it (`portal/viewer/src/check.ts`) and gives the sizes at which it loads, asks or refuses
+  (`portal/viewer/src/limits.ts`). The server does not look inside the model, and its size has no limit on the route.
+- **The viewer's script.** `portal/viewer/built/viewer.js` is built from `portal/viewer` (`npm ci && npm run build`,
+  committed; `portal/src/viewer_tests.rs` fails when it is stale) and embedded in the binary. It is served at
+  `/assets/viewer.<hash of its bytes>.js` with `Cache-Control: public, max-age=31536000, immutable` and
+  `Vary: Accept-Encoding`, as gzip to who accepts it; the address of another build is 404. Its licence is at
+  `/assets/viewer.LICENSE.txt`, which the script's first line names (`portal/src/assets.rs`).
 - Any other file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
   metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; content not stored in
   a form the portal can preview (Oodle, or obliterated) shows "cannot preview".

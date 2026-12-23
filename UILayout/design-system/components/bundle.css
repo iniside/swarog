@@ -606,11 +606,15 @@ body.annot .annot-legend {
 .adiff .thumb.after { background: linear-gradient(160deg, #3a2a1c 0%, #6b4a2c 40%, #d9b98a 41%, #f2e3c8 62%, #c46b2c 63%, #a88a64 100%); }
 .adiff .lbl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin-bottom: 8px; }
 .adiff dl.props { font-size: 12.5px; }
-.asset { display: grid; grid-template-columns: 520px 1fr; }
+.asset { display: grid; grid-template-columns: minmax(0, 520px) minmax(220px, 1fr); }
 .asset-prev { height: 300px; border-right: 1px solid var(--border); background: linear-gradient(160deg, #1c2a3a 0%, #2c4560 45%, #b7c9d9 46%, #e6eef5 70%, #8aa3b8 100%); position: relative; }
 .asset-prev .cap { position: absolute; left: 12px; bottom: 10px; font-size: 11.5px; color: #fff; background: rgba(0,0,0,.5); padding: 3px 8px; border-radius: var(--radius-sm); }
 .asset-prev .kind { position: absolute; left: 12px; top: 10px; font-size: 11.5px; color: #fff; background: rgba(0,0,0,.5); padding: 3px 8px; border-radius: var(--radius-sm); font-family: var(--font-mono); }
-.asset-info { padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; }
+.asset-info { padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .asset { grid-template-columns: minmax(0, 1fr); }
+  .asset > :first-child { border-right: 0 !important; border-bottom: 1px solid var(--border) !important; }
+}
 .lockbox { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; align-items: center; gap: 12px; box-shadow: inset 0 1px 0 var(--edge-highlight); }
 .lockbox.mine { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .lockbox.other { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, transparent); }

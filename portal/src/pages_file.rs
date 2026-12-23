@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use crate::assets;
 use crate::file_types;
 use crate::gateway::{is_mine, Lock};
 use crate::lore::Tree;
@@ -157,6 +158,8 @@ pub(crate) struct FileAssetPage {
 pub(crate) struct MediaView {
     kind: Kind,
     src: String,
+    /// The script that draws a model; none for the other kinds.
+    viewer: Option<&'static str>,
 }
 
 /// What an asset page draws of its file.
@@ -251,7 +254,7 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
     }
 }
 
-/// The asset file page: the image, the player or neither, metadata and the lock state; no lock state on a page pinned
+/// The asset file page: the image, the player, the model's box or none of them, metadata and the lock state; no lock state on a page pinned
 /// to a revision.
 pub(crate) fn file_asset(input: FileInput<'_>, asset: Asset<'_>, lock: Option<LockView>) -> FileAssetPage {
     let (crumbs, name, history, last) = input.parts();
@@ -260,7 +263,8 @@ pub(crate) fn file_asset(input: FileInput<'_>, asset: Asset<'_>, lock: Option<Lo
         Asset::Media(format, revision) => {
             let src = media_link(&input.repo, input.path, revision);
             let kind = format.kind();
-            (Some(MediaView { kind, src }), type_name.to_string(), true)
+            let viewer = (kind == Kind::Model).then(assets::viewer_path);
+            (Some(MediaView { kind, src, viewer }), type_name.to_string(), true)
         }
         Asset::Hidden { reason, served } => (None, format!("{type_name} · {reason}"), served),
     };

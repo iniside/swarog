@@ -118,7 +118,7 @@ pub(super) async fn file(
     answer(&portal, session.as_deref(), built).await
 }
 
-/// The file's text, or what its page draws instead. A file named as an image, audio or video is never read as text:
+/// The file's text, or what its page draws instead. A file named as one of [`Format`]'s is never read as text:
 /// its root and first leaf say whether it is shown.
 async fn shown<'a>(
     opened: &Opened<'_>,

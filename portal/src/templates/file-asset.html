@@ -17,13 +17,24 @@
       <div class="stack">
         <div class="panel">
           <div class="asset">
-            {%- if media %}
+            {%- if media and media.kind == "model" %}
+            <div class="asset-prev" data-glb-viewer data-src="{{ media.src }}"{% if download %} data-download="{{ download }}"{% endif %} data-name="{{ name }}">
+              <span class="kind">{{ kind }}</span>
+              <div style="position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap">
+                <span class="cap" style="position: static">No preview. The 3D preview needs JavaScript.</span>
+                {%- if download %}
+                <a class="btn sm" href="{{ download }}" style="margin-left: auto">Download</a>
+                {%- endif %}
+              </div>
+            </div>
+            <script type="module" src="{{ media.viewer }}"></script>
+            {%- elif media %}
             <div style="display: grid; place-items: center; padding: 16px; min-width: 0; border-right: 1px solid var(--border)">
               {%- if media.kind == "image" %}
               <img src="{{ media.src }}" alt="{{ name }} {% if repo.revision is none %}on {{ repo.branch }}{% else %}at rev:{{ repo.revision }}{% endif %}" loading="lazy" style="max-width: 100%; height: auto; display: block; margin: 0 auto; border: 1px solid var(--border); border-radius: var(--radius)">
               {%- elif media.kind == "audio" %}
               <audio controls preload="metadata" src="{{ media.src }}" style="width: 100%" aria-label="{{ name }}"></audio>
-              {%- else %}
+              {%- elif media.kind == "video" %}
               <video controls preload="metadata" src="{{ media.src }}" style="width: 100%; max-height: 420px; background: #000" aria-label="{{ name }}"></video>
               {%- endif %}
             </div>

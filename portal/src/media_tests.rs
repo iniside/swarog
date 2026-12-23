@@ -18,6 +18,7 @@ pub(crate) const SAMPLES: &[(Format, &[&str], &[u8])] = &[
         &["webm"],
         b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\x82\x84webm\x42\x87\x81\x04",
     ),
+    (Format::Glb, &["glb"], b"glTF\x02\0\0\0\x0c\0\0\0"),
 ];
 
 #[test]
@@ -37,6 +38,7 @@ fn a_file_is_shown_only_when_its_name_and_its_first_bytes_say_one_format() {
         }
     }
     for name in [
+        "a.gltf",
         "a.svg",
         "a.html",
         "a.pdf",
@@ -97,7 +99,7 @@ fn an_image_is_shown_up_to_32_mib_and_the_others_at_any_size() {
         let more = format.check(bytes, (32 << 20) + 1);
         match format.kind() {
             Kind::Image => assert_eq!(more, Err(Hidden::TooLarge), "{format:?}"),
-            Kind::Audio | Kind::Video => assert_eq!(more, Ok(()), "{format:?}"),
+            Kind::Audio | Kind::Video | Kind::Model => assert_eq!(more, Ok(()), "{format:?}"),
         }
     }
 }

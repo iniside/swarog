@@ -37,6 +37,8 @@ planmarkdown = { workspace = true }
 pathpatterns = { workspace = true }
 # A file lock's resource hash, as Lore's CLI builds it (`lore::locks`).
 blake3 = { workspace = true }
+# The model viewer's script, compressed for browsers that take gzip.
+flate2 = { workspace = true }
 minijinja = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }

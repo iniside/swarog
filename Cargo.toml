@@ -430,6 +430,8 @@ minijinja = "2"
 # blocks and standard Zstd frames, the two codecs loreserver stores content with.
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 ruzstd = "0.9"
+# Gzip of the portal's model viewer, made once from the embedded file.
+flate2 = "1"
 
 # The Lore portal renders a folder's README.md (D9); the HTML writer only, no CLI or SIMD features.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

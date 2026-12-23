@@ -94,6 +94,7 @@ async fn each_format_is_served_with_its_type_under_the_policy_of_its_own() {
         "audio/ogg",
         "video/mp4",
         "video/webm",
+        "model/gltf-binary",
     ];
     for ((_, extensions, content), kind) in SAMPLES.iter().zip(types) {
         let name = format!("a.{}", extensions[0].to_uppercase());
@@ -328,7 +329,7 @@ async fn the_page_draws_an_image_or_a_player_at_the_revision_it_shows() {
     let fake = pinnable();
     let (app, session) = portal(&issuer, &fake).await;
     let (old, tip) = (hex(b"old"), hex(&[1; 32]));
-    let labels = ["PNG", "JPEG", "GIF", "WebP", "WAV", "MP3", "Ogg", "MP4", "WebM"];
+    let labels = ["PNG", "JPEG", "GIF", "WebP", "WAV", "MP3", "Ogg", "MP4", "WebM", "GLB"];
     for ((format, extensions, content), label) in SAMPLES.iter().zip(labels) {
         let name = format!("a.{}", extensions[0]);
         let file = stored(&fake, &name, content);
@@ -345,13 +346,19 @@ async fn the_page_draws_an_image_or_a_player_at_the_revision_it_shows() {
                 Kind::Image => (format!(r#"<img src="{src}" alt="{alt}""#), "image"),
                 Kind::Audio => (format!(r#"<audio controls preload="metadata" src="{src}""#), "audio"),
                 Kind::Video => (format!(r#"<video controls preload="metadata" src="{src}""#), "video"),
+                Kind::Model => (format!(r#"data-glb-viewer data-src="{src}""#), "3D model"),
             };
             assert!(body.contains(&drawn), "{drawn}: {body}");
             assert!(
                 body.contains(&format!(r#"<div class="muted small">{label} {kind}</div>"#)),
                 "{body}"
             );
-            assert!(!body.contains("No preview") && !body.contains(" autoplay"), "{body}");
+            // A model's box says "No preview" until its script draws; no other kind has the box or the script.
+            let model = format.kind() == Kind::Model;
+            assert_eq!(body.contains("No preview"), model, "{body}");
+            assert_eq!(body.contains(r#"<script type="module""#), model, "{body}");
+            assert_eq!(body.contains("<video"), format.kind() == Kind::Video, "{body}");
+            assert!(!body.contains(" autoplay"), "{body}");
             assert!(body.contains(&format!("/r/{REPO}/download/{name}")), "{body}");
             assert_eq!(
                 body.contains("Not locked"),
@@ -361,8 +368,8 @@ async fn the_page_draws_an_image_or_a_player_at_the_revision_it_shows() {
         }
     }
     let branch = "?branch=feat%2Fx";
-    let (_, body) = page(&app, &format!("/r/{REPO}/blob/a.webm{branch}"), &session).await;
-    let src = format!("/media/a.webm?rev={}&branch=feat%2Fx\"", hex(b"feature-tip"));
+    let (_, body) = page(&app, &format!("/r/{REPO}/blob/a.glb{branch}"), &session).await;
+    let src = format!("/media/a.glb?rev={}&branch=feat%2Fx\"", hex(b"feature-tip"));
     assert!(unescaped(&body).contains(&src), "{body}");
 }
 
@@ -425,6 +432,138 @@ async fn images_and_the_other_transfers_have_places_of_their_own() {
             assert_eq!(status(path).await, others, "{path}");
         }
     }
+}
+
+const GLB: &[u8] = SAMPLES[9].2;
+
+#[tokio::test]
+async fn a_model_is_served_by_ranges_past_the_image_limit_as_the_viewer_asks() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(Vec::new());
+    let size = 3 * MAX_IMAGE;
+    holding(&fake, vec![padded(&fake, "a.glb", GLB, size)]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let path = format!("/r/{REPO}/media/a.glb");
+    let head = ask(
+        &app,
+        Method::HEAD,
+        &path,
+        Some(&session),
+        &[("accept-encoding", "gzip")],
+    )
+    .await;
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(text_of(head.headers(), header::CONTENT_TYPE), Some("model/gltf-binary"));
+    assert_eq!(
+        text_of(head.headers(), header::CONTENT_LENGTH),
+        Some(size.to_string().as_str())
+    );
+    assert_eq!(head.headers().get(header::CONTENT_ENCODING), None);
+    assert_inline(head.headers(), "a model's head");
+    let tag = head.headers()[header::ETAG].clone();
+    assert!(body_of(head).await.is_empty());
+    let headers = [("range", "bytes=0-11"), ("accept-encoding", "gzip")];
+    let part = ask(&app, Method::GET, &path, Some(&session), &headers).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    let shown = format!("bytes 0-11/{size}");
+    assert_eq!(text_of(part.headers(), header::CONTENT_RANGE), Some(shown.as_str()));
+    assert_eq!(part.headers()[header::ETAG], tag);
+    assert_eq!(part.headers().get(header::CONTENT_ENCODING), None);
+    assert_eq!(body_of(part).await, GLB[..12]);
+}
+
+#[tokio::test]
+async fn only_the_page_of_a_real_model_has_the_viewer() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(Vec::new());
+    let files = vec![
+        stored(&fake, "real.glb", GLB),
+        stored(&fake, "picture.glb", PNG),
+        stored(&fake, "empty.glb", b""),
+        stored(&fake, "model.png", GLB),
+        stored(&fake, "scene.gltf", b"{\"asset\":{\"version\":\"2.0\"}}"),
+        stored(&fake, "a.png", PNG),
+    ];
+    holding(&fake, files);
+    tip(&fake);
+    let (app, session) = portal(&issuer, &fake).await;
+    let script = format!(
+        r#"<script type="module" src="{}"></script>"#,
+        crate::assets::viewer_path()
+    );
+    let rev = hex(&[1; 32]);
+
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/real.glb"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = unescaped(&body);
+    let expected = format!(
+        r#"<div class="asset-prev" data-glb-viewer data-src="/r/{REPO}/media/real.glb?rev={rev}" data-download="/r/{REPO}/download/real.glb" data-name="real.glb">"#
+    );
+    assert!(body.contains(&expected), "{expected}: {body}");
+    assert_eq!(body.matches(&script).count(), 1, "{body}");
+    // Without script the box stands as it is.
+    assert!(body.contains("No preview. The 3D preview needs JavaScript."), "{body}");
+    let download = format!(r#"<a class="btn sm" href="/r/{REPO}/download/real.glb" style="margin-left: auto">"#);
+    assert!(body.contains(&download) && body.contains("GLB 3D model"), "{body}");
+    assert!(
+        !body.contains("<video") && !body.contains("<audio") && !body.contains("<img "),
+        "{body}"
+    );
+
+    // The page policy is the one of every other page.
+    let policy = async |name: &str| {
+        let path = format!("/r/{REPO}/blob/{name}");
+        let answer = ask(&app, Method::GET, &path, Some(&session), &[]).await;
+        answer.headers()[header::CONTENT_SECURITY_POLICY].clone()
+    };
+    assert_eq!(policy("real.glb").await, policy("a.png").await);
+
+    for name in ["picture.glb", "empty.glb", "model.png", "scene.gltf", "a.png"] {
+        let (status, body) = page(&app, &format!("/r/{REPO}/blob/{name}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+        assert!(
+            !body.contains("data-glb-viewer") && !body.contains(r#"<script type="module""#),
+            "{name}: {body}"
+        );
+        if name.ends_with(".gltf") {
+            assert!(body.contains("asset") && !body.contains("No preview"), "{name}: {body}");
+        }
+    }
+    for name in ["picture.glb", "empty.glb", "model.png", "scene.gltf"] {
+        let path = format!("/r/{REPO}/media/{name}");
+        let answer = ask(&app, Method::GET, &path, Some(&session), &[]).await;
+        assert_eq!(answer.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE, "{name}");
+    }
+    let (_, body) = page(&app, &format!("/r/{REPO}/blob/picture.glb"), &session).await;
+    assert!(
+        body.contains("GLB 3D model · the content is not what the name says"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_model_is_read_only_by_who_may_read_the_repository() {
+    let issuer = FakeIssuer::start().await;
+    let fake = shared();
+    holding(&fake, vec![stored(&fake, "a.glb", GLB)]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let private = format!("/r/{PRIVATE}/media/a.glb");
+    let answer = ask(&app, Method::GET, &private, Some(&session), &[]).await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND, "no access");
+
+    let (visitor, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
+    let public = ask(&visitor, Method::GET, &format!("/r/{SHARED}/media/a.glb"), None, &[]).await;
+    assert_eq!(public.status(), StatusCode::OK);
+    assert_eq!(body_of(public).await, GLB);
+    let answer = ask(&visitor, Method::GET, &private, None, &[]).await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    let page = ask(&visitor, Method::GET, &format!("/r/{SHARED}/blob/a.glb"), None, &[]).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let body = unescaped(&String::from_utf8(body_of(page).await).unwrap());
+    assert!(
+        body.contains("data-glb-viewer") && body.contains(crate::assets::viewer_path()),
+        "{body}"
+    );
 }
 
 /// Over real connections, with the portal's own limits.

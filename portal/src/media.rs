@@ -1,6 +1,6 @@
-//! The images, audio and video the portal shows in its pages (D6 and D7 of the plan `large-files-media-preview`): the
-//! formats, what a file must be to be shown as one, and the policy its bytes are served under. The media route and
-//! the file page both decide by [`Format::of_name`] and [`Format::check`].
+//! The images, audio, video and 3D models the portal shows in its pages: the formats, what a file must be to be shown
+//! as one, and the policy its bytes are served under. The media route and the file page both decide by
+//! [`Format::of_name`] and [`Format::check`].
 
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue};
 use serde::Serialize;
@@ -14,7 +14,7 @@ pub(crate) const MAX_IMAGE: u64 = 32 << 20;
 /// its own.
 const POLICY: &str = "default-src 'none'; sandbox";
 
-/// A format browsers show. SVG, HTML and PDF are none: they hold script or draw as a page.
+/// A format the portal shows. SVG, HTML and PDF are none: they hold script or draw as a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
     Png,
@@ -26,6 +26,7 @@ pub(crate) enum Format {
     Ogg,
     Mp4,
     WebM,
+    Glb,
 }
 
 /// The element that shows a format.
@@ -35,6 +36,8 @@ pub(crate) enum Kind {
     Image,
     Audio,
     Video,
+    /// Drawn by the viewer script ([`crate::assets::viewer_path`]).
+    Model,
 }
 
 /// Why a file whose name says a [`Format`] is not shown.
@@ -67,6 +70,7 @@ impl Format {
             "ogg" => Format::Ogg,
             "mp4" => Format::Mp4,
             "webm" => Format::WebM,
+            "glb" => Format::Glb,
             _ => return None,
         })
     }
@@ -84,6 +88,7 @@ impl Format {
             [b'O', b'g', b'g', b'S', 0, ..] => Format::Ogg,
             [_, _, _, _, b'f', b't', b'y', b'p', ..] => Format::Mp4,
             [0x1a, 0x45, 0xdf, 0xa3, header @ ..] if is_webm(header) => Format::WebM,
+            [b'g', b'l', b'T', b'F', ..] => Format::Glb,
             _ => return None,
         })
     }
@@ -93,6 +98,7 @@ impl Format {
             Format::Png | Format::Jpeg | Format::Gif | Format::WebP => Kind::Image,
             Format::Wav | Format::Mp3 | Format::Ogg => Kind::Audio,
             Format::Mp4 | Format::WebM => Kind::Video,
+            Format::Glb => Kind::Model,
         }
     }
 
@@ -107,6 +113,7 @@ impl Format {
             Format::Ogg => "audio/ogg",
             Format::Mp4 => "video/mp4",
             Format::WebM => "video/webm",
+            Format::Glb => "model/gltf-binary",
         }
     }
 
