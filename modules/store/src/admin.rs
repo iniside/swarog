@@ -32,10 +32,13 @@ mod families;
 mod orders;
 #[path = "admin_products.rs"]
 mod products;
+#[path = "admin_refunds.rs"]
+mod refunds;
 use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
+use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
 
 const MODULE: &str = "store";
 const SECTION: &str = "shop";
@@ -331,7 +334,7 @@ pub(crate) fn manifest() -> Manifest {
                 "Orders",
                 "Orders, the attention queue and refunds by payment ref.",
                 Vec::new(),
-                &[ORDERS, MISMATCHES, REFUNDS],
+                &[ORDERS, PARTIALS, MISMATCHES, REFUNDS],
                 &[],
             ),
             page(
@@ -367,6 +370,10 @@ pub(crate) fn manifest() -> Manifest {
                 "Families and shop texts",
             ),
             contribution(ORDERS, Point::Page(ORDERS_PAGE.to_string()), 10, "Orders"),
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(PARTIALS, Point::Page(ORDERS_PAGE.to_string()), 15, "Partial refunds")
+            },
             contribution(
                 MISMATCHES,
                 Point::Page(ORDERS_PAGE.to_string()),
@@ -484,6 +491,7 @@ pub(crate) fn manifest() -> Manifest {
         ]
         .into_iter()
         .chain(delivery_actions())
+        .chain(refund_actions())
         .collect(),
         search: Vec::new(),
         writes: true,
@@ -702,6 +710,7 @@ impl Provider for StoreAdmin {
             PRODUCTS => self.products(&req).await,
             FAMILIES => self.families(&req).await,
             ORDERS => self.orders(&req).await,
+            PARTIALS => self.partial_refunds(&req).await,
             MISMATCHES => self.mismatches().await,
             REFUNDS => self.refunds().await,
             DELIVERY => self.delivery_methods().await,
@@ -735,6 +744,9 @@ impl Provider for StoreAdmin {
                 Ok(done(format!("Refund of {payment_ref} requested")))
             }
             REFUND_BY_REF => self.refund_by_ref(&req).await,
+            REFUND_AMOUNT => self.refund_amount(&req).await,
+            LOOK_UP_REFUND => self.look_up_refund(req.item.as_deref()).await,
+            SETTLE_PROBLEMS => self.settle_problems(&req).await,
             NEW_DELIVERY => self.new_delivery(&req).await,
             EDIT_DELIVERY => self.edit_delivery(&req).await,
             SET_SECRET => self.set_secret(&req).await,
@@ -748,6 +760,11 @@ impl Provider for StoreAdmin {
         match req.action.as_str() {
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
+            REFUND_AMOUNT => self.refund_amount_form(req.item.as_deref()).await.map(Then::Form),
+            SETTLE_PROBLEMS => self
+                .settle_problems_form(order_item(req.item.as_deref())?)
+                .await
+                .map(Then::Form),
             REFUND => {
                 let order_id = order_item(req.item.as_deref())?;
                 let target = self.refund_target(order_id).await?;
@@ -765,4 +782,4 @@ impl Provider for StoreAdmin {
 
 #[cfg(test)]
 #[path = "admin_tests.rs"]
-mod tests;
+pub(crate) mod tests;

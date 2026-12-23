@@ -726,7 +726,7 @@ async fn parking_a_whole_refund_waits_for_the_order_so_its_flag_is_not_lost() {
     let parking = tokio::spawn(async move { svc.record_job(&job, JobOutcome::Park("refused".into())).await });
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!parking.is_finished(), "the parking waits for the order");
-    crate::partial_refunds::settle_attention_on(&mut settling, &o.id)
+    crate::refund_problems::settle_attention_on(&mut settling, &o.id)
         .await
         .unwrap();
     settling.commit().await.unwrap();

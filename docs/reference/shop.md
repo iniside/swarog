@@ -238,7 +238,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 | Price, currency | minor units, tax included, 0 to 1,000,000,000; an ISO 4217 code |
 | Free from | optional, minor units, at least 1; empty is never free |
 | Estimated days | 0 to 90, counted from the payment |
-| ERP product | 128 bytes: the reference of the ERP product the delivery is sold as. A method with a price above zero is not switched on without one. No public read answers it |
+| ERP product | 128 bytes: the reference of the ERP product the delivery is sold as. A method with a price above zero is not switched on without one. While a method names it, on or off, the shop does not show or sell it as goods. No public read answers it |
 | On | a new method starts switched off |
 
 - **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
@@ -384,10 +384,13 @@ or raises an attention row when the picking is already done. A refund that fails
 `refund_failed`.
 
 A partial refund is a row of `store.partial_refunds` with its own key, beside the refund queue
-(`modules/store/src/partial_refunds.rs`). Another module asks for one through `PartialRefunds`; none does yet. Under the
+(`modules/store/src/partial_refunds.rs`). Another module asks for one through `PartialRefunds`, an operator on the Orders
+page (below). Under the
 order's lock the store keeps what was asked for and made within the paid total, the bought pieces and the delivery price;
 only a failed one gives its part back. A whole refund and a partial one exclude each other: every request for a whole
 refund, `STORE_AUTO_REFUND_AFTER` included, goes through `store.queue_refund`, which refuses while a partial one stands.
+One case is let through: a whole refund that is parked beside a part the provider made. The provider cannot hold both, so the rest
+is refunded as an amount (`store.standing_whole_refund`).
 A mismatched payment's refund is outside this rule. A chargeback fails the partial refunds not sent yet and sets
 `refund_failed` while one that may have been sent has no known outcome.
 
@@ -441,6 +444,18 @@ refund made in the provider's dashboard then refunds the order at once. The repo
 A whole refund requested after an accepted partial one failed goes the same way: its job stays open until the lookup
 shows the money returned, and parks with `refund_failed` when eight attempts did not show it. The `fake` and `stripe`
 providers make partial refunds ([store-stripe](store-stripe.md), Partial refunds).
+
+**On the Orders page** (`modules/store/src/admin_refunds.rs`, role operator or admin) the panel "Partial refunds" lists them, parked ones
+first, and finds them by order id or number:
+
+- *Refund an amount…*, on the newest refund of an order with something left. It names no products. The key is the id of the open form, so
+  a form sent twice is one refund. A refusal ends the form, because its key stays refused; a new form has a new key.
+- *Look up at the provider*, on a parked refund. It sends nothing.
+- *Refund problem handled…*, on an order with `refund_failed` in the queue. The form shows what is open (`store.open_refund_problems`,
+  `modules/store/src/refund_problems.rs`) and takes a note of at most 500 bytes, kept in `store.refund_settlements` and shown on the order.
+  It clears the flag and nothing else: a parked refund keeps its amount taken. A problem that changes later sets the flag again.
+
+A parked refund of a whole payment becomes `done` when the payment was returned another way.
 
 **Upgrade order.** A store process from before partial refunds queues a whole refund without looking for a partial one.
 All store processes are upgraded before anything can ask for a partial refund: an older one also records an outcome without its event.

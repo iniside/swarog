@@ -3,14 +3,14 @@ use std::time::Duration;
 use bus::AnyTx;
 use opsapi::Error;
 use sqlx::PgConnection;
-use storeapi::AttentionReason;
 use storeevents::RefundReason;
 
 use crate::order_read::event_lines_on;
-use crate::orders::{flag_on, VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
+use crate::orders::{VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
 use crate::partial_refund_worker::lock_order_on;
-use crate::partial_refunds::{settle_attention_on, stop_for_chargeback_on};
+use crate::partial_refunds::stop_for_chargeback_on;
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
+use crate::refund_problems::settle_attention_on;
 use crate::returned_payments::in_parts_on;
 use crate::service::{internal, Service};
 
@@ -421,7 +421,7 @@ impl Service {
             .rows_affected()
             == 1;
         if won && state == "parked" && job.kind == "refund" {
-            flag_on(&mut tx, &job.order_id, AttentionReason::RefundFailed).await?;
+            settle_attention_on(&mut tx, &job.order_id).await?;
         }
         tx.commit().await.map_err(internal)
     }
@@ -451,7 +451,7 @@ impl Service {
 
     /// The one refund and chargeback transition of a whole payment: emits `store.order_refunded` at most once per
     /// `(order, reason)` and releases the order's committed lines. `outside` is what a lookup of the payment's
-    /// refunds, recorded in this transaction, found returned outside the store's partial refunds.
+    /// refunds, recorded in the transaction before this one, found returned outside the store's partial refunds.
     pub(crate) async fn apply_looked_up_on(
         &self,
         conn: &mut PgConnection,
@@ -481,6 +481,7 @@ impl Service {
                 .await
                 .map_err(internal)?;
             if cleared {
+                settle_attention_on(conn, &fact.order_id).await?;
                 return Ok(ReversalOutcome::NotThisPayment);
             }
         }

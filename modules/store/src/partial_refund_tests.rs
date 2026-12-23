@@ -106,6 +106,7 @@ pub(crate) async fn done_with(pool: &PgPool, order_id: &str) {
         "DELETE FROM store.partial_refunds WHERE order_id = $1",
         "DELETE FROM store.partial_refund_refusals WHERE order_id = $1",
         "DELETE FROM store.returned_payments WHERE order_id = $1",
+        "DELETE FROM store.refund_settlements WHERE order_id = $1",
         "DELETE FROM store.fake_partial_refunds WHERE session_id IN \
          (SELECT id FROM store.fake_sessions WHERE order_id = $1)",
         "DELETE FROM store.payment_jobs WHERE order_id = $1",

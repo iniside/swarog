@@ -11,10 +11,11 @@ use opsapi::Error;
 use sqlx::PgConnection;
 
 use crate::partial_refund_events::tell_settled_on;
-use crate::partial_refunds::{parse_state, settle_attention_on, PartialRefund, PartialRefundState};
+use crate::partial_refunds::{parse_state, PartialRefund, PartialRefundState};
 use crate::payments::{
     PartRefusal, PaymentProvider, ProviderError, ProviderRefund, RefundQuery, RefundRequest, RefundStanding,
 };
+use crate::refund_problems::settle_attention_on;
 use crate::refunds::{backoff_secs, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 
@@ -47,9 +48,7 @@ RETURNING r.id, r.order_id, r.provider, r.payment_ref, r.lines_amount + r.delive
 
 pub(crate) const LOCK_ORDER_SQL: &str = "SELECT state FROM store.orders WHERE id = $1 FOR NO KEY UPDATE";
 
-const WHOLE_OPEN_SQL: &str = "\
-SELECT EXISTS (SELECT 1 FROM store.payment_jobs \
-                WHERE kind = 'refund' AND provider = $1 AND ref = $2 AND state <> 'done')";
+const WHOLE_OPEN_SQL: &str = "SELECT COALESCE(store.standing_whole_refund($1, $2) <> 'done', false)";
 
 /// When each refund was last marked as sent, right before its request.
 pub(crate) const REFUND_SENDS_DDL: &str = r#"
@@ -505,13 +504,6 @@ impl Service {
 
     /// Looks a parked refund up again and records what the provider says. It never sends: a refund the provider
     /// surely does not hold, once no request can still be on its way, is failed and frees its part.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only the tests look a parked refund up; the store has no operation for it"
-        )
-    )]
     pub(crate) async fn look_up_parked_refund(&self, refund_id: &str) -> Result<PartialRefund, Error> {
         let row: Option<ClaimTuple> = sqlx::query_as(CLAIM_PARKED_SQL)
             .bind(refund_id)

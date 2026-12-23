@@ -9,8 +9,8 @@ use storeevents::RefundReason;
 
 use crate::orders::LOCK_ORDER_PRODUCTS_SQL;
 use crate::partial_refund_worker::{lock_order_on, looked_up, record_standing_on, take_back_on, REFUND_LEASE};
-use crate::partial_refunds::settle_attention_on;
 use crate::payments::{made_once, ProviderRefund, RefundStanding, VerifiedReversal};
+use crate::refund_problems::settle_attention_on;
 use crate::refunds::{backoff_secs, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 

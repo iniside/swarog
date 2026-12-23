@@ -41,6 +41,7 @@ mod product_check;
 mod providers;
 mod received;
 mod reconcile;
+mod refund_problems;
 mod refunds;
 mod return_url;
 mod returned_payments;
@@ -430,6 +431,8 @@ impl Module for StoreModule {
             .sql(partial_refund_worker::REFUND_SENDS_DDL)
             .sql(returned_payments::RETURNED_PAYMENTS_DDL)
             .sql(fake_parts::FAKE_PARTS_DDL)
+            .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
+            .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
             .sql(refunds::REFUND_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
@@ -485,6 +488,10 @@ impl Module for StoreModule {
             .index(
                 "store.payment_jobs_due_idx",
                 "CREATE INDEX payment_jobs_due_idx ON store.payment_jobs (next_attempt_at) WHERE state = 'pending'",
+            )
+            .index(
+                "store.payment_jobs_refund_order_idx",
+                "CREATE INDEX payment_jobs_refund_order_idx ON store.payment_jobs (order_id) WHERE kind = 'refund'",
             )
             .index(
                 "store.partial_refunds_order_idx",

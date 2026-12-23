@@ -154,7 +154,8 @@ fn method_form(current: Option<&StoredMethod>) -> FormSpec {
             required: false,
             mono: true,
             help: Some(
-                "Reference of the ERP product the delivery is sold as. A method with a price needs one to be on."
+                "Reference of the ERP product the delivery is sold as. A method with a price needs one to be on. While a \
+                 method names a product, on or off, the shop does not show or sell it as goods."
                     .to_string(),
             ),
             ..line("erp_ref", "ERP product", now.and_then(|m| m.erp_ref.clone()))

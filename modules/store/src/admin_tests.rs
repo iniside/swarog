@@ -12,7 +12,7 @@ use crate::order_tests::{cleanup, fed_product, line, paid_order, user, wired};
 use crate::secret_tests::{kek, KEK_A};
 use crate::tests::{unique, DB_LOCK};
 
-fn call(action: &str, item: Option<&str>, input: &[(&str, &str)]) -> InvokeCall {
+pub(crate) fn call(action: &str, item: Option<&str>, input: &[(&str, &str)]) -> InvokeCall {
     InvokeCall {
         module: MODULE.into(),
         action: action.into(),
@@ -27,7 +27,7 @@ fn call(action: &str, item: Option<&str>, input: &[(&str, &str)]) -> InvokeCall 
     }
 }
 
-fn prepare_call(action: &str, item: &str) -> PrepareCall {
+pub(crate) fn prepare_call(action: &str, item: &str) -> PrepareCall {
     PrepareCall {
         module: MODULE.into(),
         action: action.into(),
@@ -38,7 +38,7 @@ fn prepare_call(action: &str, item: &str) -> PrepareCall {
     }
 }
 
-fn query(contribution: &str, search: Option<&str>, queue_state: Option<&str>) -> PanelQuery {
+pub(crate) fn query(contribution: &str, search: Option<&str>, queue_state: Option<&str>) -> PanelQuery {
     PanelQuery {
         module: MODULE.into(),
         contribution: contribution.into(),
@@ -53,7 +53,7 @@ fn query(contribution: &str, search: Option<&str>, queue_state: Option<&str>) ->
     }
 }
 
-fn admin(svc: &Arc<Service>, pool: &PgPool, kek: Option<Kek>) -> StoreAdmin {
+pub(crate) fn admin(svc: &Arc<Service>, pool: &PgPool, kek: Option<Kek>) -> StoreAdmin {
     StoreAdmin::new(
         svc.clone(),
         Arc::new(FakeProvider::unkeyed(pool.clone(), "")),
@@ -62,7 +62,7 @@ fn admin(svc: &Arc<Service>, pool: &PgPool, kek: Option<Kek>) -> StoreAdmin {
     )
 }
 
-fn table(body: PanelBody) -> DataTable {
+pub(crate) fn table(body: PanelBody) -> DataTable {
     match body.primitive {
         Primitive::DataTable(t) => t,
         other => panic!("expected a data table, got {other:?}"),
@@ -78,7 +78,7 @@ async fn refund_jobs(pool: &PgPool, provider: &str, payment_ref: &str) -> i64 {
         .unwrap()
 }
 
-async fn payment_ref_of(pool: &PgPool, order_id: &str) -> String {
+pub(crate) async fn payment_ref_of(pool: &PgPool, order_id: &str) -> String {
     sqlx::query_scalar("SELECT payment_ref FROM store.orders WHERE id = $1")
         .bind(order_id)
         .fetch_one(pool)
@@ -86,7 +86,7 @@ async fn payment_ref_of(pool: &PgPool, order_id: &str) -> String {
         .unwrap()
 }
 
-async fn pending_order(svc: &Service, pool: &PgPool) -> String {
+pub(crate) async fn pending_order(svc: &Service, pool: &PgPool) -> String {
     let (p, _) = fed_product(svc, pool, &unique("f"), 5).await;
     svc.start_checkout(user(), vec![line(&p, 1)], unique("k-"))
         .await
@@ -94,7 +94,7 @@ async fn pending_order(svc: &Service, pool: &PgPool) -> String {
         .id
 }
 
-async fn mismatch(pool: &PgPool, order_id: &str) -> String {
+pub(crate) async fn mismatch(pool: &PgPool, order_id: &str) -> String {
     let payment_ref = unique("fp_m");
     sqlx::query(
         "INSERT INTO store.payment_mismatches (provider, payment_ref, order_id, amount, currency) \

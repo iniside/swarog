@@ -1,5 +1,6 @@
 //! The Orders page: the queue, the payment mismatches, the refund history and the refund actions.
 
+use super::refunds::ORDER_KIND;
 use super::*;
 
 /// The payment a refund of an order takes: the order's own payment while it is paid, else
@@ -106,7 +107,10 @@ SELECT (SELECT count(DISTINCT order_id) FROM store.order_attention), \
   FROM store.orders";
 
 const ORDERS_SQL: &str = "\
-SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider, o.payment_ref, \
+SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || o.payment_ref, \
+       (SELECT format('handled %s by %s: %s', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
+                      s.operator, s.note) \
+          FROM store.refund_settlements s WHERE s.order_id = o.id ORDER BY s.created_at DESC LIMIT 1), \
        to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
        ARRAY(SELECT a.reason FROM store.order_attention a WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
        ARRAY(SELECT to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.order_attention a \
@@ -240,7 +244,10 @@ impl StoreAdmin {
                 column("number", "Number", CellKind::Mono, Align::Left),
                 column("user", "User", CellKind::User, Align::Left),
                 column("state", "State", CellKind::Badge, Align::Left),
-                column("attention", "Needs attention", CellKind::Badge, Align::Left),
+                Column {
+                    wrap: true,
+                    ..column("attention", "Needs attention", CellKind::Badge, Align::Left)
+                },
                 column("delivery", "Delivery", CellKind::Text, Align::Left),
                 column("total", "Total", CellKind::Mono, Align::Right),
                 column("payment", "Payment", CellKind::Ref, Align::Left),
@@ -500,8 +507,8 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         state,
         total,
         currency,
-        provider,
-        payment_ref,
+        payment,
+        handled,
         created,
         reasons,
         sinces,
@@ -525,7 +532,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         (Some(name), Some(price)) => text(CellKind::Text, format!("{name}, {}", money(price, &currency))),
         _ => dash(),
     };
-    let attention = if reasons.is_empty() {
+    let mut attention = if reasons.is_empty() {
         dash()
     } else {
         let mut cells = reasons.iter().zip(&sinces).flat_map(|(reason, since)| {
@@ -540,26 +547,35 @@ fn order_item_row(r: OrderRow) -> QueueItem {
             ..first
         }
     };
-    let payment = match (&provider, &payment_ref) {
-        (Some(p), Some(r)) => text(CellKind::Ref, format!("{p}:{r}")),
-        _ if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
-        _ => text(CellKind::Text, "no payment"),
+    attention.more.extend(handled.map(|h| text(CellKind::Text, h)));
+    let mut actions = Vec::new();
+    let mut entity = None;
+    if !reasons.is_empty() && (payment.is_some() || has_mismatch) {
+        actions.push(REFUND.to_string());
+    }
+    if reasons.iter().any(|r| r == "refund_failed") {
+        actions.push(SETTLE_PROBLEMS.to_string());
+        // Names the order in the audit row of the action.
+        entity = Some(EntityRef {
+            kind: ORDER_KIND.to_string(),
+            id: id.clone(),
+        });
+    }
+    let payment = match payment {
+        Some(paid) => text(CellKind::Ref, paid),
+        None if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
+        None => text(CellKind::Text, "no payment"),
     };
-    let refundable = !reasons.is_empty() && (payment_ref.is_some() || has_mismatch);
     QueueItem {
         id,
-        entity: None,
+        entity,
         state: state.clone(),
         attempts: 0,
         max_attempts: 0,
         next_attempt_at: None,
         last_error: None,
         payload_preview: None,
-        actions: if refundable {
-            vec![REFUND.to_string()]
-        } else {
-            Vec::new()
-        },
+        actions,
         cells: vec![
             number,
             Cell {
