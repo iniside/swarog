@@ -34,7 +34,10 @@ function useGroups({ question, facets }: Pick<Props, 'question' | 'facets'>) {
     if (!group) axes.push((group = { axis, label: axis, values: [] }));
     if (!group.values.some((v) => v.value === value)) group.values.push({ value, name: value, families: 0 });
   }
-  return { categories, axes };
+  const stars = (facets?.stars ?? []).map((s) => ({ stars: s.stars, families: s.families }));
+  if (question.stars && !stars.some((s) => s.stars === question.stars)) stars.push({ stars: question.stars, families: 0 });
+  stars.sort((a, b) => b.stars - a.stars);
+  return { categories, axes, stars };
 }
 
 function PriceRange({ question, facets, onChange }: Props) {
@@ -89,7 +92,8 @@ function PriceRange({ question, facets, onChange }: Props) {
 export function FilterPanel(props: Props) {
   const { question, facets, onChange } = props;
   const { t } = useI18n();
-  const { categories, axes } = useGroups(props);
+  const text = useText(browseText).list;
+  const { categories, axes, stars } = useGroups(props);
   // The panel is drawn twice, beside the list and in the drawer: each has radio groups of its own.
   const name = useId();
   const counted = (label: string, families: number) => `${label} (${families})`;
@@ -121,6 +125,15 @@ export function FilterPanel(props: Props) {
           }}
         />
       ))}
+      {stars.length > 0 ? (
+        <ChoiceFilter
+          legend={text.rating}
+          name={`${name}-stars`}
+          value={question.stars ? String(question.stars) : undefined}
+          options={stars.map((s) => ({ value: String(s.stars), label: counted(text.ratingAtLeast(String(s.stars)), s.families) }))}
+          onChange={(value) => onChange({ ...question, stars: value === undefined ? undefined : Number(value) })}
+        />
+      ) : null}
       <FilterGroup legend={t.list.filters} className="border-b-0">
         <Checkbox label={facets ? counted(t.list.stock, facets.inStock) : t.list.stock} checked={question.stock} onChange={(event) => onChange({ ...question, stock: event.target.checked })} />
       </FilterGroup>
@@ -152,6 +165,7 @@ export function ActiveFilters(props: Props) {
     chips.push({ key: `a.${axis}`, label, next: { ...question, axes: question.axes.filter((a) => a.axis !== axis) } });
   }
   if (question.stock) chips.push({ key: 'stock', label: t.list.stock, next: { ...question, stock: false } });
+  if (question.stars) chips.push({ key: 'stars', label: `${text.rating}: ${text.ratingAtLeast(String(question.stars))}`, next: { ...question, stars: undefined } });
   if (chips.length === 0) return null;
   return <ChipBar chips={chips.map(({ key, label, next }) => ({ key, label, onRemove: () => onChange(next) }))} onClearAll={() => onChange(unfiltered(question))} />;
 }

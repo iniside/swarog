@@ -13,7 +13,7 @@ import { localized } from './family';
 import { OwnReview } from './OwnReview';
 import { SORTS } from './reviews';
 import type { ReviewPage, ReviewSort } from './reviews';
-import { oneDecimal, reviewText } from './reviewText';
+import { oneDecimal, spokenAverage, reviewText } from './reviewText';
 import { RE_READ_MS } from './useFamily';
 import { useReviewList } from './useReviews';
 
@@ -74,7 +74,7 @@ function Public({ family, page, sort, onSort, loading, more }: PublicProps) {
   if (page.count === 0) return <p>{x.none}</p>;
   const day = new Intl.DateTimeFormat(locale, { dateStyle: 'long' });
   const average = (page.average ?? 0) / 100;
-  const shown = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(average);
+  const shown = spokenAverage(lang, average);
   const nameOf = (variant: LiveVariant) => variant.axes.map((a) => localized(a.valueLabel, lang) || a.value).join(' / ') || variant.title;
   const variantOf = (productId?: string) => {
     const variant = family.variants.length > 1 ? family.variants.find((v) => v.id === productId) : undefined;

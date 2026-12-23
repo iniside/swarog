@@ -6,6 +6,9 @@ const polish = (count: number, one: string, few: string, many: string) => {
 /** The number beside the stars, with the language's decimal mark. */
 export const oneDecimal = (lang: 'pl' | 'en', value: number) => new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
 
+/** An average as it is read out: up to two decimals, so it says more than the number beside the stars. */
+export const spokenAverage = (lang: 'pl' | 'en', value: number) => new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(value);
+
 export const reviewText = {
   en: {
     title: 'Reviews',

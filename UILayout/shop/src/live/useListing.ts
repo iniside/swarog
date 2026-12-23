@@ -22,6 +22,8 @@ export interface Listing {
   more: 'idle' | 'loading' | 'error';
   loadMore: () => void;
   retry: () => void;
+  /** The server refused the question itself, so asking it again would not help. */
+  refused: boolean;
 }
 
 /** A card that changed between two pages can be on both. */
@@ -36,6 +38,8 @@ export function useListing(search: string): Listing {
   const [status, setStatus] = useState<Listing['status']>('loading');
   const [more, setMore] = useState<Listing['more']>('idle');
   const [tick, setTick] = useState(0);
+  // The question that was refused, so that a newer one does not inherit it.
+  const [refusedSearch, setRefusedSearch] = useState<string>();
   // Grows with every question: an answer to an older one is dropped.
   const turn = useRef(0);
   const busy = useRef(false);
@@ -47,13 +51,18 @@ export function useListing(search: string): Listing {
     busy.current = false;
     setStatus('loading');
     setMore('idle');
+    setRefusedSearch(undefined);
     listPage(requestOf(question.current!), '').then(
       (page) => {
         if (turn.current !== mine) return;
         setShown({ ...page, search, cards: fresh([], page.cards) });
         setStatus('ready');
       },
-      () => turn.current === mine && setStatus('error'),
+      (error: unknown) => {
+        if (turn.current !== mine) return;
+        setStatus('error');
+        if (error instanceof ApiError && error.kind === 'Invalid') setRefusedSearch(search);
+      },
     );
     return () => {
       turn.current += 1;
@@ -85,5 +94,5 @@ export function useListing(search: string): Listing {
     );
   };
 
-  return { status, shown, more, loadMore, retry };
+  return { status, shown, more, loadMore, retry, refused: refusedSearch === search };
 }

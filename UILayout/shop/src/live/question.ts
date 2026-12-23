@@ -4,7 +4,7 @@
  */
 import { exponent } from '../lib/money';
 
-export type SortKey = 'price_asc' | 'price_desc';
+export type SortKey = 'price_asc' | 'price_desc' | 'rating';
 
 export interface Question {
   query: string;
@@ -17,6 +17,8 @@ export interface Question {
   min?: number;
   max?: number;
   stock: boolean;
+  /** Families whose average is at least this many whole stars. */
+  stars?: number;
 }
 
 // The caps of `api/store`: a question beyond one of them is refused whole.
@@ -61,13 +63,14 @@ export function readQuestion(params: URLSearchParams): Question {
   if (min !== undefined && max !== undefined && min > max) min = max = undefined;
   return {
     query: cleanQuery(params.get('q') ?? ''),
-    sort: sort === 'price_asc' || sort === 'price_desc' ? sort : undefined,
+    sort: sort === 'price_asc' || sort === 'price_desc' || sort === 'rating' ? sort : undefined,
     category: named(source, 32) && named(reference, 64) ? { source, reference } : undefined,
     axes: [...axes].map(([axis, value]) => ({ axis, value })).sort((a, b) => a.axis.localeCompare(b.axis)),
     currency,
     min,
     max,
     stock: params.get('stock') === '1',
+    stars: /^[1-5]$/.test(params.get('stars') ?? '') ? Number(params.get('stars')) : undefined,
   };
 }
 
@@ -81,11 +84,12 @@ export function writeQuestion(q: Question): URLSearchParams {
   if (q.min !== undefined) params.set('min', String(q.min));
   if (q.max !== undefined) params.set('max', String(q.max));
   if (q.stock) params.set('stock', '1');
+  if (q.stars) params.set('stars', String(q.stars));
   if (q.sort) params.set('sort', q.sort);
   return params;
 }
 
-export const hasFilters = (q: Question) => Boolean(q.category || q.axes.length || q.currency || q.stock);
+export const hasFilters = (q: Question) => Boolean(q.category || q.axes.length || q.currency || q.stock || q.stars);
 
 /** The question without its filters; the query and the order stay. */
 export const unfiltered = ({ query, sort }: Question): Question => ({ query, sort, axes: [], stock: false });
@@ -98,6 +102,7 @@ export function requestOf(q: Question) {
     ...(q.min !== undefined && { price_min: q.min }),
     ...(q.max !== undefined && { price_max: q.max }),
     ...(q.stock && { in_stock: true }),
+    ...(q.stars && { stars_min: q.stars }),
     ...(q.axes.length > 0 && { axes: q.axes.map(({ axis, value }) => ({ axis, values: [value] })) }),
   };
   return {

@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
-import { Banner } from '@kovan/ds/components/Feedback';
+import { Banner, Rating } from '@kovan/ds/components/Feedback';
 import { Price } from '@kovan/ds/components/Product';
 import { Icon } from '@kovan/ds/icons';
 import { Empty, GridSkeleton } from '../app/StateView';
@@ -14,6 +14,7 @@ import { placed, summary } from './cards';
 import type { LiveCard } from './catalog';
 import { localized } from './family';
 import { ActiveFilters, FilterPanel } from './ListingFilters';
+import { oneDecimal, reviewText, spokenAverage } from './reviewText';
 import { hasFilters, readQuestion, unfiltered, writeQuestion } from './question';
 import type { Question, SortKey } from './question';
 import { SearchBox } from './SearchBox';
@@ -22,6 +23,8 @@ import { useListing } from './useListing';
 
 function Card({ card, search }: { card: LiveCard; search: string }) {
   const { t, lang, moneyIn } = useI18n();
+  const reviews = useText(reviewText);
+  const average = card.rating && card.rating.averageHundredths / 100;
   const { prices, target, stock } = placed(card);
   // A card with prices in two currencies announces no reduction: there is one place for it.
   const only = prices.length === 1 ? prices[0]! : undefined;
@@ -36,10 +39,13 @@ function Card({ card, search }: { card: LiveCard; search: string }) {
       shape="neutral"
       image={card.image && { src: card.image.path, alt: localized(card.image.alt, lang, localized(card.names, lang, card.name)) }}
       price={
-        <Price
-          amount={prices.map(({ price, currency: code, from }) => (from ? `${t.product.from} ${moneyIn(price, code)}` : moneyIn(price, code))).join(' / ')}
-          reduction={reduction}
-        />
+        <>
+          {card.rating ? <Rating className="self-start" value={average!} shown={oneDecimal(lang, average!)} count={card.rating.count} label={reviews.average(spokenAverage(lang, average!), card.rating.count)} /> : null}
+          <Price
+            amount={prices.map(({ price, currency: code, from }) => (from ? `${t.product.from} ${moneyIn(price, code)}` : moneyIn(price, code))).join(' / ')}
+            reduction={reduction}
+          />
+        </>
       }
       stock={stock}
     />
@@ -53,7 +59,7 @@ export function Listing() {
   const [params, setParams] = useSearchParams();
   const question = readQuestion(params);
   const search = writeQuestion(question).toString();
-  const { status, shown, more, loadMore, retry } = useListing(search);
+  const { status, shown, more, loadMore, retry, refused } = useListing(search);
   const [drawer, setDrawer] = useState(false);
   // Each change is a history entry of its own, so back undoes it.
   const ask = (next: Question) => {
@@ -61,7 +67,18 @@ export function Listing() {
     if (wanted.toString() !== search) setParams(wanted);
   };
 
+  // A server that knows no reviews refuses their order and drops their filter without a word: both
+  // leave the address, so it says what is shown.
+  const orderRefused = refused && question.sort === 'rating';
+  const filterDropped = shown?.search === search && question.stars !== undefined && shown.cards.some((card) => !card.rating);
+  useEffect(() => {
+    if (!orderRefused && !filterDropped) return;
+    setParams(writeQuestion({ ...question, stars: undefined, sort: orderRefused ? undefined : question.sort }), { replace: true });
+  }, [orderRefused, filterDropped]);
+
   const facets = shown?.facets;
+  // An answer that counted stars comes from a server that can also order by them.
+  const byRating = question.sort === 'rating' || Boolean(facets?.stars.length);
   const total = facets?.total ?? shown?.cards.length ?? 0;
   const none = status === 'ready' && shown!.cards.length === 0 && shown!.cursor === '';
   const narrowed = hasFilters(question);
@@ -78,7 +95,7 @@ export function Listing() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <Button variant="secondary" className="lg:hidden" iconStart={<Icon name="filter" size="sm" />} onClick={() => setDrawer(true)}>
-                {text.filtersButton([question.category, question.currency, question.stock || undefined, ...question.axes].filter(Boolean).length)}
+                {text.filtersButton([question.category, question.currency, question.stock || undefined, question.stars, ...question.axes].filter(Boolean).length)}
               </Button>
               <p role="status" aria-live="polite" className="type-small text-muted">
                 {status === 'loading' ? t.state.loading : status === 'ready' ? t.list.results(total) : ''}
@@ -91,6 +108,7 @@ export function Listing() {
                 { value: 'default', label: x.defaultOrder },
                 { value: 'price_asc', label: t.list.priceAsc },
                 { value: 'price_desc', label: t.list.priceDesc },
+                ...(byRating ? [{ value: 'rating' as const, label: t.list.rating }] : []),
               ]}
             />
           </div>

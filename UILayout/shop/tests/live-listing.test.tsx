@@ -188,3 +188,87 @@ describe('the filtered listing', () => {
     expect(bodies(calls).at(-1)).toMatchObject({ filter: { currency: 'EUR', price_min: 1250, price_max: 9099 } });
   });
 });
+
+describe('the listing by stars', () => {
+  const rated = (id: string, average: number, count = 2) => card(id, [{ id }], { rating: { count, average_hundredths: average } });
+  const starred = facets({ total: 2, stars: [{ stars: 4, families: 1 }, { stars: 2, families: 2 }] });
+  const items = (list: object[], extra: object = {}) => json({ items: list, next_cursor: '', facets: starred, ...extra });
+  const sort = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort' });
+  const orders = () => [...sort().options].map((o) => o.value);
+
+  it('shows the average and the count of a reviewed family, and nothing without a review', async () => {
+    serve({ page: () => items([rated('a', 450), card('b'), rated('c', 0, 0)]) });
+    open('/products');
+    await shows('a', 'b', 'c');
+    const [a, b, c] = screen.getAllByRole('article');
+    const stars = within(a!).getByRole('img', { name: 'Average 4.5 out of 5, 2 reviews' });
+    expect(stars.textContent).toBe('4.5 (2)');
+    expect(within(b!).queryByRole('img', { name: /out of 5/ })).toBeNull();
+    expect(within(c!).queryByRole('img', { name: /out of 5/ })).toBeNull();
+    await act(async () => useSettings.setState({ lang: 'pl' }));
+    expect(within(a!).getByRole('img', { name: 'Średnia 4,5 na 5, 2 opinie' }).textContent).toBe('4,5 (2)');
+  });
+
+  it('filters from a number of stars and orders by rating, both kept in the address', async () => {
+    const calls = serve({ page: () => items([rated('a', 450)]) });
+    const router = open('/products');
+    await shows('a');
+    await click('radio', '4 and up (1)');
+    expect(router.state.location.search).toBe('?stars=4');
+    expect(bodies(calls).at(-1)).toMatchObject({ filter: { stars_min: 4 } });
+    await act(async () => void fireEvent.change(sort(), { target: { value: 'rating' } }));
+    expect(router.state.location.search).toBe('?stars=4&sort=rating');
+    expect(bodies(calls).at(-1)).toMatchObject({ filter: { stars_min: 4 }, sort: 'rating' });
+    expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeTruthy();
+    await click('button', 'Remove filter: Rating: 4 and up');
+    expect(router.state.location.search).toBe('?sort=rating');
+    expect(bodies(calls).at(-1)).not.toHaveProperty('filter');
+  });
+
+  it('offers neither without the count of stars, and ignores stars that are none', async () => {
+    const calls = serve({ page: () => page(['a']) });
+    open('/products?stars=6');
+    await shows('a');
+    expect(bodies(calls)[0]).not.toHaveProperty('filter');
+    expect(orders()).toEqual(['default', 'price_asc', 'price_desc']);
+    expect(screen.queryByRole('group', { name: 'Rating' })).toBeNull();
+  });
+
+  it('falls back to the default order when an older server refuses the bookmarked rating', async () => {
+    const calls = serve({ page: (_, body) => (body.sort === 'rating' ? json({}, 400) : page(['a'])) });
+    const router = open('/products?stock=1&stars=4&sort=rating');
+    await shows('a');
+    expect(router.state.location.search).toBe('?stock=1');
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(sort().value).toBe('default');
+    expect(screen.queryByText('The list could not be updated')).toBeNull();
+    expect(bodies(calls)).toHaveLength(2);
+  });
+
+  it('drops the stars an older server did not filter by', async () => {
+    serve({ page: () => page(['a']) });
+    const router = open('/products?stars=4');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await shows('a');
+    expect(screen.queryByRole('button', { name: /^Remove filter/ })).toBeNull();
+  });
+
+  it('keeps the stars and the order when no family of the question is rated', async () => {
+    serve({ page: () => json({ items: [], next_cursor: '', facets: facets({ total: 0 }) }) });
+    const router = open('/products?stars=4&sort=rating');
+    expect(await screen.findByText('Nothing matches')).toBeTruthy();
+    expect(router.state.location.search).toBe('?stars=4&sort=rating');
+    expect(sort().value).toBe('rating');
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: '4 and up (0)' }).checked).toBe(true);
+  });
+
+  it('asks for the rating again after another question was refused', async () => {
+    const calls = serve({ page: (_, body) => (body.query === 'bad' ? json({}, 400) : items([rated('a', 450)])) });
+    const router = open('/products?q=bad');
+    expect(await screen.findByText('The list could not be updated')).toBeTruthy();
+    await act(() => router.navigate('/products?sort=rating'));
+    await shows('a');
+    expect(router.state.location.search).toBe('?sort=rating');
+    expect(bodies(calls).at(-1)).toMatchObject({ sort: 'rating' });
+  });
+});

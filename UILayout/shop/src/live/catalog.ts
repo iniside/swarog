@@ -64,8 +64,17 @@ interface LiveHead {
   category: LocalText;
 }
 
+/** The public reviews of a family's products. */
+export interface LiveRating {
+  count: number;
+  /** Hundredths of a star: 450 is 4.5. */
+  averageHundredths: number;
+}
+
 export interface LiveCard extends LiveHead {
   image?: LiveImage;
+  /** Absent without a review, and from a server that knows none. */
+  rating?: LiveRating;
   variants: LiveOption[];
 }
 
@@ -77,6 +86,8 @@ export interface Facets {
   axes: { axis: string; label: LocalText; values: { value: string; label: LocalText; families: number }[] }[];
   /** By currency code, in minor units. */
   prices: { currency: string; min: number; max: number }[];
+  /** How many families `from n stars` lets through; empty when none is rated, or from a server that knows no reviews. */
+  stars: { stars: number; families: number }[];
 }
 
 export interface Page {
@@ -176,6 +187,13 @@ function head(view: Fields): LiveHead {
   };
 }
 
+function rating(value: unknown): LiveRating | undefined {
+  if (value === undefined || value === null) return undefined;
+  const view = fields(value);
+  const read = { count: count(view.count), averageHundredths: count(view.average_hundredths) };
+  return read.count > 0 ? read : undefined;
+}
+
 export function toCard(value: unknown): LiveCard {
   const view = fields(value);
   const variants = list(view.variants).map((item) => {
@@ -184,7 +202,7 @@ export function toCard(value: unknown): LiveCard {
     return v.filtered_out === true ? { ...read, filteredOut: true } : read;
   });
   if (variants.length === 0) throw malformed();
-  return { ...head(view), image: view.image === undefined ? undefined : image(view.image), variants };
+  return { ...head(view), image: view.image === undefined ? undefined : image(view.image), rating: rating(view.rating), variants };
 }
 
 function toVariant(value: unknown): LiveVariant {
@@ -255,6 +273,10 @@ function toFacets(value: unknown): Facets {
     prices: list(view.prices).map((item) => {
       const p = fields(item);
       return { currency: id(p.currency), min: count(p.min), max: count(p.max) };
+    }),
+    stars: list(view.stars).map((item) => {
+      const s = fields(item);
+      return { stars: count(s.stars), families: count(s.families) };
     }),
   };
 }
