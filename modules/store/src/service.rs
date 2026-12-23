@@ -9,6 +9,7 @@ use opsapi::{Error, Identity};
 
 use crate::listing;
 use crate::payments::Providers;
+use crate::promo_rule::DEFAULT_SMALLEST_PAYABLE;
 use crate::return_url::ReturnOrigins;
 
 pub(crate) struct Service {
@@ -18,6 +19,8 @@ pub(crate) struct Service {
     pub(crate) auto_refund_after: Option<Duration>,
     pub(crate) return_origins: RwLock<ReturnOrigins>,
     pub(crate) listing_reads: Arc<Semaphore>,
+    /// The smallest total of an order with a promo code, in minor units.
+    pub(crate) smallest_payable: i64,
 }
 
 impl Service {
@@ -29,6 +32,7 @@ impl Service {
             providers: RwLock::new(Providers::default()),
             auto_refund_after,
             return_origins: RwLock::new(ReturnOrigins::default()),
+            smallest_payable: DEFAULT_SMALLEST_PAYABLE,
         }
     }
 

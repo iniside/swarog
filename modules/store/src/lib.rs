@@ -2,8 +2,8 @@
 //! offer each, the families a feeder groups them in, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
-//! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, and the
-//! reconciliation worker.
+//! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
+//! reconciliation worker, and promo codes with the rule that prices a cart with one.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -29,6 +29,7 @@ mod media_route;
 mod media_types;
 mod order_delivery;
 mod order_number;
+mod order_promo;
 mod order_read;
 mod orders;
 mod partial_refund_calls;
@@ -38,6 +39,8 @@ mod partial_refunds;
 mod payments;
 mod prices;
 mod product_check;
+mod promo_codes;
+mod promo_rule;
 mod providers;
 mod ratings;
 mod received;
@@ -73,6 +76,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
+use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
 use storeapi::{CatalogFeed, Fulfillment, Orders, PartialRefunds, Storefront};
 
@@ -391,7 +395,10 @@ impl Module for StoreModule {
             .clone();
         let auto_refund_after = refunds::auto_refund_after(std::env::var(AUTO_REFUND_AFTER_ENV).ok().as_deref())?;
         let return_origins = ReturnOrigins::parse(std::env::var(RETURN_ORIGINS_ENV).ok().as_deref())?;
-        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), auto_refund_after));
+        let smallest_payable = promo_rule::smallest_payable(std::env::var(SMALLEST_PAYABLE_ENV).ok().as_deref())?;
+        let mut svc = Service::new(pool.clone(), ctx.bus().clone(), auto_refund_after);
+        svc.smallest_payable = smallest_payable;
+        let svc = Arc::new(svc);
         svc.set_return_origins(return_origins);
         self.svc
             .set(svc.clone())
@@ -442,6 +449,14 @@ impl Module for StoreModule {
             .sql(prices::PRICE_TABLES_DDL)
             .sql(prices::PRICE_FUNCTIONS_DDL)
             .sql(ratings::REVIEW_TOTALS_DDL)
+            .sql(promo_codes::PROMO_CODE_TABLES_DDL)
+            .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
+            .sql(order_promo::ORDER_PROMO_TABLES_DDL)
+            .sql(order_promo::ORDER_PROMO_FUNCTIONS_DDL)
+            .index(
+                "store.order_promo_codes_code_idx",
+                "CREATE INDEX order_promo_codes_code_idx ON store.order_promo_codes (code) INCLUDE (order_id)",
+            )
             .index(
                 "store.price_history_open_key",
                 "CREATE UNIQUE INDEX price_history_open_key ON store.price_history (product_id) WHERE ended_at IS NULL",

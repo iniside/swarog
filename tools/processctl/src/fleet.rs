@@ -9,8 +9,8 @@ use thiserror::Error;
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, MAIL_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV,
     SERVICE_ENV_ALLOWLIST, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
-    WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV,
-    WISHES_SHOP_BASE_URL_ENV,
+    STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV,
+    WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     clear_shop_env, DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
@@ -1118,7 +1118,7 @@ pub fn game_backend_fleet_with_environment(
     wallet.overrideable_env = &["WALLET_DEV_SEED"];
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
-    store.overrideable_env = &["STORE_SECRETS_KEK"];
+    store.overrideable_env = &["STORE_SECRETS_KEK", STORE_SMALLEST_PAYABLE_ENV];
     shipping.overrideable_env = &[
         SHIPPING_SHOP_BASE_URL_ENV,
         SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
@@ -1205,6 +1205,7 @@ pub fn game_backend_fleet_with_environment(
             .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
         clear_provider_env(&mut accounts.env);
         clear_shop_env(&mut accounts.env);
+        clear_shop_env(&mut store.env);
         clear_shop_env(&mut shipping.env);
         let (key, value) = PROOF_ORDER_MAIL_ENV;
         shipping.env.insert(key.into(), value.into());

@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
-    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, WISHES_ALERT_DAYS_ENV,
-    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
+    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV,
+    WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV,
+    WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
@@ -154,6 +155,26 @@ fn the_return_days_reach_only_the_process_that_hosts_shipping() {
         for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
             let want = want.filter(|_| svc.name == "shipping-svc");
             assert_eq!(svc.env.get(SHIPPING_RETURN_DAYS_ENV), want, "{flavor:?} {}", svc.name);
+        }
+    }
+}
+
+/// A shell sets the smallest total of an order with a promo code in the development fleets, and there only for
+/// the process that hosts store.
+#[test]
+fn the_smallest_payable_total_reaches_only_the_process_that_hosts_store() {
+    let shell = ambient(&[STORE_SMALLEST_PAYABLE_ENV]);
+    let value = shell.value(STORE_SMALLEST_PAYABLE_ENV).unwrap().to_owned();
+    for (flavor, want) in [(FleetFlavor::Development, Some(&value)), (FleetFlavor::Proof, None)] {
+        let monolith = game_backend_monolith(&inputs(), flavor, &shell);
+        assert_eq!(
+            monolith.env.get(STORE_SMALLEST_PAYABLE_ENV),
+            want,
+            "{flavor:?} monolith"
+        );
+        for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
+            let want = want.filter(|_| svc.name == "store-svc");
+            assert_eq!(svc.env.get(STORE_SMALLEST_PAYABLE_ENV), want, "{flavor:?} {}", svc.name);
         }
     }
 }

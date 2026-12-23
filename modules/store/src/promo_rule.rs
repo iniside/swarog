@@ -1,0 +1,145 @@
+//! The one rule of promo codes: what the lines of a cart cost with a code, or why the code does not
+//! apply. It reads nothing; [`crate::promo_codes`] and [`crate::order_promo`] bring it its code.
+
+use storeapi::MAX_PRICE;
+
+/// The smallest total, delivery included, that an order with a code may have, in minor units of any
+/// currency; unset or empty is [`DEFAULT_SMALLEST_PAYABLE`].
+pub(crate) const SMALLEST_PAYABLE_ENV: &str = "STORE_SMALLEST_PAYABLE";
+
+pub(crate) const DEFAULT_SMALLEST_PAYABLE: i64 = 200;
+
+pub(crate) fn smallest_payable(value: Option<&str>) -> anyhow::Result<i64> {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(DEFAULT_SMALLEST_PAYABLE);
+    };
+    let amount = raw.parse().ok().filter(|n| (1..=MAX_PRICE).contains(n));
+    amount.ok_or_else(|| {
+        anyhow::anyhow!("invalid {SMALLEST_PAYABLE_ENV} {raw:?}: must be a whole number from 1 to {MAX_PRICE}")
+    })
+}
+
+/// Why a code does not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Unknown, off, not started, ended or used up; the customer is not told which.
+    NotValid,
+    /// The account has an order with the code that keeps its use.
+    AlreadyUsed,
+    /// Only an unpaid order of the same account stands in the way.
+    HeldByOwnOrder,
+    /// Its smallest sum is in another currency than the cart.
+    OtherCurrency,
+    /// It is for named products and the cart has none of them.
+    NoProduct,
+    /// The products it applies to come to less than this.
+    SumTooSmall(SmallestSum),
+    TakesNothing,
+    /// With it the order would cost less than this many minor units.
+    TotalTooSmall(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SmallestSum {
+    pub(crate) amount: i64,
+    pub(crate) currency: String,
+}
+
+/// A code that is in force and has a use left for the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PromoCode {
+    pub(crate) code: String,
+    pub(crate) percent: i32,
+    pub(crate) smallest_sum: Option<SmallestSum>,
+    /// The products of the cart it was read for that it applies to; `None` is every product.
+    pub(crate) covered: Option<Vec<String>>,
+}
+
+impl PromoCode {
+    fn covers(&self, product_id: &str) -> bool {
+        self.covered
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == product_id))
+    }
+}
+
+/// A line of a cart at its list price.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListLine<'a> {
+    pub(crate) product_id: &'a str,
+    pub(crate) quantity: i64,
+    pub(crate) list_price: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PricedLine {
+    pub(crate) list_price: i64,
+    pub(crate) unit_price: i64,
+}
+
+/// The lines in the order they were given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Priced {
+    pub(crate) lines: Vec<PricedLine>,
+    /// The sum of the lines with the code, without the delivery.
+    pub(crate) products_total: i64,
+    pub(crate) taken_off: i64,
+}
+
+/// The discount is rounded to the nearest minor unit, halves up, and leaves a priced piece at least one.
+fn unit_price(list_price: i64, percent: i32) -> i64 {
+    let discount = (list_price * i64::from(percent) + 50) / 100;
+    (list_price - discount).max(list_price.min(1))
+}
+
+/// `delivery` is what the order pays for delivery, 0 when it is free or there is none to choose, and
+/// `None` while no method is chosen: the smallest payable amount is then not judged.
+pub(crate) fn price(
+    lines: &[ListLine<'_>],
+    currency: &str,
+    code: &PromoCode,
+    delivery: Option<i64>,
+    smallest_payable: i64,
+) -> Result<Priced, Refusal> {
+    if code.smallest_sum.as_ref().is_some_and(|s| s.currency != currency) {
+        return Err(Refusal::OtherCurrency);
+    }
+    let covered = || lines.iter().filter(|l| code.covers(l.product_id));
+    if covered().next().is_none() {
+        return Err(Refusal::NoProduct);
+    }
+    if let Some(smallest) = &code.smallest_sum {
+        if covered().map(|l| l.list_price * l.quantity).sum::<i64>() < smallest.amount {
+            return Err(Refusal::SumTooSmall(smallest.clone()));
+        }
+    }
+    let mut priced = Priced {
+        lines: Vec::with_capacity(lines.len()),
+        products_total: 0,
+        taken_off: 0,
+    };
+    for line in lines {
+        let unit_price = if code.covers(line.product_id) {
+            unit_price(line.list_price, code.percent)
+        } else {
+            line.list_price
+        };
+        priced.lines.push(PricedLine {
+            list_price: line.list_price,
+            unit_price,
+        });
+        priced.products_total += unit_price * line.quantity;
+        priced.taken_off += (line.list_price - unit_price) * line.quantity;
+    }
+    if priced.taken_off == 0 {
+        return Err(Refusal::TakesNothing);
+    }
+    if delivery.is_some_and(|d| priced.products_total + d < smallest_payable) {
+        return Err(Refusal::TotalTooSmall(smallest_payable));
+    }
+    Ok(priced)
+}
+
+#[cfg(test)]
+#[path = "promo_rule_tests.rs"]
+mod tests;

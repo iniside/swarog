@@ -5178,6 +5178,16 @@ fn store() -> Entry {
                         expect: "STORE_AUTO_REFUND_AFTER",
                     },
                     EnvCase {
+                        var: "STORE_SMALLEST_PAYABLE",
+                        bad_value: "0",
+                        expect: "STORE_SMALLEST_PAYABLE",
+                    },
+                    EnvCase {
+                        var: "STORE_SMALLEST_PAYABLE",
+                        bad_value: "2.00",
+                        expect: "STORE_SMALLEST_PAYABLE",
+                    },
+                    EnvCase {
                         var: "STORE_RETURN_ORIGINS",
                         bad_value: "shop.example",
                         expect: "STORE_RETURN_ORIGINS",

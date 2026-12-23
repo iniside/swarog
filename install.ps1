@@ -74,6 +74,7 @@ Write-Host "      WEBHOOKS_OUTBOUND_ALLOWLIST (optional, unset = empty) names th
 Write-Host "  - STORE_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting store: the key that"
 Write-Host "      seals the payment-provider secrets. Keep it; a changed KEK strands the stored secrets."
 Write-Host "      Unset, no payment provider is registered. STORE_RETURN_ORIGINS lists the storefront origins a return_url may use."
+Write-Host "      STORE_SMALLEST_PAYABLE (optional, unset = 200) is the smallest total, in minor units, an order with a promo code may have."
 Write-Host "  - SHIPPING_SHOP_BASE_URL=https://<your-shop>/   on the process hosting shipping (optional): the shop's public"
 Write-Host "      address. Set, customers get mail when an order is paid, shipped, delivered or refunded, and when a return is"
 Write-Host "      accepted, rejected or refunded; unset, none."
