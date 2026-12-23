@@ -133,6 +133,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.viewedFiles", verb: "POST", path: "/review/merge-requests/{id}/viewed/list", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "shipping.addAddress", verb: "POST", path: "/shipping/addresses", auth: "user", success: 201, path_args: &[] },
     OpInfo { method: "shipping.askReturn", verb: "POST", path: "/shipping/orders/{id}/returns", auth: "user", success: 201, path_args: &[("order_id", "id")] },
+    OpInfo { method: "shipping.chooseOnProblem", verb: "POST", path: "/shipping/orders/{id}/problem-choice", auth: "user", success: 204, path_args: &[("order_id", "id")] },
     OpInfo { method: "shipping.deleteAddress", verb: "DELETE", path: "/shipping/addresses/{id}", auth: "user", success: 204, path_args: &[("address_id", "id")] },
     OpInfo { method: "shipping.getMyShipment", verb: "GET", path: "/shipping/orders/{id}/shipment", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "shipping.myAddresses", verb: "GET", path: "/shipping/addresses", auth: "user", success: 200, path_args: &[] },

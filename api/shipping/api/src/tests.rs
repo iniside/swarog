@@ -13,7 +13,7 @@ fn method_names_are_distinct_and_counted() {
         .collect();
     let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
     assert_eq!(names.len(), ops.len());
-    assert_eq!(ops.len(), 12);
+    assert_eq!(ops.len(), 13);
 }
 
 #[test]
@@ -56,6 +56,11 @@ fn delivery_routes_are_user_authenticated() {
         ("shipping.myReturns", "GET", "/shipping/orders/{id}/returns"),
         ("shipping.askReturn", "POST", "/shipping/orders/{id}/returns"),
         ("shipping.withdrawReturn", "POST", "/shipping/returns/{id}/withdraw"),
+        (
+            "shipping.chooseOnProblem",
+            "POST",
+            "/shipping/orders/{id}/problem-choice",
+        ),
     ]
     .into_iter()
     .map(|(m, v, p)| (m.to_string(), (v.to_string(), p.to_string())))
@@ -290,6 +295,51 @@ fn a_return_request_names_its_lines_and_its_reason() {
     let mut unknown = wire;
     unknown["reason"] = json!("bored");
     assert!(serde_json::from_value::<ReturnRequest>(unknown).is_err());
+}
+
+#[test]
+fn a_problem_choice_is_one_of_three_words() {
+    for (choice, word) in [
+        (ProblemChoice::Wait, "wait"),
+        (ProblemChoice::Refund, "refund"),
+        (ProblemChoice::ReturnMismatched, "return_mismatched"),
+    ] {
+        let body: delivery_rpc::ChooseOnProblemRequest = serde_json::from_value(json!({"choice": word})).unwrap();
+        assert_eq!(body.choice, Some(choice));
+        assert_eq!(serde_json::to_value(choice).unwrap(), json!(word));
+    }
+    let unknown = json!({"choice": "pay_the_rest"});
+    assert!(serde_json::from_value::<delivery_rpc::ChooseOnProblemRequest>(unknown).is_err());
+    let none: delivery_rpc::ChooseOnProblemRequest = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(none.choice, None);
+}
+
+#[test]
+fn the_words_of_a_refused_problem_choice() {
+    assert_eq!(
+        [
+            PROBLEM_ALREADY_SENT,
+            PROBLEM_NOT_PAID,
+            PROBLEM_FULFILLED,
+            PROBLEM_CHARGED_BACK,
+            PROBLEM_NOT_SHORT,
+            PROBLEM_REFUND_CHOSEN,
+            PROBLEM_REFUND_BEGUN,
+            PROBLEM_NO_MISMATCH,
+            PROBLEM_ALREADY_PAID,
+        ],
+        [
+            "already_sent",
+            "not_paid",
+            "fulfilled",
+            "charged_back",
+            "not_short",
+            "refund_chosen",
+            "refund_begun",
+            "no_mismatch",
+            "already_paid",
+        ]
+    );
 }
 
 #[test]

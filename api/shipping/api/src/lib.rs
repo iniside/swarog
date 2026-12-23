@@ -11,8 +11,10 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod order_problems;
 mod returns;
 
+pub use order_problems::*;
 pub use returns::*;
 
 /// Where a shipment is. On the wire as `"awaiting"`, `"shipped"`, `"delivered"` or
@@ -281,6 +283,38 @@ pub trait Delivery: Send + Sync {
     )]
     #[retry_safe]
     async fn withdraw_return(&self, identity: Identity, return_id: String) -> Result<OrderReturn, Error>;
+
+    /// Takes the caller's choice about their own order with a problem; without a `choice` it is `Status::Invalid`. A
+    /// success means that it is recorded, now or by an earlier call, with the refunds it needs asked for. What became
+    /// of it is read from the order (`store.getMyOrder`), never from this answer: `stock_choice` for `Wait` and
+    /// `Refund`, and `mismatched_payments` for `ReturnMismatched`, where a payment may stay `asked` for as long as its
+    /// refund waits for an operator.
+    ///
+    /// `Status::Conflict` is a refusal, and its message starts with one of the `PROBLEM_*` words. An order of
+    /// the caller whose shipment is shipped or delivered is refused as `PROBLEM_ALREADY_SENT` before the store is
+    /// asked, also for a repeat; one with a cancelled shipment or none is not. Another user's and an unknown order
+    /// are the same `Status::NotFound`, and a server without this operation answers it too.
+    ///
+    /// `Status::Unavailable` is never a refusal: the store is away, silent or too old, and the choice may have been
+    /// taken. The caller tries again later.
+    ///
+    /// Retry-safe because a repeat of the recorded choice changes nothing. `Wait` can be changed to `Refund`, never
+    /// back. A repeated `ReturnMismatched` also takes the mismatched payments that came meanwhile, while the order
+    /// is unpaid.
+    #[http(
+        verb = "POST",
+        path = "/shipping/orders/{id}/problem-choice",
+        auth = "user",
+        success = 204,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn choose_on_problem(
+        &self,
+        identity: Identity,
+        order_id: String,
+        choice: Option<ProblemChoice>,
+    ) -> Result<(), Error>;
 
     /// The caller's shipments, one page, newest first. A paged read starts at an empty
     /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above

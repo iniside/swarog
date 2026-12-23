@@ -9,11 +9,12 @@ use opsapi::{Error, Identity, Status};
 use shippingapi::{Address, Delivery, OrderAddress, ShipmentStatus, Shipments, SOURCE_ADMIN};
 use sqlx::PgPool;
 use storeapi::{
-    Fulfillment, Orders, PartialRefund, PartialRefundAnswer, PartialRefundByKey, PartialRefundState, PartialRefunds,
-    RefundPieces,
+    Fulfillment, OrderProblems, Orders, PartialRefund, PartialRefundAnswer, PartialRefundByKey, PartialRefundState,
+    PartialRefunds, RefundPieces,
 };
 use testdb::test_pool;
 
+use crate::problem_choice::tests::FakeProblems;
 use crate::projection::{self, PurgeSweepHandler};
 use crate::{Service, ShippingModule};
 
@@ -246,6 +247,7 @@ pub(crate) struct Kit {
     pub(crate) orders: Arc<FakeOrders>,
     pub(crate) fulfil: Arc<FakeFulfillment>,
     pub(crate) refunds: Arc<FakeRefunds>,
+    pub(crate) problems: Arc<FakeProblems>,
     _transport: asyncevents::testing::TestTransport,
 }
 
@@ -255,12 +257,15 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
     let orders = Arc::new(FakeOrders::default());
     let fulfil = Arc::new(FakeFulfillment::default());
     let refunds = Arc::new(FakeRefunds::default());
+    let problems = Arc::new(FakeProblems::default());
     ctx.registry()
         .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders.clone());
     ctx.registry()
         .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, fulfil.clone());
     ctx.registry()
         .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, refunds.clone());
+    ctx.registry()
+        .provide::<dyn OrderProblems>(storeapi::order_problems_rpc::REGISTRY_KEY, problems.clone());
     let m = ShippingModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
@@ -274,6 +279,7 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
         orders,
         fulfil,
         refunds,
+        problems,
         _transport: transport,
     }
 }

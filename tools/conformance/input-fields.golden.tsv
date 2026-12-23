@@ -398,6 +398,8 @@ shipping.addressFor	order_id	wire
 shipping.askReturn	order_id	external
 shipping.askReturn	request.note	external
 shipping.askReturn	request.reason	external
+shipping.chooseOnProblem	choice	external
+shipping.chooseOnProblem	order_id	external
 shipping.deleteAddress	address_id	external
 shipping.getMyShipment	order_id	external
 shipping.myReturns	order_id	external

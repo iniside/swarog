@@ -15,6 +15,7 @@
 //! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended. The mails
 //! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`),
 //! and so does the one mail that `store.order_short_of_stock` brings (`short_mail_jobs`).
+//! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
 mod address_book;
@@ -26,6 +27,7 @@ mod mail_job;
 mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
+mod problem_choice;
 mod projection;
 mod return_mail;
 mod return_mail_text;
@@ -51,7 +53,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use shippingapi::{Delivery, Shipments};
-use storeapi::{Fulfillment, Orders, PartialRefunds};
+use storeapi::{Fulfillment, OrderProblems, Orders, PartialRefunds};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS shipping;
@@ -291,6 +293,10 @@ impl Module for ShippingModule {
         let _ = svc.refunds.set(
             ctx.registry()
                 .require::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY),
+        );
+        let _ = svc.problems.set(
+            ctx.registry()
+                .require::<dyn OrderProblems>(storeapi::order_problems_rpc::REGISTRY_KEY),
         );
 
         let payments = svc.clone();

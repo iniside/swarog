@@ -1,4 +1,4 @@
-//! Shipping return rows of the input policy and cap cases (split from `policy.rs`, which only takes rows).
+//! Shipping return and problem choice rows of the input policy and cap cases (split from `policy.rs`, which only takes rows).
 
 use std::sync::Arc;
 
@@ -40,6 +40,20 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
             "request.reason",
             InputPolicy::Opaque {
                 rationale: "a closed set, not free text: shippingapi::ReturnReason is an enum the request decoder parses, and shipping stores its own spelling of the variant",
+            },
+        ),
+        row(
+            "shipping.chooseOnProblem",
+            "choice",
+            InputPolicy::Opaque {
+                rationale: "a closed set, not free text: shippingapi::ProblemChoice is an enum the request decoder parses, and shipping passes store the variant of store's own enum",
+            },
+        ),
+        row(
+            "shipping.chooseOnProblem",
+            "order_id",
+            InputPolicy::Opaque {
+                rationale: "an opaque uuid: shipping::service::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before any statement and before store is asked; shipping only binds it as a lookup parameter and store matches it by equality",
             },
         ),
         row("shipping.myReturns", "order_id", id()),

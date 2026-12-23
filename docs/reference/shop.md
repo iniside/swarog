@@ -656,8 +656,8 @@ or raises an attention row when the picking is already done. A refund that fails
 #### What the customer chooses
 
 The wire-only `OrderProblems::choose_on_problem` (`api/store/api/src/lib.rs`, `modules/store/src/order_choices.rs`) takes a
-customer's choice from another module, with the user's id. The caller checks that the parcel was not sent, which the store does
-not know. The store decides under the order's lock.
+customer's choice from another module, with the user's id. The caller, `shipping`, checks that the parcel was not sent, which the store does
+not know. The store decides under the order's lock. The customer's own operation is `shipping.chooseOnProblem` (below).
 
 | Choice | Taken for | Effect |
 |---|---|---|
@@ -676,6 +676,21 @@ not know. The store decides under the order's lock.
 - **A second payment of a paid order** stays with the operator.
 - **On the Orders page** an order shows the choice and its time, the "Customer: waits" filter lists the `paid` orders whose customer
   waits, and a mismatch the customer asked back says so. The refund buttons stay.
+
+The customer asks `shipping.chooseOnProblem`, `POST /shipping/orders/{id}/problem-choice` with `{"choice": "wait" | "refund" | "return_mismatched"}`
+(`modules/shipping/src/problem_choice.rs`):
+
+| Answer | Means |
+|---|---|
+| 204 | Recorded, now or by an earlier call. The state is read from `store.getMyOrder` (`stock_choice`, `mismatched_payments`): a mismatched payment may stay `asked` while its refund waits for an operator |
+| 409 | Refused; the message starts with a `PROBLEM_*` word of `api/shipping/api/src/order_problems.rs` and a colon. `already_sent` is shipping's own, for a shipment `shipped` or `delivered`, also for a repeat; the others are the store's |
+| 404 | Another user's or an unknown order; a gateway or shipping process without the operation answers the same |
+| 403 | The key's role does not hold the operation, as a live role before it is added |
+| 400 | No choice, or an unknown one |
+| 503 | The store is away, too old, or silent for 10 seconds. Not a refusal: the choice may have been taken, and the same one can be sent again |
+
+A cancelled shipment refuses nothing, and neither does an order without an address. A dispatch recorded after shipping's check may meet
+a refund; the ERP's `refund_after_shipped` then tells the operator.
 
 #### Partial refunds
 
@@ -894,6 +909,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
+  | An order with a problem | `shipping.chooseOnProblem` |
   | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
   | The list of wishes | `wishes.myList`, `wishes.addWish`, `wishes.removeWish`, `wishes.importWishes` |
   | Product alerts | `wishes.myAlerts`, `wishes.askAlert`, `wishes.stopAlert`, `wishes.stopAlertsByLink` |
@@ -906,6 +922,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
   the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
   the public ones answer 503.
+  Add `shipping.chooseOnProblem` only once every store, shipping and gateway process runs the release that has it: before that it answers 503 or 404.
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
