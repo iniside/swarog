@@ -14,6 +14,8 @@ import { session } from '../account/session';
 import { useSettings } from '../../state/settings';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine } from '../orders';
+import { refusalWord } from '../quote';
+import type { CodedPrice } from '../quote';
 import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, setDraft, useDraft } from './draft';
@@ -26,15 +28,19 @@ export interface Shown {
   total: number;
   currency: string;
   provider: string;
+  /** The promo code `total` is counted with, and the rest of what was shown with it. */
+  coded?: CodedPrice;
 }
+
+type Refusal = { kind: 'refused'; word?: string };
 
 export type Outcome =
   /** To the provider's page. */
   | { kind: 'leave'; url: string }
   /** The order is paid or over: its own page says which. */
   | { kind: 'order'; id: string }
-  /** The shop refused the order as shown; none was made. */
-  | { kind: 'refused' }
+  /** The shop refused the order as shown; none was made. `word` is its fixed word for the reason, where it has one. */
+  | Refusal
   /** The chosen provider takes no payments now; nothing was sent. */
   | { kind: 'providers' }
   /** The visitor could not be made a guest; nothing was ordered. */
@@ -169,10 +175,10 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
 async function place(userId: string, shown: Shown, addressed: boolean): Promise<Outcome | { attempt: Attempt; order: LiveOrder }> {
   const stored = readAttempt();
   const mine = stored?.userId === userId ? stored : undefined;
-  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method);
+  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.coded?.code);
   if (mine && (mine.orderId || same)) {
     const found = mine.orderId ? await getOrder(mine.orderId, userId) : await checkout(mine, shown.total);
-    if (found === 'refused') return { kind: 'refused' };
+    if (found && 'kind' in found) return found;
     if (found) {
       const { id, state, payable } = found;
       if (state !== 'pending' && state !== 'cancelled') return { kind: 'order', id };
@@ -183,24 +189,25 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
     }
   }
   if (!addressed) return { kind: 'addressNeeded' };
-  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, at: Date.now() };
+  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.coded && { code: shown.coded.code, price: shown.coded }), at: Date.now() };
   const made = await checkout(attempt, shown.total);
-  if (made === 'refused') return { kind: 'refused' };
+  if ('kind' in made) return made;
   return { attempt: readAttempt() ?? attempt, order: made };
 }
 
 /** Sends the attempt's checkout; stored before it is sent and with the order once that is known. */
-async function checkout(attempt: Attempt, total: number): Promise<LiveOrder | 'refused'> {
+async function checkout(attempt: Attempt, total: number): Promise<LiveOrder | Refusal> {
   const sent = writeAttempt({ ...attempt, at: Date.now() });
   try {
     const made = await startCheckout(sent, total, sent.userId);
     writeAttempt({ ...sent, orderId: made.id });
     return made;
   } catch (error) {
-    // The store looks for the key's order before it judges the request, so its refusal says there is none.
-    if (![400, 404, 409].includes(statusOf(error))) throw error;
+    // The store looks for the key's order before it judges the request, so its refusal says there is none, or
+    // that the key is of no more use here.
+    if (!(error instanceof Refused) || ![400, 404, 409].includes(error.status)) throw error;
     forgetAttempt();
-    return 'refused';
+    return { kind: 'refused', word: refusalWord(error.reason) };
   }
 }
 

@@ -106,9 +106,9 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
 
 const path = (id: string) => `/store/orders/${encodeURIComponent(id)}`;
 
-/** The same `key` with the same lines and method answers the same order, whatever `shownTotal` says. */
-export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null }, shownTotal: number, as: string) =>
-  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal }, as));
+/** The same `key` with the same lines, method and code answers the same order, whatever `shownTotal` says. */
+export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null; code?: string }, shownTotal: number, as: string) =>
+  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal, code: request.code }, as));
 
 /** Undefined: the user has no such order. */
 export async function getOrder(id: string, as?: string): Promise<LiveOrder | undefined> {

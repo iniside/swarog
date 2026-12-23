@@ -7,16 +7,21 @@ import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
+import { dropCode } from '../cart';
+import { codeText, reasonOf } from '../codeText';
 import { listDeliveryMethods, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
 import { listPaymentProviders } from '../orders';
+import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
+import { deliveryWith, pieceOf, useCartPricing } from '../useCartPricing';
+import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, useCartRows } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
 import { strayAttempt, useAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { useDraft } from './draft';
-import { CheckoutLayout, Gate, retrying, useResumed } from './Frame';
+import { CheckoutLayout, focusHeading, Gate, retrying, useResumed } from './Frame';
 import { leave } from './leave';
 import { chooseProvider, PaymentChoice } from './PaymentChoice';
 import { abandonOrder, placeOrder } from './placeOrder';
@@ -24,7 +29,7 @@ import type { Outcome } from './placeOrder';
 import { checkoutText } from './text';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order'> | 'choose' | 'cancelFailed'; total: string };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order'> | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -37,11 +42,13 @@ export function ReviewStep() {
   const checked = cart.check.status === 'done';
   const offered = read.current?.filter((m) => m.currency === cart.currency);
   const chosen = offered?.find((m) => m.key === method);
-  const delivery = chosen ? priceFor(chosen, cart.sum) : method === null && offered?.length === 0 && checked ? null : undefined;
+  const byPage = chosen ? priceFor(chosen, cart.sum) : method === null && offered?.length === 0 && checked ? null : undefined;
+  const pricing = useCartPricing(cart, { method, offered: chosen?.key, waiting: !read.current && methods.status === 'loading', reread: methods.reload });
+  const delivery = deliveryWith(pricing, method, byPage);
   return (
     <Gate step="review" cart={cart}>
-      <CheckoutLayout step="review" title={x.reviewTitle} cart={cart} delivery={delivery}>
-        <Review cart={cart} chosen={chosen} delivery={delivery} methods={methods} />
+      <CheckoutLayout step="review" title={x.reviewTitle} cart={cart} pricing={pricing} delivery={delivery}>
+        <Review cart={cart} pricing={pricing} chosen={chosen} delivery={delivery} methods={methods} />
       </CheckoutLayout>
     </Gate>
   );
@@ -61,10 +68,13 @@ function Part({ title, change, to, children }: { title: string; change: string; 
   );
 }
 
-function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
+function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; pricing: Pricing; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
   const x = useText(checkoutText);
+  const k = useText(codeText);
   const { lang, moneyIn } = useI18n();
-  const money = (minor: number) => moneyIn(minor, cart.currency!);
+  const { code, price } = pricing;
+  const currency = price?.currency ?? cart.currency!;
+  const money = (minor: number) => moneyIn(minor, currency);
   const navigate = useNavigate();
   const { status, userId } = useAccount();
   const { attempt } = useAttempt();
@@ -103,7 +113,11 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
   const stale = ready && delivery === undefined;
   const cost = delivery === undefined ? undefined : delivery === null ? x.noChargeShort : delivery === 0 ? x.free : money(delivery);
   if (ready) firstDelivery.current ??= cost;
-  const total = cart.sum + (delivery ?? 0);
+  /** An order already made keeps its method when the shop offers it no more. */
+  const way = chosen ?? pricing.order?.delivery;
+  const total = price?.total ?? cart.sum + (delivery ?? 0);
+  /** Nothing is ordered at the full price while the cart has a code: it counts, or the customer takes it off. */
+  const priced = code === undefined || (price !== undefined && pricing.status === 'ready');
 
   const choice = chooseProvider(resumed, providers.status === 'ready' ? providers.data : [], picked);
   const { closed, options, provider } = choice;
@@ -117,7 +131,7 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
     running.current = true;
     setBusy(true);
     setTold(undefined);
-    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency: cart.currency!, provider });
+    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, provider, ...(price && { coded: price }) });
     // The customer went elsewhere meanwhile; the order waits for them.
     if (!here.current) return;
     if (outcome.kind === 'leave') {
@@ -130,8 +144,10 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`);
       return;
     }
-    setTold({ kind: outcome.kind, total: money(total) });
+    const word = outcome.kind === 'refused' ? outcome.word : undefined;
+    setTold({ kind: outcome.kind, total: money(total), code, word });
     if (outcome.kind === 'refused') {
+      if (word === CODE_ALREADY_USED && code !== undefined) dropCode(code);
       cart.check.again();
       methods.reload();
     }
@@ -165,6 +181,21 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
     cancelFailed: [x.cancelFailed, x.cancelFailedBody],
     lost: [x.lost, x.lostBody],
   }[told?.kind ?? 'lost'];
+  const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
+  const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-label={k.removeFor(code)}
+      onClick={() => {
+        focusHeading();
+        setTold(undefined);
+        dropCode(code);
+      }}
+    >
+      {k.remove}
+    </Button>
+  );
   const toAddress = told && ['addressGone', 'addressRefused', 'addressNeeded'].includes(told.kind);
 
   return (
@@ -175,26 +206,26 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
           <Banner
             tone={told.kind === 'choose' ? 'warning' : 'danger'}
             title={words[0]!}
-            action={toAddress ? <Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link> : undefined}
+            action={toAddress ? <Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link> : takeOff || undefined}
           >
-            {words[1]}
-            {told.kind === 'refused' && ready && delivery !== undefined && told.total !== money(total) && <> {x.totalWas(told.total, money(total))}</>}
+            {word ? reasonOf(k, word) : words[1]}
+            {told.kind === 'refused' && ready && priced && delivery !== undefined && told.total !== money(total) && <> {x.totalWas(told.total, money(total))}</>}
           </Banner>
         </div>
       )}
-      {!busy && strayAttempt(attempt, userId, linesOf(cart), method) && (
+      {!busy && strayAttempt(attempt, userId, linesOf(cart), method, code) && (
         <Banner tone="info" title={x.stray}>
           {x.strayBody}
         </Banner>
       )}
       <Part title={x.products} change={x.changeCart} to="/cart">
         <ul className="flex flex-col gap-2">
-          {cart.counted.map(({ line, price }) => (
-            <li key={line.productId} className="flex justify-between gap-4">
+          {cart.counted.map((row) => (
+            <li key={row.line.productId} className="flex justify-between gap-4">
               <span>
-                {lineName(line, lang)} × {line.quantity}
+                {lineName(row.line, lang)} × {row.line.quantity}
               </span>
-              <span className="tabular-nums">{money(price * line.quantity)}</span>
+              <span className="tabular-nums">{money(pieceOf(pricing, row).price * row.line.quantity)}</span>
             </li>
           ))}
         </ul>
@@ -218,7 +249,7 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
       <Part title={x.deliveryStep} change={x.changeDelivery} to="/checkout/delivery">
         {cost !== undefined && (
           <p>
-            {chosen ? `${localized(chosen.names, lang, chosen.key)}: ${cost}` : x.noCharge} {chosen && x.days(chosen.estimatedDays)}
+            {way ? `${localized(way.names, lang, way.key)}: ${cost}` : x.noCharge} {chosen && x.days(chosen.estimatedDays)}
           </p>
         )}
         {ready && cost !== undefined && firstDelivery.current !== undefined && firstDelivery.current !== cost && <p className="text-warning">{x.deliveryWas(firstDelivery.current)}</p>}
@@ -247,12 +278,12 @@ function Review({ cart, chosen, delivery, methods }: { cart: CartRows; chosen?: 
         </Banner>
       ) : (
         <div className="flex flex-col items-start gap-3">
-          {delivery !== undefined && (
+          {delivery !== undefined && (code === undefined || price) && (
             <p className="type-title">
               {x.total}: <span className="tabular-nums">{money(total)}</span>
             </p>
           )}
-          <Button size="lg" loading={busy} disabled={!busy && !(ready && delivery !== undefined && options.length > 0)} onClick={() => void press()}>
+          <Button size="lg" loading={busy} disabled={!busy && !(ready && priced && delivery !== undefined && options.length > 0)} onClick={() => void press()}>
             {x.order}
           </Button>
           <p role="status" className="type-small text-muted">

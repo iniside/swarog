@@ -11,6 +11,10 @@ import { useI18n, useText } from '../../i18n/core';
 import { isOrderEmail } from '../account/rules';
 import { session, useAccount } from '../account/session';
 import { cartText } from '../cartText';
+import { CodeNotice } from '../CodePanel';
+import { codeText } from '../codeText';
+import { pieceOf, useCartCode } from '../useCartPricing';
+import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, priceChanged } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
 import { sameOrder, useAttempt } from './attempt';
@@ -22,9 +26,11 @@ export type Step = (typeof STEPS)[number];
 
 const HEADING = 'checkout-heading';
 
+export const focusHeading = () => document.getElementById(HEADING)?.focus();
+
 /** A retry whose button leaves the page with the error: the focus goes to the heading first. */
 export const retrying = (retry: () => void) => () => {
-  document.getElementById(HEADING)?.focus();
+  focusHeading();
   retry();
 };
 
@@ -62,12 +68,13 @@ export function Known({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** The order of exactly this cart and method that this user has sent and that already holds its address. */
+/** The order of exactly this cart, code and method that this user has sent and that already holds its address. */
 export function useResumed(cart: CartRows) {
   const { attempt } = useAttempt();
   const { userId } = useAccount();
   const { method } = useDraft();
-  return attempt?.addressed && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method) ? attempt : undefined;
+  const code = useCartCode();
+  return attempt?.addressed && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code) ? attempt : undefined;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */
@@ -92,15 +99,17 @@ export function Gate({ step, cart, children }: { step: Step; cart: CartRows; chi
 }
 
 /** `delivery` is its price, null when the shop charges none, and absent while it is not chosen. */
-export function CheckoutLayout({ step, title, cart, delivery, children }: { step: Step; title: string; cart: CartRows; delivery?: number | null; children: ReactNode }) {
+export function CheckoutLayout({ step, title, cart, pricing, delivery, children }: { step: Step; title: string; cart: CartRows; pricing: Pricing; delivery?: number | null; children: ReactNode }) {
   const x = useText(checkoutText);
   const words = useText(cartText);
+  const k = useText(codeText);
   const { lang, moneyIn } = useI18n();
-  const money = (minor: number) => moneyIn(minor, cart.currency!);
+  const { code, price } = pricing;
+  const money = (minor: number) => moneyIn(minor, price?.currency ?? cart.currency!);
   // Said here: the check has written the cart, so the cart page opened next has nothing to compare with.
   const changes = cart.rows.flatMap((row) => {
     const lowered = cart.check.lowered[row.line.productId];
-    const notes = [priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
+    const notes = [!pricing.kept && priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
     return notes.length ? [{ id: row.line.productId, text: `${lineName(row.line, lang)}: ${notes.join(' ')}` }] : [];
   });
   const labels = { address: x.addressStep, delivery: x.deliveryStep, review: x.reviewStep };
@@ -113,11 +122,18 @@ export function CheckoutLayout({ step, title, cart, delivery, children }: { step
     );
     return { id, label: labels[id], state, node: state === 'done' ? link : undefined };
   });
+  /** The total with the code is not known yet, so none is shown. */
+  const counting = code !== undefined && !price && pricing.status === 'asking';
+  const total = price
+    ? { label: delivery === undefined ? k.sumWith : x.total, amount: delivery === undefined ? price.productsTotal : price.total }
+    : { label: delivery === undefined || counting ? x.sum : x.total, amount: cart.sum + (counting ? 0 : (delivery ?? 0)) };
   const rows = [
     // The review page lists the products itself.
     ...(step === 'review'
-      ? [{ label: x.sum, value: money(cart.sum) }]
-      : cart.counted.map(({ line, price }) => ({ label: `${lineName(line, lang)} × ${line.quantity}`, value: money(price * line.quantity) }))),
+      ? [{ label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
+      : cart.counted.map((row) => ({ label: `${lineName(row.line, lang)} × ${row.line.quantity}`, value: money(pieceOf(pricing, row).price * row.line.quantity) }))),
+    ...(price ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : []),
+    ...(counting ? [{ label: k.discount(code!), value: k.counting, tone: 'muted' as const }] : []),
     {
       label: x.delivery,
       value: delivery === undefined ? x.deliveryLater : delivery === null ? x.noChargeShort : delivery === 0 ? x.free : money(delivery),
@@ -143,11 +159,12 @@ export function CheckoutLayout({ step, title, cart, delivery, children }: { step
                 </ul>
               </Banner>
             )}
+            <CodeNotice pricing={pricing} currency={cart.currency} refocus={focusHeading} />
           </div>
           {children}
         </div>
         <div>
-          <OrderSummary title={x.summary} rows={rows} totalLabel={delivery === undefined ? x.sum : x.total} total={money(cart.sum + (delivery ?? 0))} />
+          <OrderSummary title={x.summary} rows={rows} totalLabel={total.label} total={money(total.amount)} />
         </div>
       </div>
     </div>

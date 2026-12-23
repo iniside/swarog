@@ -1,7 +1,7 @@
 /**
  * The live shop's cart: kept in this browser, shared between its tabs, one currency and one source.
  * A line holds what is needed to draw it before the server answers; its price is what the customer
- * last saw, never what an order will cost.
+ * last saw, never what an order will cost. The promo code stays with it until an order with it is paid.
  */
 import { create } from 'zustand';
 import type { LiveFamily, LiveLabelledAxis, LiveVariant, LocalText, ProductCheck } from './catalog';
@@ -70,42 +70,76 @@ export function parseCart(stored: string | null): CartLine[] {
   }
 }
 
+/** A code as the store writes it: it compares without case, and only ASCII letters can be in one. */
+export const codeOf = (typed: string) => typed.trim().replace(/[a-z]/g, (letter) => letter.toUpperCase());
+
+/** The promo code stored with a cart; undefined when there is none. */
+export function parseCode(stored: string | null): string | undefined {
+  try {
+    const { version, code } = object(JSON.parse(stored ?? 'null'));
+    return version === 1 && typeof code === 'string' && codeOf(code) !== '' ? codeOf(code) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+interface Cart {
+  lines: CartLine[];
+  /** The promo code as given, whether or not it applies. */
+  code?: string;
+}
+
+const parse = (stored: string | null): Cart => ({ lines: parseCart(stored), code: parseCode(stored) });
+
 /** True once storage refused a write: memory is then newer than what it holds. */
 let refused = false;
 
 // Storage can be refused (private mode, a full quota); the cart then lives in memory.
-function stored(): CartLine[] {
+function stored(): Cart {
   try {
-    return parseCart(localStorage.getItem(CART_KEY));
+    return parse(localStorage.getItem(CART_KEY));
   } catch {
-    return [];
+    return { lines: [] };
   }
 }
 
-function keep(lines: CartLine[]) {
+function keep({ lines, code }: Cart) {
   try {
-    localStorage.setItem(CART_KEY, JSON.stringify({ version: 1, lines }));
+    localStorage.setItem(CART_KEY, JSON.stringify({ version: 1, lines, code }));
     refused = false;
   } catch {
     refused = true;
   }
 }
 
-export const useCart = create<{ lines: CartLine[] }>()(() => ({ lines: stored() }));
+export const useCart = create<Cart>()(() => stored());
 
-function save(lines: CartLine[]) {
-  useCart.setState({ lines });
-  keep(lines);
+function save(lines: CartLine[], code = useCart.getState().code) {
+  useCart.setState({ lines, code });
+  keep({ lines, code });
+}
+
+/** Puts a promo code with the cart in place of the one it had. */
+export function setCode(code: string) {
+  save(useCart.getState().lines, code);
+}
+
+/** Takes `code` off the cart; another one given since stays. */
+export function dropCode(code: string) {
+  const cart = useCart.getState();
+  if (cart.code !== code) return;
+  useCart.setState({ code: undefined });
+  keep({ lines: cart.lines });
 }
 
 // Another tab wrote the cart. A null key is a cleared storage.
 window.addEventListener('storage', (event) => {
-  if (event.key === CART_KEY || event.key === null) useCart.setState({ lines: parseCart(event.newValue) });
+  if (event.key === CART_KEY || event.key === null) useCart.setState(parse(event.newValue));
 });
 
 // A page the browser kept in memory heard nothing while it was away: what it holds may be bought or changed.
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted && !refused) useCart.setState({ lines: stored() });
+  if (event.persisted && !refused) useCart.setState({ code: undefined, ...stored() });
 });
 
 export const countOf = (lines: CartLine[]) => lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -159,8 +193,9 @@ export function removeLine(productId: string) {
   save(useCart.getState().lines.filter((line) => line.productId !== productId));
 }
 
-/** Takes what an order bought out of the cart: what was added since stays. */
-export function takeFromCart(bought: { product_id: string; quantity: number }[]) {
+/** Takes what an order bought, and the code it was bought with, out of the cart: what was added since stays. */
+export function takeFromCart(bought: { product_id: string; quantity: number }[], code?: string) {
+  if (code !== undefined) dropCode(code);
   save(
     useCart.getState().lines.flatMap((line) => {
       const left = line.quantity - bought.reduce((sum, item) => (item.product_id === line.productId ? sum + item.quantity : sum), 0);

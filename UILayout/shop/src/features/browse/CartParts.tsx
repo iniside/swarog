@@ -23,6 +23,7 @@ import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
 import { usePrice } from '../price';
 import { useStock } from '../stock';
+import { AppliedCode } from './AppliedCode';
 import { useQuickAdd, useSourceRefusal } from './quickAdd';
 
 export const GIFT_MESSAGE_MAX = 200;
@@ -33,21 +34,6 @@ export function variantDetail(family: Family, variant: Variant, pick: (text: Tex
     .filter((o): o is AxisOption => Boolean(o))
     .map((o) => pick(o.label))
     .join(' · ');
-}
-
-function Applied({ label, detail, removeLabel, onRemove }: { label: string; detail?: string; removeLabel: string; onRemove: () => void }) {
-  const text = useText(browseText);
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-skin border-skin border-success bg-raised p-3">
-      <div className="flex flex-col gap-1">
-        <p className="type-small font-semibold text-success">{label}</p>
-        {detail ? <p className="type-caption text-muted">{detail}</p> : null}
-      </div>
-      <Button variant="ghost" size="sm" aria-label={removeLabel} onClick={onRemove}>
-        {text.cart.removeCode}
-      </Button>
-    </div>
-  );
 }
 
 export function CodesPanel() {
@@ -66,7 +52,7 @@ export function CodesPanel() {
   return (
     <div className="flex flex-col gap-4">
       {promo ? (
-        <Applied label={text.cart.promoOn(promo, promoCodes[promo] ?? 0)} removeLabel={text.cart.removeCodeFor(promo)} onRemove={() => cart.setPromo(undefined)} />
+        <AppliedCode remove={text.cart.removeCode} label={text.cart.promoOn(promo, promoCodes[promo] ?? 0)} removeLabel={text.cart.removeCodeFor(promo)} onRemove={() => cart.setPromo(undefined)} />
       ) : (
         <form
           className="flex items-end gap-2"
@@ -88,7 +74,7 @@ export function CodesPanel() {
         </form>
       )}
       {cart.giftCard ? (
-        <Applied label={more.giftCardOn(cart.giftCard)} detail={text.cart.giftCardUsed(money(used), money(balance - used))} removeLabel={text.cart.removeCodeFor(cart.giftCard)} onRemove={() => cart.setGiftCard(undefined)} />
+        <AppliedCode remove={text.cart.removeCode} label={more.giftCardOn(cart.giftCard)} detail={text.cart.giftCardUsed(money(used), money(balance - used))} removeLabel={text.cart.removeCodeFor(cart.giftCard)} onRemove={() => cart.setGiftCard(undefined)} />
       ) : (
         <form
           className="flex items-end gap-2"

@@ -62,6 +62,12 @@ The live cart (`src/live/cart.ts`) lives in the browser's local storage, shared 
 one source. The cart page asks `store` for the price and stock of its products (`POST /store/products/check`) and shows
 the server's; the storefront key needs `store.checkProducts`. A broken or older stored value is an empty cart.
 
+The cart keeps a promo code beside its lines. Every number with a code comes from `POST /store/cart/quote` (`src/live/quote.ts`,
+`src/live/useCartPricing.ts`; the key needs `store.quoteCart`), or from the unpaid order this browser placed for the same cart,
+which is gone on with at its own numbers. A code that does not count stops the order until it is taken off, and only a press
+cancels an earlier order that holds it. The code leaves the cart when an order with it is paid. Where the quote answers 404 or
+403 there is no code field and nothing is sent with a code.
+
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the email and
 address and the delivery method (`GET /store/delivery-methods`). What was given stays in this tab's session storage and is
 cleared on sign-out or a change of user. The review page orders and pays (`placeOrder.ts`): the guest, the order, its address and

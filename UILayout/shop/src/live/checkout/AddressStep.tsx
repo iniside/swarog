@@ -14,6 +14,7 @@ import { pagesText } from '../account/pagesText';
 import { loadProfile } from '../account/profile';
 import { isOrderEmail } from '../account/rules';
 import { useAccount } from '../account/session';
+import { useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { setDraft, useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying } from './Frame';
@@ -25,10 +26,12 @@ const NONE: SavedAddress[] = [];
 export function AddressStep() {
   const x = useText(checkoutText);
   const cart = useCartRows();
+  const { method } = useDraft();
+  const pricing = useCartPricing(cart, { method });
   const { status, userId } = useAccount();
   return (
     <Gate step="address" cart={cart}>
-      <CheckoutLayout step="address" title={x.addressTitle} cart={cart}>
+      <CheckoutLayout step="address" title={x.addressTitle} cart={cart} pricing={pricing}>
         <AddressForm key={userId} member={status === 'signedIn'} />
       </CheckoutLayout>
     </Gate>

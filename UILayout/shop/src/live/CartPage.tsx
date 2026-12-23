@@ -7,13 +7,22 @@ import { Empty } from '../app/StateView';
 import { useI18n, useText } from '../i18n/core';
 import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
 import { cartText } from './cartText';
+import { useDraft } from './checkout/draft';
+import { CodePanel } from './CodePanel';
+import { codeText } from './codeText';
 import { localized } from './family';
+import { pieceOf, useCartPricing } from './useCartPricing';
 import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
 export function CartPage() {
   const { t, lang, moneyIn } = useI18n();
   const x = useText(cartText);
-  const { rows, currency, sum, blocked, changed, check, forget } = useCartRows();
+  const k = useText(codeText);
+  const cart = useCartRows();
+  const { rows, currency, sum, blocked, changed, check, forget } = cart;
+  const { method } = useDraft();
+  const pricing = useCartPricing(cart, { method, probe: true });
+  const { price, kept } = pricing;
   const lines = useCart((s) => s.lines);
   const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -82,12 +91,13 @@ export function CartPage() {
                 /** Tells the variants of one product apart in a control's name. */
                 const full = [name, detail].filter(Boolean).join(', ');
                 const buyable = !gone && !soldOut;
+                const piece = pieceOf(pricing, row);
                 const lowered = check.lowered[id];
                 const notes = [
                   gone && x.gone,
                   soldOut && x.soldOut,
                   buyable && row.currency !== currency && x.foreign(row.currency),
-                  priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
+                  !kept && priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
                   buyable && lowered !== undefined && x.lowered(lowered),
                 ].filter(Boolean);
                 return (
@@ -97,10 +107,10 @@ export function CartPage() {
                     detail={detail}
                     shape="neutral"
                     image={line.image}
-                    price={buyable ? moneyIn(row.price * line.quantity, row.currency) : '—'}
+                    price={buyable ? moneyIn(piece.price * line.quantity, piece.currency) : '—'}
                     note={
                       <div className="flex flex-col gap-1">
-                        {buyable && <p className="type-small text-muted">{x.unit(moneyIn(row.price, row.currency))}</p>}
+                        {buyable && <p className="type-small text-muted">{x.unit(moneyIn(piece.price, piece.currency))}</p>}
                         <Link to={`/product/${encodeURIComponent(id)}`} aria-label={x.viewOf(full)} className="focus-ring w-fit rounded-sm type-small underline hover:text-accent">
                           {x.view}
                         </Link>
@@ -140,24 +150,35 @@ export function CartPage() {
           <div className="flex flex-col gap-4">
             <OrderSummary
               title={x.summary}
-              rows={[{ label: x.delivery, value: x.deliveryLater, tone: 'muted' }]}
-              totalLabel={x.sum}
-              total={moneyIn(sum, currency!)}
+              rows={[
+                ...(price
+                  ? [
+                      { label: x.sum, value: moneyIn(price.listTotal, price.currency) },
+                      { label: k.discount(price.code), value: `−${moneyIn(price.takenOff, price.currency)}`, tone: 'discount' as const },
+                    ]
+                  : []),
+                { label: x.delivery, value: x.deliveryLater, tone: 'muted' },
+              ]}
+              totalLabel={price ? k.sumWith : x.sum}
+              total={price ? moneyIn(price.productsTotal, price.currency) : moneyIn(sum, currency!)}
               footer={
-                blocked ? (
-                  <div className="flex flex-col gap-2">
-                    <p id="cart-blocked" className="type-small text-warning">
-                      {x.blocked}
-                    </p>
-                    <Button size="lg" block disabled aria-describedby="cart-blocked">
+                <div className="flex flex-col gap-4">
+                  <CodePanel pricing={pricing} currency={currency} />
+                  {blocked ? (
+                    <div className="flex flex-col gap-2">
+                      <p id="cart-blocked" className="type-small text-warning">
+                        {x.blocked}
+                      </p>
+                      <Button size="lg" block disabled aria-describedby="cart-blocked">
+                        {x.checkout}
+                      </Button>
+                    </div>
+                  ) : (
+                    <Link to="/checkout" className={buttonClass({ variant: 'primary', size: 'lg' })}>
                       {x.checkout}
-                    </Button>
-                  </div>
-                ) : (
-                  <Link to="/checkout" className={buttonClass({ variant: 'primary', size: 'lg' })}>
-                    {x.checkout}
-                  </Link>
-                )
+                    </Link>
+                  )}
+                </div>
               }
             />
           </div>

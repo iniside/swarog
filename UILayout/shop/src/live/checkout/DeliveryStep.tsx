@@ -8,6 +8,7 @@ import { useAsync } from '../../lib/useAsync';
 import { listDeliveryMethods, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
+import { deliveryWith, useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { setDraft, useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying } from './Frame';
@@ -24,10 +25,12 @@ export function DeliveryStep() {
   const confirmed = cart.check.status === 'done';
   const none = offered?.length === 0;
   // The server takes an order without a method only when none is on in its currency (D3).
-  const delivery = none ? (confirmed ? null : undefined) : chosen && priceFor(chosen, cart.sum);
+  const byPage = none ? (confirmed ? null : undefined) : chosen && priceFor(chosen, cart.sum);
+  const pricing = useCartPricing(cart, { method, offered: chosen?.key, waiting: methods.status === 'loading', reread: methods.reload });
+  const delivery = deliveryWith(pricing, method, byPage);
   return (
     <Gate step="delivery" cart={cart}>
-      <CheckoutLayout step="delivery" title={x.deliveryTitle} cart={cart} delivery={delivery}>
+      <CheckoutLayout step="delivery" title={x.deliveryTitle} cart={cart} pricing={pricing} delivery={delivery}>
         {(methods.status === 'loading' || (none && cart.check.status === 'checking')) && <Skeleton className="h-40 w-full" label={x.loading} />}
         {methods.status === 'error' && (
           <div role="alert">
@@ -36,7 +39,7 @@ export function DeliveryStep() {
             </Banner>
           </div>
         )}
-        {offered && (confirmed || !none) && <Methods offered={offered} sum={cart.sum} confirmed={confirmed} />}
+        {offered && (confirmed || !none) && <Methods offered={offered} sum={pricing.price?.listTotal ?? cart.sum} confirmed={confirmed} />}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <Link to="/checkout/address" className={buttonClass({ variant: 'ghost' })}>
             {x.back}

@@ -5,6 +5,8 @@
  */
 import { create } from 'zustand';
 import type { OrderLine } from '../orders';
+import { isCodedPrice } from '../quote';
+import type { CodedPrice } from '../quote';
 
 export const ATTEMPT_KEY = 'kovan-live-order';
 /** How long the store holds an order's stock from the last send (`modules/store`: CHECKOUT_TTL). */
@@ -17,6 +19,9 @@ export interface Attempt {
   /** Exactly as sent: the store compares them in order. */
   lines: OrderLine[];
   method: string | null;
+  /** The promo code it was sent with, and what the customer was shown with it. */
+  code?: string;
+  price?: CodedPrice;
   /** When something was last sent for it. */
   at: number;
   /** Absent while the answer to the checkout is not known. */
@@ -44,6 +49,8 @@ function parse(stored: string | null): Attempt | undefined {
       Array.isArray(a.lines) &&
       a.lines.every((line: unknown) => object(line) && typeof line.product_id === 'string' && typeof line.quantity === 'number') &&
       (a.method === null || typeof a.method === 'string') &&
+      optional(a.code, 'string') &&
+      (a.price === undefined || isCodedPrice(a.price)) &&
       typeof a.at === 'number' &&
       optional(a.orderId, 'string') &&
       optional(a.addressed, 'boolean') &&
@@ -102,13 +109,13 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) useAttempt.setState({ attempt: readAttempt() });
 });
 
-/** The attempt is for exactly these lines, in any order, and this method. */
-export const sameOrder = (attempt: Attempt, lines: OrderLine[], method: string | null | undefined) =>
-  attempt.method === method && attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));
+/** The attempt is for exactly these lines, in any order, this method and this promo code. */
+export const sameOrder = (attempt: Attempt, lines: OrderLine[], method: string | null | undefined, code: string | undefined) =>
+  attempt.method === method && attempt.code === code && attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));
 
 /** Its order, made or not known to be, may still hold stock: what it became is not looked at. */
 export const mayHold = (attempt: Attempt) => Date.now() - attempt.at < HOLD_MS;
 
 /** An earlier order the page neither goes on with nor can cancel, and that may still hold stock. */
-export const strayAttempt = (attempt: Attempt | undefined, userId: string, lines: OrderLine[], method: string | null | undefined) =>
-  attempt !== undefined && mayHold(attempt) && (attempt.userId !== userId || (!attempt.orderId && !sameOrder(attempt, lines, method)));
+export const strayAttempt = (attempt: Attempt | undefined, userId: string, lines: OrderLine[], method: string | null | undefined, code: string | undefined) =>
+  attempt !== undefined && mayHold(attempt) && (attempt.userId !== userId || (!attempt.orderId && !sameOrder(attempt, lines, method, code)));
