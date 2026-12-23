@@ -107,20 +107,31 @@ SELECT (SELECT count(DISTINCT order_id) FROM store.order_attention), \
   FROM store.orders";
 
 const ORDERS_SQL: &str = "\
-SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || o.payment_ref, \
+SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || o.payment_ref AS payment, \
        (SELECT format('handled %s by %s: %s', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
                       s.operator, s.note) \
-          FROM store.refund_settlements s WHERE s.order_id = o.id ORDER BY s.created_at DESC LIMIT 1), \
-       to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       ARRAY(SELECT a.reason FROM store.order_attention a WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
+          FROM store.refund_settlements s WHERE s.order_id = o.id ORDER BY s.created_at DESC LIMIT 1) AS handled, \
+       to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS created, \
+       ARRAY(SELECT a.reason FROM store.order_attention a WHERE a.order_id = o.id ORDER BY a.since, a.reason) AS reasons, \
        ARRAY(SELECT to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.order_attention a \
-              WHERE a.order_id = o.id ORDER BY a.since, a.reason), \
-       EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id), \
-       n.number, d.name_en, d.price, \
-       (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id), \
+              WHERE a.order_id = o.id ORDER BY a.since, a.reason) AS sinces, \
+       EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id) AS has_mismatch, \
+       n.number, d.name_en AS delivery_name, d.price AS delivery_price, \
+       (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id) AS lines_total, \
        CASE WHEN o.state = 'pending' AND o.expires_at > now() \
-            THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END \
+            THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END AS payable_until, \
+       pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
+       ARRAY(SELECT format('%s × %s', l.quantity, l.external_ref) FROM store.order_line_list_prices p \
+               JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
+              WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_lines, \
+       ARRAY(SELECT p.list_price FROM store.order_line_list_prices p \
+               JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
+              WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_from, \
+       ARRAY(SELECT l.unit_price FROM store.order_line_list_prices p \
+               JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
+              WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_to \
   FROM store.orders o \
+  LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
   LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
  WHERE CASE $1 WHEN 'attention' THEN EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = o.id) \
@@ -132,24 +143,32 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
         (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
  ORDER BY o.created_at DESC, o.id DESC LIMIT $4";
 
-type OrderRow = (
-    String,
-    String,
-    String,
-    i64,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    Vec<String>,
-    Vec<String>,
-    bool,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-);
+#[derive(sqlx::FromRow)]
+struct OrderRow {
+    id: String,
+    user_id: String,
+    state: String,
+    total: i64,
+    currency: String,
+    payment: Option<String>,
+    handled: Option<String>,
+    created: String,
+    reasons: Vec<String>,
+    sinces: Vec<String>,
+    has_mismatch: bool,
+    number: Option<String>,
+    delivery_name: Option<String>,
+    delivery_price: Option<i64>,
+    lines_total: Option<i64>,
+    payable_until: Option<String>,
+    code: Option<String>,
+    code_percent: Option<i32>,
+    code_taken_off: Option<i64>,
+    /// The lines a code made cheaper, with the price of a piece before and after.
+    cut_lines: Vec<String>,
+    cut_from: Vec<i64>,
+    cut_to: Vec<i64>,
+}
 
 const MISMATCHES_SQL: &str = "\
 SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, o.total, o.currency, \
@@ -221,7 +240,7 @@ impl StoreAdmin {
             .map_err(internal)?;
         let next_cursor = if rows.len() > PAGE_SIZE {
             rows.truncate(PAGE_SIZE);
-            rows.last().map(|r| r.0.clone())
+            rows.last().map(|r| r.id.clone())
         } else {
             None
         };
@@ -501,7 +520,7 @@ impl StoreAdmin {
 }
 
 fn order_item_row(r: OrderRow) -> QueueItem {
-    let (
+    let OrderRow {
         id,
         user_id,
         state,
@@ -518,11 +537,32 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         delivery_price,
         lines_total,
         payable_until,
-    ) = r;
+        code,
+        code_percent,
+        code_taken_off,
+        cut_lines,
+        cut_from,
+        cut_to,
+    } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
         .more
         .extend(lines_total.map(|sum| text(CellKind::Mono, format!("lines {}", money(sum, &currency)))));
+    if let (Some(code), Some(percent), Some(taken_off), Some(sum)) = (code, code_percent, code_taken_off, lines_total) {
+        let mono = |value: String| text(CellKind::Mono, value);
+        total_cell.more.extend([
+            mono(format!("list {}", money(sum + taken_off, &currency))),
+            mono(format!("{code} -{percent}%: {} off", money(taken_off, &currency))),
+        ]);
+        let cut = cut_lines.into_iter().zip(cut_from).zip(cut_to);
+        total_cell.more.extend(cut.map(|((line, from), to)| {
+            mono(format!(
+                "{line}: {} -> {}",
+                money(from, &currency),
+                money(to, &currency)
+            ))
+        }));
+    }
     let mut created_cell = text(CellKind::Time, created);
     created_cell
         .more

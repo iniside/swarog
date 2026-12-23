@@ -498,6 +498,18 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - An order carries `payable_until` only while it can be paid: a page needs no other call to know that. While a session is open at one
   provider, `begin_payment` at another one is still a 409.
 
+### Promo codes
+
+An operator keeps them on Shop → Promo codes (role operator or admin; `modules/store/src/admin_promo.rs`). A code is never
+deleted or renamed; it is switched off.
+
+- **A code is no secret**: anyone who knows it can type it, so its dates and limits are the guard.
+- **Switch the first code on only after every gateway and `store` process runs a release that takes codes.** An older `store`
+  ignores the code, and the check of `shown_total` then refuses the order. **Switch every code off before going back** to an
+  older version.
+- Times are typed and shown in UTC. Amounts are in minor units.
+- Named products are product ids. "Add all variants of families" adds the ids of the variants a family has at that moment.
+
 ### Ordering in the storefront app
 
 A customer buys in the live app at `/kovan/#/`: the cart (`#/cart`), then the checkout (`#/checkout`: sign in or go on without an

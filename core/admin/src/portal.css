@@ -23,6 +23,9 @@ button.menu-item { width: 100%; border: 0; background: transparent; text-align: 
 .modal-head, .modal-body { overflow-wrap: anywhere; }
 .modal-head > div, .impact b { min-width: 0; }
 .modal .seg { max-width: 100%; flex-wrap: wrap; }
+/* A dialog taller than the screen scrolls in its backdrop, and a long note in a box of its own. */
+#modal-root > .scrim { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 24px; }
+.modal-head > div > .muted { max-height: 12em; overflow-y: auto; }
 /* A field the viewer cannot edit: read-only, disabled, or a toggle drawn without its hook. */
 .form .input[readonly], .form .input:disabled, .form .select:disabled { background: var(--bg-sunken); border-style: dashed; color: var(--text-2); box-shadow: none; cursor: default; }
 .form .input[readonly]:not(.invalid):focus { border-color: var(--control-border); box-shadow: none; }

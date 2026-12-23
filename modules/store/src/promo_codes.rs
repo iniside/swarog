@@ -184,10 +184,6 @@ impl CodeSettings {
 impl Service {
     /// Adds the code when `expected` is `None`, else replaces its settings if it is still at that
     /// revision.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the admin page of the codes (SWG-868) calls it")
-    )]
     pub(crate) async fn save_promo_code(
         &self,
         code: &str,

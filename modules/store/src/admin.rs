@@ -1,5 +1,5 @@
 //! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods
-//! and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
+//! Promo codes and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,12 +32,15 @@ mod families;
 mod orders;
 #[path = "admin_products.rs"]
 mod products;
+#[path = "admin_promo.rs"]
+mod promo;
 #[path = "admin_refunds.rs"]
 mod refunds;
 use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
+use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
 
 const MODULE: &str = "store";
@@ -318,6 +321,7 @@ pub(crate) fn manifest() -> Manifest {
             entry(PRODUCTS_PAGE, "Products & offers", "box", 10),
             entry(ORDERS_PAGE, "Orders", "coins", 20),
             entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
+            entry(PROMO_PAGE, "Promo codes", "coins", 27),
             entry(PROVIDERS_PAGE, "Payment providers", "server", 30),
         ],
         pages: vec![
@@ -343,6 +347,14 @@ pub(crate) fn manifest() -> Manifest {
                 "What an order can be delivered by, its price and from what amount it is free.",
                 Vec::new(),
                 &[DELIVERY],
+                &[],
+            ),
+            page(
+                PROMO_PAGE,
+                "Promo codes",
+                "Codes that take a percentage off the products of a cart, their dates and limits.",
+                Vec::new(),
+                &[PROMO],
                 &[],
             ),
             page(
@@ -384,6 +396,10 @@ pub(crate) fn manifest() -> Manifest {
             ContributionDecl {
                 cache_ttl_s: None,
                 ..contribution(DELIVERY, Point::Page(DELIVERY_PAGE.to_string()), 10, "Delivery methods")
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(PROMO, Point::Page(PROMO_PAGE.to_string()), 10, "Promo codes")
             },
             contribution(
                 FAKE_PROVIDER,
@@ -491,6 +507,7 @@ pub(crate) fn manifest() -> Manifest {
         ]
         .into_iter()
         .chain(delivery_actions())
+        .chain(promo_actions())
         .chain(refund_actions())
         .collect(),
         search: Vec::new(),
@@ -714,6 +731,7 @@ impl Provider for StoreAdmin {
             MISMATCHES => self.mismatches().await,
             REFUNDS => self.refunds().await,
             DELIVERY => self.delivery_methods().await,
+            PROMO => self.promo_codes(&req).await,
             FAKE_PROVIDER => self.fake_provider().await,
             FAKE_SECRET => self.fake_secret().await,
             STRIPE_PROVIDER => self.stripe_provider().await,
@@ -749,6 +767,8 @@ impl Provider for StoreAdmin {
             SETTLE_PROBLEMS => self.settle_problems(&req).await,
             NEW_DELIVERY => self.new_delivery(&req).await,
             EDIT_DELIVERY => self.edit_delivery(&req).await,
+            NEW_PROMO => self.new_promo(&req).await,
+            EDIT_PROMO => self.edit_promo(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
@@ -760,6 +780,7 @@ impl Provider for StoreAdmin {
         match req.action.as_str() {
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
+            EDIT_PROMO => self.promo_form(req.item.as_deref()).await.map(Then::Form),
             REFUND_AMOUNT => self.refund_amount_form(req.item.as_deref()).await.map(Then::Form),
             SETTLE_PROBLEMS => self
                 .settle_problems_form(order_item(req.item.as_deref())?)
