@@ -4,7 +4,7 @@ use testdb::test_pool;
 
 use super::*;
 use crate::purge::plant_purged_user;
-use crate::test_support::{draft, kit, Kit};
+use crate::test_support::{draft, drop_database, kit, own_database, Kit};
 use crate::tests::{forget, uuid};
 
 /// One operator's portal over the kit's service.
@@ -345,7 +345,8 @@ async fn a_reply_to_a_hidden_review_is_kept_and_does_not_show_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_stored_for_a_user_deleted_during_a_press() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let d = desk(&pool).await;
     for what in ReviewMove::ALL {
         let (user, product, review) = d.waiting(5).await;
@@ -382,8 +383,8 @@ async fn nothing_is_stored_for_a_user_deleted_during_a_press() {
         assert_eq!((rows().await, d.k.totals(&product).await), (before, totals), "{what:?}");
         assert!(d.queue(&review, None, None).await.items.is_empty());
         assert_eq!(d.form(what, &review).await.unwrap_err().status, Status::Conflict);
-        d.clean(&[&user], &product).await;
     }
+    drop_database(&shared, &database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -8,7 +8,7 @@ use opsapi::{Error, Status};
 use testdb::test_pool;
 
 use crate::purge::plant_purged_user;
-use crate::test_support::{kit, Kit};
+use crate::test_support::{drop_database, kit, own_database, Kit};
 use crate::tests::{forget, uuid};
 
 const SORTS: [ReviewSort; 3] = [ReviewSort::Newest, ReviewSort::Highest, ReviewSort::Lowest];
@@ -97,7 +97,8 @@ fn ids(page: &ReviewPage) -> Vec<&str> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_visitor_reads_the_public_reviews_of_the_whole_family_and_no_others() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let mut s = shelf(&pool).await;
     let family = s.family(3).await;
     let [oak, walnut, retired] = &family[..] else {
@@ -181,7 +182,8 @@ async fn a_visitor_reads_the_public_reviews_of_the_whole_family_and_no_others() 
     ] {
         assert_eq!(ids(&s.page(oak, sort, "", 0).await.unwrap()), order, "{sort:?}");
     }
-    s.clean().await;
+    drop(conn);
+    drop_database(&shared, &database, pool).await;
 }
 
 /// Between the pages the last review shown is hidden, one shown before is deleted, one not shown yet is

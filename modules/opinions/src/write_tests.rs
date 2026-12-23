@@ -4,7 +4,7 @@ use opinionsapi::{
 use opsapi::{Error, Identity, Status};
 use testdb::test_pool;
 
-use crate::test_support::{draft, kit};
+use crate::test_support::{draft, drop_database, kit, own_database};
 use crate::tests::{forget, uuid};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -201,7 +201,8 @@ async fn every_save_asks_for_a_new_check_of_the_purchase() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_user_deleted_at_the_moment_of_sending_stores_nothing() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (user, product) = k.buyer().await;
     let mut purge = pool.begin().await.unwrap();
@@ -218,7 +219,7 @@ async fn a_user_deleted_at_the_moment_of_sending_stores_nothing() {
     assert_eq!(racer.await.unwrap().unwrap_err().status, Status::Forbidden);
     assert!(!k.has_review(&user).await);
     assert_eq!(k.changes(&user).await, 0);
-    forget(&pool, &user).await;
+    drop_database(&shared, &database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

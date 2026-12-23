@@ -50,7 +50,7 @@ fn free_udp_port() -> u16 {
         .port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr) -> SvcProcess {
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr, database_url: &str) -> SvcProcess {
     let log = dir.join("opinions.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -61,7 +61,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr) -> S
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
         .env("STORE_EDGE_ADDR", store.to_string())
-        .env("DATABASE_URL", testdb::dsn())
+        .env("DATABASE_URL", database_url)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
@@ -69,6 +69,26 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr) -> S
         .spawn()
         .expect("spawn opinions-svc binary");
     SvcProcess { child, log }
+}
+
+/// An empty database, its name, its URL and a pool over it: the fire sweeps a bounded number of the
+/// tombstones of its database, so the process needs one that holds no other.
+async fn own_database(shared: &sqlx::PgPool) -> (String, String, sqlx::PgPool) {
+    let database: String =
+        sqlx::query_scalar("SELECT 'opinions_svc_test_' || replace(gen_random_uuid()::text, '-', '')")
+            .fetch_one(shared)
+            .await
+            .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+    let dsn = testdb::dsn();
+    let (server, query) = dsn.split_once('?').unwrap_or((&dsn, ""));
+    let (server, _) = server.rsplit_once('/').expect("the DSN names a database");
+    let url = format!("{server}/{database}?{query}");
+    let own = sqlx::PgPool::connect(&url).await.unwrap();
+    (database, url, own)
 }
 
 async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
@@ -167,7 +187,10 @@ async fn wait_true(pool: &sqlx::PgPool, sql: &'static str, id: &str, what: &str)
 
 #[tokio::test(flavor = "multi_thread")]
 async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_ask() {
-    let Some(pool) = testdb::test_pool().await else { return };
+    let Some(shared) = testdb::test_pool().await else {
+        return;
+    };
+    let (database, database_url, pool) = own_database(&shared).await;
     let dir = std::env::temp_dir().join(format!("opinions-svc-boots-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mk temp dir");
     let ca = edge::DevCA::generate().expect("dev ca");
@@ -180,7 +203,7 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
     let store = edge::Server::new()
         .listen("127.0.0.1:0".parse().unwrap(), &ca)
         .expect("listen as store");
-    let mut svc = spawn_svc(&dir, http_port, edge_port, store.local_addr());
+    let mut svc = spawn_svc(&dir, http_port, edge_port, store.local_addr(), &database_url);
     wait_ready(&mut svc, http_port).await;
 
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
@@ -257,22 +280,10 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
     wait_true(&pool, sql, &deleted, "the sweep").await;
     wait_ready(&mut svc, http_port).await;
     drop(svc);
-    for order in &orders {
-        sqlx::query("DELETE FROM opinions.refund_checks WHERE order_id = $1")
-            .bind(order)
-            .execute(&pool)
-            .await
-            .unwrap();
-        asyncevents::testing::cleanup_events(&pool, "order_id", order)
-            .await
-            .unwrap();
-    }
-    sqlx::query("DELETE FROM opinions.purged_users WHERE user_id = $1")
-        .bind(&deleted)
-        .execute(&pool)
-        .await
-        .unwrap();
-    asyncevents::testing::cleanup_events(&pool, "user_id", &deleted)
+    pool.close().await;
+    // No `FORCE`: it may not stop an autovacuum worker without superuser.
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(&shared)
         .await
         .unwrap();
     let _ = std::fs::remove_dir_all(&dir);

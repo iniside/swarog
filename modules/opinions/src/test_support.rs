@@ -419,3 +419,36 @@ pub(crate) fn draft(stars: i64) -> ReviewDraft {
         language: "pl".into(),
     }
 }
+
+/// An empty database, its name and a pool over it: a sweep takes every tombstone of its database, so a
+/// test that plants one or fires the sweep needs its own. The caller ends with [`drop_database`].
+pub(crate) async fn own_database(shared: &PgPool) -> (String, PgPool) {
+    let database: String = sqlx::query_scalar("SELECT 'opinions_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(shared)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database);
+    let own = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap();
+    (database, own)
+}
+
+/// No `FORCE`: the server then stops an autovacuum worker in the database itself, which `FORCE` may not
+/// do without superuser.
+pub(crate) async fn drop_database(shared: &PgPool, database: &str, own: PgPool) {
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+}

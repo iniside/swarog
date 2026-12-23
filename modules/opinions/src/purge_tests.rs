@@ -1,14 +1,10 @@
 use bus::{AnyTx, Delivery, TxHandler};
 use opsapi::{Identity, Status};
 use testdb::test_pool;
-use tokio::sync::Mutex;
 
 use super::{plant_purged_user, PurgeSweepHandler};
-use crate::test_support::{draft, kit, Kit};
-use crate::tests::{forget, uuid};
-
-/// A sweep takes every tombstone, and skips those another one holds.
-static ONE_SWEEP: Mutex<()> = Mutex::const_new(());
+use crate::test_support::{draft, drop_database, kit, own_database, Kit};
+use crate::tests::uuid;
 
 impl Kit {
     async fn user_deleted(&self, user: &str) {
@@ -26,17 +22,6 @@ impl Kit {
         let payload = serde_json::to_vec(&schedulerevents::Fired { name: name.into() }).unwrap();
         PurgeSweepHandler.call(delivery, payload).await.unwrap();
         tx.commit().await.unwrap();
-    }
-
-    /// Fires until the user is swept: tombstones left by other runs may take the first fires.
-    async fn sweep(&self, user: &str) {
-        for _ in 0..100 {
-            self.fired(schedulerevents::schedule_names::USER_PURGE).await;
-            if self.swept(user).await {
-                return;
-            }
-        }
-        panic!("the user was not swept");
     }
 
     async fn swept(&self, user: &str) -> bool {
@@ -63,8 +48,8 @@ impl Kit {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_users_reviews_are_not_read_and_the_sweep_takes_them_out_of_the_totals() {
-    let Some(pool) = test_pool().await else { return };
-    let _alone = ONE_SWEEP.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (ann, product) = k.buyer().await;
     let bob = uuid(&pool).await;
@@ -91,7 +76,8 @@ async fn a_deleted_users_reviews_are_not_read_and_the_sweep_takes_them_out_of_th
     let late = k.save(&ann, &product, draft(3)).await.unwrap_err();
     assert_eq!(late.status, Status::Forbidden);
 
-    k.sweep(&ann).await;
+    k.fired(schedulerevents::schedule_names::USER_PURGE).await;
+    assert!(k.swept(&ann).await);
     assert_eq!(k.rows_of(&review).await, [0; 4]);
     assert_eq!(k.changes(&ann).await, 0);
     assert_eq!(k.totals(&product).await, Some(([0, 0, 0, 0, 1], 2)));
@@ -105,15 +91,13 @@ async fn a_deleted_users_reviews_are_not_read_and_the_sweep_takes_them_out_of_th
     k.fired(schedulerevents::schedule_names::USER_PURGE).await;
     assert_eq!(k.totals(&product).await, Some(([0, 0, 0, 0, 1], 2)), "swept once");
 
-    k.forget_product(&product).await;
-    for user in [ann, bob] {
-        forget(&pool, &user).await;
-    }
+    drop_database(&shared, &database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_user_deleted_after_store_answered_leaves_nothing_of_the_review_being_sent() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let (user, product) = k.buyer().await;
     let (answered, release) = k.store.hold_next();
@@ -125,15 +109,15 @@ async fn a_user_deleted_after_store_answered_leaves_nothing_of_the_review_being_
     assert_eq!(save.await.unwrap().unwrap_err().status, Status::Forbidden);
     assert!(!k.has_review(&user).await);
     assert_eq!(k.changes(&user).await, 0);
-    forget(&pool, &user).await;
+    drop_database(&shared, &database, pool).await;
 }
 
 /// Another writer holds the totals of the first product. A sweep that had locked those of the second one
 /// already would wait in a circle with a writer that goes the other way.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sweep_of_several_users_locks_the_totals_in_the_order_of_the_products() {
-    let Some(pool) = test_pool().await else { return };
-    let _alone = ONE_SWEEP.lock().await;
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let mut products = [uuid(&pool).await, uuid(&pool).await];
     products.sort();
@@ -155,11 +139,7 @@ async fn a_sweep_of_several_users_locks_the_totals_in_the_order_of_the_products(
     for user in &users {
         k.user_deleted(user).await;
     }
-    let sweep = async {
-        for user in &users {
-            k.sweep(user).await;
-        }
-    };
+    let sweep = k.fired(schedulerevents::schedule_names::USER_PURGE);
     let hold = async {
         k.wait_blocked_by(&mut writer).await;
         sqlx::query("SELECT 1 FROM opinions.product_totals WHERE product_id = $1 FOR UPDATE NOWAIT")
@@ -172,9 +152,9 @@ async fn a_sweep_of_several_users_locks_the_totals_in_the_order_of_the_products(
     tokio::join!(sweep, hold);
     for product in &products {
         assert_eq!(k.totals(product).await, Some(([0; 5], 2)));
-        k.forget_product(product).await;
     }
     for user in &users {
-        forget(&pool, user).await;
+        assert!(k.swept(user).await);
     }
+    drop_database(&shared, &database, pool).await;
 }
