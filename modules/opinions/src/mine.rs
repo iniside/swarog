@@ -39,7 +39,7 @@ macro_rules! version_columns {
 }
 
 const MY_REVIEW_SQL: &str = concat!(
-    "SELECT r.verified, r.hidden_at IS NOT NULL AS hidden, a.body AS reply, s.state, s.reason, ",
+    "SELECT r.verified, r.hidden_at IS NOT NULL AS hidden, r.hidden_reason, a.body AS reply, s.state, s.reason, ",
     version_columns!("p"),
     ", ",
     version_columns!("s"),
@@ -85,6 +85,7 @@ fn my_review(row: &PgRow, product_id: String) -> Result<MyReview, Error> {
         published: version(row, "p").map_err(internal)?,
         sent,
         hidden: row.try_get("hidden").map_err(internal)?,
+        hidden_reason: row.try_get("hidden_reason").map_err(internal)?,
         verified: row.try_get("verified").map_err(internal)?,
         reply: row.try_get("reply").map_err(internal)?,
     })

@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 |---|---|---|---|
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
-| `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them; the "verified purchase" mark follows refunds and a deleted user's reviews go. Visitors cannot read one yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops) |
+| `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The shop's pages and listing do not show them yet; the rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -650,7 +650,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `GET /store/delivery-methods`, `POST /store/products/check` and `GET /store/payment-providers` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `GET /store/delivery-methods`, `POST /store/products/check`, `GET /store/payment-providers` and `POST /opinions/products/{id}/list` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
   `dev-key-client` does not reach the family reads, the delivery methods, the product check, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
@@ -663,14 +663,15 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
-  | Reviews | `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
+  | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
-  the reviews ones only once every gateway, store and opinions process does: with an older store saving a review answers 503.
+  the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
+  the public ones answer 503.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with
@@ -753,14 +754,31 @@ bad reviews are treated alike. An edit of a review sends it to the end of those 
 - **Accept** and **reject** name the version the form showed; when the author sent another meanwhile, or another operator
   made a move on the review, the answer is a conflict. The author reads the reason of a rejection. Rejecting an edit leaves
   the version accepted before.
-- **Hide** takes the review and its stars away from visitors, with a reason kept while it is hidden; the author sees that it
-  is hidden, but no answer gives them that reason yet. Only **show again** ends it: an edit accepted meanwhile stays hidden.
+- **Hide** takes the review and its stars away from visitors, with a reason kept while it is hidden, which the author
+  reads with their review. Only **show again** ends it: an edit accepted meanwhile stays hidden.
 - **Reply** writes the shop's one public answer or changes it, for a review with an accepted version.
 - For a deleted user nothing is stored: their reviews leave the queue at once and a form still open changes nothing.
 - The audit log names the review of every move. The review, its signature, the reasons and the reply are not in it.
 
 The moves are `opinions.move_review` (`modules/opinions/src/schema.rs`), which recounts the product's totals in the same
 transaction when a public version changes.
+
+## Public reviews and their totals
+
+`POST /opinions/products/{id}/list` (`modules/opinions/src/public.rs`) answers one page of the public reviews of the
+product's whole family with their average and the count per star. It asks `store` for the family on every call, off-sale
+products included, so a product that changes family takes its reviews along; nothing is cached, as with the catalogue reads.
+
+- Waiting, rejected and hidden reviews are left out, and those of a deleted user from the tombstone on, in the counts too.
+- A review names its variant only when that one is on sale or is the product asked about.
+- While `store` is away, or too old to know the question, the answer is 503. An empty page means there are no reviews; an
+  unknown product is 404.
+
+`opinions.recount_product` appends the event `opinions.totals_changed` in the transaction that changes the totals of a
+product: the count per star and a revision that only grows, at zero reviews too. The topic is kept forever and names no
+person. `opinions.sent_totals` holds the revision sent for each product; a worker compares it with
+`opinions.product_totals` every 5 seconds and sends what a release without the event changed, so a host that had reviews
+before needs no step by hand. Until the sweep the event still counts a deleted user's stars.
 
 ## The "verified purchase" mark of a review
 

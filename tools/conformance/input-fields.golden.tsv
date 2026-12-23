@@ -260,6 +260,9 @@ notifications.markAllRead	repository	external
 notifications.markAllRead	up_to	external
 notifications.markRead	notification_id	external
 opinions.deleteReview	product_id	external
+opinions.listReviews	cursor	external
+opinions.listReviews	product_id	external
+opinions.listReviews	sort	external
 opinions.myReview	product_id	external
 opinions.saveReview	product_id	external
 opinions.saveReview	review.language	external

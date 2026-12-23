@@ -1,6 +1,6 @@
 //! The real opinions-svc binary against the test database: ready once it reaches the edge of its
 //! `store` peer, here a server that knows no method, it answers `opinions.myReview` over its own edge,
-//! as gateway-svc calls it, and refuses a save as one to try again. It serves the Reviews page there too, as
+//! as gateway-svc calls it, and refuses a save and the public list as ones to try again. It serves the Reviews page there too, as
 //! admin-svc asks for it. Its subscriptions take the refund and
 //! deletion events from the log, and a refund's check waits while the store cannot answer it.
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use controlplane::{ControlPlane, PanelQuery, Primitive};
-use opinionsapi::{Author, ReviewDraft};
+use opinionsapi::{Author, ReviewDraft, Reviews};
 use opsapi::{Caller, Identity, Status};
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
@@ -186,6 +186,7 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
     let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
     let author = opinionsrpc::author_rpc::Client::new(caller.clone());
+    let reviews = opinionsrpc::reviews_rpc::Client::new(caller.clone());
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
     let nobody = Identity::user("00000000-0000-4000-8000-0000000000aa".to_string());
     let product = "00000000-0000-4000-8000-0000000000bb".to_string();
@@ -208,6 +209,16 @@ async fn opinions_svc_boots_and_answers_over_the_edge_beside_a_store_too_old_to_
         refused.status,
         Status::Unavailable,
         "{refused:?}; log:\n{}",
+        svc.log_text()
+    );
+    let unread = reviews
+        .list_reviews(product.clone(), None, String::new(), 0)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unread.status,
+        Status::Unavailable,
+        "{unread:?}; log:\n{}",
         svc.log_text()
     );
     let answer = author.delete_review(nobody, product).await.map_err(|e| e.msg);

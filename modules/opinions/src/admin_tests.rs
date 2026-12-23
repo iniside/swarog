@@ -104,9 +104,7 @@ impl Desk {
         for user in users {
             forget(&self.k.pool, user).await;
         }
-        self.k
-            .execute("DELETE FROM opinions.product_totals WHERE product_id = $1", product)
-            .await;
+        self.k.forget_product(product).await;
     }
 }
 
@@ -508,7 +506,7 @@ async fn a_form_shows_the_whole_version_and_says_who_reads_the_text() {
     assert!(help(&form).contains("The author reads this reason"));
     d.made(ReviewMove::Accept, &id, None).await;
     let hide = d.form(ReviewMove::Hide, &id).await.unwrap();
-    assert!(help(&hide).contains("Write it for the author"));
+    assert!(help(&hide).contains("The author reads this reason"));
     let reply = d.form(ReviewMove::Reply, &id).await.unwrap();
     assert!(help(&reply).contains("Public"));
 

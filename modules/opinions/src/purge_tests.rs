@@ -95,12 +95,17 @@ async fn a_deleted_users_reviews_are_not_read_and_the_sweep_takes_them_out_of_th
     assert_eq!(k.rows_of(&review).await, [0; 4]);
     assert_eq!(k.changes(&ann).await, 0);
     assert_eq!(k.totals(&product).await, Some(([0, 0, 0, 0, 1], 2)));
+    let sent = k.events(&product).await;
+    let last = sent.last().unwrap();
+    assert_eq!(
+        (sent.len(), &last["stars_1"], &last["stars_5"]),
+        (2, &0.into(), &1.into())
+    );
     assert!(k.mine(&bob, &product).await.is_some());
     k.fired(schedulerevents::schedule_names::USER_PURGE).await;
     assert_eq!(k.totals(&product).await, Some(([0, 0, 0, 0, 1], 2)), "swept once");
 
-    k.execute("DELETE FROM opinions.product_totals WHERE product_id = $1", &product)
-        .await;
+    k.forget_product(&product).await;
     for user in [ann, bob] {
         forget(&pool, &user).await;
     }
@@ -167,8 +172,7 @@ async fn a_sweep_of_several_users_locks_the_totals_in_the_order_of_the_products(
     tokio::join!(sweep, hold);
     for product in &products {
         assert_eq!(k.totals(product).await, Some(([0; 5], 2)));
-        k.execute("DELETE FROM opinions.product_totals WHERE product_id = $1", product)
-            .await;
+        k.forget_product(product).await;
     }
     for user in &users {
         forget(&pool, user).await;

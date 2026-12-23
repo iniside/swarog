@@ -48,6 +48,7 @@ lorehubevents = { workspace = true }
 reviewevents = { workspace = true }
 storeevents = { workspace = true }
 shippingevents = { workspace = true }
+opinionsevents = { workspace = true }
 webhooksevents = { workspace = true }
 
 # The RPC-contract sources for the `contract-golden` subcommand (Step 6c): each api

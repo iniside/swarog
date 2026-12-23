@@ -409,6 +409,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             opinionsapi::author_rpc::describe().ops,
         ),
         (
+            "opinionsapi::reviews_rpc",
+            opinionsapi::reviews_rpc::route_bindings(),
+            opinionsapi::reviews_rpc::wire_ops(),
+            opinionsapi::reviews_rpc::body_shapes(),
+            opinionsapi::reviews_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),
@@ -466,6 +473,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("review", reviewevents::golden_samples()),
         ("store", storeevents::golden_samples()),
         ("shipping", shippingevents::golden_samples()),
+        ("opinions", opinionsevents::golden_samples()),
         ("webhooks", webhooksevents::golden_samples()),
     ]
 }

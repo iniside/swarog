@@ -257,8 +257,7 @@ async fn deleting_a_published_review_takes_its_stars_out_of_the_totals() {
     k.delete(&bob, &product).await;
     assert_eq!(k.totals(&product).await, Some(([0; 5], 3)), "the row stays at zero");
 
-    k.execute("DELETE FROM opinions.product_totals WHERE product_id = $1", &product)
-        .await;
+    k.forget_product(&product).await;
     for user in [ann, bob, eve] {
         forget(&pool, &user).await;
     }

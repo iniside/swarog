@@ -1,14 +1,15 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
+use opinionsapi::{Author, MyReview, ReviewDraft, ReviewPage, ReviewSort, Reviews, SentVersion};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
-use storeapi::Orders;
+use storeapi::{Orders, Storefront};
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) orders: OnceLock<Arc<dyn Orders>>,
+    pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
 }
 
 impl Service {
@@ -16,6 +17,7 @@ impl Service {
         Service {
             pool,
             orders: OnceLock::new(),
+            storefront: OnceLock::new(),
         }
     }
 
@@ -23,6 +25,26 @@ impl Service {
         self.orders
             .get()
             .ok_or_else(|| Error::internal("opinions: store orders are not wired"))
+    }
+
+    pub(crate) fn storefront(&self) -> Result<&Arc<dyn Storefront>, Error> {
+        self.storefront
+            .get()
+            .ok_or_else(|| Error::internal("opinions: the storefront is not wired"))
+    }
+}
+
+#[async_trait]
+impl Reviews for Service {
+    async fn list_reviews(
+        &self,
+        product_id: String,
+        sort: Option<ReviewSort>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ReviewPage, Error> {
+        self.public_reviews(product_id, sort.unwrap_or_default(), &cursor, limit)
+            .await
     }
 }
 
@@ -62,7 +84,7 @@ pub(crate) fn product_key(id: &str) -> Option<String> {
     is_uuid_text(id).then(|| id.to_ascii_lowercase())
 }
 
-fn is_uuid_text(s: &str) -> bool {
+pub(crate) fn is_uuid_text(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {

@@ -568,6 +568,7 @@ dependencies = [
  "lifecycle",
  "lorehubevents",
  "matchevents",
+ "opinionsevents",
  "opsapi",
  "reviewevents",
  "schedulerevents",
@@ -3691,6 +3692,7 @@ dependencies = [
  "invisiblechars",
  "lifecycle",
  "opinionsapi",
+ "opinionsevents",
  "opinionsrpc",
  "opsapi",
  "registry",
@@ -3743,6 +3745,15 @@ dependencies = [
  "async-trait",
  "opsapi",
  "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opinionsevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
  "serde",
  "serde_json",
 ]
@@ -6348,6 +6359,7 @@ dependencies = [
  "matchevents",
  "notificationsapi",
  "opinionsapi",
+ "opinionsevents",
  "opsapi",
  "partyapi",
  "pgpipe",

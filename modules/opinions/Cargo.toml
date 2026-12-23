@@ -19,6 +19,8 @@ opsapi = { workspace = true }
 # The Reviews page of the control plane.
 controlplane = { workspace = true }
 opinionsapi = { workspace = true }
+# The totals event, for its topic's history policy.
+opinionsevents = { workspace = true }
 # The edge register_server face of the opinions contract (its own glue).
 opinionsrpc = { workspace = true }
 # Who received a product is asked of store through its contract.

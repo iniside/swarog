@@ -49,6 +49,7 @@ fn wire_shape_of_a_published_review_with_a_rejected_edit() {
             content: version(2),
         }),
         hidden: false,
+        hidden_reason: None,
         verified: true,
         reply: Some("Thank you".into()),
     };
@@ -82,6 +83,7 @@ fn what_a_review_lacks_is_left_out() {
             content: version(1),
         }),
         hidden: false,
+        hidden_reason: None,
         verified: true,
         reply: None,
     };
@@ -90,4 +92,84 @@ fn what_a_review_lacks_is_left_out() {
     assert_eq!(wire["sent"]["state"], "waiting");
     assert!(wire["sent"].get("reason").is_none());
     assert_eq!(serde_json::from_value::<MyReview>(wire).unwrap(), review);
+}
+
+#[test]
+fn a_hidden_review_tells_its_author_why_and_an_older_answer_without_the_reason_is_read() {
+    let wire = json!({"product_id": "p", "hidden": true, "verified": true});
+    let old: MyReview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(old.hidden_reason, None);
+    assert_eq!(serde_json::to_value(&old).unwrap(), wire);
+    let new = MyReview {
+        hidden_reason: Some("names a courier".into()),
+        ..old
+    };
+    assert_eq!(serde_json::to_value(&new).unwrap()["hidden_reason"], "names a courier");
+}
+
+#[test]
+fn the_public_list_needs_no_user_and_is_replayed() {
+    let ops = reviews_rpc::describe().ops;
+    assert_eq!(ops.len(), 1);
+    let op = &ops[0];
+    assert_eq!(
+        (op.method.as_str(), op.verb.as_str(), op.path.as_str()),
+        ("opinions.listReviews", "POST", "/opinions/products/{id}/list")
+    );
+    assert_eq!(op.auth, AuthReq::None);
+    assert_eq!(reviews_rpc::wire_ops()[0].retry_mode, RetryMode::OnceAfterReconnect);
+    let sorts = [ReviewSort::Newest, ReviewSort::Highest, ReviewSort::Lowest];
+    assert_eq!(
+        serde_json::to_value(sorts).unwrap(),
+        json!(["newest", "highest", "lowest"])
+    );
+}
+
+/// The whole wire shape, so a field about a person cannot join it unseen.
+#[test]
+fn wire_shape_of_a_public_page() {
+    let review = PublicReview {
+        id: "r".into(),
+        product_id: Some("p".into()),
+        stars: 4,
+        text: "Solid".into(),
+        signature: "Ann".into(),
+        language: "en".into(),
+        sent_at: "2026-01-02T03:04:05.000006Z".into(),
+        verified: true,
+        reply: Some("Thank you".into()),
+    };
+    let bare = PublicReview {
+        product_id: None,
+        reply: None,
+        ..review.clone()
+    };
+    let page = ReviewPage {
+        totals: ReviewTotals {
+            count: 2,
+            average_hundredths: Some(400),
+            stars_4: 2,
+            ..ReviewTotals::default()
+        },
+        items: vec![review, bare],
+        next_cursor: String::new(),
+    };
+    let wire = serde_json::to_value(&page).unwrap();
+    assert_eq!(
+        wire,
+        json!({
+            "totals": {"count": 2, "average_hundredths": 400,
+                       "stars_1": 0, "stars_2": 0, "stars_3": 0, "stars_4": 2, "stars_5": 0},
+            "items": [
+                {"id": "r", "product_id": "p", "stars": 4, "text": "Solid", "signature": "Ann", "language": "en",
+                 "sent_at": "2026-01-02T03:04:05.000006Z", "verified": true, "reply": "Thank you"},
+                {"id": "r", "stars": 4, "text": "Solid", "signature": "Ann", "language": "en",
+                 "sent_at": "2026-01-02T03:04:05.000006Z", "verified": true},
+            ],
+            "next_cursor": "",
+        })
+    );
+    assert_eq!(serde_json::from_value::<ReviewPage>(wire).unwrap(), page);
+    let none = serde_json::to_value(ReviewTotals::default()).unwrap();
+    assert!(none.get("average_hundredths").is_none());
 }

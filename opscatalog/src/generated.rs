@@ -78,6 +78,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "notifications.markAllRead", verb: "POST", path: "/notifications/read", auth: "user", success: 204, path_args: &[] },
     OpInfo { method: "notifications.markRead", verb: "POST", path: "/notifications/{id}/read", auth: "user", success: 204, path_args: &[("notification_id", "id")] },
     OpInfo { method: "opinions.deleteReview", verb: "DELETE", path: "/opinions/products/{id}/mine", auth: "user", success: 204, path_args: &[("product_id", "id")] },
+    OpInfo { method: "opinions.listReviews", verb: "POST", path: "/opinions/products/{id}/list", auth: "none", success: 200, path_args: &[("product_id", "id")] },
     OpInfo { method: "opinions.myReview", verb: "GET", path: "/opinions/products/{id}/mine", auth: "user", success: 200, path_args: &[("product_id", "id")] },
     OpInfo { method: "opinions.saveReview", verb: "PUT", path: "/opinions/products/{id}/mine", auth: "user", success: 200, path_args: &[("product_id", "id")] },
     OpInfo { method: "party.accept", verb: "POST", path: "/party/accept", auth: "user", success: 200, path_args: &[] },

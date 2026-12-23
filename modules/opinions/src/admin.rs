@@ -441,8 +441,8 @@ fn operator_text(what: ReviewMove, r: &ReviewRow) -> Option<Field> {
         ReviewMove::Hide => (
             "Reason",
             format!(
-                "Write it for the author: it is kept with their review while the review is hidden. At most \
-                 {MAX_REASON_BYTES} bytes."
+                "The author reads this reason with their review while it is hidden. At most {MAX_REASON_BYTES} \
+                 bytes."
             ),
             None,
         ),

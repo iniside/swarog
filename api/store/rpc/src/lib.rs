@@ -11,11 +11,12 @@ storeapi::store_fulfillment_meta!(rpc_macro::generate_glue);
 storeapi::store_partial_refunds_meta!(rpc_macro::generate_glue);
 
 /// The client-registration closures for a process where `store` lives in a PEER process,
-/// consumed by [`remote::Stub`]: `CatalogFeed`, `Orders`, `Fulfillment` and `PartialRefunds` are the wire
-/// capabilities a store consumer requires, each provided under its trait's canonical registry key. Wire-only,
-/// so no route bindings.
+/// consumed by [`remote::Stub`]: `Storefront`, `CatalogFeed`, `Orders`, `Fulfillment` and
+/// `PartialRefunds` are the capabilities a store consumer requires, each provided under its trait's canonical
+/// registry key. No route bindings: the gateway learns those of `Storefront` from `store` itself.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
+        Box::new(|ctx, caller| storefront_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| catalog_feed_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| orders_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| fulfillment_rpc::provide_remote(ctx.registry(), caller)),

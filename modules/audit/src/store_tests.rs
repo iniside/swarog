@@ -106,7 +106,7 @@ async fn utc_today(pool: &PgPool) -> String {
 #[test]
 fn topic_options_are_the_logged_topics() {
     assert_eq!(topic_options(), DURABLE_TOPICS);
-    assert_eq!(topic_options().len(), 32);
+    assert_eq!(topic_options().len(), 33);
 }
 
 #[test]
@@ -684,6 +684,24 @@ async fn derives_every_logged_topic() {
                 "shipped · TRK1".into(),
             ],
         ),
+        (
+            "opinions.totals_changed",
+            payload(opinionsevents::TotalsChanged {
+                product_id: format!("p-{m}"),
+                revision: 3,
+                stars_1: 1,
+                stars_2: 0,
+                stars_3: 0,
+                stars_4: 2,
+                stars_5: 12,
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "totals_changed".into(),
+                format!("product:p-{m}"),
+                "stars 1 · 0 · 0 · 2 · 12".into(),
+            ],
+        ),
     ];
     let covered: HashSet<&str> = cases.iter().map(|(t, _, _)| *t).collect();
     let logged: HashSet<&str> = DURABLE_TOPICS.iter().copied().collect();
@@ -790,7 +808,7 @@ async fn malformed_payloads_derive_dashes() {
         assert!(detail.contains(MISSING), "{topic}: {detail}");
         for word in detail.split([' ', '·', '→']).filter(|w| !w.is_empty()) {
             assert!(
-                [MISSING, "rev", "winner", "loser", "+"].contains(&word),
+                [MISSING, "rev", "winner", "loser", "+", "stars"].contains(&word),
                 "{topic}: unexpected {word:?} in {detail:?}"
             );
         }

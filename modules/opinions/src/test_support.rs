@@ -1,6 +1,6 @@
 //! The module over a scripted `store`, shared by the tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,10 @@ use async_trait::async_trait;
 use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
-use storeapi::{Orders, ReceivedProduct};
+use storeapi::{
+    CartLine, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Order, OrderPage,
+    Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+};
 use tokio::sync::oneshot;
 
 use crate::tests::{author_over, uuid};
@@ -20,11 +23,16 @@ pub(crate) struct Hold {
     release: oneshot::Receiver<()>,
 }
 
-/// A `store` that knows who received what and whose an order is, or answers `fails` instead.
+/// A `store` that knows who received what, whose an order is and the families of its products, or answers `fails` instead.
 #[derive(Default)]
 pub(crate) struct FakeStore {
     pub(crate) received: Mutex<Vec<(String, String)>>,
     pub(crate) owners: Mutex<HashMap<String, String>>,
+    /// The products of each family; one in none is unknown.
+    pub(crate) families: Mutex<Vec<Vec<String>>>,
+    pub(crate) off_sale: Mutex<HashSet<String>>,
+    /// `check_products` alone fails.
+    pub(crate) check_fails: Mutex<Option<Status>>,
     pub(crate) fails: Mutex<Option<Status>>,
     /// The orders and products it fails about.
     pub(crate) broken: Mutex<HashMap<String, Status>>,
@@ -87,7 +95,101 @@ impl Orders for FakeStore {
         Ok(answer)
     }
 
-    async fn family_product_ids(&self, _product_id: String) -> Result<Vec<String>, Error> {
+    async fn family_product_ids(&self, product_id: String) -> Result<Vec<String>, Error> {
+        self.failure(&product_id)?;
+        let families = self.families.lock().unwrap();
+        Ok(families
+            .iter()
+            .find(|f| f.contains(&product_id))
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+#[async_trait]
+impl Storefront for FakeStore {
+    async fn check_products(&self, product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        if let Some(status) = *self.check_fails.lock().unwrap() {
+            return Err(Error::new(status, "scripted answer"));
+        }
+        assert!(product_ids.len() <= storeapi::MAX_CART_LINES);
+        let off_sale = self.off_sale.lock().unwrap();
+        Ok(product_ids
+            .into_iter()
+            .map(|product_id| ProductCheck {
+                title: String::new(),
+                source: String::new(),
+                price: 1,
+                currency: "PLN".into(),
+                on_sale: !off_sale.contains(&product_id),
+                available: 0,
+                product_id,
+            })
+            .collect())
+    }
+
+    async fn list_products(&self, _cursor: String, _limit: i64) -> Result<ProductPage, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn get_product(&self, _product_id: String) -> Result<ProductView, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn list_families(
+        &self,
+        _cursor: String,
+        _limit: i64,
+        _filter: Option<FamilyFilter>,
+        _sort: Option<FamilySort>,
+        _query: Option<String>,
+        _facets: Option<bool>,
+    ) -> Result<FamilyPage, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn get_family(&self, _family_id: String) -> Result<FamilyView, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn start_checkout(
+        &self,
+        _identity: Identity,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: Option<i64>,
+    ) -> Result<Order, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn begin_payment(
+        &self,
+        _identity: Identity,
+        _order_id: String,
+        _provider: String,
+        _return_url: Option<String>,
+    ) -> Result<CheckoutSession, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn my_orders(&self, _identity: Identity, _cursor: String, _limit: i64) -> Result<OrderPage, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn get_my_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
         unreachable!("no review asks this")
     }
 }
@@ -105,7 +207,7 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
 
 /// Another process of the module beside the same `store`.
 pub(crate) async fn kit_over(pool: &PgPool, store: Arc<FakeStore>) -> Kit {
-    let (svc, author) = author_over(pool, store.clone()).await;
+    let (svc, author) = author_over(pool, store.clone(), store.clone()).await;
     Kit {
         pool: pool.clone(),
         svc,
@@ -138,6 +240,17 @@ impl Kit {
     pub(crate) async fn delete(&self, user: &str, product: &str) {
         self.author
             .delete_review(Identity::user(user), product.into())
+            .await
+            .unwrap();
+    }
+
+    /// Takes away the totals of the product and their events.
+    pub(crate) async fn forget_product(&self, product: &str) {
+        self.execute("DELETE FROM opinions.product_totals WHERE product_id = $1", product)
+            .await;
+        self.execute("DELETE FROM opinions.sent_totals WHERE product_id = $1", product)
+            .await;
+        asyncevents::testing::cleanup_events(&self.pool, "product_id", product)
             .await
             .unwrap();
     }

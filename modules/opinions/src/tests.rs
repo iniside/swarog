@@ -5,9 +5,10 @@ use lifecycle::{Context, Module};
 use opinionsapi::{Author, MyReview, ReviewVersion, SentState, SentVersion};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
-use storeapi::Orders;
+use storeapi::{Orders, Storefront};
 use testdb::test_pool;
 
+use crate::test_support::FakeStore;
 use crate::OpinionsModule;
 
 struct NoStore;
@@ -36,21 +37,34 @@ impl Orders for NoStore {
 }
 
 async fn author(pool: &PgPool) -> Arc<dyn Author> {
-    author_over(pool, Arc::new(NoStore)).await.1
+    author_over(pool, Arc::new(NoStore), Arc::new(FakeStore::default()))
+        .await
+        .1
 }
 
 /// The module registered, migrated and wired over this `store`, its workers not started; its service and
 /// the capability it provides.
-pub(crate) async fn author_over(pool: &PgPool, orders: Arc<dyn Orders>) -> (Arc<crate::Service>, Arc<dyn Author>) {
+pub(crate) async fn author_over(
+    pool: &PgPool,
+    orders: Arc<dyn Orders>,
+    storefront: Arc<dyn Storefront>,
+) -> (Arc<crate::Service>, Arc<dyn Author>) {
+    asyncevents::Plane::new(pool.clone(), testdb::dsn())
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     ctx.registry()
         .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders);
+    ctx.registry()
+        .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, storefront);
     let m = OpinionsModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 3);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 4);
     let author = ctx
         .registry()
         .require::<dyn Author>(opinionsapi::author_rpc::REGISTRY_KEY);
@@ -140,6 +154,7 @@ async fn my_review_shows_the_published_version_beside_the_one_that_waits_or_was_
             content: content(1),
         }),
         hidden: false,
+        hidden_reason: None,
         verified: true,
         reply: None,
     };
@@ -178,6 +193,7 @@ async fn my_review_shows_the_published_version_beside_the_one_that_waits_or_was_
     .unwrap();
     want.reply = Some("Thank you".into());
     want.hidden = true;
+    want.hidden_reason = Some("spam".into());
     want.verified = false;
     assert_eq!(mine().await.unwrap(), Some(want));
 

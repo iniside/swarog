@@ -184,6 +184,7 @@ members = [
     "api/shipping/events",
     "api/opinions/api",
     "api/opinions/rpc",
+    "api/opinions/events",
     "api/webhooks/api",
     "api/webhooks/rpc",
     "api/webhooks/events",
@@ -541,6 +542,7 @@ shippingrpc = { path = "api/shipping/rpc" }
 shippingevents = { path = "api/shipping/events" }
 opinionsapi = { path = "api/opinions/api" }
 opinionsrpc = { path = "api/opinions/rpc" }
+opinionsevents = { path = "api/opinions/events" }
 webhooksapi = { path = "api/webhooks/api" }
 webhooksrpc = { path = "api/webhooks/rpc" }
 webhooksevents = { path = "api/webhooks/events" }

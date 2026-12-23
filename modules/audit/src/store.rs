@@ -171,6 +171,7 @@ fn derived_columns() -> String {
          WHEN 'store.order_refunded' THEN {order} \
          WHEN 'store.partial_refund_settled' THEN {order} \
          WHEN 'shipping.status_changed' THEN {order} \
+         WHEN 'opinions.totals_changed' THEN {product} \
          ELSE '{MISSING}' END",
         admin = field("target"),
         character = subject("character", "character_id"),
@@ -182,6 +183,7 @@ fn derived_columns() -> String {
         repository = subject("repository", "repository"),
         merge_request = subject("merge_request", "merge_request_id"),
         order = subject("order", "order_id"),
+        product = subject("product", "product_id"),
     );
     let detail = format!(
         "CASE topic \
@@ -220,6 +222,8 @@ fn derived_columns() -> String {
          WHEN 'store.partial_refund_settled' THEN {outcome} || ' · ' || {lines_amount} || ' + ' || \
               {delivery_amount} || ' ' || {currency} \
          WHEN 'shipping.status_changed' THEN {status} || ' · ' || {tracking} \
+         WHEN 'opinions.totals_changed' THEN 'stars ' || {stars_1} || ' · ' || {stars_2} || ' · ' || {stars_3} || ' · ' || \
+              {stars_4} || ' · ' || {stars_5} \
          ELSE '{MISSING}' END",
         admin = field("detail"),
         name = field("name"),
@@ -260,6 +264,11 @@ fn derived_columns() -> String {
         delivery_amount = field("delivery_amount"),
         status = field("status"),
         tracking = field("tracking"),
+        stars_1 = field("stars_1"),
+        stars_2 = field("stars_2"),
+        stars_3 = field("stars_3"),
+        stars_4 = field("stars_4"),
+        stars_5 = field("stars_5"),
     );
     format!(
         "CASE WHEN (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date \

@@ -27,9 +27,11 @@
 //! - `product_totals`: the published reviews of a product that are not hidden, by star. The row is the
 //!   lock its totals change under, and it stays at zero reviews: `revision` never restarts. Whoever
 //!   changes which version is public calls `opinions.recount_product` in the same transaction, after the
-//!   change, and nothing else writes the row.
+//!   change, and nothing else writes the row. That call also appends `opinions.totals_changed`.
+//! - `sent_totals`: the newest `revision` of each product on the event log. It is behind `product_totals`
+//!   only when a release that did not send them changed the totals; a worker sends those.
 //! - `purged_users`: the tombstone of a deleted user, checked under the user's lock before a write, so
-//!   nothing is stored for them afterwards, and by a read of the user's own reviews. The sweep deletes
+//!   nothing is stored for them afterwards, and by the reads of the author and of visitors. The sweep deletes
 //!   their `reviews`, which takes the versions, replies and checks along, and their `daily_changes`.
 
 use lifecycle::Ddl;
@@ -115,6 +117,11 @@ CREATE TABLE IF NOT EXISTS opinions.product_totals (
 	updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS opinions.sent_totals (
+	product_id text   CONSTRAINT sent_totals_pkey PRIMARY KEY,
+	revision   bigint NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS opinions.purged_users (
 	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
 	created_at timestamptz NOT NULL DEFAULT now(),
@@ -126,6 +133,45 @@ const FUNCTIONS_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION opinions.lock_user(p_user text) RETURNS void
 LANGUAGE sql VOLATILE AS $$
 	SELECT pg_advisory_xact_lock(hashtextextended('opinions.user/' || p_user, 0))
+$$;
+
+-- Appends the totals of a product whose row the caller has locked, so the log holds what the row holds.
+CREATE OR REPLACE FUNCTION opinions.send_totals(p_product text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM asyncevents.append_event('opinions.totals_changed', 1, jsonb_build_object(
+	          'product_id', product_id, 'revision', revision,
+	          'stars_1', stars_1, 'stars_2', stars_2, 'stars_3', stars_3, 'stars_4', stars_4, 'stars_5', stars_5))
+	   FROM opinions.product_totals WHERE product_id = p_product;
+	INSERT INTO opinions.sent_totals (product_id, revision)
+	SELECT product_id, revision FROM opinions.product_totals WHERE product_id = p_product
+	ON CONFLICT (product_id) DO UPDATE SET revision = excluded.revision;
+END;
+$$;
+
+-- Sends the totals whose revision was not sent, at most p_limit, in the order of the products as every
+-- writer locks them, and answers how many. What waited for a lock is read again under it.
+CREATE OR REPLACE FUNCTION opinions.send_unsent_totals(p_limit bigint, p_products text[]) RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_one      text;
+	v_revision bigint;
+	v_sent     bigint := 0;
+BEGIN
+	FOREACH v_one IN ARRAY ARRAY(
+		SELECT t.product_id FROM opinions.product_totals t
+		  LEFT JOIN opinions.sent_totals s ON s.product_id = t.product_id
+		 WHERE s.revision IS DISTINCT FROM t.revision AND (p_products IS NULL OR t.product_id = ANY (p_products))
+		 ORDER BY t.product_id LIMIT p_limit)
+	LOOP
+		SELECT revision INTO v_revision FROM opinions.product_totals WHERE product_id = v_one FOR UPDATE;
+		CONTINUE WHEN NOT FOUND
+		           OR EXISTS (SELECT 1 FROM opinions.sent_totals WHERE product_id = v_one AND revision = v_revision);
+		PERFORM opinions.send_totals(v_one);
+		v_sent := v_sent + 1;
+	END LOOP;
+	RETURN v_sent;
+END;
 $$;
 
 -- The totals row is locked before the count, so the count sees every change committed under it.
@@ -143,6 +189,7 @@ BEGIN
 	          JOIN opinions.review_versions v ON v.review_id = r.id AND v.state = 'published'
 	         WHERE r.product_id = p_product AND r.hidden_at IS NULL) c
 	 WHERE t.product_id = p_product;
+	PERFORM opinions.send_totals(p_product);
 END;
 $$;
 

@@ -76,6 +76,7 @@ const DURABLE_TOPICS: &[&str] = &[
     "store.order_refunded",
     "store.partial_refund_settled",
     "shipping.status_changed",
+    "opinions.totals_changed",
 ];
 
 /// The per-topic subscription ids, zipped positionally with [`DURABLE_TOPICS`]:
@@ -115,6 +116,7 @@ const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.store-order-refunded.v1",
     "audit.store-partial-refund-settled.v1",
     "audit.shipping-status-changed.v1",
+    "audit.opinions-totals-changed.v1",
 ];
 
 /// The `scheduler.fired` `name` audit prunes on. Shared vocabulary (a string, like a

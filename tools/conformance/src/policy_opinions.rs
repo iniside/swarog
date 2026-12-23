@@ -12,7 +12,13 @@ const LANGUAGE_RATIONALE: &str = "a closed vocabulary: opinions::write::check ad
 
 const DRAFT_BASIS: &str = "opinions::write::check caps the trimmed value in Author::save_review before store is asked. The \"opinions save review …\" CapCase of the field drives the op ITSELF over a store that answers Unavailable, so at the cap it answers Unavailable and over it Invalid";
 
-/// The input policy of `opinions.myReview`, `opinions.saveReview` and `opinions.deleteReview`.
+const CURSOR_RATIONALE: &str = "a fixed shape, not free text: opinions::public::decode admits only the empty string or at most MAX_REVIEW_CURSOR_BYTES bytes of the letter of the asked sort, two integers and a 36-byte hyphenated hex id, and answers Invalid for anything else before store is asked; the parts are only bound as keyset parameters, never stored or echoed";
+
+const SORT_RATIONALE: &str = "a closed vocabulary, not free text: opinionsapi::ReviewSort is an enum, so the request decode refuses any other value";
+
+const ASKED_PRODUCT_RATIONALE: &str = "an opaque uuid: opinions::service::is_uuid_text admits only the 36-byte hyphenated hex shape and the op answers NotFound for anything else before store is asked; the value is only a question to store and compared with product ids, never stored";
+
+/// The input policy of `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview` and `opinions.deleteReview`.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |method: &str, field: &str, policy: InputPolicy| {
         let key = InputKey {
@@ -28,7 +34,11 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         basis: DRAFT_BASIS,
     };
     let save = "opinions.saveReview";
+    let list = "opinions.listReviews";
     vec![
+        row(list, "product_id", opaque(ASKED_PRODUCT_RATIONALE)),
+        row(list, "sort", opaque(SORT_RATIONALE)),
+        row(list, "cursor", opaque(CURSOR_RATIONALE)),
         row("opinions.myReview", "product_id", opaque(PRODUCT_RATIONALE)),
         row("opinions.deleteReview", "product_id", opaque(PRODUCT_RATIONALE)),
         row(save, "product_id", opaque(PRODUCT_RATIONALE)),
