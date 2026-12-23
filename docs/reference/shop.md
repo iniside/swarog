@@ -16,14 +16,14 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
-| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100; so far a user reads their list and nothing writes it yet, and a deleted user's list goes. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | none | `api/wishes`: `Wishlist` (customer HTTP op) |
+| `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and a deleted user's list goes; see **The list of wishes**. The shop's pages do not show it yet, and there are no alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
-The calls go one way: `erp` calls `store` and `shipping`, `shipping` and `opinions` require `store`, `store` calls nothing. Products and
+The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `store` calls nothing. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the three durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `notifications` (the shipped and delivered notices),
@@ -33,12 +33,12 @@ stock reach `store` through `CatalogFeed`; order facts leave it as the three dur
 ### The split
 
 Each of the five is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/opinions-svc`, `cmd/wishes-svc`, `cmd/erp-svc`.
-`wishes-svc` dials no other process.
 
 | Process | Dials | Notes |
 |---|---|---|
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
+| `wishes-svc` | `STORE_EDGE_ADDR` | `cmd/wishes-svc/src/main.rs:16` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR` | the shop's admin pages; `cmd/admin-svc/src/main.rs:48-51` |
 | `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
@@ -249,6 +249,20 @@ up to 50 `product_ids` and answers each family of theirs once, in family id orde
 in it, and `card`, the listing's card. Unlike the listing it keeps a family with nothing on sale, with a name and no variants. An asked
 product that is not in `card.variants` is not on sale; an id that is unknown, malformed or a family's is left out. A 404 is a gateway
 or store that does not know the call yet, never an answer about a product.
+
+### The list of wishes
+
+A user, a guest too, keeps up to 100 products (`modules/wishes/src/keep.rs`). Products of one family are one wish.
+
+| Call | Does |
+|---|---|
+| `GET /wishes/mine` | The product ids, newest first. |
+| `PUT /wishes/mine/{id}` | Adds the product, on sale or not, and answers the wish that stands for its family: another `product_id` than the one sent means the family was there already. 409 when the list is full, 404 for an unknown product. |
+| `DELETE /wishes/mine/{id}` | Removes the product and every other one of its family. |
+| `POST /wishes/mine/import` | Adds up to 100 `product_ids` of a list kept in the browser, newest first, and never removes any. `did_not_fit` names those the full list had no room for, which the browser keeps, and `unknown` the ids of no product; the rest is on the list. A repeat changes nothing. |
+
+When two families are joined after a product of each was added, both stay, count as two of the 100 and leave together. A write
+asks `store` for the families; while it is away the answer is 503 and nothing changed.
 
 The store decides what is on sale: an active offer whose window holds the database clock, on a product not retired. A
 variant off sale is not in `variants`; a sold-out one is, with stock 0. A family with nothing on sale is not listed.
@@ -709,7 +723,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Following an order | `shipping.getMyShipment` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
-  | The list of wishes | `wishes.myList` |
+  | The list of wishes | `wishes.myList`, `wishes.addWish`, `wishes.removeWish`, `wishes.importWishes` |
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
@@ -719,7 +733,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
   the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
   the public ones answer 503.
-  For the list of wishes upgrade store and accounts first, then the wishes processes, then the gateways; then add `wishes.myList` to a
+  For the list of wishes upgrade store and accounts first, then the wishes processes, then the gateways; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
@@ -848,7 +862,7 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
   reviews are neither read by them nor written, and the shared `user-purge` sweep deletes the reviews with their texts,
   stars and replies and recounts the products (`modules/opinions/src/purge.rs`).
 - `wishes` stores the ids of the products on a user's list. `user.deleted` plants a tombstone, from which on the list reads
-  empty, and the shared `user-purge` sweep deletes it (`modules/wishes/src/purge.rs`).
+  empty and takes nothing, and the shared `user-purge` sweep deletes it (`modules/wishes/src/purge.rs`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

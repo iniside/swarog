@@ -926,6 +926,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_listing::input_policies());
     rows.extend(policy_store_media::input_policies());
     rows.extend(policy_store_refunds::input_policies());
+    rows.extend(policy_wishes::input_policies());
     rows
 }
 

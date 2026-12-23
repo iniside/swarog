@@ -4,16 +4,35 @@ use serde_json::json;
 use crate::*;
 
 #[test]
-fn the_list_is_the_signed_in_users_and_its_read_is_replayed() {
+fn every_call_is_the_signed_in_users_and_is_replayed() {
     let ops = wishlist_rpc::describe().ops;
-    assert_eq!(ops.len(), 1);
-    let op = &ops[0];
+    let shown: Vec<_> = ops
+        .iter()
+        .map(|op| (op.method.as_str(), op.verb.as_str(), op.path.as_str()))
+        .collect();
     assert_eq!(
-        (op.method.as_str(), op.verb.as_str(), op.path.as_str()),
-        ("wishes.myList", "GET", "/wishes/mine")
+        shown,
+        [
+            ("wishes.addWish", "PUT", "/wishes/mine/{id}"),
+            ("wishes.importWishes", "POST", "/wishes/mine/import"),
+            ("wishes.myList", "GET", "/wishes/mine"),
+            ("wishes.removeWish", "DELETE", "/wishes/mine/{id}"),
+        ]
     );
-    assert_eq!(op.auth, AuthReq::User);
-    assert_eq!(wishlist_rpc::wire_ops()[0].retry_mode, RetryMode::OnceAfterReconnect);
+    assert!(ops.iter().all(|op| op.auth == AuthReq::User));
+    let wire = wishlist_rpc::wire_ops();
+    assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
+}
+
+#[test]
+fn wire_shape_of_an_import() {
+    let answer = ImportAnswer {
+        did_not_fit: vec!["a".into()],
+        unknown: Vec::new(),
+    };
+    let wire = serde_json::to_value(&answer).unwrap();
+    assert_eq!(wire, json!({"did_not_fit": ["a"], "unknown": []}));
+    assert_eq!(serde_json::from_value::<ImportAnswer>(wire).unwrap(), answer);
 }
 
 #[test]

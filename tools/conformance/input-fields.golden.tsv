@@ -853,3 +853,6 @@ webhooks.update	description	external
 webhooks.update	event_types	external
 webhooks.update	subscription_id	external
 webhooks.update	url	external
+wishes.addWish	product_id	external
+wishes.importWishes	product_ids	external
+wishes.removeWish	product_id	external

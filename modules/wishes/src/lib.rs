@@ -1,10 +1,15 @@
 //! `wishes` — the products a customer keeps on a list that follows them between devices. The module
-//! answers product ids and asks no other module; nothing requires this one.
+//! answers product ids. It requires `store`, which knows the family of a product, and nothing requires
+//! this one.
 //!
-//! `Wishlist` is the user's side, for a guest like a signed-in customer (`mine`). `user.deleted` takes the
+//! `Wishlist` is the user's side, for a guest like a signed-in customer: reading the list (`mine`),
+//! adding, removing and importing (`keep`). `user.deleted` takes the
 //! user's list away (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+#[doc(hidden)]
+pub mod conformance;
+mod keep;
 mod mine;
 mod purge;
 mod schema;
@@ -16,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
+use storeapi::{Orders, Storefront};
 use wishesapi::Wishlist;
 
 #[derive(Default)]
@@ -39,6 +45,10 @@ impl Module for WishesModule {
         "wishes"
     }
 
+    fn requires(&self) -> Vec<String> {
+        vec!["store".into()]
+    }
+
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx
             .db()
@@ -60,6 +70,13 @@ impl Module for WishesModule {
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
+        let _ = svc
+            .orders
+            .set(ctx.registry().require::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY));
+        let _ = svc.storefront.set(
+            ctx.registry()
+                .require::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY),
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,

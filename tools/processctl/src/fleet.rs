@@ -958,7 +958,8 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut shipping.env, "STORE", 9022);
     let mut opinions = service("opinions-svc", 8109, Some(9026), vec!["store-svc"]);
     peer(&mut opinions.env, "STORE", 9022);
-    let wishes = service("wishes-svc", 8110, Some(9027), vec![]);
+    let mut wishes = service("wishes-svc", 8110, Some(9027), vec!["store-svc"]);
+    peer(&mut wishes.env, "STORE", 9022);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);

@@ -165,7 +165,7 @@ shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteA
 shipping.getMyShipment,\
 shipping.myReturns,shipping.askReturn,shipping.withdrawReturn,\
 opinions.listReviews,opinions.myReview,opinions.saveReview,opinions.deleteReview,\
-wishes.myList";
+wishes.myList,wishes.addWish,wishes.removeWish,wishes.importWishes";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

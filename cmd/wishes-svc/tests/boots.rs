@@ -1,7 +1,8 @@
-//! The real wishes-svc binary against an empty database of its own: it migrates, gets ready with no peer
-//! named, and answers `wishes.myList` over its edge, as gateway-svc calls it. Its subscriptions take the
-//! deletion and purge events from the log.
+//! The real wishes-svc binary against an empty database of its own: it migrates, gets ready once it reaches
+//! the edge of its `store` and answers over its own edge, as gateway-svc calls it. Its subscriptions take
+//! the deletion and purge events from the log.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -9,7 +10,10 @@ use std::time::{Duration, Instant};
 
 use bus::AnyTx;
 use opsapi::{Caller, Identity};
-use wishesapi::Wishlist;
+use store::{LAMP, LAMP_BLUE};
+use wishesapi::{ImportAnswer, Wishlist};
+
+mod store;
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -47,7 +51,7 @@ fn free_udp_port() -> u16 {
         .port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProcess {
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, store: SocketAddr, dsn: &str) -> SvcProcess {
     let log = dir.join("wishes.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -57,6 +61,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProces
         .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("STORE_EDGE_ADDR", store.to_string())
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -112,7 +117,7 @@ async fn wait_true(pool: &sqlx::PgPool, sql: &'static str, what: &str, svc: &Svc
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn wishes_svc_boots_alone_answers_a_list_over_the_edge_and_purges_a_deleted_user() {
+async fn wishes_svc_keeps_a_list_over_the_edge_beside_store_and_purges_a_deleted_user() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -137,7 +142,8 @@ async fn wishes_svc_boots_alone_answers_a_list_over_the_edge_and_purges_a_delete
     )
     .expect("write dev ca");
     let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-    let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn);
+    let store = store::listen(&ca);
+    let mut svc = spawn_svc(&dir, http_port, edge_port, store.local_addr(), &dsn);
     wait_ready(&mut svc, http_port).await;
 
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -154,11 +160,21 @@ async fn wishes_svc_boots_alone_answers_a_list_over_the_edge_and_purges_a_delete
         list.items.into_iter().map(|wish| wish.product_id).collect::<Vec<_>>()
     };
     assert!(products().await.is_empty());
-    sqlx::query("INSERT INTO wishes.items (user_id, product_id) VALUES ('ann', 'lamp'), ('bob', 'oak')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(products().await, ["lamp"]);
+    let ann = || Identity::user("ann".to_string());
+    for product in [LAMP, LAMP_BLUE] {
+        let kept = wishlist.add_wish(ann(), product.into()).await;
+        let kept = kept.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+        assert_eq!(kept.product_id, LAMP);
+    }
+    let imported = wishlist.import_wishes(ann(), vec![LAMP_BLUE.into()]).await.unwrap();
+    assert_eq!(imported, ImportAnswer::default());
+    assert_eq!(products().await, [LAMP]);
+    wishlist.remove_wish(ann(), LAMP_BLUE.into()).await.unwrap();
+    assert!(products().await.is_empty());
+    for user in ["ann", "bob"] {
+        let user = Identity::user(user.to_string());
+        wishlist.add_wish(user, LAMP.into()).await.unwrap();
+    }
 
     let deleted = accountsevents::UserDeleted {
         user_id: "ann".into(),

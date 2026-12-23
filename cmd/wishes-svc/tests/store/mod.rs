@@ -1,0 +1,143 @@
+//! The `store` wishes-svc dials: it knows one family.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use storeapi::{
+    AskedFamily, CartLine, CheckoutSession, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort,
+    FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
+    ReceivedProduct, Storefront,
+};
+
+pub const LAMP: &str = "00000000-0000-4000-8000-0000000000a1";
+pub const LAMP_BLUE: &str = "00000000-0000-4000-8000-0000000000a2";
+
+struct OneFamily;
+
+pub fn listen(ca: &edge::DevCA) -> edge::RunningServer {
+    let mut server = edge::Server::new();
+    storerpc::orders_rpc::register_server(&mut server, Arc::new(OneFamily));
+    storerpc::storefront_rpc::register_server(&mut server, Arc::new(OneFamily));
+    server
+        .listen("127.0.0.1:0".parse().unwrap(), ca)
+        .expect("listen as store")
+}
+
+#[async_trait]
+impl Orders for OneFamily {
+    async fn family_product_ids(&self, product_id: String) -> Result<Vec<String>, Error> {
+        let family = [LAMP, LAMP_BLUE];
+        let known = family.contains(&product_id.as_str());
+        Ok(family.iter().filter(|_| known).map(|id| id.to_string()).collect())
+    }
+
+    async fn order_owner(&self, _order_id: String) -> Result<Option<String>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn find_order(&self, _order_id: String) -> Result<Option<Order>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn received_products(
+        &self,
+        _user_id: String,
+        _product_ids: Vec<String>,
+    ) -> Result<Vec<ReceivedProduct>, Error> {
+        unreachable!("no list asks this")
+    }
+}
+
+#[async_trait]
+impl Storefront for OneFamily {
+    async fn family_cards(&self, mut product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error> {
+        product_ids.retain(|id| [LAMP, LAMP_BLUE].contains(&id.as_str()));
+        if product_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let card = FamilyCard {
+            id: "00000000-0000-4000-8000-0000000000af".into(),
+            source: "own".into(),
+            name: "Lamp".into(),
+            names: LocalText::default(),
+            tagline: LocalText::default(),
+            badge: LocalText::default(),
+            tags: Vec::new(),
+            category: None,
+            image: None,
+            rating: None,
+            variants: Vec::new(),
+        };
+        Ok(vec![AskedFamily { product_ids, card }])
+    }
+
+    async fn check_products(&self, _product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_products(&self, _cursor: String, _limit: i64) -> Result<ProductPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_product(&self, _product_id: String) -> Result<ProductView, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_families(
+        &self,
+        _cursor: String,
+        _limit: i64,
+        _filter: Option<FamilyFilter>,
+        _sort: Option<FamilySort>,
+        _query: Option<String>,
+        _facets: Option<bool>,
+    ) -> Result<FamilyPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_family(&self, _family_id: String) -> Result<FamilyView, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn start_checkout(
+        &self,
+        _identity: Identity,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: Option<i64>,
+    ) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn begin_payment(
+        &self,
+        _identity: Identity,
+        _order_id: String,
+        _provider: String,
+        _return_url: Option<String>,
+    ) -> Result<CheckoutSession, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn my_orders(&self, _identity: Identity, _cursor: String, _limit: i64) -> Result<OrderPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_my_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+}

@@ -1,16 +1,201 @@
-//! The module over a test database, shared by the tests.
+//! The module over a test database and a scripted `store`, shared by the tests.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use lifecycle::{Context, Module};
-use opsapi::Identity;
+use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
+use storeapi::{
+    AskedFamily, CartLine, CheckoutSession, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort,
+    FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
+    ReceivedProduct, Storefront,
+};
+use tokio::sync::oneshot;
 use wishesapi::Wishlist;
 
 use crate::WishesModule;
 
-/// The module registered, migrated and wired over `pool`; the capability it provides.
+/// Stops one answer of the store between its reading and its return.
+struct Hold {
+    answered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+}
+
+/// A `store` that knows the families of its products, or answers `fails` instead.
+#[derive(Default)]
+pub(crate) struct FakeStore {
+    /// The products of each family; one in none is unknown.
+    pub(crate) families: Mutex<Vec<Vec<String>>>,
+    /// Products a delivery method is sold as: `family_cards` leaves them out.
+    pub(crate) no_goods: Mutex<Vec<String>>,
+    pub(crate) fails: Mutex<Option<Status>>,
+    hold: Mutex<Option<Hold>>,
+}
+
+impl FakeStore {
+    /// The next answer about cards is read, told by the first channel, and held until the second.
+    pub(crate) fn hold_next(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (answered, seen) = oneshot::channel();
+        let (go, release) = oneshot::channel();
+        *self.hold.lock().unwrap() = Some(Hold { answered, release });
+        (seen, go)
+    }
+
+    fn failure(&self) -> Result<(), Error> {
+        let status = *self.fails.lock().unwrap();
+        status.map_or(Ok(()), |s| Err(Error::new(s, "scripted answer")))
+    }
+}
+
+#[async_trait]
+impl Orders for FakeStore {
+    async fn family_product_ids(&self, product_id: String) -> Result<Vec<String>, Error> {
+        self.failure()?;
+        let families = self.families.lock().unwrap();
+        let family = families.iter().find(|f| f.contains(&product_id));
+        Ok(family.cloned().unwrap_or_default())
+    }
+
+    async fn order_owner(&self, _order_id: String) -> Result<Option<String>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn find_order(&self, _order_id: String) -> Result<Option<Order>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn received_products(
+        &self,
+        _user_id: String,
+        _product_ids: Vec<String>,
+    ) -> Result<Vec<ReceivedProduct>, Error> {
+        unreachable!("no list asks this")
+    }
+}
+
+fn card(id: String) -> FamilyCard {
+    FamilyCard {
+        id,
+        source: "own".into(),
+        name: "A product".into(),
+        names: LocalText::default(),
+        tagline: LocalText::default(),
+        badge: LocalText::default(),
+        tags: Vec::new(),
+        category: None,
+        image: None,
+        rating: None,
+        variants: Vec::new(),
+    }
+}
+
+#[async_trait]
+impl Storefront for FakeStore {
+    async fn family_cards(&self, product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error> {
+        self.failure()?;
+        assert!(product_ids.len() <= storeapi::MAX_CARD_PRODUCTS);
+        let answer = {
+            let families = self.families.lock().unwrap();
+            let no_goods = self.no_goods.lock().unwrap();
+            let asked = families.iter().enumerate().filter_map(|(at, family)| {
+                let product_ids: Vec<String> = family
+                    .iter()
+                    .filter(|id| product_ids.contains(id) && !no_goods.contains(id))
+                    .cloned()
+                    .collect();
+                (!product_ids.is_empty()).then(|| AskedFamily {
+                    product_ids,
+                    card: card(format!("family-{at}")),
+                })
+            });
+            asked.collect()
+        };
+        let hold = self.hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            let _ = hold.answered.send(());
+            let _ = hold.release.await;
+        }
+        Ok(answer)
+    }
+
+    async fn list_products(&self, _cursor: String, _limit: i64) -> Result<ProductPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_product(&self, _product_id: String) -> Result<ProductView, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_families(
+        &self,
+        _cursor: String,
+        _limit: i64,
+        _filter: Option<FamilyFilter>,
+        _sort: Option<FamilySort>,
+        _query: Option<String>,
+        _facets: Option<bool>,
+    ) -> Result<FamilyPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_family(&self, _family_id: String) -> Result<FamilyView, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn check_products(&self, _product_ids: Vec<String>) -> Result<Vec<ProductCheck>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn start_checkout(
+        &self,
+        _identity: Identity,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: Option<i64>,
+    ) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn begin_payment(
+        &self,
+        _identity: Identity,
+        _order_id: String,
+        _provider: String,
+        _return_url: Option<String>,
+    ) -> Result<CheckoutSession, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn my_orders(&self, _identity: Identity, _cursor: String, _limit: i64) -> Result<OrderPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn get_my_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+}
+
+/// The module over a `store` that knows no product.
 pub(crate) async fn wishlist(pool: &PgPool) -> Arc<dyn Wishlist> {
+    wishlist_over(pool, Arc::default()).await
+}
+
+/// The module registered, migrated and wired over `pool` and `store`; the capability it provides.
+pub(crate) async fn wishlist_over(pool: &PgPool, store: Arc<FakeStore>) -> Arc<dyn Wishlist> {
     asyncevents::Plane::new(pool.clone(), testdb::dsn())
         .unwrap()
         .migrate()
@@ -18,11 +203,15 @@ pub(crate) async fn wishlist(pool: &PgPool) -> Arc<dyn Wishlist> {
         .unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    ctx.registry()
+        .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, store.clone());
+    ctx.registry()
+        .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, store);
     let m = WishesModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 1);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 4);
     ctx.registry()
         .require::<dyn Wishlist>(wishesapi::wishlist_rpc::REGISTRY_KEY)
 }
