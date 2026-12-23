@@ -110,6 +110,6 @@ const page = (name: string): string => `<!doctype html>
 <link rel="stylesheet" href="/assets/fonts.css"><link rel="stylesheet" href="/assets/tokens.css"><link rel="stylesheet" href="/assets/bundle.css">
 <style>html, body { margin: 0; color: var(--text); font-family: var(--font-sans); } .small { font-size: 12px; }</style>
 <script src="/assets/boot.js"></script><script type="module" src="/assets/viewer.js"></script></head>
-<body><div class="panel" style="margin: 16px"><div class="asset">
+<body><div class="panel" style="margin: 16px"><div class="asset model">
 <div class="asset-prev" data-glb-viewer data-src="/media/${name}" data-download="/download/${name}" data-name="${name}"><span class="kind">glb</span><div style="position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap"><span class="cap" style="position: static">No preview. The 3D preview needs JavaScript.</span><a class="btn sm" href="/download/${name}" style="margin-left: auto">Download</a></div></div>
 <div class="asset-info"><div class="mono">${name}</div></div></div></div></body></html>`;

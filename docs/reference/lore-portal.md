@@ -437,6 +437,8 @@ expires.
   media address of the file at that revision: the header by ranges, then the whole file. It checks the file before drawing
   it (`portal/viewer/src/check.ts`) and gives the sizes at which it loads, asks or refuses
   (`portal/viewer/src/limits.ts`). The server does not look inside the model, and its size has no limit on the route.
+  The view takes the width of the page with the file's details below it. Where the browser has the Fullscreen API, a Full
+  screen button puts the view and its bar on the whole screen.
 - **The viewer's script.** `portal/viewer/built/viewer.js` is built from `portal/viewer` (`npm ci && npm run build`,
   committed; `portal/src/viewer_tests.rs` fails when it is stale) and embedded in the binary. It is served at
   `/assets/viewer.<hash of its bytes>.js` with `Cache-Control: public, max-age=31536000, immutable` and

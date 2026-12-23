@@ -112,7 +112,7 @@ test('a textured model shows the colours of its texture, and asks no address but
   const page = await visit('textured.glb', quarters());
   await model(page);
   hasTexture(await look(page, 'textured'));
-  assert.match(await text(page), /Drag or arrows to orbit .*\s2 triangles\s+Reset$/s);
+  assert.match(await text(page), /Drag or arrows to orbit .*\s2 triangles\s+Reset\s+Full screen$/s);
   const own = new Set(asked(page));
   assert.deepEqual([...own], [`${site.origin}/page/textured.glb`, `${site.origin}/media/textured.glb`]);
   assert.deepEqual(await page.evaluate('blocked'), []);
@@ -181,8 +181,10 @@ test('skins: a joint that is not there is an error, and a mesh with and without 
   });
   const page = await visit('half-skinned.glb', both);
   await model(page);
-  const red = find(await look(page, 'half-skinned'), like(COLOURS[0] as number[]));
-  assert.ok(red.right - red.left > 0.4, 'both squares have their red quarter');
+  const squares = await look(page, 'half-skinned');
+  const red = find(squares, like(COLOURS[0] as number[]));
+  const all = drawn(squares);
+  assert.ok(red.right - red.left > (all.right - all.left) / 2, 'both squares have their red quarter');
   await page.close();
 });
 
@@ -263,6 +265,111 @@ test('the picture follows the size of the page, a dense screen and the theme', a
   framed(await look(page, 'narrow'), 'narrow');
   await page.devtools.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 3, mobile: false });
   await until('a denser canvas', async () => (await ratio()) === 2);
+  await page.close();
+});
+
+test('full screen takes the whole view and leaves it as it was, by keyboard too', async () => {
+  const page = await visit('full.glb', quarters(({ json }) => Object.assign(json.nodes[0], { scale: [3, 1, 1] })));
+  await model(page);
+  const state = (): Promise<{ on: boolean; label: string; width: number; height: number; drawn: boolean }> =>
+    page.evaluate(`(() => {
+      const canvas = document.querySelector('canvas');
+      return {
+        on: document.fullscreenElement === document.querySelector('.asset').firstElementChild,
+        label: document.querySelector('.asset .row button:last-child').innerText,
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+        drawn: canvas.width === Math.floor(canvas.clientWidth * devicePixelRatio),
+      };
+    })()`);
+  await page.devtools.send('Emulation.setDeviceMetricsOverride', { width: 500, height: 900, deviceScaleFactor: 1, mobile: false });
+  await settled(page);
+  // Turned, so a new size must keep this view and not frame the model afresh.
+  await page.evaluate(`document.querySelector('${REGION}').focus()`);
+  await page.devtools.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+  await page.devtools.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+  await settled(page);
+  const before = await state();
+  assert.equal(before.label, 'Full screen');
+  const picture = await look(page, 'full-before');
+  const enter = async (): Promise<void> => {
+    await page.devtools.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', text: '\r' });
+    await page.devtools.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter' });
+  };
+  await page.evaluate("document.querySelector('.asset .row button:last-child').focus()");
+  await enter();
+  const full = await until('full screen', async () => {
+    const now = await state();
+    return now.on && now.height > before.height && now.drawn && now;
+  });
+  assert.equal(full.label, 'Exit full screen');
+  await enter();
+  await until('the page again', async () => {
+    const now = await state();
+    return !now.on && now.label === 'Full screen' && now.width === before.width && now.height === before.height && now.drawn;
+  });
+  await settled(page);
+  // Not deepEqual: the report of two differing pictures takes minutes to write.
+  assert.ok(Buffer.from((await look(page, 'full-after')).rgb).equals(picture.rgb), 'the view is kept');
+  await page.close();
+});
+
+test('in a narrow column the lock box keeps its words whole', async () => {
+  const page = await visit('locked.glb', quarters());
+  await model(page);
+  const lines = await page.evaluate<number>(`(() => {
+    const column = document.querySelector('.asset-info');
+    column.style.width = '220px';
+    column.innerHTML = '<div class="lockbox mine"><svg></svg><div class="grow"><div><b>Locked by you</b></div></div>'
+      + '<button class="btn sm">Release</button></div>';
+    return column.querySelector('b').getClientRects().length;
+  })()`);
+  assert.equal(lines, 1);
+  await page.close();
+});
+
+test('a refused full screen leaves the view and its button as they were', async () => {
+  const before = `; window.unhandled = 0; window.refused = 0;
+    addEventListener('unhandledrejection', () => unhandled++);
+    Element.prototype.requestFullscreen = () => (refused++, Promise.reject(new TypeError('refused')));`;
+  const page = await visit('refused.glb', quarters(), before);
+  await model(page);
+  await press(page, 'Full screen');
+  await sleep(200);
+  assert.deepEqual(await page.evaluate('[refused, unhandled]'), [1, 0]);
+  assert.match(await text(page), /Reset\s+Full screen$/);
+  await page.close();
+});
+
+test('the box of a model has its height before the script takes over, and keeps it', async () => {
+  // A window high enough that the height is not its smallest.
+  const height = async (page: Page): Promise<number> => {
+    await page.devtools.send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
+    return page.evaluate("document.querySelector('.asset').firstElementChild.offsetHeight");
+  };
+  // With no viewer to replace it, the server's box stays: the module's look for it finds nothing.
+  const plain = await visit('server.glb', quarters(), '; Document.prototype.querySelector = new Proxy(Document.prototype.querySelector, { apply: (own, on, given) => given[0] === "[data-glb-viewer]" ? null : Reflect.apply(own, on, given) });');
+  await until('the page', () => has(plain, '[data-glb-viewer]:last-child, .asset-info'));
+  await until('the styles', () => plain.evaluate<boolean>("document.readyState === 'complete'"));
+  const server = await height(plain);
+  assert.ok(server > 300, `${server}`);
+  await plain.close();
+  const shown = await visit('shown.glb', quarters());
+  await model(shown);
+  assert.equal(await height(shown), server);
+  await shown.close();
+  const failed = await visit('failed.glb', quarters(), '; HTMLCanvasElement.prototype.getContext = () => null;');
+  await says(failed, /no WebGL/);
+  assert.equal(await height(failed), server);
+  await failed.close();
+});
+
+test('a browser without full screen has no button for it', async () => {
+  const none = "; Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false });";
+  const page = await visit('no-full.glb', quarters(), none);
+  await model(page);
+  assert.doesNotMatch(await text(page), /full screen/i);
+  assert.match(await text(page), /Reset/);
   await page.close();
 });
 

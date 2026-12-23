@@ -10,8 +10,8 @@ export interface FileFacts {
 
 type Child = HTMLElement | string;
 const LABEL = 'Loading 3D preview';
-const FRAME =
-  'height: 300px; min-width: 0; border-right: 1px solid var(--border); background: var(--bg-sunken); display: flex; flex-direction: column';
+// The height is bundle.css's, one for the server's box and every state here.
+const FRAME = 'min-width: 0; background: var(--bg-sunken); display: flex; flex-direction: column';
 const CENTRED = '; justify-content: center; align-items: center; gap: 10px; padding: 16px; text-align: center';
 
 /** An element of the mockup. Children that are text stay text: they may quote the file. */
@@ -95,6 +95,20 @@ export function failed(facts: FileFacts, reason: string, onRetry: (() => void) |
   );
 }
 
+/** A button that puts `box` on the whole screen and back; none where the browser cannot. Escape leaves by itself. */
+function fullScreen(box: HTMLElement): HTMLElement | undefined {
+  if (!document.fullscreenEnabled) return undefined;
+  const on = (): boolean => document.fullscreenElement === box;
+  const toggle = button('btn sm', 'Full screen', () => {
+    // A browser may refuse either call; the view stays as it is, and so does the label, which follows the event.
+    (on() ? document.exitFullscreen() : box.requestFullscreen()).catch(() => undefined);
+  });
+  box.addEventListener('fullscreenchange', () => {
+    toggle.textContent = on() ? 'Exit full screen' : 'Full screen';
+  });
+  return toggle;
+}
+
 /** The model's box: `region` is what the reader turns it in. */
 export function shown(
   facts: FileFacts,
@@ -116,6 +130,12 @@ export function shown(
     },
     canvas,
   );
+  const actions = element(
+    'span',
+    { class: 'row', style: 'gap: 8px; margin-left: auto' },
+    element('span', { class: 'mono small' }, triangles(model.triangles)),
+    button('btn sm', 'Reset', onReset),
+  );
   const bar = element(
     'div',
     {
@@ -123,12 +143,13 @@ export function shown(
       style: 'gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--border)',
     },
     element('span', { class: 'dim small' }, 'Drag or arrows to orbit · scroll or + − to zoom'),
-    element('span', { class: 'grow' }),
-    element('span', { class: 'mono small' }, triangles(model.triangles)),
-    button('btn sm', 'Reset', onReset),
+    actions,
   );
   const banners = notices.map((text) => element('div', { class: 'banner info', role: 'status' }, text));
-  return { box: element('div', { style: FRAME }, ...banners, region, bar), region };
+  const box = element('div', { style: FRAME }, ...banners, region, bar);
+  const toggle = fullScreen(box);
+  if (toggle) actions.append(toggle);
+  return { box, region };
 }
 
 /** The first ones by name: a model may have hundreds. */

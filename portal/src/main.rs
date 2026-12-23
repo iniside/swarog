@@ -501,8 +501,8 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
 /// The Content-Security-Policy of every response whose route set none (D12 Q20), the least the pages need:
 /// - `default-src 'self'`: fetches, fonts, frames and whatever is not named below come from the
 ///   portal only;
-/// - `script-src 'self'`: only `/assets/boot.js`; no inline script or event-handler attribute
-///   runs, so markup a README, a file name or a commit message smuggles in cannot run script;
+/// - `script-src 'self'`: the portal's own scripts (`/assets/boot.js`, the model viewer); no inline
+///   script or event-handler attribute runs, so markup a README, a file name or a commit message smuggles in cannot run script;
 /// - `style-src 'self' 'unsafe-inline'`: the two stylesheets, the templates' `<style>` blocks and
 ///   `style` attributes (the mockups' markup) and the account-menu style `boot.js` adds;
 /// - `img-src 'self' https:`: a README's images on other HTTPS hosts (their sources are not

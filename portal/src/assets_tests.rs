@@ -53,7 +53,7 @@ async fn gzip_goes_to_who_takes_it_and_holds_the_same_file() {
         GzDecoder::new(body.as_slice()).read_to_end(&mut plain).unwrap();
         assert_eq!(plain, VIEWER_JS, "{accept}");
     }
-    for accept in ["br", "gzip;q=0", "gzip;q=0, *", "*;q=0", "identity", ""] {
+    for accept in ["br", "gzip;q=0", "gzip;Q=0", "gzip;q=0, *", "*;q=0", "identity", ""] {
         let (_, headers, body) = ask(Method::GET, viewer_path(), Some(accept)).await;
         assert_eq!(headers.get(header::CONTENT_ENCODING), None, "{accept}");
         assert_eq!(body, VIEWER_JS, "{accept}");

@@ -357,6 +357,9 @@ async fn the_page_draws_an_image_or_a_player_at_the_revision_it_shows() {
             let model = format.kind() == Kind::Model;
             assert_eq!(body.contains("No preview"), model, "{body}");
             assert_eq!(body.contains(r#"<script type="module""#), model, "{body}");
+            // A model's view takes the page's width; the other kinds keep their two columns.
+            assert_eq!(body.contains(r#"<div class="asset model">"#), model, "{body}");
+            assert_eq!(body.contains(r#"<div class="grid g-21">"#), !model, "{body}");
             assert_eq!(body.contains("<video"), format.kind() == Kind::Video, "{body}");
             assert!(!body.contains(" autoplay"), "{body}");
             assert!(body.contains(&format!("/r/{REPO}/download/{name}")), "{body}");

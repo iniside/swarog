@@ -13,11 +13,12 @@
           <button class="btn sm" type="button" disabled title="The portal cannot read this file; fetch it with the Lore CLI.">Download</button>
           {%- endif %}
         </div>
-      <div class="grid g-21">
+      {%- set model = media and media.kind == "model" %}
+      <div class="{% if model %}stack{% else %}grid g-21{% endif %}">
       <div class="stack">
         <div class="panel">
-          <div class="asset">
-            {%- if media and media.kind == "model" %}
+          <div class="asset{% if model %} model{% endif %}">
+            {%- if model %}
             <div class="asset-prev" data-glb-viewer data-src="{{ media.src }}"{% if download %} data-download="{{ download }}"{% endif %} data-name="{{ name }}">
               <span class="kind">{{ kind }}</span>
               <div style="position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap">
@@ -72,6 +73,8 @@
           </div>
         </div>
       </div>
+      {%- if not model %}
       <div class="stack"></div>
+      {%- endif %}
       </div>
 {% endblock %}

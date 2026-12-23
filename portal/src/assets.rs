@@ -67,7 +67,7 @@ fn accepts_gzip(request: &HeaderMap) -> bool {
     {
         let mut parts = item.split(';').map(str::trim);
         let coding = parts.next().unwrap_or_default();
-        let weight = parts.find_map(|part| part.strip_prefix("q="));
+        let weight = parts.find_map(|part| part.strip_prefix("q=").or_else(|| part.strip_prefix("Q=")));
         let taken = weight.is_none_or(|q| q.parse::<f32>().is_ok_and(|q| q > 0.0));
         if coding.eq_ignore_ascii_case("gzip") {
             gzip = Some(taken);
