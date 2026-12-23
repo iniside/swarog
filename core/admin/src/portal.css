@@ -13,3 +13,18 @@
 td.num > .row { justify-content: flex-end; }
 button.menu-item { width: 100%; border: 0; background: transparent; text-align: left; }
 .input-icon > .ref-list { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; z-index: 60; max-height: 240px; overflow: auto; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow-pop); padding: 4px; font-size: 12.5px; }
+/* Form fields stay inside their column at any width: a grid item may shrink below its
+   content, and a control is capped by its column whatever inline width the template gave it. */
+.form > * { min-width: 0; }
+.form .input, .form .select { max-width: 100%; }
+.form .input-icon { max-width: 100%; }
+.form .row > .select { flex: none; }
+.form .checks label, .form .checks span { min-width: 0; }
+.modal-head, .modal-body { overflow-wrap: anywhere; }
+.modal-head > div, .impact b { min-width: 0; }
+.modal .seg { max-width: 100%; flex-wrap: wrap; }
+/* A field the viewer cannot edit: read-only, disabled, or a toggle drawn without its hook. */
+.form .input[readonly], .form .input:disabled, .form .select:disabled { background: var(--bg-sunken); border-style: dashed; color: var(--text-2); box-shadow: none; cursor: default; }
+.form .input[readonly]:not(.invalid):focus { border-color: var(--control-border); box-shadow: none; }
+.form .input[readonly]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.form .toggle:not([data-toggle]) { opacity: .5; cursor: default; }

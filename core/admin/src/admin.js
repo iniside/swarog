@@ -163,9 +163,11 @@
     if (r) r.innerHTML = "";
   }
 
+  // Focus goes to the first field the viewer can edit; a dialog without one gets its
+  // action button.
   function focusModal() {
     var r = modalRoot();
-    var target = r && r.querySelector("input:not([disabled]):not([type=hidden]),button.primary,button.danger");
+    var target = r && r.querySelector("input:not([disabled]):not([readonly]):not([type=hidden]),textarea:not([disabled]):not([readonly]),select:not([disabled]),[data-toggle],button.primary,button.danger");
     if (target) target.focus();
   }
 
