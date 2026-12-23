@@ -83,6 +83,8 @@ export interface CheckedGlb {
   /** The binary chunk inside `model`, empty when the file has none. */
   bin: Uint8Array;
   report: ModelReport;
+  /** Of all textures, as often as the graphics card takes them: what `decideTextures` takes. */
+  pixels: number;
 }
 
 /** The whole check on a complete file: the chunks, the model and the pixels of its images. It writes its own JSON over
@@ -94,9 +96,9 @@ export function checkGlb(file: ArrayBuffer): CheckedGlb {
     const front = parseFront(bytes, bytes.length);
     checkChunks(bytes);
     const { report, json } = checkModel(front.json, front.bin, bytes.length);
-    checkPixels(report.images, chunkOf(file, front.bin));
+    const pixels = checkPixels(report.images, chunkOf(file, front.bin));
     const { file: model, bin } = replaceJson(file, front, json);
-    return { model, bin: chunkOf(model, bin), report };
+    return { model, bin: chunkOf(model, bin), report, pixels };
   });
 }
 

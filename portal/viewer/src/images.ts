@@ -11,6 +11,8 @@ const EMBEDDED = /^data:(image\/(?:png|jpeg|webp));base64,/;
 export interface ModelImage {
   /** Its place in the images the loader gets. */
   index: number;
+  /** For the reader: its name in the file, or its number there. */
+  name: string;
   /** As the file declares it; the bytes may be another of the three types. */
   mimeType: string;
   /** Its bytes in the binary chunk, or the Base64 text of a `data:` address. */
@@ -94,7 +96,8 @@ export class Images {
     // Every image is decoded from a copy of its own.
     this.#copied.add('base64' in source ? source.base64.length : source.length);
     if ('bufferView' in source) source.bufferView = this.#buffers.useView(source.bufferView);
-    return { index: this.list.length, mimeType, source, copies: 0 };
+    const name = typeof image.name === 'string' && image.name.trim() !== '' ? quoted(image.name) : `image ${i + 1}`;
+    return { index: this.list.length, name, mimeType, source, copies: 0 };
   }
 }
 
@@ -145,8 +148,9 @@ export function imageBytes(image: ModelImage, bin: Uint8Array): Uint8Array<Array
 const unreadable = (image: ModelImage): GlbRefusal =>
   new GlbRefusal('bad-image', `The file is damaged: its image ${image.index} cannot be read.`);
 
-/** Reads the size of every image in use from its own header and holds it against the limits. */
-export function checkPixels(images: ModelImage[], bin: Uint8Array): void {
+/** Reads the size of every image in use from its own header and holds it against the limits. Returns the pixels of all
+ * the copies the graphics card takes. */
+export function checkPixels(images: ModelImage[], bin: Uint8Array): number {
   let total = 0;
   for (const image of images) {
     const size = imageSize(imageBytes(image, bin));
@@ -166,4 +170,5 @@ export function checkPixels(images: ModelImage[], bin: Uint8Array): void {
       );
     }
   }
+  return total;
 }

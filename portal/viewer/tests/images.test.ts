@@ -170,7 +170,7 @@ test('a texture takes the WebP image, and the plain one beside a type the previe
   assert.equal(extended({ EXT_texture_avif: { source: 1 } }, 0)().report.images[0]?.mimeType, 'image/png');
   refused('extension', extended({ EXT_texture_avif: { source: 1 } }), /EXT_texture_avif/);
   assert.ok(extended({ KHR_texture_basisu: { source: 1 } }, 0)());
-  refused('extension', extended({ KHR_texture_basisu: { source: 1 } }), /KHR_texture_basisu/);
+  refused('extension', extended({ KHR_texture_basisu: { source: 1 } }), /KTX2 textures/);
   refused('bad-reference', extended({}, 2));
   refused('bad-value', extended({}));
 });

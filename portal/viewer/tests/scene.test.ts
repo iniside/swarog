@@ -7,6 +7,7 @@ import {
   MAX_JOINTS,
   MAX_LIGHTS,
   MAX_NODES,
+  MAX_SKINNED_VERTICES,
   MAX_VERTICES,
 } from '../src/limits.ts';
 import { type Any, checked, refused } from './fixture.ts';
@@ -103,6 +104,10 @@ test('the caps hold on both sides', () => {
     ['lights', MAX_LIGHTS, lights],
     ['joints', MAX_JOINTS, joints],
     ['vertices', MAX_VERTICES, vertices],
+    ['skinned vertices', MAX_SKINNED_VERTICES, (n) => (json) => {
+      vertices(n)(json);
+      joints(1)(json);
+    }],
   ];
   for (const [things, max, change] of caps) {
     assert.ok(checked(change(max)), things);
@@ -237,8 +242,14 @@ test('a file with nothing in its scene is refused', () => {
 });
 
 test('an extension is refused by name when the preview cannot do without it', () => {
-  for (const name of ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu', 'toString']) {
-    refused('extension', () => checked((json) => (json.extensionsRequired = [name])), new RegExp(name));
+  const names = {
+    KHR_draco_mesh_compression: 'Draco compression',
+    EXT_meshopt_compression: 'meshopt compression',
+    KHR_texture_basisu: 'KTX2 textures',
+    toString: 'the extension "toString"',
+  };
+  for (const [name, shown] of Object.entries(names)) {
+    refused('extension', () => checked((json) => (json.extensionsRequired = [name])), new RegExp(`^It needs ${shown}, which`));
   }
   // A compressed mesh with its plain data beside it is drawn from that; without it there is nothing to draw.
   const packed = (json: Any) => (json.meshes[0].primitives[0].extensions = { KHR_draco_mesh_compression: {} });
@@ -250,7 +261,7 @@ test('an extension is refused by name when the preview cannot do without it', ()
         packed(json);
         delete json.accessors[0].bufferView;
       }),
-    /draco/,
+    /Draco/,
   );
   refused(
     'extension',

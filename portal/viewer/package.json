@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/*.test.ts\"",
+    "test:browser": "node --test tests/browser/viewer.test.ts",
     "samples": "node tools/samples.ts"
   },
   "dependencies": {

@@ -8,6 +8,7 @@ export type Counted =
   | 'instances'
   | 'joints'
   | 'vertices'
+  | 'skinned vertices'
   | 'materials'
   | 'images'
   | 'textures';
@@ -45,7 +46,12 @@ export type RefusalCode =
   | 'too-many'
   | 'too-much-data'
   | 'image-too-large'
-  | 'too-large';
+  | 'too-large'
+  // The browser or the graphics card does not manage it.
+  | 'no-webgl'
+  | 'no-memory'
+  | 'cannot-draw'
+  | 'context-lost';
 
 /** A file the viewer will not load. `text` is one or two plain English sentences; it may quote the file, so it is
  * set as text, never as markup. */
@@ -66,6 +72,14 @@ export class GlbRefusal extends Error {
 export const count = (n: number): string => n.toLocaleString('en-US');
 export const mib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
 
+/** `bytes` as the portal's pages write a size (`pages::size`): "412 B", "0.4 KB", "96.4 MB", "412 MB". */
+export function size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = bytes < MIB ? 'KB' : bytes < 1024 * MIB ? 'MB' : 'GB';
+  const value = bytes / { KB: 1024, MB: MIB, GB: 1024 * MIB }[unit];
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${unit}`;
+}
+
 /** A name out of the file for a sentence: one line, no control or direction characters, cut short. */
 export function quoted(name: string): string {
   const plain = name.slice(0, 200).replace(/[\p{C}\p{Z}]+/gu, ' ').trim();
@@ -80,8 +94,17 @@ export const damaged = (
   what: string,
 ): GlbRefusal => new GlbRefusal(code, `The file is damaged: ${where} ${what}.`);
 
+const KNOWN: Record<string, string> = {
+  KHR_draco_mesh_compression: 'Draco compression',
+  EXT_meshopt_compression: 'meshopt compression',
+  KHR_texture_basisu: 'KTX2 textures',
+};
+
 export const unsupportedExtension = (name: string): GlbRefusal =>
-  new GlbRefusal('extension', `This model needs the extension ${quoted(name)}, which the preview does not support.`);
+  new GlbRefusal(
+    'extension',
+    `It needs ${Object.hasOwn(KNOWN, name) ? KNOWN[name] : `the extension ${quoted(name)}`}, which is not supported.`,
+  );
 
 export const tooMany = (things: Counted, found: number, max: number): GlbRefusal =>
   new GlbRefusal('too-many', `This model has ${count(found)} ${things}. The preview takes up to ${count(max)}.`);
@@ -110,5 +133,5 @@ export function refusing<T>(check: () => T): T {
 export const tooLarge = (bytes: number, drawn: number): GlbRefusal =>
   new GlbRefusal(
     'too-large',
-    `This model is too large to preview: ${mib(bytes)} and ${count(drawn)} triangles. The limits are ${mib(MAX_BYTES)} and ${count(MAX_TRIANGLES)} triangles.`,
+    `${size(bytes)} and ${count(drawn)} triangles is too large. The limit is ${MAX_BYTES / MIB} MiB and ${count(MAX_TRIANGLES)} triangles.`,
   );

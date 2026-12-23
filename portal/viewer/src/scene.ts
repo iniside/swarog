@@ -20,6 +20,7 @@ import {
   MAX_JOINTS,
   MAX_LIGHTS,
   MAX_NODES,
+  MAX_SKINNED_VERTICES,
   MAX_VERTICES,
   TARGET_BYTES,
 } from './limits.ts';
@@ -35,6 +36,7 @@ export interface Cost {
   triangles: number;
   drawn: number;
   vertices: number;
+  skinnedVertices: number;
   instances: number;
   lights: number;
 }
@@ -43,6 +45,7 @@ const LIMITS: [keyof Cost, Counted, number][] = [
   ['nodes', 'nodes', MAX_NODES],
   ['drawCalls', 'draw calls', MAX_DRAW_CALLS],
   ['vertices', 'vertices', MAX_VERTICES],
+  ['skinnedVertices', 'skinned vertices', MAX_SKINNED_VERTICES],
   ['instances', 'instances', MAX_INSTANCES],
   ['lights', 'lights', MAX_LIGHTS],
 ];
@@ -62,7 +65,7 @@ export function checkScene(root: Json, buffers: Buffers, meshes: Meshes, fileSiz
   const skins = new Skins(root, nodes.length, buffers);
   const lights = new Lights(root);
 
-  const cost: Cost = { nodes: 0, drawCalls: 0, triangles: 0, drawn: 0, vertices: 0, instances: 0, lights: 0 };
+  const cost: Cost = { nodes: 0, drawCalls: 0, triangles: 0, drawn: 0, vertices: 0, skinnedVertices: 0, instances: 0, lights: 0 };
   const cloned = new Budget(fileSize);
   const clean = nodes.map((node, i): Json => {
     const at = `nodes[${i}]`;
@@ -83,7 +86,10 @@ export function checkScene(root: Json, buffers: Buffers, meshes: Meshes, fileSiz
     if (meshIndex !== undefined) {
       drawing.mesh = meshes.use(meshIndex);
       const mesh = meshes.costs[drawing.mesh as number] as MeshCost;
-      if (node.skin !== undefined) drawing.skin = skins.use(node.skin, `${at}.skin`);
+      if (node.skin !== undefined) {
+        drawing.skin = skins.use(node.skin, `${at}.skin`);
+        cost.skinnedVertices += mesh.vertices;
+      }
       drawing.weights = morphWeights(node.weights, mesh.targets, `${at}.weights`);
       const instancing = mesh.instancing
         ? checkInstancing(given?.[INSTANCING], buffers, `${at}.extensions.${INSTANCING}`)

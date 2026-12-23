@@ -88,7 +88,7 @@ export function refuseUri(uri: unknown, where: string): GlbRefusal {
     ? new GlbRefusal('embedded-uri', `The preview does not read data written into the address ${where}.`)
     : new GlbRefusal(
         'external-file',
-        `This model keeps a part of itself in another file, ${quoted(uri)}. The preview shows models that are one file.`,
+        `The model refers to another file, ${quoted(uri)}. Only self-contained GLB files are shown.`,
       );
 }
 

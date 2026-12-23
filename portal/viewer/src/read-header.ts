@@ -1,3 +1,4 @@
+import { ask, type FileVersion, misplaced, sameVersion, unread, version } from './answer.ts';
 import { checkModel, type ModelReport } from './check.ts';
 import { frontLength, parseFront } from './container.ts';
 import { decideLoad, FRONT_BYTES, type LoadDecision } from './limits.ts';
@@ -6,18 +7,9 @@ import { GlbRefusal } from './refusal.ts';
 /** Requests one part of the front may take when the server answers with less than asked. */
 const MAX_REQUESTS = 8;
 
-export interface GlbHeader {
-  /** Of the whole file. */
-  bytes: number;
-  /** The version of the file that was checked; null when the server names none. */
-  etag: string | null;
+export interface GlbHeader extends FileVersion {
   report: ModelReport;
   decision: LoadDecision;
-}
-
-interface FileVersion {
-  bytes: number;
-  etag: string | null;
 }
 
 /** Reads the front of the GLB at `url` by range and checks everything but its images' pixels, which lie in the part
@@ -69,13 +61,7 @@ class FrontReader {
 
   /** One request for `into[from..to]`; returns how many bytes it brought. */
   async #request(into: Uint8Array, from: number, to: number): Promise<number> {
-    const headers: Record<string, string> = { Range: `bytes=${from}-${to - 1}` };
-    let response: Response;
-    try {
-      response = await this.#fetch(this.#url, { headers, redirect: 'error', signal: this.#signal ?? null });
-    } catch (error) {
-      throw this.#failure(error);
-    }
+    const response = await ask(this.#url, this.#fetch, this.#signal, { Range: `bytes=${from}-${to - 1}` });
     try {
       const skip = this.#accept(response, from);
       return await this.#fill(response, into.subarray(from, to), skip);
@@ -87,27 +73,10 @@ class FrontReader {
 
   /** Checks the answer's status, version and place; returns how many bytes of its body come before `from`. */
   #accept(response: Response, from: number): number {
-    if (response.status !== 200 && response.status !== 206) {
-      throw new GlbRefusal('http-status', `The server answered with status ${response.status} for this file.`);
-    }
-    let start = 0;
-    let bytes: number | undefined;
-    if (response.status === 206) {
-      const range = /^bytes (\d{1,15})-\d{1,15}\/(\d{1,15})$/.exec(response.headers.get('Content-Range') ?? '');
-      start = Number(range?.[1] ?? -1);
-      bytes = range ? Number(range[2]) : undefined;
-    } else if (/^\d{1,15}$/.test(response.headers.get('Content-Length') ?? '')) {
-      bytes = Number(response.headers.get('Content-Length'));
-    }
-    const encoding = response.headers.get('Content-Encoding') ?? 'identity';
-    if (bytes === undefined || encoding !== 'identity' || (start !== from && start !== 0)) {
-      throw new GlbRefusal('bad-answer', 'The server did not say which part of the file it sent.');
-    }
-    const etag = response.headers.get('ETag');
-    this.version ??= { bytes, etag };
-    if (this.version.bytes !== bytes || this.version.etag !== etag) {
-      throw new GlbRefusal('changed', 'The file changed while it was being read. Reload the page.');
-    }
+    const { start, ...found } = version(response);
+    if (start !== from && start !== 0) throw misplaced();
+    this.version ??= found;
+    sameVersion(this.version, found);
     return from - start;
   }
 
@@ -125,16 +94,11 @@ class FrontReader {
         filled += part.length;
       }
     } catch (error) {
-      throw this.#failure(error);
+      throw this.#signal?.aborted ? (this.#signal.reason ?? error) : unread();
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
     return filled;
-  }
-
-  #failure(error: unknown): unknown {
-    if (this.#signal?.aborted) return this.#signal.reason ?? error;
-    return new GlbRefusal('network', 'The file could not be read from the server. Check the connection and try again.');
   }
 }

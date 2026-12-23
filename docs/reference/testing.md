@@ -56,6 +56,10 @@ TypeScript sources with their own pinned packages; the portal ships the built fi
 
 - `cd portal/viewer && npm ci` once, then `npm test` (Node's own runner over `tests/*.test.ts`; no database, no machine
   lock). `verifyctl` does not run these tests: run them on every change there.
+- `npm run test:browser` opens the built viewer (run `npm run build` first) in headless Chrome on a page with the policy
+  read from `portal/src/main.rs`, and looks at the pictures, the requests and the page's texts. It draws without a graphics
+  card, needs Chrome (`CHROME` overrides its path) and takes about a minute. `VIEWER_PICTURES=<folder>` keeps the pictures.
+  `verifyctl` does not run it either: run it on every change in `portal/viewer`.
 - `npm run build` type-checks and writes `built/viewer.js` and three.js's licence beside it. Commit both with the sources.
   `portal/src/viewer_tests.rs` fails with this command when the built file is not the build of the sources, the lock file
   and the build settings; it compares hashes, with CRLF read as LF, and needs no Node.
