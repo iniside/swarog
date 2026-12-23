@@ -29,6 +29,8 @@ accountsevents = { workspace = true }
 async-trait = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }
+controlplane = { workspace = true }
+controlplanerpc = { workspace = true }
 opsapi = { workspace = true }
 reqwest = { workspace = true }
 schedulerevents = { workspace = true }

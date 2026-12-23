@@ -40,7 +40,7 @@ Each of the five is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/o
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
-| `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR` | the shop's admin pages; `cmd/admin-svc/src/main.rs:48-51` |
+| `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR` | the shop's admin pages; `cmd/admin-svc/src/main.rs` |
 | `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
@@ -299,6 +299,10 @@ A user, a guest too, asks for one mail when a product can be bought again (`stoc
   `wishes_alert_mail_unread_total` and is lost.
 - **Turning the mails off.** `WISHES_ALERT_MAILS=off` in every process that hosts `wishes`: alerts are still taken and noticed, and once it
   is on again those still met are mailed.
+- **In the admin.** The Shop → Alerts page (`modules/wishes/src/admin.rs`) shows the open alerts per product, the two kinds
+  apart, the met alerts that wait for their mail counted by why they wait, the mails of the limit's current hour and in total, and
+  whether mails are on and the shop's address is set. It names no user and changes nothing. The total counts the alerts that
+  are kept, so those of a deleted user leave it with the purge.
 - **The mail** is in the language of the user's profile, English when none is chosen. It names the product, its price when sent, "while stock
   lasts", `<shop>/#/product/<product id>` and the stop link, and no earlier price and no reduction (`modules/wishes/src/mail_text.rs`).
 - **The stop link** is `<shop>/#/stop-alerts?token=<token>`. Its page takes the token out of the address and posts it to

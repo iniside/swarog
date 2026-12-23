@@ -6,9 +6,10 @@
 //! adding, removing and importing (`keep`). `Alerts` takes, lists and stops the alerts they ask for
 //! (`alerts`), and only while `WISHES_SHOP_BASE_URL` names the shop. A worker asks `store` about the products of the open
 //! ones and marks those that are met for their mail (`notice`); another hands those mails to `mail` (`sending`). `user.deleted` takes the
-//! user's list and alerts away (`purge`). The tables, and the rules each writer of them keeps, are described in
+//! user's list and alerts away (`purge`). The operator sees numbers about the alerts on a page of the admin (`admin`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+mod admin;
 mod alerts;
 #[doc(hidden)]
 pub mod conformance;
@@ -112,6 +113,9 @@ impl Module for WishesModule {
             schedulerevents::FIRED.topic(),
             Arc::new(purge::PurgeSweepHandler),
         );
+
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::WishesAdmin::new(svc.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
 
         let list = wishesapi::wishlist_rpc::operations(svc.clone());
         for op in list.into_iter().chain(wishesapi::alerts_rpc::operations(svc.clone())) {

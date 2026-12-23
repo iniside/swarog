@@ -19,7 +19,7 @@ use crate::mail_text::alert_mail;
 use crate::notice::{can_be_bought, env_text, whole_number, ASK_TIMEOUT, LEASE};
 use crate::service::{internal, Service};
 
-const MAILS_ENV: &str = "WISHES_ALERT_MAILS";
+pub(crate) const MAILS_ENV: &str = "WISHES_ALERT_MAILS";
 const MAILS_PER_HOUR_ENV: &str = "WISHES_ALERT_MAILS_PER_HOUR";
 
 /// Most mails one pass claims.

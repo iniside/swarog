@@ -15,6 +15,8 @@ lifecycle = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The Alerts page of the control plane.
+controlplane = { workspace = true }
 wishesapi = { workspace = true }
 # The edge register_server face of the wishes contract (its own glue).
 wishesrpc = { workspace = true }

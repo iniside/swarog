@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::AnyTx;
+use controlplane::{ControlPlane, PanelQuery};
 use opsapi::{Caller, Identity};
 use store::{LAMP, LAMP_BLUE, PIECES, PRICE};
 use wishesapi::{AlertKind, Alerts, ImportAnswer, Wishlist};
@@ -173,6 +174,7 @@ async fn wishes_svc_keeps_a_list_mails_a_met_alert_over_the_edges_and_purges_a_d
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
     let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
     let wishlist = wishesrpc::wishlist_rpc::Client::new(caller.clone());
+    let control = caller.clone();
     let alerts = wishesrpc::alerts_rpc::Client::new(caller);
     let products = async || {
         let list = wishlist.my_list(Identity::user("ann".to_string())).await;
@@ -267,6 +269,31 @@ async fn wishes_svc_keeps_a_list_mails_a_met_alert_over_the_edges_and_purges_a_d
     alerts.stop_alerts_by_link(token.to_string()).await.unwrap();
     let log = svc.log_text();
     assert!(!log.contains(token) && !log.contains("mail.example"), "{log}");
+
+    // The Alerts page as admin-svc asks for it.
+    let portal = controlplanerpc::control_plane_rpc::Client::new(control);
+    let manifests = portal.manifests().await.expect("the control-plane face");
+    assert_eq!(manifests.len(), 1);
+    for contribution in &manifests[0].contributions {
+        let query = PanelQuery {
+            module: "wishes".into(),
+            contribution: contribution.id.clone(),
+            entity: None,
+            search: None,
+            cursor: None,
+            before: None,
+            queue_state: None,
+            range: None,
+            params: Default::default(),
+            refs: Vec::new(),
+        };
+        let body = portal
+            .panel(query)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e:?}", contribution.id));
+        let said = format!("{body:?}");
+        assert!(!said.contains("bob") && !said.contains("mail.example"), "{said}");
+    }
 
     drop(svc);
     pool.close().await;

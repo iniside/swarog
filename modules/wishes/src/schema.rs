@@ -452,6 +452,10 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
             "CREATE INDEX alerts_open_asked_idx ON wishes.alerts (asked_at) WHERE ended_at IS NULL",
         )
         .index(
+            "wishes.alerts_mailed_idx",
+            "CREATE INDEX alerts_mailed_idx ON wishes.alerts (id) WHERE ended_as = 'mailed'",
+        )
+        .index(
             "wishes.alert_mails_due_idx",
             "CREATE INDEX alert_mails_due_idx ON wishes.alert_mails (next_attempt_at)",
         )
