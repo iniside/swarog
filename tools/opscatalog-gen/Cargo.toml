@@ -35,6 +35,7 @@ trackerapi = { workspace = true }
 storeapi = { workspace = true }
 shippingapi = { workspace = true }
 opinionsapi = { workspace = true }
+wishesapi = { workspace = true }
 webhooksapi = { workspace = true }
 controlplane = { workspace = true }
 anyhow = { workspace = true }

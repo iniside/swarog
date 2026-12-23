@@ -1,0 +1,34 @@
+[package]
+name = "wishes-svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "wishes-svc"
+path = "src/main.rs"
+
+[dependencies]
+app = { workspace = true }
+edge = { workspace = true }
+lifecycle = { workspace = true }
+metrics = { workspace = true }
+wishes = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+accountsevents = { workspace = true }
+asyncevents = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+reqwest = { workspace = true }
+schedulerevents = { workspace = true }
+serde = { workspace = true }
+sqlx = { workspace = true }
+testdb = { workspace = true }
+wishesapi = { workspace = true }
+wishesrpc = { workspace = true }

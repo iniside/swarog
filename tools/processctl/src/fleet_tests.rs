@@ -467,6 +467,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             None,
             vec!["store-svc"],
         ),
+        ("wishes-svc", "wishes-svc", 8110, Some(9027), None, vec![]),
         (
             "erp-svc",
             "erp-svc",
@@ -508,6 +509,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "store-svc",
                 "shipping-svc",
                 "opinions-svc",
+                "wishes-svc",
                 "webhooks-svc",
             ],
         ),

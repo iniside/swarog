@@ -49,6 +49,7 @@ DROP_SERVER_DEPS = {
     "store",
     "shipping",
     "opinions",
+    "wishes",
     "erp",
 }
 

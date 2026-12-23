@@ -260,4 +260,5 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "webhooks.rotateSecret", verb: "POST", path: "/webhooks/subscriptions/{id}/rotate-secret", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
     OpInfo { method: "webhooks.sources", verb: "POST", path: "/webhooks/sources/list", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "webhooks.update", verb: "POST", path: "/webhooks/subscriptions/{id}/update", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
+    OpInfo { method: "wishes.myList", verb: "GET", path: "/wishes/mine", auth: "user", success: 200, path_args: &[] },
 ];

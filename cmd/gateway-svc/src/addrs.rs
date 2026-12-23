@@ -277,6 +277,12 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9026",
     },
+    AddrSpec {
+        env_key: "WISHES_EDGE_ADDR",
+        provider: "wishes",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9027",
+    },
     // webhooks' user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the address.
     AddrSpec {

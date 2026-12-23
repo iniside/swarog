@@ -23,6 +23,8 @@ mod policy_store_listing;
 mod policy_store_media;
 #[path = "policy_store_refunds.rs"]
 mod policy_store_refunds;
+#[path = "policy_wishes.rs"]
+mod policy_wishes;
 
 use crate::model::{
     ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance,
@@ -103,6 +105,7 @@ pub fn entries() -> Vec<Entry> {
         tracker(),
         wallet(),
         webhooks(),
+        policy_wishes::entry(),
     ]
 }
 

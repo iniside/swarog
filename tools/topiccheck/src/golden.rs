@@ -423,6 +423,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             opinionsapi::reviews_rpc::describe().ops,
         ),
         (
+            "wishesapi::wishlist_rpc",
+            wishesapi::wishlist_rpc::route_bindings(),
+            wishesapi::wishlist_rpc::wire_ops(),
+            wishesapi::wishlist_rpc::body_shapes(),
+            wishesapi::wishlist_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),

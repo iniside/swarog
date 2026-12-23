@@ -25,7 +25,7 @@ use crate::{pass_nonce, Ctx, Proof};
 pub(super) const STOREFRONT_KEY: &str = "dev-key-storefront";
 
 /// What the storefront key may call; [SF3] expects a 403 for every other operation.
-const STOREFRONT_OPS: [&str; 33] = [
+const STOREFRONT_OPS: [&str; 34] = [
     "store.listProducts",
     "store.getProduct",
     "store.listFamilies",
@@ -59,6 +59,7 @@ const STOREFRONT_OPS: [&str; 33] = [
     "opinions.myReview",
     "opinions.saveReview",
     "opinions.deleteReview",
+    "wishes.myList",
 ];
 
 const CURRENCY: &str = "EUR";

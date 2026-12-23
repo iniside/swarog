@@ -1,0 +1,38 @@
+[package]
+name = "wishes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The wishes impl module: owns schema `wishes` (the products users keep and purge tombstones). An impl
+# crate — no OTHER module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+edge = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+wishesapi = { workspace = true }
+# The edge register_server face of the wishes contract (its own glue).
+wishesrpc = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+# The purge sweep's raw subscription to `scheduler.fired`, guarding on its name.
+schedulerevents = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+# `bus::TxHandler` returns a `futures::future::BoxFuture`.
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The module subscribes to durable events, so a test context needs `bus::Transport`.
+asyncevents = { workspace = true }
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
