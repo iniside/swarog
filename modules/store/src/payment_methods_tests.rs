@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -11,6 +12,7 @@ use tokio::sync::Barrier;
 
 use super::Method;
 use crate::code_with_sets::SettingSaved::{Saved, Stale};
+use crate::method_change::SessionState;
 use crate::order_tests::{level, line, order, user, wired, Wired};
 use crate::payment_tests::session_id;
 use crate::payments::{
@@ -28,7 +30,11 @@ pub(crate) struct Watched {
     fake: Arc<FakeProvider>,
     name: &'static str,
     calls: Mutex<Vec<String>>,
-    meet: Mutex<Option<Arc<Barrier>>>,
+    /// Every new session waits here for another call before its answer is told.
+    pub(crate) meet: Mutex<Option<Arc<Barrier>>>,
+    /// The next call with this name waits at the barrier before the fake gets it.
+    hold: Mutex<Option<(&'static str, Arc<Barrier>)>>,
+    pub(crate) refuses_expiry: AtomicBool,
 }
 
 impl Watched {
@@ -36,8 +42,29 @@ impl Watched {
         self.calls.lock().unwrap().push(call.into());
     }
 
-    fn taken(&self) -> Vec<String> {
+    pub(crate) fn taken(&self) -> Vec<String> {
         std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+
+    async fn gate(&self, call: &str) {
+        self.note(call);
+        let held = self.hold.lock().unwrap().take_if(|(name, _)| *name == call);
+        if let Some((_, barrier)) = held {
+            barrier.wait().await;
+        }
+    }
+
+    pub(crate) fn hold(&self, call: &'static str) -> Arc<Barrier> {
+        let barrier = Arc::new(Barrier::new(2));
+        *self.hold.lock().unwrap() = Some((call, barrier.clone()));
+        barrier
+    }
+
+    /// Returns once a call waits at the barrier of `hold`.
+    pub(crate) async fn reached(&self) {
+        while self.hold.lock().unwrap().is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
     }
 }
 
@@ -56,7 +83,7 @@ impl PaymentProvider for Watched {
     }
 
     async fn create_checkout(&self, order: &CheckoutOrder, at: SystemTime) -> Result<ProviderSession, ProviderError> {
-        self.note(format!("create {:?}", order.method));
+        self.gate(&format!("create {:?}", order.method)).await;
         let made = self.fake.create_checkout(order, at).await;
         let meet = self.meet.lock().unwrap().clone();
         if let Some(meet) = meet {
@@ -66,7 +93,10 @@ impl PaymentProvider for Watched {
     }
 
     async fn expire_checkout(&self, session_id: &str) -> Result<(), ProviderError> {
-        self.note("expire");
+        self.gate("expire").await;
+        if self.refuses_expiry.load(Ordering::SeqCst) {
+            return Err(ProviderError::Rejected("not now".into()));
+        }
         self.fake.expire_checkout(session_id).await
     }
 
@@ -93,6 +123,11 @@ impl PaymentProvider for Watched {
         self.fake.session_status(order_id, session_id).await
     }
 
+    async fn session_state(&self, order_id: &str, session_id: &str) -> SessionState {
+        self.gate("session state").await;
+        self.fake.session_state(order_id, session_id).await
+    }
+
     async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {
         self.note("open checkouts");
         self.fake.open_checkouts(order_id).await
@@ -117,12 +152,12 @@ pub(crate) struct Kit {
     pub(crate) pool: PgPool,
     pub(crate) wired: Wired,
     pub(crate) fake: Arc<FakeProvider>,
-    watched: Arc<Watched>,
+    pub(crate) watched: Arc<Watched>,
     sent: Arc<Captured>,
 }
 
 pub(crate) struct Placed {
-    who: Identity,
+    pub(crate) who: Identity,
     pub(crate) id: String,
 }
 
@@ -213,7 +248,7 @@ impl Kit {
     }
 
     /// The order's sessions at the fake: state and method, oldest first.
-    async fn at_fake(&self, p: &Placed) -> Vec<(String, Option<String>)> {
+    pub(crate) async fn at_fake(&self, p: &Placed) -> Vec<(String, Option<String>)> {
         sqlx::query_as(
             "SELECT s.state, m.method FROM store.fake_sessions s \
                LEFT JOIN store.fake_session_methods m ON m.session_id = s.id \
@@ -226,7 +261,7 @@ impl Kit {
     }
 
     /// The sessions the store remembers for the order with their methods.
-    async fn kept(&self, p: &Placed) -> Vec<(String, Option<String>)> {
+    pub(crate) async fn kept(&self, p: &Placed) -> Vec<(String, Option<String>)> {
         sqlx::query_as(
             "SELECT session_id, method FROM store.payment_session_methods WHERE order_id = $1 ORDER BY created_at",
         )
@@ -252,14 +287,14 @@ impl Kit {
         assert_eq!(outcome, WebhookOutcome::Applied);
     }
 
-    async fn check_payments(&self) {
+    pub(crate) async fn check_payments(&self) {
         let mut conn = self.pool.acquire().await.unwrap();
         queue_reconcile_on(&mut conn, None).await.unwrap();
         drop(conn);
         assert_eq!(self.svc().drain_payment_checks(10).await.unwrap(), 1);
     }
 
-    async fn order(&self, p: &Placed) -> Order {
+    pub(crate) async fn order(&self, p: &Placed) -> Order {
         order(self.svc(), &p.id).await
     }
 
@@ -268,7 +303,7 @@ impl Kit {
         serde_json::to_value(front.list_payment_providers().await.unwrap()).unwrap()
     }
 
-    async fn rows(&self, table: &str) -> i64 {
+    pub(crate) async fn rows(&self, table: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM store.{table}")))
             .fetch_one(&self.pool)
             .await
@@ -282,6 +317,8 @@ pub(crate) fn watch(svc: &Service, fake: &Arc<FakeProvider>, name: &'static str)
         name,
         calls: Mutex::default(),
         meet: Mutex::default(),
+        hold: Mutex::default(),
+        refuses_expiry: AtomicBool::default(),
     });
     svc.add_provider(watched.clone()).unwrap();
     watched
@@ -350,6 +387,7 @@ async fn with_the_switch_off_every_call_and_answer_is_that_of_today() {
         "payment_methods",
         "fake_session_methods",
         "session_takeovers",
+        "payment_session_closings",
     ] {
         assert_eq!(k.rows(table).await, 0, "{table}");
     }
@@ -427,7 +465,7 @@ async fn a_method_that_is_not_offered_is_refused_before_the_provider_is_asked() 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_session_is_given_out_for_its_method_or_for_none() {
     let Some(k) = Kit::switched_on().await else { return };
-    for (method, other) in [("card", "blik"), ("blik", "card")] {
+    for method in ["card", "blik"] {
         let p = k.placed().await;
         let first = k.press(&p, Some(method)).await.unwrap();
         assert_eq!(first.method.as_deref(), Some(method));
@@ -440,14 +478,12 @@ async fn an_open_session_is_given_out_for_its_method_or_for_none() {
 
         assert_eq!(k.press(&p, Some(method)).await.unwrap(), first);
         assert_eq!(k.press(&p, None).await.unwrap(), first, "without a method the open one");
-        assert_eq!(k.refused(&p, other).await, Status::Conflict);
         assert_eq!(k.at_fake(&p).await, [("open".to_owned(), Some(method.to_owned()))]);
     }
 
     let p = k.placed().await;
     let free = k.press(&p, None).await.unwrap();
     assert_eq!(free.method, None);
-    assert_eq!(k.refused(&p, "card").await, Status::Conflict);
     assert_eq!(k.press(&p, None).await.unwrap(), free);
     assert_eq!(k.kept(&p).await, []);
     assert_eq!(k.at_fake(&p).await, [("open".to_owned(), None)]);

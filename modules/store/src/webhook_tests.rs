@@ -462,6 +462,7 @@ async fn a_refund_in_flight_when_the_retries_run_out_stays_pending() {
         amount: o.total,
         currency: o.currency.clone(),
         method: None,
+        session_id: None,
     };
     assert_eq!(w.svc.mark_paid(paid).await.unwrap(), PaidOutcome::Paid);
     w.svc.request_refund(&o.id).await.unwrap();
@@ -603,6 +604,7 @@ async fn a_second_payment_on_a_paid_order_is_a_mismatch_and_is_refunded() {
         amount: o.total,
         currency: o.currency.clone(),
         method: None,
+        session_id: None,
     };
     assert_eq!(w.svc.mark_paid(at_slow).await.unwrap(), PaidOutcome::Paid);
     let at_fake = paid_at_fake(&f, &id, &orphan).await;

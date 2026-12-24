@@ -8,6 +8,7 @@ use sqlx::PgConnection;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::partial_refund_worker::lock_order_on;
 use crate::payments::{PaymentStatus, StatusQuery};
 use crate::refunds::{backoff_secs, request_auto_refunds_on, JOB_LEASE, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
@@ -236,13 +237,18 @@ impl Service {
             };
             match listed {
                 Ok(Some(ids)) => {
+                    let mut tx = self.pool.begin().await.map_err(internal)?;
+                    // A statement of its own: the next one then sees a session recorded while this one waited, and a
+                    // session recorded later sees the job.
+                    lock_order_on(&mut tx, &order_id).await?;
                     sqlx::query(EXPIRE_ORPHANS_SQL)
                         .bind(&order_id)
                         .bind(&provider_name)
                         .bind(&ids)
-                        .execute(&self.pool)
+                        .execute(&mut *tx)
                         .await
                         .map_err(internal)?;
+                    tx.commit().await.map_err(internal)?;
                 }
                 Ok(None) => self.drop_takeover(&order_id, &provider_name).await?,
                 Err(_) if attempts >= MAX_JOB_ATTEMPTS => self.drop_takeover(&order_id, &provider_name).await?,

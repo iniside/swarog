@@ -31,6 +31,16 @@ pub struct ProductCheck {
 pub const PAYMENT_METHOD_CARD: &str = "card";
 pub const PAYMENT_METHOD_BLIK: &str = "blik";
 
+/// Why the open session of an unpaid order was not replaced by one for another method. The message of the
+/// `Status::Conflict` starts with the word, as with `CHECKOUT_TOTAL_CHANGED`; the session stays the order's.
+///
+/// It was already paid: the order is to be read again.
+pub const METHOD_CHANGE_PAID: &str = "session_paid";
+/// The provider says it is still open.
+pub const METHOD_CHANGE_STILL_OPEN: &str = "session_still_open";
+/// The provider gave no answer that tells how it stands.
+pub const METHOD_CHANGE_NO_ANSWER: &str = "session_no_answer";
+
 /// A way to pay: `provider` is the name `Storefront::begin_payment` takes. `methods` are the methods the
 /// customer may choose there; absent when there is no choice, and from an older store. The provider's page
 /// then offers what it has.

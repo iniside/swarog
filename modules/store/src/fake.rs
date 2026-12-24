@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use storeevents::RefundReason;
 
 use crate::fake_parts::Switches;
+use crate::method_change::SessionState;
 use crate::orders::VerifiedPayment;
 use crate::payment_methods::Method;
 use crate::payments::{
@@ -231,6 +232,7 @@ fn payment(row: &SessionRow) -> VerifiedPayment {
         amount: row.2,
         currency: row.3.clone(),
         method: row.6.as_deref().and_then(Method::of_word),
+        session_id: Some(row.0.clone()),
     }
 }
 
@@ -511,6 +513,7 @@ impl PaymentProvider for FakeProvider {
             EventType::Paid => ProviderFact::Paid(VerifiedPayment {
                 order_id: p.order_id,
                 provider: FAKE.to_owned(),
+                session_id: p.payment_ref.strip_prefix(PAYMENT_PREFIX).map(str::to_owned),
                 payment_ref: p.payment_ref,
                 amount: p.amount,
                 currency: p.currency,
@@ -660,6 +663,23 @@ impl PaymentProvider for FakeProvider {
             .await
             .map_err(unavailable)?;
         Ok(row.as_ref().map_or(PaymentStatus::Expired, session_standing))
+    }
+
+    async fn session_state(&self, order_id: &str, session_id: &str) -> SessionState {
+        let row: Result<Option<SessionRow>, sqlx::Error> = sqlx::query_as(SESSION_OF_ORDER_SQL)
+            .bind(session_id)
+            .bind(order_id)
+            .fetch_optional(&self.pool)
+            .await;
+        match row {
+            Err(e) => SessionState::Unknown(e.to_string()),
+            Ok(None) => SessionState::Unknown("the fake provider knows no such session of the order".into()),
+            Ok(Some(row)) => match session_standing(&row) {
+                PaymentStatus::Open => SessionState::Open,
+                PaymentStatus::Expired => SessionState::Expired,
+                PaymentStatus::Paid(_) | PaymentStatus::Reversed(_) => SessionState::Paid,
+            },
+        }
     }
 
     async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {

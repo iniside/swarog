@@ -35,6 +35,7 @@ mod media;
 mod media_lists;
 mod media_route;
 mod media_types;
+mod method_change;
 mod order_choices;
 mod order_delivery;
 mod order_number;
@@ -79,6 +80,7 @@ mod webhooks;
 
 pub use fake::{FakeAction, FakeProvider, HostedPage, FAKE};
 pub use fake_parts::RefundAnswers;
+pub use method_change::SessionState;
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
 pub use payment_methods::Method;
 pub use payments::{
@@ -464,6 +466,7 @@ impl Module for StoreModule {
             .sql(fake::FAKE_METHODS_DDL)
             .sql(payment_methods::PAYMENT_METHOD_TABLES_DDL)
             .sql(payment_methods::PAYMENT_METHOD_FUNCTIONS_DDL)
+            .sql(method_change::SESSION_CLOSINGS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)

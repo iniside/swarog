@@ -539,9 +539,13 @@ pub trait Storefront: Send + Sync {
     ///
     /// `method`, when given, is the one payment method the session takes. A word that is no
     /// `PAYMENT_METHOD_*` is `Status::Invalid`; a method that `list_payment_providers` does not offer at
-    /// `provider` for the order's currency and total is `Status::Conflict`, and so is another method than
-    /// the open session's. Omitted, a new session has no restriction and an open one is returned
-    /// whatever its method.
+    /// `provider` for the order's currency and total is `Status::Conflict`. Omitted, a new session has no
+    /// restriction and an open one is returned whatever its method.
+    ///
+    /// Another method than the open session's closes that session at the provider and opens a new one. When the
+    /// provider does not confirm it closed, this is `Status::Conflict` with a `METHOD_CHANGE_*` word. After such an
+    /// attempt every call asks the provider first and may be refused so too, or replace a session that closed
+    /// late. Of two calls at once with different methods one is refused with `Status::Conflict` without a word.
     #[http(
         verb = "POST",
         path = "/store/orders/{id}/pay",

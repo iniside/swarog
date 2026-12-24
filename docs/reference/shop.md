@@ -540,7 +540,16 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     smallest and largest total. BLIK is for PLN, 2.00 to 999,999.99.
   - `begin_payment` takes a `method`. It decides again: an unknown word is a 400, a method that is not offered for the order a 409. A
     call without one opens a session without a restriction. The answer names the session's `method`.
-  - An open session is given out for its own method and for a call without one. Another method is a 409.
+  - An open session is given out for its own method and for a call without one.
+  - **Another method** closes the open session and opens a new one (`modules/store/src/method_change.rs`), at the same provider only.
+    `store` writes a mark in `store.payment_session_closings`, asks the provider to expire the session, then asks how it stands.
+    Only the provider's own "expired" replaces it. Otherwise the call is a 409 whose message starts with `session_paid`,
+    `session_still_open` or `session_no_answer`, and the session stays the order's.
+  - The mark stays until the session is replaced, since an expiry can arrive late. While it is there every call, also one without a
+    method, asks the provider first: an expired session is replaced, an open one given out as above. So a crash in between leaves no dead page.
+    A session that is recorded although its expiry was already asked for, or although it was already replaced, gets the mark too.
+  - When an order is paid and the provider names the paid session, the order's other sessions in `store.payment_session_methods` at
+    that provider are queued for expiry.
   - Of two first calls with different methods at once, one session is recorded. The other caller gets a 409, and its session is
     queued for expiry. When an earlier call's answer was lost, the sessions open at the provider are listed two minutes later
     and all but the recorded one are expired.

@@ -54,6 +54,7 @@ pub(crate) fn payment(order: &Order) -> VerifiedPayment {
         amount: order.total,
         currency: order.currency.clone(),
         method: None,
+        session_id: None,
     }
 }
 

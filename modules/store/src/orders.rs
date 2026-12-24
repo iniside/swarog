@@ -39,6 +39,8 @@ pub struct VerifiedPayment {
     pub currency: String,
     /// What the provider's verified answer says, never what the customer chose.
     pub method: Option<Method>,
+    /// The checkout session the payment came from, where the provider tells it.
+    pub session_id: Option<String>,
 }
 
 /// What a checkout asks for. The caller, `key`, `lines`, `delivery_method` and `code` identify the request;
@@ -117,10 +119,14 @@ const MARK_PAID_SQL: &str = concat!(
 const PAID_ROW_SQL: &str = "\
 SELECT user_id, source, state, currency, total, paid_provider, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE";
 
-const EXPIRE_OTHER_SESSION_SQL: &str = "\
+/// The recorded session at another provider, and with the paid session `$3` the order's other known ones at this one.
+const EXPIRE_OTHER_SESSIONS_SQL: &str = "\
 INSERT INTO store.payment_jobs (kind, order_id, provider, ref) \
 SELECT 'expire_checkout', s.order_id, s.provider, s.session_id FROM store.payment_sessions s \
  WHERE s.order_id = $1 AND s.provider <> $2 AND s.session_id IS NOT NULL \
+UNION ALL \
+SELECT 'expire_checkout', k.order_id, k.provider, k.session_id FROM store.payment_session_methods k \
+ WHERE k.order_id = $1 AND k.provider = $2 AND k.session_id <> $3::text \
 ON CONFLICT DO NOTHING";
 
 const TAKE_EARLY_REVERSALS_SQL: &str = "\
@@ -472,9 +478,10 @@ impl Service {
             .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_PAID, &paid)
             .await
             .map_err(internal)?;
-        sqlx::query(EXPIRE_OTHER_SESSION_SQL)
+        sqlx::query(EXPIRE_OTHER_SESSIONS_SQL)
             .bind(&fact.order_id)
             .bind(&fact.provider)
+            .bind(&fact.session_id)
             .execute(&mut *conn)
             .await
             .map_err(internal)?;

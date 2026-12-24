@@ -11,6 +11,7 @@ use storeevents::RefundReason;
 use testdb::test_pool;
 
 use super::{event_fact, form, verify_signature, StripeProvider, SIGNATURE_HEADER, STRIPE};
+use crate::method_change::SessionState;
 use crate::order_tests::{cleanup, fed_product, line, order, user, wired};
 use crate::payments::{
     provider_error, CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, RefundRequest,
@@ -112,6 +113,7 @@ fn paid_fact() -> ProviderFact {
         amount: 4200,
         currency: "PLN".into(),
         method: None,
+        session_id: Some("cs_1".into()),
     })
 }
 
@@ -465,6 +467,7 @@ async fn session_status_answers_for_the_one_session() {
         panic!("a paid session");
     };
     assert_eq!((paid.payment_ref.as_str(), paid.amount), ("pi_1", 4200));
+    assert!(paid.session_id.is_some_and(|id| id.starts_with("cs_")));
     let r = &rx.received()[0];
     let want = format!(
         "/v1/checkout/sessions/cs_1?{}",
@@ -488,6 +491,52 @@ async fn session_status_answers_for_the_one_session() {
         p.session_status("o1", "cs_1").await,
         Err(ProviderError::Unavailable(_))
     ));
+}
+
+#[tokio::test]
+async fn session_state_is_expired_only_when_the_session_says_so() {
+    let (rx, p) = double().await;
+    let answer = |status: &str, payment_status: &str| json!({"id": "cs_1", "status": status, "payment_status": payment_status, "metadata": {"order_id": "o1"}});
+    for (status, payment_status, want) in [
+        ("expired", "unpaid", SessionState::Expired),
+        ("open", "unpaid", SessionState::Open),
+        ("complete", "paid", SessionState::Paid),
+    ] {
+        rx.reply(ok(answer(status, payment_status)));
+        assert_eq!(p.session_state("o1", "cs_1").await, want);
+    }
+    let seen = &rx.received()[0];
+    assert_eq!(
+        (seen.method.as_str(), seen.path.as_str()),
+        ("GET", "/v1/checkout/sessions/cs_1")
+    );
+    assert_eq!(seen.header("stripe-version"), None);
+
+    let mut another_order = answer("expired", "unpaid");
+    another_order["metadata"]["order_id"] = "o2".into();
+    let mut another_session = answer("expired", "unpaid");
+    another_session["id"] = "cs_2".into();
+    let error = |status: u16, code: &str| {
+        Reply::status(status).body(json!({"error": {"type": "invalid_request_error", "code": code}}).to_string())
+    };
+    for (what, reply) in [
+        ("complete without a payment", ok(answer("complete", "unpaid"))),
+        ("a word of a newer version", ok(answer("closed", "unpaid"))),
+        ("no status", ok(json!({"id": "cs_1", "metadata": {"order_id": "o1"}}))),
+        ("another order's", ok(another_order)),
+        ("another session", ok(another_session)),
+        (
+            "unknown, as with a key of another account",
+            error(404, "resource_missing"),
+        ),
+        ("a changed secret key", error(401, "api_key_expired")),
+        ("refused", error(400, "parameter_invalid")),
+        ("down", Reply::status(503).body("{}")),
+    ] {
+        rx.reply(reply);
+        let state = p.session_state("o1", "cs_1").await;
+        assert!(matches!(state, SessionState::Unknown(_)), "{what}: {state:?}");
+    }
 }
 
 #[tokio::test]
@@ -608,6 +657,7 @@ async fn a_dispute_without_an_order_id_reaches_the_order_by_its_payment() {
             amount: o.total,
             currency: o.currency.clone(),
             method: None,
+            session_id: None,
         })
         .await
         .unwrap();
@@ -685,6 +735,7 @@ async fn a_dispute_before_the_paid_event_is_redelivered_and_applied_once_paid() 
             amount: o.total,
             currency: o.currency.clone(),
             method: None,
+            session_id: None,
         })
         .await
         .unwrap();
@@ -720,6 +771,7 @@ async fn a_reversal_of_a_mismatched_payment_reaches_the_order_it_arrived_for() {
             amount: o.total + 1,
             currency: o.currency.clone(),
             method: None,
+            session_id: None,
         })
         .await
         .unwrap();

@@ -13,6 +13,7 @@ use ring::hmac;
 use serde_json::Value;
 use storeevents::RefundReason;
 
+use crate::method_change::SessionState;
 use crate::orders::VerifiedPayment;
 use crate::payments::{
     made_once, CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
@@ -219,6 +220,7 @@ fn session_payment(session: &Value) -> Result<VerifiedPayment, ProviderError> {
             .ok_or_else(|| malformed("checkout session: no amount"))?,
         currency: currency(session)?,
         method: None,
+        session_id: str_at(session, "id").map(str::to_owned),
     })
 }
 
@@ -309,6 +311,21 @@ pub(crate) fn event_fact(event: &Value) -> Result<Option<ProviderFact>, Provider
     })
 }
 
+/// How the session `session_id` of the order stands by its own fields.
+fn state_of(session: &Value, order_id: &str, session_id: &str) -> SessionState {
+    let of_order = order_of(session).or_else(|| str_at(session, "client_reference_id"));
+    if str_at(session, "id") != Some(session_id) || of_order != Some(order_id) {
+        return SessionState::Unknown("stripe: the answer is about another session".into());
+    }
+    let paid = str_at(session, "payment_status") == Some("paid");
+    match str_at(session, "status") {
+        _ if paid => SessionState::Paid,
+        Some("expired") => SessionState::Expired,
+        Some("open") => SessionState::Open,
+        other => SessionState::Unknown(format!("stripe: an unpaid session with the status {other:?}")),
+    }
+}
+
 /// What one PaymentIntent says about its payment.
 enum IntentAnswer {
     Paid(VerifiedPayment),
@@ -360,6 +377,7 @@ fn intent_answer(intent: &Value, order_id: &str) -> Result<IntentAnswer, Provide
             .ok_or_else(|| malformed("payment intent: no amount received"))?,
         currency: currency(intent)?,
         method: None,
+        session_id: None,
     }))
 }
 
@@ -610,6 +628,10 @@ impl StripeProvider {
             None => None,
         };
         Ok(match here {
+            Some(PaymentStatus::Paid(paid)) => PaymentStatus::Paid(VerifiedPayment {
+                session_id: str_at(session, "id").map(str::to_owned),
+                ..paid
+            }),
             Some(answer) => answer,
             // Open until Stripe itself says otherwise: our clock past expires_at is not a close.
             None if str_at(session, "status") == Some("open") => PaymentStatus::Open,
@@ -841,6 +863,14 @@ impl PaymentProvider for StripeProvider {
             Ok(session) => self.session_standing(&session, order_id).await,
             Err(ProviderError::Rejected(_)) => Ok(PaymentStatus::Expired),
             Err(e) => Err(e),
+        }
+    }
+
+    async fn session_state(&self, order_id: &str, session_id: &str) -> SessionState {
+        let path = format!("v1/checkout/sessions/{}", encode(session_id));
+        match self.call(Method::GET, &path, &[], None).await {
+            Ok(session) => state_of(&session, order_id, session_id),
+            Err(e) => SessionState::Unknown(e.to_string()),
         }
     }
 

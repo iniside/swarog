@@ -203,6 +203,7 @@ impl Desk {
             amount: o.total - 1,
             currency: o.currency,
             method: None,
+            session_id: None,
         };
         till.pay(session, &wrong);
         assert_eq!(self.svc.mark_paid(wrong).await.unwrap(), PaidOutcome::Mismatch);
