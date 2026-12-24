@@ -124,7 +124,7 @@ fn lines(order: &Order, polish: bool) -> String {
     }
     if itemised {
         for set in order.sets.iter().filter(|s| s.taken_off > 0) {
-            let label = if polish { "Zestaw" } else { "Set" };
+            let label = if polish { "Rabat za zestaw:" } else { "Set discount:" };
             let (first, second) = if polish {
                 (&set.name.pl, &set.name.en)
             } else {

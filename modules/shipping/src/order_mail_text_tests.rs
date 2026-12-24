@@ -231,11 +231,11 @@ fn a_set_is_one_row_under_the_split_lines_put_together_again() {
     let order = set_order();
     assert!(paid_body("pl", &order).contains(
         "\n\n- Nóż, 3 szt. po 100,00 PLN: 300,00 PLN\n- Ostrzałka, 1 szt. po 50,00 PLN: 50,00 PLN\n\
-         Zestaw Kuchnia: -15,00 PLN\nDostawa: Kurier, 15,00 PLN\nRazem: 350,00 PLN\n"
+         Rabat za zestaw: Kuchnia: -15,00 PLN\nDostawa: Kurier, 15,00 PLN\nRazem: 350,00 PLN\n"
     ));
     assert!(paid_body("en", &order).contains(
         "\n\n- Nóż, 3 at 100.00 PLN each: 300.00 PLN\n- Ostrzałka, 1 at 50.00 PLN each: 50.00 PLN\n\
-         Set Kitchen: -15.00 PLN\nDelivery: Courier, 15.00 PLN\nTotal: 350.00 PLN\n"
+         Set discount: Kitchen: -15.00 PLN\nDelivery: Courier, 15.00 PLN\nTotal: 350.00 PLN\n"
     ));
 }
 
@@ -259,7 +259,7 @@ fn the_sets_come_before_the_code_and_one_that_took_nothing_has_no_row() {
     assert!(
         body.contains(
             "\n\n- Nóż, 3 at 100.00 PLN each: 300.00 PLN\n- Ostrzałka, 1 at 50.00 PLN each: 50.00 PLN\n\
-             Set Kitchen: -15.00 PLN\nDiscount LATO10: -33.50 PLN\nDelivery: Courier, 15.00 PLN\n\
+             Set discount: Kitchen: -15.00 PLN\nDiscount LATO10: -33.50 PLN\nDelivery: Courier, 15.00 PLN\n\
              Total: 316.50 PLN\n"
         ),
         "{body}"
@@ -292,7 +292,7 @@ fn the_fold_counts_the_rows_that_were_put_together() {
     order.sets[0].taken_off = 1_000;
     let body = paid_body("en", &order);
     assert!(body.contains("Nóż, 3 at"), "{body}");
-    assert!(body.contains("- further lines: 1\nSet Kitchen: -10.00 PLN\n"), "{body}");
+    assert!(body.contains("- further lines: 1\nSet discount: Kitchen: -10.00 PLN\n"), "{body}");
 }
 
 #[test]
