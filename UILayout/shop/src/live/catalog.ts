@@ -99,7 +99,33 @@ export interface Page {
   suggestion?: string;
 }
 
+/** A product that fills a part of a set; it may be of another family. Prices are gross, in minor units of the set's currency. */
+export interface LiveSetProduct {
+  productId: string;
+  familyId: string;
+  name: string;
+  names: LocalText;
+  axes: LiveLabelledAxis[];
+  image?: LiveImage;
+  /** What a piece costs alone, and what it costs in the set. */
+  price: number;
+  setPrice: number;
+  available: number;
+}
+
+/** Products that cost less bought together, one of each part; only those that can be bought are told. */
+export interface LiveSet {
+  id: string;
+  name: LocalText;
+  text: LocalText;
+  percent: number;
+  currency: string;
+  parts: LiveSetProduct[][];
+}
+
 export interface LiveFamily extends LiveHead {
+  /** The product sets to offer with this family; empty from a shop with none, and from an older server. */
+  sets: LiveSet[];
   /** The shop's source of the products; one order takes one. */
   source: string;
   description: LocalText;
@@ -228,6 +254,30 @@ function toVariant(value: unknown): LiveVariant {
   };
 }
 
+function toSetProduct(value: unknown): LiveSetProduct {
+  const v = fields(value);
+  return {
+    productId: id(v.product_id),
+    familyId: id(v.family_id),
+    name: text(v.name),
+    names: localText(v.names),
+    axes: list(v.axes).map(axis),
+    image: v.image === undefined ? undefined : image(v.image),
+    price: count(v.price),
+    setPrice: count(v.set_price),
+    available: count(v.available),
+  };
+}
+
+function toSet(value: unknown): LiveSet {
+  const view = fields(value);
+  const currency = text(view.currency);
+  if (!/^[A-Z]{3}$/.test(currency)) throw malformed();
+  const parts = list(view.parts).map((part) => list(fields(part).products).map(toSetProduct));
+  if (parts.length === 0 || parts.some((products) => products.length === 0)) throw malformed();
+  return { id: id(view.id), name: localText(view.name), text: localText(view.text), percent: count(view.percent), currency, parts };
+}
+
 export function toFamily(value: unknown): LiveFamily {
   const view = fields(value);
   if (!Array.isArray(view.variants)) throw malformed();
@@ -242,6 +292,7 @@ export function toFamily(value: unknown): LiveFamily {
       return { label: localText(label), value: localText(cell) };
     }),
     variants: view.variants.map(toVariant),
+    sets: list(view.sets).map(toSet),
   };
 }
 

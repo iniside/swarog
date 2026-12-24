@@ -14,7 +14,12 @@ interface Loaded {
 /** The family with what the customer's own unpaid order holds counted as theirs. */
 async function readFamily(id: string): Promise<LiveFamily> {
   const { value, held } = await readWithOwnHold(() => getFamily(id));
-  return { ...value, variants: value.variants.map((v) => ({ ...v, available: v.available + held(v.id) })) };
+  const own = <T extends { available: number }>(product: T, id: string) => ({ ...product, available: product.available + held(id) });
+  return {
+    ...value,
+    variants: value.variants.map((v) => own(v, v.id)),
+    sets: value.sets.map((set) => ({ ...set, parts: set.parts.map((products) => products.map((p) => own(p, p.productId))) })),
+  };
 }
 
 /** Longer than the gap between the repeats of a held key. */

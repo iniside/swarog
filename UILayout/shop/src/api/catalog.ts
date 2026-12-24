@@ -81,15 +81,27 @@ export function bundlePrice(bundle: Bundle): number {
   return bundle.product_ids.reduce((sum, id) => sum + (findVariantSync(id)?.variant.price ?? 0), 0);
 }
 
-export function bundleAdjustment(items: { product_id: string; quantity: number }[]): { bundle: Bundle; amount: number }[] {
+/** What a set takes off one piece: rounded per piece to the nearest minor unit, at least one. */
+export function setPieceOff(unit: number, percent: number): number {
+  return Math.max(1, Math.round((unit * percent) / 100));
+}
+
+const listPrice = (product_id: string) => findVariantSync(product_id)?.variant.price ?? 0;
+
+/**
+ * The whole-set rule: a set counts as many times as the cart has all its pieces, a piece is in one set, and
+ * sets apply by percentage, highest first, then by id. `unit` is what a piece costs alone.
+ */
+export function bundleAdjustment(items: { product_id: string; quantity: number }[], unit: (product_id: string) => number = listPrice): { bundle: Bundle; amount: number }[] {
   const left = new Map<string, number>();
   for (const item of items) left.set(item.product_id, (left.get(item.product_id) ?? 0) + Math.max(0, item.quantity));
   const result: { bundle: Bundle; amount: number }[] = [];
-  for (const bundle of [...bundleSeed].sort((a, b) => b.discount_percent - a.discount_percent)) {
+  for (const bundle of [...bundleSeed].sort((a, b) => b.discount_percent - a.discount_percent || a.id.localeCompare(b.id))) {
     const sets = Math.min(...bundle.product_ids.map((id) => left.get(id) ?? 0));
     if (sets <= 0) continue;
     for (const id of bundle.product_ids) left.set(id, (left.get(id) ?? 0) - sets);
-    result.push({ bundle, amount: -Math.round((bundlePrice(bundle) * bundle.discount_percent) / 100) * sets });
+    const off = bundle.product_ids.reduce((sum, id) => sum + setPieceOff(unit(id), bundle.discount_percent), 0);
+    result.push({ bundle, amount: -off * sets });
   }
   return result;
 }

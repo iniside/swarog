@@ -4,7 +4,7 @@ import { ShoppingCart } from 'lucide-react';
 import { BundleCard } from '@kovan/ds/components/Bundle';
 import { Button } from '@kovan/ds/components/Button';
 import { useToast } from '@kovan/ds/components/Overlay';
-import { catalog, findVariantSync } from '../../api/catalog';
+import { catalog, findVariantSync, setPieceOff } from '../../api/catalog';
 import type { Bundle, Family, Recommendation } from '../../api/contract/catalog';
 import { GridSkeleton } from '../../app/StateView';
 import { useT, useText } from '../../i18n';
@@ -58,7 +58,7 @@ function BundleOffer({ bundle, family }: { bundle: Bundle; family: Family }) {
   const parts = bundle.product_ids.map((id) => ({ id, found: findVariantSync(id) })).filter((p) => p.found);
   if (parts.length < 2) return null;
   const list = parts.reduce((sum, p) => sum + unit(p.found!.variant.price), 0);
-  const price = Math.round((list * (100 - bundle.discount_percent)) / 100);
+  const price = list - parts.reduce((sum, p) => sum + setPieceOff(unit(p.found!.variant.price), bundle.discount_percent), 0);
 
   const addAll = () => {
     const cart = useCart.getState();
@@ -69,7 +69,6 @@ function BundleOffer({ bundle, family }: { bundle: Bundle; family: Family }) {
       const name = pick(p.found!.family.name);
       const result = useCart.getState().add(p.id, 1);
       if (result.ok) {
-        useCart.getState().setBundle(p.id, { id: bundle.id, percent: bundle.discount_percent });
         added.push(p.id);
       } else {
         refused.push({ id: p.id, name, reason: result.reason ?? 'other' });

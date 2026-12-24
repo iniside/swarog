@@ -12,6 +12,8 @@ export interface BundlePiece {
   shape: SilhouetteShape;
   note?: string;
   current?: boolean;
+  /** A picture in place of the shape's silhouette. */
+  image?: string;
 }
 
 export interface BundleCardProps {
@@ -24,12 +26,14 @@ export interface BundleCardProps {
   priceLabel: string;
   saving: string;
   action?: ReactNode;
+  /** Controls that pick what fills the pieces, shown above the price. */
+  choices?: ReactNode;
   footnote?: ReactNode;
   headingLevel?: 'h3' | 'h4';
   className?: string;
 }
 
-export function BundleCard({ title, blurb, pieces, listPrice, listLabel, price, priceLabel, saving, action, footnote, headingLevel = 'h3', className }: BundleCardProps) {
+export function BundleCard({ title, blurb, pieces, listPrice, listLabel, price, priceLabel, saving, action, choices, footnote, headingLevel = 'h3', className }: BundleCardProps) {
   const Heading = headingLevel;
   return (
     <article className={cx('flex flex-col gap-6 rounded-skin border-skin border-line bg-surface p-5 shadow-1 md:p-6', className)}>
@@ -47,7 +51,7 @@ export function BundleCard({ title, blurb, pieces, listPrice, listLabel, price, 
             )}
             <li className="flex w-20 flex-col gap-2 sm:w-24">
               <div className={cx('overflow-hidden rounded-skin border-strong', piece.current ? 'border-accent' : 'border-surface')}>
-                <ImageSlot shape={piece.shape} alt="" lit={piece.current} className="w-full" />
+                <ImageSlot shape={piece.shape} image={piece.image} alt="" lit={piece.current} className="w-full" />
               </div>
               <span className="type-caption text-text">{piece.name}</span>
               {piece.note && <span className="type-caption text-warning">{piece.note}</span>}
@@ -55,6 +59,7 @@ export function BundleCard({ title, blurb, pieces, listPrice, listLabel, price, 
           </Fragment>
         ))}
       </ul>
+      {choices}
       <div className="flex flex-col gap-4 border-t-hairline border-line pt-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-baseline gap-3">

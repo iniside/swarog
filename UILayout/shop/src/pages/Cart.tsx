@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Badge, Banner } from '@kovan/ds/components/Feedback';
+import { Banner } from '@kovan/ds/components/Feedback';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Checkbox, QuantityControl, Switch } from '@kovan/ds/components/Choice';
 import { CartLine, OrderSummary } from '@kovan/ds/components/Commerce';
@@ -128,10 +128,9 @@ export function Cart() {
     const name = pick(family.name);
     const detail = [variantDetail(family, variant, pick), item.engraving ? `${t.product.engraving}: “${item.engraving}”` : ''].filter(Boolean).join(' · ');
     const note =
-      !saved && (item.bundle || cart.gift) ? (
+      !saved && cart.gift ? (
         <div className="flex flex-wrap items-center gap-3">
-          {item.bundle ? <Badge tone="success">{text.cart.bundleTag(item.bundle.percent)}</Badge> : null}
-          {cart.gift ? <Checkbox label={text.cart.wrapLine(money(services.gift_wrap.price))} checked={Boolean(item.gift_wrap)} onChange={(event) => cart.setLineWrap(item.product_id, event.target.checked)} /> : null}
+          <Checkbox label={text.cart.wrapLine(money(services.gift_wrap.price))} checked={Boolean(item.gift_wrap)} onChange={(event) => cart.setLineWrap(item.product_id, event.target.checked)} />
         </div>
       ) : undefined;
     return (

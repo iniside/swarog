@@ -259,6 +259,9 @@ there is none and from an older store.
 - A set of which the family's own products cannot be bought now is left out, though another product could fill their part. So is one
   that would take nothing off.
 - The quote decides what a cart costs: its other sets, a code and the smallest payable total are not judged here.
+- The live product page (`UILayout/shop/src/live/SetOffers.tsx`) shows a card for each set. The part that holds the viewed product
+  follows the variant of the page, a part with several products gets a choice, and one press puts one more piece of every part in
+  the cart, or nothing when one does not fit.
 
 `POST /store/families/cards` (`store.familyCards`, no user) is for a page that keeps product ids, such as a list of wishes. It takes
 up to 50 `product_ids` and answers each family of theirs once, in family id order: `product_ids`, those of the asked ones that are

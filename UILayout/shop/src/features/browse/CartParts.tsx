@@ -10,7 +10,7 @@ import { Input, Textarea } from '@kovan/ds/components/Field';
 import { useToast } from '@kovan/ds/components/Overlay';
 import { ImageSlot, Price, StockIndicator } from '@kovan/ds/components/Product';
 import { browse } from '../../api/browse';
-import { findVariantSync } from '../../api/catalog';
+import { catalog, findVariantSync } from '../../api/catalog';
 import { minPrice, totalStock } from '../../lib/family';
 import type { AxisOption, Family, Text, Variant } from '../../api/contract/catalog';
 import { services } from '../../api/mock/seed/catalog';
@@ -175,19 +175,23 @@ export function BundleOffers() {
   const headId = useId();
   const quickAdd = useQuickAdd();
   const ids = useCart((s) => s.items).map((i) => i.product_id);
-  const state = useAsync(() => browse.bundles(ids), [ids.join(',')]);
+  const state = useAsync(() => catalog.bundles(), []);
   if (state.status === 'loading') return <Skeleton className="h-24 w-full" label={t.state.loading} />;
-  if (state.status !== 'ready' || state.data.length === 0) return null;
+  if (state.status !== 'ready') return null;
+  // The sets the cart is one piece short of.
+  const offers = state.data.flatMap((bundle) => {
+    const missing = bundle.product_ids.filter((id) => !ids.includes(id));
+    const found = missing.length === 1 ? findVariantSync(missing[0]!) : undefined;
+    return found && found.variant.stock > 0 ? [{ bundle, add: missing[0]!, found }] : [];
+  });
+  if (offers.length === 0) return null;
   return (
     <section aria-labelledby={headId} className="flex flex-col gap-3">
       <h2 id={headId} className="type-title">
         {text.cart.bundlesTitle}
       </h2>
       <ul className="flex flex-col gap-3">
-        {state.data.map((bundle) => {
-          const found = findVariantSync(bundle.add_product_id);
-          if (!found) return null;
-          return (
+        {offers.map(({ bundle, add, found }) => (
             <li key={bundle.id} className="flex flex-wrap items-center justify-between gap-4 rounded-skin border-skin border-line bg-surface p-4">
               <div className="flex min-w-0 items-center gap-4">
                 <div className="w-16 shrink-0">
@@ -195,17 +199,16 @@ export function BundleOffers() {
                 </div>
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="flex flex-wrap items-center gap-2 font-semibold">
-                    {pick(bundle.title)} <Badge tone="success">{text.cart.bundleTag(bundle.percent)}</Badge>
+                    {pick(bundle.name)} <Badge tone="success">{text.cart.bundleTag(bundle.discount_percent)}</Badge>
                   </p>
-                  <p className="type-small text-muted">{pick(bundle.body)}</p>
+                  <p className="type-small text-muted">{pick(bundle.blurb)}</p>
                 </div>
               </div>
-              <Button variant="secondary" size="sm" onClick={() => quickAdd(bundle.add_product_id, 1, () => useCart.getState().setBundle(bundle.add_product_id, { id: bundle.id, percent: bundle.percent }))}>
-                {text.cart.bundleAdd}
+              <Button variant="secondary" size="sm" onClick={() => quickAdd(add)}>
+                {text.cart.bundleAdd(pick(found.family.name))}
               </Button>
             </li>
-          );
-        })}
+        ))}
       </ul>
     </section>
   );

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { findVariantSync } from '../api/catalog';
+import { bundleAdjustment, findVariantSync } from '../api/catalog';
 import { services } from '../api/mock/seed/catalog';
 
 export interface CartItem {
@@ -8,7 +8,6 @@ export interface CartItem {
   quantity: number;
   engraving?: string;
   gift_wrap?: boolean;
-  bundle?: { id: string; percent: number };
 }
 
 interface CartState {
@@ -34,7 +33,6 @@ interface CartState {
   setLineWrap: (product_id: string, gift_wrap: boolean) => void;
   wrapAll: (gift_wrap: boolean) => void;
   saveItem: (item: CartItem) => void;
-  setBundle: (product_id: string, bundle?: CartItem['bundle']) => void;
 }
 
 export const promoCodes: Record<string, number> = { KUZNIA10: 10, FIRE15: 15 };
@@ -89,7 +87,6 @@ export const useCart = create<CartState>()(
       setLineWrap: (product_id, gift_wrap) => set({ items: get().items.map((i) => (i.product_id === product_id ? { ...i, gift_wrap } : i)) }),
       wrapAll: (gift_wrap) => set({ items: get().items.map((i) => ({ ...i, gift_wrap })) }),
       saveItem: (item) => set({ saved: [...get().saved.filter((i) => i.product_id !== item.product_id), item] }),
-      setBundle: (product_id, bundle) => set({ items: get().items.map((i) => (i.product_id === product_id ? { ...i, bundle } : i)) }),
     }),
     { name: 'kovan-cart' },
   ),
@@ -107,20 +104,19 @@ export function quote(items: CartItem[], promo: string | undefined, delivery = 0
   let lines_total = 0;
   let extras = 0;
   let count = 0;
-  let bundled = 0;
+  const unitOf = (price: number) => (b2b ? Math.round(price * 0.88) : price);
   for (const item of items) {
     const found = findVariantSync(item.product_id);
     if (!found) continue;
-    const unit = b2b ? Math.round(found.variant.price * 0.88) : found.variant.price;
-    lines_total += unit * item.quantity;
+    lines_total += unitOf(found.variant.price) * item.quantity;
     count += item.quantity;
     if (item.engraving) extras += services.engraving.price;
     if (item.gift_wrap) extras += services.gift_wrap.price;
-    if (item.bundle) bundled += Math.round((unit * item.quantity * item.bundle.percent) / 100);
   }
   const adjustments: Quote['adjustments'] = [];
   if (extras > 0) adjustments.push({ code: 'services', amount: extras });
-  if (bundled > 0) adjustments.push({ code: 'bundle', amount: -bundled });
+  const bundled = bundleAdjustment(items, (id) => unitOf(findVariantSync(id)?.variant.price ?? 0)).reduce((sum, one) => sum + one.amount, 0);
+  if (bundled < 0) adjustments.push({ code: 'bundle', amount: bundled });
   const percent = promo ? promoCodes[promo.toUpperCase()] : undefined;
   if (percent) adjustments.push({ code: 'promo', amount: -Math.round((lines_total * percent) / 100) });
   const before = lines_total + delivery + adjustments.reduce((s, a) => s + a.amount, 0);

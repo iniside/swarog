@@ -1,4 +1,4 @@
-import type { Bundle, Purchase, Quote } from '../../contract/browse';
+import type { Purchase, Quote } from '../../contract/browse';
 import type { CategoryId, Text } from '../../contract/catalog';
 
 const t = (en: string, pl: string): Text => ({ en, pl });
@@ -45,25 +45,6 @@ export const pairings: Record<CategoryId, string[]> = {
 export const restocked = ['pan-crepe', 'hatchet', 'paring-90'];
 
 export const popular = ['chef-210', 'pan-carbon', 'santoku-165', 'hatchet'];
-
-export const bundleSeeds: (Bundle & { for: CategoryId[] })[] = [
-  {
-    id: 'b-oil',
-    for: ['knives', 'pans', 'fire'],
-    title: t('Add care oil and save 20%', 'Dodaj olej i zaoszczędź 20%'),
-    body: t('Carbon steel wants a thin coat after each wash. One bottle lasts about a year.', 'Stal węglowa potrzebuje cienkiej warstwy po każdym myciu. Butelka starcza na około rok.'),
-    add_product_id: 'care-oil-50',
-    percent: 20,
-  },
-  {
-    id: 'b-sharpen',
-    for: ['knives'],
-    title: t('First sharpening at 30% off', 'Pierwsze ostrzenie 30% taniej'),
-    body: t('Send the knife back in a year and we restore the edge on stones.', 'Odeślij nóż za rok, a przywrócimy krawędź na kamieniach.'),
-    add_product_id: 'sharpening',
-    percent: 30,
-  },
-];
 
 export const suggestedIntents: Text[] = [
   t('A gift for my father under 400 zł who cooks a lot', 'Prezent dla taty do 400 zł, który dużo gotuje'),

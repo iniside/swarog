@@ -53,14 +53,6 @@ export interface RowInput {
   cart_family_ids: string[];
 }
 
-export interface Bundle {
-  id: string;
-  title: Text;
-  body: Text;
-  add_product_id: string;
-  percent: number;
-}
-
 export interface Facet {
   category: CategoryId;
   count: number;
@@ -84,7 +76,6 @@ export interface BrowseApi {
   drop(): Promise<Drop>;
   proof(): Promise<SocialProof>;
   rows(input: RowInput): Promise<PersonalRow[]>;
-  bundles(product_ids: string[]): Promise<Bundle[]>;
   search(query: string, category?: CategoryId): Promise<SearchResult>;
   recheck(product_ids: string[]): Promise<StockCheck[]>;
 }

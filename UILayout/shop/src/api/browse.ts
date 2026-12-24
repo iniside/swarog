@@ -4,7 +4,7 @@ import type { BrowseApi, Drop, PersonalRow, SearchResult } from './contract/brow
 import type { CategoryId, Family, Text } from './contract/catalog';
 import { respond } from './mock/control';
 import { families } from './mock/seed/catalog';
-import { bundleSeeds, dropSeed, forgedThisMonth, pairings, popular, purchases, quotes, restocked } from './mock/seed/browse';
+import { dropSeed, forgedThisMonth, pairings, popular, purchases, quotes, restocked } from './mock/seed/browse';
 
 const HOUR = 60 * 60 * 1000;
 const anchor = clock.now();
@@ -103,14 +103,6 @@ export const browse: BrowseApi = {
   drop: () => respond(() => currentDrop()),
   proof: () => respond(() => ({ forged_this_month: forgedThisMonth, purchases, quotes }), { forged_this_month: forgedThisMonth, purchases: [], quotes: [] }),
   rows: ({ recent, cart_family_ids }) => respond(() => personalRows(recent, cart_family_ids), []),
-  bundles: (product_ids) =>
-    respond(() => {
-      const inCart = product_ids.map((id) => families.find((f) => f.variants.some((v) => v.product_id === id))).filter((f): f is Family => Boolean(f));
-      const cats = new Set(inCart.map((f) => f.category));
-      return bundleSeeds
-        .filter((b) => b.for.some((c) => cats.has(c)) && !inCart.some((f) => f.variants.some((v) => v.product_id === b.add_product_id)))
-        .map(({ for: _for, ...bundle }) => bundle);
-    }, []),
   search: (query, category) => respond(() => classicSearch(query, category), { query, terms: [], families: [], facets: [] }),
   recheck: (product_ids) =>
     respond(() =>

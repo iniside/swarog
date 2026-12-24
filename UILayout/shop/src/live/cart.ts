@@ -167,21 +167,47 @@ export type Added =
   | { kind: 'currency'; held: string }
   | { kind: 'source' };
 
-/** Puts `quantity` more of a product in, up to what is in stock. A product that does not fit changes nothing. */
-export function addToCart(item: Omit<CartLine, 'quantity'>, quantity: number, available: number): Added {
-  const { lines } = useCart.getState();
+/** What putting `quantity` more of a product into `lines` does; `lines` of the answer are the new ones, absent when nothing goes in. */
+function place(lines: CartLine[], item: Omit<CartLine, 'quantity'>, quantity: number, available: number): { outcome: Added; lines?: CartLine[] } {
   const known = lines.find((line) => line.productId === item.productId);
   const others = lines.filter((line) => line !== known);
-  if (others.some((line) => line.source !== item.source)) return { kind: 'source' };
+  if (others.some((line) => line.source !== item.source)) return { outcome: { kind: 'source' } };
   const held = others.find((line) => line.currency !== item.currency)?.currency;
-  if (held) return { kind: 'currency', held };
-  if (!known && lines.length >= MAX_LINES) return { kind: 'lines' };
+  if (held) return { outcome: { kind: 'currency', held } };
+  if (!known && lines.length >= MAX_LINES) return { outcome: { kind: 'lines' } };
   const before = known?.quantity ?? 0;
   const next = Math.min(before + quantity, available, MAX_QUANTITY);
-  if (next <= before) return { kind: 'full', quantity: before };
+  if (next <= before) return { outcome: { kind: 'full', quantity: before } };
   const line = { ...item, quantity: next };
-  save(known ? lines.map((l) => (l === known ? line : l)) : [...lines, line]);
-  return { kind: 'added', quantity: next, capped: next < before + quantity };
+  return {
+    outcome: { kind: 'added', quantity: next, capped: next < before + quantity },
+    lines: known ? lines.map((l) => (l === known ? line : l)) : [...lines, line],
+  };
+}
+
+/** Puts `quantity` more of a product in, up to what is in stock. A product that does not fit changes nothing. */
+export function addToCart(item: Omit<CartLine, 'quantity'>, quantity: number, available: number): Added {
+  const { outcome, lines } = place(useCart.getState().lines, item, quantity, available);
+  if (lines) save(lines);
+  return outcome;
+}
+
+export interface Refused {
+  productId: string;
+  outcome: Exclude<Added, { kind: 'added' }>;
+}
+
+/** Puts one more of every product in, or none: the answer names those that do not fit, and is empty when all went in. */
+export function addEach(products: { item: Omit<CartLine, 'quantity'>; available: number }[]): Refused[] {
+  let lines = useCart.getState().lines;
+  const refused: Refused[] = [];
+  for (const { item, available } of products) {
+    const placed = place(lines, item, 1, available);
+    if (placed.outcome.kind === 'added') lines = placed.lines!;
+    else refused.push({ productId: item.productId, outcome: placed.outcome });
+  }
+  if (refused.length === 0) save(lines);
+  return refused;
 }
 
 export function setQuantity(productId: string, quantity: number) {

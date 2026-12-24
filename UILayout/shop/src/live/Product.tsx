@@ -18,6 +18,7 @@ import type { Axis } from './family';
 import { Gallery } from './Gallery';
 import { HeartButton } from './Heart';
 import { ReviewsSection } from './ReviewsSection';
+import { SetOffers } from './SetOffers';
 import { liveText } from './text';
 import { useFamily } from './useFamily';
 
@@ -164,6 +165,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           )}
         </div>
       </article>
+      <SetOffers family={family} viewed={chosen} />
     {reviewed && <ReviewsSection key={family.id} family={family} productId={reviewed} canWrite={chosen !== undefined} />}
     </>
   );
