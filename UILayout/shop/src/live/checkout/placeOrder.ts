@@ -5,20 +5,23 @@
  */
 import { addAddress, listAddresses } from '../account/addresses';
 import type { Address } from '../account/addresses';
-import { ADDRESS_KEYS } from '../account/addressFields';
+import { ADDRESS_KEYS, contactOf } from '../account/addressFields';
 import { Refused, statusOf } from '../account/api';
 import { browserLock } from '../account/lock';
 import { loadMe } from '../account/me';
 import { clean, isOrderEmail } from '../account/rules';
 import { session } from '../account/session';
 import { useSettings } from '../../state/settings';
+import { lockerWord } from '../lockers';
+import type { LockerWord } from '../lockers';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
 import { refusalWord } from '../quote';
 import type { CartPrice } from '../quote';
 import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
-import { clearPersonal, setDraft, useDraft } from './draft';
+import { clearPersonal, dropStreet, setDraft, useDraft } from './draft';
+import type { Draft } from './draft';
 import type { Way } from './PaymentChoice';
 
 /** Why the open payment page of an order was not replaced by one for another method (`api/store`: `METHOD_CHANGE_*`). */
@@ -54,6 +57,8 @@ export type Outcome =
   /** The visitor could not be made a guest; nothing was ordered. */
   | { kind: 'notStarted' }
   | { kind: 'addressChanged' | 'addressGone' | 'addressRefused' }
+  /** The order waits, but it did not take the locker; `word` says why. */
+  | { kind: 'lockerRefused'; word: LockerWord; id: string }
   /** An order has to be made anew and its address is no longer here. */
   | { kind: 'addressNeeded' }
   | { kind: 'otherUser' }
@@ -69,6 +74,8 @@ export type Outcome =
 interface Recipient {
   address: Address;
   email: string;
+  /** The parcel locker, whose own address the order takes. */
+  lockerCode?: string;
   savedId?: string;
   /** The name it gets in the address book; absent when it is not to be saved there. */
   bookLabel?: string;
@@ -138,14 +145,15 @@ async function customer(): Promise<string | undefined> {
   return session.state.getState().userId;
 }
 
-function recipient(): Recipient | undefined {
-  const { address, email, savedId, save, typed } = useDraft.getState();
+function recipient({ address, email, savedId, save, typed, toLocker, locker }: Draft): Recipient | undefined {
   if (!address || !email || !isOrderEmail(email)) return undefined;
+  if (toLocker) return locker && { address: contactOf(address), email, lockerCode: locker.code };
   return { address, email, savedId, ...(save && !savedId && { bookLabel: clean(typed?.label ?? '') }) };
 }
 
 async function order(userId: string, shown: Shown): Promise<Outcome> {
-  const to = recipient();
+  const draft = useDraft.getState();
+  const to = recipient(draft);
   if (to?.savedId) {
     const entry = (await listAddresses(userId)).find(({ id }) => id === to.savedId);
     // The draft is another customer's by now.
@@ -163,16 +171,21 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
   const { id } = placed.order;
   let booked: Promise<unknown> = Promise.resolve();
   if (to) {
+    if (session.state.getState().userId === userId) dropStreet();
     try {
-      await setOrderAddress(id, to.address, to.email, useSettings.getState().lang, userId);
+      await setOrderAddress(id, to.address, to.email, useSettings.getState().lang, userId, to.lockerCode);
     } catch (error) {
+      const word = error instanceof Refused ? lockerWord(error.reason) : undefined;
+      if (word) return { kind: 'lockerRefused', word, id };
       if (statusOf(error) === 400) return { kind: 'addressRefused' };
       // The order is not this user's to send any more, or it is past sending.
       if (statusOf(error) === 404 || statusOf(error) === 409) return { kind: 'order', id };
       throw error;
     }
     attempt = writeAttempt({ ...attempt, addressed: true });
-    if (session.state.getState().userId === userId) clearPersonal();
+    const now = useDraft.getState();
+    // What was changed while this was sent is not what the order holds, so it stays and is asked about.
+    if (session.state.getState().userId === userId && now.address === draft.address && now.locker === draft.locker && now.email === draft.email) clearPersonal();
     if (to.bookLabel !== undefined) booked = book(to.bookLabel, to.address, userId);
   } else if (!attempt.addressed) return { kind: 'addressNeeded' };
 

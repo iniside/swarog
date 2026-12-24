@@ -5,31 +5,35 @@ import { Radio } from '@kovan/ds/components/Choice';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
-import { listDeliveryMethods, priceFor } from '../delivery';
+import { isLocker, listDeliveryMethods, offeredIn, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
 import { deliveryWith, useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
-import { setDraft, useDraft } from './draft';
+import { pickLocker, pickMethod, useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying, useResumed } from './Frame';
+import { LockerCard, LockerSearch } from './LockerSearch';
+import { lockerText } from './lockerText';
 import { checkoutText } from './text';
 
 export function DeliveryStep() {
   const x = useText(checkoutText);
+  const p = useText(lockerText);
   const cart = useCartRows();
   const methods = useAsync(listDeliveryMethods, []);
-  const { method } = useDraft();
-  const offered = methods.status === 'ready' ? methods.data.filter((m) => m.currency === cart.currency) : undefined;
+  const { method, toLocker, locker } = useDraft();
+  const { offered, others } = methods.status === 'ready' ? offeredIn(methods.data, cart.currency) : { offered: undefined, others: false };
   const chosen = offered?.find((m) => m.key === method);
   // Until the check answers, the currency is the stored one and may not be the order's.
   const confirmed = cart.check.status === 'done';
-  const none = offered?.length === 0;
+  const none = offered?.length === 0 && !others;
   // The server takes an order without a method only when none is on in its currency (D3).
   const byPage = none ? (confirmed ? null : undefined) : chosen && priceFor(chosen, cart.sum);
   const pricing = useCartPricing(cart, { method, offered: chosen?.key, waiting: methods.status === 'loading', reread: methods.reload });
   const delivery = deliveryWith(pricing, method, byPage);
   /** An order that holds its address is not asked for it again while its method is kept. */
   const resumed = useResumed(cart);
+  const lockerMissing = (toLocker || isLocker(chosen)) && !locker && !resumed;
   const next = resumed ? { to: '/checkout/review', label: x.review } : { to: '/checkout/address', label: x.toAddressStep };
   return (
     <Gate step="delivery" cart={cart}>
@@ -42,12 +46,29 @@ export function DeliveryStep() {
             </Banner>
           </div>
         )}
-        {offered && (confirmed || !none) && <Methods offered={offered} sum={pricing.price?.listTotal ?? cart.sum} confirmed={confirmed} />}
+        {offered && (confirmed || !none) && <Methods offered={offered} others={others} sum={pricing.price?.listTotal ?? cart.sum} confirmed={confirmed} />}
+        {isLocker(chosen) && (
+          <section aria-labelledby="locker-title" className="flex flex-col gap-4 border-t border-line pt-4">
+            <h2 id="locker-title" className="type-title">
+              {p.title}
+            </h2>
+            {resumed && !locker && <p>{p.held}</p>}
+            <LockerSearch chosen={locker} onPick={pickLocker} />
+            {locker && (
+              <section aria-labelledby="locker-chosen" className="flex flex-col gap-2 rounded-skin border-skin border-line bg-surface p-4">
+                <h3 id="locker-chosen" className="type-small text-muted">
+                  {p.chosen}
+                </h3>
+                <LockerCard locker={locker} />
+              </section>
+            )}
+          </section>
+        )}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <Link to="/cart" className={buttonClass({ variant: 'ghost' })}>
             {x.toCart}
           </Link>
-          {delivery !== undefined ? (
+          {delivery !== undefined && !lockerMissing ? (
             <Link to={next.to} className={buttonClass({ variant: 'primary', size: 'lg' })}>
               {next.label}
             </Link>
@@ -57,7 +78,7 @@ export function DeliveryStep() {
                 {next.label}
               </Button>
               <p id="address-needs" className="max-w-prose type-small text-muted">
-                {x.addressNeedsMethod}
+                {delivery !== undefined ? p.needsLocker : x.addressNeedsMethod}
               </p>
             </div>
           )}
@@ -67,18 +88,21 @@ export function DeliveryStep() {
   );
 }
 
-function Methods({ offered, sum, confirmed }: { offered: DeliveryMethod[]; sum: number; confirmed: boolean }) {
+/** `others`: the shop also has methods this page cannot take an order for. */
+function Methods({ offered, others, sum, confirmed }: { offered: DeliveryMethod[]; others: boolean; sum: number; confirmed: boolean }) {
   const x = useText(checkoutText);
+  const p = useText(lockerText);
   const { lang, moneyIn } = useI18n();
-  const { method } = useDraft();
+  const { method, toLocker = false } = useDraft();
   // Kept while it is still offered; a single method needs no picking.
-  const next = offered.length === 0 ? null : offered.some((m) => m.key === method) ? method : offered.length === 1 ? offered[0]!.key : undefined;
+  const next = offered.length === 0 ? (others ? undefined : null) : offered.some((m) => m.key === method) ? method : offered.length === 1 ? offered[0]!.key : undefined;
+  const nextToLocker = isLocker(offered.find((m) => m.key === next));
   const [gone, setGone] = useState(false);
   useEffect(() => {
-    if (!confirmed || next === method) return;
-    if (method !== undefined) setGone(true);
-    setDraft({ method: next });
-  }, [confirmed, next, method]);
+    if (!confirmed || (next === method && nextToLocker === toLocker)) return;
+    if (method !== undefined && next !== method) setGone(true);
+    pickMethod(next, nextToLocker);
+  }, [confirmed, next, method, nextToLocker, toLocker]);
   const notice = gone && (
     <div role="alert">
       <Banner tone="warning" title={x.methodGone}>
@@ -91,7 +115,13 @@ function Methods({ offered, sum, confirmed }: { offered: DeliveryMethod[]; sum: 
     return (
       <>
         {notice}
-        <p>{x.noCharge}</p>
+        {others ? (
+          <Banner tone="warning" title={p.methodsUnknown}>
+            {p.methodsUnknownBody}
+          </Banner>
+        ) : (
+          <p>{x.noCharge}</p>
+        )}
       </>
     );
   return (
@@ -107,7 +137,7 @@ function Methods({ offered, sum, confirmed }: { offered: DeliveryMethod[]; sum: 
               key={m.key}
               name="checkout-delivery"
               checked={method === m.key}
-              onChange={() => setDraft({ method: m.key })}
+              onChange={() => pickMethod(m.key, isLocker(m))}
               label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : moneyIn(price, m.currency)}`}
               hint={[x.days(m.estimatedDays), free].filter(Boolean).join(' ')}
             />

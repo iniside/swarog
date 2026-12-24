@@ -70,30 +70,32 @@ export function Known({ children }: { children: ReactNode }) {
 }
 
 /**
- * The order of exactly this cart, code and method that this user has sent and that already holds its address,
- * while no other address or email is begun here: a change counts from the first keystroke or pick, and is
+ * The order of exactly this cart, code and method that this user has sent and that already holds its address
+ * and locker, while no other address, email or locker is begun here: a change counts from the first keystroke or pick, and is
  * passed only by sending it on from the address step.
  */
 export function useResumed(cart: CartRows) {
   const { attempt } = useAttempt();
   const { userId } = useAccount();
-  const { method, address, email, typed, savedId } = useDraft();
+  const { method, address, email, typed, savedId, locker } = useDraft();
   const code = useCartCode();
-  const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined);
+  const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined || locker !== undefined);
   return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code) ? attempt : undefined;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */
 export function Gate({ step, cart, children }: { step: Step; cart: CartRows; children: ReactNode }) {
   const { status } = useAccount();
-  const { guest, email, address, method } = useDraft();
+  const { guest, email, address, method, toLocker, locker } = useDraft();
   const resumed = useResumed(cart);
+  // An order that holds its locker does not tell this page which one, and a contact is sent only with it.
+  const lockerMissing = toLocker && !locker && !(step === 'review' && resumed);
   if (cart.rows.length === 0 || (cart.check.status === 'done' && cart.blocked)) return <Navigate to="/cart" replace />;
   return (
     <Known>
       {status === 'signedOut' && !guest ? (
         <Navigate to="/checkout" replace />
-      ) : step !== 'delivery' && method === undefined ? (
+      ) : step !== 'delivery' && (method === undefined || lockerMissing) ? (
         <Navigate to="/checkout/delivery" replace />
       ) : step === 'review' && !(address && email && isOrderEmail(email)) && !resumed ? (
         <Navigate to="/checkout/address" replace />

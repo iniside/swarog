@@ -191,9 +191,12 @@ export const cancelOrder = (id: string, as: string) => send('POST', `${path(id)}
 
 const shipping = (id: string) => `/shipping/orders/${encodeURIComponent(id)}`;
 
-/** `language` is that of the order's mails. Each call replaces all three, so it can be repeated. */
-export const setOrderAddress = (id: string, address: Address, email: string, language: Lang, as: string) =>
-  send('PUT', `${shipping(id)}/address`, { address, email, language }, as);
+/**
+ * `language` is that of the order's mails. With a `lockerCode` only the name and the phone of the address
+ * are read. Each call replaces everything, so it can be repeated.
+ */
+export const setOrderAddress = (id: string, address: Address, email: string, language: Lang, as: string, lockerCode?: string) =>
+  send('PUT', `${shipping(id)}/address`, { address, email, language, locker_code: lockerCode }, as);
 
 /** Repeatable: the same choice sent again changes nothing. What became of it is read from the order. */
 export const chooseOnProblem = (id: string, choice: ProblemChoice, as: string) => send('POST', `${shipping(id)}/problem-choice`, { choice }, as);

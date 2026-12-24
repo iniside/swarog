@@ -13,6 +13,19 @@ export interface DeliveryMethod {
   freeFrom?: number;
   /** Counted from the payment; 0 is the same day. */
   estimatedDays: number;
+  /** Absent for a courier. */
+  kind?: string;
+}
+
+/** The `kind` of a delivery to a parcel locker (`api/store`: `DELIVERY_KIND_LOCKER`). */
+const LOCKER = 'locker';
+export const isLocker = (method?: DeliveryMethod) => method?.kind === LOCKER;
+
+/** The methods in `currency` that this page can take an order for; `others` says that there are some it cannot. */
+export function offeredIn(methods: DeliveryMethod[], currency: string | undefined): { offered: DeliveryMethod[]; others: boolean } {
+  const all = methods.filter((m) => m.currency === currency);
+  const offered = all.filter((m) => m.kind === undefined || m.kind === LOCKER);
+  return { offered, others: offered.length < all.length };
 }
 
 /** What delivery costs for lines summing to `linesTotal`: `DeliveryMethod::price_for` of `api/store`. */
@@ -34,6 +47,7 @@ function read(value: unknown): DeliveryMethod {
     currency,
     ...(whole(freeFrom) && { freeFrom }),
     estimatedDays,
+    ...(v.kind !== undefined && v.kind !== null && { kind: String(v.kind) }),
   };
 }
 

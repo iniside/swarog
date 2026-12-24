@@ -36,6 +36,9 @@ export function addressOf(fields: Fields): Address {
   return { ...address, country: address.country.toUpperCase() };
 }
 
+/** For a parcel locker: who collects it, and no place. */
+export const contactOf = ({ recipient, phone }: Pick<Address, 'recipient' | 'phone'>): Address => ({ recipient: clean(recipient), line1: '', line2: '', postal_code: '', city: '', country: '', phone: clean(phone) });
+
 /** The message of each wrong field by its input's id, in page order. */
 export function fieldErrors(fields: Fields, keys: FieldKey[], text: PagesText): Errors {
   return Object.fromEntries(

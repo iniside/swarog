@@ -11,6 +11,7 @@ import { dropCode } from '../cart';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
+import type { LockerWord } from '../lockers';
 import { listPaymentProviders } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
 import { inSetNotes, loweredNotes, setText } from '../setText';
@@ -23,6 +24,8 @@ import type { Attempt } from './attempt';
 import { useDraft } from './draft';
 import { CheckoutLayout, focusHeading, Gate, retrying, useResumed } from './Frame';
 import { leave } from './leave';
+import { LockerCard } from './LockerSearch';
+import { lockerText } from './lockerText';
 import { choosePayment, PaymentChoice } from './PaymentChoice';
 import { abandonOrder, placeOrder } from './placeOrder';
 import type { MethodRefusal, Outcome } from './placeOrder';
@@ -30,7 +33,7 @@ import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused'> | MethodRefusal | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -61,6 +64,7 @@ function Part({ title, change, to, children }: { title: string; change: string; 
 
 function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; pricing: Pricing; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
   const x = useText(checkoutText);
+  const p = useText(lockerText);
   const k = useText(codeText);
   const s = useText(setText);
   const { lang, moneyIn } = useI18n();
@@ -70,7 +74,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const navigate = useNavigate();
   const { status, userId } = useAccount();
   const { attempt } = useAttempt();
-  const { address, email, method } = useDraft();
+  const { address, email, method, toLocker, locker } = useDraft();
   const resumed = useResumed(cart);
   const providers = useAsync(listPaymentProviders, []);
   const [picked, setPicked] = useState<string>();
@@ -143,6 +147,10 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`, { state: { refused: outcome.word } });
       return;
     }
+    if (outcome.kind === 'lockerRefused') {
+      setTold({ kind: outcome.word, total: '', orderId: outcome.id });
+      return;
+    }
     const word = outcome.kind === 'refused' ? outcome.word : undefined;
     setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
     if (outcome.kind === 'refused') {
@@ -182,6 +190,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     session_paid: [x.sessionPaid, x.sessionPaidBody],
     session_still_open: [x.notChanged, told?.namesEarlier ? x.stillOpenBody : x.stillOpenUnnamedBody],
     session_no_answer: [x.notChanged, x.noAnswerBody],
+    ...p.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
@@ -198,7 +207,32 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       {k.remove}
     </Button>
   );
-  const toAddress = told && ['addressGone', 'addressRefused', 'addressNeeded'].includes(told.kind);
+  const away = (to: string, label: string) => (
+    <Link to={to} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+      {label}
+    </Link>
+  );
+  /** Where to put right what the press was refused for; without one it is pressed again. */
+  function wayOut() {
+    switch (told?.kind) {
+      case 'addressGone':
+      case 'addressRefused':
+      case 'addressNeeded':
+      case 'locker_phone_needed':
+        return away('/checkout/address', x.toAddress);
+      case 'locker_code_needed':
+      case 'unknown_locker':
+        return away('/checkout/delivery', p.choose);
+      case 'locker_code_not_allowed':
+        return away('/checkout/delivery', x.toDeliveryStep);
+      case 'no_locker_provider':
+        return away('/checkout/delivery', p.otherDelivery);
+      case 'locker_fixed':
+        return away(`/orders/${encodeURIComponent(told.orderId!)}`, p.toOrder);
+      default:
+        return takeOff || undefined;
+    }
+  }
 
   return (
     <>
@@ -208,7 +242,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           <Banner
             tone={told.kind === 'choose' ? 'warning' : 'danger'}
             title={words[0]!}
-            action={toAddress ? <Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link> : takeOff || undefined}
+            action={wayOut()}
           >
             {word ? reasonOf(k, word) : words[1]}
             {told.kind === 'refused' && ready && priced && delivery !== undefined && told.total !== money(total) && <> {x.totalWas(told.total, money(total))}</>}
@@ -239,12 +273,13 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           ))}
         </ul>
       </Part>
-      <Part title={x.deliveryStep} change={x.changeDelivery} to="/checkout/delivery">
+      <Part title={x.deliveryStep} change={toLocker ? p.changeLocker : x.changeDelivery} to="/checkout/delivery">
         {cost !== undefined && (
           <p>
             {way ? `${localized(way.names, lang, way.key)}: ${cost}` : x.noCharge} {chosen && x.days(chosen.estimatedDays)}
           </p>
         )}
+        {toLocker && (locker ? <LockerCard locker={locker} /> : <p>{p.heldShort}</p>)}
         {ready && cost !== undefined && firstDelivery.current !== undefined && firstDelivery.current !== cost && <p className="text-warning">{x.deliveryWas(firstDelivery.current)}</p>}
         {methods.status === 'loading' && cost === undefined && <Skeleton className="h-12 w-full" label={x.loading} />}
         {methods.status === 'error' && (
@@ -260,11 +295,11 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           </div>
         )}
       </Part>
-      <Part title={x.addressStep} change={x.changeAddress} to="/checkout/address">
+      <Part title={x.addressStep} change={toLocker ? p.changeContact : x.changeAddress} to={toLocker && !locker ? '/checkout/delivery' : '/checkout/address'}>
         {address ? (
           <>
             <address className="not-italic">
-              {addressLines(address).map((row, at) => (
+              {(toLocker ? [address.recipient, address.phone] : addressLines(address)).map((row, at) => (
                 <div key={at}>{row}</div>
               ))}
             </address>
@@ -273,7 +308,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
             </p>
           </>
         ) : (
-          <p>{x.addressHeld}</p>
+          <p>{toLocker ? p.heldContact : x.addressHeld}</p>
         )}
       </Part>
       <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">

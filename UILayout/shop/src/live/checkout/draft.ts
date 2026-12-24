@@ -10,6 +10,8 @@ import { ADDRESS_KEYS, ENTRY_KEYS } from '../account/addressFields';
 import type { Fields } from '../account/addressFields';
 import { session } from '../account/session';
 import type { AccountState } from '../account/session';
+import { isLockerShape } from '../lockers';
+import type { Locker } from '../lockers';
 
 export const DRAFT_KEY = 'kovan-live-checkout';
 
@@ -25,10 +27,17 @@ export interface Draft {
   savedId?: string;
   /** Put the typed address into the book when ordering. */
   save?: boolean;
-  /** The address the customer went on with; absent after any change until they go on again. */
+  /**
+   * The address the customer went on with; absent after any change until they go on again. For a parcel
+   * locker it is only the name and the phone.
+   */
   address?: Address;
   /** The delivery method's key; null when the shop has none in the cart's currency. */
   method?: string | null;
+  /** That method goes to a parcel locker. */
+  toLocker?: boolean;
+  /** The locker picked, kept while a courier is looked at and sent only with a method that goes to one. */
+  locker?: Locker;
 }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -48,7 +57,9 @@ export function parseDraft(stored: string | null): Draft {
       optional(value.save, 'boolean') &&
       (value.typed === undefined || strings(value.typed, ENTRY_KEYS)) &&
       (value.address === undefined || strings(value.address, ADDRESS_KEYS)) &&
-      (value.method === null || optional(value.method, 'string'))
+      (value.method === null || optional(value.method, 'string')) &&
+      optional(value.toLocker, 'boolean') &&
+      (value.locker === undefined || isLockerShape(value.locker))
     )
       return value as unknown as Draft;
   } catch {
@@ -80,10 +91,24 @@ function replace(draft: Draft) {
 
 export const setDraft = (part: Partial<Draft>) => replace({ ...useDraft.getState(), ...part });
 export const clearDraft = (owner = '') => replace({ owner });
-/** The address and the email go; who orders and the delivery method stay. */
+/** The address, the email and the locker go; who orders and the delivery method stay. */
 export function clearPersonal() {
-  const { owner, guest, method } = useDraft.getState();
-  replace({ owner, guest, method });
+  const { owner, guest, method, toLocker } = useDraft.getState();
+  replace({ owner, guest, method, ...(toLocker && { toLocker }) });
+}
+
+/** An address given for a courier is none for a locker, and the other way round. */
+export function pickMethod(method: string | null | undefined, toLocker: boolean) {
+  const { toLocker: before = false } = useDraft.getState();
+  setDraft({ method, toLocker: toLocker || undefined, ...(before !== toLocker && { address: undefined }) });
+}
+
+export const pickLocker = (locker: Locker) => setDraft({ locker, address: undefined });
+
+/** What was typed for a courier before the customer turned to a locker. */
+export function dropStreet() {
+  const { toLocker, typed } = useDraft.getState();
+  if (toLocker && typed) setDraft({ typed: { ...typed, label: '', line1: '', line2: '', postal_code: '', city: '' } });
 }
 
 /** What a visitor typed goes with them into their account; what a user typed stays with that user. */
