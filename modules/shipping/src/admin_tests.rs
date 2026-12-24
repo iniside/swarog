@@ -63,6 +63,32 @@ async fn paid_shipment(k: &Kit) -> String {
     id
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shipment_to_a_locker_names_it_with_its_code() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let (id, courier) = (paid_shipment(&k).await, paid_shipment(&k).await);
+    sqlx::query(
+        "INSERT INTO shipping.order_lockers (order_id, carrier, code, name) VALUES ($1, 'test', 'W1', 'By the mill')",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (order_id, want) in [
+        (&id, vec!["By the mill (W1)", "Warszawa, PL"]),
+        (&courier, vec!["Warszawa, PL"]),
+    ] {
+        let items = queue(&a, order_id, "awaiting").await;
+        let ship_to = &items[0].cells[3];
+        let more: Vec<&str> = ship_to.more.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!((ship_to.value.as_str(), more), ("Jan", want));
+        cleanup(&pool, order_id).await;
+    }
+}
+
 #[test]
 fn every_invoked_action_needs_more_than_viewer() {
     let m = manifest();

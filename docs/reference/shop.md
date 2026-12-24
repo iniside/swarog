@@ -680,7 +680,32 @@ the accents of Polish letters do not matter (`modules/shipping/src/points.rs`).
 
 The words are `LOCKER_*` of `api/shipping/api/src/lockers.rs`, and the message starts with one and a colon. A 503 with neither is read as
 "try again". The lookup of one code has a limit and 16 calls of its own, which searches cannot use up. With `fake` the lockers are
-invented, in Warszawa, Kraków, Łódź, Gdańsk and Nowy Sącz, and every name says "test". An order cannot take a locker yet.
+invented, in Warszawa, Kraków, Łódź, Gdańsk and Nowy Sącz, and every name says "test".
+
+**The locker of an order** (`modules/shipping/src/order_locker.rs`). `PUT /shipping/orders/{id}/address` takes an optional `locker_code` beside
+`address`, in any case and with or without spaces. An order whose `delivery.kind` is `locker` needs it and a phone number; any other order
+refuses it. With a code the caller sends `line1`, `line2`, `postal_code`, `city` and `country` empty. They are not read: `shipping` looks the code
+up itself and keeps the locker's own address, with the code first in the second line. So the ERP gets a correct destination in the fields it knows.
+
+| Answer | Means |
+|---|---|
+| 400 `locker_code_needed` | The order goes to a locker and the call names none |
+| 400 `locker_code_not_allowed` | The order does not go to a locker |
+| 400 `unknown_locker` | No locker has this code, or the one that has it lacks a usable address |
+| 400 `locker_phone_needed` | The phone number is missing |
+| 409 `locker_fixed` | The order is paid, or the ERP was given its address: it keeps its locker |
+| 503 `no_locker_provider`, `no_locker_answer` | As for the search |
+| 503 with no word | The store cannot be asked, or the order has a kind of delivery this version does not know |
+
+- **None of these changes the order**, which was made before. A repeat of the same call is safe.
+- **Until when it changes.** Until the payment, as an address does. `shipping.hand_out_address`, which answers the ERP's read, also marks the order
+  in `shipping.handed_lockers` under the lock that a change takes, so the ERP is never given a locker the customer then replaces. After either,
+  the same locker is still taken with another name, phone or email, which reach only `shipping`; its address stays as it was. A paid order without
+  a locker can still take its first.
+- **Who sees it.** `shipping.getMyShipment` has an optional `locker` (`carrier`, `code`, `name`), left out for a courier, and Shop → Shipping shows the name with
+  the code under **Ship to**. The orders page of the store shows none, and the mails have no address. It is kept in `shipping.order_lockers`, deleted with the address.
+- **Upgrade.** No page may send `locker_code` before every gateway and shipping process runs this version: an older one drops it. An older shipping
+  process also reads the address for the ERP without the mark. `shipping.setAddress` reads `Orders::find_order`; with a store too old for it the answer is 503.
 
 ### The order's email
 
@@ -1177,7 +1202,7 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
 ## Personal data
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
-  user's addresses, those of the orders with their emails and languages and those of the address book, and the user's
+  user's addresses, those of the orders with their emails, languages and parcel lockers and those of the address book, and the user's
   mail jobs, and the note and the operator's texts of the user's returns; shipment status rows stay, and so do a
   return's lines, states and amounts (`modules/shipping/src/lib.rs:1-5`).
 - `opinions` stores the reviews with their signatures. `user.deleted` plants a tombstone, from which on the user's

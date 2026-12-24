@@ -153,7 +153,11 @@ pub struct OrderShipment {
     pub delivered_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<String>,
+    /// The locker's own address when there is a `locker`.
     pub address: Address,
+    /// Absent for a delivery by courier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locker: Option<OrderLocker>,
 }
 
 /// What the fulfilling side (`erp`, the admin page) tells shipping and reads back.
@@ -185,7 +189,8 @@ pub trait Shipments: Send + Sync {
     ) -> Result<(), Error>;
 
     /// The delivery address of the order with the email given for it; `Ok(None)` when no address is
-    /// set (or it was purged).
+    /// set (or it was purged). For an order to a parcel locker it is the locker's, with the code first in
+    /// `line2`, and from this call on `Delivery::set_address` refuses another locker.
     #[retry_safe]
     async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error>;
 }
@@ -207,6 +212,14 @@ pub trait Delivery: Send + Sync {
     /// `language` is the one to write to the customer in, one of `ORDER_LANGUAGES`; any other value is
     /// `Status::Invalid`. An order without one is written to in English.
     ///
+    /// `locker_code` is the `Locker::code` an order takes whose delivery method is a parcel locker, in any case
+    /// and with or without spaces; a blank one is none. Such an order needs it and a `phone`, and any other order
+    /// refuses it. With a code only `recipient` and `phone` of the `address` are read: the rest is the locker's
+    /// own address, so the caller leaves it empty. Another locker is refused once the order is paid or its address
+    /// was read by `Shipments::address_for`; the same one again, and a first one, are always taken. Each refusal
+    /// about lockers starts with a `LOCKER_*` word, and none of them changes the order. `Status::Unavailable` without
+    /// one is a store that cannot be asked or a kind of delivery this server does not know.
+    ///
     /// Retry-safe because each call replaces the address, the email and the language together: without an
     /// `email`, or with a blank one, the order keeps no email, and without a `language` no language.
     #[http(
@@ -224,6 +237,7 @@ pub trait Delivery: Send + Sync {
         address: Address,
         email: Option<String>,
         language: Option<String>,
+        locker_code: Option<String>,
     ) -> Result<Shipment, Error>;
 
     /// The shipment of one of the caller's orders, paid or not. An order without an address,

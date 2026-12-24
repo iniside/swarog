@@ -15,7 +15,9 @@
 //! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended. The mails
 //! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`),
 //! and so does the one mail that `store.order_short_of_stock` brings (`short_mail_jobs`).
-//! Parcel lockers come from the provider `SHIPPING_POINTS_PROVIDER` names, none when it is unset (`points`).
+//! Parcel lockers come from the provider `SHIPPING_POINTS_PROVIDER` names, none when it is unset (`points`). An order whose
+//! delivery method is a locker takes the locker's address (`order_lockers`) and keeps it once it is paid or `address_for`
+//! gave it to the ERP (`handed_lockers`); both rows go with the address (`order_locker`).
 //! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
@@ -25,6 +27,7 @@ mod capabilities;
 pub mod conformance;
 mod fulfil;
 mod mail_job;
+mod order_locker;
 mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
@@ -218,6 +221,7 @@ impl Module for ShippingModule {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("shipping requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
+            .sql(order_locker::ORDER_LOCKERS_DDL)
             .sql(returns_schema::RETURNS_DDL)
             .sql(return_refunds_schema::RETURN_REFUNDS_DDL)
             .sql(return_mail::RETURN_MAIL_DDL)
@@ -452,6 +456,8 @@ impl Module for ShippingModule {
 mod address_book_tests;
 #[cfg(test)]
 mod email_tests;
+#[cfg(test)]
+mod order_locker_tests;
 #[cfg(test)]
 mod order_mail_send_tests;
 #[cfg(test)]

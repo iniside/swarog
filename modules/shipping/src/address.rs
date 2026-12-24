@@ -5,12 +5,13 @@ use shippingapi::{
     MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES, ORDER_LANGUAGES,
 };
 
+use crate::order_locker::{checked_code, keep_locker, locker_address};
 use crate::service::{caller, emit_status, internal, is_uuid_text, lock_live_user, parse_status, Service};
 
 const LOCK_FACTS_SQL: &str = "\
 INSERT INTO shipping.order_facts (order_id) VALUES ($1) \
 ON CONFLICT (order_id) DO UPDATE SET order_id = EXCLUDED.order_id \
-RETURNING refunded_at IS NOT NULL";
+RETURNING refunded_at IS NOT NULL, paid_at IS NOT NULL";
 
 const CREATE_SHIPMENT_SQL: &str = "\
 INSERT INTO shipping.shipments (order_id, user_id, status) VALUES ($1, $2, 'awaiting') \
@@ -31,6 +32,10 @@ INSERT INTO shipping.order_languages (order_id, language) SELECT order_id, $10 F
 ON CONFLICT (order_id) DO UPDATE SET language = EXCLUDED.language \
 ), unspoken AS ( \
 DELETE FROM shipping.order_languages WHERE order_id = $1 AND $10::text IS NULL \
+), located AS ( \
+INSERT INTO shipping.order_lockers (order_id, carrier, code, name) \
+SELECT order_id, $11, $12, $13 FROM kept WHERE $12::text IS NOT NULL \
+ON CONFLICT (order_id) DO UPDATE SET carrier = EXCLUDED.carrier, code = EXCLUDED.code, name = EXCLUDED.name \
 ) \
 INSERT INTO shipping.order_emails (order_id, email) SELECT order_id, $9 FROM kept WHERE $9::text IS NOT NULL \
 ON CONFLICT (order_id) DO UPDATE SET email = EXCLUDED.email";
@@ -43,7 +48,7 @@ SELECT s.order_id, s.status, s.tracking FROM shipping.shipments s \
         (SELECT c.created_at, c.order_id FROM shipping.shipments c WHERE c.order_id = $2 AND c.user_id = $1)) \
  ORDER BY s.created_at DESC, s.order_id DESC LIMIT $3";
 
-fn required(value: &str, field: &str, cap: usize) -> Result<(), Error> {
+pub(crate) fn required(value: &str, field: &str, cap: usize) -> Result<(), Error> {
     if value.is_empty() || value.len() > cap {
         return Err(Error::invalid(format!("{field} must be 1..={cap} bytes")));
     }
@@ -67,6 +72,12 @@ fn visible(value: &str, field: &str) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// What an address keeps of the caller's when a locker gives the rest.
+fn check_person(a: &Address) -> Result<(), Error> {
+    required(&a.recipient, "recipient", MAX_RECIPIENT_BYTES)?;
+    optional(&a.phone, "phone", MAX_PHONE_BYTES)
 }
 
 pub(crate) fn check_address(a: &Address) -> Result<(), Error> {
@@ -137,23 +148,31 @@ impl Service {
         address: Address,
         email: Option<String>,
         language: Option<String>,
+        locker_code: Option<String>,
     ) -> Result<Shipment, Error> {
         let user = caller(&identity, "set a delivery address")?;
-        check_address(&address)?;
+        let code = checked_code(locker_code.as_deref())?;
+        if code.is_some() {
+            check_person(&address)?;
+        } else if let Err(e) = check_address(&address) {
+            return Err(self.lacks_code(&user, &order_id, &address).await.unwrap_or(e));
+        }
         let email = checked_email(email)?;
         check_language(language.as_deref())?;
         if !is_uuid_text(&order_id) {
             return Err(Error::not_found("no such order"));
         }
-        let owner = self.orders()?.order_owner(order_id.clone()).await?;
-        if owner.as_deref() != Some(user.as_str()) {
-            return Err(Error::not_found("no such order"));
-        }
+        let order = self.order_to_address(&user, &order_id).await?;
+        let mut locker = self.locker_for(&order, code.as_deref(), &address.phone).await?;
+        let mut address = match &locker {
+            Some(locker) => locker_address(address, locker)?,
+            None => address,
+        };
         let mut tx = self.pool.begin().await.map_err(internal)?;
         if !lock_live_user(&mut tx, &user).await.map_err(internal)? {
             return Err(Error::not_found("no such order"));
         }
-        let refunded: bool = sqlx::query_scalar(LOCK_FACTS_SQL)
+        let (refunded, paid): (bool, bool) = sqlx::query_as(LOCK_FACTS_SQL)
             .bind(&order_id)
             .fetch_one(&mut *tx)
             .await
@@ -190,7 +209,13 @@ impl Service {
                         .await
                         .map_err(internal)?;
                 match row {
-                    Some((status, tracking)) if status == "awaiting" => tracking,
+                    Some((status, tracking)) if status == "awaiting" => {
+                        if let Some(locker) = &mut locker {
+                            let paid = paid || order.paid_at.is_some();
+                            keep_locker(&mut tx, &order_id, paid, locker, &mut address).await?;
+                        }
+                        tracking
+                    }
                     Some((status, _)) => {
                         return Err(Error::conflict(format!("a {status} shipment keeps its address")));
                     }
@@ -209,6 +234,9 @@ impl Service {
             .bind(&address.phone)
             .bind(&email)
             .bind(&language)
+            .bind(locker.as_ref().map(|l| &l.carrier))
+            .bind(locker.as_ref().map(|l| &l.code))
+            .bind(locker.as_ref().map(|l| &l.name))
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
@@ -222,14 +250,11 @@ impl Service {
 
     pub(crate) async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
         type Row = (String, String, String, String, String, String, String, Option<String>);
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, e.email \
-               FROM shipping.addresses a LEFT JOIN shipping.order_emails e USING (order_id) WHERE order_id = $1",
-        )
-        .bind(&order_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(internal)?;
+        let row: Option<Row> = sqlx::query_as("SELECT * FROM shipping.hand_out_address($1)")
+            .bind(&order_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
         Ok(row.map(
             |(recipient, line1, line2, postal_code, city, country, phone, email)| OrderAddress {
                 address: Address {

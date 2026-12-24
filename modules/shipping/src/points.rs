@@ -95,21 +95,24 @@ impl Points {
         Ok(found)
     }
 
-    /// The locker with this code; `None` for an unknown code and for a text that cannot be one. A lookup over the
-    /// cap waits for its turn within the time limit.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called when an order takes a locker"))]
+    /// The locker with this code, spaces left out; `None` for an unknown code and for a text that cannot be one. A
+    /// lookup over the cap waits for its turn within the time limit.
     pub(crate) async fn find(&self, code: &str) -> Result<Option<Locker>, Error> {
         let provider = self.provider()?;
-        let code = code.trim();
+        let code = without_spaces(code);
         if code.is_empty() || code.len() > MAX_LOCKER_CODE_BYTES {
             return Ok(None);
         }
         let asked = async {
             let _call = self.lookups.calls.acquire().await?;
-            provider.find(code).await
+            provider.find(&code).await
         };
         answer(tokio::time::timeout(self.lookups.limit, asked).await)
     }
+}
+
+pub(crate) fn without_spaces(code: &str) -> String {
+    code.split_whitespace().collect()
 }
 
 fn checked_query(query: &str) -> Result<&str, Error> {

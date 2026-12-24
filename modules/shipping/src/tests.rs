@@ -16,6 +16,7 @@ use testdb::test_pool;
 
 use crate::problem_choice::tests::FakeProblems;
 use crate::projection::{self, PurgeSweepHandler};
+use crate::returns_tests::bought;
 use crate::{Service, ShippingModule};
 
 /// Serializes some tests over the shared database. A test that runs a worker or the sweep does not need it: it has
@@ -72,18 +73,20 @@ pub(crate) async fn drop_database(shared: &PgPool, database: OwnDatabase, own: P
 
 #[derive(Default)]
 pub(crate) struct FakeOrders {
-    owners: Mutex<HashMap<String, String>>,
+    /// The orders `find_order` was asked for.
+    pub(crate) asked: Mutex<Vec<String>>,
     /// What `find_order` answers; an order not here is unknown to store.
     pub(crate) found: Mutex<HashMap<String, Result<storeapi::Order, Error>>>,
 }
 
 #[async_trait]
 impl Orders for FakeOrders {
-    async fn order_owner(&self, order_id: String) -> Result<Option<String>, Error> {
-        Ok(self.owners.lock().unwrap().get(&order_id).cloned())
+    async fn order_owner(&self, _order_id: String) -> Result<Option<String>, Error> {
+        Err(Error::new(Status::Unavailable, "shipping does not ask this"))
     }
 
     async fn find_order(&self, order_id: String) -> Result<Option<storeapi::Order>, Error> {
+        self.asked.lock().unwrap().push(order_id.clone());
         self.found.lock().unwrap().get(&order_id).cloned().transpose()
     }
 
@@ -309,9 +312,16 @@ pub(crate) fn uid(identity: &Identity) -> String {
     identity.user_id().unwrap().to_owned()
 }
 
+/// An unpaid order store has, made without a delivery method.
 pub(crate) fn order(k: &Kit, owner: &Identity) -> String {
     let id = uuid();
-    k.orders.owners.lock().unwrap().insert(id.clone(), uid(owner));
+    let unpaid = storeapi::Order {
+        state: storeapi::OrderState::Pending,
+        paid_at: None,
+        paid_provider: None,
+        ..bought(&id, owner)
+    };
+    k.orders.found.lock().unwrap().insert(id.clone(), Ok(unpaid));
     id
 }
 
@@ -335,7 +345,7 @@ pub(crate) fn to(address: Address) -> OrderAddress {
 pub(crate) async fn shipment(k: &Kit, owner: &Identity) -> String {
     let id = order(k, owner);
     k.delivery
-        .set_address(owner.clone(), id.clone(), address("Jan"), None, None)
+        .set_address(owner.clone(), id.clone(), address("Jan"), None, None, None)
         .await
         .unwrap();
     id
@@ -455,7 +465,7 @@ async fn another_users_order_is_refused() {
     ] {
         let e = k
             .delivery
-            .set_address(who, order_id, address("Eve"), None, None)
+            .set_address(who, order_id, address("Eve"), None, None, None)
             .await
             .unwrap_err();
         assert_eq!(e.status, Status::NotFound);
@@ -464,7 +474,7 @@ async fn another_users_order_is_refused() {
 
     let s = k
         .delivery
-        .set_address(owner, id.clone(), address("Jan"), None, None)
+        .set_address(owner, id.clone(), address("Jan"), None, None, None)
         .await
         .unwrap();
     assert_eq!(s.status, ShipmentStatus::Awaiting);
@@ -510,14 +520,14 @@ async fn set_address_checks_the_address_and_the_caller() {
     for a in bad {
         let e = k
             .delivery
-            .set_address(owner.clone(), id.clone(), a, None, None)
+            .set_address(owner.clone(), id.clone(), a, None, None, None)
             .await
             .unwrap_err();
         assert_eq!(e.status, Status::Invalid);
     }
     let e = k
         .delivery
-        .set_address(Identity::none(), id.clone(), address("x"), None, None)
+        .set_address(Identity::none(), id.clone(), address("x"), None, None, None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
@@ -531,7 +541,7 @@ async fn set_address_replaces_the_address_until_the_shipment_moves() {
     let owner = user();
     let id = shipment(&k, &owner).await;
     k.delivery
-        .set_address(owner.clone(), id.clone(), address("Anna"), None, None)
+        .set_address(owner.clone(), id.clone(), address("Anna"), None, None, None)
         .await
         .unwrap();
     assert_eq!(
@@ -543,7 +553,7 @@ async fn set_address_replaces_the_address_until_the_shipment_moves() {
     record(&k, &id, ShipmentStatus::Shipped, "T-1", "k1").await.unwrap();
     let e = k
         .delivery
-        .set_address(owner, id.clone(), address("Late"), None, None)
+        .set_address(owner, id.clone(), address("Late"), None, None, None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
@@ -565,7 +575,7 @@ async fn a_refunded_order_gets_no_shipment() {
     mark_refunded(&k, &id).await;
     let e = k
         .delivery
-        .set_address(owner, id.clone(), address("Jan"), None, None)
+        .set_address(owner, id.clone(), address("Jan"), None, None, None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
@@ -587,7 +597,7 @@ async fn my_shipments_lists_only_paid_orders() {
     let late = order(&k, &owner);
     mark_paid(&k, &late, &owner).await;
     k.delivery
-        .set_address(owner.clone(), late.clone(), address("Jan"), None, None)
+        .set_address(owner.clone(), late.clone(), address("Jan"), None, None, None)
         .await
         .unwrap();
     paid.push(late);
@@ -668,7 +678,7 @@ async fn purge_removes_the_address_and_keeps_the_status_rows() {
     let again = order(&k, &gone);
     let e = k
         .delivery
-        .set_address(gone, again, address("Jan"), None, None)
+        .set_address(gone, again, address("Jan"), None, None, None)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::NotFound);
@@ -689,7 +699,11 @@ async fn set_address_parked_behind_an_uncommitted_tombstone_sees_it() {
 
     let delivery = k.delivery.clone();
     let (who, order_id) = (doomed.clone(), id.clone());
-    let racer = tokio::spawn(async move { delivery.set_address(who, order_id, address("Jan"), None, None).await });
+    let racer = tokio::spawn(async move {
+        delivery
+            .set_address(who, order_id, address("Jan"), None, None, None)
+            .await
+    });
     wait_parked(&pool, &doomed, 1, || racer.is_finished()).await;
     purge.commit().await.unwrap();
 

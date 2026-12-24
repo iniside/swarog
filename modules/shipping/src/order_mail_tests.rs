@@ -67,6 +67,7 @@ pub(crate) async fn set(k: &Kit, who: &Identity, order_id: &str, language: Optio
             address("Jan"),
             Some("jan@shop.example".into()),
             language.map(str::to_owned),
+            None,
         )
         .await
         .map(|_| ())

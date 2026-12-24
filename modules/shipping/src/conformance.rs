@@ -97,7 +97,7 @@ fn address() -> Address {
 
 fn address_rejected(a: Address) -> bool {
     rejected(|svc| async move {
-        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None, None)
+        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None, None, None)
             .await
     })
 }
@@ -174,10 +174,27 @@ pub fn conformance_address_email_rejected(len: usize) -> bool {
             address(),
             Some(email),
             None,
+            None,
         )
         .await
     });
     refused.is_some_and(|text| text == format!("email must be at most {MAX_EMAIL_BYTES} bytes"))
+}
+
+/// Without a store an order with a code within the cap is `Internal`, so only the cap answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_address_locker_code_rejected(len: usize) -> bool {
+    rejected(|svc| async move {
+        svc.set_address(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            address(),
+            None,
+            None,
+            Some(text(len)),
+        )
+        .await
+    })
 }
 
 /// Whether `add_address` and `update_address` refuse an entry whose `field` is `len` bytes; the two
@@ -289,7 +306,7 @@ fn without_orders() -> Service {
 #[doc(hidden)]
 pub async fn conformance_orders_outage() -> Result<(), Error> {
     without_orders()
-        .set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None)
+        .set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None, None)
         .await
         .map(|_| ())
 }

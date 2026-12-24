@@ -95,10 +95,23 @@ fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
         delivered_at: None,
         cancelled_at: None,
         address: Address::default(),
+        locker: None,
     };
     let wire = serde_json::to_value(&shipment).unwrap();
     assert!(wire.get("delivered_at").is_none() && wire.get("cancelled_at").is_none());
+    assert!(wire.get("locker").is_none());
     assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), shipment);
+    let to_locker = OrderShipment {
+        locker: Some(OrderLocker {
+            carrier: "test".into(),
+            code: "WAW01TEST".into(),
+            name: "Test locker".into(),
+        }),
+        ..shipment
+    };
+    let wire = serde_json::to_value(&to_locker).unwrap();
+    assert_eq!(wire["locker"]["code"], "WAW01TEST");
+    assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), to_locker);
 }
 
 #[test]
@@ -176,15 +189,17 @@ fn wire_types_round_trip() {
 }
 
 #[test]
-fn an_address_set_without_an_email_or_a_language_still_decodes() {
+fn an_address_set_without_an_email_a_language_or_a_locker_still_decodes() {
     let mut wire = json!({"address": Address::default()});
     let old: delivery_rpc::SetAddressRequest = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!((old.email, old.language), (None, None));
+    assert_eq!((old.email, old.language, old.locker_code), (None, None, None));
     wire["email"] = json!("ann@x.io");
     wire["language"] = json!("pl");
+    wire["locker_code"] = json!("WAW01TEST");
     let new: delivery_rpc::SetAddressRequest = serde_json::from_value(wire).unwrap();
     assert_eq!(new.email.as_deref(), Some("ann@x.io"));
     assert_eq!(new.language.as_deref(), Some("pl"));
+    assert_eq!(new.locker_code.as_deref(), Some("WAW01TEST"));
 }
 
 #[test]
@@ -361,6 +376,30 @@ fn the_words_of_a_refused_problem_choice() {
             "refund_begun",
             "no_mismatch",
             "already_paid",
+        ]
+    );
+}
+
+#[test]
+fn the_words_of_an_error_about_lockers() {
+    assert_eq!(
+        [
+            LOCKER_NO_PROVIDER,
+            LOCKER_NO_ANSWER,
+            LOCKER_CODE_NEEDED,
+            LOCKER_CODE_NOT_ALLOWED,
+            LOCKER_UNKNOWN,
+            LOCKER_PHONE_NEEDED,
+            LOCKER_FIXED,
+        ],
+        [
+            "no_locker_provider",
+            "no_locker_answer",
+            "locker_code_needed",
+            "locker_code_not_allowed",
+            "unknown_locker",
+            "locker_phone_needed",
+            "locker_fixed",
         ]
     );
 }

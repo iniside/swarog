@@ -207,6 +207,7 @@ async fn a_lookup_over_its_cap_waits_no_longer_than_the_limit() {
 #[tokio::test]
 async fn a_lookup_answers_the_locker_of_the_code() {
     let points = fake();
+    assert!(points.find("KRA 02\u{a0}TEST").await.unwrap().is_some());
     let locker = points.find(" kra02test ").await.unwrap().unwrap();
     assert_eq!(
         (locker.code.as_str(), locker.city.as_str(), locker.postal_code.as_str()),

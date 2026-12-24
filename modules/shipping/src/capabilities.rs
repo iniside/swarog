@@ -34,8 +34,9 @@ impl Delivery for Service {
         address: Address,
         email: Option<String>,
         language: Option<String>,
+        locker_code: Option<String>,
     ) -> Result<Shipment, Error> {
-        Service::set_address(self, identity, order_id, address, email, language).await
+        Service::set_address(self, identity, order_id, address, email, language, locker_code).await
     }
 
     async fn get_my_shipment(&self, identity: Identity, order_id: String) -> Result<OrderShipment, Error> {

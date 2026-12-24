@@ -36,6 +36,7 @@ async fn an_unpaid_order_with_an_address_is_answered_without_its_email() {
             address("Jan"),
             Some("jan@example.com".into()),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -53,6 +54,7 @@ async fn an_unpaid_order_with_an_address_is_answered_without_its_email() {
             delivered_at: None,
             cancelled_at: None,
             address: address("Jan"),
+            locker: None,
         }
     );
     cleanup(&pool, &id).await;

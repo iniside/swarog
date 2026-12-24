@@ -438,6 +438,7 @@ shipping.setAddress	address.postal_code	external
 shipping.setAddress	address.recipient	external
 shipping.setAddress	email	external
 shipping.setAddress	language	external
+shipping.setAddress	locker_code	external
 shipping.setAddress	order_id	external
 shipping.updateAddress	address_id	external
 shipping.updateAddress	entry.address.city	external

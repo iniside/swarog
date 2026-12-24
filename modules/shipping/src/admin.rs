@@ -334,8 +334,9 @@ const SHIPMENTS_SQL: &str = "\
 SELECT s.order_id, s.user_id, s.status, s.tracking, \
        EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = s.user_id), \
        a.recipient, a.city, a.country, \
-       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
+       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), l.name || ' (' || l.code || ')' \
   FROM shipping.shipments s LEFT JOIN shipping.addresses a ON a.order_id = s.order_id \
+  LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
  WHERE s.status = $1 \
    AND ($1 <> 'awaiting' OR EXISTS (SELECT 1 FROM shipping.order_facts f \
                                       WHERE f.order_id = s.order_id AND f.paid_at IS NOT NULL)) \
@@ -354,6 +355,7 @@ type ShipmentRow = (
     Option<String>,
     Option<String>,
     String,
+    Option<String>,
 );
 
 const JOBS_SQL: &str = "\
@@ -384,14 +386,15 @@ fn tile(label: &str, value: i64, delta: &str) -> KpiTile {
 }
 
 fn shipment_item(r: ShipmentRow) -> QueueItem {
-    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated) = r;
+    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated, locker) = r;
     let ship_to = match (purged, recipient) {
         (true, _) => toned(CellKind::Badge, "address purged", Some(Tone::Err)),
         (false, Some(recipient)) => Cell {
-            more: vec![text(
-                CellKind::Text,
-                format!("{}, {}", city.unwrap_or_default(), country.unwrap_or_default()),
-            )],
+            more: locker
+                .into_iter()
+                .chain([format!("{}, {}", city.unwrap_or_default(), country.unwrap_or_default())])
+                .map(|line| text(CellKind::Text, line))
+                .collect(),
             ..text(CellKind::Text, recipient)
         },
         (false, None) => dash(),

@@ -1,7 +1,7 @@
 //! The owner's read of one order's shipment.
 
 use opsapi::{Error, Identity};
-use shippingapi::{Address, OrderShipment};
+use shippingapi::{Address, OrderLocker, OrderShipment};
 
 use crate::service::{caller, internal, is_uuid_text, parse_status, Service};
 
@@ -37,9 +37,10 @@ const MY_SHIPMENT_SQL: &str = concat!(
         first_record!("cancelled"),
         "), f.refunded_at) END"
     )),
-    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone \
+    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, l.carrier, l.code, l.name \
        FROM shipping.shipments s \
        JOIN shipping.addresses a ON a.order_id = s.order_id \
+       LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
        LEFT JOIN shipping.order_facts f ON f.order_id = s.order_id \
       WHERE s.order_id = $1 AND s.user_id = $2"
 );
@@ -57,6 +58,9 @@ type Row = (
     String,
     String,
     String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 impl Service {
@@ -85,6 +89,9 @@ impl Service {
             city,
             country,
             phone,
+            carrier,
+            code,
+            name,
         ) = row.ok_or_else(missing)?;
         Ok(OrderShipment {
             order_id,
@@ -102,6 +109,10 @@ impl Service {
                 country,
                 phone,
             },
+            locker: carrier
+                .zip(code)
+                .zip(name)
+                .map(|((carrier, code), name)| OrderLocker { carrier, code, name }),
         })
     }
 }
