@@ -20,7 +20,7 @@ export function StartPage() {
   return (
     <Known>
       {status !== 'signedOut' || guest ? (
-        <Navigate to="/checkout/address" replace />
+        <Navigate to="/checkout/delivery" replace />
       ) : (
         <div className="flex max-w-3xl flex-col gap-6">
           <StepHeading title={x.startTitle} />
@@ -48,7 +48,7 @@ export function StartPage() {
                 className="mt-auto"
                 onClick={() => {
                   setDraft({ guest: true });
-                  void navigate('/checkout/address');
+                  void navigate('/checkout/delivery');
                 }}
               >
                 {x.guestGo}

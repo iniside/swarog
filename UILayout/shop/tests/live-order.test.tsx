@@ -44,6 +44,8 @@ class Shop {
   refuse?: string;
   book = [{ id: 'h', label: 'Home', is_default: true, address: home as typeof home }];
   bookFull = false;
+  /** The account's contact email; absent where there is no profile to read. */
+  contact?: string;
   guests = 0;
   orders: Order[] = [];
   calls: { route: string; user: string; body: Record<string, unknown> }[] = [];
@@ -114,6 +116,7 @@ class Shop {
     if (url === '/store/delivery-methods') return json(this.methods);
     if (url === '/store/payment-providers') return json(this.providers.map((provider) => ({ provider, methods: this.terms })));
     if (url === '/shipping/addresses') return method === 'GET' ? json(this.book) : json({}, this.bookFull ? 409 : 201);
+    if (url === '/accounts/customer-profile') return this.contact ? json({ contact_email: this.contact, contact_email_read_only: true }) : json({}, 404);
     if (url === '/store/checkout') return this.checkout(user, body);
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id && o.user === user);
@@ -506,8 +509,99 @@ describe('what changed since the review was shown', () => {
     await at(router, '/checkout/delivery');
     await screen.findByText('The delivery options changed');
     expect(app.useDraft.getState().method).toBe('express');
-    fireEvent.click(main().getByRole('link', { name: 'Review the order' }));
+    // The method changed, the address did not: its step is passed through as it was left.
+    fireEvent.click(main().getByRole('link', { name: 'Continue to the address' }));
+    await at(router, '/checkout/address');
+    act(() => app.setDraft({ typed: { ...home, label: '' } }));
+    fireEvent.click(await main().findByRole('button', { name: 'Review the order' }));
     await at(router, '/checkout/review');
+  });
+});
+
+describe('the delivery of an order that holds its address', () => {
+  const back = async () => {
+    shop.methods = [shop.methods[0]!, { ...shop.methods[0]!, key: 'express', names: { en: 'Express' } }];
+    open();
+    await press();
+    await gone();
+    const router = await reload('/checkout/review');
+    fireEvent.click(await main().findByRole('link', { name: 'Change the delivery' }));
+    await at(router, '/checkout/delivery');
+    return router;
+  };
+
+  it('leads to the review while the method is kept', async () => {
+    const router = await back();
+    fireEvent.click(await main().findByRole('link', { name: 'Review the order' }));
+    await at(router, '/checkout/review');
+    await main().findByText('Your order already holds the address and the email you gave.');
+  });
+
+  it('asks for the address again after another method was chosen', async () => {
+    const router = await back();
+    fireEvent.click(await main().findByRole('radio', { name: /Express/ }));
+    fireEvent.click(await main().findByRole('link', { name: 'Continue to the address' }));
+    await at(router, '/checkout/address');
+  });
+});
+
+describe('a change of the address that was not sent on', () => {
+  const work = { id: 'w', label: 'Work', is_default: false, address: { ...home, line1: 'Biurowa 2' } };
+  /** An order that holds its address, and the address step opened on it again. */
+  const changing = async () => {
+    await signIn('ann');
+    shop.contact = 'ann@example.com';
+    shop.book.push(work);
+    app.setDraft({ savedId: 'h' });
+    open();
+    await press();
+    await gone();
+    const router = await reload('/checkout/review');
+    fireEvent.click(await main().findByRole('link', { name: 'Change the address or email' }));
+    await at(router, '/checkout/address');
+    await main().findByRole('radio', { name: /Work/ });
+    return router;
+  };
+  const changes = [
+    ['typed', async () => {
+      fireEvent.click(main().getByRole('radio', { name: 'A different address' }));
+      fireEvent.change(main().getByLabelText('Recipient'), { target: { value: 'Bea' } });
+    }, () => expect(main().getByLabelText<HTMLInputElement>('Recipient').value).toBe('Bea')],
+    ['picked from the book', async () => void fireEvent.click(main().getByRole('radio', { name: /Work/ })),
+      () => expect(main().getByRole<HTMLInputElement>('radio', { name: /Work/ }).checked).toBe(true)],
+    ['of the email', async () => void fireEvent.change(main().getByLabelText('Email'), { target: { value: 'bea@example.com' } }),
+      () => expect(main().getByLabelText<HTMLInputElement>('Email').value).toBe('bea@example.com')],
+  ] as const;
+
+  it.each(changes)('(%s) is not passed from the delivery step', async (_, change, kept) => {
+    const router = await changing();
+    await change();
+    fireEvent.click(main().getByRole('link', { name: 'Back to the delivery' }));
+    await at(router, '/checkout/delivery');
+    expect(main().queryByRole('link', { name: 'Review the order' })).toBeNull();
+    fireEvent.click(await main().findByRole('link', { name: 'Continue to the address' }));
+    await at(router, '/checkout/address');
+    await main().findByRole('radio', { name: /Work/ });
+    kept();
+  });
+
+  it.each(changes)("(%s) is not passed by the review's address or the browser's back and forward", async (_, change, kept) => {
+    const router = await changing();
+    await change();
+    for (const go of [() => router.navigate('/checkout/review'), () => router.navigate(-1), () => router.navigate(1)]) {
+      await act(async () => void (await go()));
+      await at(router, '/checkout/address');
+    }
+    await main().findByRole('radio', { name: /Work/ });
+    kept();
+  });
+
+  it('is none when the customer only looked, though the email field was filled in', async () => {
+    const router = await changing();
+    await waitFor(() => expect(main().getByLabelText<HTMLInputElement>('Email').value).toBe('ann@example.com'));
+    await act(() => router.navigate(-1));
+    await at(router, '/checkout/review');
+    await main().findByText('Your order already holds the address and the email you gave.');
   });
 });
 
@@ -980,6 +1074,27 @@ describe('paying and cancelling from the order', () => {
     await says('This order has no address yet');
     expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull();
     expect(main().getByRole('link', { name: 'Give the address' }).getAttribute('href')).toBe('/checkout/address');
+  });
+
+  it('leads to the delivery first, and keeps the order, when a new tab gives the missing address', async () => {
+    shop.fail.address = 400;
+    open();
+    await press();
+    await screen.findByText('The shop did not take the address or the email');
+    shop.fail.address = undefined;
+    sessionStorage.clear();
+    const router = await reload('/orders/o1');
+    fireEvent.click(await main().findByRole('link', { name: 'Give the address' }));
+    await at(router, '/checkout/delivery');
+    fireEvent.click(await main().findByRole('link', { name: 'Continue to the address' }));
+    await at(router, '/checkout/address');
+    fireEvent.change(await main().findByLabelText('Email'), { target: { value: 'ann@example.com' } });
+    // The account's default address is already picked.
+    fireEvent.click(main().getByRole('button', { name: 'Review the order' }));
+    await at(router, '/checkout/review');
+    await press();
+    await gone();
+    expect(shop.orders).toHaveLength(1);
   });
 });
 

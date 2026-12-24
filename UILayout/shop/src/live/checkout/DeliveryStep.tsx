@@ -11,7 +11,7 @@ import { localized } from '../family';
 import { deliveryWith, useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { setDraft, useDraft } from './draft';
-import { CheckoutLayout, Gate, retrying } from './Frame';
+import { CheckoutLayout, Gate, retrying, useResumed } from './Frame';
 import { checkoutText } from './text';
 
 export function DeliveryStep() {
@@ -28,6 +28,9 @@ export function DeliveryStep() {
   const byPage = none ? (confirmed ? null : undefined) : chosen && priceFor(chosen, cart.sum);
   const pricing = useCartPricing(cart, { method, offered: chosen?.key, waiting: methods.status === 'loading', reread: methods.reload });
   const delivery = deliveryWith(pricing, method, byPage);
+  /** An order that holds its address is not asked for it again while its method is kept. */
+  const resumed = useResumed(cart);
+  const next = resumed ? { to: '/checkout/review', label: x.review } : { to: '/checkout/address', label: x.toAddressStep };
   return (
     <Gate step="delivery" cart={cart}>
       <CheckoutLayout step="delivery" title={x.deliveryTitle} cart={cart} pricing={pricing} delivery={delivery}>
@@ -41,20 +44,20 @@ export function DeliveryStep() {
         )}
         {offered && (confirmed || !none) && <Methods offered={offered} sum={pricing.price?.listTotal ?? cart.sum} confirmed={confirmed} />}
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <Link to="/checkout/address" className={buttonClass({ variant: 'ghost' })}>
-            {x.back}
+          <Link to="/cart" className={buttonClass({ variant: 'ghost' })}>
+            {x.toCart}
           </Link>
           {delivery !== undefined ? (
-            <Link to="/checkout/review" className={buttonClass({ variant: 'primary', size: 'lg' })}>
-              {x.review}
+            <Link to={next.to} className={buttonClass({ variant: 'primary', size: 'lg' })}>
+              {next.label}
             </Link>
           ) : (
             <div className="flex flex-col items-end gap-2">
-              <Button size="lg" disabled aria-describedby="review-needs">
-                {x.review}
+              <Button size="lg" disabled aria-describedby="address-needs">
+                {next.label}
               </Button>
-              <p id="review-needs" className="max-w-prose type-small text-muted">
-                {x.reviewNeeds}
+              <p id="address-needs" className="max-w-prose type-small text-muted">
+                {x.addressNeedsMethod}
               </p>
             </div>
           )}

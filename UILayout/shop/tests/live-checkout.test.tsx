@@ -133,10 +133,33 @@ describe('the way into the checkout', () => {
     await at(open('/checkout/delivery'), '/cart');
     cleanup();
     hold(line('a'));
-    await at(open('/checkout/delivery'), '/checkout');
+    await at(open('/checkout/address'), '/checkout');
     cleanup();
     app.setDraft({ guest: true });
-    await at(open('/checkout/delivery'), '/checkout/address');
+    await at(open('/checkout/address'), '/checkout/delivery');
+    cleanup();
+    // The delivery step picks a single method itself.
+    app.setDraft({ method: undefined });
+    await at(open('/checkout/review'), '/checkout/delivery');
+    cleanup();
+    cleanup();
+    app.setDraft({ method: 'courier' });
+    await at(open('/checkout/review'), '/checkout/address');
+  });
+
+  it('keeps a draft from before the delivery came first, and asks it only for the method', async () => {
+    hold(line('a'));
+    // As the address step left it then: what was typed and what was sent on, no method yet.
+    app.setDraft({ guest: true, email: 'ann@example.com', typed: { ...home, label: '' }, address: home });
+    serve();
+    const router = open('/checkout/review');
+    await at(router, '/checkout/delivery');
+    fireEvent.click(await main().findByRole('link', { name: 'Continue to the address' }));
+    await at(router, '/checkout/address');
+    expect((await main().findByLabelText<HTMLInputElement>('Recipient')).value).toBe('Ann Smith');
+    expect(app.useDraft.getState().address).toEqual(home);
+    cleanup();
+    await at(open('/checkout/review'), '/checkout/review');
   });
 
   it('goes back to the cart when a line cannot be ordered', async () => {
@@ -156,29 +179,109 @@ describe('the way into the checkout', () => {
     expect(router.state.location.state).toEqual({ from: '/checkout' });
     await act(() => router.navigate('/checkout'));
     await press('Continue without an account');
+    await at(router, '/checkout/delivery');
+  });
+});
+
+describe('the order of the steps', () => {
+  const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+
+  it('goes from the delivery to the address and the review, and back the same way, in both languages', async () => {
+    for (const words of [
+      { lang: 'en', steps: ['Delivery', 'Address', 'Review'], titles: ['How should it get to you?', 'Where should it go?', 'Check your order'], next: 'Continue to the address', submit: 'Review the order', back: 'Back to the delivery', checkout: 'Checkout', nav: 'Checkout steps' },
+      { lang: 'pl', steps: ['Dostawa', 'Adres', 'Podsumowanie'], titles: ['Jak dostarczyć?', 'Dokąd wysłać?', 'Sprawdź zamówienie'], next: 'Przejdź do adresu', submit: 'Przejdź do podsumowania', back: 'Wróć do dostawy', checkout: 'Zamówienie', nav: 'Kroki zamówienia' },
+    ] as const) {
+      const steps = () => within(screen.getByRole('navigation', { name: words.nav }));
+      const current = () => steps().getAllByRole('listitem').find((item) => item.getAttribute('aria-current') === 'step')!.textContent;
+      cleanup();
+      app.useSettings.setState({ lang: words.lang });
+      app.clearDraft();
+      app.setDraft({ guest: true });
+      hold(line('a'));
+      serve();
+      const router = open('/checkout');
+      await at(router, '/checkout/delivery');
+      await heading(words.titles[0]);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+      expect(document.title).toContain(`${words.titles[0]} · ${words.checkout}`);
+      expect(steps().getAllByRole('listitem').map((item) => item.textContent!.replace(/^\d/, ''))).toEqual(words.steps);
+      fireEvent.click(await main().findByRole('link', { name: words.next }));
+      await at(router, '/checkout/address');
+      await heading(words.titles[1]);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+      expect(document.title).toContain(`${words.titles[1]} · ${words.checkout}`);
+      expect(current()).toContain(words.steps[1]);
+      expect(main().getByRole('link', { name: words.back }).getAttribute('href')).toBe('/checkout/delivery');
+      expect(steps().getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/checkout/delivery']);
+      type(words.lang === 'en' ? 'Email' : 'E-mail', 'ann@example.com');
+      for (const [id, value] of [['recipient', 'Ann Smith'], ['line1', 'Prosta 1'], ['postal_code', '00-001'], ['city', 'Warsaw']] as const)
+        fireEvent.change(document.getElementById(`address-${id}`)!, { target: { value } });
+      await press(words.submit);
+      await at(router, '/checkout/review');
+      await heading(words.titles[2]);
+      expect(steps().getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/checkout/delivery', '/checkout/address']);
+      // The review lists the parts in the order they were given.
+      expect(main().getAllByRole('heading', { level: 2 }).map((h) => h.textContent).slice(1, 3)).toEqual(words.steps.slice(0, 2));
+      // The browser's back button.
+      await act(() => router.navigate(-1));
+      await at(router, '/checkout/address');
+      await act(() => router.navigate(-1));
+      await at(router, '/checkout/delivery');
+    }
+  });
+
+  it('shows the chosen delivery and its price on the address step, also after a reload', async () => {
+    hold(line('a'));
+    app.setDraft({ guest: true, method: 'courier' });
+    serve();
+    const router = open('/checkout/address');
+    await waitFor(() => expect(summary()).toContain('Total€25.00'));
+    expect(summary()).toContain('Delivery€15.00');
+    expect(router.state.location.pathname).toBe('/checkout/address');
+  });
+
+  it('reaches the address in a shop without delivery methods', async () => {
+    hold(line('a'));
+    app.setDraft({ guest: true });
+    serve({ methods: [] });
+    const router = open('/checkout/address');
+    await at(router, '/checkout/delivery');
+    fireEvent.click(await main().findByRole('link', { name: 'Continue to the address' }));
     await at(router, '/checkout/address');
+    await waitFor(() => expect(summary()).toContain('DeliveryNo separate charge'));
+  });
+});
+
+describe('the start of the checkout with a method already in the draft', () => {
+  it.each([['an account', 'ann', false], ['a guest', '', true]])('leads %s to the delivery step', async (_, user, guest) => {
+    hold(line('a'));
+    app.setDraft({ guest, method: 'courier' });
+    serve({ user });
+    const router = open('/checkout');
+    await at(router, '/checkout/delivery');
+    await screen.findByRole('radio', { name: /Courier/ });
   });
 });
 
 describe('address and email', () => {
   it('focuses the first wrong field, keeps the draft in this tab only and sends nothing', async () => {
     hold(line('a'));
-    app.setDraft({ guest: true });
+    app.setDraft({ guest: true, method: 'courier' });
     const server = serve();
     const router = open('/checkout/address');
     await screen.findByRole('heading', { level: 1, name: 'Where should it go?' });
-    await press('Continue to delivery');
+    await press('Review the order');
     expect(document.activeElement).toBe(field('Email'));
     type('Email', 'ann@example.com');
-    await press('Continue to delivery');
+    await press('Review the order');
     expect(document.activeElement).toBe(field('Recipient'));
     type('Recipient', 'Ann Smith');
     type('Street and number', 'Prosta 1');
     type('Postal code', '00-001');
     type('City', 'Warsaw');
     expect(main().queryByRole('checkbox')).toBeNull();
-    await press('Continue to delivery');
-    await at(router, '/checkout/delivery');
+    await press('Review the order');
+    await at(router, '/checkout/review');
     expect(app.parseDraft(sessionStorage.getItem(app.DRAFT_KEY))).toMatchObject({ email: 'ann@example.com', address: home });
     expect(JSON.stringify({ ...localStorage })).not.toContain('Prosta');
     // The quote writes nothing: it is a read by POST.
@@ -188,6 +291,7 @@ describe('address and email', () => {
 
   it("fills in a member's email and default address, and saves to the book only when asked", async () => {
     hold(line('a'));
+    app.setDraft({ method: 'courier' });
     serve({ user: 'ann' });
     const router = open('/checkout/address');
     await waitFor(() => expect(field('Email').value).toBe('ann@example.com'));
@@ -196,13 +300,14 @@ describe('address and email', () => {
     fireEvent.click(field('A different address'));
     expect(field('Save this address to my address book').checked).toBe(false);
     fireEvent.click(field(/Home/));
-    await press('Continue to delivery');
-    await at(router, '/checkout/delivery');
+    await press('Review the order');
+    await at(router, '/checkout/review');
     expect(app.useDraft.getState()).toMatchObject({ owner: 'ann', savedId: 'h', address: home });
   });
 
   it('keeps the focus on the page when the address book is read again', async () => {
     hold(line('a'));
+    app.setDraft({ method: 'courier' });
     const server = serve({ user: 'ann', bookFails: 503 });
     open('/checkout/address');
     await screen.findByText('Your saved addresses did not load');

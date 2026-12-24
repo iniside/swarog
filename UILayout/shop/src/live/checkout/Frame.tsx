@@ -22,7 +22,7 @@ import { sameOrder, useAttempt } from './attempt';
 import { useDraft } from './draft';
 import { checkoutText } from './text';
 
-const STEPS = ['address', 'delivery', 'review'] as const;
+const STEPS = ['delivery', 'address', 'review'] as const;
 export type Step = (typeof STEPS)[number];
 
 const HEADING = 'checkout-heading';
@@ -69,13 +69,18 @@ export function Known({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** The order of exactly this cart, code and method that this user has sent and that already holds its address. */
+/**
+ * The order of exactly this cart, code and method that this user has sent and that already holds its address,
+ * while no other address or email is begun here: a change counts from the first keystroke or pick, and is
+ * passed only by sending it on from the address step.
+ */
 export function useResumed(cart: CartRows) {
   const { attempt } = useAttempt();
   const { userId } = useAccount();
-  const { method } = useDraft();
+  const { method, address, email, typed, savedId } = useDraft();
   const code = useCartCode();
-  return attempt?.addressed && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code) ? attempt : undefined;
+  const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined);
+  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code) ? attempt : undefined;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */
@@ -88,10 +93,10 @@ export function Gate({ step, cart, children }: { step: Step; cart: CartRows; chi
     <Known>
       {status === 'signedOut' && !guest ? (
         <Navigate to="/checkout" replace />
-      ) : step !== 'address' && !(address && email && isOrderEmail(email)) && !(step === 'review' && resumed) ? (
-        <Navigate to="/checkout/address" replace />
-      ) : step === 'review' && method === undefined ? (
+      ) : step !== 'delivery' && method === undefined ? (
         <Navigate to="/checkout/delivery" replace />
+      ) : step === 'review' && !(address && email && isOrderEmail(email)) && !resumed ? (
+        <Navigate to="/checkout/address" replace />
       ) : (
         children
       )}
@@ -114,7 +119,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
     const notes = [!pricing.kept && priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
     return notes.length ? [{ id: row.line.productId, text: `${lineName(row.line, lang)}: ${notes.join(' ')}` }] : [];
   });
-  const labels = { address: x.addressStep, delivery: x.deliveryStep, review: x.reviewStep };
+  const labels = { delivery: x.deliveryStep, address: x.addressStep, review: x.reviewStep };
   const steps = STEPS.map((id, at): CheckoutStep => {
     const state = at === STEPS.indexOf(step) ? 'current' : at < STEPS.indexOf(step) ? 'done' : 'coming';
     const link = (

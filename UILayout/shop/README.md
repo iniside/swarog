@@ -68,8 +68,8 @@ which is gone on with at its own numbers. A code that does not count stops the o
 cancels an earlier order that holds it. The code leaves the cart when an order with it is paid. Where the quote answers 404 or
 403 there is no code field and nothing is sent with a code.
 
-The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the email and
-address and the delivery method (`GET /store/delivery-methods`). What was given stays in this tab's session storage and is
+The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the delivery method
+(`GET /store/delivery-methods`) and then the email and address. What was given stays in this tab's session storage and is
 cleared on sign-out or a change of user. The review page orders and pays (`placeOrder.ts`): the guest, the order, its address and
 the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. Where the listing of providers names payment methods, the customer chooses card or BLIK (`PaymentChoice.tsx`), can change it on the unpaid order, and the paid order names it. That page shows
 the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. A paid order's page also asks for a return, shows each return with its

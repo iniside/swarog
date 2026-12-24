@@ -9,13 +9,12 @@ import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
 import { dropCode } from '../cart';
 import { codeText, reasonOf } from '../codeText';
-import { listDeliveryMethods, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
 import { listPaymentProviders } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
 import { inSetNotes, loweredNotes, setText } from '../setText';
-import { deliveryWith, pieceOf, useCartPricing } from '../useCartPricing';
+import { pieceOf } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, useCartRows } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
@@ -28,6 +27,7 @@ import { choosePayment, PaymentChoice } from './PaymentChoice';
 import { abandonOrder, placeOrder } from './placeOrder';
 import type { MethodRefusal, Outcome } from './placeOrder';
 import { checkoutText } from './text';
+import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
 type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused'> | MethodRefusal | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean };
@@ -35,17 +35,7 @@ type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused'
 export function ReviewStep() {
   const x = useText(checkoutText);
   const cart = useCartRows();
-  const methods = useAsync(listDeliveryMethods, []);
-  const { method } = useDraft();
-  /** The last list read, drawn while the next one is on its way. */
-  const read = useRef<DeliveryMethod[]>(undefined);
-  if (methods.status === 'ready') read.current = methods.data;
-  const checked = cart.check.status === 'done';
-  const offered = read.current?.filter((m) => m.currency === cart.currency);
-  const chosen = offered?.find((m) => m.key === method);
-  const byPage = chosen ? priceFor(chosen, cart.sum) : method === null && offered?.length === 0 && checked ? null : undefined;
-  const pricing = useCartPricing(cart, { method, offered: chosen?.key, waiting: !read.current && methods.status === 'loading', reread: methods.reload });
-  const delivery = deliveryWith(pricing, method, byPage);
+  const { methods, chosen, pricing, delivery } = useDelivery(cart);
   return (
     <Gate step="review" cart={cart}>
       <CheckoutLayout step="review" title={x.reviewTitle} cart={cart} pricing={pricing} delivery={delivery}>
@@ -249,22 +239,6 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           ))}
         </ul>
       </Part>
-      <Part title={x.addressStep} change={x.changeAddress} to="/checkout/address">
-        {address ? (
-          <>
-            <address className="not-italic">
-              {addressLines(address).map((row, at) => (
-                <div key={at}>{row}</div>
-              ))}
-            </address>
-            <p>
-              {x.email}: {email}
-            </p>
-          </>
-        ) : (
-          <p>{x.addressHeld}</p>
-        )}
-      </Part>
       <Part title={x.deliveryStep} change={x.changeDelivery} to="/checkout/delivery">
         {cost !== undefined && (
           <p>
@@ -284,6 +258,22 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
               {x.methodGoneBody}
             </Banner>
           </div>
+        )}
+      </Part>
+      <Part title={x.addressStep} change={x.changeAddress} to="/checkout/address">
+        {address ? (
+          <>
+            <address className="not-italic">
+              {addressLines(address).map((row, at) => (
+                <div key={at}>{row}</div>
+              ))}
+            </address>
+            <p>
+              {x.email}: {email}
+            </p>
+          </>
+        ) : (
+          <p>{x.addressHeld}</p>
         )}
       </Part>
       <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">

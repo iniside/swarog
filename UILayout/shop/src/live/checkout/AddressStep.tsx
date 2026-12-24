@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Checkbox, Radio } from '@kovan/ds/components/Choice';
@@ -14,11 +13,11 @@ import { pagesText } from '../account/pagesText';
 import { loadProfile } from '../account/profile';
 import { isOrderEmail } from '../account/rules';
 import { useAccount } from '../account/session';
-import { useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { setDraft, useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying } from './Frame';
 import { checkoutText } from './text';
+import { useDelivery } from './useDelivery';
 
 const NEW = 'new';
 const NONE: SavedAddress[] = [];
@@ -26,12 +25,11 @@ const NONE: SavedAddress[] = [];
 export function AddressStep() {
   const x = useText(checkoutText);
   const cart = useCartRows();
-  const { method } = useDraft();
-  const pricing = useCartPricing(cart, { method });
+  const { pricing, delivery } = useDelivery(cart);
   const { status, userId } = useAccount();
   return (
     <Gate step="address" cart={cart}>
-      <CheckoutLayout step="address" title={x.addressTitle} cart={cart} pricing={pricing}>
+      <CheckoutLayout step="address" title={x.addressTitle} cart={cart} pricing={pricing} delivery={delivery}>
         <AddressForm key={userId} member={status === 'signedIn'} />
       </CheckoutLayout>
     </Gate>
@@ -47,16 +45,14 @@ function AddressForm({ member }: { member: boolean }) {
   // Only to fill in the email: a failed read leaves the field to the customer.
   const profile = useAsync(() => (member ? loadProfile() : Promise.resolve(undefined)), [member]);
   const contact = profile.status === 'ready' ? profile.data?.details.contact_email : undefined;
-  useEffect(() => {
-    if (contact && useDraft.getState().email === undefined) setDraft({ email: contact });
-  }, [contact]);
 
   const saved = book.status === 'ready' ? book.data : NONE;
   // What was picked, else what was typed, else the default address.
   const wanted = draft.savedId ?? (draft.typed ? NEW : saved.find((entry) => entry.is_default)?.id);
   const picked = saved.find((entry) => entry.id === wanted);
   const typed = draft.typed ?? fieldsOf();
-  const email = draft.email ?? '';
+  // The account's address fills the field only: the draft holds what the customer gave.
+  const email = draft.email ?? contact ?? '';
 
   const form = useSaveForm({
     check: () => ({
@@ -69,7 +65,7 @@ function AddressForm({ member }: { member: boolean }) {
         savedId: picked?.id,
         address: picked ? picked.address : addressOf(typed),
       }),
-    saved: () => void navigate('/checkout/delivery'),
+    saved: () => void navigate('/checkout/review'),
     refused: () => {},
   });
 
@@ -126,11 +122,11 @@ function AddressForm({ member }: { member: boolean }) {
       )}
       {!picked && member && book.status === 'ready' && (full ? <p className="type-small text-muted">{x.bookFull}</p> : <Checkbox label={x.saveToBook} checked={draft.save ?? false} onChange={(e) => setDraft({ save: e.target.checked })} />)}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link to="/cart" className={buttonClass({ variant: 'ghost' })}>
-          {x.toCart}
+        <Link to="/checkout/delivery" className={buttonClass({ variant: 'ghost' })}>
+          {x.backToDelivery}
         </Link>
         <Button type="submit" size="lg" loading={form.busy}>
-          {x.toDelivery}
+          {x.review}
         </Button>
       </div>
     </form>

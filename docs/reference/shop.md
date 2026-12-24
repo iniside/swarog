@@ -608,7 +608,7 @@ An operator keeps them on Shop → Product sets (role operator or admin; `module
 ### Ordering in the storefront app
 
 A customer buys in the live app at `/kovan/#/`: the cart (`#/cart`), then the checkout (`#/checkout`: sign in or go on without an
-account, then `#/checkout/address` with the email, `#/checkout/delivery` and `#/checkout/review` with the payment choice), then the
+account, then `#/checkout/delivery`, `#/checkout/address` with the email and `#/checkout/review` with the payment choice), then the
 provider's payment page and the order's page (`#/orders/<id>`).
 
 `POST /store/orders/{id}/pay` answers `redirect_url` in one of two forms. The `fake` provider answers a path on the app's own origin
