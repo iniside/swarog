@@ -13,12 +13,20 @@ import { clean, isOrderEmail } from '../account/rules';
 import { session } from '../account/session';
 import { useSettings } from '../../state/settings';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
-import type { LiveOrder, OrderLine } from '../orders';
+import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
 import { refusalWord } from '../quote';
 import type { CartPrice } from '../quote';
 import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, setDraft, useDraft } from './draft';
+import type { Way } from './PaymentChoice';
+
+/** Why the open payment page of an order was not replaced by one for another method (`api/store`: `METHOD_CHANGE_*`). */
+const METHOD_REFUSALS = ['session_paid', 'session_still_open', 'session_no_answer'] as const;
+export type MethodRefusal = (typeof METHOD_REFUSALS)[number];
+
+const offers = (offered: PaymentOption[], { provider, method }: Way) =>
+  offered.some((option) => option.provider === provider && (!method || option.methods.some((terms) => terms.method === method)));
 
 /** What the review page showed when the button was pressed. */
 export interface Shown {
@@ -27,7 +35,7 @@ export interface Shown {
   /** Minor units of `currency`. */
   total: number;
   currency: string;
-  provider: string;
+  way: Way;
   /** The shop's price `total` is from, with its code and sets. */
   price?: CartPrice;
 }
@@ -53,6 +61,8 @@ export type Outcome =
   | { kind: 'payFailed' }
   /** The payment is open at the provider asked before. */
   | { kind: 'payElsewhere' }
+  /** The open payment page stays as it was; `id` is the order's. `namesEarlier`: its method is known and can be chosen again. */
+  | { kind: 'methodRefused'; word: MethodRefusal; id: string; namesEarlier: boolean }
   /** No answer: the order may have been made. */
   | { kind: 'lost' };
 
@@ -76,12 +86,12 @@ export const orderUrl = (id: string) => `${window.location.origin}${window.locat
 export const placeOrder = (shown: Shown): Promise<Outcome> => browserLock(() => run(shown), 'kovan-order');
 
 /** Pays an order that waits, from its own page: the payment of step "order and pay", without making anything. */
-export const payOrder = (id: string, userId: string, provider: string): Promise<Outcome> =>
+export const payOrder = (id: string, userId: string, way: Way): Promise<Outcome> =>
   browserLock(async () => {
     try {
-      if (!(await listPaymentProviders()).includes(provider)) return { kind: 'providers' };
+      if (!offers(await listPaymentProviders(), way)) return { kind: 'providers' };
       const stored = readAttempt();
-      return await pay(stored?.orderId === id && stored.userId === userId ? stored : undefined, userId, id, provider);
+      return await pay(stored?.orderId === id && stored.userId === userId ? stored : undefined, userId, id, way);
     } catch {
       return { kind: session.state.getState().userId === userId ? 'lost' : 'otherUser' };
     }
@@ -108,7 +118,7 @@ export const abandonOrder = (id: string, userId: string): Promise<Abandoned> =>
 async function run(shown: Shown): Promise<Outcome> {
   let userId: string | undefined;
   try {
-    if (!(await listPaymentProviders()).includes(shown.provider)) return { kind: 'providers' };
+    if (!offers(await listPaymentProviders(), shown.way)) return { kind: 'providers' };
     userId = await customer();
     return userId === undefined ? { kind: 'notStarted' } : await order(userId, shown);
   } catch {
@@ -166,7 +176,7 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
     if (to.bookLabel !== undefined) booked = book(to.bookLabel, to.address, userId);
   } else if (!attempt.addressed) return { kind: 'addressNeeded' };
 
-  const outcome = await pay(attempt, userId, id, shown.provider);
+  const outcome = await pay(attempt, userId, id, shown.way);
   await Promise.race([booked, new Promise((done) => setTimeout(done, BOOK_MS))]);
   return outcome;
 }
@@ -224,22 +234,34 @@ async function cancelled(id: string, userId: string): Promise<boolean> {
 }
 
 /** `attempt` is this browser's record of the order, where it has one: what was asked is remembered there. */
-async function pay(attempt: Attempt | undefined, userId: string, id: string, provider: string): Promise<Outcome> {
+async function pay(attempt: Attempt | undefined, userId: string, id: string, way: Way): Promise<Outcome> {
+  const { provider, method } = way;
   const before = attempt?.provider;
-  const sent = attempt && writeAttempt({ ...attempt, provider, opened: attempt.opened && before === provider, at: Date.now() });
+  /** The method of the open page at the asked provider, unless an answer was lost since it was told. */
+  const earlier = before === provider && attempt?.askedMethod === undefined ? attempt?.payMethod : undefined;
+  const sent = attempt && writeAttempt({ ...attempt, provider, payMethod: earlier, askedMethod: method ?? null, opened: attempt.opened && before === provider, at: Date.now() });
+  /** The record once the store has refused: the method asked for is not the page's. */
+  const refused = sent && { ...sent, payMethod: earlier, askedMethod: undefined };
   try {
-    const url = await beginPayment(id, provider, orderUrl(id), userId);
-    if (sent) writeAttempt({ ...sent, opened: true });
-    return { kind: 'leave', url };
+    const page = await beginPayment(id, provider, method, orderUrl(id), userId);
+    if (sent) writeAttempt({ ...sent, payMethod: page.method, askedMethod: undefined, opened: true });
+    return { kind: 'leave', url: page.url };
   } catch (error) {
     if (session.state.getState().userId !== userId) throw error;
     if (error instanceof Refused && error.status === 409) {
+      const word = METHOD_REFUSALS.find((name) => name === refusalWord(error.reason));
+      // Before the order is read, which may fail. Said only of a page that is open at this provider.
+      if (word && refused) writeAttempt({ ...refused, opened: true });
       const now = await getOrder(id, userId);
       if (!now?.payable) return { kind: 'order', id };
-      if (sent && before !== undefined && before !== provider) {
-        writeAttempt({ ...sent, provider: before, opened: true });
+      if (word) return { kind: 'methodRefused', word, id, namesEarlier: earlier !== undefined && method !== undefined };
+      if (refused && before !== undefined && before !== provider) {
+        writeAttempt({ ...refused, provider: before, payMethod: attempt.payMethod, askedMethod: attempt.askedMethod, opened: true });
         return { kind: 'payElsewhere' };
       }
+      if (refused) writeAttempt(refused);
+      // The method was switched off between the listing and the call.
+      if (method && !offers(await listPaymentProviders(), way)) return { kind: 'providers' };
     }
     return { kind: 'payFailed' };
   }

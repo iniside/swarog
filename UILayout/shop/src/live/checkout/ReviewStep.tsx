@@ -24,13 +24,13 @@ import type { Attempt } from './attempt';
 import { useDraft } from './draft';
 import { CheckoutLayout, focusHeading, Gate, retrying, useResumed } from './Frame';
 import { leave } from './leave';
-import { chooseProvider, PaymentChoice } from './PaymentChoice';
+import { choosePayment, PaymentChoice } from './PaymentChoice';
 import { abandonOrder, placeOrder } from './placeOrder';
-import type { Outcome } from './placeOrder';
+import type { MethodRefusal, Outcome } from './placeOrder';
 import { checkoutText } from './text';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order'> | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused'> | MethodRefusal | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -121,21 +121,23 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   /** Ordered only at the shop's own total, and with a code only when it counts: else the customer takes it off. */
   const priced = pricing.status === 'none' || (price !== undefined && pricing.status === 'ready' && !pricing.refusal);
 
-  const choice = chooseProvider(resumed, providers.status === 'ready' ? providers.data : [], picked);
-  const { closed, options, provider } = choice;
+  const choice = choosePayment(resumed, providers.status === 'ready' ? providers.data : [], picked, total, currency);
+  const { closed, options, chosen: paying } = choice;
 
   async function press() {
     if (running.current) return;
-    if (!provider) {
+    if (!paying) {
       setTold({ kind: 'choose', total: '' });
       return;
     }
     running.current = true;
     setBusy(true);
     setTold(undefined);
-    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, provider, ...(price && { price }) });
+    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, way: paying, ...(price && { price }) });
     // The customer went elsewhere meanwhile; the order waits for them.
     if (!here.current) return;
+    // A second tab may change the method meanwhile: from now on what is remembered says which one is open.
+    if (outcome.kind === 'leave' || outcome.kind === 'methodRefused') setPicked(undefined);
     if (outcome.kind === 'leave') {
       leave(outcome.url);
       return;
@@ -146,8 +148,13 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`);
       return;
     }
+    // Paid already: the order's page reads it again and says so while the payment is not booked yet.
+    if (outcome.kind === 'methodRefused' && outcome.word === 'session_paid') {
+      void navigate(`/orders/${encodeURIComponent(outcome.id)}`, { state: { refused: outcome.word } });
+      return;
+    }
     const word = outcome.kind === 'refused' ? outcome.word : undefined;
-    setTold({ kind: outcome.kind, total: money(total), code, word });
+    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
     if (outcome.kind === 'refused') {
       if (word === CODE_ALREADY_USED && code !== undefined) dropCode(code);
       cart.check.again();
@@ -182,6 +189,9 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     payElsewhere: [x.payElsewhere, x.payElsewhereBody],
     cancelFailed: [x.cancelFailed, x.cancelFailedBody],
     lost: [x.lost, x.lostBody],
+    session_paid: [x.sessionPaid, x.sessionPaidBody],
+    session_still_open: [x.notChanged, told?.namesEarlier ? x.stillOpenBody : x.stillOpenUnnamedBody],
+    session_no_answer: [x.notChanged, x.noAnswerBody],
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (

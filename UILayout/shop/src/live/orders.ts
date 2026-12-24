@@ -50,6 +50,8 @@ export interface LiveOrder {
   paidAt?: number;
   /** The provider whose payment paid the order. */
   paidProvider?: string;
+  /** The method it was paid with, where the provider told it and this page knows the word. */
+  paidMethod?: PayMethod;
   cancelledAt?: number;
   refundRequestedAt?: number;
   refundedAt?: number;
@@ -69,6 +71,25 @@ export interface LiveOrder {
 export interface OrderLine {
   product_id: string;
   quantity: number;
+}
+
+/** The payment methods this page has a name for; a newer store may know more (`api/store`: `PAYMENT_METHOD_*`). */
+const PAY_METHODS = ['card', 'blik'] as const;
+export type PayMethod = (typeof PAY_METHODS)[number];
+export const payMethod = (word: unknown) => PAY_METHODS.find((name) => name === word);
+
+/** A method on offer with the orders it takes: an absent bound is none (`api/store`: `PaymentMethod`). */
+export interface PayTerms {
+  method: PayMethod;
+  currency?: string;
+  minTotal?: number;
+  maxTotal?: number;
+}
+
+export interface PaymentOption {
+  provider: string;
+  /** Empty when there is no choice there. */
+  methods: PayTerms[];
 }
 
 const fields = (value: unknown) => (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
@@ -117,6 +138,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     createdAt: made,
     paidAt: time(body.paid_at),
     ...(typeof body.paid_provider === 'string' && { paidProvider: body.paid_provider }),
+    ...(payMethod(body.paid_method) && { paidMethod: payMethod(body.paid_method) }),
     cancelledAt: time(body.cancelled_at),
     refundRequestedAt: time(body.refund_requested_at),
     refundedAt: time(body.refunded_at),
@@ -225,19 +247,27 @@ function payPage(to: unknown): string | undefined {
   }
 }
 
-/** Answers where the customer pays. */
-export async function beginPayment(id: string, provider: string, returnUrl: string, as: string): Promise<string> {
-  const { redirect_url: to } = fields(await send('POST', `${path(id)}/pay`, { provider, return_url: returnUrl }, as));
-  const page = payPage(to);
-  if (!page) throw new Refused(0);
-  return page;
+/** Answers where the customer pays, and with which method when that page takes only one. */
+export async function beginPayment(id: string, provider: string, method: PayMethod | undefined, returnUrl: string, as: string): Promise<{ url: string; method?: PayMethod }> {
+  const answer = fields(await send('POST', `${path(id)}/pay`, { provider, return_url: returnUrl, method }, as));
+  const url = payPage(answer.redirect_url);
+  if (!url) throw new Refused(0);
+  return { url, method: payMethod(answer.method) };
 }
 
-/** The names `beginPayment` takes now; empty when nothing can be paid. */
-export async function listPaymentProviders(): Promise<string[]> {
+/** A method this page has no name for is left out. */
+const terms = (value: unknown): PayTerms[] =>
+  list(value).flatMap((entry) => {
+    const method = payMethod(entry.method);
+    if (!method) return [];
+    return [{ method, ...(typeof entry.currency === 'string' && { currency: entry.currency }), minTotal: amount(entry.min_total), maxTotal: amount(entry.max_total) }];
+  });
+
+/** The providers `beginPayment` takes now; empty when nothing can be paid. */
+export async function listPaymentProviders(): Promise<PaymentOption[]> {
   const { get } = await connect();
   const body = await get('/store/payment-providers');
   const names = Array.isArray(body) ? body.map((item) => fields(item).provider) : [undefined];
   if (!names.every((name) => typeof name === 'string' && name !== '')) throw new ApiError('Unavailable', 'The shop answered with something that is not a list of payment providers.');
-  return names as string[];
+  return (names as string[]).map((provider, at) => ({ provider, methods: terms(fields((body as unknown[])[at]).methods) }));
 }

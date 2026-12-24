@@ -45,6 +45,12 @@ export function useShipment(order: LiveOrder, userId: string): ShipmentRead {
   return { ...state, reload };
 }
 
+/** The method with the provider; only the provider when the store does not know the method. */
+function paidBy(provider: string, method: LiveOrder['paidMethod'], c: { payFake: string; methodNames: Record<NonNullable<LiveOrder['paidMethod']>, string> }) {
+  const name = providerName(provider, c.payFake);
+  return method ? `${c.methodNames[method]} (${name})` : name;
+}
+
 export function History({ order, shipment }: { order: LiveOrder; shipment?: LiveShipment }) {
   const x = useText(orderText);
   const c = useText(checkoutText);
@@ -58,7 +64,7 @@ export function History({ order, shipment }: { order: LiveOrder; shipment?: Live
         label={x.history}
         steps={events.map(({ kind, at }) => ({
           id: kind,
-          label: kind === 'paid' && order.paidProvider ? x.paidWith(providerName(order.paidProvider, c.payFake)) : x.events[kind],
+          label: kind === 'paid' && order.paidProvider ? x.paidWith(paidBy(order.paidProvider, order.paidMethod, c)) : x.events[kind],
           at: date(at),
           state: kind === 'cancelled' || kind === 'shipmentCancelled' || kind === 'chargedBack' ? 'problem' : 'done',
         }))}

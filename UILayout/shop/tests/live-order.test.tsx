@@ -21,6 +21,7 @@ interface Order {
   expired?: boolean;
   address?: { address: object; email: string };
   session?: string;
+  method?: string;
   attention?: string[];
   until?: number;
   /** What else the store says of it, and its shipment; none answers 404. */
@@ -37,6 +38,10 @@ class Shop {
   available = 9;
   methods = [{ key: 'courier', names: { en: 'Courier' }, price: 1500, currency: 'EUR', estimated_days: 2 }];
   providers = ['stripe'];
+  /** The methods the listing offers at every provider; absent is a store without a choice. */
+  terms?: { method: string; currency?: string; min_total?: number; max_total?: number }[];
+  /** The word a payment is refused with. */
+  refuse?: string;
   book = [{ id: 'h', label: 'Home', is_default: true, address: home as typeof home }];
   bookFull = false;
   guests = 0;
@@ -107,7 +112,7 @@ class Shop {
     }
     if (url.startsWith('/store/families/')) return json(family('f', [{ id: 'a', available: this.free('a') }]));
     if (url === '/store/delivery-methods') return json(this.methods);
-    if (url === '/store/payment-providers') return json(this.providers.map((provider) => ({ provider })));
+    if (url === '/store/payment-providers') return json(this.providers.map((provider) => ({ provider, methods: this.terms })));
     if (url === '/shipping/addresses') return method === 'GET' ? json(this.book) : json({}, this.bookFull ? 409 : 201);
     if (url === '/store/checkout') return this.checkout(user, body);
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
@@ -135,8 +140,11 @@ class Shop {
     }
     if (this.fail.pay) return json({}, this.fail.pay);
     if (order.state !== 'pending' || order.expired || (order.session && order.session !== body.provider)) return json({ err: 'words' }, 409);
+    if (this.refuse) return json({ err: `${this.refuse}: words` }, 409);
     order.session = body.provider as string;
-    return this.answer('pay', json({ order_id: id, provider: order.session, redirect_url: this.redirect(id!), expires_at: '' }));
+    // A call without a method keeps the open page's.
+    order.method = (body.method as string) ?? order.method;
+    return this.answer('pay', json({ order_id: id, method: order.method, provider: order.session, redirect_url: this.redirect(id!), expires_at: '' }));
   };
 
   private async checkout(user: string, body: Record<string, unknown>) {
@@ -290,7 +298,7 @@ describe('order and pay', () => {
     const other = await load();
     await other.session.retry();
     other.setDraft({ email: 'ann@example.com', address: home, method: 'courier' });
-    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' };
+    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } };
     const outcomes = await Promise.all([app.placeOrder(shown), other.placeOrder(shown)]);
     expect(outcomes).toEqual([{ kind: 'leave', url: payUrl('o1') }, { kind: 'leave', url: payUrl('o1') }]);
     expect(shop.orders).toHaveLength(1);
@@ -299,7 +307,7 @@ describe('order and pay', () => {
   it('replaces an earlier order once when two tabs do it at the same moment', async () => {
     await signIn('ann');
     act(() => ready());
-    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' };
+    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } };
     await app.placeOrder(shown);
     act(() => ready());
     const other = await load();
@@ -313,7 +321,7 @@ describe('order and pay', () => {
   it('makes one guest of two tabs of a visitor', async () => {
     const other = await load();
     other.setDraft({ guest: true, email: 'ann@example.com', address: home, method: 'courier' });
-    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' };
+    const shown = { lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } };
     await Promise.all([app.placeOrder(shown), other.placeOrder(shown)]);
     expect(shop.guests).toBe(1);
     expect(shop.orders).toHaveLength(1);
@@ -464,7 +472,7 @@ describe('another user', () => {
       shop.user = 'bob';
       return app.session.retry();
     };
-    const outcome = await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' });
+    const outcome = await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } });
     expect(outcome).toEqual({ kind: 'otherUser' });
     expect(shop.calls.filter((c) => c.user === 'bob')).toEqual([]);
     expect(app.readAttempt()).toMatchObject({ userId: 'ann', orderId: 'o1' });
@@ -751,7 +759,7 @@ describe('a customer who changes or a provider that closes', () => {
       }
       return response;
     });
-    const outcome = await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', provider: 'stripe' });
+    const outcome = await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } });
     expect(outcome).toEqual({ kind: 'otherUser' });
     expect(app.useDraft.getState()).toEqual({ owner: 'bob' });
   });
@@ -1202,5 +1210,230 @@ describe('a page the browser kept in memory', () => {
     act(() => void window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
     expect(app.useCart.getState().lines).toEqual([]);
     expect(app.useAttempt.getState().attempt).toBeUndefined();
+  });
+});
+
+describe('the payment method', () => {
+  const card = { method: 'card' };
+  const blik = { method: 'blik', currency: 'EUR', min_total: 200, max_total: 99_999_999 };
+  const radio = (name: RegExp) => main().findByRole<HTMLInputElement>('radio', { name });
+  const paySent = () => shop.made('POST /store/orders/o1/pay').map((call) => call.body.method);
+  const pay = async () => fireEvent.click(await main().findByRole('button', { name: 'Pay again' }));
+  /** An order whose payment page for BLIK was opened, seen from the order's page. */
+  const openedWithBlik = async () => {
+    shop.terms = [card, blik];
+    open();
+    fireEvent.click(await radio(/^BLIK/));
+    await press();
+    await gone();
+    await reload('/orders/o1');
+    expect((await radio(/^BLIK/)).checked).toBe(true);
+  };
+
+  it('is chosen by the customer, with none chosen in advance, and remembered with the attempt', async () => {
+    shop.terms = [card, blik];
+    open();
+    const choices = [await radio(/^Card.*Visa or Mastercard/), await radio(/^BLIK.*6-digit code/)];
+    expect(choices.map((choice) => choice.checked)).toEqual([false, false]);
+    // One named group of native radios, so the keyboard and a screen reader get them as one choice.
+    const group = within(main().getByRole('group', { name: 'How do you want to pay?' }));
+    expect(group.getAllByRole<HTMLInputElement>('radio').map((choice) => choice.name)).toEqual(Array(2).fill(choices[0]!.name));
+    await press();
+    await screen.findByText('Choose how to pay');
+    expect(shop.orders).toEqual([]);
+    fireEvent.click(choices[1]!);
+    await press();
+    await gone();
+    expect(paySent()).toEqual(['blik']);
+    expect(app.readAttempt()).toMatchObject({ provider: 'stripe', payMethod: 'blik', opened: true });
+  });
+
+  it('says at which provider where two offer it', async () => {
+    shop.providers = ['fake', 'stripe'];
+    shop.terms = [card, blik];
+    open();
+    fireEvent.click(await radio(/^BLIK \(Stripe\)/));
+    expect(main().getByRole('radio', { name: /^BLIK \(Test payment, no money moves\)/ })).toBeTruthy();
+    await press();
+    await gone();
+    expect(shop.made('POST /store/orders/o1/pay')[0]!.body).toMatchObject({ provider: 'stripe', method: 'blik' });
+  });
+
+  it.each([
+    ['is over the largest amount', { ...blik, max_total: 2000 }],
+    ['is under the smallest amount', { ...blik, min_total: 3000 }],
+    ['is for another currency', { ...blik, currency: 'PLN' }],
+  ])('leaves out one that %s', async (_, terms) => {
+    shop.terms = [card, terms];
+    open();
+    await press();
+    await gone();
+    expect(main().queryByRole('radio')).toBeNull();
+    expect(main().queryByText('BLIK')).toBeNull();
+    expect(paySent()).toEqual(['card']);
+  });
+
+  it('drops a remembered one that no longer fits the order', async () => {
+    await openedWithBlik();
+    shop.terms = [card, { ...blik, max_total: 2000 }];
+    await reload('/orders/o1');
+    await pay();
+    await gone(2);
+    expect(paySent()).toEqual(['blik', 'card']);
+    expect(app.readAttempt()).toMatchObject({ payMethod: 'card' });
+  });
+
+  it("can be changed on the unpaid order, and follows another tab's change", async () => {
+    await openedWithBlik();
+    await says('The payment of this order is already open there. You can still choose another way to pay.');
+    act(() => {
+      const stored = JSON.stringify({ ...app.readAttempt(), payMethod: 'card' });
+      localStorage.setItem(app.ATTEMPT_KEY, stored);
+      window.dispatchEvent(new StorageEvent('storage', { key: app.ATTEMPT_KEY, newValue: stored }));
+    });
+    expect((await radio(/^Card/)).checked).toBe(true);
+    fireEvent.click(await radio(/^BLIK/));
+    fireEvent.click(await radio(/^Card/));
+    await pay();
+    await gone(2);
+    expect(paySent()).toEqual(['blik', 'card']);
+  });
+
+  it.each([
+    ['session_still_open', 'The way to pay was not changed', 'The earlier payment page is still open.'],
+    ['session_no_answer', 'The way to pay was not changed', 'The payment provider did not say how the earlier payment page stands.'],
+    ['session_paid', 'This order has already been paid', 'We are reading the order again.'],
+  ])('keeps the earlier one when the change is refused with %s', async (word, title, body) => {
+    await openedWithBlik();
+    shop.refuse = word;
+    fireEvent.click(await radio(/^Card/));
+    const before = shop.made('GET /store/orders/o1').length;
+    await pay();
+    await says(title);
+    expect(main().getByText(body, { exact: false })).toBeTruthy();
+    expect((await radio(/^BLIK/)).checked).toBe(true);
+    expect(app.readAttempt()).toMatchObject({ payMethod: 'blik', opened: true });
+    // Read once to see that it can still be paid, and once more when the word says it is paid.
+    await waitFor(() => expect(shop.made('GET /store/orders/o1').length - before).toBeGreaterThanOrEqual(word === 'session_paid' ? 2 : 1));
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['session_still_open', 'Sposób płatności się nie zmienił'],
+    ['session_no_answer', 'Sposób płatności się nie zmienił'],
+    ['session_paid', 'To zamówienie jest już opłacone'],
+  ])('tells %s in Polish too', async (word, title) => {
+    await openedWithBlik();
+    shop.refuse = word;
+    act(() => app.useSettings.setState({ lang: 'pl' }));
+    fireEvent.click(await radio(/^Karta/));
+    fireEvent.click(main().getByRole('button', { name: 'Zapłać ponownie' }));
+    await says(title);
+  });
+
+  /** BLIK is open, then a change to the card gets no answer: it may or may not have been made. */
+  const lostChange = async () => {
+    await openedWithBlik();
+    fireEvent.click(await radio(/^Card/));
+    shop.lose.add('pay');
+    await pay();
+    await says('The payment page did not open');
+    expect(app.readAttempt()).toMatchObject({ payMethod: 'blik', askedMethod: 'card' });
+  };
+  const checked = () => main().getAllByRole<HTMLInputElement>('radio').map((choice) => choice.checked);
+
+  it.each([
+    ['session_still_open', 'The earlier payment page is still open. Try again in a moment.', false],
+    ['session_still_open', 'The earlier payment page is still open. Try again in a moment.', true],
+    ['session_no_answer', 'The payment provider did not say how the earlier payment page stands. Try again in a moment.', false],
+    ['session_no_answer', 'The payment provider did not say how the earlier payment page stands. Try again in a moment.', true],
+  ])('selects nothing and names no earlier choice on %s after a lost change (reload: %s)', async (word, body, reloaded) => {
+    await lostChange();
+    if (reloaded) {
+      await reload('/orders/o1');
+      expect((await radio(/^Card/)).checked).toBe(true);
+    }
+    shop.refuse = word;
+    await pay();
+    await says(body);
+    expect(checked()).toEqual([false, false]);
+    expect(app.readAttempt()!.payMethod).toBeUndefined();
+    expect(app.readAttempt()!.askedMethod).toBeUndefined();
+    await reload('/orders/o1');
+    await radio(/^Card/);
+    expect(checked()).toEqual([false, false]);
+  });
+
+  it('knows the open page again once a call after a lost change is answered', async () => {
+    await lostChange();
+    await pay();
+    await gone(2);
+    expect(app.readAttempt()).toMatchObject({ payMethod: 'card' });
+    expect(app.readAttempt()!.askedMethod).toBeUndefined();
+    await reload('/orders/o1');
+    fireEvent.click(await radio(/^BLIK/));
+    shop.refuse = 'session_still_open';
+    await pay();
+    await says('The earlier payment page is still open. Pay the way you chose before, or try again in a moment.');
+    expect((await radio(/^Card/)).checked).toBe(true);
+  });
+
+  it('keeps the earlier one when the order cannot be read after the refusal', async () => {
+    await openedWithBlik();
+    shop.refuse = 'session_still_open';
+    fireEvent.click(await radio(/^Card/));
+    const answer = shop.fetch;
+    let refusedOnce = false;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (refusedOnce && url === '/store/orders/o1') throw new TypeError('network');
+      refusedOnce ||= url.endsWith('/pay');
+      return answer(url, init);
+    });
+    await pay();
+    await says('The shop gave no usable answer');
+    expect(app.readAttempt()).toMatchObject({ payMethod: 'blik', opened: true });
+    expect(app.readAttempt()!.askedMethod).toBeUndefined();
+  });
+
+  it('names no earlier choice where the open page has no known method', async () => {
+    await ordered();
+    shop.terms = [card, blik];
+    await reload('/orders/o1');
+    shop.refuse = 'session_still_open';
+    fireEvent.click(await radio(/^Card/));
+    await pay();
+    await says('The earlier payment page is still open. Try again in a moment.');
+    expect(checked()).toEqual([false, false]);
+  });
+
+  it.each([
+    ['session_still_open', '/checkout/review', 'The way to pay was not changed'],
+    ['session_paid', '/orders/o1', 'This order has already been paid'],
+  ])('refused with %s on the review page, where the customer came back to', async (word, path, title) => {
+    shop.terms = [card, blik];
+    const router = open();
+    fireEvent.click(await radio(/^BLIK/));
+    await press();
+    await gone();
+    act(() => void window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
+    shop.refuse = word;
+    fireEvent.click(await radio(/^Card/));
+    await press();
+    await says(title);
+    expect(router.state.location.pathname).toBe(path);
+    expect((await radio(/^BLIK/)).checked).toBe(true);
+  });
+
+  it.each([
+    [{ paid_method: 'blik' }, 'Paid with BLIK (Stripe)'],
+    [{ paid_method: 'card' }, 'Paid with Card (Stripe)'],
+    [{ paid_method: 'transfer' }, 'Paid with Stripe'],
+    [{}, 'Paid with Stripe'],
+  ])('is named on the paid order: %o', async (told, label) => {
+    await ordered();
+    Object.assign(shop.orders[0]!, { state: 'paid', more: { paid_at: '2026-12-20T10:05:00Z', paid_provider: 'stripe', ...told } });
+    await reload('/orders/o1');
+    const history = await screen.findByRole('list', { name: 'What happened' });
+    expect(within(history).getByText(label)).toBeTruthy();
   });
 });

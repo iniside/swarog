@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { ConfirmSeal, ReservationBar } from '@kovan/ds/components/Checkout';
 import { OrderSummary } from '@kovan/ds/components/Commerce';
@@ -13,9 +13,9 @@ import { readAttempt, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
 import { leave } from './checkout/leave';
-import { chooseProvider, PaymentChoice } from './checkout/PaymentChoice';
+import { choosePayment, PaymentChoice } from './checkout/PaymentChoice';
 import { abandonOrder, payOrder } from './checkout/placeOrder';
-import type { Outcome } from './checkout/placeOrder';
+import type { MethodRefusal, Outcome } from './checkout/placeOrder';
 import { mayStillBePaid, settleOrder, wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { localized } from './family';
@@ -154,22 +154,25 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
 }
 
 /** The last press, as the page tells about it. */
-type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | 'choose' | 'cancelFailed';
+type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | MethodRefusal | 'choose' | 'cancelFailed';
 
 function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead }) {
   const x = useText(orderText);
   const c = useText(checkoutText);
   const providers = useAsync(listPaymentProviders, []);
   const [picked, setPicked] = useState<string>();
-  const [told, setTold] = useState<Told>();
+  // The review page sends the customer here with the reason it could not change the method.
+  const [told, setTold] = useState<Told | undefined>((useLocation().state as { refused?: MethodRefusal } | null)?.refused);
   const [busy, setBusy] = useState<'pay' | 'cancel'>();
+  /** Of the last refused change: whether the earlier method is known. */
+  const [namesEarlier, setNamesEarlier] = useState(false);
   /** Ahead of `busy`, which a second click in the same moment does not see yet. */
   const running = useRef(false);
   const here = useRef(true);
   /** The time the server was already asked about after the countdown ended. */
   const ended = useRef<string>(undefined);
   const alert = useRef<HTMLDivElement>(null);
-  const choice = chooseProvider(attempt, providers.status === 'ready' ? providers.data : [], picked);
+  const choice = choosePayment(attempt, providers.status === 'ready' ? providers.data : [], picked, order.total, order.currency);
   /** Paying an order that holds no address would leave it with nowhere to go. */
   const unaddressed = attempt !== undefined && !attempt.addressed;
 
@@ -195,15 +198,17 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
 
   async function pay() {
     if (running.current) return;
-    if (!choice.provider) {
+    if (!choice.chosen) {
       setTold('choose');
       return;
     }
     running.current = true;
     setBusy('pay');
     setTold(undefined);
-    const outcome = await payOrder(order.id, userId, choice.provider);
+    const outcome = await payOrder(order.id, userId, choice.chosen);
     if (!here.current) return;
+    // A second tab may change the method meanwhile: from now on what is remembered says which one is open.
+    if (outcome.kind === 'leave' || outcome.kind === 'methodRefused') setPicked(undefined);
     if (outcome.kind === 'leave') {
       leave(outcome.url);
       return;
@@ -211,7 +216,11 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
     running.current = false;
     setBusy(undefined);
     if (outcome.kind === 'order') again();
-    else setTold(outcome.kind as Told);
+    else if (outcome.kind === 'methodRefused') {
+      setTold(outcome.word);
+      setNamesEarlier(outcome.namesEarlier);
+      if (outcome.word === 'session_paid') again();
+    } else setTold(outcome.kind as Told);
     if (outcome.kind === 'providers') providers.reload();
   }
 
@@ -236,6 +245,9 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
     otherUser: [c.otherUser, c.otherUserBody],
     cancelFailed: [c.cancelFailed, c.cancelFailedBody],
     lost: [c.lost, c.payFailedBody],
+    session_paid: [c.sessionPaid, c.sessionPaidBody],
+    session_still_open: [c.notChanged, namesEarlier ? c.stillOpenBody : c.stillOpenUnnamedBody],
+    session_no_answer: [c.notChanged, c.noAnswerBody],
   }[told];
 
   return (

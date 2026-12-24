@@ -30,6 +30,10 @@ export interface Attempt {
   addressed?: boolean;
   /** The payment provider last asked. */
   provider?: string;
+  /** The method the open page there takes, as the store last answered; absent without a choice or where this browser cannot tell. */
+  payMethod?: string;
+  /** The method asked for with no answer since, null for a call without one; absent once answered. */
+  askedMethod?: string | null;
   /** Its payment page was opened: until the order ends no other provider takes it. */
   opened?: boolean;
 }
@@ -55,6 +59,8 @@ function parse(stored: string | null): Attempt | undefined {
       optional(a.orderId, 'string') &&
       optional(a.addressed, 'boolean') &&
       optional(a.provider, 'string') &&
+      optional(a.payMethod, 'string') &&
+      (a.askedMethod === null || optional(a.askedMethod, 'string')) &&
       optional(a.opened, 'boolean');
     return whole ? (a as unknown as Attempt) : undefined;
   } catch {
