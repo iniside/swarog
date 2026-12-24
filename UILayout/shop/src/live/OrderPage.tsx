@@ -19,13 +19,14 @@ import type { Outcome } from './checkout/placeOrder';
 import { mayStillBePaid, settleOrder, wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { localized } from './family';
-import { listPaymentProviders } from './orders';
+import { listPaymentProviders, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
 import { History, Shipment, useShipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
 import { orderText, stateName } from './orderText';
 import { Returns } from './ReturnsSection';
+import { setRows, setText } from './setText';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
 
@@ -298,30 +299,38 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
 
 function Summary({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
+  const s = useText(setText);
   const { lang, moneyIn } = useI18n();
   const money = (minor: number) => moneyIn(minor, order.currency);
-  const { delivery, code } = order;
+  const { delivery, code, sets } = order;
+  /** What the lines come to at the shop's prices. */
+  const before = (sets ?? []).reduce((sum, set) => sum + set.takenOff, order.linesTotal + (code?.takenOff ?? 0));
   return (
     <section aria-label={x.products} className="flex flex-col gap-3 border-t border-line pt-4">
       <h2 className="type-title">{x.products}</h2>
       <ul className="flex flex-col gap-2">
-        {order.lines.map((line, at) => (
-          <li key={at} className="flex justify-between gap-4">
-            <span className="flex flex-col">
-              <span>
-                {line.title} × {line.quantity}
+        {order.lines.map((line, at) => {
+          const set = sets?.find(({ id }) => id === line.set);
+          return (
+            <li key={at} className="flex justify-between gap-4">
+              <span className="flex flex-col">
+                <span>
+                  {line.title} × {line.quantity}
+                </span>
+                {set && <span className="type-small text-success">{s.inSet(line.quantity, s.tag(set.percent), money(line.listPrice ?? line.unitPrice))}</span>}
+                {code && line.listPrice! > line.unitPrice && <span className="type-small text-muted">{x.withCode(money(line.unitPrice))}</span>}
               </span>
-              {code && line.listPrice! > line.unitPrice && <span className="type-small text-muted">{x.withCode(money(line.unitPrice))}</span>}
-            </span>
-            <span className="tabular-nums">{money((code ? line.listPrice! : line.unitPrice) * line.quantity)}</span>
-          </li>
-        ))}
+              <span className="tabular-nums">{money(shopPrice(line) * line.quantity)}</span>
+            </li>
+          );
+        })}
       </ul>
       <OrderSummary
         title={x.summary}
         rows={[
-          { label: x.sum, value: money(order.linesTotal + (code?.takenOff ?? 0)) },
-          ...(code ? [{ label: x.code(code.code, code.percent), value: `−${money(code.takenOff)}` }] : []),
+          { label: x.sum, value: money(before) },
+          ...setRows(sets, s, lang, money),
+          ...(code ? [{ label: sets ? x.codeRow(code.code) : x.code(code.code, code.percent), value: `−${money(code.takenOff)}` }] : []),
           ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : money(delivery.price) }] : []),
         ]}
         totalLabel={x.total}

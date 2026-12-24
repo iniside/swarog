@@ -15,7 +15,7 @@ import { useSettings } from '../../state/settings';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine } from '../orders';
 import { refusalWord } from '../quote';
-import type { CodedPrice } from '../quote';
+import type { CartPrice } from '../quote';
 import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, setDraft, useDraft } from './draft';
@@ -28,8 +28,8 @@ export interface Shown {
   total: number;
   currency: string;
   provider: string;
-  /** The promo code `total` is counted with, and the rest of what was shown with it. */
-  coded?: CodedPrice;
+  /** The shop's price `total` is from, with its code and sets. */
+  price?: CartPrice;
 }
 
 type Refusal = { kind: 'refused'; word?: string };
@@ -175,7 +175,7 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
 async function place(userId: string, shown: Shown, addressed: boolean): Promise<Outcome | { attempt: Attempt; order: LiveOrder }> {
   const stored = readAttempt();
   const mine = stored?.userId === userId ? stored : undefined;
-  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.coded?.code);
+  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.price?.code);
   if (mine && (mine.orderId || same)) {
     const found = mine.orderId ? await getOrder(mine.orderId, userId) : await checkout(mine, shown.total);
     if (found && 'kind' in found) return found;
@@ -189,7 +189,7 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
     }
   }
   if (!addressed) return { kind: 'addressNeeded' };
-  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.coded && { code: shown.coded.code, price: shown.coded }), at: Date.now() };
+  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.price && { code: shown.price.code, price: shown.price }), at: Date.now() };
   const made = await checkout(attempt, shown.total);
   if ('kind' in made) return made;
   return { attempt: readAttempt() ?? attempt, order: made };

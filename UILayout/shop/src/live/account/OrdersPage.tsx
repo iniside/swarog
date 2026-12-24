@@ -9,6 +9,7 @@ import { useI18n, useText } from '../../i18n/core';
 import { mayStillBePaid } from '../checkout/settle';
 import { orderText, stateName } from '../orderText';
 import type { LiveOrder } from '../orders';
+import { setText } from '../setText';
 import { useMyOrders } from '../useMyOrders';
 import { useAccount } from './session';
 
@@ -97,7 +98,15 @@ function tone(order: LiveOrder, late: boolean): Tone {
 function Row({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
   const { moneyIn, date } = useI18n();
-  const rest = order.lines.length - LINES;
+  const s = useText(setText);
+  // A line split by a set is one product here.
+  const products = new Map<string, { title: string; quantity: number }>();
+  order.lines.forEach((line, at) => {
+    const key = line.productId ?? String(at);
+    products.set(key, { title: line.title, quantity: (products.get(key)?.quantity ?? 0) + line.quantity });
+  });
+  const rest = products.size - LINES;
+  const bySets = (order.sets ?? []).reduce((sum, set) => sum + set.takenOff, 0);
   const late = mayStillBePaid(order);
   return (
     <OrderCard
@@ -111,13 +120,14 @@ function Row({ order }: { order: LiveOrder }) {
       thumbnails={
         <div className="flex min-w-0 flex-col gap-1">
           <ul className="flex flex-col gap-1">
-            {order.lines.slice(0, LINES).map((line, at) => (
-              <li key={at} className="break-words">
+            {[...products].slice(0, LINES).map(([key, line]) => (
+              <li key={key} className="break-words">
                 {line.title} × {line.quantity}
               </li>
             ))}
           </ul>
           {rest > 0 && <p className="type-small text-muted">{x.moreLines(rest)}</p>}
+          {bySets > 0 && <p className="type-small">{s.taken(moneyIn(bySets, order.currency))}</p>}
           {order.code && <p className="type-small">{x.codeTaken(order.code.code, moneyIn(order.code.takenOff, order.currency))}</p>}
           {order.refundedInParts !== undefined && <p className="type-small font-semibold">{x.refundedPart(moneyIn(order.refundedInParts, order.currency))}</p>}
           {order.payableUntil && <p className="type-small font-semibold">{x.payUntil(date(Date.parse(order.payableUntil)))}</p>}

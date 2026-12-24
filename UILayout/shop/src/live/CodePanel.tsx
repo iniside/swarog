@@ -1,4 +1,4 @@
-/** The promo code of the live cart: the field of the cart page, and what the cart and the checkout say when it does not count. */
+/** The promo code of the live cart: the field of the cart page, and what the cart and the checkout say when it does not count or no price can be told. */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -11,6 +11,7 @@ import { codeOf, dropCode, setCode } from './cart';
 import { abandonOrder } from './checkout/placeOrder';
 import { codeText, reasonOf } from './codeText';
 import { CODE_HELD_BY_UNPAID_ORDER } from './quote';
+import { setText } from './setText';
 import type { Holder, Pricing } from './useCartPricing';
 
 function useReason({ refusal }: Pricing, currency: string | undefined) {
@@ -31,9 +32,10 @@ export function CodePanel({ pricing, currency }: { pricing: Pricing; currency?: 
     if (status === 'asking' || !applying.current) return;
     applying.current = false;
     // The field and its button are gone.
-    if (price) box.current?.focus();
+    if (price?.code) box.current?.focus();
   }, [status, price]);
-  if (!offered) return null;
+  // The first quote can fail before the server is known to have one; it still needs its way to try again.
+  if (!offered) return <CodeNotice pricing={pricing} currency={currency} refocus={() => {}} />;
 
   const held = refusal?.reason === CODE_HELD_BY_UNPAID_ORDER;
   /** The notice below has its own way to take the code off. */
@@ -45,8 +47,8 @@ export function CodePanel({ pricing, currency }: { pricing: Pricing; currency?: 
   };
   return (
     <div ref={box} tabIndex={-1} aria-live="polite" className="focus-ring flex flex-col gap-3 rounded-skin">
-      {code !== undefined && price ? (
-        <AppliedCode label={x.on(code, price.percent)} remove={x.remove} removeLabel={x.removeFor(code)} onRemove={() => remove(code)} />
+      {code !== undefined && price?.code ? (
+        <AppliedCode label={price.sets ? x.applied(code) : x.on(code, price.percent!)} remove={x.remove} removeLabel={x.removeFor(code)} onRemove={() => remove(code)} />
       ) : (
         <form
           noValidate
@@ -92,9 +94,33 @@ export function CodePanel({ pricing, currency }: { pricing: Pricing; currency?: 
 /** Why the cart's code does not count now and what can be done. `refocus` takes the focus of a button that goes away. */
 export function CodeNotice({ pricing, currency, refocus }: { pricing: Pricing; currency?: string; refocus: () => void }) {
   const x = useText(codeText);
-  const { code, status, price, refusal } = pricing;
+  const s = useText(setText);
+  const { code, status, refusal, quoteFailed } = pricing;
   const reason = useReason(pricing, currency);
-  if (code === undefined) return null;
+  if (code === undefined) {
+    // Without a code, a failed check of the cart is told by the page itself.
+    if (status !== 'failed' || !quoteFailed) return null;
+    return (
+      <Banner
+        tone="warning"
+        title={s.failed}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              refocus();
+              pricing.again();
+            }}
+          >
+            {x.retry}
+          </Button>
+        }
+      >
+        {s.failedBody}
+      </Banner>
+    );
+  }
   const remove = (
     <Button
       variant="secondary"
@@ -133,7 +159,7 @@ export function CodeNotice({ pricing, currency, refocus }: { pricing: Pricing; c
       </Banner>
     );
   }
-  if (!refusal || price) return null;
+  if (!refusal) return null;
   if (refusal.holder) return <Held key={refusal.holder.orderId} holder={refusal.holder} refocus={refocus} remove={remove} />;
   return (
     <Banner tone="warning" title={x.notApplied(code)} action={remove}>

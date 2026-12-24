@@ -3,6 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addToCart, CART_KEY, MAX_LINES, parseCart, useCart } from '../src/live/cart';
 import type { CartLine } from '../src/live/cart';
+import { useQuoting } from '../src/live/quote';
 import { routes } from '../src/live/routes';
 import { useSettings } from '../src/state/settings';
 import { family, json } from './live-fixtures';
@@ -14,6 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   useCart.setState({ lines: [] });
+  useQuoting.setState({ offered: undefined });
   useSettings.setState({ lang: 'en' });
 });
 
@@ -32,7 +34,7 @@ const line = (id: string, extra: Partial<CartLine> = {}): CartLine => ({
 const hold = (...lines: CartLine[]) => useCart.setState({ lines });
 const checked = (id: string, extra: object = {}) => ({ product_id: id, title: id, source: 'fake', price: 1000, currency: 'EUR', on_sale: true, available: 9, ...extra });
 
-/** A server with a config, one family and a product check that answers `answer`. */
+/** A server without a quote, with a config, one family and a product check that answers `answer`. */
 function serve({ check = () => json([]), variants = [] as Spec[] }: { check?: () => Response; variants?: Spec[] } = {}) {
   const asked: unknown[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -41,6 +43,7 @@ function serve({ check = () => json([]), variants = [] as Spec[] }: { check?: ()
       asked.push(JSON.parse(init.body as string));
       return check();
     }
+    if (url === '/store/cart/quote') return json({}, 404);
     return json(family('f', variants));
   });
   return asked;
@@ -146,6 +149,8 @@ describe('the cart page', () => {
   it('draws the cart when the check fails, and asks again', async () => {
     let down = true;
     hold(line('a', { quantity: 2 }));
+    // Known to have no quote, so the page adds the stored prices up itself.
+    useQuoting.setState({ offered: false });
     serve({ check: () => (down ? json({}, 503) : json([checked('a')])) });
     open('/cart');
     await screen.findByText(/could not be checked/);

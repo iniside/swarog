@@ -530,3 +530,36 @@ describe('an order with a promo code', () => {
     expect(text()).not.toMatch(/code/i);
   });
 });
+
+describe('a line split by a product set', () => {
+  const split = order({
+    total: 3800,
+    sets: [{ id: 's1', name: { en: 'Pair' }, percent: 10, times: 1, taken_off: 200 }],
+    lines: [
+      { index: 0, product_id: 'a', title: 'Knife', quantity: 1, unit_price: 1800, set: 's1', price_before_set: 2000 },
+      { index: 1, product_id: 'a', title: 'Knife', quantity: 1, unit_price: 2000 },
+    ],
+  });
+
+  it('shows the price of each line, and returns the one picked', async () => {
+    const server = shop({ order: split });
+    await open();
+    const part = await section();
+    fireEvent.click(await within(part).findByRole('button', { name: 'Return products' }));
+    expect(part.textContent).toContain('with its discounts');
+    expect(within(part).getByRole('checkbox', { name: /Knife, €18.00/ })).toBeTruthy();
+    fireEvent.click(within(part).getByRole('checkbox', { name: /Knife, €20.00/ }));
+    expect(part.textContent).toContain('€18.00 a piece');
+    fireEvent.change(within(part).getByLabelText('Reason'), { target: { value: 'too_small' } });
+    await act(async () => void fireEvent.click(within(part).getByRole('button', { name: 'Send the request' })));
+    await waitFor(() => expect(server.made('POST /shipping/orders/o1/returns')).toHaveLength(1));
+    expect(server.made('POST /shipping/orders/o1/returns')[0]!.body).toMatchObject({ request: { lines: [{ index: 1, quantity: 1 }] } });
+  });
+
+  it('is one product on the list of orders, with what the sets took off', async () => {
+    shop({ order: split });
+    await open('/account/orders');
+    await screen.findByText('Knife × 2');
+    expect(screen.getByText('Set discount: −€2.00')).toBeTruthy();
+  });
+});

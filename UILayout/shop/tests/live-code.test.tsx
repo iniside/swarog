@@ -22,6 +22,14 @@ interface Order {
   price: number;
   delivery: number;
   state: string;
+  set?: number;
+}
+interface Piece {
+  product_id: string;
+  quantity: number;
+  set: boolean;
+  setPrice: number;
+  unit: number;
 }
 interface Code {
   percent: number;
@@ -39,6 +47,12 @@ class Shop {
   codes: Record<string, Code> = { LATO10: { percent: 10 } };
   /** The status the quote answers instead. */
   noQuote?: number;
+  /** The percentage of a set of one 'a' with one 'b'. */
+  set?: number;
+  /** The shop's setting: a set or a code, whichever is cheaper. */
+  oneOfThem = false;
+  /** The shop's setting: beside a set the code lowers one piece only, here the last outside every set. */
+  onePiece = false;
   loseCheckout = false;
   orders: Order[] = [];
   calls: { route: string; body: Record<string, unknown> }[] = [];
@@ -63,17 +77,54 @@ class Shop {
     return undefined;
   }
 
+  /** The cart's pieces by set and price, in the order asked. */
+  pieces(lines: Lines, price: number, percent: number, set?: number): Piece[] {
+    const of = (id: string) => lines.filter((l) => l.product_id === id).reduce((n, l) => n + l.quantity, 0);
+    const times = set === undefined ? 0 : Math.min(of('a'), of('b'));
+    const left: Record<string, number> = { a: times, b: times };
+    const all = lines.flatMap((l) => {
+      const inSet = Math.min(left[l.product_id] ?? 0, l.quantity);
+      if (inSet) left[l.product_id]! -= inSet;
+      const part = (quantity: number, isSet: boolean) => {
+        const setPrice = isSet ? this.unit(set!, price) : price;
+        return { product_id: l.product_id, quantity, set: isSet, setPrice, unit: this.unit(this.onePiece && times ? 0 : percent, setPrice) };
+      };
+      return [...(inSet ? [part(inSet, true)] : []), ...(l.quantity > inSet ? [part(l.quantity - inSet, false)] : [])];
+    });
+    const single = this.onePiece && times && percent ? all.filter((p) => !p.set).at(-1) : undefined;
+    if (single) single.unit = this.unit(percent, single.setPrice);
+    return all;
+  }
+
+  private sets(pieces: Piece[], price: number, percent?: number) {
+    const inSet = pieces.filter((p) => p.set);
+    if (!inSet.length) return [];
+    const off = inSet.reduce((sum, p) => sum + p.quantity * (price - p.setPrice), 0);
+    return [{ id: 's1', name: { en: 'Pair', pl: 'Para' }, percent, times: inSet[0]!.quantity, taken_off: off }];
+  }
+
   private view(o: Order) {
-    const list = this.sum(o);
-    const paid = this.sum({ ...o, price: this.unit(o.percent, o.price) });
+    const pieces = this.pieces(o.lines, o.price, o.percent, o.set);
+    const paid = pieces.reduce((sum, p) => sum + p.quantity * p.unit, 0);
+    const codeOff = pieces.reduce((sum, p) => sum + p.quantity * (p.setPrice - p.unit), 0);
+    const sets = this.sets(pieces, o.price, o.set);
     return {
       id: o.id,
       state: o.state,
       currency: 'EUR',
       total: paid + o.delivery,
-      lines: o.lines.map((l) => ({ ...l, title: l.product_id, unit_price: this.unit(o.percent, o.price), ...(o.code && { list_price: o.price }) })),
+      lines: pieces.map((p, index) => ({
+        index,
+        product_id: p.product_id,
+        quantity: p.quantity,
+        title: p.product_id,
+        unit_price: p.unit,
+        ...(o.code && { list_price: p.setPrice }),
+        ...(p.set && { set: 's1', price_before_set: o.price }),
+      })),
       lines_total: paid,
-      ...(o.code && { code: { code: o.code, percent: o.percent, taken_off: list - paid } }),
+      ...(o.code && { code: { code: o.code, percent: o.percent, taken_off: codeOff } }),
+      ...(sets.length && { sets }),
       delivery: { key: 'courier', names: { en: 'Courier' }, price: o.delivery },
       ...(o.state === 'pending' && { payable_until: new Date(Date.now() + 1_800_000).toISOString() }),
     };
@@ -82,23 +133,43 @@ class Shop {
   private quote({ lines: asked, code, delivery_method: method }: { lines: Lines; code?: string; delivery_method?: string }) {
     const lines = asked.filter((l) => !this.gone.has(l.product_id));
     if (!lines.length) return json({ status: 'Invalid', err: 'words' }, 400);
-    const refusal = code === undefined ? undefined : this.refuses(code, lines);
+    const refusal = code === undefined ? undefined : (this.refuses(code, lines) ?? this.setsCheaper(code, lines));
     const percent = code === undefined || refusal ? 0 : this.codes[code]!.percent;
     const list = this.sum({ lines, price: this.price });
-    const products = this.sum({ lines, price: this.unit(percent) });
+    const pieces = this.pieces(lines, this.price, percent, this.set);
+    const products = pieces.reduce((sum, p) => sum + p.quantity * p.unit, 0);
+    const sets = this.sets(pieces, this.price, this.set);
+    const setsOff = sets.reduce((sum, one) => sum + one.taken_off, 0);
     const delivery = method === undefined ? undefined : this.delivery(lines);
     return json({
       currency: 'EUR',
-      lines: lines.map((l) => ({ ...l, list_price: this.price, unit_price: this.unit(percent), list_total: l.quantity * this.price, total: l.quantity * this.unit(percent) })),
+      lines: lines.map((l) => {
+        const own = pieces.filter((p) => p.product_id === l.product_id);
+        return {
+          ...l,
+          list_price: this.price,
+          unit_price: Math.max(...own.map((p) => p.unit)),
+          list_total: l.quantity * this.price,
+          total: own.reduce((sum, p) => sum + p.quantity * p.unit, 0),
+          ...(sets.length && { pieces: own.map((p) => ({ quantity: p.quantity, list_price: this.price, set_price: p.setPrice, unit_price: p.unit, ...(p.set && { set: 's1' }) })) }),
+        };
+      }),
+      ...(sets.length && { sets }),
       left_out: asked.flatMap((l, at) => (this.gone.has(l.product_id) ? [at] : [])),
       list_total: list,
-      taken_off: list - products,
+      taken_off: list - setsOff - products,
       products_total: products,
       ...(delivery !== undefined && { delivery }),
       total: products + (delivery ?? 0),
       ...(percent && { code: { code, percent } }),
       ...(refusal && { refusal }),
     });
+  }
+
+  private setsCheaper(code: string, lines: Lines) {
+    if (!this.oneOfThem || this.set === undefined) return undefined;
+    const total = (percent: number, set?: number) => this.pieces(lines, this.price, percent, set).reduce((sum, p) => sum + p.quantity * p.unit, 0);
+    return total(this.codes[code]!.percent) < total(0, this.set) ? undefined : { reason: 'code_sets_cheaper' };
   }
 
   private checkout(user: string, body: Record<string, unknown>) {
@@ -108,10 +179,10 @@ class Shop {
     let order = this.orders.find((o) => o.user === user && o.key === key);
     if (order && order.asked !== asked) return no('key_used');
     if (!order) {
-      const refusal = code === undefined ? undefined : this.refuses(code, lines, user);
+      const refusal = code === undefined ? undefined : (this.refuses(code, lines, user) ?? this.setsCheaper(code, lines));
       if (refusal) return no(refusal.reason);
       const percent = code === undefined ? 0 : this.codes[code]!.percent;
-      order = { id: `o${this.orders.length + 1}`, user, key, asked, lines, code, percent, price: this.price, delivery: this.delivery(lines), state: 'pending' };
+      order = { id: `o${this.orders.length + 1}`, user, key, asked, lines, code, percent, price: this.price, delivery: this.delivery(lines), state: 'pending', set: this.set };
       if (shown !== this.view(order).total) return no('total_changed');
       this.orders.push(order);
     }
@@ -567,5 +638,176 @@ describe("the attempt's unpaid order", () => {
     expect(app.useCart.getState().lines.map((l) => l.productId)).toEqual(['b']);
     expect(app.useCart.getState().code).toBe(after);
     expect(app.parseCode(localStorage.getItem(app.CART_KEY))).toBe(after);
+  });
+});
+
+describe('product sets', () => {
+  beforeEach(() => {
+    shop.set = 10;
+    shop.codes.PIEC = { percent: 5 };
+  });
+  const pair = (code?: string) => hold([line('a', { quantity: 2 }), line('b')], code);
+  const rows = () => summary()!;
+
+  it('are told without anything being typed, one row each, and the rows add up', async () => {
+    pair();
+    open('/cart');
+    await sums('Sum with discounts€28.00');
+    expect(rows()).toContain('Sum of products€30.00');
+    expect(rows()).toContain('Set discount: Pair−€2.00');
+    expect(main().getAllByText('1 × set −10%: €9.00 a piece')).toHaveLength(2);
+    expect(shop.made('POST /store/cart/quote')).toEqual([{ lines: [{ product_id: 'a', quantity: 2 }, { product_id: 'b', quantity: 1 }] }]);
+    act(() => app.useSettings.setState({ lang: 'pl' }));
+    expect(screen.getByRole('region', { name: 'Podsumowanie' }).textContent).toContain('Rabat za zestaw: Para');
+  });
+
+  it('keep their row beside the row of a code', async () => {
+    pair('LATO10');
+    open('/cart');
+    await sums('Sum with the code€25.20');
+    expect(rows()).toContain('Sum of products€30.00');
+    expect(rows()).toContain('Set discount: Pair−€2.00');
+    expect(rows()).toContain('Discount LATO10−€2.80');
+  });
+
+  it('that take nothing off get no row', async () => {
+    shop.set = 0;
+    pair();
+    open('/cart');
+    await sums('Sum of products€30.00');
+    expect(rows()).not.toContain('Set discount');
+  });
+
+  it('cheaper than the code stay on the page, and nothing is ordered until the code is taken off', async () => {
+    shop.oneOfThem = true;
+    pair('PIEC');
+    open('/checkout/review');
+    await main().findByText(/The sets in your cart are cheaper than this code/);
+    await sums('Total€43.00');
+    expect(rows()).toContain('Set discount: Pair−€2.00');
+    expect(rows()).not.toContain('Discount PIEC');
+    expect((await orderButton()).disabled).toBe(true);
+    await click('Remove code PIEC');
+    await waitFor(async () => expect((await orderButton()).disabled).toBe(false));
+    await press();
+    await gone();
+    expect(checkouts()).toEqual([expect.objectContaining({ shown_total: 4300 })]);
+  });
+
+  it('show no total while the quote fails, ask once, and ask again on a press', async () => {
+    shop.noQuote = 503;
+    pair();
+    open('/cart');
+    await main().findByText('The price could not be worked out');
+    await quiet();
+    expect(rows()).not.toContain('€');
+    expect(shop.made('POST /store/cart/quote')).toHaveLength(1);
+    shop.noQuote = undefined;
+    await click('Try again');
+    await sums('Sum with discounts€28.00');
+  });
+
+  it('are not counted by a server without the quote', async () => {
+    shop.noQuote = 404;
+    pair();
+    open('/cart');
+    await sums('Sum of products€30.00');
+    expect(rows()).not.toContain('Set discount');
+  });
+
+  it('send one quote for quick presses, and none for an empty cart', async () => {
+    pair();
+    open('/cart');
+    await sums('Sum with discounts€28.00');
+    act(() => app.setQuantity('a', 3));
+    act(() => app.setQuantity('a', 4));
+    expect(rows()).not.toContain('€');
+    await sums('Sum with discounts€48.00');
+    expect(shop.made('POST /store/cart/quote')).toHaveLength(2);
+    act(() => app.useCart.setState({ lines: [] }));
+    await quiet();
+    expect(shop.made('POST /store/cart/quote')).toHaveLength(2);
+  });
+
+  it('that ended before "order and pay" are not ordered at the old price', async () => {
+    pair();
+    open('/checkout/review');
+    await waitFor(async () => expect((await orderButton()).disabled).toBe(false));
+    await sums('Total€43.00');
+    shop.set = undefined;
+    await press();
+    await main().findByText(/The total was €43.00 and is €45.00 now/);
+    expect(shop.orders).toEqual([]);
+    expect(rows()).not.toContain('Set discount');
+    await press();
+    await gone();
+    expect(checkouts().map((c) => c.shown_total)).toEqual([4300, 4500]);
+  });
+
+  it('keep an unpaid split order at its own numbers when the page goes on with it', async () => {
+    pair();
+    open('/checkout/review');
+    await press();
+    await gone();
+    shop.set = undefined;
+    shop.price = 1300;
+    await reload('/checkout/review');
+    await sums('Total€43.00');
+    expect(rows()).toContain('Sum of products€30.00');
+    expect(rows()).toContain('Set discount: Pair−€2.00');
+    expect(main().getAllByText('1 × set −10%: €9.00 a piece')).toHaveLength(2);
+    await press();
+    await gone(2);
+    expect(checkouts()).toHaveLength(1);
+    await reload('/orders/o1');
+    await main().findAllByText('1 × set −10%: €9.00 a piece');
+    expect(rows()).toContain('Set discount: Pair−€2.00');
+    expect(rows()).toContain('Total€43.00');
+    expect(main().getAllByText('a × 1')).toHaveLength(2);
+  });
+
+  it('leave the field on the cart page of an unpaid order made without a code', async () => {
+    pair();
+    open('/checkout/review');
+    await press();
+    await gone();
+    await reload('/cart');
+    await sums('Sum with discounts€28.00');
+    await apply('lato10');
+    await main().findByText('Code LATO10 is applied: what it takes off is in its row');
+    expect(shop.made('POST /store/cart/quote').at(-1)).toMatchObject({ code: 'LATO10' });
+    expect(rows()).toContain('Discount LATO10−€2.80');
+  });
+
+  it('have no code field for that order on a server without the quote', async () => {
+    pair();
+    open('/checkout/review');
+    await press();
+    await gone();
+    shop.noQuote = 404;
+    await reload('/cart');
+    await waitFor(() => expect(main().queryByLabelText('Promo code')).toBeNull());
+    await quiet();
+    expect(main().queryByLabelText('Promo code')).toBeNull();
+  });
+
+  it('beside a code on one piece do not claim it lowers every product, and mark that piece', async () => {
+    shop.onePiece = true;
+    pair('LATO10');
+    open('/cart');
+    await sums('Sum with the code€27.00');
+    expect(main().getByText('Code LATO10 is applied: what it takes off is in its row')).toBeTruthy();
+    expect(main().queryByText(/off the products/)).toBeNull();
+    expect(main().getAllByText('1 × lowered by the code: €9.00 a piece')).toHaveLength(1);
+    await reload('/checkout/review');
+    await sums('Total€42.00');
+    expect(main().getAllByText('1 × lowered by the code: €9.00 a piece')).toHaveLength(1);
+  });
+
+  it('beside a code on every piece mark none of them', async () => {
+    pair('LATO10');
+    open('/cart');
+    await sums('Sum with the code€25.20');
+    expect(main().queryByText(/lowered by the code/)).toBeNull();
   });
 });

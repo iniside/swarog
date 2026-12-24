@@ -14,6 +14,7 @@ import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
 import { listPaymentProviders } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
+import { inSetNotes, loweredNotes, setText } from '../setText';
 import { deliveryWith, pieceOf, useCartPricing } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, useCartRows } from '../useCartRows';
@@ -71,6 +72,7 @@ function Part({ title, change, to, children }: { title: string; change: string; 
 function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; pricing: Pricing; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
   const x = useText(checkoutText);
   const k = useText(codeText);
+  const s = useText(setText);
   const { lang, moneyIn } = useI18n();
   const { code, price } = pricing;
   const currency = price?.currency ?? cart.currency!;
@@ -116,8 +118,8 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   /** An order already made keeps its method when the shop offers it no more. */
   const way = chosen ?? pricing.order?.delivery;
   const total = price?.total ?? cart.sum + (delivery ?? 0);
-  /** Nothing is ordered at the full price while the cart has a code: it counts, or the customer takes it off. */
-  const priced = code === undefined || (price !== undefined && pricing.status === 'ready');
+  /** Ordered only at the shop's own total, and with a code only when it counts: else the customer takes it off. */
+  const priced = pricing.status === 'none' || (price !== undefined && pricing.status === 'ready' && !pricing.refusal);
 
   const choice = chooseProvider(resumed, providers.status === 'ready' ? providers.data : [], picked);
   const { closed, options, provider } = choice;
@@ -131,7 +133,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     running.current = true;
     setBusy(true);
     setTold(undefined);
-    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, provider, ...(price && { coded: price }) });
+    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, provider, ...(price && { price }) });
     // The customer went elsewhere meanwhile; the order waits for them.
     if (!here.current) return;
     if (outcome.kind === 'leave') {
@@ -222,8 +224,15 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
         <ul className="flex flex-col gap-2">
           {cart.counted.map((row) => (
             <li key={row.line.productId} className="flex justify-between gap-4">
-              <span>
-                {lineName(row.line, lang)} × {row.line.quantity}
+              <span className="flex flex-col">
+                <span>
+                  {lineName(row.line, lang)} × {row.line.quantity}
+                </span>
+                {[...inSetNotes(price?.inSets?.[row.line.productId], s, money), ...loweredNotes(price?.lowered?.[row.line.productId], s, money)].map((note) => (
+                  <span key={note} className="type-small text-success">
+                    {note}
+                  </span>
+                ))}
               </span>
               <span className="tabular-nums">{money(pieceOf(pricing, row).price * row.line.quantity)}</span>
             </li>
@@ -278,7 +287,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
         </Banner>
       ) : (
         <div className="flex flex-col items-start gap-3">
-          {delivery !== undefined && (code === undefined || price) && (
+          {delivery !== undefined && (price || pricing.status === 'none') && (
             <p className="type-title">
               {x.total}: <span className="tabular-nums">{money(total)}</span>
             </p>

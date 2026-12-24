@@ -63,7 +63,7 @@ export function Returns({ order, userId, again }: { order: LiveOrder; userId: st
   return (
     <section aria-label={x.title} className="flex flex-col gap-4 border-t border-line pt-4">
       <h2 className="type-title">{x.title}</h2>
-      {order.code && <p className="type-small text-muted">{x.paidPrice}</p>}
+      {(order.code || order.sets) && <p className="type-small text-muted">{order.sets ? x.paidDiscounted : x.paidPrice}</p>}
       {failed && <Banner tone="warning" title={x.failed} action={retry} />}
       {data.returns.map((one) => (
         <Return key={one.id} one={one} order={order} userId={userId} changed={changed} moved={moved} />
@@ -131,8 +131,14 @@ interface AskProps {
   refused: () => void;
 }
 
+/** A line's name; its price tells apart the lines of one product. */
+const nameOf = (order: LiveOrder, line: LiveOrder['lines'][number], money: (minor: number) => string) =>
+  order.lines.filter((other) => other.title === line.title).length > 1 ? `${line.title}, ${money(line.unitPrice)}` : line.title;
+
 function Ask({ order, userId, left, close, sent, refused }: AskProps) {
   const x = useText(returnText);
+  const { moneyIn } = useI18n();
+  const money = (minor: number) => moneyIn(minor, order.currency);
   const id = useId();
   const reasonId = useId();
   const noteId = useId();
@@ -188,12 +194,12 @@ function Ask({ order, userId, left, close, sent, refused }: AskProps) {
                 checked={picked > 0}
                 disabled={max === 0}
                 onChange={(e) => setPicks((now) => ({ ...now, [at]: e.target.checked ? max : 0 }))}
-                label={line.title}
-                hint={max === 0 ? x.held : max < line.quantity ? x.left(max, line.quantity) : x.bought(line.quantity)}
+                label={nameOf(order, line, money)}
+                hint={`${max === 0 ? x.held : max < line.quantity ? x.left(max, line.quantity) : x.bought(line.quantity)} · ${x.piecePrice(money(line.unitPrice))}`}
               />
               {picked > 0 && max > 1 && (
                 <QuantityControl
-                  label={x.quantity(line.title)}
+                  label={x.quantity(nameOf(order, line, money))}
                   value={picked}
                   max={max}
                   onChange={(value) => setPicks((now) => ({ ...now, [at]: value }))}
@@ -286,11 +292,14 @@ function Return({ one, order, userId, changed, moved }: ReturnProps) {
       <p className="type-title">{x.state[one.state]}</p>
       {one.refunded !== undefined && <p className="font-semibold tabular-nums">{x.refunded(moneyIn(one.refunded, order.currency))}</p>}
       <ul className="flex flex-col gap-1">
-        {one.lines.map((pieces) => (
-          <li key={pieces.index} className="break-words">
-            {order.lines.find((line) => line.index === pieces.index)?.title ?? x.product} × {pieces.quantity}
-          </li>
-        ))}
+        {one.lines.map((pieces) => {
+          const line = order.lines.find((each) => each.index === pieces.index);
+          return (
+            <li key={pieces.index} className="break-words">
+              {line ? nameOf(order, line, (minor) => moneyIn(minor, order.currency)) : x.product} × {pieces.quantity}
+            </li>
+          );
+        })}
       </ul>
       <p className="type-small text-muted">
         {x.reason}: {x.reasons[one.reason]}

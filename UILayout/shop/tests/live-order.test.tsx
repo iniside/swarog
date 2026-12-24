@@ -840,13 +840,15 @@ describe('back from the payment', () => {
   it('stops asking after a while without calling it failed, and asks again on demand', async () => {
     await ordered();
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The review page read the order too, for its prices.
+    const earlier = reads();
     await reload('/orders/o1');
     await says(waiting);
     await pass(120_000);
     await says(unconfirmed);
-    expect(reads()).toBe(8);
+    expect(reads() - earlier).toBe(8);
     await pass(120_000);
-    expect(reads()).toBe(8);
+    expect(reads() - earlier).toBe(8);
     expect(screen.queryByText(/fail|declin/i)).toBeNull();
     shop.orders[0]!.state = 'paid';
     fireEvent.click(main().getByRole('button', { name: 'Check again' }));

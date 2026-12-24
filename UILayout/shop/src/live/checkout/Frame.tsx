@@ -13,6 +13,7 @@ import { session, useAccount } from '../account/session';
 import { cartText } from '../cartText';
 import { CodeNotice } from '../CodePanel';
 import { codeText } from '../codeText';
+import { setRows, setText } from '../setText';
 import { pieceOf, useCartCode } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, priceChanged } from '../useCartRows';
@@ -103,6 +104,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const x = useText(checkoutText);
   const words = useText(cartText);
   const k = useText(codeText);
+  const s = useText(setText);
   const { lang, moneyIn } = useI18n();
   const { code, price } = pricing;
   const money = (minor: number) => moneyIn(minor, price?.currency ?? cart.currency!);
@@ -122,18 +124,31 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
     );
     return { id, label: labels[id], state, node: state === 'done' ? link : undefined };
   });
-  /** The total with the code is not known yet, so none is shown. */
-  const counting = code !== undefined && !price && pricing.status === 'asking';
+  /** The server has no quote, so the page adds up by itself. */
+  const own = pricing.status === 'none';
+  const asking = !price && pricing.status === 'asking';
+  const unknown = asking ? k.counting : '—';
+  const discounts = price
+    ? [...setRows(price.sets, s, lang, money), ...(price.code ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : [])]
+    : [];
   const total = price
-    ? { label: delivery === undefined ? k.sumWith : x.total, amount: delivery === undefined ? price.productsTotal : price.total }
-    : { label: delivery === undefined || counting ? x.sum : x.total, amount: cart.sum + (counting ? 0 : (delivery ?? 0)) };
+    ? delivery === undefined
+      ? { label: price.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum, amount: money(price.productsTotal) }
+      : { label: x.total, amount: money(price.total) }
+    : { label: delivery === undefined ? x.sum : x.total, amount: own ? money(cart.sum + (delivery ?? 0)) : unknown };
+  const inSets = (productId: string) => (price?.inSets?.[productId] ?? []).map((one) => `${one.quantity} × ${s.tag(one.percent)}`).join(', ');
   const rows = [
     // The review page lists the products itself.
     ...(step === 'review'
-      ? [{ label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
-      : cart.counted.map((row) => ({ label: `${lineName(row.line, lang)} × ${row.line.quantity}`, value: money(pieceOf(pricing, row).price * row.line.quantity) }))),
-    ...(price ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : []),
-    ...(counting ? [{ label: k.discount(code!), value: k.counting, tone: 'muted' as const }] : []),
+      ? price || own
+        ? [{ label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
+        : []
+      : cart.counted.map((row) => {
+          const sets = inSets(row.line.productId);
+          return { label: `${lineName(row.line, lang)} × ${row.line.quantity}${sets && ` (${sets})`}`, value: money(pieceOf(pricing, row).price * row.line.quantity) };
+        })),
+    ...discounts,
+    ...(asking && code !== undefined ? [{ label: k.discount(code), value: k.counting, tone: 'muted' as const }] : []),
     {
       label: x.delivery,
       value: delivery === undefined ? x.deliveryLater : delivery === null ? x.noChargeShort : delivery === 0 ? x.free : money(delivery),
@@ -164,7 +179,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
           {children}
         </div>
         <div>
-          <OrderSummary title={x.summary} rows={rows} totalLabel={total.label} total={money(total.amount)} />
+          <OrderSummary title={x.summary} rows={rows} totalLabel={total.label} total={total.amount} />
         </div>
       </div>
     </div>

@@ -5,8 +5,8 @@
  */
 import { create } from 'zustand';
 import type { OrderLine } from '../orders';
-import { isCodedPrice } from '../quote';
-import type { CodedPrice } from '../quote';
+import { isCartPrice } from '../quote';
+import type { CartPrice } from '../quote';
 
 export const ATTEMPT_KEY = 'kovan-live-order';
 /** How long the store holds an order's stock from the last send (`modules/store`: CHECKOUT_TTL). */
@@ -21,7 +21,7 @@ export interface Attempt {
   method: string | null;
   /** The promo code it was sent with, and what the customer was shown with it. */
   code?: string;
-  price?: CodedPrice;
+  price?: CartPrice;
   /** When something was last sent for it. */
   at: number;
   /** Absent while the answer to the checkout is not known. */
@@ -50,7 +50,7 @@ function parse(stored: string | null): Attempt | undefined {
       a.lines.every((line: unknown) => object(line) && typeof line.product_id === 'string' && typeof line.quantity === 'number') &&
       (a.method === null || typeof a.method === 'string') &&
       optional(a.code, 'string') &&
-      (a.price === undefined || isCodedPrice(a.price)) &&
+      (a.price === undefined || isCartPrice(a.price)) &&
       typeof a.at === 'number' &&
       optional(a.orderId, 'string') &&
       optional(a.addressed, 'boolean') &&

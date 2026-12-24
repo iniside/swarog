@@ -108,7 +108,8 @@ describe('the cart before the checkout', () => {
     serve({ checks: [checked('a', { price: 5000, currency: 'PLN' }), checked('b')] });
     open('/cart');
     await screen.findByText(/Some lines changed/);
-    expect(summary()).toContain('€10.00');
+    // The page adds up only once the server has said it has no quote.
+    await waitFor(() => expect(summary()).toContain('€10.00'));
     expect(main().getByText(/Now priced in PLN/).closest('li')!.textContent).toContain('Knife a');
     expect(app.useCart.getState().lines.map((l) => l.currency)).toEqual(['EUR', 'EUR']);
     expect(main().getByRole<HTMLButtonElement>('button', { name: 'Go to checkout' }).disabled).toBe(true);
@@ -180,7 +181,8 @@ describe('address and email', () => {
     await at(router, '/checkout/delivery');
     expect(app.parseDraft(sessionStorage.getItem(app.DRAFT_KEY))).toMatchObject({ email: 'ann@example.com', address: home });
     expect(JSON.stringify({ ...localStorage })).not.toContain('Prosta');
-    const written = server.calls.filter((c) => c.method !== 'GET' && !c.url.startsWith('/accounts/session/'));
+    // The quote writes nothing: it is a read by POST.
+    const written = server.calls.filter((c) => c.method !== 'GET' && c.url !== '/store/cart/quote' && !c.url.startsWith('/accounts/session/'));
     expect(new Set(written.map((c) => c.url))).toEqual(new Set(['/store/products/check']));
   });
 

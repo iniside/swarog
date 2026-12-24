@@ -1,10 +1,11 @@
-import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NO_PRODUCT, CODE_NOT_VALID, CODE_OTHER_CURRENCY, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL } from './quote';
+import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NO_PRODUCT, CODE_NOT_VALID, CODE_OTHER_CURRENCY, CODE_SETS_CHEAPER, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL } from './quote';
 
 export const codeText = {
   en: {
     promo: 'Promo code',
     apply: 'Apply',
     on: (code: string, percent: number) => `Code ${code}: ${percent}% off the products`,
+    applied: (code: string) => `Code ${code} is applied: what it takes off is in its row`,
     remove: 'Remove',
     removeFor: (code: string) => `Remove code ${code}`,
     discount: (code: string) => `Discount ${code}`,
@@ -28,6 +29,7 @@ export const codeText = {
       [CODE_NO_PRODUCT]: () => 'This code applies to none of the products in your cart.',
       [CODE_SUM_TOO_SMALL]: (least?: string) => (least ? `The products this code applies to have to come to at least ${least}.` : 'The products this code applies to come to too little.'),
       [CODE_TAKES_NOTHING]: () => 'This code would take nothing off this cart.',
+      [CODE_SETS_CHEAPER]: () => 'The sets in your cart are cheaper than this code.',
       [CODE_TOTAL_TOO_SMALL]: (least?: string) => (least ? `With this code the order would cost less than ${least}, the least that can be paid.` : 'With this code the order would cost less than can be paid.'),
     } as Record<string, (least?: string) => string>,
     otherReason: 'This code does not apply to this cart.',
@@ -36,6 +38,7 @@ export const codeText = {
     promo: 'Kod rabatowy',
     apply: 'Zastosuj',
     on: (code: string, percent: number) => `Kod ${code}: ${percent}% taniej na produkty`,
+    applied: (code: string) => `Kod ${code} działa: ile odejmuje, widać w jego wierszu`,
     remove: 'Usuń',
     removeFor: (code: string) => `Usuń kod ${code}`,
     discount: (code: string) => `Rabat ${code}`,
@@ -59,6 +62,7 @@ export const codeText = {
       [CODE_NO_PRODUCT]: () => 'Ten kod nie obejmuje żadnego produktu z koszyka.',
       [CODE_SUM_TOO_SMALL]: (least?: string) => (least ? `Produkty objęte tym kodem muszą kosztować razem co najmniej ${least}.` : 'Produkty objęte tym kodem kosztują razem za mało.'),
       [CODE_TAKES_NOTHING]: () => 'Ten kod niczego nie odejmie od tego koszyka.',
+      [CODE_SETS_CHEAPER]: () => 'Zestawy w koszyku dają niższą cenę niż ten kod.',
       [CODE_TOTAL_TOO_SMALL]: (least?: string) => (least ? `Z tym kodem zamówienie kosztowałoby mniej niż ${least}, a mniej nie można zapłacić.` : 'Z tym kodem zamówienie kosztowałoby mniej, niż można zapłacić.'),
     } as Record<string, (least?: string) => string>,
     otherReason: 'Ten kod nie obejmuje tego koszyka.',

@@ -11,6 +11,7 @@ import { useDraft } from './checkout/draft';
 import { CodePanel } from './CodePanel';
 import { codeText } from './codeText';
 import { localized } from './family';
+import { inSetNotes, loweredNotes, setRows, setText } from './setText';
 import { pieceOf, useCartPricing } from './useCartPricing';
 import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
@@ -18,10 +19,11 @@ export function CartPage() {
   const { t, lang, moneyIn } = useI18n();
   const x = useText(cartText);
   const k = useText(codeText);
+  const s = useText(setText);
   const cart = useCartRows();
   const { rows, currency, sum, blocked, changed, check, forget } = cart;
   const { method } = useDraft();
-  const pricing = useCartPricing(cart, { method, probe: true });
+  const pricing = useCartPricing(cart, { method });
   const { price, kept } = pricing;
   const lines = useCart((s) => s.lines);
   const page = useRef<HTMLDivElement>(null);
@@ -47,6 +49,13 @@ export function CartPage() {
   }, [lines]);
 
   const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : changed ? x.checkedChanged : x.checked;
+
+  const money = (minor: number) => moneyIn(minor, price?.currency ?? currency!);
+  const discounts = price
+    ? [...setRows(price.sets, s, lang, money), ...(price.code ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : [])]
+    : [];
+  /** The server is to tell the total and has not yet: the page shows none of its own. */
+  const unknown = pricing.status !== 'none' && !price && cart.counted.length > 0;
 
   const remove = (index: number, productId: string) => {
     removedAt.current = index;
@@ -111,6 +120,12 @@ export function CartPage() {
                     note={
                       <div className="flex flex-col gap-1">
                         {buyable && <p className="type-small text-muted">{x.unit(moneyIn(piece.price, piece.currency))}</p>}
+                        {buyable &&
+                          [...inSetNotes(price?.inSets?.[id], s, money), ...loweredNotes(price?.lowered?.[id], s, money)].map((note) => (
+                            <p key={note} className="type-small text-success">
+                              {note}
+                            </p>
+                          ))}
                         <Link to={`/product/${encodeURIComponent(id)}`} aria-label={x.viewOf(full)} className="focus-ring w-fit rounded-sm type-small underline hover:text-accent">
                           {x.view}
                         </Link>
@@ -151,16 +166,11 @@ export function CartPage() {
             <OrderSummary
               title={x.summary}
               rows={[
-                ...(price
-                  ? [
-                      { label: x.sum, value: moneyIn(price.listTotal, price.currency) },
-                      { label: k.discount(price.code), value: `−${moneyIn(price.takenOff, price.currency)}`, tone: 'discount' as const },
-                    ]
-                  : []),
+                ...(price && discounts.length > 0 ? [{ label: x.sum, value: money(price.listTotal) }, ...discounts] : []),
                 { label: x.delivery, value: x.deliveryLater, tone: 'muted' },
               ]}
-              totalLabel={price ? k.sumWith : x.sum}
-              total={price ? moneyIn(price.productsTotal, price.currency) : moneyIn(sum, currency!)}
+              totalLabel={price?.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum}
+              total={price ? money(price.productsTotal) : unknown ? (pricing.status === 'failed' ? '—' : k.counting) : money(sum)}
               footer={
                 <div className="flex flex-col gap-4">
                   <CodePanel pricing={pricing} currency={currency} />

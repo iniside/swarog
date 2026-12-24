@@ -5,6 +5,7 @@ import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
 import type { LocalText } from './catalog';
 import { connect } from './client';
+import type { SetSaving } from './quote';
 
 const STATES = ['pending', 'paid', 'fulfilled', 'refunded', 'chargeback', 'cancelled'] as const;
 export type OrderState = (typeof STATES)[number];
@@ -31,9 +32,12 @@ export interface LiveOrder {
   timeLeft?: number;
   /**
    * `index` is the store's name for the line, which a return asks by; absent from an older server.
-   * `unitPrice` is what a piece is paid with; `listPrice`, its price without the order's code.
+   * `unitPrice` is what a piece is paid with; `listPrice`, its price without the order's code. `set` is the
+   * product set of the pieces and `priceBeforeSet` their price before it.
    */
-  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number }[];
+  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number; set?: string; priceBeforeSet?: number }[];
+  /** The product sets it was made with; absent while there is none. */
+  sets?: SetSaving[];
   /** The promo code and what it took off `linesTotal`; present only when every line has its `listPrice`. */
   code?: { code: string; percent: number; takenOff: number };
   /** What was given back by refunds of a part of the order; absent while there is none. */
@@ -82,7 +86,12 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const { id, number, state, currency, total, payable_until: until } = body;
   const known = STATES.find((name) => name === state);
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
-  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price) }));
+  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }) }));
+  const sets = list(body.sets).flatMap((set) => {
+    const percent = amount(set.percent);
+    const takenOff = amount(set.taken_off);
+    return typeof set.id === 'string' && percent !== undefined && takenOff !== undefined ? [{ id: set.id, names: fields(set.name) as LocalText, percent, takenOff }] : [];
+  });
   const coded = fields(body.code);
   const percent = amount(coded.percent);
   const takenOff = amount(coded.taken_off);
@@ -100,6 +109,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(payable && { payableUntil: until }),
     ...(Number.isFinite(left) && { timeLeft: left }),
     lines,
+    ...(sets.length > 0 && { sets }),
     ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
@@ -122,6 +132,9 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     }),
   };
 }
+
+/** What a piece of a line costs in the shop, before its set and the code. */
+export const shopPrice = (line: LiveOrder['lines'][number]) => line.priceBeforeSet ?? line.listPrice ?? line.unitPrice;
 
 const path = (id: string) => `/store/orders/${encodeURIComponent(id)}`;
 

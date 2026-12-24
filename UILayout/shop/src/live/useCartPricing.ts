@@ -1,7 +1,7 @@
 /**
- * What the cart costs with its promo code: from the shop's quote, or from the order this browser already
- * placed for the same cart, which may hold the code's last use. Nothing here writes: an earlier order is
- * cancelled only by a press.
+ * What the cart costs: from the shop's quote, or from the order this browser already placed for the same
+ * cart, which keeps its prices and may hold the code's last use. The page adds nothing up by itself unless
+ * the server has no quote. Nothing here writes: an earlier order is cancelled only by a press.
  */
 import { useEffect, useRef, useState } from 'react';
 import { session, useAccount } from './account/session';
@@ -9,10 +9,10 @@ import { useCart } from './cart';
 import { mayHold, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { wasPaid } from './checkout/settle';
-import { getOrder } from './orders';
+import { getOrder, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
-import { CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, probeQuote, quoteCode, useQuoting } from './quote';
-import type { CodedPrice, CodeRefusal } from './quote';
+import { addSetPieces, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, loweredByCode, probeQuote, quoteCart, useQuoting } from './quote';
+import type { CartPrice, CodeRefusal, SetPieces } from './quote';
 import { linesOf } from './useCartRows';
 import type { CartRow, CartRows } from './useCartRows';
 
@@ -22,9 +22,12 @@ export interface Holder {
   userId: string;
 }
 
+/** The least time between a changed cart and its quote, so a row of presses sends one. */
+const QUOTE_DELAY_MS = 250;
+
 interface Answer {
-  /** What the cart costs with the code; absent when the code does not apply. */
-  price?: CodedPrice;
+  /** What the cart costs; without the code when it does not apply. */
+  price?: CartPrice;
   /** `price` is what was asked of an order already sent, which a press goes on with. */
   kept?: boolean;
   /** That order, once it is known. */
@@ -37,8 +40,10 @@ export interface Pricing extends Answer {
   code?: string;
   /** The shop takes codes. */
   offered: boolean;
-  /** `none`: there is no code, and the page counts by itself. */
+  /** `none`: the server has no quote, and the page counts by itself. */
   status: 'none' | 'asking' | 'failed' | 'ready';
+  /** The quote failed, not the check of the cart before it. */
+  quoteFailed?: boolean;
   again: () => void;
 }
 
@@ -51,8 +56,6 @@ interface Asked {
   waiting?: boolean;
   /** Reads that list again when the customer asks to try again. */
   reread?: () => void;
-  /** Finds out whether the shop takes codes while the cart has none. */
-  probe?: boolean;
 }
 
 /** The code an order of this cart is sent with. */
@@ -61,15 +64,23 @@ export function useCartCode(): string | undefined {
   return useQuoting((s) => s.offered) === false ? undefined : code;
 }
 
-function priceOfOrder(order: LiveOrder, code: string): CodedPrice | undefined {
+function priceOfOrder(order: LiveOrder, code: string | undefined): CartPrice | undefined {
   if (order.code?.code !== code) return undefined;
+  const sets = order.sets ?? [];
+  const inSets: Record<string, SetPieces[]> = {};
+  for (const line of order.lines) {
+    const set = sets.find(({ id }) => id === line.set);
+    if (set) addSetPieces(inSets, line.productId ?? '', { quantity: line.quantity, price: line.listPrice ?? line.unitPrice, percent: set.percent });
+  }
+  const lowered = sets.length > 0 ? loweredByCode(order.lines.map((line) => ({ productId: line.productId ?? '', quantity: line.quantity, before: line.listPrice ?? line.unitPrice, price: line.unitPrice }))) : undefined;
   return {
     currency: order.currency,
-    code,
-    percent: order.code.percent,
-    listPrices: Object.fromEntries(order.lines.map((line) => [line.productId ?? '', line.listPrice!])),
-    listTotal: order.linesTotal + order.code.takenOff,
-    takenOff: order.code.takenOff,
+    ...(order.code && { code: order.code.code, percent: order.code.percent }),
+    listPrices: Object.fromEntries(order.lines.map((line) => [line.productId ?? '', shopPrice(line)])),
+    ...(sets.length > 0 && { sets, inSets }),
+    ...(lowered && { lowered }),
+    listTotal: sets.reduce((sum, set) => sum + set.takenOff, order.linesTotal + (order.code?.takenOff ?? 0)),
+    takenOff: order.code?.takenOff ?? 0,
     productsTotal: order.linesTotal,
     delivery: order.delivery?.price ?? 0,
     total: order.total,
@@ -77,25 +88,29 @@ function priceOfOrder(order: LiveOrder, code: string): CodedPrice | undefined {
 }
 
 /** `mine` is this customer's attempt with the same code. */
-async function answer(cart: CartRows, code: string, mine: Attempt | undefined, { method, offered }: Asked): Promise<Answer | 'changed'> {
+async function answer(cart: CartRows, code: string | undefined, mine: Attempt | undefined, { method, offered }: Asked): Promise<Answer | 'changed'> {
   const order = mine?.orderId ? await getOrder(mine.orderId, mine.userId) : undefined;
   // The cart page does not ask how to deliver, and a new tab does not know it.
   const same = mine !== undefined && sameOrder(mine, linesOf(cart), method === undefined ? mine.method : method, code);
   if (order && same && (order.payable || wasPaid(order))) {
     const price = priceOfOrder(order, code);
-    if (price) return { price, kept: true, order };
+    if (price) {
+      // No quote is asked for this cart, and without a code only one tells that the shop takes codes.
+      if (code === undefined && useQuoting.getState().offered === undefined) void probeQuote(linesOf(cart));
+      return { price, kept: true, order };
+    }
   }
   const lines = cart.counted.map(({ line, price }) => ({ product_id: line.productId, quantity: line.quantity, price }));
-  const quoted = await quoteCode(lines, cart.currency!, code, offered);
+  const quoted = await quoteCart(lines, cart.currency!, code, offered);
   if (!quoted) return {};
   if (quoted.kind === 'changed') return 'changed';
-  if (quoted.kind === 'price') return { price: quoted.price };
-  const { refusal } = quoted;
-  if (refusal.reason !== CODE_NOT_VALID || !mine) return { refusal };
-  if (order?.payable) return { refusal: { reason: CODE_HELD_BY_UNPAID_ORDER, holder: { orderId: order.id, userId: mine.userId } } };
-  if (mine.orderId || !mayHold(mine)) return { refusal };
+  const { price, refusal } = quoted;
+  if (!refusal) return { price };
+  if (refusal.reason !== CODE_NOT_VALID || !mine) return { price, refusal };
+  if (order?.payable) return { price, refusal: { reason: CODE_HELD_BY_UNPAID_ORDER, holder: { orderId: order.id, userId: mine.userId } } };
+  if (mine.orderId || !mayHold(mine)) return { price, refusal };
   // The answer to its checkout was lost: the order may exist and hold the code, and the same press finds out.
-  return same && mine.price ? { price: mine.price, kept: true } : { refusal: { reason: CODE_HELD_BY_UNPAID_ORDER } };
+  return same && mine.price ? { price: mine.price, kept: true } : { price, refusal: { reason: CODE_HELD_BY_UNPAID_ORDER } };
 }
 
 export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
@@ -108,14 +123,16 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
   /** The cart was checked again because a quote did not agree with it; once, so the two cannot go round. */
   const rechecked = useRef(false);
 
-  const coded = code !== undefined && attempt?.code === code ? attempt : undefined;
+  const coded = attempt?.code === code ? attempt : undefined;
   const mine = who === 'signedIn' && coded?.userId === userId ? coded : undefined;
   /** Whose order it is cannot be told now, so neither can who holds the code. */
-  const unsure = who === 'unreachable' && coded !== undefined;
+  const unsure = who === 'unreachable' && code !== undefined && coded !== undefined;
+  /** The cart and code last asked about: a changed one waits a moment, and only the last change in it is sent. */
+  const sent = useRef<string>(undefined);
   const { check, counted, currency } = cart;
-  const { method, offered, waiting = false, probe = false } = asked;
+  const { method, offered, waiting = false } = asked;
   const key = JSON.stringify([code, currency, linesOf(cart), counted.map(({ line, price }) => [line.productId, price]), method ?? null, method === undefined, offered, userId, unsure, mine?.key, mine?.orderId]);
-  const idle = code === undefined || counted.length === 0;
+  const idle = counted.length === 0;
 
   useEffect(() => {
     if (idle || waiting || who === 'checking' || check.status !== 'done') return;
@@ -123,30 +140,32 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
     const settle = (status: 'asking' | 'failed') => setState((before) => ({ key, status, answer: before?.key === key ? before.answer : {} }));
     settle(unsure ? 'failed' : 'asking');
     if (unsure) return;
-    answer(cart, code, mine, asked).then(
-      (found) => {
-        if (!live) return;
-        if (found !== 'changed') {
-          rechecked.current = false;
-          setState({ key, status: 'ready', answer: found });
-        } else if (rechecked.current) settle('failed');
-        else {
-          rechecked.current = true;
-          check.again();
-        }
-      },
-      () => live && settle('failed'),
-    );
+    const wanted = JSON.stringify([code, linesOf(cart)]);
+    const send = () => {
+      sent.current = wanted;
+      answer(cart, code, mine, asked).then(
+        (found) => {
+          if (!live) return;
+          if (found !== 'changed') {
+            rechecked.current = false;
+            setState({ key, status: 'ready', answer: found });
+          } else if (rechecked.current) settle('failed');
+          else {
+            rechecked.current = true;
+            check.again();
+          }
+        },
+        () => live && settle('failed'),
+      );
+    };
+    const timer = sent.current !== undefined && sent.current !== wanted ? setTimeout(send, QUOTE_DELAY_MS) : undefined;
+    if (timer === undefined) send();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
     // The rest of what is read is in `key`; `answers` is new after every check.
   }, [key, idle, waiting, who, check.status, check.answers, tick]);
-
-  const probing = probe && code === undefined && !quoting && counted.length > 0;
-  useEffect(() => {
-    if (probing) void probeQuote(linesOf(cart));
-  }, [probing]);
 
   const again = () => {
     rechecked.current = false;
@@ -155,19 +174,20 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
     check.again();
     setTick((n) => n + 1);
   };
-  if (code === undefined || quoting === false) return { offered: quoting === true, status: 'none', again };
+  if (quoting === false) return { offered: false, status: 'none', again };
   const found = state?.key === key ? state : undefined;
   const status = idle ? 'ready' : check.status === 'failed' ? 'failed' : waiting || check.status === 'checking' || !found ? 'asking' : found.status;
-  return { ...found?.answer, code, offered: true, status, again };
+  // A price that could not be confirmed is not shown: it may not be the one an order would get.
+  return { ...(status !== 'failed' && found?.answer), code, offered: code !== undefined || quoting === true, status, quoteFailed: found?.status === 'failed', again };
 }
 
-/** A piece of a cart's row without the code, as the price beside it was counted. */
+/** A piece of a cart's row at the shop's price, as the price beside it was counted. */
 export const pieceOf = ({ price }: Pricing, row: CartRow) => {
   const listed = price?.listPrices[row.line.productId];
   return listed === undefined ? { price: row.price, currency: row.currency } : { price: listed, currency: price!.currency };
 };
 
-/** What delivery costs with the code. `byPage` is the page's own count of it: null when the shop charges none, undefined while it is not chosen. */
+/** What delivery costs with the quote. `byPage` is the page's own count of it: null when the shop charges none, undefined while it is not chosen. */
 export function deliveryWith({ price, kept }: Pricing, method: string | null | undefined, byPage: number | null | undefined) {
   if (!price) return byPage;
   if (kept) return method === null ? null : method === undefined ? undefined : price.delivery;
