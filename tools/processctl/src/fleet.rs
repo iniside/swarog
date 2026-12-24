@@ -968,6 +968,8 @@ pub fn game_backend_fleet_with_environment(
     let mut wishes = service("wishes-svc", 8110, Some(9027), vec!["store-svc", "accounts-svc"]);
     peer(&mut wishes.env, "STORE", 9022);
     peer(&mut wishes.env, "ACCOUNTS", 9003);
+    let mut companies = service("companies-svc", 8111, Some(9028), vec!["accounts-svc"]);
+    peer(&mut companies.env, "ACCOUNTS", 9003);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);
@@ -1011,6 +1013,7 @@ pub fn game_backend_fleet_with_environment(
         ("SHIPPING", 9023),
         ("OPINIONS", 9026),
         ("WISHES", 9027),
+        ("COMPANIES", 9028),
         ("WEBHOOKS", 9024),
     ] {
         peer(&mut gateway_env, name, port);
@@ -1046,6 +1049,7 @@ pub fn game_backend_fleet_with_environment(
             "shipping-svc",
             "opinions-svc",
             "wishes-svc",
+            "companies-svc",
             "webhooks-svc",
         ],
         env: gateway_env,
@@ -1304,6 +1308,7 @@ pub fn game_backend_fleet_with_environment(
         shipping,
         opinions,
         wishes,
+        companies,
         erp,
         webhooks,
         gateway,

@@ -456,6 +456,20 @@ fn rpc_modules() -> Vec<RpcModule> {
             wishesapi::alerts_rpc::describe().ops,
         ),
         (
+            "companiesapi::buyer_rpc",
+            companiesapi::buyer_rpc::route_bindings(),
+            companiesapi::buyer_rpc::wire_ops(),
+            companiesapi::buyer_rpc::body_shapes(),
+            companiesapi::buyer_rpc::describe().ops,
+        ),
+        (
+            "companiesapi::company_directory_rpc",
+            companiesapi::company_directory_rpc::route_bindings(),
+            companiesapi::company_directory_rpc::wire_ops(),
+            companiesapi::company_directory_rpc::body_shapes(),
+            companiesapi::company_directory_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),

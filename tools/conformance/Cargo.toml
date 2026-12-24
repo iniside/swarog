@@ -64,6 +64,7 @@ storeapi = { workspace = true }
 opinions = { workspace = true }
 opinionsapi = { workspace = true }
 wishes = { workspace = true }
+companies = { workspace = true }
 shipping = { workspace = true }
 erp = { workspace = true }
 shippingapi = { workspace = true }

@@ -157,6 +157,16 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             charactersapi::user_rpc::describe(),
         ),
         (
+            "companiesapi::buyer_rpc",
+            companiesapi::buyer_rpc::route_bindings(),
+            companiesapi::buyer_rpc::describe(),
+        ),
+        (
+            "companiesapi::company_directory_rpc",
+            companiesapi::company_directory_rpc::route_bindings(),
+            companiesapi::company_directory_rpc::describe(),
+        ),
+        (
             "configapi::config_snapshot_rpc",
             configapi::config_snapshot_rpc::route_bindings(),
             configapi::config_snapshot_rpc::describe(),

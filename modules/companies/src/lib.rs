@@ -1,0 +1,112 @@
+//! `companies` — the companies that buy in the shop and the accounts that may buy for them. It requires
+//! `accounts`, which knows whether an account exists.
+//!
+//! `Buyer` tells a customer the companies they may buy for, and `CompanyDirectory` tells other modules whether
+//! a user may buy for a company and which company has a VAT number (both in `reads`). The operator makes and
+//! changes companies and says who buys for them (`operator`). `user.deleted` takes the account from its
+//! companies (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
+
+#[doc(hidden)]
+pub mod conformance;
+#[cfg_attr(not(test), expect(dead_code, reason = "no page of the admin calls all of it yet"))]
+mod operator;
+mod purge;
+mod reads;
+mod schema;
+mod service;
+mod tax_number;
+
+pub(crate) use service::Service;
+
+use std::sync::{Arc, OnceLock};
+
+use accountsapi::Directory;
+use async_trait::async_trait;
+use companiesapi::{Buyer, CompanyDirectory};
+use lifecycle::{Context, Module};
+
+#[derive(Default)]
+pub struct CompaniesModule {
+    svc: OnceLock<Arc<Service>>,
+}
+
+impl CompaniesModule {
+    pub fn new() -> CompaniesModule {
+        CompaniesModule::default()
+    }
+
+    fn svc(&self) -> Arc<Service> {
+        self.svc.get().expect("companies.register must run before init").clone()
+    }
+}
+
+#[async_trait]
+impl Module for CompaniesModule {
+    fn name(&self) -> &str {
+        "companies"
+    }
+
+    fn requires(&self) -> Vec<String> {
+        vec!["accounts".into()]
+    }
+
+    fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("companies requires a DB pool"))?
+            .clone();
+        let svc = Arc::new(Service::new(pool));
+        self.svc
+            .set(svc.clone())
+            .map_err(|_| anyhow::anyhow!("companies.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Buyer>(companiesapi::buyer_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY, svc);
+        Ok(())
+    }
+
+    async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("companies requires a DB pool"))?;
+        schema::ddl(pool).run().await
+    }
+
+    fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+        let _ = svc.accounts.set(
+            ctx.registry()
+                .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY),
+        );
+        ctx.bus().on_tx(
+            purge::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::purge_user(conn, &e.user_id).await
+                })
+            },
+        );
+
+        for op in companiesapi::buyer_rpc::operations(svc.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| {
+                companiesrpc::buyer_rpc::register_server(server, svc.clone());
+                companiesrpc::company_directory_rpc::register_server(server, svc);
+            }),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, companiesrpc::buyer_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, companiesrpc::company_directory_rpc::describe());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test_support;

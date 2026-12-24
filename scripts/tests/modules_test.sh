@@ -37,8 +37,8 @@ fi
 
 run_modules --profile profile-shop
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-shop ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping opinions wishes notifications mail erp shop")" ]; then
-  pass "profile-shop resolves to base + store + shipping + opinions + wishes + notifications + mail + erp + shop"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base store shipping opinions wishes companies notifications mail erp shop")" ]; then
+  pass "profile-shop resolves to base + store + shipping + opinions + wishes + companies + notifications + mail + erp + shop"
 else
   fail "profile-shop: rc=$rc out=$out err=$err"
 fi
@@ -60,8 +60,8 @@ fi
 
 run_modules
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-full ] \
-  && [ "$(wc -w <<<"$(modules_of)")" -eq 32 ]; then
-  pass "no selection and no TTY selects the Cargo default (profile-full, 32 modules)"
+  && [ "$(wc -w <<<"$(modules_of)")" -eq 33 ]; then
+  pass "no selection and no TTY selects the Cargo default (profile-full, 33 modules)"
 else
   fail "default selection: rc=$rc out=$out err=$err"
 fi

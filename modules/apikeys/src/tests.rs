@@ -207,9 +207,12 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("wishes.askAlert", STOREFRONT_ONLY),
     ("wishes.stopAlert", STOREFRONT_ONLY),
     ("wishes.stopAlertsByLink", STOREFRONT_ONLY),
+    ("companies.myCompanies", NO_PAGE_YET),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
+
+const NO_PAGE_YET: &str = "no page of the shop asks for it, so no dev role but the full one holds it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 

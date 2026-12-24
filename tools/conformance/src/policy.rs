@@ -17,6 +17,8 @@ mod policy_review_merging;
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
 mod policy_saved_views;
+#[path = "policy_companies.rs"]
+mod policy_companies;
 #[path = "policy_shipping_lockers.rs"]
 mod policy_shipping_lockers;
 #[path = "policy_shipping_returns.rs"]
@@ -91,6 +93,7 @@ pub fn entries() -> Vec<Entry> {
         audit(),
         authz(),
         characters(),
+        policy_companies::entry(),
         config(),
         erp(),
         friends(),
@@ -927,6 +930,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.search", "req.q", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
     ];
     rows.extend(policy_address_book::input_policies());
+    rows.extend(policy_companies::input_policies());
     rows.extend(policy_lorehub_merges::input_policies());
     rows.extend(policy_opinions::input_policies());
     rows.extend(policy_shipping_lockers::input_policies());

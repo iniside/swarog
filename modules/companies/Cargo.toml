@@ -1,0 +1,36 @@
+[package]
+name = "companies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The companies impl module: owns schema `companies` (companies, who may buy for them and purge tombstones). An impl
+# crate — no OTHER module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+edge = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+companiesapi = { workspace = true }
+# The edge register_server face of the companies contract (its own glue).
+companiesrpc = { workspace = true }
+# Whether an account exists (`Directory`).
+accountsapi = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+# The characters a company's name and address may not hold.
+invisiblechars = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The module subscribes to durable events, so a test context needs `bus::Transport`.
+asyncevents = { workspace = true }
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

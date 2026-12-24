@@ -1199,6 +1199,7 @@ dependencies = [
  "authz-svc",
  "bus",
  "characters-svc",
+ "companies-svc",
  "config-svc",
  "controlplane",
  "erp-svc",
@@ -1267,6 +1268,79 @@ checksum = "ba5a308b75df32fe02788e748662718f03fde005016435c444eea572398219fd"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "companies"
+version = "0.1.0"
+dependencies = [
+ "accountsapi",
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "asyncevents",
+ "bus",
+ "companiesapi",
+ "companiesrpc",
+ "edge",
+ "invisiblechars",
+ "lifecycle",
+ "opsapi",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "companies-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "accountsrpc",
+ "anyhow",
+ "app",
+ "asyncevents",
+ "bus",
+ "companies",
+ "companiesapi",
+ "companiesrpc",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "opsapi",
+ "remote",
+ "reqwest",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "companiesapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "companiesrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "companiesapi",
+ "edge",
+ "opsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
 ]
 
 [[package]]
@@ -1371,6 +1445,7 @@ dependencies = [
  "bus",
  "characters",
  "checkmodules",
+ "companies",
  "config",
  "controlplane",
  "erp",
@@ -4692,6 +4767,7 @@ dependencies = [
  "apikeysapi",
  "authzapi",
  "charactersapi",
+ "companiesapi",
  "configapi",
  "controlplane",
  "friendsapi",
@@ -6313,6 +6389,7 @@ dependencies = [
  "audit",
  "authz",
  "characters",
+ "companies",
  "config",
  "edge",
  "erp",
@@ -7505,6 +7582,7 @@ dependencies = [
  "charactersapi",
  "charactersevents",
  "checkmodules",
+ "companiesapi",
  "configapi",
  "configevents",
  "controlplane",

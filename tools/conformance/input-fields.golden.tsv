@@ -129,6 +129,9 @@ characters.create	class	external
 characters.create	name	external
 characters.delete	character_id	external
 characters.ownerOf	character_id	wire
+companies.companyByNumber	tax_number	wire
+companies.companyForBuyer	company_id	wire
+companies.companyForBuyer	user_id	wire
 cp.invoke	req.action	wire
 cp.invoke	req.entity.id	wire
 cp.invoke	req.entity.kind	wire

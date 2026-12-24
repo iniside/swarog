@@ -1,0 +1,243 @@
+//! The real companies-svc binary against an empty database of its own: it migrates, gets ready once it reaches
+//! the edge of its `accounts` and answers over its own edge, as gateway-svc and another module's process call it.
+//! Its subscription takes the deletion of an account from the log.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bus::AnyTx;
+use companiesapi::{Buyer, CompanyDirectory};
+use lifecycle::Context;
+use opsapi::{Caller, Identity, Status};
+
+const ANN: &str = "00000000-0000-4000-8000-00000000000a";
+const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const NUMBER: &str = "5260250274";
+
+const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
+
+struct SvcProcess {
+    child: Child,
+    log: PathBuf,
+}
+
+impl SvcProcess {
+    fn log_text(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_else(|e| format!("<unreadable log: {e}>"))
+    }
+}
+
+impl Drop for SvcProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_tcp_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("probe tcp port")
+        .local_addr()
+        .expect("tcp local addr")
+        .port()
+}
+
+fn free_udp_port() -> u16 {
+    std::net::UdpSocket::bind("127.0.0.1:0")
+        .expect("probe udp port")
+        .local_addr()
+        .expect("udp local addr")
+        .port()
+}
+
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, accounts: SocketAddr, dsn: &str) -> SvcProcess {
+    let log = dir.join("companies.log");
+    let out = std::fs::File::create(&log).expect("create log");
+    let err = out.try_clone().expect("clone log handle");
+    let child = Command::new(env!("CARGO_BIN_EXE_companies-svc"))
+        .env_remove("ORCHESTRATOR_URL")
+        .env("PORT", format!("127.0.0.1:{http_port}"))
+        .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
+        .env("EDGE_CA_CERT", dir.join("ca.pem"))
+        .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("ACCOUNTS_EDGE_ADDR", accounts.to_string())
+        .env("DATABASE_URL", dsn)
+        .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .spawn()
+        .expect("spawn companies-svc binary");
+    SvcProcess { child, log }
+}
+
+async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
+    let http = reqwest::Client::new();
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        if let Some(exit) = svc.child.try_wait().expect("poll child") {
+            panic!(
+                "companies-svc exited before it was ready ({exit}); log:\n{}",
+                svc.log_text()
+            );
+        }
+        let last = match http.get(format!("http://127.0.0.1:{http_port}/readyz")).send().await {
+            Ok(resp) if resp.status().is_success() => return,
+            Ok(resp) => format!("{} {}", resp.status(), resp.text().await.unwrap_or_default()),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            Instant::now() < deadline,
+            "not ready within {BOOT_HANG_GUARD:?} (last: {last}); log:\n{}",
+            svc.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_company() {
+    let Some(shared) = testdb::test_pool().await else {
+        return;
+    };
+    let database: String =
+        sqlx::query_scalar("SELECT 'companies_svc_test_' || replace(gen_random_uuid()::text, '-', '')")
+            .fetch_one(&shared)
+            .await
+            .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(&shared)
+        .await
+        .unwrap();
+    let shared_dsn = testdb::dsn();
+    let (server, _) = shared_dsn.rsplit_once('/').expect("a DSN names a database");
+    let dsn = format!("{server}/{database}?sslmode=disable");
+
+    let dir = std::env::temp_dir().join(format!("companies-svc-boots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mk temp dir");
+    let ca = edge::DevCA::generate().expect("dev ca");
+    ca.write_pem(
+        dir.join("ca.pem").to_str().unwrap(),
+        dir.join("ca.key").to_str().unwrap(),
+    )
+    .expect("write dev ca");
+    let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
+    let accounts = edge::Server::new()
+        .listen("127.0.0.1:0".parse().unwrap(), &ca)
+        .expect("listen as accounts");
+    let mut svc = spawn_svc(&dir, http_port, edge_port, accounts.local_addr(), &dsn);
+    wait_ready(&mut svc, http_port).await;
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&dsn)
+        .await
+        .unwrap();
+    let company: String = sqlx::query_scalar(
+        "INSERT INTO companies.companies (name, tax_number, line1, line2, postal_code, city, country, active) \
+         VALUES ('Alfa', $1, 'Prosta 1', '', '00-001', 'Warszawa', 'PL', true) RETURNING id",
+    )
+    .bind(NUMBER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for user in [ANN, BOB] {
+        let outcome: String = sqlx::query_scalar("SELECT companies.add_buyer($1, $2, 50)")
+            .bind(&company)
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(outcome, "added");
+    }
+
+    let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
+    let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
+    let ctx = Context::new();
+    for factory in companiesrpc::remote_factories() {
+        factory(&ctx, caller.clone());
+    }
+    let directory = ctx
+        .registry()
+        .try_require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the directory");
+    let buyer = companiesrpc::buyer_rpc::Client::new(caller);
+
+    let mine = async |user: &str| {
+        let list = buyer.my_companies(Identity::user(user.to_string())).await;
+        list.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text())).items
+    };
+    let may_buy = async |user: &str| {
+        let answer = directory.company_for_buyer(user.to_string(), company.clone()).await;
+        answer.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()))
+    };
+    let seen = mine(ANN).await;
+    assert_eq!((seen.len(), seen[0].tax_number.as_str()), (1, NUMBER));
+    assert_eq!(may_buy(ANN).await.as_ref(), Some(&seen[0]));
+    assert_eq!(may_buy(NUMBER).await, None);
+    let found = directory.company_by_number("526-025-02-74".into()).await.unwrap();
+    assert_eq!(
+        found.map(|found| (found.company, found.active)),
+        Some((seen[0].clone(), true))
+    );
+    assert_eq!(directory.company_by_number("1234563218".into()).await.unwrap(), None);
+
+    let transport = asyncevents::testing::transport(pool.clone());
+    let bus = bus::Bus::with_transport(transport.handle());
+    let deleted = accountsevents::UserDeleted {
+        user_id: ANN.into(),
+        handle: "Gone#0000".into(),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while may_buy(ANN).await.is_some() {
+        assert!(Instant::now() < deadline, "still a buyer; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(mine(ANN).await.is_empty());
+    assert_eq!(mine(BOB).await, seen);
+    let outcome: String = sqlx::query_scalar("SELECT companies.add_buyer($1, $2, 50)")
+        .bind(&company)
+        .bind(ANN)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(outcome, "purged");
+
+    drop(svc);
+    pool.close().await;
+    drop_database(&shared, &database).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A process that serves no companies: the question fails and is never answered with "no".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_does_not_know_the_call_gives_an_error() {
+    let ca = edge::DevCA::generate().expect("dev ca");
+    let peer = edge::Server::new()
+        .listen("127.0.0.1:0".parse().unwrap(), &ca)
+        .expect("listen");
+    let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(peer.local_addr(), &ca).await.expect("dial"));
+    let directory = companiesrpc::company_directory_rpc::Client::new(caller);
+    let answer = directory.company_for_buyer(ANN.into(), BOB.into()).await;
+    assert_eq!(answer.unwrap_err().status, Status::NotFound);
+}
+
+/// The sessions of the killed process end a moment after it.
+async fn drop_database(shared: &sqlx::PgPool, database: &str) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(shared)
+        .await
+    {
+        assert!(Instant::now() < deadline, "{database} was not dropped: {e}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}

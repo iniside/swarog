@@ -28,6 +28,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "characters.create", verb: "POST", path: "/characters", auth: "user", success: 201, path_args: &[] },
     OpInfo { method: "characters.delete", verb: "DELETE", path: "/characters/{id}", auth: "user", success: 204, path_args: &[("character_id", "id")] },
     OpInfo { method: "characters.list", verb: "GET", path: "/characters", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "companies.myCompanies", verb: "GET", path: "/companies/mine", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "friends.accept", verb: "POST", path: "/friends/requests/{id}/accept", auth: "user", success: 204, path_args: &[("edge_id", "id")] },
     OpInfo { method: "friends.decline", verb: "POST", path: "/friends/requests/{id}/decline", auth: "user", success: 204, path_args: &[("edge_id", "id")] },
     OpInfo { method: "friends.list", verb: "POST", path: "/friends/list", auth: "user", success: 200, path_args: &[] },
