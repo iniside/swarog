@@ -11,6 +11,8 @@ use crate::order_mail::MailKind;
 
 /// Byte cap on an order number, an order id and a tracking number in a mail.
 const MAX_CODE_BYTES: usize = 128;
+/// Byte cap on a product set's name in a mail.
+const MAX_SET_NAME_BYTES: usize = 80;
 
 /// A subject and a plain-text body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,27 +48,73 @@ pub(crate) fn order_page(shop: &Url, order_id: &str, polish: bool) -> String {
     }
 }
 
-/// The order's lines, delivery and total. An order with a promo code whose every line tells its list price is written
-/// at list prices, with one row for what the code took off; any other at the prices paid. Either way the rows add up.
+/// A row of the order's lines as the mail writes it.
+struct Row<'a> {
+    line: &'a OrderLine,
+    quantity: i64,
+    price: i64,
+}
+
+/// The price of a piece before any product set and code.
+fn shop_price(line: &OrderLine) -> i64 {
+    line.price_before_set.or(line.list_price).unwrap_or(line.unit_price)
+}
+
+/// Whether the order can be written at the prices before its sets and code, with rows for what they took off:
+/// every line of an order with a code tells its list price, and the rows add up to what was paid.
+fn itemised(order: &Order) -> bool {
+    // `None` past `i128`: such an order is not itemised.
+    let pieces = |price: fn(&OrderLine) -> i64| {
+        order.lines.iter().try_fold(0_i128, |sum, l| {
+            sum.checked_add(i128::from(l.quantity) * i128::from(price(l)))
+        })
+    };
+    let off: i128 = order
+        .sets
+        .iter()
+        .map(|s| s.taken_off)
+        .chain(order.code.as_ref().map(|c| c.taken_off))
+        .map(i128::from)
+        .sum();
+    (order.code.is_none() || order.lines.iter().all(|l| l.list_price.is_some()))
+        && pieces(shop_price).and_then(|sum| sum.checked_sub(off)) == pieces(|l| l.unit_price)
+}
+
+/// The order's lines, delivery and total. An itemised order is written at the prices before its sets and code, with a
+/// row for each set that took something off and one for the code; any other at the prices paid. Either way the rows
+/// add up. In an order with sets, neighbouring pieces of a product at one written price are one row again.
 fn lines(order: &Order, polish: bool) -> String {
     let amount = |minor: i128| money(minor, &order.currency, polish);
-    let discount = order
-        .code
-        .as_ref()
-        .filter(|_| order.lines.iter().all(|l| l.list_price.is_some()));
-    let line = |l: &OrderLine| {
-        let price = discount.and(l.list_price).unwrap_or(l.unit_price);
-        let title = clean(&l.title, MAX_TITLE_BYTES);
-        let sum = amount(i128::from(l.quantity) * i128::from(price));
-        let each = amount(i128::from(price));
+    let itemised = itemised(order);
+    let mut rows: Vec<Row> = Vec::new();
+    for line in &order.lines {
+        let price = if itemised { shop_price(line) } else { line.unit_price };
+        match rows.last_mut().filter(|r| {
+            !order.sets.is_empty()
+                && r.price == price
+                && r.line.product_id == line.product_id
+                && r.line.title == line.title
+        }) {
+            Some(row) => row.quantity = row.quantity.saturating_add(line.quantity),
+            None => rows.push(Row {
+                line,
+                quantity: line.quantity,
+                price,
+            }),
+        }
+    }
+    let row = |r: &Row| {
+        let title = clean(&r.line.title, MAX_TITLE_BYTES);
+        let sum = amount(i128::from(r.quantity) * i128::from(r.price));
+        let each = amount(i128::from(r.price));
         if polish {
-            format!("- {title}, {} szt. po {each}: {sum}\n", l.quantity)
+            format!("- {title}, {} szt. po {each}: {sum}\n", r.quantity)
         } else {
-            format!("- {title}, {} at {each} each: {sum}\n", l.quantity)
+            format!("- {title}, {} at {each} each: {sum}\n", r.quantity)
         }
     };
-    let mut text: String = order.lines.iter().take(MAX_CART_LINES).map(line).collect();
-    let more = order.lines.len().saturating_sub(MAX_CART_LINES);
+    let mut text: String = rows.iter().take(MAX_CART_LINES).map(row).collect();
+    let more = rows.len().saturating_sub(MAX_CART_LINES);
     if more > 0 {
         text.push_str(&if polish {
             format!("- pozostałe pozycje: {more}\n")
@@ -74,10 +122,24 @@ fn lines(order: &Order, polish: bool) -> String {
             format!("- further lines: {more}\n")
         });
     }
-    if let Some(discount) = discount {
-        let label = if polish { "Rabat" } else { "Discount" };
-        let off = amount(-i128::from(discount.taken_off));
-        text.push_str(&format!("{label} {}: {off}\n", code(&discount.code)));
+    if itemised {
+        for set in order.sets.iter().filter(|s| s.taken_off > 0) {
+            let label = if polish { "Zestaw" } else { "Set" };
+            let (first, second) = if polish {
+                (&set.name.pl, &set.name.en)
+            } else {
+                (&set.name.en, &set.name.pl)
+            };
+            let name = first.as_deref().or(second.as_deref()).unwrap_or(&set.id);
+            let name = clean(name, MAX_SET_NAME_BYTES);
+            let off = amount(-i128::from(set.taken_off));
+            text.push_str(&format!("{label} {name}: {off}\n"));
+        }
+        if let Some(discount) = &order.code {
+            let label = if polish { "Rabat" } else { "Discount" };
+            let off = amount(-i128::from(discount.taken_off));
+            text.push_str(&format!("{label} {}: {off}\n", code(&discount.code)));
+        }
     }
     if let Some(delivery) = &order.delivery {
         let (first, second) = if polish {

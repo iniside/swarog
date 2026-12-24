@@ -1,4 +1,4 @@
-use storeapi::{LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderState, ProductKind};
+use storeapi::{LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderSet, OrderState, ProductKind};
 use url::Url;
 
 use crate::order_mail::MailKind;
@@ -180,6 +180,119 @@ fn without_the_code_or_a_list_price_the_lines_keep_the_prices_paid() {
             "{body}"
         );
     }
+}
+
+/// A line of `product` that costs `unit_price` in a set, of `before` outside it.
+fn in_set(product: &str, title: &str, quantity: i64, before: i64, unit_price: i64) -> OrderLine {
+    OrderLine {
+        product_id: product.into(),
+        set: Some("s-1".into()),
+        price_before_set: Some(before),
+        ..line(title, quantity, unit_price)
+    }
+}
+
+fn set(id: &str, pl: &str, en: &str, taken_off: i64) -> OrderSet {
+    OrderSet {
+        id: id.into(),
+        name: LocalText {
+            pl: Some(pl.into()),
+            en: Some(en.into()),
+        },
+        percent: 10,
+        times: 1,
+        taken_off,
+    }
+}
+
+/// Three knives of 100.00, one of them in a set with the sharpener of 50.00 at 10% off.
+fn set_order() -> Order {
+    let mut order = paid_order("o-1", "u-1");
+    order.lines = vec![
+        in_set("k", "Nóż", 1, 10_000, 9_000),
+        OrderLine {
+            product_id: "k".into(),
+            ..line("Nóż", 2, 10_000)
+        },
+        in_set("o", "Ostrzałka", 1, 5_000, 4_500),
+    ];
+    order.lines_total = Some(33_500);
+    order.total = 35_000;
+    order.sets = vec![set("s-1", "Kuchnia", "Kitchen", 1_500)];
+    order
+}
+
+fn paid_body(language: &str, order: &Order) -> String {
+    order_mail(MailKind::Paid, &shop(), Some(language), order, "").body
+}
+
+#[test]
+fn a_set_is_one_row_under_the_split_lines_put_together_again() {
+    let order = set_order();
+    assert!(paid_body("pl", &order).contains(
+        "\n\n- Nóż, 3 szt. po 100,00 PLN: 300,00 PLN\n- Ostrzałka, 1 szt. po 50,00 PLN: 50,00 PLN\n\
+         Zestaw Kuchnia: -15,00 PLN\nDostawa: Kurier, 15,00 PLN\nRazem: 350,00 PLN\n"
+    ));
+    assert!(paid_body("en", &order).contains(
+        "\n\n- Nóż, 3 at 100.00 PLN each: 300.00 PLN\n- Ostrzałka, 1 at 50.00 PLN each: 50.00 PLN\n\
+         Set Kitchen: -15.00 PLN\nDelivery: Courier, 15.00 PLN\nTotal: 350.00 PLN\n"
+    ));
+}
+
+#[test]
+fn the_sets_come_before_the_code_and_one_that_took_nothing_has_no_row() {
+    // 10% off every piece after the set; the second set was emptied by the code.
+    let mut order = set_order();
+    for (line, list) in order.lines.iter_mut().zip([9_000, 10_000, 4_500]) {
+        line.list_price = Some(list);
+        line.unit_price = list * 9 / 10;
+    }
+    order.lines_total = Some(30_150);
+    order.total = 31_650;
+    order.sets.push(set("s-2", "Pusty", "Empty", 0));
+    order.code = Some(OrderCode {
+        code: "LATO10".into(),
+        percent: 10,
+        taken_off: 3_350,
+    });
+    let body = paid_body("en", &order);
+    assert!(
+        body.contains(
+            "\n\n- Nóż, 3 at 100.00 PLN each: 300.00 PLN\n- Ostrzałka, 1 at 50.00 PLN each: 50.00 PLN\n\
+             Set Kitchen: -15.00 PLN\nDiscount LATO10: -33.50 PLN\nDelivery: Courier, 15.00 PLN\n\
+             Total: 316.50 PLN\n"
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("Empty"), "{body}");
+}
+
+#[test]
+fn sets_that_do_not_add_up_leave_the_prices_paid() {
+    let mut order = set_order();
+    order.sets[0].taken_off = 1_400;
+    let body = paid_body("en", &order);
+    assert!(
+        body.contains(
+            "- Nóż, 1 at 90.00 PLN each: 90.00 PLN\n- Nóż, 2 at 100.00 PLN each: 200.00 PLN\n\
+             - Ostrzałka, 1 at 45.00 PLN each: 45.00 PLN\nDelivery: Courier, 15.00 PLN\nTotal: 350.00 PLN\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn the_fold_counts_the_rows_that_were_put_together() {
+    let mut order = set_order();
+    order.lines.truncate(2);
+    order.lines.extend((0..50).map(|i| OrderLine {
+        product_id: format!("x{i}"),
+        ..line("Śruba", 1, 100)
+    }));
+    order.sets[0].taken_off = 1_000;
+    let body = paid_body("en", &order);
+    assert!(body.contains("Nóż, 3 at"), "{body}");
+    assert!(body.contains("- further lines: 1\nSet Kitchen: -10.00 PLN\n"), "{body}");
 }
 
 #[test]

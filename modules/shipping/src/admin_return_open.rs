@@ -5,6 +5,7 @@ use shippingapi::{ReturnPieces, ReturnReason, ReturnRequest, MAX_RETURN_NOTE_BYT
 use super::return_page::return_link;
 use super::returns::{field, field_error, form, typed};
 use super::*;
+use crate::order_mail_text::money;
 use crate::returns::{checked_text, reason_text};
 use crate::returns_operator::Opened;
 
@@ -54,7 +55,12 @@ impl ShippingAdmin {
             .iter()
             .map(|l| Field {
                 default: Some("0".to_string()),
-                help: Some(format!("{} of {} bought can be returned.", l.free, l.bought)),
+                help: Some(format!(
+                    "{} of {} bought can be returned. Paid {} each.",
+                    l.free,
+                    l.bought,
+                    money(i128::from(l.unit_price), &order.currency, false)
+                )),
                 ..field(&format!("{LINE_PREFIX}{}", l.index), &l.title, FieldKind::Int)
             })
             .collect();

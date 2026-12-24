@@ -86,8 +86,8 @@ async fn an_operator_opens_a_return_for_a_customer_after_the_last_day() {
     assert_eq!(
         lines,
         [
-            ("Pan 0", "2 of 2 bought can be returned."),
-            ("Pan 1", "1 of 1 bought can be returned.")
+            ("Pan 0", "2 of 2 bought can be returned. Paid 1.00 PLN each."),
+            ("Pan 1", "1 of 1 bought can be returned. Paid 0.50 PLN each.")
         ]
     );
 
@@ -172,7 +172,10 @@ async fn only_the_free_pieces_can_be_returned() {
     let form = form_of(&a, &order).await.unwrap();
     let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
     assert_eq!(keys, ["line-0", FIELD_REASON, FIELD_NOTE], "line 1 has no free piece");
-    assert_eq!(form.fields[0].help.as_deref(), Some("1 of 2 bought can be returned."));
+    assert_eq!(
+        form.fields[0].help.as_deref(),
+        Some("1 of 2 bought can be returned. Paid 1.00 PLN each.")
+    );
     for (pieces, line, words) in [
         (&[("0", "2")][..], "line-0", "Only 1 can be returned now"),
         (&[("0", "1"), ("1", "1")], "line-1", "Only 0 can be returned now"),

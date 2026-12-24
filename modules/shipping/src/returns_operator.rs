@@ -101,6 +101,8 @@ pub(crate) struct FreeLine {
     pub(crate) title: String,
     pub(crate) bought: i64,
     pub(crate) free: i64,
+    /// What was paid for one piece, in minor units of the order's currency.
+    pub(crate) unit_price: i64,
 }
 
 /// A delivered order that a return can be opened for.
@@ -109,6 +111,7 @@ pub(crate) struct Openable {
     pub(crate) last_day: String,
     /// How many returns the order has had.
     pub(crate) returns: i64,
+    pub(crate) currency: String,
 }
 
 /// The pieces of a line of an order that no return holds.
@@ -164,6 +167,7 @@ impl Service {
                 index: l.index,
                 title: l.title,
                 bought: l.quantity,
+                unit_price: l.unit_price,
             })
             .filter(|l| l.free > 0)
             .collect();
@@ -174,6 +178,7 @@ impl Service {
             lines,
             last_day,
             returns,
+            currency: order.currency,
         })
     }
 
