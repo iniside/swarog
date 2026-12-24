@@ -96,6 +96,8 @@ async fn a_search_finds_by_town_postal_code_and_code() {
         "Sa\u{328}cz",
         "33-3",
         "333",
+        "33 3",
+        "nsa 0",
         "nsa",
         "sącz 33-3",
     ] {

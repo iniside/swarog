@@ -55,9 +55,13 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
-/// Whether each word starts the postal code, the code or a word of the town.
+/// Whether each word starts the postal code, the code or a word of the town, or the words together start a code.
 fn fits(locker: &Locker, words: &[String]) -> bool {
     let mut keys = vec![fold(&locker.postal_code), fold(&locker.code)];
+    let joined = words.concat();
+    if keys.iter().any(|key| key.starts_with(&joined)) {
+        return true;
+    }
     keys.extend(locker.city.split_whitespace().map(fold));
     words.iter().all(|word| keys.iter().any(|key| key.starts_with(word)))
 }
