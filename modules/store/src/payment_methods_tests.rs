@@ -21,10 +21,10 @@ use crate::reconcile::queue_reconcile_on;
 use crate::tests::{decl, drop_database, id_of, own_database, unique};
 use crate::{FakeAction, FakeProvider, HostedPage, Service, WebhookOutcome, FAKE};
 
-const PLAIN: &str = "plain";
+pub(crate) const PLAIN: &str = "plain";
 
 /// The fake provider with a record of the calls it gets. As `plain` it can restrict no session.
-struct Watched {
+pub(crate) struct Watched {
     fake: Arc<FakeProvider>,
     name: &'static str,
     calls: Mutex<Vec<String>>,
@@ -111,24 +111,24 @@ impl WebhookSink for Captured {
 }
 
 /// A store in a database of its own, since a switch is one for the whole shop.
-struct Kit {
+pub(crate) struct Kit {
     shared: PgPool,
     database: String,
-    pool: PgPool,
-    wired: Wired,
-    fake: Arc<FakeProvider>,
+    pub(crate) pool: PgPool,
+    pub(crate) wired: Wired,
+    pub(crate) fake: Arc<FakeProvider>,
     watched: Arc<Watched>,
     sent: Arc<Captured>,
 }
 
-struct Placed {
+pub(crate) struct Placed {
     who: Identity,
-    id: String,
+    pub(crate) id: String,
 }
 
 impl Kit {
     /// With the switch still off.
-    async fn new() -> Option<Kit> {
+    pub(crate) async fn new() -> Option<Kit> {
         let shared = test_pool().await?;
         let (database, pool) = own_database(&shared).await;
         // Only `migrate` runs, so the address the plane would listen at is never used.
@@ -150,7 +150,7 @@ impl Kit {
         })
     }
 
-    async fn switched_on() -> Option<Kit> {
+    pub(crate) async fn switched_on() -> Option<Kit> {
         let k = Kit::new().await?;
         assert_eq!(
             k.svc().save_method_choice(FAKE, 0, true, "tester").await.unwrap(),
@@ -159,11 +159,11 @@ impl Kit {
         Some(k)
     }
 
-    fn svc(&self) -> &Arc<Service> {
+    pub(crate) fn svc(&self) -> &Arc<Service> {
         &self.wired.svc
     }
 
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         drop(self.wired);
         drop_database(&self.shared, &self.database, self.pool).await;
     }
@@ -188,7 +188,7 @@ impl Kit {
         Placed { who, id: made.id }
     }
 
-    async fn placed(&self) -> Placed {
+    pub(crate) async fn placed(&self) -> Placed {
         self.placed_for(5_000, "PLN").await
     }
 
@@ -204,7 +204,7 @@ impl Kit {
             .await
     }
 
-    async fn press(&self, p: &Placed, method: Option<&str>) -> Result<CheckoutSession, Error> {
+    pub(crate) async fn press(&self, p: &Placed, method: Option<&str>) -> Result<CheckoutSession, Error> {
         self.press_at(p, FAKE, method).await
     }
 
@@ -237,13 +237,13 @@ impl Kit {
     }
 
     /// The customer pays at the fake's page; the webhook is kept, not delivered.
-    async fn pay(&self, session: &CheckoutSession) -> SignedWebhook {
+    pub(crate) async fn pay(&self, session: &CheckoutSession) -> SignedWebhook {
         let id = session_id(&session.redirect_url);
         self.fake.hosted_page(&id, FakeAction::Pay).await.unwrap();
         self.sent.0.lock().unwrap().pop().expect("the paid webhook")
     }
 
-    async fn deliver(&self, hook: &SignedWebhook) {
+    pub(crate) async fn deliver(&self, hook: &SignedWebhook) {
         let outcome = self
             .svc()
             .ingest_webhook(FAKE, &hook.headers, &hook.body)
@@ -276,7 +276,7 @@ impl Kit {
     }
 }
 
-fn watch(svc: &Service, fake: &Arc<FakeProvider>, name: &'static str) -> Arc<Watched> {
+pub(crate) fn watch(svc: &Service, fake: &Arc<FakeProvider>, name: &'static str) -> Arc<Watched> {
     let watched = Arc::new(Watched {
         fake: fake.clone(),
         name,

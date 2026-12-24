@@ -1,5 +1,5 @@
 //! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods,
-//! Promo codes, Product sets and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
+//! Promo codes, Product sets and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,7 +17,9 @@ use opsapi::{Error, Status};
 use sealing::Kek;
 use storeapi::SOURCE_OWN;
 
+use crate::code_with_sets::SettingSaved;
 use crate::fake::{FakeProvider, FAKE};
+use crate::payment_methods::Method;
 use crate::providers::stripe::{StripeProvider, STRIPE};
 use crate::secrets::{self, FAKE_WEBHOOK_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET};
 use crate::service::{internal, Service};
@@ -28,6 +30,8 @@ use crate::{arm_fake, arm_stripe, SECRETS_KEK_ENV};
 mod delivery;
 #[path = "admin_families.rs"]
 mod families;
+#[path = "admin_methods.rs"]
+mod methods;
 #[path = "admin_orders.rs"]
 mod orders;
 #[path = "admin_products.rs"]
@@ -41,6 +45,7 @@ mod sets;
 use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
+use methods::{method_actions, method_label, CHANGE_METHOD_CHOICE, METHOD_CHOICES};
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
 use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
@@ -378,7 +383,7 @@ pub(crate) fn manifest() -> Manifest {
                 "Payment providers",
                 "Registered payment providers and their write-only secrets.",
                 Vec::new(),
-                &[FAKE_PROVIDER, FAKE_SECRET, STRIPE_PROVIDER],
+                &[FAKE_PROVIDER, FAKE_SECRET, STRIPE_PROVIDER, METHOD_CHOICES],
                 &[],
             ),
         ],
@@ -452,6 +457,15 @@ pub(crate) fn manifest() -> Manifest {
                     Point::Page(PROVIDERS_PAGE.to_string()),
                     30,
                     "Stripe (test mode)",
+                )
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(
+                    METHOD_CHOICES,
+                    Point::Page(PROVIDERS_PAGE.to_string()),
+                    40,
+                    "Card or BLIK",
                 )
             },
         ],
@@ -538,6 +552,7 @@ pub(crate) fn manifest() -> Manifest {
         .chain(delivery_actions())
         .chain(promo_actions())
         .chain(set_actions())
+        .chain(method_actions())
         .chain(refund_actions())
         .collect(),
         search: Vec::new(),
@@ -767,6 +782,7 @@ impl Provider for StoreAdmin {
             FAKE_PROVIDER => self.fake_provider().await,
             FAKE_SECRET => self.fake_secret().await,
             STRIPE_PROVIDER => self.stripe_provider().await,
+            METHOD_CHOICES => self.method_choices().await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -804,6 +820,7 @@ impl Provider for StoreAdmin {
             NEW_SET => self.new_set(&req).await,
             EDIT_SET => self.edit_set(&req).await,
             CHANGE_SETTING => self.change_setting(&req).await,
+            CHANGE_METHOD_CHOICE => self.change_method_choice(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
@@ -818,6 +835,7 @@ impl Provider for StoreAdmin {
             EDIT_PROMO => self.promo_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_SET => self.set_edit_form(req.item.as_deref()).await.map(Then::Form),
             CHANGE_SETTING => self.setting_change_form(req.item.as_deref()).await.map(Then::Form),
+            CHANGE_METHOD_CHOICE => self.method_choice_form(req.item.as_deref()).await.map(Then::Form),
             REFUND_AMOUNT => self.refund_amount_form(req.item.as_deref()).await.map(Then::Form),
             SETTLE_PROBLEMS => self
                 .settle_problems_form(order_item(req.item.as_deref())?)

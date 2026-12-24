@@ -143,10 +143,6 @@ impl Service {
 
     /// Switches the choice of a method at the provider on or off if the switch is still at the revision `expected`,
     /// 0 for one never saved. A provider that is not set up or cannot restrict a session has no switch.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no caller outside the tests until the admin saves the switch")
-    )]
     pub(crate) async fn save_method_choice(
         &self,
         provider: &str,
@@ -179,4 +175,4 @@ impl Service {
 
 #[cfg(test)]
 #[path = "payment_methods_tests.rs"]
-mod tests;
+pub(crate) mod tests;

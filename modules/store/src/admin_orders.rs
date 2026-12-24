@@ -125,7 +125,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        ARRAY(SELECT to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM store.order_attention a \
               WHERE a.order_id = o.id ORDER BY a.since, a.reason) AS sinces, \
        EXISTS (SELECT 1 FROM store.payment_mismatches m WHERE m.order_id = o.id) AS has_mismatch, \
-       n.number, d.name_en AS delivery_name, d.price AS delivery_price, \
+       pm.method AS paid_method, n.number, d.name_en AS delivery_name, d.price AS delivery_price, \
        sc.choice, to_char(sc.chosen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS chosen_at, \
        (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id) AS lines_total, \
        CASE WHEN o.state = 'pending' AND o.expires_at > now() \
@@ -157,6 +157,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
   LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
   LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
+  LEFT JOIN store.payment_methods pm ON pm.provider = o.paid_provider AND pm.payment_ref = o.payment_ref \
  WHERE CASE $1 WHEN 'attention' THEN EXISTS (SELECT 1 FROM store.order_attention a WHERE a.order_id = o.id) \
                WHEN 'closed' THEN o.state IN ('refunded', 'chargeback', 'cancelled') \
                ELSE o.state = $1 END \
@@ -180,6 +181,8 @@ struct OrderRow {
     reasons: Vec<String>,
     sinces: Vec<String>,
     has_mismatch: bool,
+    /// How the order was paid, as the provider told it.
+    paid_method: Option<String>,
     number: Option<String>,
     delivery_name: Option<String>,
     delivery_price: Option<i64>,
@@ -596,6 +599,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         reasons,
         sinces,
         has_mismatch,
+        paid_method,
         number,
         delivery_name,
         delivery_price,
@@ -694,8 +698,12 @@ fn order_item_row(r: OrderRow) -> QueueItem {
             id: id.clone(),
         });
     }
+    let method = paid_method.as_deref().and_then(method_label);
     let payment = match payment {
-        Some(paid) => text(CellKind::Ref, paid),
+        Some(paid) => Cell {
+            more: Vec::from_iter(method.map(|m| text(CellKind::Text, format!("paid by {m}")))),
+            ..text(CellKind::Ref, paid)
+        },
         None if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
         None => text(CellKind::Text, "no payment"),
     };

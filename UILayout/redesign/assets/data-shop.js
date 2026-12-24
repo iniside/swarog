@@ -28,7 +28,7 @@ DATA.shop = (() => {
 { id: "o-7a90", user: "Volkhv", source: "own", state: "paid", total: 10000, currency: CUR, provider: "fake", ref: "pay_fk_77c3", at: "2026-12-20 09:12", choice: "wait", chosenAt: "2026-12-20 11:40", attention: [{ reason: "out_of_stock", since: "2026-12-20 09:12" }] },
 { id: "o-79e4", user: "MiraVoss", source: "erp", state: "paid", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_5b2e", at: "2026-12-19 22:48", attention: [{ reason: "paid_after_cancel", since: "2026-12-19 23:31" }] },
 { id: "o-79a0", user: "kestrel", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-19 16:02", attention: [{ reason: "payment_mismatch", since: "2026-12-19 16:09" }] },
-{ id: "o-78a7", user: "Volkhv", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_41dd", at: "2026-12-18 13:30", attention: [{ reason: "refund_failed", since: "2026-12-19 08:00" }] },
+{ id: "o-78a7", user: "Volkhv", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_41dd", method: "BLIK", at: "2026-12-18 13:30", attention: [{ reason: "refund_failed", since: "2026-12-19 08:00" }] },
 { id: "o-7955", user: "NightOwl_77", source: "erp", state: "refunded", total: 8900, currency: CUR, provider: "fake", ref: "pay_fk_3f09", at: "2026-12-17 10:14", attention: [] },
 { id: "o-78f2", user: "Volkhv", source: "erp", state: "chargeback", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_2c71", at: "2026-12-16 20:50", attention: [] },
   ];
@@ -45,7 +45,7 @@ DATA.shop = (() => {
   // The mismatch refund after it was verified: shown when the page is opened with ?stage=after.
   const mismatchRefund = { provider: "fake", ref: "pay_fk_c409", order: "o-79a0", amount: 38900, currency: CUR, state: "done", at: "2026-12-20 18:52", err: "" };
   const providers = [
-{ name: "fake", label: "Fake payment provider", registered: true, secretSet: true, secretNote: "HMAC key that signs the fake provider's webhooks", webhook: "/store/webhooks/fake", inbox: 1204, lastEvent: "2026-12-20 17:41", sessions: 38 },
+{ name: "fake", label: "Fake payment provider", restricts: true, registered: true, secretSet: true, secretNote: "HMAC key that signs the fake provider's webhooks", webhook: "/store/webhooks/fake", inbox: 1204, lastEvent: "2026-12-20 17:41", sessions: 38 },
 { name: "stripe", label: "Stripe (test mode)", registered: true, secretSet: true, webhook: "/store/webhooks/stripe", inbox: 86, lastEvent: "2026-12-20 16:58", sessions: 12,
   secretNote: "Stripe test-mode keys, stored sealed and never shown back. The provider is registered once both are set; leave a field empty to keep its stored value",
   fields: ["Secret key (sk_test_…)", "Webhook signing secret (whsec_…)"] },

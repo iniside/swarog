@@ -120,7 +120,7 @@ render: () => {
         cols: [{ label: "Order" }, { label: "User" }, { label: "State" }, { label: "Needs attention" }, { label: "Total", num: true }, { label: "Payment" }, { label: "Created" }, { label: "" }],
         rows: list.map(o => [mono(o.id), UI.userCell(o.user), badge(o.state, orderTone[o.state]),
           o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + sub("since " + a.since)).join("") + (o.choice ? badge(choiceLabel(o), "info") + sub("chosen " + o.chosenAt) : "") || dash,
-          `<span class="mono">${m(o.total, o.currency)}</span>`, o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
+          `<span class="mono">${m(o.total, o.currency)}</span>`, o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` + (o.method ? sub("paid by " + o.method) : "") : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
           dim(o.at), ordActions(o)]),
         total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) + waitNote });
   const mp = panel({ c: pg("store", "DataTable"), flush: true, title: "Payment mismatches", meta: String(mism.length),
@@ -150,7 +150,14 @@ render: () => {
           : secretField({ label: "Webhook secret", set, help: p.secretNote + ". It is stored sealed and never shown back; enter a new value to replace it." + (set ? "" : " Without it the provider stays unregistered and checkout cannot take payment.") })}</div>` });
   }).join("");
   const sw = `<div class="banner info">${icon("info")} Secret state: <b>${unset ? "not set" : "set"}</b>. <a href="store-providers.html${unset ? "" : "?secret=unset"}" style="margin-left:8px">Show ${unset ? "set" : "not set"}</a></div>`;
-  return P.head("Payment providers", "Registered payment providers and their write-only secrets.", "") + sw + `<div class="stack" style="margin-top:12px">${cards}</div>`;
+  // The fake provider can restrict a payment to one method, so it alone has a switch here.
+  const choices = panel({ c: pg("store", "DataTable"), flush: true, title: "Card or BLIK",
+    body: `<div class="banner warn">${icon("alert")} Turn the choice on only after every store process runs this version and you have made a test payment with card and with BLIK at the provider. An older store process ignores the method.</div>` + table({ pager: false,
+      cols: [{ label: "Provider" }, { label: "Choice" }, { label: "Methods" }, { label: "" }],
+      rows: S.providers.map(p => p.restricts
+        ? [mono(p.name), badge("off", ""), "card, BLIK", `<span class="row" style="justify-content:flex-end"><button class="btn sm" onclick="UI.toast('Card or BLIK form…','info')">${icon("edit")} Turn on or off…</button></span>`]
+        : [mono(p.name), dash, "cannot restrict a payment to one method; its own page offers what its account has on", ""]) }) });
+  return P.head("Payment providers", "Registered payment providers and their write-only secrets.", "") + sw + `<div class="stack" style="margin-top:12px">${cards}${choices}</div>`;
 },
   };
 
