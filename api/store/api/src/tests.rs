@@ -185,7 +185,7 @@ fn a_line_without_a_list_price_is_that_of_an_older_store_or_of_an_order_without_
         "quantity": 2, "unit_price": 4_999,
     });
     let line: OrderLine = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(line.list_price, None);
+    assert_eq!((line.list_price, &line.set, line.price_before_set), (None, &None, None));
     assert_eq!(serde_json::to_value(line).unwrap(), wire);
 }
 
@@ -566,6 +566,8 @@ fn wire_types_round_trip() {
             quantity: 2,
             unit_price: 4_999,
             list_price: Some(5_554),
+            set: Some("s1".into()),
+            price_before_set: Some(6_171),
         }],
         attention: vec![
             Attention {
@@ -591,6 +593,13 @@ fn wire_types_round_trip() {
             percent: 10,
             taken_off: 1_110,
         }),
+        sets: vec![OrderSet {
+            id: "s1".into(),
+            name: both("Zestaw", "Set"),
+            percent: 10,
+            times: 1,
+            taken_off: 1_234,
+        }],
         stock_choice: Some(StockChoice {
             decision: StockDecision::Wait,
             chosen_at: "2026-12-20T00:09:00Z".into(),
@@ -660,7 +669,7 @@ fn an_order_of_an_older_store_reads_without_the_later_fields() {
     assert_eq!((&order.paid_at, &order.paid_provider), (&None, &None));
     assert_eq!((&order.cancelled_at, &order.refund_requested_at), (&None, &None));
     assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
-    assert_eq!(order.code, None);
+    assert_eq!((&order.code, order.sets.len()), (&None, 0));
     assert_eq!((&order.stock_choice, order.mismatched_payments.len()), (&None, 0));
     assert_eq!(order.open_stock_choices, None);
     assert_eq!(

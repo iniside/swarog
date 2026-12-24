@@ -19,7 +19,7 @@ pub(crate) struct Service {
     pub(crate) auto_refund_after: Option<Duration>,
     pub(crate) return_origins: RwLock<ReturnOrigins>,
     pub(crate) listing_reads: Arc<Semaphore>,
-    /// The smallest total of an order with a promo code, in minor units.
+    /// The smallest total of an order with a promo code or a product set, in minor units.
     pub(crate) smallest_payable: i64,
 }
 

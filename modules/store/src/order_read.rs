@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use opsapi::{Error, Identity};
+use sqlx::types::Json;
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderState,
+    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderSet, OrderState,
     ProductKind, StockChoice,
 };
 
@@ -24,7 +25,8 @@ macro_rules! ts {
 }
 
 // `payable_until` is told only while `begin_payment` would take the order. The refund job is matched by
-// the payment that paid the order: the refund of a mismatched payment is a job of the same order.
+// the payment that paid the order: the refund of a mismatched payment is a job of the same order. The sets
+// are in the order `set_rule` applies them.
 const ORDERS_SQL: &str = concat!(
     "SELECT o.id, o.user_id, o.source, o.state, o.currency, o.total, ",
     ts!("o.created_at"),
@@ -53,7 +55,12 @@ const ORDERS_SQL: &str = concat!(
     ts!("cb.created_at"),
     " AS charged_back_at, \
        (SELECT sum(p.lines_amount + p.delivery_amount)::bigint FROM store.partial_refunds p \
-         WHERE p.order_id = o.id AND p.state = 'done') AS refunded_in_parts \
+         WHERE p.order_id = o.id AND p.state = 'done') AS refunded_in_parts, \
+       (SELECT json_agg(json_build_object('id', os.set_id, \
+                                          'name', json_build_object('pl', os.name_pl, 'en', os.name_en), \
+                                          'percent', os.percent, 'times', os.times, 'taken_off', os.taken_off) \
+                        ORDER BY os.percent DESC, os.set_id COLLATE \"C\") \
+          FROM store.order_sets os WHERE os.order_id = o.id) AS sets \
        FROM store.orders o \
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
@@ -85,9 +92,11 @@ const ATTENTION_SQL: &str = concat!(
 );
 
 const LINES_SQL: &str = "\
-SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price \
+SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price, \
+       s.set_id, s.list_price AS price_before_set \
   FROM store.order_lines l \
   LEFT JOIN store.order_line_list_prices p ON p.order_id = l.order_id AND p.idx = l.idx \
+  LEFT JOIN store.order_line_sets s ON s.order_id = l.order_id AND s.idx = l.idx \
  WHERE l.order_id = ANY ($1) ORDER BY l.order_id, l.idx";
 
 #[derive(sqlx::FromRow)]
@@ -122,9 +131,23 @@ struct OrderRow {
     refunded_at: Option<String>,
     charged_back_at: Option<String>,
     refunded_in_parts: Option<i64>,
+    sets: Option<Json<Vec<OrderSet>>>,
 }
 
-type LineRow = (String, i32, String, String, String, String, i64, i64, Option<i64>);
+#[derive(sqlx::FromRow)]
+struct LineRow {
+    order_id: String,
+    idx: i32,
+    product_id: String,
+    kind: String,
+    external_ref: String,
+    title: String,
+    quantity: i64,
+    unit_price: i64,
+    list_price: Option<i64>,
+    set_id: Option<String>,
+    price_before_set: Option<i64>,
+}
 
 fn parse_state(s: &str) -> Result<OrderState, Error> {
     Ok(match s {
@@ -171,17 +194,15 @@ pub(crate) async fn event_lines_on(
     Ok(line_rows_on(conn, &[order_id])
         .await?
         .into_iter()
-        .map(
-            |(_, idx, product_id, kind, external_ref, _, quantity, unit_price, _)| storeevents::Line {
-                index: idx as u32,
-                product_id,
-                kind,
-                source: source.to_owned(),
-                external_ref,
-                quantity,
-                unit_price,
-            },
-        )
+        .map(|l| storeevents::Line {
+            index: l.idx as u32,
+            product_id: l.product_id,
+            kind: l.kind,
+            source: source.to_owned(),
+            external_ref: l.external_ref,
+            quantity: l.quantity,
+            unit_price: l.unit_price,
+        })
         .collect())
 }
 
@@ -193,18 +214,18 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
         .await
         .map_err(internal)?;
     let mut lines: HashMap<String, Vec<OrderLine>> = HashMap::new();
-    for (order_id, idx, product_id, kind, external_ref, title, quantity, unit_price, list_price) in
-        line_rows_on(conn, order_ids).await?
-    {
-        lines.entry(order_id).or_default().push(OrderLine {
-            index: idx as u32,
-            product_id,
-            kind: parse_kind(&kind)?,
-            external_ref,
-            title,
-            quantity,
-            unit_price,
-            list_price,
+    for l in line_rows_on(conn, order_ids).await? {
+        lines.entry(l.order_id).or_default().push(OrderLine {
+            index: l.idx as u32,
+            product_id: l.product_id,
+            kind: parse_kind(&l.kind)?,
+            external_ref: l.external_ref,
+            title: l.title,
+            quantity: l.quantity,
+            unit_price: l.unit_price,
+            list_price: l.list_price,
+            set: l.set_id,
+            price_before_set: l.price_before_set,
         });
     }
     let flags: Vec<(String, String, String)> = sqlx::query_as(ATTENTION_SQL)
@@ -282,6 +303,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             charged_back_at: row.charged_back_at,
             refunded_in_parts: row.refunded_in_parts,
             code,
+            sets: row.sets.map(|sets| sets.0).unwrap_or_default(),
             stock_choice,
             open_stock_choices,
             mismatched_payments,

@@ -182,6 +182,41 @@ async fn a_return_is_worth_what_was_paid_with_the_promo_code() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_piece_of_a_split_line_is_worth_what_was_paid_for_it() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let owner = user();
+    // Three pieces of one product, the first of them in a set, and the other part of the set.
+    for (index, worth) in [(0, 90), (1, 100)] {
+        let order = delivered(&k, &owner).await;
+        let mut o = bought(&order, &owner);
+        let mut in_set = o.lines[0].clone();
+        in_set.quantity = 1;
+        in_set.unit_price = 90;
+        in_set.set = Some("s1".into());
+        in_set.price_before_set = Some(100);
+        o.lines.insert(0, in_set);
+        for (at, line) in (0..).zip(&mut o.lines) {
+            line.index = at;
+        }
+        o.total = 340;
+        o.lines_total = Some(340);
+        store_has(&k, &order, Ok(o));
+        let more = ask(&k, &owner, &order, &[(0, 2)]).await.unwrap_err();
+        assert_eq!(more.status, Status::Conflict, "the set has one piece");
+        let made = ask(&k, &owner, &order, &[(index, 1)]).await.unwrap();
+        put(&pool, &made.id, "received").await;
+        let above = press_as(&k, &made.id, 1, worth + 1, 0, None).await.unwrap_err();
+        assert_eq!(above.status, Status::Invalid);
+        let whole = press_as(&k, &made.id, 1, worth, 0, None).await.unwrap();
+        assert_eq!(whole, Moved::Done { user_gone: false });
+        cleanup(&pool, &order).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_received_return_is_refunded_once_store_says_so() {
     let Some(shared) = test_pool().await else { return };
     let (database, pool) = own_database(&shared).await;

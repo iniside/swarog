@@ -27,7 +27,7 @@ use crate::promo_rule::SmallestSum;
 use crate::tests::{decl, id_of, unique, DB_LOCK};
 use crate::{PaidOutcome, Service};
 
-async fn new_code(s: &Shop, settings: &CodeSettings) -> String {
+pub(crate) async fn new_code(s: &Shop, settings: &CodeSettings) -> String {
     let code = unique("c-").to_ascii_uppercase();
     add(s.svc(), &code, settings).await;
     code
@@ -41,7 +41,7 @@ fn last_use() -> CodeSettings {
 }
 
 /// Products of one source at these prices, ten of each in stock.
-async fn products(s: &Shop, pool: &PgPool, prices: &[i64]) -> Vec<String> {
+pub(crate) async fn products(s: &Shop, pool: &PgPool, prices: &[i64]) -> Vec<String> {
     let source = unique("f");
     let mut ids = Vec::new();
     for (price, rev) in prices.iter().zip(1..) {
@@ -58,7 +58,7 @@ async fn products(s: &Shop, pool: &PgPool, prices: &[i64]) -> Vec<String> {
     ids
 }
 
-fn cart(lines: &[CartLine], code: Option<&str>, method: Option<&str>, shown_total: i64) -> CheckoutRequest {
+pub(crate) fn cart(lines: &[CartLine], code: Option<&str>, method: Option<&str>, shown_total: i64) -> CheckoutRequest {
     CheckoutRequest {
         lines: lines.to_vec(),
         code: code.map(Into::into),
@@ -73,31 +73,36 @@ fn one(s: &Shop, product: &str, code: &str) -> CheckoutRequest {
 
 const ONE: i64 = UNIT - UNIT / 10 + PRICE;
 
-async fn quote(s: &Shop, lines: &[CartLine], code: Option<&str>, method: Option<&str>) -> Result<CartQuote, Error> {
+pub(crate) async fn quote(
+    s: &Shop,
+    lines: &[CartLine],
+    code: Option<&str>,
+    method: Option<&str>,
+) -> Result<CartQuote, Error> {
     s.svc()
         .quote_cart(lines.to_vec(), code.map(Into::into), method.map(Into::into))
         .await
 }
 
 /// The status and the word of a refused checkout.
-fn refused(result: Result<Order, Error>) -> (Status, String) {
+pub(crate) fn refused(result: Result<Order, Error>) -> (Status, String) {
     let e = result.unwrap_err();
     let word = e.msg.split_once(": ").map_or("", |(word, _)| word);
     (e.status, word.to_owned())
 }
 
-fn conflict(word: &str) -> (Status, String) {
+pub(crate) fn conflict(word: &str) -> (Status, String) {
     (Status::Conflict, word.to_owned())
 }
 
-async fn pid(conn: &mut PgConnection) -> i32 {
+pub(crate) async fn pid(conn: &mut PgConnection) -> i32 {
     sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(conn)
         .await
         .unwrap()
 }
 
-async fn wait_blocked_by(pool: &PgPool, holder: i32) {
+pub(crate) async fn wait_blocked_by(pool: &PgPool, holder: i32) {
     for _ in 0..500 {
         let queued: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))")
@@ -114,7 +119,7 @@ async fn wait_blocked_by(pool: &PgPool, holder: i32) {
 }
 
 /// `second` sent while the transaction that made the order of `first` is still open, and what each got.
-async fn while_open(
+pub(crate) async fn while_open(
     s: &Shop,
     pool: &PgPool,
     first: (&Identity, &CheckoutRequest),
@@ -605,7 +610,7 @@ async fn what_was_paid_with_a_code_is_charged_told_and_refunded() {
 }
 
 /// The clients of a peer process that serves this store.
-async fn over_edge(svc: &Arc<Service>) -> (Arc<dyn Storefront>, Arc<dyn Orders>, edge::RunningServer) {
+pub(crate) async fn over_edge(svc: &Arc<Service>) -> (Arc<dyn Storefront>, Arc<dyn Orders>, edge::RunningServer) {
     let ca = edge::DevCA::generate().unwrap();
     let mut server = edge::Server::new();
     storerpc::storefront_rpc::register_server(&mut server, svc.clone());

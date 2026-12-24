@@ -307,6 +307,37 @@ fn queue_catalog(odoo: &OdooDouble) {
 }
 
 #[tokio::test]
+async fn one_product_at_two_prices_is_two_lines_of_the_sales_order() {
+    let odoo = OdooDouble::start().await;
+    queue_catalog(&odoo);
+    odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
+    odoo.reply("res.partner", "write", 200, json!(true));
+    odoo.reply("sale.order", "create", 200, json!([42]));
+    odoo.reply(
+        "sale.order",
+        "search_read",
+        200,
+        json!([{"id": 42, "currency_id": [1, "PLN"]}]),
+    );
+    let mut split = order("PLN");
+    split.lines[1] = OrderLine {
+        external_ref: "FURN_0001".into(),
+        quantity: 1,
+        unit_price: 4_050,
+    };
+    odoo.odoo().create_sales_order(&split).await.unwrap();
+    let seen = odoo.seen();
+    let create = seen.iter().find(|r| r.path == "/json/2/sale.order/create").unwrap();
+    assert_eq!(
+        create.body["vals_list"][0]["order_line"],
+        json!([
+            [0, 0, {"product_id": 21, "product_uom_qty": 2, "price_unit": 45.0}],
+            [0, 0, {"product_id": 21, "product_uom_qty": 1, "price_unit": 40.5}],
+        ])
+    );
+}
+
+#[tokio::test]
 async fn a_retried_create_reuses_the_order_partner_and_writes_the_current_address() {
     let odoo = OdooDouble::start().await;
     queue_catalog(&odoo);

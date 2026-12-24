@@ -1,6 +1,9 @@
 use storeapi::{MAX_CART_LINES, MAX_LINE_QUANTITY, MAX_PRICE};
 
-use super::{price, smallest_payable, unit_price, ListLine, PricedLine, PromoCode, Refusal, SmallestSum};
+use super::{smallest_payable, unit_price, ListLine, Priced, PromoCode, Refusal, SmallestSum};
+use crate::cart_rule::price_cart;
+use crate::code_with_sets::CodeWithSets;
+use crate::set_rule::Cart;
 
 fn code(percent: i32) -> PromoCode {
     PromoCode {
@@ -16,6 +19,32 @@ fn line(product_id: &str, quantity: i64, list_price: i64) -> ListLine<'_> {
         product_id,
         quantity,
         list_price,
+    }
+}
+
+/// A cart without a set.
+fn price(
+    lines: &[ListLine<'_>],
+    currency: &str,
+    code: &PromoCode,
+    delivery: Option<i64>,
+    smallest_payable: i64,
+) -> Result<Priced, Refusal> {
+    let cart = Cart {
+        lines,
+        sets: &[],
+        delivery,
+        smallest_payable,
+        most_lines: MAX_CART_LINES,
+    };
+    let priced = price_cart(&cart, currency, CodeWithSets::Both, Some(code));
+    match priced.refusal {
+        Some(refusal) => Err(refusal),
+        None => Ok(Priced {
+            unit_prices: priced.lines.iter().flatten().map(|p| p.unit_price).collect(),
+            products_total: priced.products_total,
+            taken_off: priced.taken_off,
+        }),
     }
 }
 
@@ -53,7 +82,7 @@ fn a_discount_rounds_to_the_nearest_minor_unit_halves_up_and_leaves_one() {
 }
 
 #[test]
-fn each_line_keeps_its_list_price_and_the_sums_agree() {
+fn each_line_has_its_unit_price_and_the_sums_agree() {
     let only = PromoCode {
         covered: Some(vec!["a".into(), "c".into()]),
         ..code(15)
@@ -65,11 +94,7 @@ fn each_line_keeps_its_list_price_and_the_sums_agree() {
         line("c", 1, 0),
     ];
     let priced = price(&lines, "PLN", &only, Some(990), 200).unwrap();
-    let kept = |list_price, unit_price| PricedLine { list_price, unit_price };
-    assert_eq!(
-        priced.lines,
-        [kept(333, 283), kept(1_000, 1_000), kept(333, 283), kept(0, 0)]
-    );
+    assert_eq!(priced.unit_prices, [283, 1_000, 283, 0]);
     assert_eq!((priced.products_total, priced.taken_off), (3_132, 200));
     let listed: i64 = lines.iter().map(|l| l.list_price * l.quantity).sum();
     assert_eq!(listed - priced.taken_off, priced.products_total);

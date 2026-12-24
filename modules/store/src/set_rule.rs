@@ -23,7 +23,8 @@ pub(crate) struct Cart<'a> {
     pub(crate) lines: &'a [ListLine<'a>],
     /// In any order.
     pub(crate) sets: &'a [ProductSet],
-    /// As in [`crate::promo_rule::price`].
+    /// What the order pays for delivery, 0 when it is free or there is none to choose, and `None` while no
+    /// method is chosen: the smallest payable amount is then not judged.
     pub(crate) delivery: Option<i64>,
     pub(crate) smallest_payable: i64,
     /// The most lines the order may have once the pieces of a line are split by price.

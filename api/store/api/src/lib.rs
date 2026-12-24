@@ -139,6 +139,11 @@ pub struct Attention {
 /// One line of an order, priced when the checkout started. `unit_price` is what the customer pays for a
 /// piece. `list_price` is its price without the promo code: every line of an order with a `code` has it,
 /// also one the code takes nothing off, and no other line does.
+///
+/// `set` is the `OrderSet::id` of the product set the pieces are in, and `price_before_set` the shop's price
+/// of a piece before it: both are there or none. What the set took off a piece is `price_before_set` less
+/// `list_price`, or less `unit_price` without a `list_price`. Pieces of one asked line that differ in set or
+/// price are neighbouring lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderLine {
     pub index: u32,
@@ -150,6 +155,10 @@ pub struct OrderLine {
     pub unit_price: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_price: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_before_set: Option<i64>,
 }
 
 /// The promo code an order was made with, in capitals, as it was then: a later change of the code
@@ -162,12 +171,25 @@ pub struct OrderCode {
     pub taken_off: i64,
 }
 
+/// A product set the order was made with `times` times, as it was then: a later change of the set changes no
+/// order. `taken_off` is what it took off the shop's prices, without the code, in minor units of the order's
+/// currency; it can be 0 when the code took a piece out of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderSet {
+    pub id: String,
+    pub name: LocalText,
+    pub percent: i64,
+    pub times: i64,
+    pub taken_off: i64,
+}
+
 /// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the amount
 /// due: the sum of the lines plus the price of the delivery.
 ///
 /// `number` is a short readable name of the order for people; an order without one is named by `id`.
 /// `lines_total` is the sum of the lines at their `unit_price`; `code`, absent for an order without a promo
-/// code and from an older store, tells what is already taken off it. `delivery` is absent for an order made without a method.
+/// code and from an older store, tells what is already taken off it, and so do `sets`, the product sets it was
+/// made with in the order they were applied, absent when there is none. `delivery` is absent for an order made without a method.
 /// `payable_until` (RFC 3339) is set only while the order can still be paid.
 ///
 /// The times of what happened to the order are RFC 3339 and absent while it did not happen. They are
@@ -216,6 +238,8 @@ pub struct Order {
     pub refunded_in_parts: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<OrderCode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<OrderSet>,
     /// What the customer chose while the paid order lacked stock; absent while they chose nothing. It stays
     /// after the order was refunded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,6 +490,9 @@ pub trait Storefront: Send + Sync {
     /// else it is `Status::Conflict` with `CHECKOUT_TOTAL_CHANGED`. A refused checkout makes no order and
     /// holds no stock.
     ///
+    /// The product sets in force that the cart has whole lower the prices, as in `quote_cart`. An asked line
+    /// whose pieces then cost different amounts is neighbouring lines of the order.
+    ///
     /// `code` is a promo code, compared without case. It is judged again here, whatever a quote said, and
     /// lowers the `unit_price` of the lines it applies to. One that does not apply is `Status::Conflict`
     /// whose message starts with its `CODE_*` word; the order is never made at the full price instead. A
@@ -475,7 +502,7 @@ pub trait Storefront: Send + Sync {
     ///
     /// `idempotency_key` is required and scoped to the caller: a replay with the same lines, delivery
     /// method and code returns the original order, whatever its `shown_total` and whatever changed
-    /// since; the same key with other lines, another method, or another code, none included, is
+    /// since; neighbouring lines of one product count as one line. The same key with other lines, another method, or another code, none included, is
     /// `Status::Conflict` with `CHECKOUT_KEY_USED`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]

@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use opsapi::Error;
 use serde::Deserialize;
-use sqlx::types::Json;
-use sqlx::PgExecutor;
 
 use crate::catalog::is_uuid_text;
 use crate::code_with_sets::CodeWithSets;
@@ -132,8 +130,6 @@ macro_rules! in_force {
     };
 }
 pub(crate) use in_force;
-
-const IN_FORCE_SQL: &str = concat!("SELECT ", in_force!());
 
 /// All an operator sets on a set.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,16 +263,6 @@ impl From<SetRow> for ProductSet {
             parts: parts.into_values().collect(),
         }
     }
-}
-
-/// The sets in force that a cart of these products may have whole, for [`crate::cart_rule`].
-pub(crate) async fn sets_in_force(on: impl PgExecutor<'_>, products: &[String]) -> Result<InForce, Error> {
-    let Json(read): Json<InForceJson> = sqlx::query_scalar(IN_FORCE_SQL)
-        .bind(products)
-        .fetch_one(on)
-        .await
-        .map_err(internal)?;
-    read.try_into()
 }
 
 impl Service {

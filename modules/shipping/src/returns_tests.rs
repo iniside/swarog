@@ -22,6 +22,8 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         quantity,
         unit_price,
         list_price: None,
+        set: None,
+        price_before_set: None,
     };
     Order {
         id: order_id.into(),
@@ -45,6 +47,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         charged_back_at: None,
         refunded_in_parts: None,
         code: None,
+        sets: Vec::new(),
         stock_choice: None,
         open_stock_choices: None,
         mismatched_payments: Vec::new(),

@@ -1,10 +1,11 @@
 use std::time::Duration;
 
-use opsapi::Status;
-use sqlx::PgPool;
+use opsapi::{Error, Status};
+use sqlx::types::Json;
+use sqlx::{PgExecutor, PgPool};
 use testdb::test_pool;
 
-use super::{sets_in_force, SetSaved, SetSettings, MAX_SET_NAME_BYTES, MAX_SET_PRODUCTS, MAX_SET_TEXT_BYTES};
+use super::{InForce, InForceJson, SetSaved, SetSettings, MAX_SET_NAME_BYTES, MAX_SET_PRODUCTS, MAX_SET_TEXT_BYTES};
 use crate::tests::{decl, drop_database, id_of, own_database, service};
 use crate::Service;
 
@@ -32,6 +33,16 @@ pub(crate) async fn add(svc: &Service, settings: &SetSettings) -> String {
         SetSaved::Saved(id) => id,
         other => panic!("not saved: {other:?}"),
     }
+}
+
+/// What a cart of these products reads.
+pub(crate) async fn sets_in_force(on: impl PgExecutor<'_>, products: &[String]) -> Result<InForce, Error> {
+    let read: Json<InForceJson> = sqlx::query_scalar(concat!("SELECT ", in_force!()))
+        .bind(products)
+        .fetch_one(on)
+        .await
+        .unwrap();
+    read.0.try_into()
 }
 
 async fn products(svc: &Service, pool: &PgPool, refs: &[&str]) -> Vec<String> {

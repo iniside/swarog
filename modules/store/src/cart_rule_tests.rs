@@ -4,7 +4,7 @@ use storeapi::MAX_CART_LINES;
 
 use super::{price_cart, PricedCart};
 use crate::code_with_sets::CodeWithSets::{self, Both, CheapestPiece, DearestPiece, OneOfThem};
-use crate::promo_rule::{self, ListLine, PromoCode, Refusal, SmallestSum};
+use crate::promo_rule::{ListLine, PromoCode, Refusal, SmallestSum};
 use crate::set_rule::tests::{line, permutations, set};
 use crate::set_rule::{Cart, ProductSet};
 
@@ -258,16 +258,18 @@ fn a_piece_the_set_makes_as_cheap_leaves_the_code_out() {
 fn without_a_set_in_the_cart_every_setting_prices_the_code_alone() {
     let sets = [set("s", 50, &[&["knife"], &["sharpener"]])];
     let lines = [line("knife", 3, 999), line("board", 2, 1_000), line("knife", 1, 999)];
-    for code in [code(15), code_for(15, &["knife"]), code_for(15, &["other"])] {
-        let alone = promo_rule::price(&lines, "PLN", &code, Some(0), 200);
+    for (code, alone) in [
+        (code(15), Ok(([849, 850, 849], 900))),
+        (code_for(15, &["knife"]), Ok(([849, 1_000, 849], 600))),
+        (code_for(15, &["other"]), Err(Refusal::NoProduct)),
+    ] {
         for with_code in EVERY {
             let priced = price(&cart(&lines, &sets), with_code, Some(&code));
-            let whole: Vec<i64> = priced.lines.iter().map(|l| l[0].unit_price).collect();
             assert!(priced.lines.iter().all(|l| l.len() == 1));
             match &alone {
-                Ok(alone) => {
-                    assert_eq!(whole, alone.lines.iter().map(|l| l.unit_price).collect::<Vec<_>>());
-                    assert_eq!(priced.taken_off, alone.taken_off);
+                Ok((unit_prices, taken_off)) => {
+                    let whole: Vec<i64> = priced.lines.iter().map(|l| l[0].unit_price).collect();
+                    assert_eq!((whole, priced.taken_off), (unit_prices.to_vec(), *taken_off));
                 }
                 Err(refusal) => assert_eq!(priced.refusal.as_ref(), Some(refusal)),
             }

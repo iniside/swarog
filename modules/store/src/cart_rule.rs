@@ -175,7 +175,7 @@ fn lower_pieces<'a>(
         cart.delivery,
         cart.smallest_payable,
     )?;
-    let mut unit_prices = priced.lines.iter().map(|l| l.unit_price);
+    let mut unit_prices = priced.unit_prices.into_iter();
     let paid = |pieces: Vec<Pieces>| {
         let paid = pieces.into_iter().zip(&mut unit_prices);
         paid.map(|(pieces, unit_price)| PaidPieces { pieces, unit_price })

@@ -39,6 +39,7 @@ mod order_delivery;
 mod order_number;
 mod order_promo;
 mod order_read;
+mod order_sets;
 mod orders;
 mod partial_refund_calls;
 mod partial_refund_events;
@@ -471,6 +472,7 @@ impl Module for StoreModule {
             .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
             .sql(order_promo::ORDER_PROMO_TABLES_DDL)
             .sql(order_promo::ORDER_PROMO_FUNCTIONS_DDL)
+            .sql(order_sets::ORDER_SET_TABLES_DDL)
             .sql(product_sets::PRODUCT_SET_TABLES_DDL)
             .sql(product_sets::PRODUCT_SET_FUNCTIONS_DDL)
             .sql(code_with_sets::CODE_WITH_SETS_TABLES_DDL)
@@ -734,6 +736,8 @@ pub(crate) async fn arm_stripe(svc: &Service, stripe: &Arc<StripeProvider>, kek:
 mod capability_tests;
 #[cfg(test)]
 mod checkout_code_tests;
+#[cfg(test)]
+mod checkout_sets_tests;
 #[cfg(test)]
 mod delivery_goods_tests;
 #[cfg(test)]

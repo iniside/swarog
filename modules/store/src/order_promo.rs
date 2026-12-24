@@ -4,11 +4,12 @@ use opsapi::Error;
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::promo_codes::code_of;
-use crate::promo_rule::{self, ListLine, Priced, PromoCode, Refusal, SmallestSum};
+use crate::promo_rule::{PromoCode, Refusal, SmallestSum};
 use crate::service::{internal, Service};
 
 /// Written with the order and never changed: a later edit of the code changes no order. `taken_off` is
-/// the sum over the lines of quantity times `list_price` less `store.order_lines.unit_price`.
+/// the sum over the lines of quantity times `list_price` less `store.order_lines.unit_price`. `list_price` is
+/// the price before the code, that in its set for a piece in one.
 pub(crate) const ORDER_PROMO_TABLES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS store.order_promo_codes (
 	order_id  text    CONSTRAINT order_promo_codes_pkey PRIMARY KEY REFERENCES store.orders (id),
@@ -164,19 +165,20 @@ pub(crate) async fn lock_on(
     read(conn, typed, products, Some(user), true).await
 }
 
-/// Keeps the code and the list prices of an order whose lines are written, `priced` in their order.
+/// Keeps the code of an order whose lines are written, and `before`, their prices before the code in their order.
 pub(crate) async fn store_on(
     conn: &mut PgConnection,
     order_id: &str,
     code: &PromoCode,
-    priced: &Priced,
+    taken_off: i64,
+    before: &[i64],
 ) -> Result<(), Error> {
     sqlx::query(STORE_SQL)
         .bind(order_id)
         .bind(&code.code)
         .bind(code.percent)
-        .bind(priced.taken_off)
-        .bind(priced.lines.iter().map(|l| l.list_price).collect::<Vec<_>>())
+        .bind(taken_off)
+        .bind(before)
         .execute(conn)
         .await
         .map_err(internal)?;
@@ -191,17 +193,6 @@ impl Service {
         products: &[String],
     ) -> Result<Result<PromoCode, Refusal>, Error> {
         read(&self.pool, typed, products, None, false).await
-    }
-
-    /// [`promo_rule::price`] with this store's smallest payable amount: a cart priced without its sets.
-    pub(crate) fn price_with_code(
-        &self,
-        lines: &[ListLine<'_>],
-        currency: &str,
-        code: &PromoCode,
-        delivery: Option<i64>,
-    ) -> Result<Priced, Refusal> {
-        promo_rule::price(lines, currency, code, delivery, self.smallest_payable)
     }
 }
 

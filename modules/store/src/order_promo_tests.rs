@@ -5,6 +5,8 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::{lock_on, store_on};
+use crate::code_with_sets::CodeWithSets;
+use crate::product_sets::InForce;
 use crate::promo_codes::tests::{add, settings, BY};
 use crate::promo_codes::CodeSettings;
 use crate::promo_rule::{ListLine, PromoCode, Refusal};
@@ -37,7 +39,13 @@ impl Shop {
             quantity: 2,
             list_price: 1_000,
         };
-        let priced = self.svc.price_with_code(&[line], "PLN", code, Some(0)).unwrap();
+        let no_sets = InForce {
+            sets: Vec::new(),
+            with_code: CodeWithSets::Both,
+        };
+        let lines = [line];
+        let priced = self.svc.price_cart(&lines, "PLN", &no_sets, Some(code), Some(0));
+        assert_eq!(priced.refusal, None);
         let id: String = sqlx::query_scalar(
             "INSERT INTO store.orders (id, user_id, idempotency_key, source, state, currency, total, expires_at) \
              VALUES (gen_random_uuid()::text, $1, gen_random_uuid()::text, 'feed', $2, 'PLN', $3, now()) RETURNING id",
@@ -54,11 +62,11 @@ impl Shop {
         )
         .bind(&id)
         .bind(&self.product)
-        .bind(priced.lines[0].unit_price)
+        .bind(priced.lines[0][0].unit_price)
         .execute(&mut *conn)
         .await
         .unwrap();
-        store_on(conn, &id, code, &priced).await.unwrap();
+        store_on(conn, &id, code, priced.taken_off, &[1_000]).await.unwrap();
         id
     }
 

@@ -58,7 +58,7 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
    reservation expiry and the provider session expiry.
    An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,
-   price) when it was made with a method, `code` when it was made with a promo code, `created_at`, and `payable_until` only while it can still be paid. `number` is
+   price) when it was made with a method, `code` when it was made with a promo code, `sets` when the cart had product sets, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
    order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
    `paid_at`, `paid_provider`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
@@ -461,7 +461,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     applies. A line's `unit_price` is the highest of its pieces, its `total` their sum, and `taken_off` of the quote is the code's part
     alone. No set applies when the total with the sets would be below `STORE_SMALLEST_PAYABLE`.
   - What a code does beside a set is one setting, the row of `store.code_with_sets` (`modules/store/src/code_with_sets.rs`, the rule in
-    `modules/store/src/cart_rule.rs`). Without a row it is `both`; a word this version does not know fails every quote.
+    `modules/store/src/cart_rule.rs`). Without a row it is `both`; a word this version does not know fails every quote and checkout.
 
     | Word | A cart with a set and a code |
     |---|---|
@@ -501,6 +501,15 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     with a code and no `shown_total`, a repeat too.
   - An order made with a code answers `code` (`code`, `percent`, `taken_off`) and a `list_price` on every line, to the customer and
     to other modules (`find_order`). They are absent on every other order and from an older store.
+- **A checkout with product sets.** The checkout prices the cart with the function the quote uses (`modules/store/src/cart_rule.rs`) and
+  the sets in force, read with the setting in one statement after the products are locked. It takes no lock on a set: `shown_total`
+  refuses the order when a price moved, and a caller without it and without a code pays the price in force.
+  - One line of the cart whose pieces differ in set or price becomes neighbouring lines of the order. Every reader names a line by its
+    `index`, so a refund, a return and the ERP order take each piece at what was paid for it. The stock is reserved for the cart as sent.
+  - A repeat is compared with neighbouring lines of one product taken together on both sides, and looks at no set again.
+  - The order answers `sets` (`id`, `name`, `percent`, `times`, `taken_off`), and a line in a set its `set` and `price_before_set`. A
+    `list_price` stays the price before the code: that in the set. All of it is kept with the order (`modules/store/src/order_sets.rs`), so a
+    later change of a set changes no order. A set can be there with 0 taken off, when the code took a piece out of it.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).

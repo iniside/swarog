@@ -482,6 +482,47 @@ async fn a_crash_after_the_erp_created_the_order_creates_no_second_one() {
 }
 
 #[tokio::test]
+async fn an_order_with_one_product_at_two_prices_is_sold_line_by_line() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let order = uuid();
+    let (first, second) = (lines(projection::SOURCE).remove(0), lines(projection::SOURCE).remove(0));
+    let e = OrderPaid {
+        order_id: order.clone(),
+        user_id: uuid(),
+        currency: "PLN".into(),
+        total: 4_499 + 2 * 4_999,
+        lines: vec![
+            Line {
+                quantity: 1,
+                unit_price: 4_499,
+                ..first
+            },
+            Line { index: 1, ..second },
+        ],
+        delivery: None,
+    };
+    let mut conn = pool.acquire().await.unwrap();
+    projection::on_order_paid(&mut conn, &e).await.unwrap();
+    drop(conn);
+    k.set_address(&order);
+    assert!(k.run(&order).await);
+    assert_eq!(k.job(&order).await.0, "confirmed");
+    let sold: serde_json::Value = sqlx::query_scalar("SELECT lines FROM erp.fake_sales_orders WHERE reference = $1")
+        .bind(&order)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sold,
+        serde_json::json!([
+            {"external_ref": "DESK-1", "quantity": 1, "unit_price": 4_499},
+            {"external_ref": "DESK-1", "quantity": 2, "unit_price": 4_999},
+        ])
+    );
+}
+
+#[tokio::test]
 async fn an_order_without_an_address_waits() {
     let Some(pool) = test_pool().await else { return };
     let k = kit(&pool).await;

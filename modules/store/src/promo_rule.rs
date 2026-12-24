@@ -124,16 +124,11 @@ pub(crate) struct ListLine<'a> {
     pub(crate) list_price: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PricedLine {
-    pub(crate) list_price: i64,
-    pub(crate) unit_price: i64,
-}
-
-/// The lines in the order they were given.
+/// A cart with the code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Priced {
-    pub(crate) lines: Vec<PricedLine>,
+    /// For each line, in the order they were given.
+    pub(crate) unit_prices: Vec<i64>,
     /// The sum of the lines with the code, without the delivery.
     pub(crate) products_total: i64,
     pub(crate) taken_off: i64,
@@ -147,33 +142,6 @@ pub(crate) fn unit_price(list_price: i64, percent: i32) -> i64 {
 
 pub(crate) fn list_total(lines: &[ListLine<'_>]) -> i64 {
     lines.iter().map(|l| l.list_price * l.quantity).sum()
-}
-
-/// The lines without a code.
-pub(crate) fn at_list_prices(lines: &[ListLine<'_>]) -> Priced {
-    let priced = |l: &ListLine<'_>| PricedLine {
-        list_price: l.list_price,
-        unit_price: l.list_price,
-    };
-    Priced {
-        lines: lines.iter().map(priced).collect(),
-        products_total: list_total(lines),
-        taken_off: 0,
-    }
-}
-
-/// `delivery` is what the order pays for delivery, 0 when it is free or there is none to choose, and
-/// `None` while no method is chosen: the smallest payable amount is then not judged.
-pub(crate) fn price(
-    lines: &[ListLine<'_>],
-    currency: &str,
-    code: &PromoCode,
-    delivery: Option<i64>,
-    smallest_payable: i64,
-) -> Result<Priced, Refusal> {
-    check(lines, currency, code)?;
-    let covered = |at: usize| code.covers(lines[at].product_id);
-    lower(lines, code.percent, covered, delivery, smallest_payable)
 }
 
 /// What the code asks of a cart at its list prices, whatever else lowers them.
@@ -194,7 +162,7 @@ pub(crate) fn check(lines: &[ListLine<'_>], currency: &str, code: &PromoCode) ->
 }
 
 /// Takes the percentage off the lines at the positions `lowered` picks. Their `list_price` is the price
-/// before the code; `delivery` is that of [`price`].
+/// before the code; `delivery` is that of [`crate::set_rule::Cart`].
 pub(crate) fn lower(
     lines: &[ListLine<'_>],
     percent: i32,
@@ -203,7 +171,7 @@ pub(crate) fn lower(
     smallest_payable: i64,
 ) -> Result<Priced, Refusal> {
     let mut priced = Priced {
-        lines: Vec::with_capacity(lines.len()),
+        unit_prices: Vec::with_capacity(lines.len()),
         products_total: 0,
         taken_off: 0,
     };
@@ -213,10 +181,7 @@ pub(crate) fn lower(
         } else {
             line.list_price
         };
-        priced.lines.push(PricedLine {
-            list_price: line.list_price,
-            unit_price,
-        });
+        priced.unit_prices.push(unit_price);
         priced.products_total += unit_price * line.quantity;
         priced.taken_off += (line.list_price - unit_price) * line.quantity;
     }

@@ -3,7 +3,7 @@ use testdb::test_pool;
 
 use super::CodeWithSets::{self, Both, CheapestPiece, DearestPiece, OneOfThem};
 use super::SettingSaved::{Saved, Stale};
-use crate::product_sets::sets_in_force;
+use crate::product_sets::tests::sets_in_force;
 use crate::tests::{drop_database, own_database, service};
 
 pub(crate) const WORDS: [(CodeWithSets, &str); 4] = [
