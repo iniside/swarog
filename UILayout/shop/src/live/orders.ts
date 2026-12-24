@@ -43,6 +43,8 @@ export interface LiveOrder {
   code?: { code: string; percent: number; takenOff: number };
   /** What was given back by refunds of a part of the order; absent while there is none. */
   refundedInParts?: number;
+  /** The VAT in `total` as the order was made; absent when the store does not tell it. */
+  vat?: number;
   /** The sum of the lines. */
   linesTotal: number;
   /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
@@ -119,6 +121,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const percent = amount(coded.percent);
   const takenOff = amount(coded.taken_off);
   const delivery = fields(body.delivery);
+  const vat = amount(fields(body.vat).vat);
   const made = time(body.created_at);
   const payable = known === 'pending' && typeof until === 'string';
   const left = payable ? Date.parse(until) - now : NaN;
@@ -135,6 +138,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(sets.length > 0 && { sets }),
     ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
+    ...(vat !== undefined && { vat }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
     createdAt: made,

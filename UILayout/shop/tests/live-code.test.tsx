@@ -49,6 +49,10 @@ class Shop {
   noQuote?: number;
   /** The percentage of a set of one 'a' with one 'b'. */
   set?: number;
+  /** A VAT rate of everything sold, in basis points; while absent the store tells no VAT. */
+  vatRate?: number;
+  /** A second method beside the courier, so none is picked for the customer. */
+  twoMethods = false;
   /** The shop's setting: a set or a code, whichever is cheaper. */
   oneOfThem = false;
   /** The shop's setting: beside a set the code lowers one piece only, here the last outside every set. */
@@ -62,6 +66,11 @@ class Shop {
   made = (route: string) => this.calls.filter((call) => call.route === route).map((call) => call.body);
   sum = (o: Pick<Order, 'lines' | 'price'>) => o.lines.reduce((sum, l) => sum + l.quantity * o.price, 0);
   delivery = (lines: Lines) => (this.freeFrom !== undefined && this.sum({ lines, price: this.price }) >= this.freeFrom ? 0 : 1500);
+  private vat(gross: number) {
+    if (this.vatRate === undefined) return {};
+    const net = Math.round((gross * 10_000) / (10_000 + this.vatRate));
+    return { vat: { net, vat: gross - net, gross, rates: [{ rate_bp: this.vatRate, net, vat: gross - net, gross }] } };
+  }
   unit = (percent: number, price = this.price) => price - Math.round((price * percent) / 100);
 
   /** Why a code does not apply; `user` is known at the checkout only. */
@@ -113,6 +122,7 @@ class Shop {
       state: o.state,
       currency: 'EUR',
       total: paid + o.delivery,
+      ...this.vat(paid + o.delivery),
       lines: pieces.map((p, index) => ({
         index,
         product_id: p.product_id,
@@ -161,6 +171,7 @@ class Shop {
       products_total: products,
       ...(delivery !== undefined && { delivery }),
       total: products + (delivery ?? 0),
+      ...this.vat(products + (delivery ?? 0)),
       ...(percent && { code: { code, percent } }),
       ...(refusal && { refusal }),
     });
@@ -211,7 +222,7 @@ class Shop {
       await this.slow[String(body.code)];
       return answer;
     }
-    if (url === '/store/delivery-methods') return json([{ key: 'courier', names: { en: 'Courier' }, price: 1500, currency: 'EUR', free_from: this.freeFrom, estimated_days: 2 }]);
+    if (url === '/store/delivery-methods') return json([{ key: 'courier', names: { en: 'Courier' }, price: 1500, currency: 'EUR', free_from: this.freeFrom, estimated_days: 2 }, ...(this.twoMethods ? [{ key: 'post', names: { en: 'Post' }, price: 900, currency: 'EUR', estimated_days: 3 }] : [])]);
     if (url === '/store/payment-providers') return json([{ provider: 'stripe' }]);
     if (url === '/shipping/addresses') return json([]);
     if (url === '/store/checkout') return this.checkout(user, body);
@@ -809,5 +820,51 @@ describe('product sets', () => {
     open('/cart');
     await sums('Sum with the code€25.20');
     expect(main().queryByText(/lowered by the code/)).toBeNull();
+  });
+});
+
+describe('the VAT in the total', () => {
+  beforeEach(() => {
+    shop.vatRate = 2300;
+  });
+
+  it('is told in the checkout, of the products alone until a delivery is chosen', async () => {
+    shop.twoMethods = true;
+    app.setDraft({ method: undefined });
+    open('/checkout/delivery');
+    await sums('Including VAT: €1.87');
+    cleanup();
+    ready();
+    open('/checkout/review');
+    await sums('Total€25.00Including VAT: €4.67');
+  });
+
+  it('is told on the order, and in the checkout that goes on with it', async () => {
+    await ordered();
+    await reload('/checkout/review');
+    await sums('Total€24.00Including VAT: €4.49');
+    await reload('/orders/o1');
+    await sums('Total€24.00Including VAT: €4.49');
+    act(() => app.useSettings.setState({ lang: 'pl' }));
+    expect(main().getByText(/^W tym VAT: 4,49\s€$/)).toBeTruthy();
+  });
+
+  it('is not told under a sum of products that an order kept with its delivery', async () => {
+    await ordered();
+    shop.twoMethods = true;
+    app.setDraft({ method: undefined });
+    await reload('/checkout/delivery');
+    await sums('Sum with the code€9.00');
+    expect(summary()).not.toContain('VAT');
+  });
+
+  it('is not told when the shop does not tell it', async () => {
+    shop.vatRate = undefined;
+    await ordered();
+    expect(summary()).toContain('Total€24.00');
+    expect(summary()).not.toContain('VAT');
+    await reload('/orders/o1');
+    await sums('Total€24.00');
+    expect(summary()).not.toContain('VAT');
   });
 });

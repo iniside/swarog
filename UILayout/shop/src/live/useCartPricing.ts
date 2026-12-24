@@ -84,6 +84,7 @@ function priceOfOrder(order: LiveOrder, code: string | undefined): CartPrice | u
     productsTotal: order.linesTotal,
     delivery: order.delivery?.price ?? 0,
     total: order.total,
+    ...(order.vat !== undefined && { vat: order.vat }),
   };
 }
 

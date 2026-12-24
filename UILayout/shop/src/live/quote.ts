@@ -55,6 +55,8 @@ export interface CartPrice {
   delivery?: number;
   /** `productsTotal` and `delivery`. */
   total: number;
+  /** The VAT in `total`; absent when the shop does not tell it. */
+  vat?: number;
 }
 
 /** Joins the pieces with those of the same set price. */
@@ -119,6 +121,7 @@ export function isCartPrice(value: unknown): value is CartPrice {
     (p.code === undefined || (typeof p.code === 'string' && whole(p.percent))) &&
     [p.listTotal, p.takenOff, p.productsTotal, p.total].every(whole) &&
     (p.delivery === undefined || whole(p.delivery)) &&
+    (p.vat === undefined || whole(p.vat)) &&
     typeof p.listPrices === 'object' &&
     p.listPrices !== null &&
     Object.values(p.listPrices).every(whole) &&
@@ -207,6 +210,7 @@ export async function quoteCart(lines: (OrderLine & { price: number })[], curren
       productsTotal: amount(body.products_total),
       ...(present(body.delivery) && { delivery: amount(body.delivery) }),
       total: amount(body.total),
+      ...(present(body.vat) && { vat: amount(fields(body.vat).vat) }),
     },
   };
 }

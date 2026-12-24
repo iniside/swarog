@@ -143,6 +143,8 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
       ? { label: price.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum, amount: money(price.productsTotal) }
       : { label: x.total, amount: money(price.total) }
     : { label: delivery === undefined ? x.sum : x.total, amount: own ? money(cart.sum + (delivery ?? 0)) : unknown };
+  /** The VAT is that of the quote's total, so it is told only under that amount. */
+  const vat = price?.vat !== undefined && (delivery !== undefined || price.productsTotal === price.total) ? x.vatIncluded(money(price.vat)) : undefined;
   const inSets = (productId: string) => (price?.inSets?.[productId] ?? []).map((one) => `${one.quantity} × ${s.tag(one.percent)}`).join(', ');
   const rows = [
     // The review page lists the products itself.
@@ -186,7 +188,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
           {children}
         </div>
         <div>
-          <OrderSummary title={x.summary} rows={rows} totalLabel={total.label} total={total.amount} />
+          <OrderSummary title={x.summary} rows={rows} totalLabel={total.label} total={total.amount} totalNote={vat} />
         </div>
       </div>
     </div>

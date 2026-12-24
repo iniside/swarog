@@ -356,6 +356,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
 
 function Summary({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
+  const c = useText(checkoutText);
   const s = useText(setText);
   const { lang, moneyIn } = useI18n();
   const money = (minor: number) => moneyIn(minor, order.currency);
@@ -392,6 +393,7 @@ function Summary({ order }: { order: LiveOrder }) {
         ]}
         totalLabel={x.total}
         total={money(order.total)}
+        totalNote={order.vat === undefined ? undefined : c.vatIncluded(money(order.vat))}
       />
       {order.refundedInParts !== undefined && <p className="font-semibold">{x.refundedPart(money(order.refundedInParts))}</p>}
     </section>
