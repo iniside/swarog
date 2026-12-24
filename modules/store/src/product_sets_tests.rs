@@ -12,7 +12,7 @@ const BY: &str = "tester";
 const NOBODY: &str = "00000000-0000-4000-8000-000000000000";
 
 /// A set that is on, without a window.
-fn settings(percent: i64, parts: &[&[&String]]) -> SetSettings {
+pub(crate) fn settings(percent: i64, parts: &[&[&String]]) -> SetSettings {
     let owned = |part: &&[&String]| part.iter().map(|id| (*id).clone()).collect();
     SetSettings {
         name_pl: "Nóż i ostrzałka".into(),
@@ -27,7 +27,7 @@ fn settings(percent: i64, parts: &[&[&String]]) -> SetSettings {
     }
 }
 
-async fn add(svc: &Service, settings: &SetSettings) -> String {
+pub(crate) async fn add(svc: &Service, settings: &SetSettings) -> String {
     match svc.save_product_set(None, settings, BY).await.unwrap() {
         SetSaved::Saved(id) => id,
         other => panic!("not saved: {other:?}"),
@@ -79,7 +79,7 @@ async fn of_two_saves_of_one_state_the_second_is_refused() {
         };
         assert_eq!(refused, SetSaved::Stale(revision + 1));
         assert_eq!(stored(&pool).await, [(id.clone(), kept, revision as i64 + 1)]);
-        let sets = sets_in_force(&pool, &ids).await.unwrap();
+        let sets = sets_in_force(&pool, &ids).await.unwrap().sets;
         assert_eq!(sets[0].parts, [vec![ids[0].clone()], vec![other.clone()]]);
     }
     let e = svc.save_product_set(Some((NOBODY, 1)), &first, BY).await.unwrap_err();
@@ -179,7 +179,7 @@ async fn a_cart_gets_the_sets_in_force_it_may_have_whole_with_its_own_products()
     let sets = |of: &[&String]| {
         let of: Vec<String> = of.iter().map(|id| (*id).clone()).collect();
         let pool = pool.clone();
-        async move { sets_in_force(&pool, &of).await.unwrap() }
+        async move { sets_in_force(&pool, &of).await.unwrap().sets }
     };
     let whole = sets(&[knife, long, sharpener, board]).await;
     assert_eq!(whole.len(), 1, "one ended, one not started and one off: {whole:?}");
@@ -220,8 +220,8 @@ async fn the_window_is_judged_at_the_statement_not_at_the_start_of_its_transacti
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(sets_in_force(&mut *tx, &ids).await.unwrap().is_empty());
+    assert!(sets_in_force(&mut *tx, &ids).await.unwrap().sets.is_empty());
     tx.rollback().await.unwrap();
-    assert_eq!(sets_in_force(&pool, &ids).await.unwrap().len(), 1);
+    assert_eq!(sets_in_force(&pool, &ids).await.unwrap().sets.len(), 1);
     drop_database(&shared, &database, pool).await;
 }

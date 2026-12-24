@@ -214,6 +214,7 @@ fn the_words_for_a_code_that_does_not_apply_are_fixed() {
         (CODE_SUM_TOO_SMALL, "code_sum_too_small"),
         (CODE_TAKES_NOTHING, "code_takes_nothing"),
         (CODE_TOTAL_TOO_SMALL, "code_total_too_small"),
+        (CODE_SETS_CHEAPER, "code_sets_cheaper"),
     ];
     for (word, wire) in words {
         assert_eq!(word, wire);
@@ -242,6 +243,7 @@ fn a_quote_on_the_wire_leaves_out_what_was_not_asked() {
         total: 500,
         code: None,
         refusal: None,
+        sets: Vec::new(),
     };
     let wire = json!({
         "currency": "PLN", "lines": [], "left_out": [1], "list_total": 500, "taken_off": 0,
@@ -249,6 +251,33 @@ fn a_quote_on_the_wire_leaves_out_what_was_not_asked() {
     });
     assert_eq!(serde_json::to_value(&quote).unwrap(), wire);
     round_trip(&quote);
+}
+
+#[test]
+fn a_quoted_line_has_pieces_only_beside_a_set() {
+    let plain = json!({
+        "product_id": "p1", "quantity": 3, "list_price": 1_000, "unit_price": 1_000,
+        "list_total": 3_000, "total": 3_000,
+    });
+    let mut line: QuoteLine = serde_json::from_value(plain.clone()).unwrap();
+    assert!(line.pieces.is_empty());
+    assert_eq!(serde_json::to_value(&line).unwrap(), plain);
+    let pieces = |quantity, price, set: Option<&str>| QuotedPieces {
+        quantity,
+        list_price: 1_000,
+        set_price: price,
+        unit_price: price,
+        set: set.map(Into::into),
+    };
+    line.pieces = vec![pieces(1, 900, Some("s1")), pieces(2, 1_000, None)];
+    assert_eq!(
+        serde_json::to_value(&line).unwrap()["pieces"],
+        json!([
+            {"quantity": 1, "list_price": 1_000, "set_price": 900, "unit_price": 900, "set": "s1"},
+            {"quantity": 2, "list_price": 1_000, "set_price": 1_000, "unit_price": 1_000},
+        ])
+    );
+    round_trip(&line);
 }
 
 #[test]

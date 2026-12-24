@@ -12,7 +12,13 @@
 
 mod admin;
 mod capabilities;
+mod cart_rule;
 mod catalog;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no caller outside the tests until the admin saves the setting")
+)]
+mod code_with_sets;
 pub mod conformance;
 mod delivery;
 mod facets;
@@ -43,10 +49,7 @@ mod prices;
 mod product_check;
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "no caller outside the tests until the quote and the admin read sets"
-    )
+    expect(dead_code, reason = "no caller outside the tests until the admin saves sets")
 )]
 mod product_sets;
 mod promo_codes;
@@ -64,10 +67,6 @@ mod rfc3339;
 mod search;
 mod secrets;
 mod service;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no caller outside the tests until the quote prices sets")
-)]
 mod set_rule;
 mod shop_texts;
 mod short_orders;
@@ -474,6 +473,8 @@ impl Module for StoreModule {
             .sql(order_promo::ORDER_PROMO_FUNCTIONS_DDL)
             .sql(product_sets::PRODUCT_SET_TABLES_DDL)
             .sql(product_sets::PRODUCT_SET_FUNCTIONS_DDL)
+            .sql(code_with_sets::CODE_WITH_SETS_TABLES_DDL)
+            .sql(code_with_sets::CODE_WITH_SETS_FUNCTIONS_DDL)
             .sql(order_choices::ORDER_CHOICES_TABLES_DDL)
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
             .index(

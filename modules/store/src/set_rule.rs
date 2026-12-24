@@ -4,8 +4,6 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 
-use storeapi::MAX_CART_LINES;
-
 use crate::promo_rule::{list_total, unit_price, ListLine};
 
 /// A set that is on and inside its window.
@@ -28,6 +26,8 @@ pub(crate) struct Cart<'a> {
     /// As in [`crate::promo_rule::price`].
     pub(crate) delivery: Option<i64>,
     pub(crate) smallest_payable: i64,
+    /// The most lines the order may have once the pieces of a line are split by price.
+    pub(crate) most_lines: usize,
 }
 
 /// Pieces of one line with the same set and the same prices.
@@ -102,7 +102,7 @@ pub(crate) fn price_in_sets<'a>(cart: &Cart<'a>) -> CartInSets<'a> {
 }
 
 /// Moves pieces into the sets, the highest percentage first. A set that takes nothing off, or that
-/// would split the order into more than [`MAX_CART_LINES`] lines, is passed over.
+/// would split the order into more than [`Cart::most_lines`] lines, is passed over.
 fn apply_sets<'a>(held: &mut HashMap<&str, Held>, cart: &Cart<'a>) -> Vec<AppliedSet<'a>> {
     let mut in_order: Vec<&ProductSet> = cart.sets.iter().collect();
     in_order.sort_by_key(|s| (Reverse(s.percent), s.id.as_str()));
@@ -123,7 +123,7 @@ fn apply_sets<'a>(held: &mut HashMap<&str, Held>, cart: &Cart<'a>) -> Vec<Applie
             taken_off += (of_product.list_price - unit_price(of_product.list_price, set.percent)) * quantity;
             split += usize::from(*quantity < of_product.left);
         }
-        if taken_off == 0 || order_lines + split > MAX_CART_LINES {
+        if taken_off == 0 || order_lines + split > cart.most_lines {
             continue;
         }
         order_lines += split;
@@ -195,4 +195,4 @@ fn take_line(held: &mut HashMap<&str, Held>, line: &ListLine<'_>) -> Vec<Pieces>
 
 #[cfg(test)]
 #[path = "set_rule_tests.rs"]
-mod tests;
+pub(crate) mod tests;

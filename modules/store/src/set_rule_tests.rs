@@ -5,7 +5,7 @@ use storeapi::{MAX_CART_LINES, MAX_LINE_QUANTITY, MAX_PRICE};
 use super::{price_in_sets, Cart, CartInSets, Pieces, ProductSet};
 use crate::promo_rule::ListLine;
 
-fn set(id: &str, percent: i32, parts: &[&[&str]]) -> ProductSet {
+pub(crate) fn set(id: &str, percent: i32, parts: &[&[&str]]) -> ProductSet {
     let owned = |part: &&[&str]| part.iter().map(|p| (*p).to_owned()).collect();
     ProductSet {
         id: id.into(),
@@ -16,7 +16,7 @@ fn set(id: &str, percent: i32, parts: &[&[&str]]) -> ProductSet {
     }
 }
 
-fn line(product_id: &str, quantity: i64, list_price: i64) -> ListLine<'_> {
+pub(crate) fn line(product_id: &str, quantity: i64, list_price: i64) -> ListLine<'_> {
     ListLine {
         product_id,
         quantity,
@@ -54,6 +54,7 @@ fn price<'a>(
         sets,
         delivery,
         smallest_payable,
+        most_lines: MAX_CART_LINES,
     });
     assert_eq!(priced.lines.len(), lines.len());
     for (line, pieces) in lines.iter().zip(&priced.lines) {
@@ -90,7 +91,7 @@ fn applied(priced: &CartInSets<'_>) -> Vec<(String, i64, i64)> {
     priced.sets.iter().map(of).collect()
 }
 
-fn permutations<'a>(lines: &[ListLine<'a>]) -> Vec<Vec<ListLine<'a>>> {
+pub(crate) fn permutations<'a>(lines: &[ListLine<'a>]) -> Vec<Vec<ListLine<'a>>> {
     if lines.is_empty() {
         return vec![Vec::new()];
     }

@@ -4,9 +4,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use opsapi::Error;
+use serde::Deserialize;
+use sqlx::types::Json;
 use sqlx::PgExecutor;
 
 use crate::catalog::is_uuid_text;
+use crate::code_with_sets::CodeWithSets;
 use crate::families::check_line;
 use crate::rfc3339::is_rfc3339;
 use crate::service::{internal, Service};
@@ -110,17 +113,27 @@ $fn$;
 const SAVE_SQL: &str = "SELECT outcome, saved_id, current_revision, unknown_product \
   FROM store.save_product_set($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10, $11, $12, $13, $14)";
 
-/// The sets in force that have a product of `$1` for every part, each with those products alone. Its time
-/// is that of the statement, not of a transaction that waited for locks before it.
-const IN_FORCE_SQL: &str = "\
-SELECT s.id, s.name_pl, s.name_en, s.percent, \
-       array_agg(n.part ORDER BY n.part, n.product_id) AS part_of, \
-       array_agg(n.product_id ORDER BY n.part, n.product_id) AS products \
-  FROM store.product_set_products n JOIN store.product_sets s ON s.id = n.set_id \
- WHERE n.product_id = ANY ($1) AND s.active \
-   AND statement_timestamp() >= COALESCE(s.starts_at, '-infinity') \
-   AND statement_timestamp() < COALESCE(s.ends_at, 'infinity') \
- GROUP BY s.id HAVING count(DISTINCT n.part) = s.parts";
+/// One JSON value: the setting of a code with sets, whether or not a set is in force, and the sets in force
+/// that have a product of `$1` for every part, each with those products alone. Its time is that of the
+/// statement, not of a transaction that waited for locks before it. [`InForceJson`] reads it.
+macro_rules! in_force {
+    () => {
+        "json_build_object( \
+           'word', (SELECT w.word FROM store.code_with_sets w), \
+           'sets', (SELECT COALESCE(json_agg(f), '[]') FROM ( \
+             SELECT s.id, s.name_pl, s.name_en, s.percent, \
+                    array_agg(n.part ORDER BY n.part, n.product_id) AS part_of, \
+                    array_agg(n.product_id ORDER BY n.part, n.product_id) AS products \
+               FROM store.product_set_products n JOIN store.product_sets s ON s.id = n.set_id \
+              WHERE n.product_id = ANY ($1) AND s.active \
+                AND statement_timestamp() >= COALESCE(s.starts_at, '-infinity') \
+                AND statement_timestamp() < COALESCE(s.ends_at, 'infinity') \
+              GROUP BY s.id HAVING count(DISTINCT n.part) = s.parts) f))"
+    };
+}
+pub(crate) use in_force;
+
+const IN_FORCE_SQL: &str = concat!("SELECT ", in_force!());
 
 /// All an operator sets on a set.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,7 +218,32 @@ impl SetSettings {
     }
 }
 
-#[derive(sqlx::FromRow)]
+/// What [`in_force`] answers.
+#[derive(Clone, Deserialize)]
+pub(crate) struct InForceJson {
+    word: Option<String>,
+    sets: Vec<SetRow>,
+}
+
+/// The sets that count for a cart now, and what a code does beside them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InForce {
+    pub(crate) sets: Vec<ProductSet>,
+    pub(crate) with_code: CodeWithSets,
+}
+
+impl TryFrom<InForceJson> for InForce {
+    type Error = Error;
+
+    fn try_from(read: InForceJson) -> Result<Self, Error> {
+        Ok(InForce {
+            with_code: CodeWithSets::of_stored(read.word.as_deref())?,
+            sets: read.sets.into_iter().map(ProductSet::from).collect(),
+        })
+    }
+}
+
+#[derive(Clone, Deserialize)]
 struct SetRow {
     id: String,
     name_pl: String,
@@ -231,14 +269,14 @@ impl From<SetRow> for ProductSet {
     }
 }
 
-/// The sets in force that a cart of these products may have whole, for [`crate::set_rule`].
-pub(crate) async fn sets_in_force(on: impl PgExecutor<'_>, products: &[String]) -> Result<Vec<ProductSet>, Error> {
-    let rows: Vec<SetRow> = sqlx::query_as(IN_FORCE_SQL)
+/// The sets in force that a cart of these products may have whole, for [`crate::cart_rule`].
+pub(crate) async fn sets_in_force(on: impl PgExecutor<'_>, products: &[String]) -> Result<InForce, Error> {
+    let Json(read): Json<InForceJson> = sqlx::query_scalar(IN_FORCE_SQL)
         .bind(products)
-        .fetch_all(on)
+        .fetch_one(on)
         .await
         .map_err(internal)?;
-    Ok(rows.into_iter().map(ProductSet::from).collect())
+    read.try_into()
 }
 
 impl Service {
@@ -290,4 +328,4 @@ impl Service {
 
 #[cfg(test)]
 #[path = "product_sets_tests.rs"]
-mod tests;
+pub(crate) mod tests;

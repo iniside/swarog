@@ -193,7 +193,7 @@ impl Service {
         read(&self.pool, typed, products, None, false).await
     }
 
-    /// [`promo_rule::price`] with this store's smallest payable amount.
+    /// [`promo_rule::price`] with this store's smallest payable amount: a cart priced without its sets.
     pub(crate) fn price_with_code(
         &self,
         lines: &[ListLine<'_>],

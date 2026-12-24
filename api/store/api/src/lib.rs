@@ -425,6 +425,9 @@ pub trait Storefront: Send + Sync {
     /// A code that does not apply is no error: the quote says why and counts without it. One that is
     /// unknown, off, not started, ended or used up is always `CODE_NOT_VALID`.
     ///
+    /// The product sets the cart has whole lower its prices without being asked for. What a code does beside
+    /// a set is a setting of the shop.
+    ///
     /// `delivery_method` is the key of the chosen method, priced by `DeliveryMethod::price_for` the sum at
     /// list prices. One that is unknown, off or in another currency than the lines is `Status::Conflict`:
     /// choose again. Without one the smallest payable total is not judged, unless the store delivers by no

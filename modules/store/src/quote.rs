@@ -1,21 +1,30 @@
-//! What a cart costs now, with a promo code or without one, before an order exists.
+//! What a cart costs now, with its product sets and a promo code or without one, before an order exists.
 
 use std::collections::HashMap;
 
 use opsapi::Error;
-use storeapi::{CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, QuoteLine, QuotedCode};
+use sqlx::types::Json;
+use storeapi::{
+    CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, QuoteLine, QuotedCode, QuotedPieces, QuotedSet,
+};
 
+use crate::cart_rule::PaidPieces;
 use crate::catalog::{is_uuid_text, on_sale};
 use crate::delivery::check_key;
 use crate::orders::check_lines;
-use crate::promo_rule::{at_list_prices, list_total, ListLine, Priced, PricedLine, PromoCode, Refusal};
+use crate::product_sets::{in_force, InForce, InForceJson};
+use crate::promo_rule::{list_total, ListLine};
 use crate::service::{internal, Service};
+use crate::set_rule::AppliedSet;
 
-/// The products on sale; each row carries the asked method when it is on in the product's currency.
+/// The products on sale; each row carries the asked method when it is on in the product's currency, and
+/// the sets in force, the same in every row.
 const QUOTE_SQL: &str = concat!(
     "SELECT p.id, o.price, o.currency, \
             EXISTS (SELECT 1 FROM store.delivery_methods a WHERE a.active AND a.currency = o.currency) AS delivered, \
-            m.price AS method_price, m.free_from \
+            m.price AS method_price, m.free_from, (SELECT ",
+    in_force!(),
+    ") AS in_force \
        FROM store.products p JOIN store.offers o ON o.product_id = p.id \
        LEFT JOIN store.delivery_methods m ON m.key = $2 AND m.active AND m.currency = o.currency \
       WHERE p.id = ANY ($1) AND ",
@@ -30,6 +39,7 @@ struct QuoteRow {
     delivered: bool,
     method_price: Option<i64>,
     free_from: Option<i64>,
+    in_force: Json<InForceJson>,
 }
 
 impl QuoteRow {
@@ -91,39 +101,39 @@ impl Service {
         }
         let list_total = list_total(&lines);
         let delivery = first.delivery(method, list_total)?;
-        let applied = match &code {
-            Some(typed) => Some(self.with_code(typed, &lines, &first.currency, delivery).await?),
-            None => None,
-        };
-        let (priced, code, refusal) = match applied {
-            Some(Ok((priced, code))) => {
-                let percent = i64::from(code.percent);
-                let code = QuotedCode {
-                    code: code.code,
-                    percent,
-                };
-                (priced, Some(code), None)
+        let in_force = InForce::try_from(first.in_force.0.clone())?;
+        let (code, not_usable) = match &code {
+            Some(typed) => {
+                let products: Vec<String> = lines.iter().map(|l| l.product_id.to_owned()).collect();
+                match self.read_promo_code(typed, &products).await? {
+                    Ok(code) => (Some(code), None),
+                    Err(refusal) => (None, Some(refusal)),
+                }
             }
-            Some(Err(refusal)) => {
-                let refusal = CodeRefusal {
-                    reason: refusal.word().into(),
-                    least: refusal.least(),
-                };
-                (at_list_prices(&lines), None, Some(refusal))
-            }
-            None => (at_list_prices(&lines), None, None),
+            None => (None, None),
         };
-        let quoted = |(line, priced): (&ListLine<'_>, &PricedLine)| QuoteLine {
+        let priced = self.price_cart(&lines, &first.currency, &in_force, code.as_ref(), delivery);
+        let refusal = not_usable.or(priced.refusal);
+        let code = code.filter(|_| refusal.is_none()).map(|code| QuotedCode {
+            code: code.code,
+            percent: i64::from(code.percent),
+        });
+        let quoted = |(line, pieces): (&ListLine<'_>, &Vec<PaidPieces>)| QuoteLine {
             product_id: line.product_id.to_owned(),
             quantity: line.quantity,
-            list_price: priced.list_price,
-            unit_price: priced.unit_price,
-            list_total: priced.list_price * line.quantity,
-            total: priced.unit_price * line.quantity,
+            list_price: line.list_price,
+            unit_price: pieces.iter().map(|p| p.unit_price).max().unwrap_or(line.list_price),
+            list_total: line.list_price * line.quantity,
+            total: pieces.iter().map(|p| p.unit_price * p.pieces.quantity).sum(),
+            pieces: if priced.sets.is_empty() {
+                Vec::new()
+            } else {
+                pieces.iter().map(|p| quoted_pieces(p, &priced.sets)).collect()
+            },
         };
         Ok(CartQuote {
-            currency: first.currency.clone(),
             lines: lines.iter().zip(&priced.lines).map(quoted).collect(),
+            currency: first.currency.clone(),
             left_out,
             list_total,
             taken_off: priced.taken_off,
@@ -131,27 +141,42 @@ impl Service {
             delivery,
             total: priced.products_total + delivery.unwrap_or(0),
             code,
-            refusal,
+            refusal: refusal.map(|refusal| CodeRefusal {
+                reason: refusal.word().into(),
+                least: refusal.least(),
+            }),
+            sets: priced.sets.iter().map(quoted_set).collect(),
         })
     }
+}
 
-    async fn with_code(
-        &self,
-        typed: &str,
-        lines: &[ListLine<'_>],
-        currency: &str,
-        delivery: Option<i64>,
-    ) -> Result<Result<(Priced, PromoCode), Refusal>, Error> {
-        let products: Vec<String> = lines.iter().map(|l| l.product_id.to_owned()).collect();
-        let code = match self.read_promo_code(typed, &products).await? {
-            Ok(code) => code,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let priced = self.price_with_code(lines, currency, &code, delivery);
-        Ok(priced.map(|priced| (priced, code)))
+fn quoted_pieces(paid: &PaidPieces, sets: &[AppliedSet<'_>]) -> QuotedPieces {
+    QuotedPieces {
+        quantity: paid.pieces.quantity,
+        list_price: paid.pieces.list_price,
+        set_price: paid.pieces.set_price,
+        unit_price: paid.unit_price,
+        set: paid.pieces.set.map(|at| sets[at].set.id.clone()),
+    }
+}
+
+fn quoted_set(applied: &AppliedSet<'_>) -> QuotedSet {
+    QuotedSet {
+        id: applied.set.id.clone(),
+        name: LocalText {
+            pl: Some(applied.set.name_pl.clone()),
+            en: Some(applied.set.name_en.clone()),
+        },
+        percent: i64::from(applied.set.percent),
+        times: applied.times,
+        taken_off: applied.taken_off,
     }
 }
 
 #[cfg(test)]
 #[path = "quote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quote_sets_tests.rs"]
+mod sets_tests;

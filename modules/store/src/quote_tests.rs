@@ -19,13 +19,13 @@ use crate::Service;
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
 
-struct Shop {
-    svc: Arc<Service>,
+pub(super) struct Shop {
+    pub(super) svc: Arc<Service>,
     pool: PgPool,
 }
 
 impl Shop {
-    async fn new(pool: &PgPool) -> Shop {
+    pub(super) async fn new(pool: &PgPool) -> Shop {
         Shop {
             svc: service(pool).await,
             pool: pool.clone(),
@@ -39,12 +39,12 @@ impl Shop {
         id_of(&self.pool, source, external_ref).await
     }
 
-    async fn product(&self, external_ref: &str, price: i64) -> String {
+    pub(super) async fn product(&self, external_ref: &str, price: i64) -> String {
         self.product_of("feed", external_ref, price, "PLN").await
     }
 
     /// A method in PLN, free from a sum of 20000.
-    async fn method(&self, key: &str, price: i64, active: bool) {
+    pub(super) async fn method(&self, key: &str, price: i64, active: bool) {
         let settings = MethodSettings {
             currency: "PLN".into(),
             active,
@@ -54,13 +54,18 @@ impl Shop {
         assert_eq!(saved.unwrap(), MethodSaved::Saved);
     }
 
-    async fn asked(&self, lines: Vec<CartLine>, code: Option<&str>, method: Option<&str>) -> Result<CartQuote, Error> {
+    pub(super) async fn asked(
+        &self,
+        lines: Vec<CartLine>,
+        code: Option<&str>,
+        method: Option<&str>,
+    ) -> Result<CartQuote, Error> {
         self.svc
             .quote_cart(lines, code.map(Into::into), method.map(Into::into))
             .await
     }
 
-    async fn quote(&self, lines: &[CartLine], code: Option<&str>, method: Option<&str>) -> CartQuote {
+    pub(super) async fn quote(&self, lines: &[CartLine], code: Option<&str>, method: Option<&str>) -> CartQuote {
         self.asked(lines.to_vec(), code, method).await.unwrap()
     }
 
@@ -89,7 +94,7 @@ impl Shop {
     }
 }
 
-fn refusal(reason: &str, least: Option<i64>) -> Option<CodeRefusal> {
+pub(super) fn refusal(reason: &str, least: Option<i64>) -> Option<CodeRefusal> {
     Some(CodeRefusal {
         reason: reason.into(),
         least,
@@ -136,6 +141,7 @@ async fn a_quote_prices_the_lines_on_sale_and_tells_which_it_left_out() {
         unit_price,
         list_total: quantity * list_price,
         total: quantity * unit_price,
+        pieces: Vec::new(),
     };
     let plain = CartQuote {
         currency: "PLN".into(),
@@ -152,6 +158,7 @@ async fn a_quote_prices_the_lines_on_sale_and_tells_which_it_left_out() {
         total: 7_897,
         code: None,
         refusal: None,
+        sets: Vec::new(),
     };
     assert_eq!(shop.quote(&cart, None, Some("courier")).await, plain);
     let with_code = CartQuote {

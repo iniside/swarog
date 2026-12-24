@@ -4,10 +4,10 @@
 use opsapi::Error;
 use storeapi::{
     CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, CODE_NO_PRODUCT, CODE_OTHER_CURRENCY,
-    CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
+    CODE_SETS_CHEAPER, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
 };
 
-/// The smallest total, delivery included, that an order with a code may have, in minor units of any
+/// The smallest total, delivery included, that an order with a code or a product set may have, in minor units of any
 /// currency; unset or empty is [`DEFAULT_SMALLEST_PAYABLE`].
 pub(crate) const SMALLEST_PAYABLE_ENV: &str = "STORE_SMALLEST_PAYABLE";
 
@@ -41,6 +41,8 @@ pub(crate) enum Refusal {
     TakesNothing,
     /// With it the order would cost less than this many minor units.
     TotalTooSmall(i64),
+    /// The cart costs no less with it than with its product sets alone.
+    SetsCheaper,
 }
 
 impl Refusal {
@@ -55,6 +57,7 @@ impl Refusal {
             Refusal::SumTooSmall(_) => CODE_SUM_TOO_SMALL,
             Refusal::TakesNothing => CODE_TAKES_NOTHING,
             Refusal::TotalTooSmall(_) => CODE_TOTAL_TOO_SMALL,
+            Refusal::SetsCheaper => CODE_SETS_CHEAPER,
         }
     }
 
@@ -74,6 +77,7 @@ impl Refusal {
             Refusal::TotalTooSmall(least) => {
                 format!("with the promo code the order would cost less than {least} (minor units)")
             }
+            Refusal::SetsCheaper => "the cart costs no less with the promo code than with its sets alone".to_owned(),
         };
         Error::conflict(format!("{}: {text}", self.word()))
     }
@@ -105,7 +109,7 @@ pub(crate) struct PromoCode {
 }
 
 impl PromoCode {
-    fn covers(&self, product_id: &str) -> bool {
+    pub(crate) fn covers(&self, product_id: &str) -> bool {
         self.covered
             .as_ref()
             .is_none_or(|ids| ids.iter().any(|id| id == product_id))
@@ -167,6 +171,13 @@ pub(crate) fn price(
     delivery: Option<i64>,
     smallest_payable: i64,
 ) -> Result<Priced, Refusal> {
+    check(lines, currency, code)?;
+    let covered = |at: usize| code.covers(lines[at].product_id);
+    lower(lines, code.percent, covered, delivery, smallest_payable)
+}
+
+/// What the code asks of a cart at its list prices, whatever else lowers them.
+pub(crate) fn check(lines: &[ListLine<'_>], currency: &str, code: &PromoCode) -> Result<(), Refusal> {
     if code.smallest_sum.as_ref().is_some_and(|s| s.currency != currency) {
         return Err(Refusal::OtherCurrency);
     }
@@ -179,14 +190,26 @@ pub(crate) fn price(
             return Err(Refusal::SumTooSmall(smallest.clone()));
         }
     }
+    Ok(())
+}
+
+/// Takes the percentage off the lines at the positions `lowered` picks. Their `list_price` is the price
+/// before the code; `delivery` is that of [`price`].
+pub(crate) fn lower(
+    lines: &[ListLine<'_>],
+    percent: i32,
+    lowered: impl Fn(usize) -> bool,
+    delivery: Option<i64>,
+    smallest_payable: i64,
+) -> Result<Priced, Refusal> {
     let mut priced = Priced {
         lines: Vec::with_capacity(lines.len()),
         products_total: 0,
         taken_off: 0,
     };
-    for line in lines {
-        let unit_price = if code.covers(line.product_id) {
-            unit_price(line.list_price, code.percent)
+    for (at, line) in lines.iter().enumerate() {
+        let unit_price = if lowered(at) {
+            unit_price(line.list_price, percent)
         } else {
             line.list_price
         };

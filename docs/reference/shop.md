@@ -456,6 +456,19 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   `delivery_method`, and answers every number the cart shows (`modules/store/src/quote.rs`): per line `list_price`, `unit_price`,
   `list_total` and `total`, then `list_total`, `taken_off`, `products_total`, `delivery` and `total`. It holds and writes nothing and
   knows no account; the stock and the lines' sources are the checkout's to judge.
+  - The product sets the cart has whole lower its prices without a code. `sets` then holds each one (`id`, `name`, `percent`, `times`,
+    `taken_off`) and every line its `pieces` (`quantity`, `list_price`, `set_price`, `unit_price`, `set`); both are absent when no set
+    applies. A line's `unit_price` is the highest of its pieces, its `total` their sum, and `taken_off` of the quote is the code's part
+    alone. No set applies when the total with the sets would be below `STORE_SMALLEST_PAYABLE`.
+  - What a code does beside a set is one setting, the row of `store.code_with_sets` (`modules/store/src/code_with_sets.rs`, the rule in
+    `modules/store/src/cart_rule.rs`). Without a row it is `both`; a word this version does not know fails every quote.
+
+    | Word | A cart with a set and a code |
+    |---|---|
+    | `both` | The code's percentage is taken from the prices in the set. |
+    | `one_of_them` | The sets alone or the code alone, whichever makes the products cheaper; the sets when equal. |
+    | `dearest_piece` | The code lowers one covered piece, that of the highest list price, from its list price; the other pieces keep their price. |
+    | `cheapest_piece` | The same for the covered piece of the lowest list price. |
   - A line that is not on sale is not counted; `left_out` has its position. No line on sale, or two currencies, is a 400.
   - `delivery` is measured on the sum at list prices, before the discount. It is absent while a method is still to be chosen. A method
     that is unknown, off or in another currency is a 409.
@@ -470,6 +483,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     | `code_sum_too_small` | The products it applies to come to less than `least` at list prices. |
     | `code_takes_nothing` | It would take nothing off this cart. |
     | `code_total_too_small` | The total with it, delivery included, would be below `least` (`STORE_SMALLEST_PAYABLE`). Not judged while a method is to be chosen. |
+    | `code_sets_cheaper` | By the setting above the cart costs no less with it than with its sets alone. |
 
   - An older gateway or store answers 404, which the quote itself never does.
 - **A checkout with a promo code.** `POST /store/checkout` takes the optional `code`, judges it again and lowers the
@@ -876,7 +890,7 @@ a boot, in this order:
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically, unless its customer chose to wait. Keep it off until every store process knows that choice: an older one refunds such an order. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
-| `STORE_SMALLEST_PAYABLE` | store | 200 | The smallest total, delivery included, an order with a promo code may have: a whole number of minor units from 1 to 1,000,000,000, the same in every currency. Another value fails startup. An order without a code is not judged by it. |
+| `STORE_SMALLEST_PAYABLE` | store | 200 | The smallest total, delivery included, an order with a promo code or a product set may have: a whole number of minor units from 1 to 1,000,000,000, the same in every currency. Another value fails startup. An order with neither is not judged by it. |
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in the mails about orders and returns: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns these mails on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
