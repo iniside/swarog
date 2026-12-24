@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use controlplane::{Primitive, Provider};
 use opsapi::{Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
@@ -11,6 +12,7 @@ use storeapi::{
 };
 use testdb::test_pool;
 
+use crate::admin::tests::{admin, query};
 use crate::checkout_code_tests::{
     cart, conflict, new_code, over_edge, pid, products, quote, refused, wait_blocked_by, while_open,
 };
@@ -556,5 +558,53 @@ async fn a_peer_process_reads_the_sets_of_an_order_and_nothing_new_on_one_withou
     .unwrap();
     assert_eq!(rows, 0);
     running.close();
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_orders_page_shows_the_sets_and_the_price_of_a_piece_before_them() {
+    let Some(k) = Kit::new().await else { return };
+    let (ids, _, _) = k.with_set(10, &[40_000, 10_000]).await;
+    let code = new_code(&k.s, &settings(20)).await;
+    let lines = [line(&ids[0], 1), line(&ids[1], 1)];
+    let (_, o) = k.bought(&user(), &lines, Some(&code)).await;
+
+    let a = admin(k.svc(), &k.pool, None);
+    let body = a
+        .panel(query("orders.queue", Some(&o.id), Some("pending")))
+        .await
+        .unwrap();
+    let queue = match body.primitive {
+        Primitive::WorkQueue(queue) => queue,
+        other => panic!("expected a work queue, got {other:?}"),
+    };
+    let total = &queue.items[0].cells[5];
+    let shown: Vec<&str> = total.more.iter().map(|c| c.value.as_str()).collect();
+    assert!(shown[0].starts_with("lines 360.00"), "{shown:?}");
+    assert!(shown[1].starts_with("list 500.00"), "{shown:?}");
+    assert!(
+        shown[2].starts_with("set ") && shown[2].contains("-10% × 1: 50.00 XTS off"),
+        "{shown:?}"
+    );
+    assert!(
+        shown[3].starts_with(&code) && shown[3].contains("-20%: 90.00 XTS off"),
+        "{shown:?}"
+    );
+    // Each line in the set from its price before it, then each line the code lowered from its price in the set.
+    let changes: Vec<&str> = (4..shown.len())
+        .map(|at| shown[at].rsplit_once(": ").unwrap().1)
+        .collect();
+    let amounts: Vec<String> = changes.iter().map(|c| c.replace(" XTS", "")).collect();
+    assert_eq!(
+        amounts,
+        [
+            "400.00 -> 360.00",
+            "100.00 -> 90.00",
+            "360.00 -> 288.00",
+            "90.00 -> 72.00"
+        ],
+        "{shown:?}"
+    );
+    drop(a);
     k.close().await;
 }

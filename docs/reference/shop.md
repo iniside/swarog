@@ -564,6 +564,21 @@ deleted or renamed; it is switched off.
 - Times are typed and shown in UTC. Amounts are in minor units.
 - Named products are product ids. "Add all variants of families" adds the ids of the variants a family has at that moment.
 
+### Product sets
+
+An operator keeps them on Shop → Product sets (role operator or admin; `modules/store/src/admin_sets.rs`).
+
+- A set has a name and a text in Polish and English, a percentage from 1 to 50, an optional start and end, on and off, and 2 to 5
+  parts. A part takes products by reference or id, or all variants a family has at that moment; a part left without products is
+  dropped. A set is never deleted: switch it off. An edit is refused when another save came first and changes no order already made.
+- A new set whose Polish name another set has is refused (`store.add_product_set`), so a form sent again adds nothing.
+- The same page shows the setting of a code beside a set (`store.code_with_sets`, **A checkout with product sets**) with an example
+  of each value. It acts only when the cart holds a full set; with `dearest_piece` or `cheapest_piece` a customer with a code can
+  pay more for a full set than the code alone would give.
+- Switch the first set on only after every gateway and store process and the shop page run a release with sets: an older one refuses
+  the order. Switch every set off before going back to an older one.
+- The orders page shows an order's sets with what each took off, and each line in a set with its price before it.
+
 ### Ordering in the storefront app
 
 A customer buys in the live app at `/kovan/#/`: the cart (`#/cart`), then the checkout (`#/checkout`: sign in or go on without an

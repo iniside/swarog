@@ -106,7 +106,27 @@ BEGIN
 	RETURN QUERY SELECT 'saved'::text, v_id, v_revision, NULL::text;
 END
 $fn$;
+
+-- A new set has no key of its own, so its Polish name is the key of an add: a form sent again adds nothing.
+CREATE OR REPLACE FUNCTION store.add_product_set(
+	p_name_pl text, p_name_en text, p_text_pl text, p_text_en text, p_percent integer, p_starts_at timestamptz,
+	p_ends_at timestamptz, p_parts integer, p_part_of integer[], p_products text[], p_active boolean, p_by text
+) RETURNS TABLE (outcome text, saved_id text, current_revision bigint, unknown_product text)
+LANGUAGE plpgsql VOLATILE AS $fn$
+BEGIN
+	PERFORM pg_advisory_xact_lock(hashtextextended('store.product_sets.name:' || p_name_pl, 0));
+	IF EXISTS (SELECT 1 FROM store.product_sets s WHERE s.name_pl = p_name_pl) THEN
+		RETURN QUERY SELECT 'taken'::text, NULL::text, 0::bigint, NULL::text;
+		RETURN;
+	END IF;
+	RETURN QUERY SELECT * FROM store.save_product_set(NULL, NULL, p_name_pl, p_name_en, p_text_pl, p_text_en,
+		p_percent, p_starts_at, p_ends_at, p_parts, p_part_of, p_products, p_active, p_by);
+END
+$fn$;
 "#;
+
+const ADD_SQL: &str = "SELECT outcome, saved_id, current_revision, unknown_product \
+  FROM store.add_product_set($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8, $9, $10, $11, $12)";
 
 const SAVE_SQL: &str = "SELECT outcome, saved_id, current_revision, unknown_product \
   FROM store.save_product_set($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10, $11, $12, $13, $14)";
@@ -162,6 +182,25 @@ pub(crate) enum SetSaved {
     Saved(String),
     /// Another save came first; the set is as it left it, at this revision.
     Stale(u64),
+    /// Only of an add: a set with this Polish name exists.
+    Taken,
+}
+
+/// The one row both save functions answer.
+type SaveRow = (String, Option<String>, i64, Option<String>);
+
+fn saved_of((outcome, id, revision, unknown): SaveRow) -> Result<SetSaved, Error> {
+    match outcome.as_str() {
+        "saved" => Ok(SetSaved::Saved(id.ok_or_else(|| internal("a saved set has no id"))?)),
+        "stale" => Ok(SetSaved::Stale(revision.max(0) as u64)),
+        "taken" => Ok(SetSaved::Taken),
+        "window" => Err(Error::invalid("ends_at: the end must be after the start")),
+        "no_product" => Err(Error::invalid(format!(
+            "parts: no such product {}",
+            unknown.unwrap_or_default()
+        ))),
+        _ => Err(Error::not_found("no such set")),
+    }
 }
 
 impl SetSettings {
@@ -191,6 +230,14 @@ impl SetSettings {
             broken.insert("parts", problem);
         }
         broken
+    }
+
+    /// The first broken rule, as a save answers it.
+    fn check(&self) -> Result<(), Error> {
+        match self.problems().into_iter().next() {
+            Some((field, problem)) => Err(Error::invalid(format!("{field}: {problem}"))),
+            None => Ok(()),
+        }
     }
 
     fn parts_problem(&self) -> Option<String> {
@@ -276,6 +323,29 @@ impl From<SetRow> for ProductSet {
 }
 
 impl Service {
+    /// Adds a set unless one has its Polish name: the operator's add, safe to send again.
+    pub(crate) async fn add_product_set(&self, settings: &SetSettings, operator: &str) -> Result<SetSaved, Error> {
+        settings.check()?;
+        let (part_of, products): (Vec<i32>, Vec<&str>) = settings.numbered().unzip();
+        let row: SaveRow = sqlx::query_as(ADD_SQL)
+            .bind(&settings.name_pl)
+            .bind(&settings.name_en)
+            .bind(&settings.text_pl)
+            .bind(&settings.text_en)
+            .bind(settings.percent as i32)
+            .bind(&settings.starts_at)
+            .bind(&settings.ends_at)
+            .bind(settings.parts.len() as i32)
+            .bind(part_of)
+            .bind(products)
+            .bind(settings.active)
+            .bind(operator)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal)?;
+        saved_of(row)
+    }
+
     /// Adds a set when `existing` is `None`, else replaces the settings of the set with that id if it is
     /// still at that revision.
     pub(crate) async fn save_product_set(
@@ -284,14 +354,12 @@ impl Service {
         settings: &SetSettings,
         operator: &str,
     ) -> Result<SetSaved, Error> {
-        if let Some((field, problem)) = settings.problems().into_iter().next() {
-            return Err(Error::invalid(format!("{field}: {problem}")));
-        }
+        settings.check()?;
         let out_of_range = |_| Error::invalid("the revision is out of range");
         let expected = existing.map(|(_, revision)| i64::try_from(revision));
         let expected = expected.transpose().map_err(out_of_range)?;
         let (part_of, products): (Vec<i32>, Vec<&str>) = settings.numbered().unzip();
-        let (outcome, id, revision, unknown): (String, Option<String>, i64, Option<String>) = sqlx::query_as(SAVE_SQL)
+        let row: SaveRow = sqlx::query_as(SAVE_SQL)
             .bind(existing.map(|(id, _)| id))
             .bind(expected)
             .bind(&settings.name_pl)
@@ -309,16 +377,7 @@ impl Service {
             .fetch_one(&self.pool)
             .await
             .map_err(internal)?;
-        match outcome.as_str() {
-            "saved" => Ok(SetSaved::Saved(id.ok_or_else(|| internal("a saved set has no id"))?)),
-            "stale" => Ok(SetSaved::Stale(revision.max(0) as u64)),
-            "window" => Err(Error::invalid("ends_at: the end must be after the start")),
-            "no_product" => Err(Error::invalid(format!(
-                "parts: no such product {}",
-                unknown.unwrap_or_default()
-            ))),
-            _ => Err(Error::not_found("no such set")),
-        }
+        saved_of(row)
     }
 }
 

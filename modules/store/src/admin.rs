@@ -1,5 +1,5 @@
-//! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods
-//! Promo codes and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
+//! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods,
+//! Promo codes, Product sets and Payment providers pages, with refunds by order or payment ref and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,12 +36,15 @@ mod products;
 mod promo;
 #[path = "admin_refunds.rs"]
 mod refunds;
+#[path = "admin_sets.rs"]
+mod sets;
 use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
 use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
+use sets::{set_actions, CHANGE_SETTING, EDIT_SET, NEW_SET, SETS, SETS_PAGE, SET_SETTING};
 
 const MODULE: &str = "store";
 const SECTION: &str = "shop";
@@ -326,6 +329,7 @@ pub(crate) fn manifest() -> Manifest {
             entry(ORDERS_PAGE, "Orders", "coins", 20),
             entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
             entry(PROMO_PAGE, "Promo codes", "coins", 27),
+            entry(SETS_PAGE, "Product sets", "box", 28),
             entry(PROVIDERS_PAGE, "Payment providers", "server", 30),
         ],
         pages: vec![
@@ -359,6 +363,14 @@ pub(crate) fn manifest() -> Manifest {
                 "Codes that take a percentage off the products of a cart, their dates and limits.",
                 Vec::new(),
                 &[PROMO],
+                &[],
+            ),
+            page(
+                SETS_PAGE,
+                "Product sets",
+                "Products that cost less together, and what a promo code does beside a set.",
+                Vec::new(),
+                &[SETS, SET_SETTING],
                 &[],
             ),
             page(
@@ -404,6 +416,19 @@ pub(crate) fn manifest() -> Manifest {
             ContributionDecl {
                 cache_ttl_s: None,
                 ..contribution(PROMO, Point::Page(PROMO_PAGE.to_string()), 10, "Promo codes")
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(SETS, Point::Page(SETS_PAGE.to_string()), 10, "Product sets")
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(
+                    SET_SETTING,
+                    Point::Page(SETS_PAGE.to_string()),
+                    20,
+                    "A promo code beside a set",
+                )
             },
             contribution(
                 FAKE_PROVIDER,
@@ -512,6 +537,7 @@ pub(crate) fn manifest() -> Manifest {
         .into_iter()
         .chain(delivery_actions())
         .chain(promo_actions())
+        .chain(set_actions())
         .chain(refund_actions())
         .collect(),
         search: Vec::new(),
@@ -736,6 +762,8 @@ impl Provider for StoreAdmin {
             REFUNDS => self.refunds().await,
             DELIVERY => self.delivery_methods().await,
             PROMO => self.promo_codes(&req).await,
+            SETS => self.product_sets(&req).await,
+            SET_SETTING => self.set_setting().await,
             FAKE_PROVIDER => self.fake_provider().await,
             FAKE_SECRET => self.fake_secret().await,
             STRIPE_PROVIDER => self.stripe_provider().await,
@@ -773,6 +801,9 @@ impl Provider for StoreAdmin {
             EDIT_DELIVERY => self.edit_delivery(&req).await,
             NEW_PROMO => self.new_promo(&req).await,
             EDIT_PROMO => self.edit_promo(&req).await,
+            NEW_SET => self.new_set(&req).await,
+            EDIT_SET => self.edit_set(&req).await,
+            CHANGE_SETTING => self.change_setting(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
@@ -785,6 +816,8 @@ impl Provider for StoreAdmin {
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_PROMO => self.promo_form(req.item.as_deref()).await.map(Then::Form),
+            EDIT_SET => self.set_edit_form(req.item.as_deref()).await.map(Then::Form),
+            CHANGE_SETTING => self.setting_change_form(req.item.as_deref()).await.map(Then::Form),
             REFUND_AMOUNT => self.refund_amount_form(req.item.as_deref()).await.map(Then::Form),
             SETTLE_PROBLEMS => self
                 .settle_problems_form(order_item(req.item.as_deref())?)

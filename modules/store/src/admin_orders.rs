@@ -131,6 +131,18 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        CASE WHEN o.state = 'pending' AND o.expires_at > now() \
             THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END AS payable_until, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
+       ARRAY(SELECT format('%s -%s%% × %s', s.name_pl, s.percent, s.times) FROM store.order_sets s \
+              WHERE s.order_id = o.id ORDER BY s.set_id) AS set_names, \
+       ARRAY(SELECT s.taken_off FROM store.order_sets s WHERE s.order_id = o.id ORDER BY s.set_id) AS set_taken_off, \
+       ARRAY(SELECT format('%s × %s in %s', l.quantity, l.external_ref, s.name_pl) FROM store.order_line_sets ls \
+               JOIN store.order_lines l ON l.order_id = ls.order_id AND l.idx = ls.idx \
+               JOIN store.order_sets s ON s.order_id = ls.order_id AND s.set_id = ls.set_id \
+              WHERE ls.order_id = o.id ORDER BY ls.idx) AS set_lines, \
+       ARRAY(SELECT ls.list_price FROM store.order_line_sets ls WHERE ls.order_id = o.id ORDER BY ls.idx) AS set_from, \
+       ARRAY(SELECT COALESCE(p.list_price, l.unit_price) FROM store.order_line_sets ls \
+               JOIN store.order_lines l ON l.order_id = ls.order_id AND l.idx = ls.idx \
+               LEFT JOIN store.order_line_list_prices p ON p.order_id = ls.order_id AND p.idx = ls.idx \
+              WHERE ls.order_id = o.id ORDER BY ls.idx) AS set_to, \
        ARRAY(SELECT format('%s × %s', l.quantity, l.external_ref) FROM store.order_line_list_prices p \
                JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
               WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_lines, \
@@ -183,6 +195,13 @@ struct OrderRow {
     cut_lines: Vec<String>,
     cut_from: Vec<i64>,
     cut_to: Vec<i64>,
+    /// The sets of the order with what each took off.
+    set_names: Vec<String>,
+    set_taken_off: Vec<i64>,
+    /// The lines in a set, with the price of a piece before the set and in it, the latter before any code.
+    set_lines: Vec<String>,
+    set_from: Vec<i64>,
+    set_to: Vec<i64>,
 }
 
 const MISMATCHES_SQL: &str = "\
@@ -590,25 +609,45 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         cut_lines,
         cut_from,
         cut_to,
+        set_names,
+        set_taken_off,
+        set_lines,
+        set_from,
+        set_to,
     } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
         .more
         .extend(lines_total.map(|sum| text(CellKind::Mono, format!("lines {}", money(sum, &currency)))));
-    if let (Some(code), Some(percent), Some(taken_off), Some(sum)) = (code, code_percent, code_taken_off, lines_total) {
+    let code = code.zip(code_percent).zip(code_taken_off);
+    if let (Some(sum), true) = (lines_total, code.is_some() || !set_names.is_empty()) {
         let mono = |value: String| text(CellKind::Mono, value);
-        total_cell.more.extend([
-            mono(format!("list {}", money(sum + taken_off, &currency))),
-            mono(format!("{code} -{percent}%: {} off", money(taken_off, &currency))),
-        ]);
-        let cut = cut_lines.into_iter().zip(cut_from).zip(cut_to);
-        total_cell.more.extend(cut.map(|((line, from), to)| {
-            mono(format!(
-                "{line}: {} -> {}",
-                money(from, &currency),
-                money(to, &currency)
-            ))
-        }));
+        let lowered = |lines: Vec<String>, from: Vec<i64>, to: Vec<i64>| {
+            lines.into_iter().zip(from).zip(to).map(|((line, from), to)| {
+                mono(format!(
+                    "{line}: {} -> {}",
+                    money(from, &currency),
+                    money(to, &currency)
+                ))
+            })
+        };
+        let off: i64 = set_taken_off.iter().sum::<i64>() + code.as_ref().map_or(0, |c| c.1);
+        total_cell
+            .more
+            .push(mono(format!("list {}", money(sum + off, &currency))));
+        total_cell.more.extend(
+            set_names
+                .into_iter()
+                .zip(set_taken_off)
+                .map(|(set, taken_off)| mono(format!("set {set}: {} off", money(taken_off, &currency)))),
+        );
+        if let Some(((code, percent), taken_off)) = code {
+            total_cell
+                .more
+                .push(mono(format!("{code} -{percent}%: {} off", money(taken_off, &currency))));
+        }
+        total_cell.more.extend(lowered(set_lines, set_from, set_to));
+        total_cell.more.extend(lowered(cut_lines, cut_from, cut_to));
     }
     let mut created_cell = text(CellKind::Time, created);
     created_cell

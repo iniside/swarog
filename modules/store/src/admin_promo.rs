@@ -118,7 +118,7 @@ pub(super) fn promo_actions() -> [ActionDecl; 2] {
 }
 
 /// A stored time as the form and the table write it: without its seconds when they are zero.
-fn shown_time(at: &str) -> String {
+pub(super) fn shown_time(at: &str) -> String {
     at.strip_suffix(":00")
         .filter(|s| s.len() == 16)
         .unwrap_or(at)
@@ -126,7 +126,7 @@ fn shown_time(at: &str) -> String {
 }
 
 /// The RFC 3339 form of a typed UTC time, `None` when it is not one.
-fn utc_time(typed: &str) -> Option<String> {
+pub(super) fn utc_time(typed: &str) -> Option<String> {
     if !typed.is_ascii() || !matches!(typed.len(), 16 | 19) {
         return None;
     }
@@ -150,14 +150,14 @@ fn uses_text(uses: i64, max: Option<i64>) -> String {
 }
 
 /// What one list field of the form holds: an id is 36 bytes and a textarea ends its line with CR LF.
-fn list_limit() -> String {
+pub(super) fn list_limit() -> String {
     let bytes = controlplane::MAX_INPUT_VALUE_BYTES;
     let ids = bytes / 38;
     format!("A field takes {bytes} bytes in one save, about {ids} product ids; put the rest in further saves.")
 }
 
 /// The references of the named products; one that several of them share is followed by the id.
-fn named_list(named: &[(String, String)]) -> String {
+pub(super) fn named_list(named: &[(String, String)]) -> String {
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, shown) in named {
         *seen.entry(shown).or_default() += 1;
@@ -330,7 +330,7 @@ struct Entered {
     remove_products: Vec<String>,
 }
 
-fn words(input: &BTreeMap<String, String>, key: &str) -> Vec<String> {
+pub(super) fn words(input: &BTreeMap<String, String>, key: &str) -> Vec<String> {
     let typed = input.get(key).map(String::as_str).unwrap_or_default();
     let set: BTreeSet<&str> = typed.lines().map(str::trim).filter(|w| !w.is_empty()).collect();
     set.into_iter().map(str::to_string).collect()
@@ -443,6 +443,73 @@ fn saved_message(code: &str, settings: &CodeSettings) -> String {
     format!("Promo code {code} saved: {}% off, {state}", settings.percent)
 }
 
+/// What a form's three product lists make of `current`, the named products as `(id, reference)`; a list
+/// with a word that names nothing is reported on its field and changes nothing.
+pub(super) struct ProductLists<'a> {
+    pub(super) remove: (&'a str, &'a [String]),
+    pub(super) add_products: (&'a str, &'a [String]),
+    pub(super) add_families: (&'a str, &'a [String]),
+}
+
+impl StoreAdmin {
+    /// The ids of the products named after the lists of a form, over those named before it.
+    pub(super) async fn listed_products(
+        &self,
+        lists: ProductLists<'_>,
+        current: &[(String, String)],
+        errors: &mut BTreeMap<String, String>,
+    ) -> Result<BTreeSet<String>, Error> {
+        let mut ids: BTreeSet<String> = current.iter().map(|(id, _)| id.clone()).collect();
+        let by_word: Vec<(String, String)> = current
+            .iter()
+            .flat_map(|(id, shown)| [(id.clone(), id.clone()), (shown.clone(), id.clone())])
+            .collect();
+        let (remove_field, remove) = lists.remove;
+        match each_names_one(remove, &by_word, "named product") {
+            Ok(()) => {
+                for (word, id) in &by_word {
+                    if remove.contains(word) {
+                        ids.remove(id);
+                    }
+                }
+            }
+            Err(problem) => {
+                errors.insert(remove_field.to_string(), problem);
+            }
+        }
+        let (field, typed) = lists.add_products;
+        if !typed.is_empty() {
+            let found: Vec<(String, String)> = sqlx::query_as(PRODUCTS_BY_WORD_SQL)
+                .bind(typed)
+                .fetch_all(&self.svc.pool)
+                .await
+                .map_err(internal)?;
+            match each_names_one(typed, &found, "product") {
+                Ok(()) => ids.extend(found.into_iter().map(|(_, id)| id)),
+                Err(problem) => {
+                    errors.insert(field.to_string(), problem);
+                }
+            }
+        }
+        let (field, typed) = lists.add_families;
+        if !typed.is_empty() {
+            let found: Vec<(String, String, String)> = sqlx::query_as(VARIANTS_BY_WORD_SQL)
+                .bind(typed)
+                .fetch_all(&self.svc.pool)
+                .await
+                .map_err(internal)?;
+            let families: Vec<(String, String)> = found.iter().map(|(w, f, _)| (w.clone(), f.clone())).collect();
+            match each_names_one(typed, &families, "family with variants") {
+                Ok(()) => ids.extend(found.into_iter().map(|(_, _, id)| id)),
+                Err(problem) => {
+                    errors.insert(field.to_string(), problem);
+                }
+            }
+        }
+        Ok(ids)
+    }
+}
+
 impl StoreAdmin {
     async fn codes(
         &self,
@@ -553,50 +620,12 @@ impl StoreAdmin {
         if !entered.named {
             return Ok(None);
         }
-        let mut ids: BTreeSet<String> = current.iter().map(|(id, _)| id.clone()).collect();
-        let by_word: Vec<(String, String)> = current
-            .iter()
-            .flat_map(|(id, shown)| [(id.clone(), id.clone()), (shown.clone(), id.clone())])
-            .collect();
-        match each_names_one(&entered.remove_products, &by_word, "named product") {
-            Ok(()) => {
-                for (word, id) in &by_word {
-                    if entered.remove_products.contains(word) {
-                        ids.remove(id);
-                    }
-                }
-            }
-            Err(problem) => {
-                errors.insert(FIELD_REMOVE_PRODUCTS.to_string(), problem);
-            }
-        }
-        if !entered.add_products.is_empty() {
-            let found: Vec<(String, String)> = sqlx::query_as(PRODUCTS_BY_WORD_SQL)
-                .bind(&entered.add_products)
-                .fetch_all(&self.svc.pool)
-                .await
-                .map_err(internal)?;
-            match each_names_one(&entered.add_products, &found, "product") {
-                Ok(()) => ids.extend(found.into_iter().map(|(_, id)| id)),
-                Err(problem) => {
-                    errors.insert(FIELD_ADD_PRODUCTS.to_string(), problem);
-                }
-            }
-        }
-        if !entered.add_families.is_empty() {
-            let found: Vec<(String, String, String)> = sqlx::query_as(VARIANTS_BY_WORD_SQL)
-                .bind(&entered.add_families)
-                .fetch_all(&self.svc.pool)
-                .await
-                .map_err(internal)?;
-            let families: Vec<(String, String)> = found.iter().map(|(w, f, _)| (w.clone(), f.clone())).collect();
-            match each_names_one(&entered.add_families, &families, "family with variants") {
-                Ok(()) => ids.extend(found.into_iter().map(|(_, _, id)| id)),
-                Err(problem) => {
-                    errors.insert(FIELD_ADD_FAMILIES.to_string(), problem);
-                }
-            }
-        }
+        let lists = ProductLists {
+            remove: (FIELD_REMOVE_PRODUCTS, &entered.remove_products),
+            add_products: (FIELD_ADD_PRODUCTS, &entered.add_products),
+            add_families: (FIELD_ADD_FAMILIES, &entered.add_families),
+        };
+        let ids = self.listed_products(lists, current, errors).await?;
         Ok(Some(ids.into_iter().collect()))
     }
 
