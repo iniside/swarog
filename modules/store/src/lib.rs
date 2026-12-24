@@ -76,6 +76,7 @@ mod shop_texts;
 mod short_orders;
 mod stock;
 mod sweep;
+mod vat;
 mod webhooks;
 
 pub use fake::{FakeAction, FakeProvider, HostedPage, FAKE};
@@ -461,6 +462,9 @@ impl Module for StoreModule {
             .sql(delivery::DELIVERY_KIND_FUNCTIONS_DDL)
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_KIND_TABLES_DDL)
+            .sql(vat::METHOD_VAT_TABLES_DDL)
+            .sql(vat::METHOD_VAT_FUNCTIONS_DDL)
+            .sql(vat::ORDER_VAT_TABLES_DDL)
             .sql(order_number::ORDER_NUMBER_TABLES_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_TABLES_DDL)
             .sql(partial_refund_worker::REFUND_SENDS_DDL)

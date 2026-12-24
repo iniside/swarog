@@ -81,6 +81,7 @@ async fn a_line_partly_in_a_set_tells_its_pieces_and_each_setting_its_code() {
         code: None,
         refusal: None,
         sets: vec![told(5_000)],
+        vat: None,
     };
     assert_eq!(shop.quote(&cart, None, None).await, plain);
 

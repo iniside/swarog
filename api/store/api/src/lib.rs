@@ -19,6 +19,7 @@ mod media;
 mod order_problems;
 mod partial_refunds;
 mod quote;
+mod vat;
 
 pub use cart::*;
 pub use delivery::*;
@@ -28,6 +29,7 @@ pub use media::*;
 pub use order_problems::*;
 pub use partial_refunds::*;
 pub use quote::*;
+pub use vat::*;
 
 /// The source of products the store owns itself (created by the operator in admin).
 pub const SOURCE_OWN: &str = "own";
@@ -256,6 +258,11 @@ pub struct Order {
     /// The payments that came for the order and did not pay it, in the order they came; those given back too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mismatched_payments: Vec<MismatchedPayment>,
+    /// The VAT in `total`, at the rates of the lines and the delivery when the order was made; a refund does
+    /// not change it. Absent when the rate of a line, or of a delivery that costs something, was not known,
+    /// and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vat: Option<VatBreakdown>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which

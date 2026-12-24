@@ -224,6 +224,61 @@ async fn an_operator_adds_a_method_and_edits_it_from_what_the_form_shows() {
 }
 
 #[tokio::test]
+async fn an_operator_sets_changes_and_takes_away_the_vat_rate() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    forget(&pool).await;
+    let a = admin(&svc, &pool);
+    let key = unique("t-");
+    let mut new = input(&[
+        ("key", &key),
+        ("kind", "locker"),
+        ("name_pl", "Paczkomat"),
+        ("name_en", "Parcel locker"),
+        ("price", "1900"),
+        ("currency", CURRENCY),
+        ("estimated_days", "1"),
+    ]);
+    for bad in ["23 %", "-1", "10001"] {
+        new.insert("vat_rate_bp".into(), bad.into());
+        assert_eq!(
+            errors(a.invoke(call(None, None, &new)).await.unwrap()),
+            ["vat_rate_bp"],
+            "{bad}"
+        );
+    }
+    new.insert("vat_rate_bp".into(), "2300".into());
+    a.invoke(call(None, None, &new)).await.unwrap();
+    let mut kept = "2300";
+    for (revision, rate, shown) in [
+        (1, "805", Some("VAT 8.05 %")),
+        (2, "0", Some("VAT 0.00 %")),
+        (3, "", None),
+    ] {
+        let form = opened(&a, &key).await.unwrap();
+        let mut edited = values(&form);
+        assert_eq!(edited["vat_rate_bp"], kept);
+        edited.insert("vat_rate_bp".into(), rate.into());
+        let late = a.invoke(call(Some(&key), Some(revision + 1), &edited)).await.unwrap();
+        assert_eq!(
+            late,
+            InvokeOutcome::Conflict {
+                current_revision: revision
+            }
+        );
+        assert_eq!(values(&opened(&a, &key).await.unwrap())["vat_rate_bp"], kept);
+        a.invoke(call(Some(&key), form.revision, &edited)).await.unwrap();
+        let price = row(&a, &key).await.cells[3].clone();
+        assert_eq!(price.value, format!("19.00 {CURRENCY}"));
+        assert_eq!(price.more.first().map(|c| c.value.as_str()), shown);
+        kept = rate;
+    }
+    assert!(!values(&opened(&a, &key).await.unwrap()).contains_key("vat_rate_bp"));
+    forget(&pool).await;
+}
+
+#[tokio::test]
 async fn a_form_with_bad_values_names_each_field_and_writes_nothing() {
     let Some(pool) = test_pool().await else { return };
     let _serial = DB_LOCK.lock().await;

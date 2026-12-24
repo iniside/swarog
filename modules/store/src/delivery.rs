@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use opsapi::Error;
 use storeapi::{
     DeliveryMethod, LocalText, DELIVERY_KIND_LOCKER, MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_METHODS,
-    MAX_DELIVERY_NAME_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_PRICE,
+    MAX_DELIVERY_NAME_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_PRICE, MAX_VAT_RATE_BP,
 };
 
 use crate::families::check_line;
@@ -124,7 +124,7 @@ $fn$;
 "#;
 
 const SAVE_SQL: &str = "SELECT outcome, current_revision \
-  FROM store.save_delivery_method_of_kind($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
+  FROM store.save_delivery_method_with_vat($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)";
 
 const ACTIVE_SQL: &str = "\
 SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, k.kind \
@@ -197,6 +197,8 @@ pub(crate) struct MethodSettings {
     pub(crate) estimated_days: i64,
     pub(crate) erp_ref: Option<String>,
     pub(crate) active: bool,
+    /// In basis points; `None` is not known, 0 is known.
+    pub(crate) vat_rate_bp: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +259,12 @@ impl MethodSettings {
                     )),
                     None => Ok(()),
                 },
+            ),
+            (
+                "vat_rate_bp",
+                self.vat_rate_bp.map_or(Ok(()), |rate| {
+                    check_range("the VAT rate", rate, 0, MAX_VAT_RATE_BP.into())
+                }),
             ),
         ];
         let broken = checks
@@ -319,6 +327,7 @@ impl Service {
             .bind(settings.active)
             .bind(operator)
             .bind(MAX_DELIVERY_METHODS as i64)
+            .bind(settings.vat_rate_bp.map(|rate| rate as i32))
             .fetch_one(&self.pool)
             .await
             .map_err(internal)?;

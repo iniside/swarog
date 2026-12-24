@@ -1,7 +1,7 @@
 //! The Delivery methods page: the table of every method and the forms that add and edit one.
 
 use controlplane::{encode_field, FieldValue};
-use storeapi::{MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_NAME_BYTES};
+use storeapi::{MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_NAME_BYTES, MAX_VAT_RATE_BP};
 
 use super::*;
 use crate::delivery::{check_key, Kind, MethodSaved, MethodSettings};
@@ -24,8 +24,10 @@ const LOCKER_WARNING: &str =
 
 const METHODS_SQL: &str = "\
 SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, m.erp_ref, m.active, \
-       m.revision, m.updated_by, to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), k.kind \
+       m.revision, m.updated_by, to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), k.kind, \
+       v.rate_bp \
   FROM store.delivery_methods m LEFT JOIN store.delivery_method_kinds k ON k.method_key = m.key \
+  LEFT JOIN store.delivery_method_vat_rates v ON v.method_key = m.key \
  WHERE $1::text IS NULL OR m.key = $1 ORDER BY m.active DESC, m.currency, m.price, m.key";
 
 type MethodRow = (
@@ -42,6 +44,7 @@ type MethodRow = (
     String,
     String,
     Option<String>,
+    Option<i32>,
 );
 
 struct StoredMethod {
@@ -69,6 +72,7 @@ fn stored(r: MethodRow) -> StoredMethod {
         updated_by,
         updated_at,
         kind,
+        vat_rate_bp,
     ) = r;
     StoredMethod {
         key,
@@ -82,6 +86,7 @@ fn stored(r: MethodRow) -> StoredMethod {
             estimated_days: days.into(),
             erp_ref,
             active,
+            vat_rate_bp: vat_rate_bp.map(i64::from),
         },
         revision: revision.max(0) as u64,
         updated_by,
@@ -161,6 +166,14 @@ fn method_form(current: Option<&StoredMethod>) -> FormSpec {
             ..int("price", "Price", now.map(|m| m.price))
         },
         Field {
+            required: false,
+            help: Some(format!(
+                "Of the price, in hundredths of a percent, 0 to {MAX_VAT_RATE_BP}: 2300 is 23 %. Empty is not known: a \
+                 customer who pays for this delivery then sees no VAT amounts."
+            )),
+            ..int("vat_rate_bp", "VAT rate", now.and_then(|m| m.vat_rate_bp))
+        },
+        Field {
             mono: true,
             ..line(
                 "currency",
@@ -234,6 +247,7 @@ fn settings_of(input: &BTreeMap<String, String>) -> Result<MethodSettings, BTree
         }
     };
     let (price, free_from, days) = (int("price"), int("free_from"), int("estimated_days"));
+    let vat_rate_bp = int("vat_rate_bp");
     for (key, value) in [("price", price), ("estimated_days", days)] {
         if value.is_none() {
             errors
@@ -258,6 +272,7 @@ fn settings_of(input: &BTreeMap<String, String>) -> Result<MethodSettings, BTree
         estimated_days: days.unwrap_or_default(),
         erp_ref: entered("erp_ref").map(str::to_string),
         active,
+        vat_rate_bp,
     };
     for (column, problem) in settings.problems() {
         errors.entry(column.to_string()).or_insert(problem);
@@ -381,6 +396,10 @@ impl StoreAdmin {
     }
 }
 
+fn vat_label(rate_bp: i64) -> String {
+    format!("VAT {}.{:02} %", rate_bp / 100, rate_bp % 100)
+}
+
 fn method_row(m: StoredMethod) -> Row {
     let s = m.settings;
     let kind = match Kind::of_kept(m.kind.as_deref()) {
@@ -408,7 +427,10 @@ fn method_row(m: StoredMethod) -> Row {
             } else {
                 text(CellKind::Badge, "off")
             },
-            text(CellKind::Text, money(s.price, &s.currency)),
+            Cell {
+                more: Vec::from_iter(s.vat_rate_bp.map(|rate| text(CellKind::Text, vat_label(rate)))),
+                ..text(CellKind::Text, money(s.price, &s.currency))
+            },
             s.free_from
                 .map_or_else(dash, |from| text(CellKind::Text, money(from, &s.currency))),
             text(CellKind::Number, s.estimated_days.to_string()),

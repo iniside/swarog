@@ -159,6 +159,7 @@ async fn a_quote_prices_the_lines_on_sale_and_tells_which_it_left_out() {
         code: None,
         refusal: None,
         sets: Vec::new(),
+        vat: None,
     };
     assert_eq!(shop.quote(&cart, None, Some("courier")).await, plain);
     let with_code = CartQuote {

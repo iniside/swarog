@@ -436,6 +436,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 | Kind | `courier` (the customer's address) or `locker` (a parcel locker the customer picks); chosen when the method is made, it never changes |
 | Name (Polish), name (English) | both required, 80 bytes each |
 | Price, currency | minor units, tax included, 0 to 1,000,000,000; an ISO 4217 code |
+| VAT rate | optional, basis points of the price, 0 to 10000; empty is not known, 0 is known (**VAT**) |
 | Free from | optional, minor units, at least 1; empty is never free |
 | Estimated days | 0 to 90, counted from the payment |
 | ERP product | 128 bytes: the reference of the ERP product the delivery is sold as. A method with a price above zero is not switched on without one. While a method names it, on or off, the shop does not show or sell it as goods. No public read answers it |
@@ -462,6 +463,13 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is `null`
   for an order without a method, as `erp_ref` is for a method without an ERP product.
 - A method is switched off, never deleted, and the store holds at most 50.
+- **VAT.** Prices are gross; net and VAT are counted from them (`modules/store/src/vat.rs`). The gross amounts of one rate are summed over the
+  whole document, the net is that sum divided by one plus the rate, rounded half up, and the VAT is the difference. The quote and the order
+  answer it as the optional `vat`: `net`, `vat`, `gross` and the same per rate in `rates`, the highest first. `gross` is the `total`, so a quote
+  without a method gives it for the products. It is left out when the rate of a line, or of a delivery that costs something, is not known. A
+  line's rate is the product's `vat_rate_bp`, a method's is in `store.delivery_method_vat_rates`. An order keeps its rates in
+  `store.order_line_vat_rates` and `store.order_delivery_vat_rates`, so a later change of a rate changes no order; one made before
+  these tables has no `vat`. No public read answers the rate of a method.
 - A product of the source `erp` that a method names, on or off, is not goods: no catalogue read or product check knows it and a checkout
   refuses it as off sale, until no method names it (`is_goods!` in `modules/store/src/delivery.rs`).
 - `DeliveryMethod::price_for` in `storeapi` is the one rule of free delivery: a sum of the lines equal to the amount or above it

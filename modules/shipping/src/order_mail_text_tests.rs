@@ -56,6 +56,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         stock_choice: None,
         open_stock_choices: None,
         mismatched_payments: Vec::new(),
+        vat: None,
     }
 }
 

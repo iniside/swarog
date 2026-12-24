@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::LocalText;
+use crate::{LocalText, VatBreakdown};
 
 /// Why a promo code does not apply: the fixed words of `CodeRefusal::reason`, and of the message of a
 /// refused checkout, which each of them starts. A quote never answers `CODE_ALREADY_USED` or
@@ -105,6 +105,9 @@ pub struct CodeRefusal {
 ///
 /// When a code was asked exactly one of `code` and `refusal` is there; with a `refusal` the amounts are
 /// those without a code, the sets still counted.
+///
+/// `vat` is the VAT in `total`, so without a `delivery` it is that of the products. It is absent when the
+/// rate of a line, or of a delivery that costs something, is not known, and from an older store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CartQuote {
     pub currency: String,
@@ -122,4 +125,6 @@ pub struct CartQuote {
     pub refusal: Option<CodeRefusal>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<QuotedSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vat: Option<VatBreakdown>,
 }

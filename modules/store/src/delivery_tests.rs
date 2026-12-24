@@ -31,6 +31,7 @@ pub(crate) fn settings(price: i64) -> MethodSettings {
         estimated_days: 2,
         erp_ref: Some("DELIVERY-SECRET-REF".into()),
         active: true,
+        vat_rate_bp: None,
     }
 }
 

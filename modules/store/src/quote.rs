@@ -16,17 +16,20 @@ use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_rule::{list_total, ListLine};
 use crate::service::{internal, Service};
 use crate::set_rule::AppliedSet;
+use crate::vat;
 
 /// The products on sale; each row carries the asked method when it is on in the product's currency, and
 /// the sets in force, the same in every row.
 const QUOTE_SQL: &str = concat!(
     "SELECT p.id, o.price, o.currency, \
             EXISTS (SELECT 1 FROM store.delivery_methods a WHERE a.active AND a.currency = o.currency) AS delivered, \
-            m.price AS method_price, m.free_from, (SELECT ",
+            m.price AS method_price, m.free_from, d.vat_rate_bp, v.rate_bp AS method_vat_rate_bp, (SELECT ",
     in_force!(),
     ") AS in_force \
        FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+       LEFT JOIN store.product_details d ON d.product_id = p.id \
        LEFT JOIN store.delivery_methods m ON m.key = $2 AND m.active AND m.currency = o.currency \
+       LEFT JOIN store.delivery_method_vat_rates v ON v.method_key = m.key \
       WHERE p.id = ANY ($1) AND ",
     on_sale!()
 );
@@ -39,6 +42,8 @@ struct QuoteRow {
     delivered: bool,
     method_price: Option<i64>,
     free_from: Option<i64>,
+    vat_rate_bp: Option<i32>,
+    method_vat_rate_bp: Option<i32>,
     in_force: Json<InForceJson>,
 }
 
@@ -132,8 +137,13 @@ impl Service {
                 pieces.iter().map(|p| quoted_pieces(p, &priced.sets)).collect()
             },
         };
+        let quoted: Vec<QuoteLine> = lines.iter().zip(&priced.lines).map(quoted).collect();
+        let taxed = quoted
+            .iter()
+            .map(|l| (by_id[l.product_id.as_str()].vat_rate_bp, l.total));
+        let vat = vat::breakdown(taxed, delivery.map(|price| (first.method_vat_rate_bp, price)));
         Ok(CartQuote {
-            lines: lines.iter().zip(&priced.lines).map(quoted).collect(),
+            lines: quoted,
             currency: first.currency.clone(),
             left_out,
             list_total,
@@ -147,6 +157,7 @@ impl Service {
                 least: refusal.least(),
             }),
             sets: priced.sets.iter().map(quoted_set).collect(),
+            vat,
         })
     }
 }

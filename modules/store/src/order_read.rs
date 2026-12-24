@@ -13,6 +13,7 @@ use storeapi::{
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
 use crate::order_choices::{mismatched, parse_decision};
 use crate::service::{caller, internal, Service};
+use crate::vat::{breakdown, Taxed};
 
 macro_rules! ts {
     ($col:literal) => {
@@ -34,7 +35,7 @@ const ORDERS_SQL: &str = concat!(
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
-       dk.kind AS delivery_kind, \
+       dk.kind AS delivery_kind, dv.rate_bp AS delivery_vat_rate_bp, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
     ts!("sc.chosen_at"),
@@ -66,6 +67,7 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
        LEFT JOIN store.order_delivery_kinds dk ON dk.order_id = o.id \
+       LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
        LEFT JOIN LATERAL ( \
@@ -96,10 +98,11 @@ const ATTENTION_SQL: &str = concat!(
 
 const LINES_SQL: &str = "\
 SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price, \
-       s.set_id, s.list_price AS price_before_set \
+       s.set_id, s.list_price AS price_before_set, v.rate_bp AS vat_rate_bp \
   FROM store.order_lines l \
   LEFT JOIN store.order_line_list_prices p ON p.order_id = l.order_id AND p.idx = l.idx \
   LEFT JOIN store.order_line_sets s ON s.order_id = l.order_id AND s.idx = l.idx \
+  LEFT JOIN store.order_line_vat_rates v ON v.order_id = l.order_id AND v.idx = l.idx \
  WHERE l.order_id = ANY ($1) ORDER BY l.order_id, l.idx";
 
 #[derive(sqlx::FromRow)]
@@ -118,6 +121,7 @@ struct OrderRow {
     delivery_en: Option<String>,
     delivery_price: Option<i64>,
     delivery_kind: Option<String>,
+    delivery_vat_rate_bp: Option<i32>,
     code: Option<String>,
     code_percent: Option<i32>,
     code_taken_off: Option<i64>,
@@ -152,6 +156,7 @@ struct LineRow {
     list_price: Option<i64>,
     set_id: Option<String>,
     price_before_set: Option<i64>,
+    vat_rate_bp: Option<i32>,
 }
 
 fn parse_state(s: &str) -> Result<OrderState, Error> {
@@ -219,7 +224,10 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
         .await
         .map_err(internal)?;
     let mut lines: HashMap<String, Vec<OrderLine>> = HashMap::new();
+    let mut taxed: HashMap<String, Vec<Taxed>> = HashMap::new();
     for l in line_rows_on(conn, order_ids).await? {
+        let of_order = taxed.entry(l.order_id.clone()).or_default();
+        of_order.push((l.vat_rate_bp, l.unit_price * l.quantity));
         lines.entry(l.order_id).or_default().push(OrderLine {
             index: l.idx as u32,
             product_id: l.product_id,
@@ -248,6 +256,8 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
     let mut orders = HashMap::with_capacity(rows.len());
     for row in rows {
         let lines = lines.remove(&row.id).unwrap_or_default();
+        let taxed = taxed.remove(&row.id).unwrap_or_default();
+        let vat = breakdown(taxed, row.delivery_price.map(|price| (row.delivery_vat_rate_bp, price)));
         let mut attention = attention.remove(&row.id).unwrap_or_default();
         attention.sort_by_key(|a| a.reason);
         let delivery = row
@@ -314,6 +324,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             stock_choice,
             open_stock_choices,
             mismatched_payments,
+            vat,
         };
         orders.insert(id, order);
     }

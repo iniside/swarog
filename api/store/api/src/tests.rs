@@ -244,6 +244,7 @@ fn a_quote_on_the_wire_leaves_out_what_was_not_asked() {
         code: None,
         refusal: None,
         sets: Vec::new(),
+        vat: None,
     };
     let wire = json!({
         "currency": "PLN", "lines": [], "left_out": [1], "list_total": 500, "taken_off": 0,
@@ -652,6 +653,7 @@ fn wire_types_round_trip() {
             currency: "EUR".into(),
             state: MismatchState::Asked,
         }],
+        vat: None,
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),

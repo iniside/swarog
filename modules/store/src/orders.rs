@@ -66,7 +66,8 @@ pub enum PaidOutcome {
 const LOCK_CART_SQL: &str = concat!(
     "SELECT p.id, p.source, p.kind, p.external_ref, p.title, o.price, o.currency, ",
     on_sale!(),
-    " FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+    ", d.vat_rate_bp FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+       LEFT JOIN store.product_details d ON d.product_id = p.id \
       WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p"
 );
 
@@ -84,6 +85,10 @@ VALUES (gen_random_uuid()::text, $1, $2, $3, 'pending', $4, $5, now() + make_int
 ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING id";
 
 const INSERT_LINES_SQL: &str = "\
+WITH rated AS ( \
+  INSERT INTO store.order_line_vat_rates (order_id, idx, rate_bp) \
+  SELECT $1, r.idx, r.rate_bp FROM unnest($2::int[], $9::int[]) AS r(idx, rate_bp) WHERE r.rate_bp IS NOT NULL \
+) \
 INSERT INTO store.order_lines (order_id, idx, product_id, kind, external_ref, title, quantity, unit_price) \
 SELECT $1, t.idx, t.product_id, t.kind, t.external_ref, t.title, t.quantity, t.unit_price \
   FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::bigint[]) \
@@ -196,7 +201,7 @@ WITH due AS ( \
 
 type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
-type CartRow = (String, String, String, String, String, i64, String, bool);
+type CartRow = (String, String, String, String, String, i64, String, bool, Option<i32>);
 
 fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
     let CheckoutRequest {
@@ -672,6 +677,7 @@ impl Service {
             .bind(made_rows.iter().map(|r| r.4.as_str()).collect::<Vec<_>>())
             .bind(made.iter().map(|p| p.pieces.quantity).collect::<Vec<_>>())
             .bind(made.iter().map(|p| p.unit_price).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.8).collect::<Vec<_>>())
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
