@@ -1036,6 +1036,8 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   script policy is sent. `devctl up
   monolith` passes both variables through from the shell. The app is `UILayout/shop`'s live build
   (`npm run build:live` writes `dist-live/`; its README).
+- **Caching.** Files under `/kovan/assets/` carry a hash in their name and are kept for a year; for the page and `config.json`
+  the browser asks each time whether they changed (`no-cache`), so a release reaches a customer on the next load.
 
 ## Odoo setup
 

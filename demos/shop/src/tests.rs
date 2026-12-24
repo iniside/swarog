@@ -171,3 +171,20 @@ async fn every_answer_of_the_shop_refuses_framing_sniffing_and_referrers() {
         }
     }
 }
+
+#[tokio::test]
+async fn only_the_hashed_files_are_kept_without_asking() {
+    let (_tmp, router) = built_app();
+    let kept = "public, max-age=31536000, immutable";
+    for (uri, cache) in [
+        ("/kovan/", "no-cache"),
+        ("/kovan/index.html", "no-cache"),
+        ("/kovan/config.json", "no-cache"),
+        ("/kovan/assets/app.js", kept),
+        ("/kovan/assets/missing.js", "no-cache"),
+    ] {
+        let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        let resp = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], cache, "{uri}");
+    }
+}

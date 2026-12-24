@@ -6,8 +6,9 @@
 
 use std::path::PathBuf;
 
-use axum::http::{header, HeaderValue};
-use axum::middleware::map_response;
+use axum::extract::Request;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{from_fn, Next};
 use axum::response::{Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -52,13 +53,25 @@ impl Module for Shop {
 
 /// The app holds a signed-in customer: it may not be framed, sniffed or named in a referrer.
 /// `frame-ancestors` is the whole policy; a script policy would have to cover the 3D view.
-async fn protect(mut response: Response) -> Response {
+///
+/// Only the built files under `assets/` carry a hash in their name and may be kept; for everything else the
+/// browser asks whether it changed, so a release reaches it on the next load.
+async fn protect(request: Request, next: Next) -> Response {
+    let hashed = request.uri().path().starts_with("/kovan/assets/");
+    let mut response = next.run(request).await;
+    let found = response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED;
+    let cache = if hashed && found {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
     let headers = response.headers_mut();
     for (name, value) in [
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
+        (header::CACHE_CONTROL, cache),
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
@@ -72,5 +85,5 @@ fn app_router(dir: PathBuf, api_key: String) -> Router {
         .route("/kovan/config.json", get(move || async move { Json(config) }))
         // `ServeDir` sees the path below `/kovan/`, so its own directory redirect needs the prefix.
         .nest_service("/kovan/", ServeDir::new(dir).redirect_path_prefix("/kovan"))
-        .layer(map_response(protect))
+        .layer(from_fn(protect))
 }
