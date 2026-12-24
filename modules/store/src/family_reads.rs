@@ -2,25 +2,28 @@ use opsapi::Error;
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 use storeapi::{
-    AxisValue, Category, FamilyVariant, FamilyView, LocalText, MediaKind, ProductMedia, ProductTexts, ProductView,
+    AxisValue, Category, FamilySet, FamilyVariant, FamilyView, LocalText, MediaKind, ProductMedia, ProductTexts,
+    ProductView, MAX_FAMILY_SETS,
 };
 
 use crate::catalog::{is_uuid_text, on_sale, product_columns, view};
 use crate::delivery::is_goods;
+use crate::family_sets::{family_sets, family_sets_json, family_sets_parts};
 use crate::media_route::path_of;
 use crate::prices::current_claim_join;
 use crate::service::{internal, Service};
 use crate::shop_texts::{self, shop_texts_columns, shop_texts_join, shown_name, ShopTexts};
 
 /// The members of one family that are goods, one row each; a family with no member is one row without a
-/// product, and one whose members are all no goods is no row.
+/// product, and one whose members are all no goods is no row. The first row carries the family's sets.
 const GET_SQL: &str = concat!(
     "WITH page AS ( \
        SELECT COALESCE((SELECT id FROM store.families WHERE id = $1), \
                        (SELECT family_id FROM store.family_members WHERE product_id = $1), \
                        (SELECT id FROM store.products WHERE id = $1)) AS id, true AS whole \
-     ) \
-     SELECT k.id AS family_id, f.id IS NOT NULL AS grouped, COALESCE(f.source, p.source) AS family_source, \
+     ), ",
+    family_sets_parts!(),
+    "SELECT k.id AS family_id, f.id IS NOT NULL AS grouped, COALESCE(f.source, p.source) AS family_source, \
             COALESCE(f.name, p.title) AS family_name, m.axes::text AS axes, ",
     shown_name!("pl"),
     " AS shown_name_pl, ",
@@ -34,7 +37,9 @@ const GET_SQL: &str = concat!(
                         ORDER BY pm.position) \
           FROM store.product_media pm WHERE pm.product_id = p.id)::text AS media, COALESCE(",
     on_sale!(),
-    ", false) AS on_sale, ",
+    ", false) AS on_sale, CASE WHEN row_number() OVER (ORDER BY p.id) = 1 THEN ",
+    family_sets_json!(),
+    " END::text AS sets, ",
     product_columns!("p.description"),
     "FROM page k \
      LEFT JOIN store.families f ON f.id = k.id ",
@@ -77,6 +82,7 @@ struct Family {
     shop: ShopTexts,
     texts: ProductTexts,
     variants: Vec<Variant>,
+    sets: Vec<FamilySet>,
 }
 
 /// What a family shows beside its variants.
@@ -124,6 +130,7 @@ impl Family {
                     media: v.media,
                 })
                 .collect(),
+            sets: self.sets,
         }
     }
 }
@@ -210,6 +217,7 @@ fn families(rows: &[PgRow]) -> Result<Vec<Family>, Error> {
     for row in rows {
         let id: String = row.try_get("family_id").map_err(internal)?;
         if out.last().is_none_or(|f| f.id != id) {
+            let sets: Option<String> = row.try_get("sets").map_err(internal)?;
             let grouped: bool = row.try_get("grouped").map_err(internal)?;
             out.push(Family {
                 id,
@@ -222,6 +230,7 @@ fn families(rows: &[PgRow]) -> Result<Vec<Family>, Error> {
                     texts(row).map_err(internal)?
                 },
                 variants: Vec::new(),
+                sets: sets.as_deref().map_or(Ok(Vec::new()), family_sets)?,
             });
         }
         let on_sale: bool = row.try_get("on_sale").map_err(internal)?;
@@ -241,6 +250,7 @@ impl Service {
         }
         let rows = sqlx::query(GET_SQL)
             .bind(&family_id)
+            .bind(MAX_FAMILY_SETS as i64)
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;

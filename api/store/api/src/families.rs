@@ -33,6 +33,9 @@ pub const MAX_FAMILY_VARIANTS: usize = 100;
 /// Most products one `Storefront::family_cards` call names.
 pub const MAX_CARD_PRODUCTS: usize = 50;
 
+/// Most sets a `FamilyView` answers.
+pub const MAX_FAMILY_SETS: usize = 3;
+
 /// A text in Polish, English, both or neither. A missing language is absent, never empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalText {
@@ -148,6 +151,55 @@ pub struct FamilyView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<Category>,
     pub variants: Vec<FamilyVariant>,
+    /// The product sets to offer with this family, at most `MAX_FAMILY_SETS`, the highest percentage first
+    /// and then by id: those in force that can be bought whole now with a product of this family. Absent
+    /// when there is none, as from an older store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<FamilySet>,
+}
+
+/// Products that cost `percent` less bought together, one piece of each of `parts`. One order can hold any
+/// choice of its products: they are of one source and priced in `currency` (ISO 4217).
+///
+/// The cart decides what is paid: a quote also weighs its other sets, a code and the smallest total that can
+/// be paid, none of which is judged here. A set that would take nothing off is not answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilySet {
+    pub id: String,
+    pub name: LocalText,
+    pub text: LocalText,
+    pub percent: i64,
+    pub currency: String,
+    pub parts: Vec<FamilySetPart>,
+}
+
+/// A part of a set, which one piece of any of `products` fills. They are the ones on sale and in stock,
+/// at least one, in product id order; the set's other products are not told.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilySetPart {
+    pub products: Vec<FamilySetProduct>,
+}
+
+/// A product that fills a part, of the family of the view or of another one. `name`, `names` and
+/// `family_id` are those of the product's own family, `image` is the first picture of the product itself.
+///
+/// `price` is what a piece costs alone and `set_price` what it costs in the set, gross, in minor units.
+/// Every product of a part has its own two prices, whichever is chosen for the other parts, so what a choice
+/// costs is the sum of the chosen products' prices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilySetProduct {
+    pub product_id: String,
+    pub family_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub names: LocalText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub axes: Vec<AxisValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<CardImage>,
+    pub price: i64,
+    pub set_price: i64,
+    pub available: i64,
 }
 
 /// A product's value on one axis in a listing, without the labels.

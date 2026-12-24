@@ -373,6 +373,19 @@ fn the_stars_of_a_listing_are_additive_on_the_wire() {
     let rated = serde_json::to_value(&card).unwrap();
     assert_eq!(rated["rating"], json!({"count": 2, "average_hundredths": 450}));
 
+    let without_sets = json!({"id": "f", "source": "erp", "name": "Knife", "variants": []});
+    let mut view: FamilyView = serde_json::from_value(without_sets.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&view).unwrap(), without_sets);
+    let set = json!({
+        "id": "s", "name": {"pl": "Komplet", "en": "Set"}, "text": {"pl": "Taniej", "en": "Cheaper"},
+        "percent": 10, "currency": "PLN",
+        "parts": [{"products": [{
+            "product_id": "p", "family_id": "p", "name": "Stone", "price": 1_000, "set_price": 900, "available": 1,
+        }]}],
+    });
+    view.sets.push(serde_json::from_value(set.clone()).unwrap());
+    assert_eq!(serde_json::to_value(&view).unwrap()["sets"], json!([set]));
+
     let older = json!({"total": 1, "categories": [], "axes": [], "prices": [], "in_stock": 1});
     let mut facets: FamilyFacets = serde_json::from_value(older.clone()).unwrap();
     assert_eq!(serde_json::to_value(&facets).unwrap(), older);

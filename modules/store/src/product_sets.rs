@@ -111,22 +111,32 @@ $fn$;
 const SAVE_SQL: &str = "SELECT outcome, saved_id, current_revision, unknown_product \
   FROM store.save_product_set($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10, $11, $12, $13, $14)";
 
+/// Whether `store.product_sets s` is on and inside its window, at the time of the statement.
+macro_rules! set_is_on {
+    () => {
+        "(s.active AND statement_timestamp() >= COALESCE(s.starts_at, '-infinity') \
+          AND statement_timestamp() < COALESCE(s.ends_at, 'infinity'))"
+    };
+}
+pub(crate) use set_is_on;
+
 /// One JSON value: the setting of a code with sets, whether or not a set is in force, and the sets in force
 /// that have a product of `$1` for every part, each with those products alone. Its time is that of the
 /// statement, not of a transaction that waited for locks before it. [`InForceJson`] reads it.
 macro_rules! in_force {
     () => {
-        "json_build_object( \
-           'word', (SELECT w.word FROM store.code_with_sets w), \
-           'sets', (SELECT COALESCE(json_agg(f), '[]') FROM ( \
-             SELECT s.id, s.name_pl, s.name_en, s.percent, \
-                    array_agg(n.part ORDER BY n.part, n.product_id) AS part_of, \
-                    array_agg(n.product_id ORDER BY n.part, n.product_id) AS products \
-               FROM store.product_set_products n JOIN store.product_sets s ON s.id = n.set_id \
-              WHERE n.product_id = ANY ($1) AND s.active \
-                AND statement_timestamp() >= COALESCE(s.starts_at, '-infinity') \
-                AND statement_timestamp() < COALESCE(s.ends_at, 'infinity') \
-              GROUP BY s.id HAVING count(DISTINCT n.part) = s.parts) f))"
+        concat!(
+            "json_build_object( \
+               'word', (SELECT w.word FROM store.code_with_sets w), \
+               'sets', (SELECT COALESCE(json_agg(f), '[]') FROM ( \
+                 SELECT s.id, s.name_pl, s.name_en, s.percent, \
+                        array_agg(n.part ORDER BY n.part, n.product_id) AS part_of, \
+                        array_agg(n.product_id ORDER BY n.part, n.product_id) AS products \
+                   FROM store.product_set_products n JOIN store.product_sets s ON s.id = n.set_id \
+                  WHERE n.product_id = ANY ($1) AND ",
+            $crate::product_sets::set_is_on!(),
+            " GROUP BY s.id HAVING count(DISTINCT n.part) = s.parts) f))"
+        )
     };
 }
 pub(crate) use in_force;

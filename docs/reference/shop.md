@@ -246,6 +246,20 @@ while nothing is asked beside a page and two otherwise (**Listing: filters, orde
 - `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
   product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
 
+The page of a family also gets `sets` (`modules/store/src/family_sets.rs`, read in the same statement): at most three product sets in
+force, the highest percentage first and then by id, that can be bought whole now with a product of this family. It is absent when
+there is none and from an older store.
+
+- A set has `id`, `name`, `text`, `percent`, `currency` and `parts`; a part has the `products` on sale and in stock that fill it, and
+  nothing tells of the set's others. Each product has `product_id`, the `family_id`, `name` and `names` of its own family, `axes` with
+  their labels, its own first picture as `image`, `available`, `price` alone and `set_price` in the set.
+- Every product of a part has its own two prices, whichever is chosen for the other parts; a choice costs the sum of its products.
+- An order takes one source and one currency, so a set is answered in one pair of them. When it could be bought in several, it is that
+  of the family's product with the lowest id.
+- A set of which the family's own products cannot be bought now is left out, though another product could fill their part. So is one
+  that would take nothing off.
+- The quote decides what a cart costs: its other sets, a code and the smallest payable total are not judged here.
+
 `POST /store/families/cards` (`store.familyCards`, no user) is for a page that keeps product ids, such as a list of wishes. It takes
 up to 50 `product_ids` and answers each family of theirs once, in family id order: `product_ids`, those of the asked ones that are
 in it, and `card`, the listing's card. Unlike the listing it keeps a family with nothing on sale, with a name and no variants. An asked

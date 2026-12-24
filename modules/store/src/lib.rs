@@ -27,6 +27,7 @@ mod fake_parts;
 mod families;
 mod family_cards;
 mod family_reads;
+mod family_sets;
 mod fulfillment;
 mod listing;
 mod listing_read;
