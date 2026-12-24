@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use shippingapi::{
-    Address, AddressEntry, Delivery, OrderAddress, OrderReturn, OrderReturns, OrderShipment, ProblemChoice,
+    Address, AddressEntry, Delivery, Locker, OrderAddress, OrderReturn, OrderReturns, OrderShipment, ProblemChoice,
     ReturnRequest, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments,
 };
 
@@ -66,6 +66,10 @@ impl Delivery for Service {
         choice: Option<ProblemChoice>,
     ) -> Result<(), Error> {
         Service::choose_on_problem(self, identity, order_id, choice).await
+    }
+
+    async fn search_lockers(&self, query: String) -> Result<Vec<Locker>, Error> {
+        Service::search_lockers(self, query).await
     }
 
     async fn my_shipments(&self, identity: Identity, cursor: String, limit: i64) -> Result<ShipmentPage, Error> {

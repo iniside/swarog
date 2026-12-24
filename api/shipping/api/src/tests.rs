@@ -13,7 +13,7 @@ fn method_names_are_distinct_and_counted() {
         .collect();
     let names: std::collections::BTreeSet<_> = ops.iter().map(|o| o.method).collect();
     assert_eq!(names.len(), ops.len());
-    assert_eq!(ops.len(), 13);
+    assert_eq!(ops.len(), 14);
 }
 
 #[test]
@@ -36,12 +36,16 @@ fn shipments_is_wire_only() {
 }
 
 #[test]
-fn delivery_routes_are_user_authenticated() {
+fn only_the_search_for_lockers_needs_no_user() {
     let ops: BTreeMap<String, (String, String)> = delivery_rpc::describe()
         .ops
         .into_iter()
         .map(|op| {
-            assert_eq!(op.auth, AuthReq::User, "{}", op.method);
+            let auth = match op.method.as_str() {
+                "shipping.searchLockers" => AuthReq::None,
+                _ => AuthReq::User,
+            };
+            assert_eq!(op.auth, auth, "{}", op.method);
             (op.method, (op.verb, op.path))
         })
         .collect();
@@ -49,6 +53,7 @@ fn delivery_routes_are_user_authenticated() {
         ("shipping.setAddress", "PUT", "/shipping/orders/{id}/address"),
         ("shipping.getMyShipment", "GET", "/shipping/orders/{id}/shipment"),
         ("shipping.myShipments", "POST", "/shipping/shipments/list"),
+        ("shipping.searchLockers", "POST", "/shipping/lockers/search"),
         ("shipping.myAddresses", "GET", "/shipping/addresses"),
         ("shipping.addAddress", "POST", "/shipping/addresses"),
         ("shipping.updateAddress", "PUT", "/shipping/addresses/{id}"),
@@ -94,6 +99,24 @@ fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
     let wire = serde_json::to_value(&shipment).unwrap();
     assert!(wire.get("delivered_at").is_none() && wire.get("cancelled_at").is_none());
     assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), shipment);
+}
+
+#[test]
+fn a_locker_without_a_note_leaves_it_out() {
+    let locker = Locker {
+        carrier: "test".into(),
+        code: "WAW01TEST".into(),
+        name: "Test locker".into(),
+        line1: "ul. Testowa 1".into(),
+        line2: String::new(),
+        postal_code: "00-901".into(),
+        city: "Warszawa".into(),
+        country: "PL".into(),
+        note: None,
+    };
+    let wire = serde_json::to_value(&locker).unwrap();
+    assert!(wire.get("note").is_none());
+    assert_eq!(serde_json::from_value::<Locker>(wire).unwrap(), locker);
 }
 
 #[test]

@@ -8,8 +8,8 @@ use crate::fleet_env::{
     WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
-    DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
-    PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV,
+    DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV,
+    PROOF_ORDER_MAIL_ENV, PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV,
 };
 use crate::fleet_tests::{ambient, inputs};
 use crate::{game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor};
@@ -197,6 +197,26 @@ fn the_alert_settings_reach_only_the_process_that_hosts_wishes() {
             for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
                 let want = want.filter(|_| svc.name == "wishes-svc");
                 assert_eq!(svc.env.get(key), want, "{flavor:?} {} {key}", svc.name);
+            }
+        }
+    }
+}
+
+/// Every fleet has the invented lockers, whatever the shell holds, and only in the process that hosts shipping.
+#[test]
+fn the_source_of_lockers_is_pinned_for_the_process_that_hosts_shipping() {
+    let (key, value) = POINTS_PROVIDER_ENV;
+    for shell in [EnvironmentSnapshot::from_values([]), ambient(&[key])] {
+        for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+            let monolith = game_backend_monolith(&inputs(), flavor, &shell);
+            assert_eq!(
+                monolith.env.get(key).map(String::as_str),
+                Some(value),
+                "{flavor:?} monolith"
+            );
+            for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
+                let want = (svc.name == "shipping-svc").then_some(value);
+                assert_eq!(svc.env.get(key).map(String::as_str), want, "{flavor:?} {}", svc.name);
             }
         }
     }

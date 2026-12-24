@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use storeapi::{Fulfillment, OrderProblems, Orders, PartialRefunds};
 
 use crate::order_mail::OrderMail;
+use crate::points::Points;
 use crate::returns::DEFAULT_RETURN_DAYS;
 
 pub(crate) struct Service {
@@ -20,6 +21,7 @@ pub(crate) struct Service {
     pub(crate) order_mail: OnceLock<OrderMail>,
     /// How many days after the delivery a customer can ask for a return.
     pub(crate) return_days: i32,
+    pub(crate) points: Points,
 }
 
 impl Service {
@@ -33,6 +35,7 @@ impl Service {
             problems: OnceLock::new(),
             order_mail: OnceLock::new(),
             return_days: DEFAULT_RETURN_DAYS,
+            points: Points::new(None),
         }
     }
 

@@ -17,6 +17,8 @@ mod policy_review_merging;
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
 mod policy_saved_views;
+#[path = "policy_shipping_lockers.rs"]
+mod policy_shipping_lockers;
 #[path = "policy_shipping_returns.rs"]
 mod policy_shipping_returns;
 #[path = "policy_store_families.rs"]
@@ -927,6 +929,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_address_book::input_policies());
     rows.extend(policy_lorehub_merges::input_policies());
     rows.extend(policy_opinions::input_policies());
+    rows.extend(policy_shipping_lockers::input_policies());
     rows.extend(policy_shipping_returns::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_review_merging::input_policies());
@@ -5058,12 +5061,14 @@ fn shipping() -> Entry {
                         bad_value: "0",
                         expect: "invalid SHIPPING_RETURN_DAYS",
                     },
+                    policy_shipping_lockers::provider_case(),
                 ])),
             ),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(policy_address_book::with_cap_cases(vec![
                     policy_shipping_returns::note_case(),
+                    policy_shipping_lockers::query_case(),
                     CapCase {
                         name: "shipping set address recipient",
                         cap: shippingapi::MAX_RECIPIENT_BYTES,

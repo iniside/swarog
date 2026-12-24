@@ -226,6 +226,12 @@ pub fn conformance_return_note_rejected(len: usize) -> bool {
     })
 }
 
+/// Without a source of lockers a query within the cap is `Unavailable`, so only the cap answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_locker_query_rejected(len: usize) -> bool {
+    rejected(|svc| async move { svc.search_lockers(text(len)).await })
+}
+
 #[doc(hidden)]
 pub fn conformance_record_tracking_rejected(len: usize) -> bool {
     record_rejected(text(len), "k".into())

@@ -1,5 +1,6 @@
 //! The `ACCOUNTS_SHOP_*` settings a fleet gives accounts for the shop's session routes, which exist
-//! only where they are set, and the shop's address that turns on the order mail of shipping and the alerts of wishes.
+//! only where they are set, the shop's address that turns on the order mail of shipping and the alerts of wishes, and
+//! the source of parcel lockers.
 
 use std::collections::BTreeMap;
 
@@ -48,6 +49,9 @@ pub(crate) const DEV_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_B
 
 /// The shop the alerts of the split `Proof` wishes-svc link to; no process of that fleet serves it.
 pub(crate) const PROOF_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_BASE_URL_ENV, PROOF_ORDER_MAIL_ENV.1);
+
+/// Where the shipping of every fleet has its parcel lockers from (`shipping::points::PROVIDER_ENV`): invented ones.
+pub(crate) const POINTS_PROVIDER_ENV: (&str, &str) = ("SHIPPING_POINTS_PROVIDER", "fake");
 
 /// Drops every shop key of accounts, shipping and wishes and the alert settings, by prefix, the days to ask for a return and the smallest
 /// total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.

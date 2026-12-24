@@ -428,6 +428,7 @@ shipping.recordStatus	order_id	wire
 shipping.recordStatus	source	wire
 shipping.recordStatus	status	wire
 shipping.recordStatus	tracking	wire
+shipping.searchLockers	query	external
 shipping.setAddress	address.city	external
 shipping.setAddress	address.country	external
 shipping.setAddress	address.line1	external

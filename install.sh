@@ -67,6 +67,8 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       SHIPPING_SHOP_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - SHIPPING_RETURN_DAYS=30   on the process hosting shipping (optional, unset = 30): how many days after the
       delivery a customer can ask for a return.
+  - SHIPPING_POINTS_PROVIDER=fake   on the process hosting shipping (optional, unset = no parcel lockers): where
+      parcel lockers come from. fake has invented ones, for trying the shop out only.
   - WISHES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting wishes (optional): the shop's public
       address. Set, customers can ask for a mail when a product is available again or its price drops; unset, they cannot.
       WISHES_ALERT_READ_SECONDS (optional, unset = 300) is the time between two reads of a product somebody

@@ -162,7 +162,7 @@ store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.can
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
 shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteAddress,shipping.setAddress,\
-shipping.getMyShipment,\
+shipping.searchLockers,shipping.getMyShipment,\
 shipping.myReturns,shipping.askReturn,shipping.withdrawReturn,shipping.chooseOnProblem,\
 opinions.listReviews,opinions.myReview,opinions.saveReview,opinions.deleteReview,\
 wishes.myList,wishes.addWish,wishes.removeWish,wishes.importWishes,\

@@ -664,6 +664,24 @@ checkout with the total shown, sets the address with the email and begins the pa
 - In Odoo make the delivery product a service with a price-included tax (or none), like the products. The sync lists storable products only, so
   a service does not appear in the shop.
 
+### Parcel lockers
+
+`POST /shipping/lockers/search` (`shipping.searchLockers`, no user) takes `{"query": "..."}` and answers at most 20 lockers whose town,
+postal code or code fits it: `carrier`, `code`, `name`, `line1`, `line2`, `postal_code`, `city`, `country` and an optional `note`. Case and
+the accents of Polish letters do not matter (`modules/shipping/src/points.rs`).
+
+| Answer | Means |
+|---|---|
+| 200 | The lockers; an empty list when nothing was found |
+| 400 | The text has, trimmed, fewer than 2 or more than 60 characters |
+| 503 `no_locker_provider` | This server has no source of lockers (`SHIPPING_POINTS_PROVIDER` is unset) |
+| 503 `no_locker_answer` | The source failed or was silent for 5 seconds, or 16 searches already run in this process. Try again |
+| 404 | A gateway or shipping process without the operation |
+
+The words are `LOCKER_*` of `api/shipping/api/src/lockers.rs`, and the message starts with one and a colon. A 503 with neither is read as
+"try again". The lookup of one code has a limit and 16 calls of its own, which searches cannot use up. With `fake` the lockers are
+invented, in Warszawa, Kraków, Łódź, Gdańsk and Nowy Sącz, and every name says "test". An order cannot take a locker yet.
+
 ### The order's email
 
 - **No page may send an email with an address before every gateway and shipping process runs the release that added it.** An older
@@ -969,6 +987,7 @@ a boot, in this order:
 | `SHIPPING_SHOP_BASE_URL` | shipping | empty | The shop's public address for the links in the mails about orders and returns: an absolute `http` or `https` URL with no user, query or fragment. Another value fails startup. Set, it turns these mails on (**The language of an order and its mails**); unset, none is sent. |
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
+| `SHIPPING_POINTS_PROVIDER` | shipping | none | Where parcel lockers come from (**Parcel lockers**). `fake` has invented ones and logs a warning at start; unset or empty there are none. Another value fails startup. |
 | `WISHES_SHOP_BASE_URL` | wishes | empty | The shop's public address for the links in the alert mails, by the rule of `SHIPPING_SHOP_BASE_URL` (`shared/shop-address`). Another value fails startup. Unset, no alert can be asked for (**Product alerts**). |
 | `WISHES_ALERT_READ_SECONDS` | wishes | 300 | The seconds between two reads of a product with a waiting alert, a whole number from 1 to 86400; a pass runs every 5 seconds, so less than that is no faster. Another value fails startup. |
 | `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
@@ -1006,15 +1025,15 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
-  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the quote, the payment providers and the cancel: its role's policy is at the 4096-byte cap.
+  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the quote, the payment providers, the search for lockers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
 
   | For | Operations |
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
-  | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
+  | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
@@ -1033,6 +1052,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the reviews ones only once every gateway, store and opinions process does: with an older store saving a review and reading
   the public ones answer 503.
   Add `shipping.chooseOnProblem` only once every store, shipping and gateway process runs the release that has it: before that it answers 503 or 404.
+  Add `shipping.searchLockers` only once every gateway and shipping process runs the release that has it: before that it answers 404.
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
@@ -1185,7 +1205,7 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
-sets `SHIPPING_SHOP_BASE_URL` and `WISHES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address.
+sets `SHIPPING_SHOP_BASE_URL` and `WISHES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`

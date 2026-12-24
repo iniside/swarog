@@ -11,9 +11,11 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod lockers;
 mod order_problems;
 mod returns;
 
+pub use lockers::*;
 pub use order_problems::*;
 pub use returns::*;
 
@@ -189,7 +191,7 @@ pub trait Shipments: Send + Sync {
 }
 
 /// The customer's side of shipping. Each method takes the caller's identity as the leading
-/// `Identity`.
+/// `Identity`, except `search_lockers`, which answers the same to everybody.
 #[rpc(prefix = "shipping")]
 #[async_trait]
 pub trait Delivery: Send + Sync {
@@ -315,6 +317,17 @@ pub trait Delivery: Send + Sync {
         order_id: String,
         choice: Option<ProblemChoice>,
     ) -> Result<(), Error>;
+
+    /// The parcel lockers whose town, postal code or code fits `query`, at most `MAX_LOCKERS_FOUND`; empty when
+    /// none does. Case and the accents of Polish letters do not matter. A `query` that has, trimmed, fewer than
+    /// `MIN_LOCKER_QUERY_CHARS` or more than `MAX_LOCKER_QUERY_CHARS` characters is `Status::Invalid`.
+    ///
+    /// `Status::Unavailable` means that lockers cannot be searched, and its message starts with
+    /// `LOCKER_NO_PROVIDER` or `LOCKER_NO_ANSWER`; one with neither word comes from a server on the way and is
+    /// read as the second.
+    #[http(verb = "POST", path = "/shipping/lockers/search", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn search_lockers(&self, query: String) -> Result<Vec<Locker>, Error>;
 
     /// The caller's shipments, one page, newest first. A paged read starts at an empty
     /// `cursor`; `limit == 0` means `DEFAULT_PAGE_LIMIT` and a `limit` above

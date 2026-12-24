@@ -13,8 +13,8 @@ use crate::fleet_env::{
     WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
-    clear_shop_env, DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, PROOF_ALERTS_ENV, PROOF_ORDER_MAIL_ENV,
-    PROOF_SHOP_SESSION_ENV,
+    clear_shop_env, DEV_ALERTS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV,
+    PROOF_ORDER_MAIL_ENV, PROOF_SHOP_SESSION_ENV,
 };
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
@@ -1154,6 +1154,8 @@ pub fn game_backend_fleet_with_environment(
     mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
     mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
     erp.env.insert("ERP_PROVIDER".into(), PROOF_ERP_PROVIDER.into());
+    let (key, value) = POINTS_PROVIDER_ENV;
+    shipping.env.insert(key.into(), value.into());
     store
         .env
         .insert("STORE_RETURN_ORIGINS".into(), PROOF_STORE_RETURN_ORIGINS.into());
@@ -1342,6 +1344,7 @@ pub fn game_backend_monolith(
         ("MAIL_PROVIDER", PROOF_MAIL_PROVIDER.into()),
         ("MAIL_FROM", PROOF_MAIL_FROM.into()),
         ("ERP_PROVIDER", PROOF_ERP_PROVIDER.into()),
+        (POINTS_PROVIDER_ENV.0, POINTS_PROVIDER_ENV.1.into()),
         ("STORE_RETURN_ORIGINS", PROOF_STORE_RETURN_ORIGINS.into()),
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),

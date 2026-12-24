@@ -15,6 +15,7 @@
 //! for by a worker through `storeapi::PartialRefunds`, and `store.partial_refund_settled` tells how it ended. The mails
 //! about a return have jobs of their own (`return_mail_jobs`, `return_notice_jobs`) and go out as those of an order do (`mail_job`),
 //! and so does the one mail that `store.order_short_of_stock` brings (`short_mail_jobs`).
+//! Parcel lockers come from the provider `SHIPPING_POINTS_PROVIDER` names, none when it is unset (`points`).
 //! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
@@ -27,6 +28,8 @@ mod mail_job;
 mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
+mod points;
+mod points_fake;
 mod problem_choice;
 mod projection;
 mod return_mail;
@@ -196,6 +199,7 @@ impl Module for ShippingModule {
             .clone();
         let mut svc = Service::new(pool, ctx.bus().clone());
         svc.return_days = returns::return_days_from_env()?;
+        svc.points = points::Points::from_env()?;
         let svc = Arc::new(svc);
         if let Some(settings) = order_mail::OrderMail::from_env()? {
             let _ = svc.order_mail.set(settings);

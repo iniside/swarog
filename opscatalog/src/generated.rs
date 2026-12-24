@@ -140,6 +140,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "shipping.myAddresses", verb: "GET", path: "/shipping/addresses", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "shipping.myReturns", verb: "GET", path: "/shipping/orders/{id}/returns", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "shipping.myShipments", verb: "POST", path: "/shipping/shipments/list", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "shipping.searchLockers", verb: "POST", path: "/shipping/lockers/search", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "shipping.setAddress", verb: "PUT", path: "/shipping/orders/{id}/address", auth: "user", success: 200, path_args: &[("order_id", "id")] },
     OpInfo { method: "shipping.updateAddress", verb: "PUT", path: "/shipping/addresses/{id}", auth: "user", success: 200, path_args: &[("address_id", "id")] },
     OpInfo { method: "shipping.withdrawReturn", verb: "POST", path: "/shipping/returns/{id}/withdraw", auth: "user", success: 200, path_args: &[("return_id", "id")] },

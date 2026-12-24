@@ -434,6 +434,7 @@ fn the_native_server_env_is_pinned() {
         ("MAIL_PROVIDER", "log".to_string()),
         ("MAIL_FROM", "dev@localhost".to_string()),
         ("ERP_PROVIDER", "fake".to_string()),
+        ("SHIPPING_POINTS_PROVIDER", "fake".to_string()),
         (
             "STORE_RETURN_ORIGINS",
             "http://127.0.0.1:8080,http://localhost:8080".to_string(),
