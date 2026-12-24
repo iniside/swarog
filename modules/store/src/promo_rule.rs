@@ -136,7 +136,7 @@ pub(crate) struct Priced {
 }
 
 /// The discount is rounded to the nearest minor unit, halves up, and leaves a priced piece at least one.
-fn unit_price(list_price: i64, percent: i32) -> i64 {
+pub(crate) fn unit_price(list_price: i64, percent: i32) -> i64 {
     let discount = (list_price * i64::from(percent) + 50) / 100;
     (list_price - discount).max(list_price.min(1))
 }

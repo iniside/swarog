@@ -3,7 +3,7 @@
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
-//! reconciliation worker, promo codes with the rule that prices a cart with one, and the customer's choice on an order with
+//! reconciliation worker, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
 //! a problem.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
@@ -41,6 +41,14 @@ mod partial_refunds;
 mod payments;
 mod prices;
 mod product_check;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no caller outside the tests until the quote and the admin read sets"
+    )
+)]
+mod product_sets;
 mod promo_codes;
 mod promo_rule;
 mod providers;
@@ -56,6 +64,11 @@ mod rfc3339;
 mod search;
 mod secrets;
 mod service;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no caller outside the tests until the quote prices sets")
+)]
+mod set_rule;
 mod shop_texts;
 mod short_orders;
 mod stock;
@@ -459,6 +472,8 @@ impl Module for StoreModule {
             .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
             .sql(order_promo::ORDER_PROMO_TABLES_DDL)
             .sql(order_promo::ORDER_PROMO_FUNCTIONS_DDL)
+            .sql(product_sets::PRODUCT_SET_TABLES_DDL)
+            .sql(product_sets::PRODUCT_SET_FUNCTIONS_DDL)
             .sql(order_choices::ORDER_CHOICES_TABLES_DDL)
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
             .index(
@@ -472,6 +487,10 @@ impl Module for StoreModule {
             .index(
                 "store.order_promo_codes_code_idx",
                 "CREATE INDEX order_promo_codes_code_idx ON store.order_promo_codes (code) INCLUDE (order_id)",
+            )
+            .index(
+                "store.product_set_products_product_idx",
+                "CREATE INDEX product_set_products_product_idx ON store.product_set_products (product_id)",
             )
             .index(
                 "store.price_history_open_key",
