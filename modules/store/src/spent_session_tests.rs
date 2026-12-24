@@ -164,7 +164,7 @@ impl Desk {
 
     async fn press(&self, provider: &str) -> Result<CheckoutSession, Error> {
         self.svc
-            .begin_payment(self.who.clone(), self.order_id.clone(), provider.into(), None)
+            .begin_payment(self.who.clone(), self.order_id.clone(), provider.into(), None, None)
             .await
     }
 
@@ -202,6 +202,7 @@ impl Desk {
             payment_ref: format!("tp-{session}"),
             amount: o.total - 1,
             currency: o.currency,
+            method: None,
         };
         till.pay(session, &wrong);
         assert_eq!(self.svc.mark_paid(wrong).await.unwrap(), PaidOutcome::Mismatch);

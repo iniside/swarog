@@ -27,8 +27,30 @@ pub struct ProductCheck {
     pub available: i64,
 }
 
-/// A way to pay: `provider` is the name `Storefront::begin_payment` takes.
+/// The payment methods `Storefront::begin_payment` knows.
+pub const PAYMENT_METHOD_CARD: &str = "card";
+pub const PAYMENT_METHOD_BLIK: &str = "blik";
+
+/// A way to pay: `provider` is the name `Storefront::begin_payment` takes. `methods` are the methods the
+/// customer may choose there; absent when there is no choice, and from an older store. The provider's page
+/// then offers what it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaymentOption {
     pub provider: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<PaymentMethod>,
+}
+
+/// A payment method on offer, `method` being one of the `PAYMENT_METHOD_*` words or one of a newer store. It
+/// takes orders in `currency` of `min_total` to `max_total` minor units, both included; an absent bound is
+/// none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentMethod {
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_total: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total: Option<i64>,
 }

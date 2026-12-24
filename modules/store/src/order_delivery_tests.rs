@@ -151,7 +151,7 @@ async fn an_order_is_charged_matched_and_refunded_at_the_total_it_was_made_with(
     assert_eq!(again, o, "a repeat answers the order as it was made");
 
     s.svc()
-        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .begin_payment(who, o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     let charged: i64 = sqlx::query_scalar("SELECT amount FROM store.fake_sessions WHERE order_id = $1")

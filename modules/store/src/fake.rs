@@ -10,6 +10,7 @@ use storeevents::RefundReason;
 
 use crate::fake_parts::Switches;
 use crate::orders::VerifiedPayment;
+use crate::payment_methods::Method;
 use crate::payments::{
     CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
     ProviderSession, RefundQuery, RefundRequest, RefundStanding, SignedWebhook, StatusQuery, VerifiedEvent,
@@ -24,6 +25,28 @@ pub(crate) const SIGNATURE_HEADER: &str = "fake-signature";
 const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 
 pub(crate) const PAYMENT_PREFIX: &str = "fp_";
+
+/// The method a fake session is restricted to; a session without one has no row.
+pub(crate) const FAKE_METHODS_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.fake_session_methods (
+	session_id text        CONSTRAINT fake_session_methods_pkey PRIMARY KEY,
+	method     text        NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now()
+);
+"#;
+
+/// The method of the fake session `$id`, null for one without a restriction.
+macro_rules! session_method {
+    ($id:literal) => {
+        concat!(
+            "(SELECT sm.method FROM store.fake_session_methods sm WHERE sm.session_id = ",
+            $id,
+            ")"
+        )
+    };
+}
+
+pub(crate) use session_method;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FakeAction {
@@ -65,6 +88,9 @@ pub(crate) struct Payload {
     pub(crate) refund_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) failure: Option<String>,
+    /// How a `paid` payment was made, for a session restricted to a method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) method: Option<String>,
 }
 
 /// A simulated hosted checkout: sessions live in `store.fake_sessions`, the hosted page marks
@@ -78,20 +104,76 @@ pub struct FakeProvider {
     sink: RwLock<Option<Arc<dyn WebhookSink>>>,
 }
 
-pub(crate) type SessionRow = (String, String, i64, String, String, bool);
+/// The id, the order, the amount, the currency, the state, whether it is in time, and the method.
+pub(crate) type SessionRow = (String, String, i64, String, String, bool, Option<String>);
 
-type HostedRow = (String, String, i64, String, String, bool, Option<String>);
+type HostedRow = (
+    String,
+    String,
+    i64,
+    String,
+    String,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
-const SESSIONS_BY_ORDER_SQL: &str = "\
-SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions WHERE order_id = $1 \
- ORDER BY created_at, id";
+const SESSIONS_BY_ORDER_SQL: &str = concat!(
+    "SELECT s.id, s.order_id, s.amount, s.currency, s.state, s.expires_at > now(), ",
+    session_method!("s.id"),
+    " FROM store.fake_sessions s WHERE s.order_id = $1 ORDER BY s.created_at, s.id"
+);
 
-const OPEN_SESSION_SQL: &str = "\
-SELECT id FROM store.fake_sessions WHERE order_id = $1 AND state = 'open' AND expires_at > now() \
- ORDER BY created_at, id LIMIT 1";
+const OPEN_SESSION_SQL: &str = concat!(
+    "SELECT s.id FROM store.fake_sessions s \
+      WHERE s.order_id = $1 AND s.state = 'open' AND s.expires_at > now() AND ",
+    session_method!("s.id"),
+    " IS NOT DISTINCT FROM $2::text ORDER BY s.created_at, s.id LIMIT 1"
+);
 
-const SESSION_BY_ID_SQL: &str = "\
-SELECT id, order_id, amount, currency, state, expires_at > now(), return_url FROM store.fake_sessions WHERE id = $1";
+const INSERT_SESSION_SQL: &str = "\
+WITH s AS ( \
+  INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at, return_url) \
+  VALUES ($1, $2, $3, to_timestamp($4), $5) RETURNING id \
+), m AS ( \
+  INSERT INTO store.fake_session_methods (session_id, method) SELECT s.id, $6 FROM s WHERE $6::text IS NOT NULL \
+) \
+SELECT s.id FROM s";
+
+const PAY_SESSION_SQL: &str = concat!(
+    "UPDATE store.fake_sessions s SET state = 'paid', updated_at = now() \
+      WHERE s.id = $1 AND s.state = 'open' AND s.expires_at > now() \
+     RETURNING s.id, s.order_id, s.amount, s.currency, s.state, true, ",
+    session_method!("s.id")
+);
+
+const CHARGE_BACK_SESSION_SQL: &str = concat!(
+    "UPDATE store.fake_sessions s SET state = 'chargeback', updated_at = now() \
+      WHERE s.id = $1 AND s.state IN ('paid', 'refunded') \
+     RETURNING s.id, s.order_id, s.amount, s.currency, s.state, true, ",
+    session_method!("s.id")
+);
+
+const REFUND_SESSION_SQL: &str = concat!(
+    "UPDATE store.fake_sessions s SET state = 'refunded', updated_at = now() \
+      WHERE s.id = $1 AND s.state = 'paid' AND s.amount = $2 AND s.currency = $3 \
+        AND NOT EXISTS (SELECT 1 FROM store.fake_partial_refunds p \
+                         WHERE p.session_id = s.id AND p.state <> 'failed') \
+     RETURNING s.id, s.order_id, s.amount, s.currency, s.state, true, ",
+    session_method!("s.id")
+);
+
+const SESSION_BY_ID_SQL: &str = concat!(
+    "SELECT s.id, s.order_id, s.amount, s.currency, s.state, s.expires_at > now(), ",
+    session_method!("s.id"),
+    ", s.return_url FROM store.fake_sessions s WHERE s.id = $1"
+);
+
+const SESSION_OF_ORDER_SQL: &str = concat!(
+    "SELECT s.id, s.order_id, s.amount, s.currency, s.state, s.expires_at > now(), ",
+    session_method!("s.id"),
+    " FROM store.fake_sessions s WHERE s.id = $1 AND s.order_id = $2"
+);
 
 const PAID_PAGE: &str = "<!doctype html><title>Fake checkout</title><p>Paid.</p>";
 
@@ -148,6 +230,7 @@ fn payment(row: &SessionRow) -> VerifiedPayment {
         payment_ref: format!("{PAYMENT_PREFIX}{}", row.0),
         amount: row.2,
         currency: row.3.clone(),
+        method: row.6.as_deref().and_then(Method::of_word),
     }
 }
 
@@ -218,7 +301,7 @@ impl FakeProvider {
     }
 
     /// The hosted page: `Show` renders the session, with a Cancel link back to its return URL
-    /// when it has one; `Pay` marks it paid, sends the signed `paid` webhook and returns the
+    /// when it has one and the method it is restricted to; `Pay` marks it paid, sends the signed `paid` webhook and returns the
     /// customer to the return URL. Paying a paid session again changes nothing.
     pub async fn hosted_page(&self, session_id: &str, action: FakeAction) -> Result<HostedPage, Error> {
         let row: Option<HostedRow> = sqlx::query_as(SESSION_BY_ID_SQL)
@@ -229,14 +312,17 @@ impl FakeProvider {
         let Some(row) = row else {
             return Err(Error::not_found("no such checkout session"));
         };
-        let return_url = row.6;
+        let return_url = row.7;
         match (action, row.4.as_str(), row.5) {
             (FakeAction::Show, "open", true) => Ok(HostedPage::Page(format!(
-                "<!doctype html><title>Fake checkout</title><p>Order {} - {} minor units {}</p>\
+                "<!doctype html><title>Fake checkout</title><p>Order {} - {} minor units {}</p>{}\
                  <form method=\"post\" action=\"{}/store/pay/fake/{}\"><button>Pay</button></form>{}",
                 row.1,
                 row.2,
                 row.3,
+                row.6
+                    .map(|method| format!("<p>Method: {method}</p>"))
+                    .unwrap_or_default(),
                 self.base_url,
                 row.0,
                 return_url
@@ -247,15 +333,11 @@ impl FakeProvider {
                 if !self.is_keyed() {
                     return Err(Error::unavailable("the fake provider has no webhook secret"));
                 }
-                let paid: Option<SessionRow> = sqlx::query_as(
-                    "UPDATE store.fake_sessions SET state = 'paid', updated_at = now() \
-                      WHERE id = $1 AND state = 'open' AND expires_at > now() \
-                     RETURNING id, order_id, amount, currency, state, true",
-                )
-                .bind(session_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(internal)?;
+                let paid: Option<SessionRow> = sqlx::query_as(PAY_SESSION_SQL)
+                    .bind(session_id)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(internal)?;
                 if let Some(paid) = paid {
                     self.send(&paid, EventType::Paid, None).await;
                 }
@@ -272,15 +354,11 @@ impl FakeProvider {
             return Err(Error::unavailable("the fake provider has no webhook secret"));
         }
         let id = payment_ref.strip_prefix(PAYMENT_PREFIX).unwrap_or_default();
-        let row: Option<SessionRow> = sqlx::query_as(
-            "UPDATE store.fake_sessions SET state = 'chargeback', updated_at = now() \
-              WHERE id = $1 AND state IN ('paid', 'refunded') \
-             RETURNING id, order_id, amount, currency, state, true",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(internal)?;
+        let row: Option<SessionRow> = sqlx::query_as(CHARGE_BACK_SESSION_SQL)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
         let Some(row) = row else {
             return Err(Error::conflict("no paid payment to charge back"));
         };
@@ -291,6 +369,7 @@ impl FakeProvider {
     }
 
     async fn send(&self, row: &SessionRow, kind: EventType, reversal_ref: Option<String>) -> Option<SignedWebhook> {
+        let method = if kind == EventType::Paid { row.6.clone() } else { None };
         let payload = Payload {
             event_id: format!(
                 "evt_{}_{}",
@@ -310,6 +389,7 @@ impl FakeProvider {
             reversal_ref,
             refund_id: None,
             failure: None,
+            method,
         };
         self.dispatch(&payload).await
     }
@@ -336,6 +416,10 @@ impl PaymentProvider for FakeProvider {
         FAKE
     }
 
+    fn methods(&self) -> &'static [Method] {
+        &[Method::Card, Method::Blik]
+    }
+
     async fn create_checkout(
         &self,
         order: &CheckoutOrder,
@@ -345,6 +429,7 @@ impl PaymentProvider for FakeProvider {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| ProviderError::Rejected("expiry before the epoch".into()))?
             .as_secs_f64();
+        let method = order.method.map(Method::word);
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind(&order.order_id)
@@ -353,23 +438,22 @@ impl PaymentProvider for FakeProvider {
             .map_err(unavailable)?;
         let open: Option<String> = sqlx::query_scalar(OPEN_SESSION_SQL)
             .bind(&order.order_id)
+            .bind(method)
             .fetch_optional(&mut *tx)
             .await
             .map_err(unavailable)?;
         let id = match open {
             Some(id) => id,
-            None => sqlx::query_scalar(
-                "INSERT INTO store.fake_sessions (order_id, amount, currency, expires_at, return_url) \
-                 VALUES ($1, $2, $3, to_timestamp($4), $5) RETURNING id",
-            )
-            .bind(&order.order_id)
-            .bind(order.total)
-            .bind(&order.currency)
-            .bind(expires)
-            .bind(&order.return_url)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(unavailable)?,
+            None => sqlx::query_scalar(INSERT_SESSION_SQL)
+                .bind(&order.order_id)
+                .bind(order.total)
+                .bind(&order.currency)
+                .bind(expires)
+                .bind(&order.return_url)
+                .bind(method)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(unavailable)?,
         };
         tx.commit().await.map_err(unavailable)?;
         Ok(ProviderSession {
@@ -430,6 +514,8 @@ impl PaymentProvider for FakeProvider {
                 payment_ref: p.payment_ref,
                 amount: p.amount,
                 currency: p.currency,
+                // A word this version does not know is no reason to refuse the payment.
+                method: p.method.as_deref().and_then(Method::of_word),
             }),
             EventType::Refunded | EventType::Chargeback => ProviderFact::Reversed(VerifiedReversal {
                 order_id: p.order_id,
@@ -491,19 +577,13 @@ impl PaymentProvider for FakeProvider {
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
-        let refunded: Option<SessionRow> = sqlx::query_as(
-            "UPDATE store.fake_sessions s SET state = 'refunded', updated_at = now() \
-              WHERE id = $1 AND state = 'paid' AND amount = $2 AND currency = $3 \
-                AND NOT EXISTS (SELECT 1 FROM store.fake_partial_refunds p \
-                                 WHERE p.session_id = s.id AND p.state <> 'failed') \
-             RETURNING id, order_id, amount, currency, state, true",
-        )
-        .bind(id)
-        .bind(request.amount)
-        .bind(&request.currency)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        let refunded: Option<SessionRow> = sqlx::query_as(REFUND_SESSION_SQL)
+            .bind(id)
+            .bind(request.amount)
+            .bind(&request.currency)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
         let answer = match &refunded {
             Some(row) => Ok(reversal(row, RefundReason::Refund).reversal_ref),
             None => {
@@ -573,15 +653,12 @@ impl PaymentProvider for FakeProvider {
     }
 
     async fn session_status(&self, order_id: &str, session_id: &str) -> Result<PaymentStatus, ProviderError> {
-        let row: Option<SessionRow> = sqlx::query_as(
-            "SELECT id, order_id, amount, currency, state, expires_at > now() FROM store.fake_sessions \
-              WHERE id = $1 AND order_id = $2",
-        )
-        .bind(session_id)
-        .bind(order_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(unavailable)?;
+        let row: Option<SessionRow> = sqlx::query_as(SESSION_OF_ORDER_SQL)
+            .bind(session_id)
+            .bind(order_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(unavailable)?;
         Ok(row.as_ref().map_or(PaymentStatus::Expired, session_standing))
     }
 

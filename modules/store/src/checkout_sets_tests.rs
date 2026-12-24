@@ -462,7 +462,7 @@ async fn a_split_order_is_charged_told_and_refunded_by_the_price_of_each_piece()
         let (_, o) = k.bought(&who, &lines, None).await;
         assert_eq!(o.total, total);
         let id = o.id.clone();
-        k.svc().begin_payment(who, id, "fake".into(), None).await.unwrap();
+        k.svc().begin_payment(who, id, "fake".into(), None, None).await.unwrap();
         let charged: i64 = sqlx::query_scalar("SELECT amount FROM store.fake_sessions WHERE order_id = $1")
             .bind(&o.id)
             .fetch_one(&k.pool)

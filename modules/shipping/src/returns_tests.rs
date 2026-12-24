@@ -41,6 +41,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         payable_until: None,
         paid_at: Some("2026-12-01T10:05:00Z".into()),
         paid_provider: Some("fake".into()),
+        paid_method: None,
         cancelled_at: None,
         refund_requested_at: None,
         refunded_at: None,

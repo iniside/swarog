@@ -207,6 +207,7 @@ impl Storefront for FakeStore {
         _order_id: String,
         _provider: String,
         _return_url: Option<String>,
+        _method: Option<String>,
     ) -> Result<CheckoutSession, Error> {
         unreachable!("no review asks this")
     }

@@ -218,6 +218,7 @@ fn session_payment(session: &Value) -> Result<VerifiedPayment, ProviderError> {
             .and_then(Value::as_i64)
             .ok_or_else(|| malformed("checkout session: no amount"))?,
         currency: currency(session)?,
+        method: None,
     })
 }
 
@@ -358,6 +359,7 @@ fn intent_answer(intent: &Value, order_id: &str) -> Result<IntentAnswer, Provide
             .and_then(Value::as_i64)
             .ok_or_else(|| malformed("payment intent: no amount received"))?,
         currency: currency(intent)?,
+        method: None,
     }))
 }
 

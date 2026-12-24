@@ -461,6 +461,7 @@ storage.put	key	external
 storage.put	value	external
 store.askPartialRefund	key	wire
 store.askPartialRefund	order_id	wire
+store.beginPayment	method	external
 store.beginPayment	order_id	external
 store.beginPayment	provider	external
 store.beginPayment	return_url	external

@@ -55,7 +55,10 @@ pub(crate) async fn paid_at_fake(s: &Shop, f: &FakeProvider) -> (Order, Verified
     r.lines.push(line(&s.product, 1));
     let who = user();
     let o = s.svc().checkout(who.clone(), r).await.unwrap();
-    let opened = s.svc().begin_payment(who, o.id.clone(), "fake".into(), None).await;
+    let opened = s
+        .svc()
+        .begin_payment(who, o.id.clone(), "fake".into(), None, None)
+        .await;
     f.hosted_page(&session_id(&opened.unwrap().redirect_url), FakeAction::Pay)
         .await
         .unwrap();

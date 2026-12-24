@@ -116,7 +116,7 @@ async fn the_fake_page_sends_the_buyer_back_to_an_allowed_return_url() {
     let back = format!("{SHOP}/kovan/#/orders?a=1&b=2");
     let s = w
         .svc
-        .begin_payment(who, o.id.clone(), "fake".into(), Some(back.clone()))
+        .begin_payment(who, o.id.clone(), "fake".into(), Some(back.clone()), None)
         .await
         .unwrap();
     let session = session_id(&s.redirect_url);
@@ -164,7 +164,7 @@ async fn a_refused_return_url_opens_no_checkout() {
     for url in ["http://evil.test/kovan/#/orders".to_owned(), too_long] {
         let err = w
             .svc
-            .begin_payment(who.clone(), o.id.clone(), "fake".into(), Some(url.clone()))
+            .begin_payment(who.clone(), o.id.clone(), "fake".into(), Some(url.clone()), None)
             .await
             .unwrap_err();
         assert_eq!(err.status, Status::Invalid);
@@ -188,7 +188,7 @@ async fn an_omitted_return_url_still_pays_and_shows_the_paid_page() {
         .unwrap();
     let s = w
         .svc
-        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .begin_payment(who, o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     let session = session_id(&s.redirect_url);

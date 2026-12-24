@@ -61,7 +61,7 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    price) when it was made with a method, `code` when it was made with a promo code, `sets` when the cart had product sets, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
    order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
-   `paid_at`, `paid_provider`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
+   `paid_at`, `paid_provider`, `paid_method`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
    and are absent while it did not; an order paid after its cancel has both times. `refund_requested_at` is the first request
    for the payment that paid the order: without `refunded_at` the refund is in progress, and a parked request is not told.
    `refunded_in_parts` is the sum of the partial refunds the provider made so far, absent while there is none; it shrinks when
@@ -530,6 +530,20 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).
+- **Card or BLIK** (`modules/store/src/payment_methods.rs`). A provider that can restrict a session to one method has a switch in
+  `store.payment_method_choices`. Without its row, or off, nothing below happens. No page saves the switch yet, and so far only
+  the fake provider can restrict a session.
+  - While it is on, the provider's entry has `methods`: the word (`card`, `blik`) and, where there is one, the currency and the
+    smallest and largest total. BLIK is for PLN, 2.00 to 999,999.99.
+  - `begin_payment` takes a `method`. It decides again: an unknown word is a 400, a method that is not offered for the order a 409. A
+    call without one opens a session without a restriction. The answer names the session's `method`.
+  - An open session is given out for its own method and for a call without one. Another method is a 409.
+  - Of two first calls with different methods at once, one session is recorded. The other caller gets a 409, and its session is
+    queued for expiry. When an earlier call's answer was lost, the sessions open at the provider are listed two minutes later
+    and all but the recorded one are expired.
+  - A paid order has `paid_method` when the provider's webhook or status answer told it (`store.payment_methods`). The customer's
+    choice is never shown as the way it was paid.
+  - **Upgrade every `store` process before the switch is on**: an older one ignores the method.
 - `POST /store/orders/{id}/cancel` (`store.cancelOrder`, a user) cancels the caller's `pending` order and answers it. In one
   transaction under the order's lock the order becomes `cancelled`, its reservations are deleted and its recorded provider session is
   queued for expiry (`modules/store/src/orders.rs`). A repeat answers the cancelled order; any other state is a 409, another user's order a 404.

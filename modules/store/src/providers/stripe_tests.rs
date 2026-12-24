@@ -111,6 +111,7 @@ fn paid_fact() -> ProviderFact {
         payment_ref: "pi_1".into(),
         amount: 4200,
         currency: "PLN".into(),
+        method: None,
     })
 }
 
@@ -257,6 +258,7 @@ fn checkout_order(return_url: Option<&str>) -> CheckoutOrder {
         currency: "PLN".into(),
         total: 4200,
         return_url: return_url.map(str::to_owned),
+        method: None,
     }
 }
 
@@ -605,6 +607,7 @@ async fn a_dispute_without_an_order_id_reaches_the_order_by_its_payment() {
             payment_ref: payment_ref.clone(),
             amount: o.total,
             currency: o.currency.clone(),
+            method: None,
         })
         .await
         .unwrap();
@@ -681,6 +684,7 @@ async fn a_dispute_before_the_paid_event_is_redelivered_and_applied_once_paid() 
             payment_ref: payment_ref.clone(),
             amount: o.total,
             currency: o.currency.clone(),
+            method: None,
         })
         .await
         .unwrap();
@@ -715,6 +719,7 @@ async fn a_reversal_of_a_mismatched_payment_reaches_the_order_it_arrived_for() {
             payment_ref: payment_ref.clone(),
             amount: o.total + 1,
             currency: o.currency.clone(),
+            method: None,
         })
         .await
         .unwrap();

@@ -53,6 +53,7 @@ pub(crate) fn payment(order: &Order) -> VerifiedPayment {
         payment_ref: unique("pay-"),
         amount: order.total,
         currency: order.currency.clone(),
+        method: None,
     }
 }
 

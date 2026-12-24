@@ -44,6 +44,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         payable_until: None,
         paid_at: Some("2026-12-22T10:01:00.000000Z".into()),
         paid_provider: Some("fake".into()),
+        paid_method: None,
         cancelled_at: None,
         refund_requested_at: None,
         refunded_at: None,

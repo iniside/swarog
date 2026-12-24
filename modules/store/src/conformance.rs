@@ -310,8 +310,14 @@ pub fn conformance_begin_payment_return_url_rejected(len: usize) -> bool {
         svc.set_return_origins(
             ReturnOrigins::parse(Some(RETURN_ORIGIN)).map_err(|e| opsapi::Error::internal(e.to_string()))?,
         );
-        svc.begin_payment(Identity::user(PROBE_USER), PROBE_ID.into(), FAKE.into(), Some(url))
-            .await
+        svc.begin_payment(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            FAKE.into(),
+            Some(url),
+            None,
+        )
+        .await
     })
 }
 

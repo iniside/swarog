@@ -476,7 +476,7 @@ async fn an_expired_order_keeps_the_last_use_until_it_is_cancelled() {
     };
     let begins = |id: &str| {
         let (svc, who, id) = (s.svc().clone(), anna.clone(), id.to_owned());
-        tokio::spawn(async move { svc.begin_payment(who, id, "fake".into(), None).await })
+        tokio::spawn(async move { svc.begin_payment(who, id, "fake".into(), None, None).await })
     };
 
     // The payment starts in time and gets the order's row only after the expiry.
@@ -565,7 +565,7 @@ async fn what_was_paid_with_a_code_is_charged_told_and_refunded() {
         let r = cart(&lines, Some(&code), Some(&s.courier), total);
         let o = s.svc().checkout(who.clone(), r).await.unwrap();
         s.svc()
-            .begin_payment(who, o.id.clone(), "fake".into(), None)
+            .begin_payment(who, o.id.clone(), "fake".into(), None, None)
             .await
             .unwrap();
         let charged: i64 = sqlx::query_scalar("SELECT amount FROM store.fake_sessions WHERE order_id = $1")

@@ -19,6 +19,7 @@ use crate::order_number;
 use crate::order_promo;
 use crate::order_read::{event_lines_on, load_order_on};
 use crate::order_sets;
+use crate::payment_methods::Method;
 use crate::payments::VerifiedReversal;
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_codes::code_of;
@@ -36,6 +37,8 @@ pub struct VerifiedPayment {
     pub payment_ref: String,
     pub amount: i64,
     pub currency: String,
+    /// What the provider's verified answer says, never what the customer chose.
+    pub method: Option<Method>,
 }
 
 /// What a checkout asks for. The caller, `key`, `lines`, `delivery_method` and `code` identify the request;
@@ -88,10 +91,28 @@ pub(crate) const LOCK_ORDER_PRODUCTS_SQL: &str = "\
 SELECT 1 FROM store.products WHERE id IN (SELECT product_id FROM store.order_lines WHERE order_id = $1) \
  ORDER BY id FOR NO KEY UPDATE";
 
-const MARK_PAID_SQL: &str = "\
-UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $2, payment_ref = $3, \
-       updated_at = now() \
- WHERE id = $1";
+/// Keeps how the payment `$1`, `$2` was made when the provider told it.
+macro_rules! keep_method {
+    ($method:literal) => {
+        concat!(
+            "WITH kept AS ( \
+               INSERT INTO store.payment_methods (provider, payment_ref, method) \
+               SELECT $1::text, $2::text, ",
+            $method,
+            "::text WHERE ",
+            $method,
+            "::text IS NOT NULL ON CONFLICT DO NOTHING \
+             ) "
+        )
+    };
+}
+
+const MARK_PAID_SQL: &str = concat!(
+    keep_method!("$4"),
+    "UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $1, payment_ref = $2, \
+            updated_at = now() \
+      WHERE id = $3"
+);
 
 const PAID_ROW_SQL: &str = "\
 SELECT user_id, source, state, currency, total, paid_provider, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE";
@@ -121,9 +142,11 @@ UPDATE store.stock_levels s SET level = GREATEST(s.level - q.qty, 0), updated_at
 pub(crate) const FLAG_ORDER_SQL: &str = "\
 INSERT INTO store.order_attention (order_id, reason) VALUES ($1, $2) ON CONFLICT DO NOTHING";
 
-const RECORD_MISMATCH_SQL: &str = "\
-INSERT INTO store.payment_mismatches (provider, payment_ref, order_id, amount, currency) \
-VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING";
+const RECORD_MISMATCH_SQL: &str = concat!(
+    keep_method!("$6"),
+    "INSERT INTO store.payment_mismatches (provider, payment_ref, order_id, amount, currency) \
+     VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING"
+);
 
 const RELEASE_REFLECTED_SQL: &str = "\
 UPDATE store.order_lines l SET committed = false \
@@ -385,6 +408,7 @@ impl Service {
                 .bind(&fact.order_id)
                 .bind(fact.amount)
                 .bind(&fact.currency)
+                .bind(fact.method.map(Method::word))
                 .execute(&mut *conn)
                 .await
                 .map_err(internal)?;
@@ -397,9 +421,10 @@ impl Service {
             _ => return Ok(PaidOutcome::Unchanged),
         };
         sqlx::query(MARK_PAID_SQL)
-            .bind(&fact.order_id)
             .bind(&fact.provider)
             .bind(&fact.payment_ref)
+            .bind(&fact.order_id)
+            .bind(fact.method.map(Method::word))
             .execute(&mut *conn)
             .await
             .map_err(internal)?;

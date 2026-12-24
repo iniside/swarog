@@ -107,7 +107,10 @@ async fn open_at_fake(svc: &Service, pool: &PgPool) -> (String, String) {
         .start_checkout(who.clone(), vec![line(&p, 1)], unique("k-"))
         .await
         .unwrap();
-    let s = svc.begin_payment(who, o.id.clone(), "fake".into(), None).await.unwrap();
+    let s = svc
+        .begin_payment(who, o.id.clone(), "fake".into(), None, None)
+        .await
+        .unwrap();
     (o.id, session_id(&s.redirect_url))
 }
 
@@ -132,7 +135,7 @@ async fn begin_payment_moves_the_order_and_reservation_expiry_to_the_session_exp
     }
     let s = w
         .svc
-        .begin_payment(who, o.id.clone(), "fake".into(), None)
+        .begin_payment(who, o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     let (left, reservation_gap, session_gap, shown): (f64, f64, f64, String) = sqlx::query_as(
@@ -458,6 +461,7 @@ async fn a_refund_in_flight_when_the_retries_run_out_stays_pending() {
         payment_ref: unique("sp-"),
         amount: o.total,
         currency: o.currency.clone(),
+        method: None,
     };
     assert_eq!(w.svc.mark_paid(paid).await.unwrap(), PaidOutcome::Paid);
     w.svc.request_refund(&o.id).await.unwrap();
@@ -510,13 +514,14 @@ async fn reconcile_expires_a_session_never_recorded_after_a_take_over() {
                 currency: o.currency.clone(),
                 total: o.total,
                 return_url: None,
+                method: None,
             },
             SystemTime::now() + Duration::from_secs(600),
         )
         .await
         .unwrap();
     w.svc
-        .begin_payment(who, o.id.clone(), "slow".into(), None)
+        .begin_payment(who, o.id.clone(), "slow".into(), None, None)
         .await
         .unwrap();
     make_due(&pool, "session_takeovers", &o.id).await;
@@ -558,12 +563,15 @@ async fn taken_over_by_slow(svc: &Service, pool: &PgPool, f: &FakeProvider) -> (
                 currency: o.currency.clone(),
                 total: o.total,
                 return_url: None,
+                method: None,
             },
             SystemTime::now() + Duration::from_secs(600),
         )
         .await
         .unwrap();
-    svc.begin_payment(who, o.id.clone(), "slow".into(), None).await.unwrap();
+    svc.begin_payment(who, o.id.clone(), "slow".into(), None, None)
+        .await
+        .unwrap();
     (o.id, orphan.session_id)
 }
 
@@ -594,6 +602,7 @@ async fn a_second_payment_on_a_paid_order_is_a_mismatch_and_is_refunded() {
         payment_ref: unique("sp-"),
         amount: o.total,
         currency: o.currency.clone(),
+        method: None,
     };
     assert_eq!(w.svc.mark_paid(at_slow).await.unwrap(), PaidOutcome::Paid);
     let at_fake = paid_at_fake(&f, &id, &orphan).await;

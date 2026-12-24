@@ -45,7 +45,7 @@ const ORDERS_SQL: &str = concat!(
        mp.amounts AS mismatch_amounts, mp.currencies AS mismatch_currencies, \
        mp.states AS mismatch_states, ",
     ts!("o.paid_at"),
-    " AS paid_at, o.paid_provider, ",
+    " AS paid_at, o.paid_provider, pm.method AS paid_method, ",
     ts!("o.cancelled_at"),
     " AS cancelled_at, CASE WHEN j.state = 'pending' OR rf.order_id IS NOT NULL THEN ",
     ts!("j.created_at"),
@@ -71,6 +71,7 @@ const ORDERS_SQL: &str = concat!(
                 array_agg(m.currency ORDER BY m.received_at, m.provider, m.payment_ref) AS currencies, \
                 array_agg(m.state ORDER BY m.received_at, m.provider, m.payment_ref) AS states \
            FROM store.mismatched_payments(o.id) m) mp ON true \
+       LEFT JOIN store.payment_methods pm ON pm.provider = o.paid_provider AND pm.payment_ref = o.payment_ref \
        LEFT JOIN store.payment_jobs j ON j.kind = 'refund' AND j.provider = o.paid_provider \
                                      AND j.ref = o.payment_ref AND j.order_id = o.id \
        LEFT JOIN store.order_reversals rf ON rf.order_id = o.id AND rf.reason = 'refund' \
@@ -126,6 +127,7 @@ struct OrderRow {
     mismatch_states: Option<Vec<String>>,
     paid_at: Option<String>,
     paid_provider: Option<String>,
+    paid_method: Option<String>,
     cancelled_at: Option<String>,
     refund_requested_at: Option<String>,
     refunded_at: Option<String>,
@@ -297,6 +299,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             payable_until: row.payable_until,
             paid_at: row.paid_at,
             paid_provider: row.paid_provider,
+            paid_method: row.paid_method,
             cancelled_at: row.cancelled_at,
             refund_requested_at: row.refund_requested_at,
             refunded_at: row.refunded_at,

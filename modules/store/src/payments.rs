@@ -9,6 +9,7 @@ use storeapi::CheckoutSession;
 use storeevents::RefundReason;
 
 use crate::orders::{VerifiedPayment, CHECKOUT_TTL};
+use crate::payment_methods::Method;
 use crate::service::{caller, internal, Service};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct CheckoutOrder {
     pub currency: String,
     pub total: i64,
     pub return_url: Option<String>,
+    /// The one method the session is to take; `None` leaves the provider's own offer.
+    pub method: Option<Method>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,11 +156,16 @@ fn parts_unsupported(provider: &str) -> String {
     format!("{provider}: partial refunds are not supported yet")
 }
 
-/// One payment provider. `create_checkout` is idempotent per order id while the order's session
-/// there is open, `refund` per `idempotency_key`: a replay returns the first answer.
+/// One payment provider. `create_checkout` is idempotent per order id and method while the order's session
+/// there for that method, or for none, is open; it never answers one of another method. `refund` is so per `idempotency_key`: a replay returns the first answer.
 #[async_trait]
 pub trait PaymentProvider: Send + Sync {
     fn name(&self) -> &str;
+
+    /// The methods `create_checkout` can restrict a session to; it is asked for no other.
+    fn methods(&self) -> &'static [Method] {
+        &[]
+    }
 
     async fn create_checkout(
         &self,
@@ -241,7 +249,8 @@ pub(crate) fn provider_error(e: ProviderError) -> Error {
 
 const BEGIN_ORDER_SQL: &str = "\
 SELECT user_id, state, currency, total, expires_at > now(), \
-       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+       COALESCE((SELECT c.is_on FROM store.payment_method_choices c WHERE c.provider = $2), false) \
   FROM store.orders WHERE id = $1 FOR UPDATE";
 
 // The provider's idempotency key names the expiry in whole seconds. `$3` puts the session after a spent one at
@@ -262,9 +271,19 @@ INSERT INTO store.session_takeovers (order_id, provider, next_attempt_at) \
 VALUES ($1, $2, now() + make_interval(secs => $3)) \
 ON CONFLICT (order_id, provider) DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, attempts = 0";
 
+/// Answers the recorded session and its method. The method `$5` is kept only for the session made now.
 const RECORD_SESSION_SQL: &str = "\
-UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirect_url = COALESCE(redirect_url, $4) \
- WHERE order_id = $1 AND provider = $2 RETURNING session_id, redirect_url";
+WITH s AS ( \
+  UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirect_url = COALESCE(redirect_url, $4) \
+   WHERE order_id = $1 AND provider = $2 RETURNING order_id, provider, session_id, redirect_url \
+), kept AS ( \
+  INSERT INTO store.payment_session_methods (order_id, provider, session_id, method) \
+  SELECT s.order_id, s.provider, s.session_id, $5 FROM s WHERE s.session_id = $3 AND $5::text IS NOT NULL \
+  ON CONFLICT DO NOTHING \
+) \
+SELECT s.session_id, s.redirect_url, COALESCE(m.method, CASE WHEN s.session_id = $3 THEN $5::text END) \
+  FROM s LEFT JOIN store.payment_session_methods m \
+    ON m.order_id = s.order_id AND m.provider = s.provider AND m.session_id = s.session_id";
 
 const EXPIRE_SESSION_SQL: &str = "\
 INSERT INTO store.payment_jobs (kind, order_id, provider, ref) VALUES ('expire_checkout', $1, $2, $3) \
@@ -273,16 +292,19 @@ ON CONFLICT DO NOTHING";
 const TAKE_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
 
-/// The order's session, with the references of the mismatched payments the order got at that provider.
+/// The order's session, its method, and the references of the mismatched payments the order got at that provider.
 const HELD_SESSION_SQL: &str = "\
 SELECT s.provider, s.session_id, s.redirect_url, \
+       (SELECT k.method FROM store.payment_session_methods k \
+         WHERE k.order_id = s.order_id AND k.provider = s.provider AND k.session_id = s.session_id), \
        ARRAY(SELECT m.payment_ref FROM store.mismatched_payments($1) m WHERE m.provider = s.provider) \
   FROM store.payment_sessions s WHERE s.order_id = $1";
 
 const REPLACE_SPENT_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2, session_id = NULL, redirect_url = NULL WHERE order_id = $1";
 
-type HeldRow = (String, Option<String>, Option<String>, Vec<String>);
+#[derive(sqlx::FromRow)]
+struct HeldRow(String, Option<String>, Option<String>, Option<String>, Vec<String>);
 
 /// What a begun payment finds under the order's lock.
 enum Claim {
@@ -303,7 +325,11 @@ enum Claim {
     },
 }
 
-type BeginRow = (String, String, String, i64, bool, String);
+type BeginRow = (String, String, String, i64, bool, String, bool);
+
+fn another_method() -> Error {
+    Error::conflict("the order has a checkout open for another payment method")
+}
 
 impl Service {
     pub fn add_provider(&self, provider: Arc<dyn PaymentProvider>) -> Result<(), Error> {
@@ -327,6 +353,7 @@ impl Service {
         order_id: String,
         provider: String,
         return_url: Option<String>,
+        method: Option<String>,
     ) -> Result<CheckoutSession, Error> {
         let user = caller(&identity, "begin payment")?;
         if let Some(url) = &return_url {
@@ -335,10 +362,20 @@ impl Service {
         let Some(chosen) = self.provider(&provider) else {
             return Err(Error::invalid(format!("unknown payment provider {provider:?}")));
         };
+        let method = match method {
+            None => None,
+            Some(word) => match Method::of_word(&word) {
+                Some(method) => Some(method),
+                None => return Err(Error::invalid("unknown payment method")),
+            },
+        };
         // No transaction is held across a provider call; the session row is claimed before one is opened.
         let mut asked: Option<(String, bool)> = None;
         let (currency, total, expires, expires_at) = loop {
-            match self.claim_session(&user, &order_id, &provider, asked.as_ref()).await? {
+            match self
+                .claim_session(&user, &order_id, chosen.as_ref(), method, asked.as_ref())
+                .await?
+            {
                 Claim::Held(session) => return Ok(session),
                 Claim::Doubtful {
                     at,
@@ -363,17 +400,19 @@ impl Service {
                     currency,
                     total,
                     return_url,
+                    method,
                 },
                 expires,
             )
             .await
             .map_err(provider_error)?;
-        let redirect_url = self.record_session(&order_id, &provider, &made).await?;
+        let (redirect_url, method) = self.record_session(&order_id, &provider, &made, method).await?;
         Ok(CheckoutSession {
             order_id,
             provider,
             redirect_url,
             expires_at,
+            method,
         })
     }
 
@@ -395,16 +434,19 @@ impl Service {
         &self,
         user: &str,
         order_id: &str,
-        provider: &str,
+        chosen: &dyn PaymentProvider,
+        method: Option<Method>,
         asked: Option<&(String, bool)>,
     ) -> Result<Claim, Error> {
+        let provider = chosen.name();
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let row: Option<BeginRow> = sqlx::query_as(BEGIN_ORDER_SQL)
             .bind(order_id)
+            .bind(provider)
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        let Some((owner, state, currency, total, open, expires_at)) = row else {
+        let Some((owner, state, currency, total, open, expires_at, choice_on)) = row else {
             return Err(Error::not_found("no such order"));
         };
         if owner != user {
@@ -413,13 +455,21 @@ impl Service {
         if state != "pending" || !open {
             return Err(Error::conflict("the order is not pending"));
         }
+        if let Some(m) = method {
+            if !choice_on || !chosen.methods().contains(&m) || !m.takes(&currency, total) {
+                return Err(Error::conflict(format!(
+                    "the payment method {} is not offered at {provider} for this order",
+                    m.word()
+                )));
+            }
+        }
         let held: Option<HeldRow> = sqlx::query_as(HELD_SESSION_SQL)
             .bind(order_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
         let mut spent = false;
-        if let Some((at, Some(session_id), _, mismatched)) = &held {
+        if let Some(HeldRow(at, Some(session_id), _, _, mismatched)) = &held {
             if !mismatched.is_empty() {
                 match asked {
                     Some((known, answer)) if known == session_id => spent = *answer,
@@ -442,10 +492,10 @@ impl Service {
                     .await
                     .map_err(internal)?;
             }
-            Some((other, Some(_), _, _)) if other != provider => {
+            Some(HeldRow(other, Some(_), ..)) if other != provider => {
                 return Err(Error::conflict(format!("the order has a checkout open at {other}")));
             }
-            Some((other, None, _, _)) => {
+            Some(HeldRow(other, None, ..)) => {
                 let taken = sqlx::query(TAKE_SESSION_SQL)
                     .bind(order_id)
                     .bind(provider)
@@ -456,7 +506,8 @@ impl Service {
                 if taken != 1 {
                     return Err(Error::conflict("the order's checkout is being opened"));
                 }
-                if other != provider {
+                // With a choice of methods the call before this one may have opened a session for another method.
+                if other != provider || (choice_on && !chosen.methods().is_empty()) {
                     sqlx::query(RECORD_TAKEOVER_SQL)
                         .bind(order_id)
                         .bind(&other)
@@ -466,13 +517,19 @@ impl Service {
                         .map_err(internal)?;
                 }
             }
-            Some((_, Some(_), Some(redirect_url), _)) => {
+            Some(HeldRow(_, Some(_), _, of_held, _))
+                if method.is_some_and(|m| of_held.as_deref() != Some(m.word())) =>
+            {
+                return Err(another_method());
+            }
+            Some(HeldRow(_, Some(_), Some(redirect_url), of_held, _)) => {
                 tx.commit().await.map_err(internal)?;
                 return Ok(Claim::Held(CheckoutSession {
                     order_id: order_id.to_owned(),
                     provider: provider.to_owned(),
                     redirect_url,
                     expires_at,
+                    method: of_held,
                 }));
             }
             Some(_) => {}
@@ -501,26 +558,34 @@ impl Service {
         })
     }
 
-    /// Records the session a provider opened and returns where to send the customer. When the order
-    /// stopped being pending during the provider's call, or another call's session was recorded first, the session
-    /// is queued for expiry.
-    async fn record_session(&self, order_id: &str, provider: &str, made: &ProviderSession) -> Result<String, Error> {
+    /// Records the session a provider opened for `method` and returns where to send the customer, with the method
+    /// of the recorded session. When the order stopped being pending during the provider's call, or another call's
+    /// session was recorded first, the session is queued for expiry. A caller that named a method never gets the
+    /// address of a session of another one.
+    async fn record_session(
+        &self,
+        order_id: &str,
+        provider: &str,
+        made: &ProviderSession,
+        method: Option<Method>,
+    ) -> Result<(String, Option<String>), Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let state: String = sqlx::query_scalar("SELECT state FROM store.orders WHERE id = $1 FOR UPDATE")
             .bind(order_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-        let recorded: Option<(Option<String>, Option<String>)> = sqlx::query_as(RECORD_SESSION_SQL)
+        let recorded: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(RECORD_SESSION_SQL)
             .bind(order_id)
             .bind(provider)
             .bind(&made.session_id)
             .bind(&made.redirect_url)
+            .bind(method.map(Method::word))
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
         let pending = state == "pending";
-        let beaten = matches!(&recorded, Some((Some(id), _)) if *id != made.session_id);
+        let beaten = matches!(&recorded, Some((Some(id), ..)) if *id != made.session_id);
         if !pending || beaten {
             // The session just made, not the recorded one: a repeat of the call can open a second one.
             sqlx::query(EXPIRE_SESSION_SQL)
@@ -534,7 +599,10 @@ impl Service {
         tx.commit().await.map_err(internal)?;
         match recorded {
             _ if !pending => Err(Error::conflict("the order is not pending")),
-            Some((_, Some(url))) => Ok(url),
+            Some((_, _, of_recorded)) if method.is_some_and(|m| of_recorded.as_deref() != Some(m.word())) => {
+                Err(another_method())
+            }
+            Some((_, Some(url), of_recorded)) => Ok((url, of_recorded)),
             _ => Err(Error::conflict(format!(
                 "the order's checkout is no longer at {provider}"
             ))),

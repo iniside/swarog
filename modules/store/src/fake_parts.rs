@@ -5,7 +5,9 @@ use opsapi::Error;
 use sqlx::PgConnection;
 use storeevents::RefundReason;
 
-use crate::fake::{reversal, unavailable, EventType, FakeProvider, Payload, SessionRow, PAYMENT_PREFIX};
+use crate::fake::{
+    reversal, session_method, unavailable, EventType, FakeProvider, Payload, SessionRow, PAYMENT_PREFIX,
+};
 use crate::payments::{
     PartRefusal, ProviderError, ProviderRefund, RefundQuery, RefundRequest, RefundStanding, SignedWebhook,
 };
@@ -26,8 +28,11 @@ CREATE TABLE IF NOT EXISTS store.fake_partial_refunds (
 );
 "#;
 
-const LOCK_SESSION_SQL: &str = "\
-SELECT id, order_id, amount, currency, state, true FROM store.fake_sessions WHERE id = $1 FOR UPDATE";
+const LOCK_SESSION_SQL: &str = concat!(
+    "SELECT s.id, s.order_id, s.amount, s.currency, s.state, true, ",
+    session_method!("s.id"),
+    " FROM store.fake_sessions s WHERE s.id = $1 FOR UPDATE"
+);
 
 const PART_SQL: &str = "\
 SELECT id, refund_id, session_id, amount, currency, state, failure FROM store.fake_partial_refunds \
@@ -314,6 +319,7 @@ impl FakeProvider {
             reversal_ref: Some(part.provider_ref.clone()),
             refund_id: part.refund_id.clone(),
             failure,
+            method: None,
         })
         .await
     }
@@ -331,6 +337,7 @@ impl FakeProvider {
             reversal_ref: Some(whole.reversal_ref),
             refund_id: None,
             failure: None,
+            method: None,
         })
         .await
     }

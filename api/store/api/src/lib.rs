@@ -221,6 +221,10 @@ pub struct Order {
     /// The name of the provider whose payment paid the order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_provider: Option<String>,
+    /// The method that payment was made with, a `PAYMENT_METHOD_*` word, as the provider told it; absent when it
+    /// did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_method: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<String>,
     /// When a refund of the payment that paid the order was first asked for. Without `refunded_at` the
@@ -255,13 +259,16 @@ pub struct Order {
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
-/// stops working at `expires_at` (RFC 3339).
+/// stops working at `expires_at` (RFC 3339). `method` is the one payment method the session takes; absent
+/// for a session without a restriction and from an older store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckoutSession {
     pub order_id: String,
     pub provider: String,
     pub redirect_url: String,
     pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
 }
 
 /// A feeder's declaration of one product and its offer under the feeder's source.
@@ -470,7 +477,8 @@ pub trait Storefront: Send + Sync {
     ) -> Result<CartQuote, Error>;
 
     /// The payment providers `begin_payment` takes now, by name; empty when nothing can be paid. A
-    /// provider that is not set up is left out, without a reason.
+    /// provider that is not set up is left out, without a reason. One with `methods` lets the customer choose
+    /// among them.
     #[http(verb = "GET", path = "/store/payment-providers", auth = "none", success = 200)]
     #[retry_safe]
     async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error>;
@@ -528,6 +536,12 @@ pub trait Storefront: Send + Sync {
     /// cancelling: it must be at one of the store's configured storefront origins (scheme, host
     /// and port exactly) and at most `MAX_RETURN_URL_BYTES`, else `Status::Invalid`. Omitted, the
     /// customer is not sent back. A repeat that returns the open session keeps its first one.
+    ///
+    /// `method`, when given, is the one payment method the session takes. A word that is no
+    /// `PAYMENT_METHOD_*` is `Status::Invalid`; a method that `list_payment_providers` does not offer at
+    /// `provider` for the order's currency and total is `Status::Conflict`, and so is another method than
+    /// the open session's. Omitted, a new session has no restriction and an open one is returned
+    /// whatever its method.
     #[http(
         verb = "POST",
         path = "/store/orders/{id}/pay",
@@ -542,6 +556,7 @@ pub trait Storefront: Send + Sync {
         order_id: String,
         provider: String,
         return_url: Option<String>,
+        method: Option<String>,
     ) -> Result<CheckoutSession, Error>;
 
     /// The caller's orders, one page, newest first.

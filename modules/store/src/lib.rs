@@ -46,6 +46,7 @@ mod partial_refund_calls;
 mod partial_refund_events;
 mod partial_refund_worker;
 mod partial_refunds;
+mod payment_methods;
 mod payments;
 mod prices;
 mod product_check;
@@ -79,6 +80,7 @@ mod webhooks;
 pub use fake::{FakeAction, FakeProvider, HostedPage, FAKE};
 pub use fake_parts::RefundAnswers;
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
+pub use payment_methods::Method;
 pub use payments::{
     CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
     ProviderSession, RefundQuery, RefundRequest, RefundStanding, SignedWebhook, StatusQuery, VerifiedEvent,
@@ -459,6 +461,9 @@ impl Module for StoreModule {
             .sql(partial_refund_worker::REFUND_SENDS_DDL)
             .sql(returned_payments::RETURNED_PAYMENTS_DDL)
             .sql(fake_parts::FAKE_PARTS_DDL)
+            .sql(fake::FAKE_METHODS_DDL)
+            .sql(payment_methods::PAYMENT_METHOD_TABLES_DDL)
+            .sql(payment_methods::PAYMENT_METHOD_FUNCTIONS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)

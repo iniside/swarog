@@ -110,7 +110,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
         .unwrap();
     let session = c
         .front
-        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     assert!(!session.redirect_url.is_empty());
@@ -249,7 +249,7 @@ async fn an_order_call_without_an_identity_is_refused() {
             .await
             .map(|_| ()),
         c.front
-            .begin_payment(none(), o.id.clone(), "fake".into(), None)
+            .begin_payment(none(), o.id.clone(), "fake".into(), None, None)
             .await
             .map(|_| ()),
         c.front.my_orders(none(), String::new(), 0).await.map(|_| ()),

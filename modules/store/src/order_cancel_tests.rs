@@ -107,7 +107,7 @@ async fn a_cancel_while_the_provider_opens_the_session_expires_every_session_it_
     let o = placed(&w, &who, &p, 1).await;
     let begin = || {
         let (svc, who, id) = (w.svc.clone(), who.clone(), o.id.clone());
-        tokio::spawn(async move { svc.begin_payment(who, id, "slow".into(), None).await })
+        tokio::spawn(async move { svc.begin_payment(who, id, "slow".into(), None, None).await })
     };
     let calls = [begin(), begin()];
     let _ = slow.opened.acquire_many(2).await.unwrap();
@@ -140,7 +140,7 @@ async fn a_cancel_frees_the_stock_expires_the_session_and_can_be_repeated() {
     let o = placed(&w, &who, &p, 2).await;
     let other = placed(&w, &who, &fed_product(&w.svc, &pool, &unique("f"), 1).await.0, 1).await;
     w.svc
-        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     assert!(order(&w.svc, &o.id).await.payable_until.is_some());
@@ -156,7 +156,7 @@ async fn a_cancel_frees_the_stock_expires_the_session_and_can_be_repeated() {
     assert_eq!(again, cancelled);
     let pay = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap_err();
     assert_eq!(pay.status, Status::Conflict);
@@ -247,7 +247,7 @@ async fn a_payment_after_the_cancel_is_kept_for_the_operator() {
     let o = placed(&w, &who, &p, 1).await;
     let session = w
         .svc
-        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None)
+        .begin_payment(who.clone(), o.id.clone(), "fake".into(), None, None)
         .await
         .unwrap();
     w.svc.cancel_order(who.clone(), o.id.clone()).await.unwrap();

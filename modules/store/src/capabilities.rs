@@ -58,8 +58,7 @@ impl Storefront for Service {
     }
 
     async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
-        let named = |provider| PaymentOption { provider };
-        Ok(self.provider_names().into_iter().map(named).collect())
+        Service::payment_options(self).await
     }
 
     async fn start_checkout(
@@ -87,8 +86,9 @@ impl Storefront for Service {
         order_id: String,
         provider: String,
         return_url: Option<String>,
+        method: Option<String>,
     ) -> Result<CheckoutSession, Error> {
-        Service::begin_payment(self, identity, order_id, provider, return_url).await
+        Service::begin_payment(self, identity, order_id, provider, return_url, method).await
     }
 
     async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {
