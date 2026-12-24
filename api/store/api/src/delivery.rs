@@ -12,10 +12,16 @@ pub const MAX_DELIVERY_NAME_BYTES: usize = 80;
 pub const MAX_DELIVERY_DAYS: u32 = 90;
 /// Most delivery methods the store holds, switched off ones included.
 pub const MAX_DELIVERY_METHODS: usize = 50;
+/// The `kind` of a delivery to a parcel locker the customer picks. A delivery to the customer's own
+/// address by a courier has no `kind`.
+pub const DELIVERY_KIND_LOCKER: &str = "locker";
 
 /// A delivery method a customer can choose. `key` names it for good; `names` holds both languages.
 /// `price` and `free_from` are in minor units of `currency` (ISO 4217); without a `free_from` it is
 /// never free. `estimated_days` counts from the payment, 0 being the same day.
+///
+/// `kind` is absent for a courier, else a `DELIVERY_KIND_*` word, the same for as long as the method
+/// exists. A word the reader does not know is not a courier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryMethod {
     pub key: String,
@@ -25,15 +31,20 @@ pub struct DeliveryMethod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub free_from: Option<i64>,
     pub estimated_days: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// The delivery an order was made with, as it was then: the method's key and names and what the order
-/// pays for it, in minor units of the order's currency, 0 when it is free.
+/// pays for it, in minor units of the order's currency, 0 when it is free. `kind` is that of the method,
+/// as in `DeliveryMethod`; a newer store may answer a word the reader does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderDelivery {
     pub key: String,
     pub names: LocalText,
     pub price: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl DeliveryMethod {

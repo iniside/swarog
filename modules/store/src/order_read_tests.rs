@@ -45,6 +45,7 @@ async fn each_listed_order_carries_its_own_number_breakdown_and_time_limit() {
                 en: Some("Courier".into()),
             },
             price: PRICE,
+            kind: None,
         })
     );
     assert_ne!(delivered.number, bare.number);

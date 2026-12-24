@@ -34,6 +34,7 @@ const ORDERS_SQL: &str = concat!(
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
+       dk.kind AS delivery_kind, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
     ts!("sc.chosen_at"),
@@ -64,6 +65,7 @@ const ORDERS_SQL: &str = concat!(
        FROM store.orders o \
        LEFT JOIN store.order_numbers n ON n.order_id = o.id \
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
+       LEFT JOIN store.order_delivery_kinds dk ON dk.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
        LEFT JOIN LATERAL ( \
@@ -115,6 +117,7 @@ struct OrderRow {
     delivery_pl: Option<String>,
     delivery_en: Option<String>,
     delivery_price: Option<i64>,
+    delivery_kind: Option<String>,
     code: Option<String>,
     code_percent: Option<i32>,
     code_taken_off: Option<i64>,
@@ -257,6 +260,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
                     en: row.delivery_en,
                 },
                 price,
+                kind: row.delivery_kind,
             });
         let code = row.code.zip(row.code_percent).zip(row.code_taken_off);
         let code = code.map(|((code, percent), taken_off)| OrderCode {

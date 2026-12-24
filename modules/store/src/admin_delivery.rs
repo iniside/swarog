@@ -4,7 +4,7 @@ use controlplane::{encode_field, FieldValue};
 use storeapi::{MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_NAME_BYTES};
 
 use super::*;
-use crate::delivery::{check_key, MethodSaved, MethodSettings};
+use crate::delivery::{check_key, Kind, MethodSaved, MethodSettings};
 
 pub(super) const DELIVERY_PAGE: &str = "delivery";
 pub(crate) const DELIVERY: &str = "delivery.methods";
@@ -12,16 +12,21 @@ pub(crate) const NEW_DELIVERY: &str = "new-delivery-method";
 pub(crate) const EDIT_DELIVERY: &str = "edit-delivery-method";
 
 const FIELD_KEY: &str = "key";
+const FIELD_KIND: &str = "kind";
 
 const DELIVERY_NOTE: &str =
     "Customers can choose the methods that are on. Switch the first one on only after every store \
                              and erp process runs a release that puts the delivery price into the ERP order.";
 const EDIT_NOTE: &str = "An edit changes no order already made.";
+const LOCKER_WARNING: &str =
+    "Before a locker method is switched on, every store, shipping and gateway process and the shop page must run this \
+     version, and lockers must be searchable.";
 
 const METHODS_SQL: &str = "\
-SELECT key, name_pl, name_en, price, currency, free_from, estimated_days, erp_ref, active, revision, updated_by, \
-       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
-  FROM store.delivery_methods WHERE $1::text IS NULL OR key = $1 ORDER BY active DESC, currency, price, key";
+SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, m.erp_ref, m.active, \
+       m.revision, m.updated_by, to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), k.kind \
+  FROM store.delivery_methods m LEFT JOIN store.delivery_method_kinds k ON k.method_key = m.key \
+ WHERE $1::text IS NULL OR m.key = $1 ORDER BY m.active DESC, m.currency, m.price, m.key";
 
 type MethodRow = (
     String,
@@ -36,10 +41,13 @@ type MethodRow = (
     i64,
     String,
     String,
+    Option<String>,
 );
 
 struct StoredMethod {
     key: String,
+    /// As the table keeps it.
+    kind: Option<String>,
     settings: MethodSettings,
     revision: u64,
     updated_by: String,
@@ -47,10 +55,24 @@ struct StoredMethod {
 }
 
 fn stored(r: MethodRow) -> StoredMethod {
-    let (key, name_pl, name_en, price, currency, free_from, days, erp_ref, active, revision, updated_by, updated_at) =
-        r;
+    let (
+        key,
+        name_pl,
+        name_en,
+        price,
+        currency,
+        free_from,
+        days,
+        erp_ref,
+        active,
+        revision,
+        updated_by,
+        updated_at,
+        kind,
+    ) = r;
     StoredMethod {
         key,
+        kind,
         settings: MethodSettings {
             name_pl,
             name_en,
@@ -116,6 +138,14 @@ fn method_form(current: Option<&StoredMethod>) -> FormSpec {
             placeholder: Some("courier".to_string()),
             ..string_field(FIELD_KEY, "Key")
         });
+        fields.push(Field {
+            kind: FieldKind::Enum(Kind::ALL.map(|k| k.word().to_string()).to_vec()),
+            help: Some(format!(
+                "What the method delivers to: the customer's address, or a parcel locker the customer picks. It never \
+                 changes. {LOCKER_WARNING}"
+            )),
+            ..line(FIELD_KIND, "Kind", Some(Kind::Courier.word().to_string()))
+        });
     }
     fields.extend([
         Field {
@@ -177,8 +207,16 @@ fn method_form(current: Option<&StoredMethod>) -> FormSpec {
     FormSpec {
         title: current.map(|m| format!("Delivery method: {}", m.key)),
         revision: current.map(|m| m.revision),
-        note: current.map(|_| EDIT_NOTE.to_string()),
+        note: current.map(edit_note),
         ..form(fields, if current.is_some() { "Save method" } else { "Add method" })
+    }
+}
+
+fn edit_note(m: &StoredMethod) -> String {
+    match Kind::of_kept(m.kind.as_deref()) {
+        Some(Kind::Courier) => EDIT_NOTE.to_string(),
+        Some(Kind::Locker) => format!("{EDIT_NOTE} {LOCKER_WARNING}"),
+        None => format!("{EDIT_NOTE} This version does not know the kind of the method and never offers it."),
     }
 }
 
@@ -257,6 +295,7 @@ impl StoreAdmin {
         let mut body = PanelBody::new(Primitive::DataTable(DataTable {
             columns: vec![
                 column("method", "Method", CellKind::Text, Align::Left),
+                column("kind", "Kind", CellKind::Text, Align::Left),
                 column("state", "State", CellKind::Badge, Align::Left),
                 column("price", "Price", CellKind::Text, Align::Right),
                 column("free_from", "Free from", CellKind::Text, Align::Right),
@@ -294,20 +333,24 @@ impl StoreAdmin {
 
     pub(super) async fn new_delivery(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let key = req.input.get(FIELD_KEY).map(|k| k.trim()).unwrap_or_default();
+        let kind = req.input.get(FIELD_KIND).and_then(|k| Kind::of_word(k.trim()));
         let settings = settings_of(&req.input);
-        let settings = match (check_key(key), settings) {
-            (Ok(()), Ok(settings)) => settings,
-            (key, settings) => {
+        let (kind, settings) = match (check_key(key), kind, settings) {
+            (Ok(()), Some(kind), Ok(settings)) => (kind, settings),
+            (key, kind, settings) => {
                 let mut errors = settings.err().unwrap_or_default();
                 if let Err(e) = key {
                     errors.insert(FIELD_KEY.to_string(), e.msg);
+                }
+                if kind.is_none() {
+                    errors.insert(FIELD_KIND.to_string(), "must be courier or locker".to_string());
                 }
                 return Ok(InvokeOutcome::FieldErrors(errors));
             }
         };
         match self
             .svc
-            .save_delivery_method(key, None, &settings, &req.operator)
+            .add_delivery_method(key, kind, &settings, &req.operator)
             .await?
         {
             MethodSaved::Saved => Ok(done(saved_message(key, &settings))),
@@ -340,6 +383,10 @@ impl StoreAdmin {
 
 fn method_row(m: StoredMethod) -> Row {
     let s = m.settings;
+    let kind = match Kind::of_kept(m.kind.as_deref()) {
+        Some(kind) => text(CellKind::Text, kind.word()),
+        None => toned(CellKind::Badge, m.kind.unwrap_or_default(), Some(Tone::Warn)),
+    };
     let erp = match s.erp_ref {
         Some(reference) => text(CellKind::Mono, reference),
         None if s.price > 0 => toned(CellKind::Badge, "none", Some(Tone::Warn)),
@@ -355,6 +402,7 @@ fn method_row(m: StoredMethod) -> Row {
                 ],
                 ..text(CellKind::Text, format!("PL {}", s.name_pl))
             },
+            kind,
             if s.active {
                 toned(CellKind::Badge, "on", Some(Tone::Ok))
             } else {

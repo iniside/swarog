@@ -58,6 +58,7 @@ impl QuoteRow {
             currency: self.currency.clone(),
             free_from: self.free_from,
             estimated_days: 0,
+            kind: None,
         };
         Ok(Some(method.price_for(list_total)))
     }

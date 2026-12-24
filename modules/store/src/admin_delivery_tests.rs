@@ -96,7 +96,62 @@ fn only_an_operator_changes_the_methods_and_a_new_one_is_off() {
     }
     let form = method_form(None);
     assert_eq!(controlplane::form_spec_errors(&form), Vec::<String>::new());
-    assert_eq!(values(&form), input(&[("active", "false"), ("currency", "PLN")]));
+    assert_eq!(
+        values(&form),
+        input(&[("active", "false"), ("currency", "PLN"), ("kind", "courier")])
+    );
+}
+
+#[tokio::test]
+async fn an_operator_chooses_the_kind_of_a_new_method_and_cannot_change_it() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    forget(&pool).await;
+    let a = admin(&svc, &pool);
+    let form = method_form(None);
+    let kind = form.fields.iter().find(|f| f.key == FIELD_KIND).unwrap();
+    assert_eq!(kind.kind, FieldKind::Enum(vec!["courier".into(), "locker".into()]));
+    assert!(kind.help.as_deref().unwrap().contains(LOCKER_WARNING));
+
+    let key = unique("t-");
+    let mut new = input(&[
+        ("key", &key),
+        ("name_pl", "Paczkomat"),
+        ("name_en", "Parcel locker"),
+        ("price", "0"),
+        ("currency", CURRENCY),
+        ("estimated_days", "1"),
+        ("active", "true"),
+    ]);
+    for bad in [None, Some(""), Some("drone")] {
+        bad.map(|word| new.insert("kind".into(), word.into()));
+        let out = a.invoke(call(None, None, &new)).await.unwrap();
+        assert_eq!(errors(out), ["kind"], "{bad:?}");
+    }
+    new.insert("kind".into(), "locker".into());
+    a.invoke(call(None, None, &new)).await.unwrap();
+    assert_eq!(row(&a, &key).await.cells[1].value, "locker");
+
+    let form = opened(&a, &key).await.unwrap();
+    assert!(form.fields.iter().all(|f| f.key != FIELD_KIND));
+    assert!(form.note.as_deref().unwrap().contains(LOCKER_WARNING));
+    let mut edited = values(&form);
+    edited.insert("kind".into(), "courier".into());
+    let out = a.invoke(call(Some(&key), form.revision, &edited)).await.unwrap();
+    assert!(!matches!(out, InvokeOutcome::FieldErrors(_)), "{out:?}");
+    assert_eq!(row(&a, &key).await.cells[1].value, "locker", "after an edit");
+
+    sqlx::query("UPDATE store.delivery_method_kinds SET kind = 'drone' WHERE method_key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let unknown = row(&a, &key).await.cells[1].clone();
+    assert_eq!((unknown.value.as_str(), unknown.tone), ("drone", Some(Tone::Warn)));
+    let note = opened(&a, &key).await.unwrap().note.unwrap();
+    assert!(note.contains("does not know the kind"), "{note}");
+    forget(&pool).await;
 }
 
 #[tokio::test]
@@ -109,6 +164,7 @@ async fn an_operator_adds_a_method_and_edits_it_from_what_the_form_shows() {
     let key = unique("t-");
     let mut new = input(&[
         ("key", &format!(" {key} ")),
+        ("kind", "courier"),
         ("name_pl", " Kurier "),
         ("name_en", "Courier"),
         ("price", "1900"),
@@ -123,11 +179,11 @@ async fn an_operator_adds_a_method_and_edits_it_from_what_the_form_shows() {
     let r = row(&a, &key).await;
     assert_eq!(r.actions, [EDIT_DELIVERY]);
     assert_eq!(
-        (r.cells[1].value.as_str(), r.cells[5].value.as_str(), r.cells[5].tone),
+        (r.cells[2].value.as_str(), r.cells[6].value.as_str(), r.cells[6].tone),
         ("off", "none", Some(Tone::Warn)),
         "a priced method without an ERP product stands out"
     );
-    assert_eq!(r.cells[6].more[0].value, "mira", "who wrote it");
+    assert_eq!(r.cells[7].more[0].value, "mira", "who wrote it");
     let again = a.invoke(call(None, None, &new)).await.unwrap();
     assert_eq!(errors(again), ["key"], "the key is taken");
 
@@ -198,7 +254,7 @@ async fn a_form_with_bad_values_names_each_field_and_writes_nothing() {
     let edit = a.invoke(call(Some(&key), Some(1), &bad)).await.unwrap();
     assert_eq!(errors(edit), all);
     let mut with_key = all.to_vec();
-    with_key.insert(4, "key");
+    with_key.splice(4..4, ["key", "kind"]);
     assert_eq!(errors(a.invoke(call(None, None, &bad)).await.unwrap()), with_key);
     assert_eq!(listed(&svc).await[0].price, 100, "nothing was written");
 

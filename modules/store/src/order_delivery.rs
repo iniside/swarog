@@ -18,15 +18,27 @@ CREATE TABLE IF NOT EXISTS store.order_deliveries (
 );
 "#;
 
+/// The kind of the order's method when the order was made. A delivery without a row is by courier.
+pub(crate) const ORDER_DELIVERY_KIND_TABLES_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.order_delivery_kinds (
+	order_id text CONSTRAINT order_delivery_kinds_pkey PRIMARY KEY
+		REFERENCES store.order_deliveries (order_id) ON DELETE CASCADE,
+	kind     text NOT NULL
+);
+"#;
+
 const METHOD_SQL: &str = "\
-SELECT key, name_pl, name_en, price, currency, free_from, estimated_days, erp_ref, active \
-  FROM store.delivery_methods WHERE key = $1";
+SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, k.kind, m.erp_ref, m.active \
+  FROM store.delivery_methods m LEFT JOIN store.delivery_method_kinds k ON k.method_key = m.key WHERE m.key = $1";
 
 const OFFERED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM store.delivery_methods WHERE active AND currency = $1)";
 
 const INSERT_SQL: &str = "\
-INSERT INTO store.order_deliveries (order_id, method_key, name_pl, name_en, price, erp_ref) \
-VALUES ($1, $2, $3, $4, $5, $6)";
+WITH delivery AS ( \
+  INSERT INTO store.order_deliveries (order_id, method_key, name_pl, name_en, price, erp_ref) \
+  VALUES ($1, $2, $3, $4, $5, $6) \
+) \
+INSERT INTO store.order_delivery_kinds (order_id, kind) SELECT $1, $7::text WHERE $7::text IS NOT NULL";
 
 const PAID_PART_SQL: &str =
     "SELECT method_key, name_pl, price, erp_ref FROM store.order_deliveries WHERE order_id = $1";
@@ -40,6 +52,7 @@ type ChosenRow = (
     Option<i64>,
     i32,
     Option<String>,
+    Option<String>,
     bool,
 );
 
@@ -49,6 +62,7 @@ pub(crate) struct OrderDelivery {
     name_en: String,
     pub(crate) price: i64,
     erp_ref: Option<String>,
+    kind: Option<String>,
 }
 
 /// The delivery of a new order whose lines, in `currency`, sum to `lines_total`. `None` only when no
@@ -76,7 +90,7 @@ pub(crate) async fn choose_on(
         .fetch_optional(conn)
         .await
         .map_err(internal)?;
-    let Some((key, name_pl, name_en, price, method_currency, free_from, days, erp_ref, active)) = row else {
+    let Some((key, name_pl, name_en, price, method_currency, free_from, days, kind, erp_ref, active)) = row else {
         return Err(Error::not_found("no such delivery method"));
     };
     if !active {
@@ -95,13 +109,20 @@ pub(crate) async fn choose_on(
         method_currency,
         free_from,
         days,
+        kind,
     ));
+    let Some(method) = method else {
+        return Err(Error::conflict(format!(
+            "delivery method {key} is not offered by this store"
+        )));
+    };
     Ok(Some(OrderDelivery {
         key,
         name_pl,
         name_en,
         price: method.price_for(lines_total),
         erp_ref,
+        kind: method.kind,
     }))
 }
 
@@ -113,6 +134,7 @@ pub(crate) async fn store_on(conn: &mut PgConnection, order_id: &str, delivery: 
         .bind(&delivery.name_en)
         .bind(delivery.price)
         .bind(&delivery.erp_ref)
+        .bind(&delivery.kind)
         .execute(conn)
         .await
         .map_err(internal)?;

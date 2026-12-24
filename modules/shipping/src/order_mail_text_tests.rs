@@ -37,6 +37,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
                 en: Some("Courier".into()),
             },
             price: 1_500,
+            kind: None,
         }),
         number: Some("KV-1024".into()),
         attention: Vec::new(),
@@ -293,7 +294,10 @@ fn the_fold_counts_the_rows_that_were_put_together() {
     order.sets[0].taken_off = 1_000;
     let body = paid_body("en", &order);
     assert!(body.contains("Nóż, 3 at"), "{body}");
-    assert!(body.contains("- further lines: 1\nSet discount: Kitchen: -10.00 PLN\n"), "{body}");
+    assert!(
+        body.contains("- further lines: 1\nSet discount: Kitchen: -10.00 PLN\n"),
+        "{body}"
+    );
 }
 
 #[test]

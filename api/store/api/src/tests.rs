@@ -403,6 +403,7 @@ fn delivery_costs_its_price_below_the_free_amount_and_nothing_from_it_on() {
         currency: "PLN".into(),
         free_from: Some(20_000),
         estimated_days: 1,
+        kind: None,
     };
     for (lines_total, price) in [(0, 1_900), (19_999, 1_900), (20_000, 0), (20_001, 0)] {
         assert_eq!(method.price_for(lines_total), price, "{lines_total}");
@@ -419,6 +420,31 @@ fn delivery_costs_its_price_below_the_free_amount_and_nothing_from_it_on() {
     });
     assert_eq!(serde_json::to_value(&method).unwrap(), wire);
     round_trip(&method);
+}
+
+#[test]
+fn a_courier_has_no_kind_on_the_wire_and_an_unknown_kind_stays_the_word_it_is() {
+    let of_method = json!({"key": "a", "names": {}, "price": 1, "currency": "PLN", "estimated_days": 1});
+    let of_order = json!({"key": "a", "names": {}, "price": 1});
+    let method: DeliveryMethod = serde_json::from_value(of_method.clone()).unwrap();
+    let order: OrderDelivery = serde_json::from_value(of_order.clone()).unwrap();
+    assert_eq!((&method.kind, &order.kind), (&None, &None));
+    assert_eq!(serde_json::to_value(&method).unwrap(), of_method);
+    assert_eq!(serde_json::to_value(&order).unwrap(), of_order);
+    assert_eq!(DELIVERY_KIND_LOCKER, "locker");
+    for word in [DELIVERY_KIND_LOCKER, "drone"] {
+        let (mut of_method, mut of_order) = (of_method.clone(), of_order.clone());
+        of_method["kind"] = json!(word);
+        of_order["kind"] = json!(word);
+        let method: DeliveryMethod = serde_json::from_value(of_method).unwrap();
+        let order: OrderDelivery = serde_json::from_value(of_order).unwrap();
+        assert_eq!(
+            (method.kind.as_deref(), order.kind.as_deref()),
+            (Some(word), Some(word))
+        );
+        round_trip(&method);
+        round_trip(&order);
+    }
 }
 
 #[test]
@@ -568,6 +594,7 @@ fn wire_types_round_trip() {
                 en: Some("Courier".into()),
             },
             price: 0,
+            kind: None,
         }),
         number: Some("7K3M9QXA".into()),
         lines: vec![OrderLine {

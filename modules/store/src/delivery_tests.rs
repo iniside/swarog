@@ -74,6 +74,7 @@ async fn the_public_read_lists_the_methods_that_are_on_and_never_the_erp_product
         currency: CURRENCY.into(),
         free_from,
         estimated_days: 2,
+        kind: None,
     };
     let shown = listed(&svc).await;
     assert_eq!(

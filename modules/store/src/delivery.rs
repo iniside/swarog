@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use opsapi::Error;
 use storeapi::{
-    DeliveryMethod, LocalText, MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_METHODS,
+    DeliveryMethod, LocalText, DELIVERY_KIND_LOCKER, MAX_DELIVERY_DAYS, MAX_DELIVERY_KEY_BYTES, MAX_DELIVERY_METHODS,
     MAX_DELIVERY_NAME_BYTES, MAX_EXTERNAL_REF_BYTES, MAX_PRICE,
 };
 
@@ -30,6 +30,16 @@ CREATE TABLE IF NOT EXISTS store.delivery_methods (
 	revision       bigint      NOT NULL DEFAULT 1,
 	updated_by     text        NOT NULL,
 	updated_at     timestamptz NOT NULL DEFAULT now()
+);
+"#;
+
+/// A method without a row is a courier. The words have no `CHECK`, so a version that knows one more
+/// needs no change of the table.
+pub(crate) const DELIVERY_KIND_TABLES_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.delivery_method_kinds (
+	method_key text CONSTRAINT delivery_method_kinds_pkey PRIMARY KEY
+		REFERENCES store.delivery_methods (key) ON DELETE CASCADE,
+	kind       text NOT NULL
 );
 "#;
 
@@ -90,17 +100,79 @@ END
 $fn$;
 "#;
 
+/// `store.save_delivery_method` that keeps `p_kind` with a method it adds; null is a courier. An edit
+/// leaves the kind as it is.
+pub(crate) const DELIVERY_KIND_FUNCTIONS_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION store.save_delivery_method_of_kind(
+	p_key text, p_expected bigint, p_kind text, p_name_pl text, p_name_en text, p_price bigint, p_currency text,
+	p_free_from bigint, p_estimated_days integer, p_erp_ref text, p_active boolean, p_by text, p_most bigint
+) RETURNS TABLE (outcome text, current_revision bigint)
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_outcome  text;
+	v_revision bigint;
+BEGIN
+	SELECT s.outcome, s.current_revision INTO v_outcome, v_revision
+	  FROM store.save_delivery_method(p_key, p_expected, p_name_pl, p_name_en, p_price, p_currency, p_free_from,
+	                                  p_estimated_days, p_erp_ref, p_active, p_by, p_most) s;
+	IF v_outcome = 'saved' AND p_expected IS NULL AND p_kind IS NOT NULL THEN
+		INSERT INTO store.delivery_method_kinds (method_key, kind) VALUES (p_key, p_kind);
+	END IF;
+	RETURN QUERY SELECT v_outcome, v_revision;
+END
+$fn$;
+"#;
+
 const SAVE_SQL: &str = "SELECT outcome, current_revision \
-  FROM store.save_delivery_method($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
+  FROM store.save_delivery_method_of_kind($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
 
 const ACTIVE_SQL: &str = "\
-SELECT key, name_pl, name_en, price, currency, free_from, estimated_days FROM store.delivery_methods \
- WHERE active ORDER BY currency, price, key";
+SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, k.kind \
+  FROM store.delivery_methods m LEFT JOIN store.delivery_method_kinds k ON k.method_key = m.key \
+ WHERE m.active ORDER BY m.currency, m.price, m.key";
 
-pub(crate) type MethodRow = (String, String, String, i64, String, Option<i64>, i32);
+/// The word of a courier in the admin form. The table and the contract name a courier by leaving the kind out.
+const COURIER: &str = "courier";
 
-pub(crate) fn method_of((key, name_pl, name_en, price, currency, free_from, days): MethodRow) -> DeliveryMethod {
-    DeliveryMethod {
+/// What a method delivers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Courier,
+    Locker,
+}
+
+impl Kind {
+    pub(crate) const ALL: [Kind; 2] = [Kind::Courier, Kind::Locker];
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Kind::Courier => COURIER,
+            Kind::Locker => DELIVERY_KIND_LOCKER,
+        }
+    }
+
+    pub(crate) fn of_word(word: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.word() == word)
+    }
+
+    /// The kind a table keeps, `None` for a word this version does not know.
+    pub(crate) fn of_kept(kept: Option<&str>) -> Option<Kind> {
+        kept.map_or(Some(Kind::Courier), Kind::of_word)
+    }
+
+    /// As the tables and the contract hold it.
+    pub(crate) fn kept(self) -> Option<&'static str> {
+        (self != Kind::Courier).then(|| self.word())
+    }
+}
+
+pub(crate) type MethodRow = (String, String, String, i64, String, Option<i64>, i32, Option<String>);
+
+/// `None` for a method of a kind this version does not know: it cannot be offered.
+pub(crate) fn method_of(row: MethodRow) -> Option<DeliveryMethod> {
+    let (key, name_pl, name_en, price, currency, free_from, days, kind) = row;
+    let kind = Kind::of_kept(kind.as_deref())?;
+    Some(DeliveryMethod {
         key,
         names: LocalText {
             pl: Some(name_pl),
@@ -110,7 +182,8 @@ pub(crate) fn method_of((key, name_pl, name_en, price, currency, free_from, days
         currency,
         free_from,
         estimated_days: days.max(0) as u32,
-    }
+        kind: kind.kept().map(Into::into),
+    })
 }
 
 /// All an operator sets on a method beside its key.
@@ -194,12 +267,35 @@ impl MethodSettings {
 }
 
 impl Service {
-    /// Adds the method `key` when `expected` is `None`, else replaces its settings if it is still at
-    /// that revision.
+    pub(crate) async fn add_delivery_method(
+        &self,
+        key: &str,
+        kind: Kind,
+        settings: &MethodSettings,
+        operator: &str,
+    ) -> Result<MethodSaved, Error> {
+        self.write_delivery_method(key, None, kind, settings, operator).await
+    }
+
+    /// Replaces the settings of the method `key` if it is still at the revision `expected`; without one
+    /// it adds a courier.
     pub(crate) async fn save_delivery_method(
         &self,
         key: &str,
         expected: Option<u64>,
+        settings: &MethodSettings,
+        operator: &str,
+    ) -> Result<MethodSaved, Error> {
+        self.write_delivery_method(key, expected, Kind::Courier, settings, operator)
+            .await
+    }
+
+    /// `kind` is that of a new method; with `expected` it is not read.
+    async fn write_delivery_method(
+        &self,
+        key: &str,
+        expected: Option<u64>,
+        kind: Kind,
         settings: &MethodSettings,
         operator: &str,
     ) -> Result<MethodSaved, Error> {
@@ -212,6 +308,7 @@ impl Service {
         let (outcome, revision): (String, i64) = sqlx::query_as(SAVE_SQL)
             .bind(key)
             .bind(expected)
+            .bind(kind.kept())
             .bind(&settings.name_pl)
             .bind(&settings.name_en)
             .bind(settings.price)
@@ -241,7 +338,7 @@ impl Service {
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(rows.into_iter().map(method_of).collect())
+        Ok(rows.into_iter().filter_map(method_of).collect())
     }
 }
 

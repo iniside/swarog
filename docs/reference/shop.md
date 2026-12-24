@@ -58,7 +58,7 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
    reservation expiry and the provider session expiry.
    An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,
-   price) when it was made with a method, `code` when it was made with a promo code, `sets` when the cart had product sets, `created_at`, and `payable_until` only while it can still be paid. `number` is
+   price, and `kind` unless it is a courier) when it was made with a method, `code` when it was made with a promo code, `sets` when the cart had product sets, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
    order made before the numbers has none. The admin Orders page shows number and delivery and searches by number.
    `paid_at`, `paid_provider`, `paid_method`, `cancelled_at`, `refund_requested_at`, `refunded_at` and `charged_back_at` tell what happened
@@ -433,6 +433,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 | Setting | Rule |
 |---|---|
 | Key | 1 to 32 lowercase letters, digits and hyphens, not starting with a hyphen; it never changes |
+| Kind | `courier` (the customer's address) or `locker` (a parcel locker the customer picks); chosen when the method is made, it never changes |
 | Name (Polish), name (English) | both required, 80 bytes each |
 | Price, currency | minor units, tax included, 0 to 1,000,000,000; an ISO 4217 code |
 | Free from | optional, minor units, at least 1; empty is never free |
@@ -443,6 +444,13 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - **Do not switch on the first method before every store and erp process runs the release that puts the delivery price into the ERP
   order** (step 4 of [the cart and checkout plan](../plans/2026-12-22-1605-cart-checkout-plan.md)). An older process would send the ERP
   an order without the delivery the customer paid for.
+- **Kind.** `store.delivery_method_kinds` keeps it by the method's key; no row means a courier. An order keeps the kind its method had when
+  the order was made in `store.order_delivery_kinds`; no row, as for every order of an older store, means a courier. A method and an order's `delivery` carry
+  it as the optional `kind` (`DELIVERY_KIND_LOCKER`), left out for a courier. The price, the free delivery and the quote do not depend on it.
+  A word this version does not know is never read as a courier: the method is not listed and a checkout that names it is a 409, the admin
+  shows the word as a warning, and an order answers the word as it is.
+- **Before a locker method is switched on** every store, shipping and gateway process and the shop page must run this version, and lockers must be
+  searchable. An older store would keep the order as one by courier.
 - From the first method that is on in a currency, a checkout in it must name one. A caller that sends none is refused from then on.
 - **Checkout.** `POST /store/checkout` takes the method's key as `delivery_method` and the total the page showed as `shown_total`, both
   optional. The method is read in the transaction that makes the order; its key, names, price for this order and ERP product are kept in
@@ -461,7 +469,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - The save names the revision its form was opened at, so the second of two operators is refused. The row keeps who saved it last and
   when; the audit log records each action and its operator, not the values.
 - `GET /store/delivery-methods` (`store.listDeliveryMethods`) answers the methods that are on, by currency, price and key: key,
-  `names` in both languages, `price`, `currency`, `free_from` when there is one, and `estimated_days`.
+  `names` in both languages, `price`, `currency`, `free_from` when there is one, `estimated_days`, and `kind` unless it is a courier.
 
 ### Before and after the order: product check, payment providers, cancel
 
