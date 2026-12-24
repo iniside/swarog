@@ -531,8 +531,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).
 - **Card or BLIK** (`modules/store/src/payment_methods.rs`). A provider that can restrict a session to one method has a switch in
-  `store.payment_method_choices`. Without its row, or off, nothing below happens. So far only the fake provider can restrict a
-  session.
+  `store.payment_method_choices`. Without its row, or off, nothing below happens. The fake provider and Stripe can restrict a
+  session; what to enable at Stripe first is in [store-stripe](store-stripe.md), Card or BLIK.
   - An operator with the admin role turns it on and off on Shop → Payment providers → Card or BLIK
     (`modules/store/src/admin_methods.rs`). A provider that cannot restrict a session is listed without a switch.
   - Shop → Orders writes "paid by card" or "paid by BLIK" under the payment of an order that has a known method.

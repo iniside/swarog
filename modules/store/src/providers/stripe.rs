@@ -15,10 +15,14 @@ use storeevents::RefundReason;
 
 use crate::method_change::SessionState;
 use crate::orders::VerifiedPayment;
+use crate::payment_methods::Method as PayMethod;
 use crate::payments::{
     made_once, CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderRefund,
     ProviderSession, RefundQuery, RefundRequest, RefundStanding, StatusQuery, VerifiedEvent, VerifiedReversal,
 };
+
+#[path = "stripe_methods.rs"]
+mod methods;
 
 pub const STRIPE: &str = "stripe";
 
@@ -27,6 +31,8 @@ pub(crate) const SIGNATURE_HEADER: &str = "stripe-signature";
 pub(crate) const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 
 const API_BASE: &str = "https://api.stripe.com/";
+
+const CREATE_PATH: &str = "v1/checkout/sessions";
 
 const ORDER_KEY: &str = "order_id";
 
@@ -167,6 +173,30 @@ fn currency(v: &Value) -> Result<String, ProviderError> {
     str_at(v, "currency")
         .map(str::to_ascii_uppercase)
         .ok_or_else(|| ProviderError::Rejected("stripe: an object without its currency".into()))
+}
+
+/// The JSON of a good answer, or the refusal it is.
+fn answer(what: &str, status: StatusCode, body: &[u8]) -> Result<Value, ProviderError> {
+    if status.is_success() {
+        return serde_json::from_slice(body)
+            .map_err(|_| ProviderError::Unavailable(format!("{what}: the answer is not JSON")));
+    }
+    let text = format!("{what}: HTTP {}{}", status.as_u16(), error_text(body));
+    Err(if retryable(status) {
+        ProviderError::Unavailable(text)
+    } else {
+        ProviderError::Rejected(text)
+    })
+}
+
+fn session_made(session: &Value) -> Result<ProviderSession, ProviderError> {
+    let (Some(id), Some(url)) = (str_at(session, "id"), str_at(session, "url")) else {
+        return Err(malformed("checkout session: no id or url"));
+    };
+    Ok(ProviderSession {
+        session_id: id.to_owned(),
+        redirect_url: url.to_owned(),
+    })
 }
 
 fn malformed(what: &str) -> ProviderError {
@@ -376,7 +406,7 @@ fn intent_answer(intent: &Value, order_id: &str) -> Result<IntentAnswer, Provide
             .and_then(Value::as_i64)
             .ok_or_else(|| malformed("payment intent: no amount received"))?,
         currency: currency(intent)?,
-        method: None,
+        method: methods::paid_method(intent),
         session_id: None,
     }))
 }
@@ -433,6 +463,7 @@ impl StripeProvider {
         path: &str,
         params: &[(&str, String)],
         idempotency_key: Option<&str>,
+        version: Option<&'static str>,
     ) -> Result<(StatusCode, Vec<u8>), ProviderError> {
         let Some(key) = self.api_key.read().ok().and_then(|k| k.clone()) else {
             return Err(ProviderError::Unavailable("stripe: no secret key is set".into()));
@@ -473,6 +504,9 @@ impl StripeProvider {
         if let Some(idem) = idempotency_key {
             request = request.header("Idempotency-Key", idem);
         }
+        if let Some(version) = version {
+            request = request.header("Stripe-Version", version);
+        }
         let mut response = client.send(request).await.map_err(|e| {
             let why = if e.is_timeout() {
                 "the request timed out"
@@ -498,17 +532,10 @@ impl StripeProvider {
         idempotency_key: Option<&str>,
     ) -> Result<Value, ProviderError> {
         let what = format!("stripe {method} {path}");
-        let (status, body) = self.exchange(&what, method, path, params, idempotency_key).await?;
-        if status.is_success() {
-            return serde_json::from_slice(&body)
-                .map_err(|_| ProviderError::Unavailable(format!("{what}: the answer is not JSON")));
-        }
-        let text = format!("{what}: HTTP {}{}", status.as_u16(), error_text(&body));
-        Err(if retryable(status) {
-            ProviderError::Unavailable(text)
-        } else {
-            ProviderError::Rejected(text)
-        })
+        let (status, body) = self
+            .exchange(&what, method, path, params, idempotency_key, None)
+            .await?;
+        answer(&what, status, &body)
     }
 
     /// The order's Checkout Sessions created in the last `SESSION_WINDOW_SECS`, with their
@@ -646,6 +673,14 @@ impl PaymentProvider for StripeProvider {
         STRIPE
     }
 
+    fn methods(&self) -> &'static [PayMethod] {
+        &[PayMethod::Card, PayMethod::Blik]
+    }
+
+    async fn method_used(&self, payment_ref: &str) -> Option<PayMethod> {
+        self.method_of_payment(payment_ref).await
+    }
+
     async fn create_checkout(
         &self,
         order: &CheckoutOrder,
@@ -660,7 +695,7 @@ impl PaymentProvider for StripeProvider {
                 "stripe checkout needs a return_url for its success and cancel pages".into(),
             ));
         };
-        let params = [
+        let params = vec![
             ("mode", "payment".to_owned()),
             (
                 "line_items[0][price_data][currency]",
@@ -681,16 +716,10 @@ impl PaymentProvider for StripeProvider {
         ];
         // One key per order and expiry: a retry of the same begin payment gets the same session.
         let idem = format!("checkout-{}-{expires}", order.order_id);
-        let session = self
-            .call(Method::POST, "v1/checkout/sessions", &params, Some(&idem))
-            .await?;
-        let (Some(id), Some(url)) = (str_at(&session, "id"), str_at(&session, "url")) else {
-            return Err(malformed("checkout session: no id or url"));
-        };
-        Ok(ProviderSession {
-            session_id: id.to_owned(),
-            redirect_url: url.to_owned(),
-        })
+        if let Some(method) = order.method {
+            return self.create_for_method(order, method, params, &idem).await;
+        }
+        session_made(&self.call(Method::POST, CREATE_PATH, &params, Some(&idem)).await?)
     }
 
     async fn expire_checkout(&self, session_id: &str) -> Result<(), ProviderError> {
@@ -730,7 +759,12 @@ impl PaymentProvider for StripeProvider {
         let event_id = str_at(&event, "id")
             .ok_or_else(|| malformed("event: no id"))?
             .to_owned();
-        Ok(event_fact(&event)?.map(|fact| VerifiedEvent { event_id, fact }))
+        let for_method = methods::is_for_method(&event["data"]["object"]);
+        Ok(event_fact(&event)?.map(|fact| VerifiedEvent {
+            event_id,
+            method_untold: for_method && matches!(fact, ProviderFact::Paid(_)),
+            fact,
+        }))
     }
 
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError> {
@@ -789,6 +823,7 @@ impl PaymentProvider for StripeProvider {
                 "v1/refunds",
                 &params,
                 Some(&request.idempotency_key),
+                None,
             )
             .await
             .map_err(unclear)?;
@@ -888,6 +923,10 @@ impl PaymentProvider for StripeProvider {
 #[cfg(test)]
 #[path = "stripe_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stripe_methods_tests.rs"]
+mod methods_tests;
 
 #[cfg(test)]
 #[path = "stripe_refund_tests.rs"]

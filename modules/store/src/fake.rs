@@ -551,6 +551,7 @@ impl PaymentProvider for FakeProvider {
         Ok(Some(VerifiedEvent {
             event_id: p.event_id,
             fact,
+            method_untold: false,
         }))
     }
 

@@ -38,6 +38,49 @@ The create call sends the `Idempotency-Key` `checkout-<order id>-<expires_at>`.
 Payment methods come from the Dashboard's payment method settings. BLIK shows only for
 `PLN` orders, so enable it there for the demo's PLN catalog.
 
+## Card or BLIK
+
+With the switch on (Shop → Payment providers → Card or BLIK, see [shop](shop.md)) `begin_payment` can name `card` or
+`blik`. The code is `modules/store/src/providers/stripe_methods.rs`.
+
+- **Request.** Only a create call with a method sends `Stripe-Version: 2026-09-30.endive`, the first version with
+  `allowed_payment_method_types`, and `allowed_payment_method_types[0]`. The method is also in `metadata[method]`, in
+  `payment_intent_data[metadata][method]` and at the end of the idempotency key. A call without a method is unchanged, and no
+  other call names a version: reading, expiring and refunding such a session use the account's default.
+- **A method Stripe does not take.** A 4xx `invalid_request_error` whose `param` is `allowed_payment_method_types` or whose
+  code is `payment_method_unactivated` is a refusal that names the method. Stripe also leaves out, without an error, a method
+  it cannot offer. So when the new session's `payment_method_types` lacks the method, the store expires the session and
+  refuses. The customer gets a 400, an outage stays a 503, and the log has the order, the method and Stripe's reason.
+- **What was used.** `payment_method_types` on a session is what it offers, not what was used. The store reads
+  `payment_method_details.type` of the payment's latest charge. A status read already has it. The webhook has not, so for a
+  session with `metadata.method` the store reads the payment once, for at most 5 s, before it writes the payment. Without an
+  answer, or with a type other than `card` and `blik`, the order is paid and names no method, and nothing asks again. A
+  session without a method causes no such read, and its order names only the provider.
+- **Link and wallets.** A page for cards can still show Link. By the documentation such a payment has the type `card` with
+  `card.wallet.type` `link`, also when Link takes the money from a bank account, so the order says card. Apple Pay and
+  Google Pay are wallets of a card too. The type `link` comes only when a session names `link`, which the store never does.
+- **BLIK** takes PLN, 2.00 to 999,999.99. A refund can take up to 120 minutes and cannot be cancelled.
+
+### Turn it on
+
+1. Enable cards and BLIK in the Stripe Dashboard's payment method settings, in test mode first.
+2. Upgrade every `store` process: an older one ignores the method.
+3. With the switch off, make a test payment with each method on Stripe's own page.
+4. On a store with a test key, turn the switch on and go through the list below. Then turn it on for customers.
+
+### To try with a test key
+
+No call to Stripe was made for this; the tests use shapes written from Stripe's documentation (read 2026-12-24), which does
+not settle the following:
+
+- what the create call answers for a method that is not enabled when no other is named: an error (which status, `type`,
+  `code` and `param`) or a session that leaves it out. Disable BLIK in the test account and begin a payment with it;
+- that a session made with `2026-09-30.endive` can be read, expired and refunded under the account's older default version;
+- that `metadata[method]` reaches the webhook's session, and the paid order says card or BLIK, for a payment with each;
+- a card payment through Link and through a wallet: the type is `card`;
+- whether `charge.refunded` for a BLIK payment comes while its refund is still pending: a whole refund that fails later is
+  not noticed today.
+
 ## Webhooks
 
 Stripe posts to `/store/webhooks/stripe`. The provider checks `Stripe-Signature`
@@ -58,7 +101,7 @@ within 300 s. The checks run before the body is parsed. These events are acted o
 
 **Subscribe a live endpoint to the four refund events before anything can ask for a partial refund** (step 5b of the
 returns plan, SWG-807). A failure that comes after a refund was made is learned only from an event: the store looks up
-only refunds that are not finished. The adapter sends no `Stripe-Version`, so events have the shape of the endpoint's API
+only refunds that are not finished. Only the create call with a method names a `Stripe-Version`, so events have the shape of the endpoint's API
 version, or of the account's default. Before `2024-10-28.acacia` Stripe sent the three `refund.*` events only for refunds
 without a charge, so use that version or a newer one for the endpoint. `charge.refund.updated` is deprecated and sent only
 for some payment methods; it is taken too, and the same news twice changes nothing.

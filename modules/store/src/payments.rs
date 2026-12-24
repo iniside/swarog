@@ -67,6 +67,8 @@ pub enum ProviderFact {
 pub struct VerifiedEvent {
     pub event_id: String,
     pub fact: ProviderFact,
+    /// A payment for a session opened for one method, when the event does not say how it was made: `method_used` does.
+    pub method_untold: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +171,11 @@ pub trait PaymentProvider: Send + Sync {
     /// The methods `create_checkout` can restrict a session to; it is asked for no other.
     fn methods(&self) -> &'static [Method] {
         &[]
+    }
+
+    /// How the payment was really made; `None` when the provider does not tell or gives no answer.
+    async fn method_used(&self, _payment_ref: &str) -> Option<Method> {
+        None
     }
 
     async fn create_checkout(

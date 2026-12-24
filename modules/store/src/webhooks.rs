@@ -73,6 +73,9 @@ impl Service {
                 r.order_id = order_id;
             }
         }
+        if let (true, ProviderFact::Paid(p)) = (event.method_untold, &mut event.fact) {
+            p.method = verifier.method_used(&p.payment_ref).await;
+        }
         let order_id = match &event.fact {
             ProviderFact::Paid(p) => p.order_id.clone(),
             ProviderFact::Reversed(r) => r.order_id.clone(),

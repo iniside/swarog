@@ -8,8 +8,10 @@ pub(super) const FIELD_METHOD_CHOICE: &str = "method_choice";
 const ON: &str = "On";
 const OFF: &str = "Off";
 
-const WARNING: &str = "Turn the choice on only after every store process runs this version and you have made a test \
-                       payment with card and with BLIK at the provider. An older store process ignores the method.";
+const WARNING: &str = "Turn the choice on only after both methods are enabled in the provider's account, every store \
+                       process runs this version, and you have made a test payment with card and with BLIK at the \
+                       provider. An older store process ignores the method, and a payment with a method that is not \
+                       enabled is refused.";
 
 const CHOICES_SQL: &str = "\
 SELECT provider, is_on, revision, updated_by, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
