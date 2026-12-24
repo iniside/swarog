@@ -19,7 +19,7 @@ export interface DeliveryMethod {
 
 /** The `kind` of a delivery to a parcel locker (`api/store`: `DELIVERY_KIND_LOCKER`). */
 const LOCKER = 'locker';
-export const isLocker = (method?: DeliveryMethod) => method?.kind === LOCKER;
+export const isLocker = (method?: { kind?: string }) => method?.kind === LOCKER;
 
 /** The methods in `currency` that this page can take an order for; `others` says that there are some it cannot. */
 export function offeredIn(methods: DeliveryMethod[], currency: string | undefined): { offered: DeliveryMethod[]; others: boolean } {

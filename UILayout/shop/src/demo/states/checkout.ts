@@ -45,24 +45,25 @@ function courier() {
   return { kind: 'courier' as const, carrier: 'DPD', price: lines >= FREE_SHIPPING_FROM ? 0 : 1900, eta: estimateArrival('courier') };
 }
 
-type Step = 'open' | 'address' | 'delivery';
+/** How far the checkout got: the delivery comes before the address. */
+type Step = 'open' | 'delivery' | 'address';
 
 function checkoutTo(step: Step, setup: Setup = {}): CheckoutSession {
   const customer = setup.customer ?? 'c-anna';
   prepare({ ...setup, customer });
   const session = openCheckoutNow();
   if (step === 'open') return session;
+  setDelivery(courier());
+  if (step === 'delivery') return session;
   const address = savedAddresses[customer]?.[0]?.address;
   if (address) setAddress(address);
-  if (step === 'address') return session;
-  setDelivery(courier());
   setPaymentMethod('blik');
   return session;
 }
 
 function pay(outcome: PaymentOutcome) {
   return () => {
-    checkoutTo('delivery');
+    checkoutTo('address');
     const orderId = submitPayment('card', outcome);
     return `/checkout/confirming/${orderId}`;
   };
@@ -77,7 +78,7 @@ function confirmed(guest: boolean) {
       setAddress(savedAddresses['c-ola'][0].address);
       setDelivery(courier());
     } else {
-      checkoutTo('delivery');
+      checkoutTo('address');
     }
     const orderId = submitPayment('blik', 'succeed');
     const now = clock.now();
@@ -111,25 +112,25 @@ export const checkoutStates: DemoState[] = [
     checkoutTo('open', { customer: 'c-marek', view: 'b2b' });
   }),
   s('checkout-delivery', 'Delivery step', 'Krok dostawy', '/checkout/delivery', () => {
-    checkoutTo('address');
+    checkoutTo('open');
   }),
   s('checkout-payment', 'Payment step', 'Krok płatności', '/checkout/payment', () => {
-    checkoutTo('delivery');
+    checkoutTo('address');
   }),
   s('checkout-reservation-ending', 'Reservation about to run out', 'Rezerwacja zaraz wygaśnie', '/checkout/payment', () => {
-    checkoutTo('delivery');
+    checkoutTo('address');
     clock.advance(RESERVATION_MS - 4 * 60 * 1000);
   }),
   s('checkout-expired', 'Reservation expired', 'Rezerwacja wygasła', '/checkout/expired', () => {
-    checkoutTo('delivery');
+    checkoutTo('address');
     clock.advance(RESERVATION_MS + 60 * 1000);
     expireCheckout();
   }),
   s('checkout-item-gone', 'Item sold out during checkout', 'Produkt wyprzedany w trakcie zamówienia', '/checkout/delivery', () => {
-    checkoutTo('address');
+    checkoutTo('open');
     markItemGone('chef-210-oak-satin');
   }),
-  s('checkout-provider', 'Payment provider page', 'Strona operatora płatności', '/checkout', () => `/pay/${checkoutTo('delivery').id}`),
+  s('checkout-provider', 'Payment provider page', 'Strona operatora płatności', '/checkout', () => `/pay/${checkoutTo('address').id}`),
   s('confirming', 'Confirming the payment', 'Potwierdzanie płatności', '/checkout', pay('succeed')),
   s('confirming-slow', 'Confirming the payment, slow provider', 'Potwierdzanie płatności, operator zwleka', '/checkout', pay('slow')),
   s('confirming-declined', 'Payment declined by the bank', 'Bank odrzucił płatność', '/checkout', pay('declined')),

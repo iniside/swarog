@@ -15,7 +15,7 @@ const hmPl = (ms: number) => {
 const en = {
   delivery: {
     lead: 'Every piece leaves the forge packed by hand. Pick how it reaches you.',
-    back: 'Back to the address',
+    back: 'Back to the cart',
     hm: hmEn,
     shipToday: (time: string) => `Order within ${time} and it leaves the forge today.`,
     freeOver: (amount: string) => `Free: the order is over ${amount}`,
@@ -70,7 +70,7 @@ export type CheckoutTextB = typeof en;
 const pl: CheckoutTextB = {
   delivery: {
     lead: 'Każdy przedmiot pakujemy w kuźni ręcznie. Wybierz, jak ma do ciebie dotrzeć.',
-    back: 'Wróć do adresu',
+    back: 'Wróć do koszyka',
     hm: hmPl,
     shipToday: (time: string) => `Zamów w ciągu ${time}, a paczka wyjedzie z kuźni jeszcze dziś.`,
     freeOver: (amount: string) => `Gratis: zamówienie przekracza ${amount}`,

@@ -110,19 +110,20 @@ const steps: Step[] = [
     run: (ctx) => {
       useSession.getState().signIn(DEMO_CUSTOMER_ID);
       ctx.checkoutId = openCheckoutNow().id;
-      ctx.navigate('/checkout/address');
+      ctx.navigate('/checkout/delivery');
     },
   },
   {
     caption: {
-      en: 'A saved address, then delivery to a parcel locker picked on the map.',
-      pl: 'Zapisany adres, potem dostawa do paczkomatu wybranego na mapie.',
+      en: 'Delivery to a parcel locker picked on the map, then who collects it.',
+      pl: 'Dostawa do paczkomatu wybranego na mapie, potem dane odbiorcy.',
     },
     hold: 4800,
     run: (ctx) => {
-      const saved = savedAddresses[DEMO_CUSTOMER_ID]?.find((a) => a.default) ?? savedAddresses[DEMO_CUSTOMER_ID]?.[0];
-      if (saved) setAddress(saved.address, {}, ctx.checkoutId);
-      ctx.navigate('/checkout/delivery');
+      const session = ctx.checkoutId ? getSession(ctx.checkoutId) : undefined;
+      const free = session ? checkoutQuote(session, 0).lines_total >= FREE_SHIPPING_FROM : false;
+      setDelivery({ kind: 'locker', carrier: 'InPost', price: free ? 0 : 1290, eta: estimateArrival('locker'), locker_id: lockers[0]?.id }, ctx.checkoutId);
+      ctx.navigate('/checkout/address');
     },
   },
   {
@@ -132,9 +133,9 @@ const steps: Step[] = [
     },
     hold: 5200,
     run: (ctx) => {
-      const session = ctx.checkoutId ? getSession(ctx.checkoutId) : undefined;
-      const free = session ? checkoutQuote(session, 0).lines_total >= FREE_SHIPPING_FROM : false;
-      setDelivery({ kind: 'locker', carrier: 'InPost', price: free ? 0 : 1290, eta: estimateArrival('locker'), locker_id: lockers[0]?.id }, ctx.checkoutId);
+      const saved = savedAddresses[DEMO_CUSTOMER_ID]?.find((a) => a.default) ?? savedAddresses[DEMO_CUSTOMER_ID]?.[0];
+      const locker = lockers[0];
+      if (saved && locker) setAddress({ ...saved.address, line1: locker.street, line2: locker.id }, {}, ctx.checkoutId);
       setPaymentMethod('blik', ctx.checkoutId);
       ctx.navigate('/checkout/payment');
     },

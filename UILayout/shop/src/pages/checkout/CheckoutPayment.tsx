@@ -32,10 +32,10 @@ export function CheckoutPayment() {
 function Missing({ session }: { session: CheckoutSession }) {
   const x = useText(checkoutText);
   const xb = useText(checkoutTextB);
-  const to = !session.address ? '/checkout/address' : '/checkout/delivery';
+  const to = !session.delivery ? '/checkout/delivery' : '/checkout/address';
   return (
     <Banner tone="warning" title={x.payment.missing} action={<Link to={to} className={buttonClass({ variant: 'primary' })}>{x.payment.missingAction}</Link>}>
-      <p>{!session.address ? xb.payment.missingAddress : xb.payment.missingDelivery}</p>
+      <p>{!session.delivery ? xb.payment.missingDelivery : xb.payment.missingAddress}</p>
       <p>{x.payment.missingBody}</p>
     </Banner>
   );
@@ -236,8 +236,8 @@ function Review({ session }: { session: CheckoutSession }) {
           <p className="type-small text-muted">{x.payment.payNote}</p>
           <p className="type-caption text-muted">{xb.payment.demoNote}</p>
         </div>
-        <Link to="/checkout/delivery" className={cx(buttonClass({ variant: 'ghost' }), 'self-start')}>
-          {x.steps.delivery}
+        <Link to="/checkout/address" className={cx(buttonClass({ variant: 'ghost' }), 'self-start')}>
+          {x.steps.address}
         </Link>
       </section>
     </div>

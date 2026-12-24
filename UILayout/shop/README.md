@@ -74,7 +74,7 @@ The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on wit
 street. A method of a kind the page does not know is not offered. What was given stays in this tab's session storage and is
 cleared on sign-out or a change of user. The review page orders and pays (`placeOrder.ts`): the guest, the order, its address and
 the payment, each repeatable without a second order, then the provider's page, which returns to `/orders/<id>`. Where the listing of providers names payment methods, the customer chooses card or BLIK (`PaymentChoice.tsx`), can change it on the unpaid order, and the paid order names it. That page shows
-the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. A paid order's page also asks for a return, shows each return with its
+the order's state and summary, pays again or cancels, and empties the cart of what a paid order bought. For an order to a parcel locker it names the locker, also before the payment; where the order has none it offers the search, with name, phone and email, instead of the payment, and the same on a paid order (`src/live/OrderLockerChoice.tsx`; the key needs `shipping.getMyShipment`). A paid order's page also asks for a return, shows each return with its
 history and the shop's texts, and withdraws one not answered yet (`src/live/ReturnsSection.tsx`); a server without the
 returns operations shows none of it. When a paid order is short of stock its customer waits or takes all the money back there, and asks for a
 mismatched payment of an unpaid order back (`src/live/OrderProblem.tsx`). The product page shows a family's public reviews and lets a signed-in customer write, change and
@@ -127,8 +127,8 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | Route | Page |
 | --- | --- |
 | `/checkout` | Sign in or continue as guest; starting reserves the stock for 35 minutes |
-| `/checkout/address` | Address (saved addresses, company and NIP in the business view, gift recipient and date) |
-| `/checkout/delivery` | Courier, parcel locker picked on a map, pickup at the forge |
+| `/checkout/delivery` | Courier, parcel locker picked from a list beside the drawn map, pickup at the forge |
+| `/checkout/address` | Address (saved addresses, company and NIP in the business view, gift recipient and date); with a locker only name and phone |
 | `/checkout/payment` | Review and pay (card or BLIK) |
 | `/pay/:checkoutId` | Simulated payment-provider page (outside the shop shell; test values only; demo outcome picker) |
 | `/checkout/confirming/:orderId` | "Confirming your payment": the order is pending until the provider's confirmation arrives |

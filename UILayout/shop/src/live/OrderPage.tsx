@@ -9,19 +9,27 @@ import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
 import { loadMe } from './account/me';
 import { useAccount } from './account/session';
-import { readAttempt, useAttempt } from './checkout/attempt';
+import { readAttempt, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
 import { leave } from './checkout/leave';
 import { choosePayment, PaymentChoice } from './checkout/PaymentChoice';
 import { abandonOrder, payOrder } from './checkout/placeOrder';
 import type { MethodRefusal, Outcome } from './checkout/placeOrder';
+import { useCart } from './cart';
+import { useCartCode } from './useCartPricing';
+import { useDraft } from './checkout/draft';
+import { lockerText } from './checkout/lockerText';
+import { isLocker } from './delivery';
+import { OrderLockerChoice } from './OrderLockerChoice';
+import type { Kept } from './OrderLockerChoice';
 import { mayStillBePaid, settleOrder, wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { localized } from './family';
 import { listPaymentProviders, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
 import { History, Shipment, useShipment } from './OrderHistory';
+import type { ShipmentRead } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
 import { orderText, stateName } from './orderText';
@@ -122,6 +130,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           pending: { body: x.expiredBody, seal: 'failed' as const },
         }[order.state];
   const shipment = useShipment(order, userId);
+  const locker = lockerState(order, shipment);
+  const kept = useRef<Kept>(undefined);
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
@@ -132,7 +142,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
-      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} />}
+      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} />}
+      {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
       {!paid && !order.payable && !late && (
         <Link to="/cart" className={buttonClass({ variant: 'primary', size: 'lg' })}>
           {x.toCart}
@@ -153,10 +164,34 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   );
 }
 
+/**
+ * What the page knows of the locker of an order: `missing` only where the server answered so and one can
+ * still be taken. No answer is `unknown`. Undefined for a courier.
+ */
+function lockerState(order: LiveOrder, { shipment, failed }: ShipmentRead) {
+  if (!isLocker(order.delivery)) return undefined;
+  if (shipment === undefined) return failed ? 'unknown' : 'loading';
+  return shipment === null || (!shipment.locker && shipment.status === 'awaiting') ? 'missing' : 'held';
+}
+
+/** A change of address or locker begun in the checkout for this very order and not sent. */
+function useUnsentChange(attempt: Attempt | undefined) {
+  const lines = useCart((s) => s.lines);
+  const code = useCartCode();
+  const { method, address, email, typed, savedId, locker } = useDraft();
+  const begun = address !== undefined || email !== undefined || typed !== undefined || savedId !== undefined || locker !== undefined;
+  const ordered = lines.map(({ productId, quantity }) => ({ product_id: productId, quantity }));
+  if (!begun || !attempt?.addressed || !sameOrder(attempt, ordered, method, code)) return undefined;
+  return address && email ? '/checkout/review' : '/checkout/address';
+}
+
 /** The last press, as the page tells about it. */
 type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | MethodRefusal | 'choose' | 'cancelFailed';
 
-function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead }) {
+function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept } }) {
+  const p = useText(lockerText);
+  const locker = lockerState(order, shipment);
+  const unsent = useUnsentChange(attempt);
   const x = useText(orderText);
   const c = useText(checkoutText);
   const providers = useAsync(listPaymentProviders, []);
@@ -174,7 +209,9 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
   const alert = useRef<HTMLDivElement>(null);
   const choice = choosePayment(attempt, providers.status === 'ready' ? providers.data : [], picked, order.total, order.currency);
   /** Paying an order that holds no address would leave it with nowhere to go. */
-  const unaddressed = attempt !== undefined && !attempt.addressed;
+  const unaddressed = locker !== 'held' && attempt !== undefined && !attempt.addressed;
+  /** The payment is not offered: the order has nowhere to go, or it is not yet known whether it has. */
+  const held = locker === 'missing' || locker === 'loading' || unaddressed;
 
   const { again } = read;
   useEffect(() => {
@@ -280,12 +317,20 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
         </div>
       )}
       <section aria-label={c.payment} className="flex flex-col gap-3 border-t border-line pt-4">
-        {unaddressed ? (
+        {locker === 'missing' ? (
+          <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={attempt} kept={kept} again={again} />
+        ) : locker === 'loading' ? (
+          <Skeleton className="h-12 w-full" label={c.loading} />
+        ) : unaddressed ? (
           <Banner tone="warning" title={x.noAddress} action={<Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link>}>
             {x.noAddressBody}
           </Banner>
         ) : (
           <>
+            {locker === 'unknown' && !attempt && <p className="type-small text-warning">{p.unreadUnknown}</p>}
+            {unsent && (
+              <Banner tone="warning" title={p.unsent} action={<Link to={unsent} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{p.finish}</Link>} />
+            )}
             <PaymentChoice providers={providers} choice={choice} busy={busy !== undefined} cancelling={busy === 'cancel'} onPick={setPicked} onCancel={() => void cancel()} />
             {choice.options.length > 0 && (
               <Button size="lg" loading={busy === 'pay'} disabled={busy === 'cancel'} onClick={() => void pay()}>
@@ -298,7 +343,7 @@ function Unpaid({ order, userId, attempt, read }: { order: LiveOrder; userId: st
           </>
         )}
         {/* A closed provider's banner offers the cancel itself. */}
-        {(unaddressed || !choice.closed) && (
+        {(held || !choice.closed) && (
           <Button variant="ghost" loading={busy === 'cancel'} disabled={busy === 'pay'} onClick={() => void cancel()}>
             {x.cancel}
           </Button>

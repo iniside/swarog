@@ -48,7 +48,7 @@ export function CheckoutStart() {
     try {
       const session = await startCheckout();
       if (session.unavailable.length > 0) setProblem({ kind: 'partial', session });
-      else navigate('/checkout/address');
+      else navigate('/checkout/delivery');
     } catch {
       setProblem({ kind: 'failed' });
     } finally {
@@ -74,7 +74,7 @@ export function CheckoutStart() {
   };
 
   const openBanner = open ? (
-    <Banner tone="info" title={a.openTitle} action={<Link to="/checkout/address" className={buttonClass({ variant: 'primary' })}>{a.openGo}</Link>}>
+    <Banner tone="info" title={a.openTitle} action={<Link to="/checkout/delivery" className={buttonClass({ variant: 'primary' })}>{a.openGo}</Link>}>
       {a.openBody}
     </Banner>
   ) : null;
@@ -105,7 +105,7 @@ export function CheckoutStart() {
             <p className="type-body-lg max-w-prose text-muted">{x.start.reserveNote}</p>
           </header>
           {openBanner}
-          {ProblemBanner({ problem, onRetry: () => void reserve(customer ? 'member' : 'guest'), onContinue: () => navigate('/checkout/address'), disabled })}
+          {ProblemBanner({ problem, onRetry: () => void reserve(customer ? 'member' : 'guest'), onContinue: () => navigate('/checkout/delivery'), disabled })}
           {customer ? (
             <section aria-labelledby="start-member" className={panel}>
               <p className="type-caption text-muted">{a.signedIn}</p>

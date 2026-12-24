@@ -89,7 +89,7 @@ export function Expired() {
         setBusy(false);
         return;
       }
-      navigate('/checkout/address');
+      navigate('/checkout/delivery');
     } catch {
       setOutcome({ kind: 'failed' });
       setBusy(false);
@@ -119,7 +119,7 @@ export function Expired() {
                 <Link to="/cart" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
                   {more.toCart}
                 </Link>
-                <Link to="/checkout/address" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+                <Link to="/checkout/delivery" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
                   {more.continueAnyway}
                 </Link>
               </div>

@@ -15,7 +15,7 @@ import { SummaryPanel } from './SummaryPanel';
 
 export type CheckoutStepId = 'address' | 'delivery' | 'payment';
 
-const order = ['start', 'address', 'delivery', 'payment'] as const;
+const order = ['start', 'delivery', 'address', 'payment'] as const;
 const paths: Record<(typeof order)[number], string> = {
   start: '/checkout',
   address: '/checkout/address',

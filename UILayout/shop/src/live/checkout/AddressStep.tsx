@@ -2,7 +2,6 @@ import { Link, useNavigate } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Checkbox, Radio } from '@kovan/ds/components/Choice';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
-import { Input } from '@kovan/ds/components/Field';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { ADDRESS_KEYS, addressOf, AddressFields, contactOf, fieldErrors, fieldsOf } from '../account/addressFields';
@@ -11,14 +10,16 @@ import type { SavedAddress } from '../account/addresses';
 import { useSaveForm } from '../account/Form';
 import { pagesText } from '../account/pagesText';
 import { loadProfile } from '../account/profile';
-import { isOrderEmail } from '../account/rules';
 import { useAccount } from '../account/session';
 import { useCartRows } from '../useCartRows';
+import { ContactFields, EmailField, emailError } from './ContactFields';
 import { setDraft, useDraft } from './draft';
 import { CheckoutLayout, Gate, retrying } from './Frame';
 import { lockerText } from './lockerText';
 import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
+
+const typeEmail = (email: string) => setDraft({ email, address: undefined });
 
 const NEW = 'new';
 const NONE: SavedAddress[] = [];
@@ -47,23 +48,6 @@ function useSaved(member: boolean) {
   return { book, saved: book.status === 'ready' ? book.data : NONE, contact: profile.status === 'ready' ? profile.data?.details.contact_email : undefined };
 }
 
-function EmailField({ value, error }: { value: string; error?: string }) {
-  const x = useText(checkoutText);
-  return (
-    <Input
-      id="checkout-email"
-      type="email"
-      autoComplete="email"
-      required
-      label={x.email}
-      hint={x.emailHint}
-      value={value}
-      error={error}
-      onChange={(e) => setDraft({ email: e.target.value, address: undefined })}
-    />
-  );
-}
-
 function StepButtons({ busy }: { busy: boolean }) {
   const x = useText(checkoutText);
   return (
@@ -78,8 +62,6 @@ function StepButtons({ busy }: { busy: boolean }) {
   );
 }
 
-const emailError = (email: string, x: { emailRequired: string; emailInvalid: string }) => (!email.trim() ? x.emailRequired : !isOrderEmail(email) ? x.emailInvalid : undefined);
-
 /** For a parcel locker: who collects the parcel and how to reach them. */
 function ContactForm({ member }: { member: boolean }) {
   const x = useText(checkoutText);
@@ -88,7 +70,8 @@ function ContactForm({ member }: { member: boolean }) {
   const navigate = useNavigate();
   const draft = useDraft();
   const { book, saved, contact } = useSaved(member);
-  const known = draft.typed ?? (saved.find((entry) => entry.id === draft.savedId) ?? saved.find((entry) => entry.is_default))?.address;
+  const usual = saved.find((entry) => entry.is_default)?.address;
+  const known = draft.typed ?? saved.find((entry) => entry.id === draft.savedId)?.address ?? usual;
   const fields = { ...fieldsOf(), ...draft.typed, recipient: known?.recipient ?? '', phone: known?.phone ?? '' };
   const email = draft.email ?? contact ?? '';
   const change = (part: { recipient?: string; phone?: string }) => setDraft({ typed: { ...fields, ...part }, savedId: undefined, address: undefined });
@@ -99,7 +82,9 @@ function ContactForm({ member }: { member: boolean }) {
       ...fieldErrors(fields, ['recipient', 'phone'], account),
       ...(!fields.phone.trim() && { 'address-phone': p.phoneRequired }),
     }),
-    save: async () => setDraft({ email: email.trim(), savedId: undefined, save: undefined, address: contactOf(fields) }),
+    // What differs from the default stays as typed, else opening the step again would fill in the default's.
+    save: async () =>
+      setDraft({ email: email.trim(), savedId: undefined, save: undefined, address: contactOf(fields), ...((fields.recipient !== usual?.recipient || fields.phone !== usual?.phone) && { typed: fields }) }),
     saved: () => void navigate('/checkout/review'),
     refused: () => {},
   });
@@ -107,7 +92,7 @@ function ContactForm({ member }: { member: boolean }) {
   if (book.status === 'loading') return <Skeleton className="h-64 w-full" label={x.loading} />;
   return (
     <form noValidate onSubmit={(event) => void form.submit(event)} className="flex flex-col gap-6">
-      <EmailField value={email} error={form.errors['checkout-email']} />
+      <EmailField value={email} error={form.errors['checkout-email']} onChange={typeEmail} />
       {book.status === 'error' && (
         <Banner tone="warning" title={x.savedFailed} action={<Button variant="secondary" size="sm" onClick={retrying(book.reload)}>{x.retry}</Button>}>
           {p.copyFailedBody}
@@ -127,29 +112,7 @@ function ContactForm({ member }: { member: boolean }) {
           </div>
         </div>
       )}
-      <fieldset className="grid gap-4 sm:grid-cols-2">
-        <legend className="mb-2 type-title">{p.contact}</legend>
-        <Input
-          id="address-recipient"
-          autoComplete="name"
-          required
-          label={p.recipient}
-          value={fields.recipient}
-          error={form.errors['address-recipient']}
-          onChange={(e) => change({ recipient: e.target.value })}
-        />
-        <Input
-          id="address-phone"
-          type="tel"
-          autoComplete="tel"
-          required
-          label={p.phone}
-          hint={p.phoneHint}
-          value={fields.phone}
-          error={form.errors['address-phone']}
-          onChange={(e) => change({ phone: e.target.value })}
-        />
-      </fieldset>
+      <ContactFields recipient={fields.recipient} phone={fields.phone} errors={form.errors} onChange={change} />
       <StepButtons busy={form.busy} />
     </form>
   );
@@ -188,7 +151,7 @@ function AddressForm({ member }: { member: boolean }) {
 
   return (
     <form noValidate onSubmit={(event) => void form.submit(event)} className="flex flex-col gap-6">
-      <EmailField value={email} error={form.errors['checkout-email']} />
+      <EmailField value={email} error={form.errors['checkout-email']} onChange={typeEmail} />
       {book.status === 'error' && (
         <Banner tone="warning" title={x.savedFailed} action={<Button variant="secondary" size="sm" onClick={retrying(book.reload)}>{x.retry}</Button>}>
           {x.savedFailedBody}

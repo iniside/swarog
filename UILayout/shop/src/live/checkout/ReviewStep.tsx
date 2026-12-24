@@ -12,7 +12,7 @@ import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
 import type { LockerWord } from '../lockers';
-import { listPaymentProviders } from '../orders';
+import { getShipment, listPaymentProviders, lockerOf } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
 import { inSetNotes, loweredNotes, setText } from '../setText';
 import { pieceOf } from '../useCartPricing';
@@ -60,6 +60,28 @@ function Part({ title, change, to, children }: { title: string; change: string; 
       {children}
     </section>
   );
+}
+
+/** The locker the made order holds; until the server names it, or without an answer, only that it holds one. */
+function HeldLocker({ attempt, userId }: { attempt?: Attempt; userId: string }) {
+  const p = useText(lockerText);
+  const read = useAsync(async () => (attempt?.orderId ? getShipment(attempt.orderId, userId) : undefined), [attempt, userId]);
+  // Another tab may have changed the locker, and a change that writes the same attempt again tells no event.
+  const { reload } = read;
+  useEffect(() => {
+    const visible = () => document.visibilityState === 'visible' && reload();
+    const restored = (event: PageTransitionEvent) => event.persisted && reload();
+    document.addEventListener('visibilitychange', visible);
+    window.addEventListener('focus', reload);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('focus', reload);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [reload]);
+  const held = read.status === 'ready' && read.data ? lockerOf(read.data) : undefined;
+  return held ? <LockerCard locker={held} /> : <p>{p.heldShort}</p>;
 }
 
 function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; pricing: Pricing; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
@@ -279,7 +301,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
             {way ? `${localized(way.names, lang, way.key)}: ${cost}` : x.noCharge} {chosen && x.days(chosen.estimatedDays)}
           </p>
         )}
-        {toLocker && (locker ? <LockerCard locker={locker} /> : <p>{p.heldShort}</p>)}
+        {toLocker && (locker ? <LockerCard locker={locker} /> : <HeldLocker attempt={resumed} userId={userId} />)}
         {ready && cost !== undefined && firstDelivery.current !== undefined && firstDelivery.current !== cost && <p className="text-warning">{x.deliveryWas(firstDelivery.current)}</p>}
         {methods.status === 'loading' && cost === undefined && <Skeleton className="h-12 w-full" label={x.loading} />}
         {methods.status === 'error' && (

@@ -15,7 +15,7 @@ const blank: AddressValue = { name: '', line1: '', line2: '', postcode: '', city
 
 function Steps() {
   const t = useText(flowText).checkout.steps;
-  const ids = ['cart', 'address', 'delivery', 'payment'] as const;
+  const ids = ['cart', 'delivery', 'address', 'payment'] as const;
   const at = (current: number): CheckoutStep[] =>
     ids.map((id, index) => ({ id, label: t[id], state: (index < current ? 'done' : index === current ? 'current' : 'coming') as StepState }));
   return (

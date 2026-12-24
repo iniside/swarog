@@ -1,6 +1,6 @@
 /** Finding a parcel locker: a search, a list to pick from and how a picked one is written. */
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Radio } from '@kovan/ds/components/Choice';
 import { Banner } from '@kovan/ds/components/Feedback';
@@ -30,7 +30,8 @@ export function LockerCard({ locker }: { locker: Locker }) {
   );
 }
 
-export function LockerSearch({ chosen, onPick }: { chosen?: Locker; onPick: (locker: Locker) => void }) {
+/** `unavailable` is said instead of "choose another method", where the page has no such choice. */
+export function LockerSearch({ chosen, onPick, unavailable }: { chosen?: Locker; onPick: (locker: Locker) => void; unavailable?: { title: string; body: string; action?: ReactNode } }) {
   const x = useText(lockerText);
   const [text, setText] = useState('');
   const [short, setShort] = useState(false);
@@ -81,11 +82,14 @@ export function LockerSearch({ chosen, onPick }: { chosen?: Locker; onPick: (loc
   const lockers = state.kind === 'found' ? state.lockers : [];
   const said =
     state.kind === 'asking' ? x.searching : state.kind !== 'found' ? '' : lockers.length === 0 ? x.nothing : lockers.length >= MAX_FOUND ? x.first(lockers.length) : x.count(lockers.length);
-  const failed = {
-    noProvider: [x.noProvider, x.noProviderBody],
-    noAnswer: [x.noAnswer, x.noAnswerBody],
-    off: [x.off, x.offBody],
-  }[state.kind as string];
+  const failed =
+    unavailable && (state.kind === 'noProvider' || state.kind === 'off')
+      ? [unavailable.title, unavailable.body]
+      : {
+          noProvider: [x.noProvider, x.noProviderBody],
+          noAnswer: [x.noAnswer, x.noAnswerBody],
+          off: [x.off, x.offBody],
+        }[state.kind as string];
   return (
     <div className="flex flex-col gap-4">
       <form role="search" aria-label={x.title} noValidate onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -110,7 +114,7 @@ export function LockerSearch({ chosen, onPick }: { chosen?: Locker; onPick: (loc
       </p>
       {failed && (
         <div role="alert">
-          <Banner tone="warning" title={failed[0]!} action={state.kind === 'noAnswer' && <Button variant="secondary" size="sm" onClick={again}>{x.retry}</Button>}>
+          <Banner tone="warning" title={failed[0]!} action={state.kind === 'noAnswer' ? <Button variant="secondary" size="sm" onClick={again}>{x.retry}</Button> : unavailable?.action}>
             {failed[1]}
           </Banner>
         </div>

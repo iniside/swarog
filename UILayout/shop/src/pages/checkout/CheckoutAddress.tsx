@@ -9,6 +9,7 @@ import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
 import { Icon } from '@kovan/ds/icons';
 import { accountApi } from '../../api/account';
+import { lockers } from '../../api/mock/seed/orders';
 import type { SavedAddress } from '../../api/contract/account';
 import type { CheckoutSession } from '../../api/contract/checkout';
 import type { Address } from '../../api/contract/orders';
@@ -92,8 +93,15 @@ function AddressStep({ session }: { session: CheckoutSession }) {
   const message = session.gift_message ?? cartMessage;
   const words = x.address.errors;
   const labels = addressLabels(x.address.fields);
-  const selected = savedList.find((s) => s.id === choice);
-  const shipValue = selected ? { ...fromAddress(selected.address), company: selected.address.company ?? value.company, vat_id: selected.address.vat_id ?? value.vat_id } : value;
+  // To a locker the order takes the locker's lines: only the person and the company are asked for.
+  const toLocker = session.delivery?.kind === 'locker';
+  const locker = lockers.find((l) => l.id === session.delivery?.locker_id);
+  const selected = toLocker ? undefined : savedList.find((s) => s.id === choice);
+  const shipValue = selected
+    ? { ...fromAddress(selected.address), company: selected.address.company ?? value.company, vat_id: selected.address.vat_id ?? value.vat_id }
+    : toLocker
+      ? { ...value, line1: locker?.street ?? '', line2: locker?.id ?? '', postcode: '31-000', city: 'Kraków' }
+      : value;
 
   const shipProblems = useMemo(() => validateAddress(shipValue, b2b), [shipValue, b2b]);
   const giftProblems = useMemo(() => (session.gift ? validateAddress(recipient, false) : {}), [session.gift, recipient]);
@@ -141,7 +149,7 @@ function AddressStep({ session }: { session: CheckoutSession }) {
     }
     const ship = b2b ? shipValue : { ...shipValue, company: '', vat_id: '' };
     setAddress(toAddress(ship), session.gift ? { recipient: toAddress(recipient), deliver_on: deliverOn, gift_message: message } : {});
-    navigate('/checkout/delivery');
+    navigate('/checkout/payment');
   };
 
   return (
@@ -166,11 +174,26 @@ function AddressStep({ session }: { session: CheckoutSession }) {
         </Banner>
       ) : null}
 
-      {customerId ? (
+      {customerId && !toLocker ? (
         <SavedList state={saved.status} list={savedList} choice={choice} onPick={pickSaved} onNew={useNew} />
       ) : null}
 
-      {choice === NEW ? (
+      {toLocker ? (
+        <div className={panel}>
+          <p className="type-small text-muted">{session.email}</p>
+          {(b2b ? (['name', 'phone', 'company', 'vat_id'] as const) : (['name', 'phone'] as const)).map((field) => (
+            <Input
+              key={field}
+              id={`ship-${field}`}
+              label={labels[field]}
+              value={value[field]}
+              error={shipErrors[field]}
+              onChange={(e) => setValue((v) => ({ ...v, [field]: e.target.value }))}
+              onBlur={() => setTouched((t) => new Set(t).add(field))}
+            />
+          ))}
+        </div>
+      ) : choice === NEW ? (
         <div className={panel}>
           <AddressForm
             idPrefix="ship"
@@ -223,9 +246,9 @@ function AddressStep({ session }: { session: CheckoutSession }) {
       ) : null}
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Link to="/cart" className={`${textLink} type-small text-muted`}>
+        <Link to="/checkout/delivery" className={`${textLink} type-small text-muted`}>
           <Icon name="undo" size="sm" />
-          {a.backToCart}
+          {x.back}
         </Link>
         <Button type="submit" size="lg" iconEnd={<Icon name="truck" size="sm" />}>
           {x.address.next}

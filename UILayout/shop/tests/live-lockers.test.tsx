@@ -35,6 +35,8 @@ class Shop {
   /** What the address is refused with. */
   refuse?: { status: number; err?: string };
   payFails = false;
+  /** What the shipment of an order answers; without one it has none. */
+  shipment: () => Response = () => json({}, 404);
   /** Runs before the address is answered. */
   during?: () => void;
 
@@ -64,6 +66,7 @@ class Shop {
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id);
     if (!order) return json({}, 404);
+    if (action === 'shipment') return this.shipment();
     if (action === 'cancel') order.state = 'cancelled';
     if (action === 'address') {
       this.during?.();
@@ -80,7 +83,8 @@ class Shop {
     currency: 'EUR',
     lines: [{ product_id: 'a', title: 'Knife a', quantity: 1, unit_price: 1000 }],
     lines_total: 1000,
-    delivery: { key: method, names: {}, price: total - 1000 },
+    delivery: { key: method, names: {}, price: total - 1000, ...(method === 'box' && { kind: 'locker' }) },
+    ...(state === 'paid' && { paid_at: '2026-12-24T10:00:00Z' }),
     ...(state === 'pending' && { payable_until: new Date(Date.now() + 1_800_000).toISOString() }),
   });
 }
@@ -500,5 +504,172 @@ describe('a saved address and a locker', () => {
     await gone();
     expect(shop.made(ADDRESS)[0]!.body).toMatchObject({ address: { ...contact, recipient: 'Bea Smith', phone: '444555666' }, locker_code: 'WAW01' });
     expect(shop.made('POST /shipping/addresses')).toEqual([]);
+  });
+});
+
+/** As `shipping.getMyShipment` answers for an order to a locker: its code is first in the second line. */
+const shipmentTo = (code: string | undefined, extra: object = {}) => () =>
+  json({
+    order_id: 'o1',
+    status: 'awaiting',
+    tracking: '',
+    address: { ...contact, line1: 'Marszałkowska 1', line2: code ?? '', postal_code: '00-001', city: 'Warszawa', country: 'PL' },
+    ...(code && { locker: { carrier: 'fake', code, name: `Test locker ${code}` } }),
+    ...extra,
+  });
+const SHIPMENT = 'GET /shipping/orders/o1/shipment';
+
+async function placed(state = 'pending', method = 'box') {
+  shop.user = 'ann';
+  shop.orders = [{ id: 'o1', key: 'k', method, total: 1900, state }];
+  await act(() => app.session.signIn('login', {}));
+  return open('/orders/o1');
+}
+async function chooseOnPage() {
+  await find();
+  await click('radio', /WAW01/);
+  await type('Recipient', 'Ann Smith');
+  await type('Phone', '600100200');
+  await type('Email', 'ann@example.com');
+  await click('button', 'Save the parcel locker');
+}
+const MISSING = 'This order has no parcel locker yet';
+
+describe('the order page of an order to a locker', () => {
+  it.each(['pending', 'paid'])('names the locker of a %s order', async (state) => {
+    shop.shipment = shipmentTo('WAW01');
+    await placed(state);
+    for (const text of ['Test locker WAW01', 'Code: WAW01', 'Marszałkowska 1', '00-001 Warszawa', 'Ann Smith, 600100200']) expect(await main().findByText(text)).toBeTruthy();
+    expect(main().queryByText('WAW01')).toBeNull();
+    expect(main().queryByRole('heading', { name: MISSING })).toBeNull();
+    if (state === 'pending') expect(await main().findByRole('button', { name: 'Pay again' })).toBeTruthy();
+  });
+
+  it.each(['pending', 'paid'])('offers a %s order without one the choice, and sends it', async (state) => {
+    await placed(state);
+    await main().findByRole('heading', { name: MISSING });
+    expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull();
+    shop.during = () => (shop.shipment = shipmentTo('WAW01'));
+    await chooseOnPage();
+    await main().findByText('Code: WAW01');
+    await waitFor(() => expect(main().queryByRole('heading', { name: MISSING })).toBeNull());
+    expect(shop.made(ADDRESS).map((call) => call.body)).toEqual([{ address: contact, email: 'ann@example.com', language: 'en', locker_code: 'WAW01' }]);
+    if (state === 'pending') expect(await main().findByRole('button', { name: 'Pay again' })).toBeTruthy();
+  });
+
+  it('does not take no answer for no locker', async () => {
+    shop.shipment = () => json({}, 503);
+    await placed();
+    await main().findByText('This page cannot tell now which parcel locker the order has.');
+    expect(await main().findByText(/The order may still have no parcel locker/)).toBeTruthy();
+    expect(main().queryByRole('heading', { name: MISSING })).toBeNull();
+    expect(await main().findByRole('button', { name: 'Pay again' })).toBeTruthy();
+    shop.shipment = () => json({}, 404);
+    await click('button', 'Try again');
+    await main().findByRole('heading', { name: MISSING });
+  });
+
+  it('reads no shipment of an unpaid order by courier', async () => {
+    await placed('pending', 'courier');
+    await main().findByRole('button', { name: 'Pay again' });
+    expect(shop.made(SHIPMENT)).toEqual([]);
+  });
+
+  it.each([
+    ['locker_code_needed', 400, 'pending', 'Your order needs a parcel locker'],
+    ['unknown_locker', 400, 'pending', 'This parcel locker cannot be used'],
+    ['locker_phone_needed', 400, 'paid', 'A phone number is needed for a parcel locker'],
+    ['locker_code_not_allowed', 400, 'pending', 'This order does not go to a parcel locker'],
+    ['locker_fixed', 409, 'paid', 'The parcel locker of this order can no longer be changed'],
+    ['no_locker_provider', 503, 'pending', 'This shop cannot send to parcel lockers now'],
+    ['no_locker_provider', 503, 'paid', 'Parcel lockers cannot be chosen now'],
+    ['no_locker_answer', 503, 'paid', 'The parcel locker could not be checked now'],
+  ])('tells %s (%i) on a %s order', async (word, status, state, title) => {
+    shop.refuse = { status, err: `${word}: words` };
+    await placed(state);
+    await main().findByRole('heading', { name: MISSING });
+    await chooseOnPage();
+    const banner = within((await main().findByText(title)).closest<HTMLElement>('[tabindex="-1"]')!);
+    const reread = word === 'locker_fixed' || word === 'locker_code_not_allowed';
+    expect(banner.queryByRole('button', { name: 'Check again' }) !== null).toBe(reread);
+    if (!reread) return;
+    shop.shipment = shipmentTo('WAW02');
+    fireEvent.click(banner.getByRole('button', { name: 'Check again' }));
+    await main().findByText('Code: WAW02');
+    expect(main().queryByRole('heading', { name: MISSING })).toBeNull();
+  });
+
+  it('keeps the picked locker and the typed contact when checked again after no answer', async () => {
+    shop.refuse = { status: 500 };
+    await placed('paid');
+    await main().findByRole('heading', { name: MISSING });
+    await chooseOnPage();
+    await click('button', 'Check again');
+    await waitFor(async () => expect((await field('Recipient')).value).toBe('Ann Smith'));
+    expect((await field('Phone')).value).toBe('600100200');
+    expect((await field('Email')).value).toBe('ann@example.com');
+    expect(await main().findByText('Code: WAW01')).toBeTruthy();
+  });
+
+  it('marks its order addressed and keeps what another tab wrote meanwhile', async () => {
+    const attempt = { key: 'k', userId: 'ann', lines: [{ product_id: 'a', quantity: 1 }], method: 'box', at: 1, orderId: 'o1' };
+    app.writeAttempt(attempt);
+    shop.during = () => void app.writeAttempt({ ...attempt, at: 2, provider: 'stripe' });
+    await placed();
+    await main().findByRole('heading', { name: MISSING });
+    await chooseOnPage();
+    await waitFor(() => expect(app.readAttempt()).toEqual({ ...attempt, at: 2, provider: 'stripe', addressed: true }));
+  });
+
+  it('says of a begun and unsent change when paying again, and still pays', async () => {
+    given();
+    open('/checkout/review');
+    await order();
+    await gone();
+    shop.shipment = shipmentTo('WAW01');
+    app.pickLocker(B);
+    cleanup();
+    const router = open('/orders/o1');
+    await main().findByText(/You began changing the address or parcel locker/);
+    expect(main().getByRole('link', { name: 'Finish the change' }).getAttribute('href')).toBe('/checkout/address');
+    await click('button', 'Pay again');
+    await gone(2);
+    expect(router.state.location.pathname).toBe('/orders/o1');
+  });
+});
+
+describe('the locker an order already holds', () => {
+  it('is named on the review', async () => {
+    given();
+    open('/checkout/review');
+    await order();
+    await gone();
+    shop.shipment = shipmentTo('WAW01');
+    await reload('/checkout/review');
+    await main().findByText('Code: WAW01');
+    shop.shipment = () => json({}, 503);
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await main().findByText('Your order already holds the parcel locker you chose.');
+    expect(main().queryByText('Code: WAW01')).toBeNull();
+    shop.shipment = shipmentTo('WAW02');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await main().findByText('Code: WAW02');
+  });
+
+  it('keeps a saved contact that is not the default when the step is opened again', async () => {
+    shop.user = 'ann';
+    shop.book = [
+      { id: 'h', label: 'Home', is_default: true, address: { ...home, phone: '111222333' } },
+      { id: 'w', label: 'Work', is_default: false, address: { ...home, recipient: 'Bea Smith', phone: '444555666' } },
+    ];
+    await act(() => app.session.signIn('login', {}));
+    app.setDraft({ method: 'box', toLocker: true, locker: A, savedId: 'w', email: 'ann@example.com' });
+    const router = open('/checkout/address');
+    expect((await field('Recipient')).value).toBe('Bea Smith');
+    await click('button', 'Review the order');
+    await at(router, '/checkout/review');
+    await act(async () => void (await router.navigate('/checkout/address')));
+    expect((await field('Recipient')).value).toBe('Bea Smith');
+    expect((await field('Phone')).value).toBe('444555666');
   });
 });

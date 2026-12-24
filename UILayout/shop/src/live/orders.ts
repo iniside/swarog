@@ -1,6 +1,7 @@
 /** The customer's orders and how they are paid (`api/store`: `Order`, `CheckoutSession`, `PaymentOption`), and what is chosen on a problem (`api/shipping`: `ProblemChoice`). */
 import type { Lang } from '../api/contract/catalog';
 import { ApiError } from '../api/error';
+import type { Locker } from './lockers';
 import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
 import type { LocalText } from './catalog';
@@ -44,7 +45,8 @@ export interface LiveOrder {
   refundedInParts?: number;
   /** The sum of the lines. */
   linesTotal: number;
-  delivery?: { key: string; names: LocalText; price: number };
+  /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
+  delivery?: { key: string; names: LocalText; price: number; kind?: string };
   createdAt?: number;
   /** When each of these happened, as the store keeps it; absent while it did not. */
   paidAt?: number;
@@ -134,7 +136,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
-    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0 } }),
+    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
     createdAt: made,
     paidAt: time(body.paid_at),
     ...(typeof body.paid_provider === 'string' && { paidProvider: body.paid_provider }),
@@ -210,7 +212,25 @@ export interface LiveShipment {
   shippedAt?: number;
   deliveredAt?: number;
   cancelledAt?: number;
+  /** The locker's own when there is a `locker`. */
   address: Address;
+  /** Absent for a courier, and for an order to a locker that has none yet. */
+  locker?: { carrier: string; code: string; name: string };
+}
+
+/** A locker this page cannot read is no answer, not an order without one. */
+function toOrderLocker(value: unknown) {
+  const { carrier, code, name } = fields(value);
+  if (typeof carrier !== 'string' || typeof code !== 'string' || code === '' || typeof name !== 'string') throw new Refused(0);
+  return { carrier, code, name };
+}
+
+/** The order's locker as the search writes one; the server puts its code first in the second line. */
+export function lockerOf({ address, locker }: LiveShipment): Locker | undefined {
+  if (!locker) return undefined;
+  const { line1, line2 = '', postal_code, city, country } = address;
+  const rest = line2 === locker.code ? '' : line2.startsWith(`${locker.code}, `) ? line2.slice(locker.code.length + 2) : line2;
+  return { ...locker, line1, line2: rest, postal_code, city, country };
 }
 
 /** Undefined: there is no shipment to show. */
@@ -231,6 +251,7 @@ export async function getShipment(id: string, as: string): Promise<LiveShipment 
     deliveredAt: time(body.delivered_at),
     cancelledAt: time(body.cancelled_at),
     address: body.address as Address,
+    ...(body.locker !== undefined && body.locker !== null && { locker: toOrderLocker(body.locker) }),
   };
 }
 

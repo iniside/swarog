@@ -74,7 +74,10 @@ export function setAddress(address: Address, extra: { recipient?: Address; deliv
 
 export function setDelivery(choice: DeliveryChoice, id?: string) {
   const session = current(id);
-  patchSession(session.id, { delivery: choice });
+  const before = session.delivery;
+  // An address given for a courier is none for a locker, and the other way round.
+  const other = before !== undefined && (before.locker_id !== choice.locker_id);
+  patchSession(session.id, { delivery: choice, ...(other && { address: undefined }) });
   emit({ name: 'checkout.delivery_set', plain: { en: 'Delivery method chosen', pl: 'Wybrano sposób dostawy' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], payload: { checkout_id: session.id, ...choice, eta: new Date(choice.eta).toISOString() }, proposed: false });
 }
 

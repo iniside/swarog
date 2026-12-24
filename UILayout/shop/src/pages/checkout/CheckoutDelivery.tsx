@@ -126,7 +126,7 @@ function DeliveryForm({ session, options, kind, setKind, lockerId, setLockerId }
     }
     const option = options.find((o) => o.kind === kind);
     setDelivery({ kind, carrier: option?.carrier ?? '', price: priceFor(kind, session, options), eta: estimateArrival(kind), locker_id: kind === 'locker' ? lockerId : undefined }, session.id);
-    navigate('/checkout/payment');
+    navigate('/checkout/address');
   };
 
   return (
@@ -223,7 +223,7 @@ function DeliveryForm({ session, options, kind, setKind, lockerId, setLockerId }
           ) : null}
         </div>
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Link to="/checkout/address" className={buttonClass({ variant: 'ghost' })}>
+          <Link to="/cart" className={buttonClass({ variant: 'ghost' })}>
             {xb.delivery.back}
           </Link>
           <Button size="lg" onClick={submit}>
