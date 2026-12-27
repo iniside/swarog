@@ -195,7 +195,7 @@ impl Repository {
 
     /// Puts on loreserver whatever `built` holds, `onto` does not and loreserver lacks. Lore's own writes
     /// can upload too, but answer an upload that failed like one that did not.
-    async fn upload(&self, onto: Arc<State>, built: Arc<State>) -> Result<(), Error> {
+    pub(crate) async fn upload(&self, onto: Arc<State>, built: Arc<State>) -> Result<(), Error> {
         let lore = &self.lore;
         let tracker = Arc::new(StoreRequestTracker::default());
         let new: Vec<Address> = collect_new_fragments(lore.clone(), onto, built, true, tracker)
@@ -330,7 +330,7 @@ impl Repository {
         Ok(None)
     }
 
-    fn io(&self, e: &dyn std::fmt::Display) -> Error {
+    pub(crate) fn io(&self, e: &dyn std::fmt::Display) -> Error {
         Error::Unavailable(crate::without(&self.token, &e.to_string()))
     }
 }

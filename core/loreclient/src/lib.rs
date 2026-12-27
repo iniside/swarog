@@ -19,6 +19,7 @@
 //! the gRPC client has no such setting. A private CA therefore has to be in the OS trust store, or in
 //! the file `SSL_CERT_FILE` names in its place, and always beside the webpki roots, never alone.
 
+mod change;
 mod compare;
 mod merge;
 mod push;
@@ -41,8 +42,10 @@ use lore_revision::repository::{
 use lore_revision::state::State;
 use lore_storage::local::immutable_store::{create, ImmutableStoreCreateOptions, ImmutableStoreSettings};
 use lore_storage::local::mutable_store::{LocalMutableStore, MutableStoreSettings};
-use lore_transport::{ProtocolError, Revision};
+use lore_storage::{ImmutableStore, LocalMutableStoreError};
+use lore_transport::{Connection, ProtocolError, Revision};
 
+pub use change::{Action, Change, ChangeError, Contents, FileChange, Reason, Refusal};
 pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
 pub use push::{Landed, Lock, Push, PushError, PushRefusal};
 
@@ -191,23 +194,7 @@ impl Server {
             )
             .await
             .map_err(|e| internal(&e))?;
-            let mutable = LocalMutableStore::new(None::<PathBuf>, MutableStoreSettings::default(), immutable.clone())
-                .await
-                .map_err(|e| internal(&e))?;
-            let context = RepositoryContext::new(RepositoryContextCreationArgs {
-                paths: None,
-                immutable_store: immutable,
-                mutable_store: Arc::new(mutable),
-                id,
-                instance_id: Default::default(),
-                remote: Ok(remote),
-                filter: Arc::default(),
-                filesystem_provider: None,
-            });
-            // Without it the connection keeps the storage sessions of every repository opened on it.
-            Ok(context
-                .holding_its_sessions()
-                .with_write_token(RepositoryWriteToken::in_memory(&InMemory)))
+            context_of(remote, id, immutable).await.map_err(|e| internal(&e))
         };
         let lore = LORE_CONTEXT.scope(context.clone(), opening).await?;
         Ok(Repository {
@@ -216,6 +203,29 @@ impl Server {
             token,
         })
     }
+}
+
+/// A context over `remote` and `immutable` whose store of branches is in memory, empty and its own.
+async fn context_of(
+    remote: Arc<Connection>,
+    id: Partition,
+    immutable: Arc<dyn ImmutableStore>,
+) -> Result<RepositoryContext, LocalMutableStoreError> {
+    let mutable = LocalMutableStore::new(None::<PathBuf>, MutableStoreSettings::default(), immutable.clone()).await?;
+    let context = RepositoryContext::new(RepositoryContextCreationArgs {
+        paths: None,
+        immutable_store: immutable,
+        mutable_store: Arc::new(mutable),
+        id,
+        instance_id: Default::default(),
+        remote: Ok(remote),
+        filter: Arc::default(),
+        filesystem_provider: None,
+    });
+    // Without it the connection keeps the storage sessions of every repository opened on it.
+    Ok(context
+        .holding_its_sessions()
+        .with_write_token(RepositoryWriteToken::in_memory(&InMemory)))
 }
 
 struct InMemory;
@@ -356,6 +366,10 @@ mod live_tests;
 #[cfg(test)]
 #[path = "live_squash_tests.rs"]
 mod live_squash_tests;
+
+#[cfg(test)]
+#[path = "live_change_tests.rs"]
+mod live_change_tests;
 
 #[cfg(test)]
 #[path = "live_update_tests.rs"]

@@ -11,7 +11,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::merge::BuildError;
 use crate::Error;
 
-/// Merges built at once in this process. The open repository of each holds what it read and made: about
+/// Merges and changes built at once in this process. The open repository of each holds what it read and made: about
 /// 140 MiB for a merge of 200 small files.
 pub(crate) const BUILDS: usize = 2;
 /// Comparisons running at once in this process, those of dropped builds included.

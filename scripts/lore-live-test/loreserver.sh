@@ -4,7 +4,7 @@
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), with `portal-merges` the
 # merge bases the portal reads (portal/src/lore/history_tests.rs), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
-# live_tests.rs, live_squash_tests.rs, live_update_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
+# live_tests.rs, live_squash_tests.rs, live_update_tests.rs, live_change_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
 # crate in a release build, which prints memory and threads.
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #
