@@ -57,8 +57,11 @@ pub struct BuildChange {
     /// The person's repository token.
     pub token: String,
     pub branch: String,
-    /// The head `branch` must still have.
+    /// The head `branch` must still have. For a branch that is not there yet, the revision it will start at.
     pub head: String,
+    /// The branch a new `branch` will start from, as [`CreateBranch::parent`]. Without it `branch` must be there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// The whole message of the revision, not empty.
     pub message: String,
     /// At least one and at most [`MAX_CHANGE_FILES`], their contents together at most [`MAX_CHANGE_BYTES`].
@@ -141,6 +144,7 @@ impl fmt::Debug for BuildChange {
             .field("token", &"<redacted>")
             .field("branch", &self.branch)
             .field("head", &self.head)
+            .field("parent", &self.parent)
             .field("message", &self.message)
             .field("files", &self.files)
             .finish()
@@ -277,7 +281,11 @@ pub enum ChangeRefusal {
     Busy,
     /// It took longer than [`CHANGE_BUILD_SECS`].
     TooSlow,
-    /// loreserver does not know the repository, a live branch of that id with a revision, or a revision.
+    /// `branch` is not there and its parent never had `head` as its head.
+    StartNotOnParent,
+    /// Whether the parent had it could not be read, or not as far back as needed.
+    StartUnread,
+    /// loreserver does not know the repository, a live branch of that id with a revision, the parent, or a revision.
     NotFound,
     /// The token is expired, revoked, for another audience, or not this person's.
     TokenRefused,

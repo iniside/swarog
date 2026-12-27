@@ -17,6 +17,8 @@ mod policy_opinions;
 mod policy_review_drafts;
 #[path = "policy_review_merging.rs"]
 mod policy_review_merging;
+#[path = "policy_review_proposing.rs"]
+mod policy_review_proposing;
 #[path = "policy_roadmaps.rs"]
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
@@ -942,6 +944,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_shipping_returns::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_review_merging::input_policies());
+    rows.extend(policy_review_proposing::input_policies());
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
     rows.extend(policy_store_families::input_policies());
@@ -6828,6 +6831,7 @@ fn tracker() -> Entry {
                     ];
                     cases.extend(policy_review_drafts::cap_cases());
                     cases.extend(policy_review_merging::cap_cases());
+                    cases.extend(policy_review_proposing::cap_cases());
                     cases.extend(policy_roadmaps::cap_cases());
                     cases.extend(policy_saved_views::cap_cases());
                     cases

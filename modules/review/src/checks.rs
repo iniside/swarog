@@ -50,6 +50,9 @@ pub(crate) const AGENT_MAY_NOT_MERGE: &str = "an agent may not merge in the port
 /// What `update_branch` answers an agent (Forbidden).
 pub(crate) const AGENT_MAY_NOT_UPDATE: &str = "an agent may not update a branch in the portal";
 
+/// What `propose_change` answers an agent (Forbidden).
+pub(crate) const AGENT_MAY_NOT_CHANGE: &str = "an agent may not change files in the portal";
+
 /// What `update_branch` answers when the source branch was deleted (Conflict).
 pub(crate) const NO_SOURCE_TO_UPDATE: &str = "the source branch was deleted, so it cannot be updated";
 

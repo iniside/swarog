@@ -39,7 +39,7 @@ const BRANCH_AND_OWNER_WRITES: [&str; 4] = [
     "review.setPathOwners",
 ];
 
-const MUTATIONS: [&str; 23] = [
+const MUTATIONS: [&str; 24] = [
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -49,6 +49,7 @@ const MUTATIONS: [&str; 23] = [
     "review.edit",
     "review.mergeNow",
     "review.overrideReview",
+    "review.proposeChange",
     "review.ready",
     "review.reopen",
     "review.resolve",
@@ -171,6 +172,11 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             .collect();
         if ["review.create", "review.list", "review.openCounts"].contains(&op.method.as_str()) {
             assert!(path_args.is_empty(), "{}", op.method);
+            continue;
+        }
+        if op.method == "review.proposeChange" {
+            assert!(path_args.is_empty(), "{}", op.method);
+            assert_eq!(op.path, "/review/changes");
             continue;
         }
         if op.method == "review.activity" {
@@ -443,6 +449,7 @@ fn every_op_answers_its_success_code() {
         ("review.setRules", 200),
         ("review.timeline", 200),
         ("review.updateBranch", 200),
+        ("review.proposeChange", 200),
         ("review.viewed", 204),
         ("review.viewedFiles", 200),
     ]

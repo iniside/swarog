@@ -172,6 +172,7 @@ fn every_change_probe_refuses_around_its_cap() {
         (build, "repository", ID_HEX_BYTES),
         (build, "branch", ID_HEX_BYTES),
         (build, "head", REVISION_HEX_BYTES),
+        (build, "parent", ID_HEX_BYTES),
         (build, "hash", REVISION_HEX_BYTES),
         (build, "file", ID_HEX_BYTES),
         (push, "repository", ID_HEX_BYTES),

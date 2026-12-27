@@ -12,15 +12,15 @@ use crate::merge_attempts::{NOT_SENT, TARGET_GONE, TIMED_OUT};
 const MAX_PATH_BYTES: usize = 1024;
 
 const NO_COMMON_HISTORY: &str = "no_common_history";
-const BUSY: &str = "busy";
-const TOO_SLOW: &str = "too_slow";
-const TOO_LATE: &str = "too_late";
+pub(crate) const BUSY: &str = "busy";
+pub(crate) const TOO_SLOW: &str = "too_slow";
+pub(crate) const TOO_LATE: &str = "too_late";
 const NOT_THE_MERGE: &str = "not_the_merge";
-const NOT_FOUND: &str = "not_found";
-const TOKEN_REFUSED: &str = "token_refused";
-const NOT_ALLOWED: &str = "not_allowed";
-const NOT_SET_UP: &str = "not_set_up";
-const UNREACHABLE: &str = "unreachable";
+pub(crate) const NOT_FOUND: &str = "not_found";
+pub(crate) const TOKEN_REFUSED: &str = "token_refused";
+pub(crate) const NOT_ALLOWED: &str = "not_allowed";
+pub(crate) const NOT_SET_UP: &str = "not_set_up";
+pub(crate) const UNREACHABLE: &str = "unreachable";
 
 /// The files a refusal names, bounded in number and size, with their total.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

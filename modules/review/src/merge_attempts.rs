@@ -121,7 +121,7 @@ enum Seen {
 }
 
 /// What a history says about one revision.
-enum Held {
+pub(crate) enum Held {
     /// This revision on the first-parent line brought it.
     By(String),
     No,
@@ -326,7 +326,7 @@ impl Service {
     }
 
     /// Whether the history of `head` holds `revision`.
-    async fn brought_by(&self, repository: &str, head: &str, revision: &str) -> Result<Held, Error> {
+    pub(crate) async fn brought_by(&self, repository: &str, head: &str, revision: &str) -> Result<Held, Error> {
         // Alone and down to the first revision, a candidate is walked for only above its own number.
         let asked = self.revisions().merged_heads(
             repository.to_string(),

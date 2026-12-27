@@ -2,7 +2,8 @@
 //! auto-open row is queued, in the delivery transaction, by a `lorehub.branch_created` delivery that
 //! names its pusher and is not `seeded`, or by a `lorehub.branch_pushed` delivery with `first_push` set
 //! that names its pusher (`merge_checks`). Nothing is queued in a purged repository or for a branch a
-//! merge request was ever from. The merge-check worker's loop claims
+//! merge request was ever from, and one waits for as long as a change on a new branch (`proposing`) is to open the
+//! branch's request itself. The merge-check worker's loop claims
 //! due rows under a lease, reads the repository's default branch and both heads from lorehub, checks the
 //! pusher's `read`, and opens a draft from the branch into the default branch, titled with the
 //! branch name and authored by the pusher, in `create`'s transaction; the row is deleted in it.
@@ -19,6 +20,7 @@ use tokio::sync::watch;
 
 use crate::checks::{check_title_description, OPEN_EXISTS};
 use crate::internal;
+use crate::merge_attempts::LOOK_EVERY;
 use crate::merge_checks::{backoff, bounded, LEASE, MAX_AGE, ROWS_PER_PASS};
 use crate::service::Service;
 use crate::source_checks::queue_check;
@@ -71,6 +73,8 @@ pub(crate) enum Outcome {
     Opened,
     /// Nothing is to be opened; the row is gone.
     Skipped,
+    /// The branch was created for a change that opens its own merge request; the row is due again until that is settled.
+    Waiting,
     /// Lore, authz or the directory failed; the row is due again after a backoff.
     Retry,
     /// The lease ran out and another claim took the row; this worker left it untouched.
@@ -207,6 +211,16 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         }
         tx.commit().await.map_err(internal)?;
         return Ok(Outcome::Skipped);
+    }
+    let own_request = svc.store.change_open_tx(&mut tx, repository, &row.source_branch).await;
+    if own_request.map_err(internal)? {
+        drop(tx);
+        let waits = svc.store.delay_auto_open(&row.id, &row.claim, LOOK_EVERY).await;
+        return Ok(if waits.map_err(internal)? {
+            Outcome::Waiting
+        } else {
+            Outcome::Lost
+        });
     }
     let new = NewMergeRequest {
         repository,

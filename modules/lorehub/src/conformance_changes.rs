@@ -60,6 +60,7 @@ pub fn conformance_build_change_rejected(field: &str, len: usize) -> bool {
         token: hex(1),
         branch: id(),
         head: revision(),
+        parent: Some(id()),
         message: hex(1),
         files: vec![replaced(hex(1))],
     };
@@ -74,6 +75,7 @@ pub fn conformance_build_change_rejected(field: &str, len: usize) -> bool {
         "token" => change.token = hex(len),
         "branch" => change.branch = hex(len),
         "head" => change.head = hex(len),
+        "parent" => change.parent = Some(hex(len)),
         "message" => change.message = hex(len),
         "files" => change.files = vec![replaced(hex(1)); len],
         "path" => change.files = vec![replaced(hex(len))],

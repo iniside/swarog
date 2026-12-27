@@ -111,6 +111,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.mergedBySource", verb: "POST", path: "/review/repositories/{repository}/merged-sources", auth: "user", success: 200, path_args: &[("repository", "repository")] },
     OpInfo { method: "review.openCounts", verb: "POST", path: "/review/merge-requests/open-counts", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "review.overrideReview", verb: "POST", path: "/review/merge-requests/{id}/override", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
+    OpInfo { method: "review.proposeChange", verb: "POST", path: "/review/changes", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "review.publicGet", verb: "POST", path: "/review/public/merge-requests/{id}/get", auth: "none", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.publicList", verb: "POST", path: "/review/public/merge-requests/list", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "review.publicMergedBySource", verb: "POST", path: "/review/public/repositories/{repository}/merged-sources", auth: "none", success: 200, path_args: &[("repository", "repository")] },

@@ -30,6 +30,7 @@ fn neither_the_token_nor_the_content_is_in_the_debug_text() {
         token: token(),
         branch: text(),
         head: text(),
+        parent: None,
         message: text(),
         files: vec![file(Some("c2VjcmV0"))],
     };

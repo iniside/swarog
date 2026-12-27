@@ -68,7 +68,7 @@ impl Store {
     }
 
     /// Deletes `repository`'s merge checks, auto-opens, merge rules, required checks, branch cleanup rule, approvals per branch, code owners (the pause of their reads cascades), source checks, marks
-    /// of deleted branches, queued branch deletions, merge attempts, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
+    /// of deleted branches, queued branch deletions, merge attempts, changes on new branches, build statuses, revision comments and up to `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
     pub(crate) async fn sweep_repository_tx(
@@ -101,6 +101,7 @@ impl Store {
             "DELETE FROM review.branch_cleanup WHERE repository = $1",
             "DELETE FROM review.branch_approvals WHERE repository = $1",
             "DELETE FROM review.path_owners WHERE repository = $1",
+            "DELETE FROM review.branch_changes WHERE repository = $1",
         ] {
             sqlx::query(sql).bind(repository).execute(&mut *conn).await?;
         }
@@ -311,7 +312,7 @@ impl Store {
         Ok(deleted.rows_affected() as i64)
     }
 
-    /// Deletes a purged user's viewed files, draft comments and the auto-opens they pushed, clears them as the last
+    /// Deletes a purged user's viewed files, draft comments, changes on new branches and the auto-opens they pushed, clears them as the last
     /// writer of merge rules, required checks, branch cleanup, approvals per branch and code owners and as who asked for a queued branch deletion,
     /// and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(
@@ -324,6 +325,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.draft_comments WHERE author_id = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.branch_changes WHERE person_id = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

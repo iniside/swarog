@@ -12,10 +12,10 @@ use super::*;
 use crate::auto_open::{on_branch_created, run_pass, Outcome};
 use crate::merge_checks::ROWS_PER_PASS;
 
-static AUTO_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static AUTO_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A branch created after lorehub first saw its repository.
-async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>) {
+pub(super) async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>) {
     created_as(f, pool, repository, branch, pushed_by, false).await;
 }
 
@@ -55,7 +55,7 @@ async fn auto_pass_all(f: &Fixture) -> Vec<(String, Outcome)> {
 }
 
 /// The outcomes for `repository`'s rows of [`auto_pass_all`].
-async fn auto_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
+pub(super) async fn auto_pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
     auto_pass_all(f)
         .await
         .into_iter()
@@ -75,7 +75,7 @@ async fn queued(pool: &PgPool, repository: &str) -> Vec<(String, String, i32)> {
     .unwrap()
 }
 
-async fn requests(f: &Fixture, repository: &str) -> Vec<MergeRequest> {
+pub(super) async fn requests(f: &Fixture, repository: &str) -> Vec<MergeRequest> {
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM review.merge_requests WHERE repository = $1 ORDER BY created_at")
             .bind(repository)

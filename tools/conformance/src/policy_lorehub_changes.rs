@@ -97,7 +97,7 @@ const CREATE: [Field; 7] = [
     },
 ];
 
-const BUILD: [Field; 9] = [
+const BUILD: [Field; 10] = [
     Field {
         name: "lorehub build change repository",
         proves: &[("lorehub.buildChange", "change.repository")],
@@ -137,6 +137,14 @@ const BUILD: [Field; 9] = [
         cap: lorehub::conformance::REVISION_HEX_BYTES,
         exact: true,
         basis: REVISION,
+    },
+    Field {
+        name: "lorehub build change parent",
+        proves: &[("lorehub.buildChange", "change.parent")],
+        field: "parent",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
     },
     Field {
         name: "lorehub build change message",

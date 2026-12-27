@@ -122,6 +122,7 @@ async fn a_real_loreserver_takes_a_new_branch_with_a_change() {
         token: var("LORE_TEST_WRITE_TOKEN"),
         branch: topic.branch.clone(),
         head: fork_head.clone(),
+        parent: None,
         message: "Edit a text".into(),
         files,
     };
@@ -224,6 +225,86 @@ async fn a_real_loreserver_takes_a_new_branch_with_a_change() {
 
     assert!(recorder.heard_the_transport(), "nothing of the transport was logged");
     assert_eq!(recorder.leaks(), Vec::<String>::new());
+}
+
+/// Runs the CLI in the script's working copy, on the state the script gave it.
+fn cli(args: &[&str]) {
+    let dir = std::path::Path::new(&var("LORE_TEST_WORK")).join("repo");
+    let ran = std::process::Command::new("lore").args(args).current_dir(dir).output();
+    let ran = ran.expect("the lore CLI");
+    assert!(ran.status.success(), "lore {args:?}: {ran:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real loreserver: scripts/lore-live-test/loreserver.sh starts one and runs this"]
+async fn a_real_loreserver_takes_a_change_built_before_its_branch() {
+    let live = Live::connect().await;
+    let changes = changes(&live);
+    let (repo, _) = live.repository().await;
+    let (target, _) = named(&live, &repo, "target").await;
+    // Not the parent's present head.
+    let start = var("LORE_TEST_TARGET");
+    let topic = new_branch(&repo, "browser-built", &target, &start);
+    let on_new = BuildChange {
+        repository: to_hex(&repo),
+        person: "writer".into(),
+        token: var("LORE_TEST_WRITE_TOKEN"),
+        branch: topic.branch.clone(),
+        head: start.clone(),
+        parent: Some(target.clone()),
+        message: "Edit a text".into(),
+        files: vec![file(FileAction::Replace, TEXT, Some(b"before its branch\n"))],
+    };
+    let build = async |change: &BuildChange| changes.build_change(change.clone()).await.unwrap();
+    let refused = ChangeOutcome::Refused;
+    let mut other = on_new.clone();
+    other.parent = None;
+    assert_eq!(build(&other).await, refused(ChangeRefusal::NotFound), "no parent named");
+    other.parent = Some("9".repeat(32));
+    assert_eq!(
+        build(&other).await,
+        refused(ChangeRefusal::NotFound),
+        "an unknown parent"
+    );
+    other.parent = Some(target.clone());
+    other.head = var("LORE_TEST_SOURCE");
+    assert_eq!(build(&other).await, refused(ChangeRefusal::StartNotOnParent));
+
+    let ChangeOutcome::Built(built) = build(&on_new).await else {
+        panic!("not built")
+    };
+    assert_eq!(built.paths, [TEXT]);
+    // The build made no branch: the name and the id are still free.
+    let created = |head: &str| CreateOutcome::Created { head: head.into() };
+    let creating = changes.create_branch(topic.clone()).await.unwrap();
+    assert_eq!(creating, created(&start));
+    assert!(
+        matches!(build(&on_new).await, ChangeOutcome::Built(_)),
+        "a repeat after the create"
+    );
+    let push = PushChange {
+        repository: to_hex(&repo),
+        person: "writer".into(),
+        token: var("LORE_TEST_WRITE_TOKEN"),
+        branch: topic.branch.clone(),
+        head: start.clone(),
+        revision: built.revision.clone(),
+        start_by: unix_ms() + 10_000,
+    };
+    let landed = PushOutcome::Landed { number: built.number };
+    assert_eq!(changes.push_change(push).await.unwrap(), landed);
+    let moved = ChangeRefusal::HeadMoved {
+        head: built.revision.clone(),
+    };
+    assert_eq!(
+        build(&on_new).await,
+        refused(moved),
+        "the parent does not excuse a moved head"
+    );
+
+    cli(&["branch", "switch", "browser-built"]);
+    let text = std::path::Path::new(&var("LORE_TEST_WORK")).join("repo").join(TEXT);
+    assert_eq!(std::fs::read(text).unwrap(), b"before its branch\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -52,6 +52,7 @@ fn build_as(person: &str, token: &str) -> BuildChange {
         token: token.into(),
         branch: "3".repeat(32),
         head: "a".repeat(64),
+        parent: None,
         message: "Edit a.txt".into(),
         files: vec![file(FileAction::Replace, "a.txt", Some(b"b\n"))],
     }

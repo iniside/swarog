@@ -53,6 +53,7 @@ pub(crate) struct Checked {
     asked: Asked,
     branch: RepositoryId,
     head: Signature,
+    parent: Option<RepositoryId>,
     message: String,
     files: Vec<loreclient::FileChange>,
 }
@@ -67,6 +68,7 @@ impl Checked {
             asked: Asked::new(&change.repository, change.person, change.token)?,
             branch: branch_id(&change.branch)?,
             head: revision("head", &change.head)?,
+            parent: change.parent.as_deref().map(branch_id).transpose()?,
             message: message(change.message)?,
             files: change
                 .files
@@ -182,26 +184,53 @@ impl LorehubMerges {
         }
     }
 
+    /// What the change is built on: the branch at its head, or a branch to come at its start, which its parent must have
+    /// or have had as its head, as for `before_create`.
+    async fn base(
+        &self,
+        repository: &Repository,
+        change: &Checked,
+        deadline: Instant,
+    ) -> Result<loreclient::Branch, ChangeRefusal> {
+        let parent = match (repository.branch(change.branch).await, change.parent) {
+            (Ok(branch), _) if branch.head == NONE => return Err(ChangeRefusal::NotFound),
+            (Ok(branch), _) if branch.head != change.head => {
+                return Err(ChangeRefusal::HeadMoved {
+                    head: to_hex(&branch.head),
+                })
+            }
+            (Ok(branch), _) => return Ok(branch),
+            (Err(loreclient::Error::NotFound(_)), Some(parent)) => parent,
+            (Err(e), _) => return Err(Stopped::from(e).into()),
+        };
+        let parent = repository.branch(parent).await.map_err(Stopped::from)?;
+        if parent.head == NONE || change.head == NONE {
+            return Err(ChangeRefusal::StartNotOnParent);
+        }
+        let id = &change.asked.repository;
+        match was_head(self.lore()?, id, parent.head, change.head, deadline).await {
+            Some(true) => Ok(loreclient::Branch {
+                id: change.branch,
+                head: change.head,
+            }),
+            Some(false) => Err(ChangeRefusal::StartNotOnParent),
+            None => Err(ChangeRefusal::StartUnread),
+        }
+    }
+
     async fn change(&self, change: Checked) -> Result<BuiltChange, ChangeRefusal> {
-        let asked = change.asked;
+        let deadline = Instant::now() + self.change_within;
+        let asked = &change.asked;
         if self.is_agent(&asked.person).await? {
             return Err(ChangeRefusal::Agent);
         }
         let server = self.admit(&asked.person, &asked.token).await?;
         let _place = self.place(&asked.person).ok_or(ChangeRefusal::Busy)?;
-        let repository = open(&server, &asked).await?;
-        let branch = repository.branch(change.branch).await.map_err(Stopped::from)?;
-        if branch.head == NONE {
-            return Err(ChangeRefusal::NotFound);
-        }
-        if branch.head != change.head {
-            return Err(ChangeRefusal::HeadMoved {
-                head: to_hex(&branch.head),
-            });
-        }
+        let repository = open(&server, asked).await?;
+        let branch = self.base(&repository, &change, deadline).await?;
         let change = loreclient::Change {
             branch,
-            person: asked.person,
+            person: change.asked.person,
             message: change.message,
             files: change.files,
         };

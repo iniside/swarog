@@ -304,10 +304,10 @@ pub trait Merges: Send + Sync {
 /// of whom accounts does not say that they are none.
 /// Wire-only: no `Identity`, no `#[http]`. No method is repeated by the edge.
 ///
-/// A new branch with a change on it takes three calls, each of which may be repeated after a stop: `create_branch` with
-/// the same id finds the branch it made; `build_change` touches no branch and makes another revision each time, so the
-/// caller keeps the revision before it pushes; `push_change` of a revision that is the head already answers
-/// [`PushOutcome::Landed`].
+/// A new branch with a change on it takes three calls in this order, so that a change refused at the build leaves no
+/// branch. Each may be repeated after a stop: `build_change` with [`BuildChange::parent`] touches no branch and makes
+/// another revision each time; `create_branch` with the same id finds the branch it made; the caller keeps the revision
+/// before `push_change`, which answers [`PushOutcome::Landed`] for one that is the head already.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait Changes: Send + Sync {
@@ -315,8 +315,8 @@ pub trait Changes: Send + Sync {
     /// there, like [`CreateOutcome::Unanswered`].
     async fn create_branch(&self, branch: CreateBranch) -> Result<CreateOutcome, Error>;
 
-    /// Builds a revision that changes files on the head the branch must still have and uploads it to loreserver, where
-    /// no branch holds it. It ends within [`CHANGE_BUILD_SECS`].
+    /// Builds a revision that changes files on the head the branch must still have, or on the start of a branch to come,
+    /// and uploads it to loreserver, where no branch holds it. It ends within [`CHANGE_BUILD_SECS`].
     async fn build_change(&self, change: BuildChange) -> Result<ChangeOutcome, Error>;
 
     /// Moves the branch to exactly the revision a change answered, under the rules of [`Merges::push_merge`]. Foreign

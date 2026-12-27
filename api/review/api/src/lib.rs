@@ -26,8 +26,10 @@ use rpc_macro::rpc;
 
 mod cleanup;
 mod drafts;
+mod limits;
 mod merging;
 mod owners;
+mod proposing;
 mod rules;
 mod statuses;
 mod timeline;
@@ -35,8 +37,10 @@ mod types;
 mod updating;
 pub use cleanup::*;
 pub use drafts::*;
+pub use limits::*;
 pub use merging::*;
 pub use owners::*;
+pub use proposing::*;
 pub use rules::*;
 pub use statuses::*;
 pub use timeline::*;
@@ -91,37 +95,6 @@ pub const MAX_FILE_BYTES: usize = 1_024;
 /// [`opsapi::Status::Conflict`]. Re-marking a file the user already marked replaces
 /// that mark, so it is not Conflict at the cap.
 pub const MAX_VIEWED_FILES: usize = 1_000;
-
-/// Byte cap on the opaque paging cursor of [`User::list`] and [`User::get`]; a longer
-/// one is Invalid before it is decoded.
-pub const MAX_CURSOR_BYTES: usize = 256;
-
-/// Byte cap on the [`User::viewed_files`] cursor, which is the base64url encoding,
-/// without padding, of the last file of the previous page; a longer one is Invalid before
-/// it is decoded. It is the padded length of a [`MAX_FILE_BYTES`] path, so the cursor for
-/// any path a mark can hold fits.
-pub const MAX_VIEWED_CURSOR_BYTES: usize = MAX_FILE_BYTES.div_ceil(3) * 4;
-
-/// Upper bound on a page `limit`; a larger value is clamped to it, not rejected.
-pub const MAX_PAGE_LIMIT: i64 = 100;
-
-/// The page size when `limit == 0`; a negative `limit` is Invalid.
-pub const DEFAULT_PAGE_LIMIT: i64 = 50;
-
-/// Most repository ids one [`User::open_counts`] asks about; more is Invalid.
-pub const MAX_COUNTED_REPOSITORIES: usize = 1_000;
-
-/// Most revision signatures one [`User::by_merge_revisions`] asks about; more is Invalid.
-pub const MAX_MERGE_REVISIONS: usize = 50;
-
-/// Upper bound on a [`User::timeline`] `limit`; a larger value is clamped to it.
-pub const MAX_TIMELINE_LIMIT: i64 = 100;
-
-/// Upper bound on a [`User::revision_comments`] `limit`; a larger value is clamped to it.
-pub const MAX_REVISION_COMMENTS_LIMIT: i64 = 100;
-
-/// The most events one [`User::activity`] page carries; `limit == 0` uses [`DEFAULT_PAGE_LIMIT`].
-pub const MAX_ACTIVITY_LIMIT: i64 = 50;
 
 /// [`MergeRequest::state`] of a merge request open for review.
 pub const STATE_OPEN: &str = "open";
@@ -361,6 +334,21 @@ pub trait User: Send + Sync {
         head: String,
         token: String,
     ) -> Result<UpdateAnswer, Error>;
+
+    /// Puts a change of files on a new branch and opens a merge request from it, as the caller, with the rights and the
+    /// `token` of [`User::merge_now`]. The caller chooses the id of the new branch and sends the same change under it again
+    /// after [`CHANGE_RUNNING`], a lost answer or a refusal that is not [`ChangeRefusal::lasting`]: it goes on where
+    /// it stopped and gives one branch, one revision and one merge request. Another change under that id is refused as
+    /// [`REFUSED_OTHER_CHANGE`]. A repository the caller cannot read and a target branch that does not exist are NotFound,
+    /// and an Unavailable error changed nothing. Answers within 25 seconds; once the change is pushed its merge request is opened without
+    /// the caller.
+    #[http(verb = "POST", path = "/review/changes", auth = "user", success = 200)]
+    async fn propose_change(
+        &self,
+        identity: Identity,
+        change: ProposedChange,
+        token: String,
+    ) -> Result<ChangeAnswer, Error>;
 
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
     /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`

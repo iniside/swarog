@@ -15,15 +15,20 @@
 //! `[RV24]`: `review.updateBranch` of the same request with the same token crosses the same hops and lorehub's
 //! `build_update`, is refused by the same name and changes nothing; a head nobody has there answers as moved.
 //!
+//! `[RV25]`: `review.proposeChange` onto a new branch, with the same token. review-svc commits the change, lorehub's
+//! `build_change` refuses it by the same name, the row stays open without the token, and another change under the same
+//! branch id is refused by name.
+//!
 //! Not break-run: it needs a full run, which is the owner's gate. By its assertions it catches an op that is not
-//! registered on the gateway or on review-svc's edge, a review-svc without lorehub's `Merges`, a token in the answer,
+//! registered on the gateway or on review-svc's edge, a review-svc without lorehub's `Merges` or `Changes`, a token in the answer,
 //! and a worker that leaves an attempt open.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use reviewapi::{
-    MERGE_KIND_MERGE, MERGE_KIND_SQUASH, MERGE_REFUSED, REFUSED_SOURCE_MOVED, REFUSED_TARGET_MOVED, UPDATE_REFUSED,
+    CHANGE_REFUSED, MERGE_KIND_MERGE, MERGE_KIND_SQUASH, MERGE_REFUSED, REFUSED_OTHER_CHANGE, REFUSED_SOURCE_MOVED,
+    REFUSED_TARGET_MOVED, UPDATE_REFUSED,
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -130,6 +135,46 @@ pub(super) async fn assertions(
             && view["merge_request"]["state"] == json!("open")
             && view["merge_request"]["source_head"] == json!(head),
         format!("update={update_code} {updated} moved={moved_code} {moved} after={}", view["merge_request"]),
+    );
+
+    let (branch, main) = ("5".repeat(32), hex(r.main_branch));
+    let change = |title: &str| {
+        json!({
+            "change": {
+                "repository": r.repo, "branch": branch, "name": "splitproof-change", "parent": main, "start": hex(r.m),
+                "target_branch": main, "title": title, "description": "", "message": "Change a file",
+                "files": [{ "path": "splitproof.txt", "action": "add", "content": "cHJvb2Y=" }]
+            },
+            "token": TOKEN
+        })
+    };
+    let (change_code, changed) = server_call(ctx, front, a, "/review/changes", change("One")).await?;
+    let (other_code, other) = server_call(ctx, front, a, "/review/changes", change("Another")).await?;
+    let kept: Option<(String, String)> =
+        sqlx::query_as("SELECT c.state, c::text FROM review.branch_changes c WHERE repository = $1 AND branch = $2")
+            .bind(r.repo)
+            .bind(&branch)
+            .fetch_optional(pool)
+            .await
+            .context("read the change kept for its person")?;
+    // The monolith's pass sends the same id.
+    sqlx::query("DELETE FROM review.branch_changes WHERE repository = $1 AND branch = $2")
+        .bind(r.repo)
+        .bind(&branch)
+        .execute(pool)
+        .await
+        .context("drop the change")?;
+    p.check(
+        &format!("[RV25{tag}] review.proposeChange with a token accounts did not mint -> 200 refused as token_refused, not for good; another change under the same branch id -> refused as other_change; the change is kept open, the token in no answer and not in its row"),
+        change_code == 200
+            && changed["state"] == json!(CHANGE_REFUSED)
+            && changed["refusal"]["reason"] == json!("token_refused")
+            && changed["refusal"]["lasting"] == json!(false)
+            && other_code == 200
+            && other["refusal"]["reason"] == json!(REFUSED_OTHER_CHANGE)
+            && [&changed, &other].iter().all(|answer| !answer.to_string().contains(TOKEN))
+            && kept.as_ref().is_some_and(|(state, row)| state == "open" && !row.contains(TOKEN)),
+        format!("change={change_code} {changed} other={other_code} {other} kept={kept:?}"),
     );
     Ok(())
 }

@@ -113,11 +113,11 @@ pub(crate) fn not_built(refusal: ChangeRefusal) -> Result<CommitAnswer, Error> {
         ChangeRefusal::TooLarge { .. } => CommitReason::TooLarge,
         ChangeRefusal::Busy => CommitReason::Busy,
         ChangeRefusal::TooSlow => CommitReason::TooSlow,
-        ChangeRefusal::NotFound => CommitReason::NotFound,
+        ChangeRefusal::NotFound | ChangeRefusal::StartNotOnParent => CommitReason::NotFound,
         ChangeRefusal::TokenRefused => CommitReason::TokenRefused,
         ChangeRefusal::NotAllowed => CommitReason::NotAllowed,
         ChangeRefusal::NotSetUp { .. } => CommitReason::NotSetUp,
-        ChangeRefusal::Unreachable => CommitReason::Unreachable,
+        ChangeRefusal::Unreachable | ChangeRefusal::StartUnread => CommitReason::Unreachable,
     }))
 }
 
@@ -149,6 +149,7 @@ impl LorehubUser {
             token: commit.token,
             branch: commit.branch,
             head: commit.head,
+            parent: None,
             message: message(&commit.message)?,
             files: commit.files,
         })?;

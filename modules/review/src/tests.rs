@@ -30,6 +30,7 @@ use crate::checks::{
     REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
+use changes_fake::FakeChanges;
 use lore_fake::{head_of, ArchiveScript, FakeLore};
 use merges_fake::FakeMerges;
 
@@ -45,6 +46,8 @@ mod branch_approvals;
 mod branch_credit;
 #[path = "branch_deletes_tests.rs"]
 mod branch_deletes;
+#[path = "changes_fake.rs"]
+mod changes_fake;
 #[path = "comment_tests.rs"]
 mod comment;
 #[path = "create_tests.rs"]
@@ -87,6 +90,8 @@ mod owner_gate;
 mod owner_reads;
 #[path = "path_owners_tests.rs"]
 mod path_owners;
+#[path = "proposing_tests.rs"]
+mod proposing;
 #[path = "provenance_tests.rs"]
 mod provenance;
 #[path = "public_reads_tests.rs"]
@@ -535,6 +540,7 @@ struct Fixture {
     authz: Arc<FakeAuthz>,
     lore: Arc<FakeLore>,
     merges: Arc<FakeMerges>,
+    changes: Arc<FakeChanges>,
     directory: Arc<FakeDirectory>,
     agents: Arc<FakeAgents>,
     report_tokens: Arc<FakeReportTokens>,
@@ -547,6 +553,10 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
         lore: lore.clone(),
         ..FakeMerges::default()
     });
+    let changes = Arc::new(FakeChanges {
+        lore: lore.clone(),
+        ..FakeChanges::default()
+    });
     let directory = Arc::new(FakeDirectory {
         users: Mutex::new(HashMap::new()),
         down: Mutex::new(false),
@@ -557,6 +567,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     svc.query.set(authz.clone()).ok().expect("authz set once");
     svc.revisions.set(lore.clone()).ok().expect("lore set once");
     svc.merges.set(merges.clone()).ok().expect("merges set once");
+    svc.changes.set(changes.clone()).ok().expect("changes set once");
     svc.directory.set(directory.clone()).ok().expect("directory set once");
     let agents = Arc::new(FakeAgents::default());
     svc.agents.set(agents.clone()).ok().expect("agents set once");
@@ -570,6 +581,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
         authz,
         lore,
         merges,
+        changes,
         directory,
         agents,
         report_tokens,
@@ -648,6 +660,7 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         "DELETE FROM review.branch_cleanup WHERE repository = ANY($1)",
         "DELETE FROM review.branch_approvals WHERE repository = ANY($1)",
         "DELETE FROM review.path_owners WHERE repository = ANY($1)",
+        "DELETE FROM review.branch_changes WHERE repository = ANY($1)",
         "DELETE FROM review.revision_statuses WHERE repository = ANY($1)",
         "DELETE FROM review.revision_comments WHERE repository = ANY($1)",
     ] {

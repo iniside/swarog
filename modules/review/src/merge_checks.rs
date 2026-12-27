@@ -8,8 +8,9 @@
 //! when that read fails). A claim
 //! leases its row under a claim token; the lease is renewed after every lorehub call, and a worker whose
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
-//! source head instead. The same loop settles the open merge attempts (`merge_attempts`) and runs the draft
-//! auto-opens (`auto_open`), the source checks (`source_checks`) and the branch deletions (`branch_deletes`).
+//! source head instead. The same loop settles the open merge attempts (`merge_attempts`), opens the
+//! merge requests of changes on new branches (`proposing`) and runs the draft auto-opens (`auto_open`), the source
+//! checks (`source_checks`) and the branch deletions (`branch_deletes`).
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -477,6 +478,9 @@ async fn run_loop(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
         }
         if let Err(e) = crate::merge_attempts::run_pass(&svc, &stop).await {
             tracing::error!(error = %e.msg, "review merge-attempt pass failed");
+        }
+        if let Err(e) = crate::proposing::run_pass(&svc, &stop).await {
+            tracing::error!(error = %e.msg, "review new-branch pass failed");
         }
         if let Err(e) = run_pass(&svc, &stop).await {
             tracing::error!(error = %e.msg, "review merge-check pass failed");

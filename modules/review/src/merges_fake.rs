@@ -14,7 +14,7 @@ use super::lore_fake::{head_of, FakeLore};
 use super::lore_id;
 
 pub(super) type Gate = (Arc<Notify>, Arc<Notify>);
-type PushAnswer = fn() -> Result<PushOutcome, Error>;
+pub(super) type PushAnswer = fn() -> Result<PushOutcome, Error>;
 
 /// Builds a new revision on the target's head and lands every push, unless told otherwise.
 #[derive(Default)]
@@ -39,7 +39,7 @@ pub(super) struct FakeMerges {
     pub(super) update_pushes: Mutex<Vec<PushUpdate>>,
 }
 
-async fn pass(gate: &Mutex<Option<Gate>>) {
+pub(super) async fn pass(gate: &Mutex<Option<Gate>>) {
     let gate = gate.lock().unwrap().take();
     if let Some((entered, release)) = gate {
         entered.notify_one();

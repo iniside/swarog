@@ -47,6 +47,8 @@ webhooksevents = { workspace = true }
 # The webhook payloads are review's own serde structs, never the `reviewevents` ones.
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The digest that tells a repeated change on a new branch from another one.
+sha2 = { workspace = true }
 # The invisible characters a reported status may not hold.
 invisiblechars = { workspace = true }
 # The patterns of the code owners.
@@ -57,4 +59,5 @@ url = { workspace = true }
 [dev-dependencies]
 testdb = { workspace = true }
 asyncevents = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+# `test-util`: the time limit of a call is reached on a paused clock.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

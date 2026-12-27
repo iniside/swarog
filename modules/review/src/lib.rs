@@ -17,7 +17,8 @@
 //! branch after a merge where the repository's rule says so (`branch_deletes`). `merge_now` pushes a merge as the person who
 //! asks for it, with their own token, on a task the module owns (`merging`). Each is an attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
 //! detection record a merge the same way (`merged`). `update_branch` brings a source branch up to date with its target in the
-//! same way and leaves the new head to the push event (`updating`).
+//! same way and leaves the new head to the push event (`updating`). `propose_change` creates a branch, pushes a change to it and opens its
+//! merge request, which the same worker does once the push is seen when the process or the answer was lost (`proposing`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -49,6 +50,7 @@ mod conformance_drafts;
 mod conformance_lorehub;
 mod conformance_merging;
 mod conformance_owners;
+mod conformance_proposing;
 mod conformance_revisions;
 mod drafts;
 mod merge_attempts;
@@ -61,6 +63,8 @@ mod override_review;
 mod owner_gate;
 mod owner_reads;
 mod path_owners;
+mod proposing;
+mod proposing_refusals;
 mod provenance_store;
 mod public_reads;
 mod publish;
@@ -82,6 +86,7 @@ mod store_merge_checks;
 mod store_merging;
 mod store_owner_reads;
 mod store_path_owners;
+mod store_proposals;
 mod store_purge;
 mod store_rules;
 mod store_source_checks;
@@ -102,7 +107,7 @@ use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
-use lorehubapi::{Merges, Revisions};
+use lorehubapi::{Changes, Merges, Revisions};
 use reviewapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -135,7 +140,10 @@ use tokio::task::JoinHandle;
 /// row is one push of a merge or squash by `person_id`, committed before the push and kept: `closed` for `reason`
 /// when it did not land in time (`sent` until it is proven that it never lands), `merged` as `landed_revision`. `refused_paths[i]` is a file that
 /// was in the way, `refused_owner_ids[i]` and `refused_owners[i]` hold its lock or are empty; one refused before a
-/// push has an empty `revision`. It holds no token. In a
+/// push has an empty `revision`. It holds no token. A `branch_changes` row is a change of `person_id` on the new branch
+/// `branch`, committed before anything is built: `revision` is the one built for it, kept before its push, and
+/// `start_by` the push's start deadline. `opened` names its merge request and `refused` its `reason`; both are kept for a while to
+/// answer a repeat. `kind` says how the revision is built. It holds neither a token nor content, only the `digest` of what was asked. In a
 /// `branch_approvals` row `approvals[i]` is the number of the branch id `branches[i]`. In a
 /// `path_owners` row `owner_rules[i]` is the position in `patterns`, from 0, of the rule `owner_ids[i]` is an owner
 /// of; a rule may have none. An `owner_reads` row holds the last answer to which rules a merge request touches:
@@ -359,6 +367,36 @@ CREATE TABLE IF NOT EXISTS review.merge_attempts (
     CONSTRAINT merge_attempts_refused_check CHECK (cardinality(refused_paths) = cardinality(refused_kinds)
         AND cardinality(refused_paths) = cardinality(refused_owner_ids)
         AND cardinality(refused_paths) = cardinality(refused_owners))
+);
+CREATE TABLE IF NOT EXISTS review.branch_changes (
+    repository       text NOT NULL,
+    branch           text NOT NULL,
+    kind             text NOT NULL,
+    state            text NOT NULL DEFAULT 'open',
+    reason           text NOT NULL DEFAULT '',
+    person_id        text NOT NULL,
+    person_handle    text NOT NULL,
+    name             text NOT NULL,
+    parent_branch    text NOT NULL,
+    start_revision   text NOT NULL,
+    target_branch    text NOT NULL,
+    title            text NOT NULL,
+    description      text NOT NULL,
+    digest           text NOT NULL,
+    revision         text NOT NULL DEFAULT '',
+    start_by         timestamptz,
+    merge_request_id uuid,
+    claim            uuid,
+    claimed_until    timestamptz,
+    failures         int NOT NULL DEFAULT 0,
+    not_before       timestamptz NOT NULL DEFAULT clock_timestamp(),
+    created_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
+    settled_at       timestamptz,
+    PRIMARY KEY (repository, branch),
+    CONSTRAINT branch_changes_state_check CHECK (state IN ('open','opened','refused')),
+    CONSTRAINT branch_changes_settled_check CHECK ((state = 'open') = (settled_at IS NULL)),
+    CONSTRAINT branch_changes_opened_check CHECK ((state = 'opened') = (merge_request_id IS NOT NULL)),
+    CONSTRAINT branch_changes_sent_check CHECK ((revision = '') = (start_by IS NULL))
 );
 CREATE TABLE IF NOT EXISTS review.branch_cleanup (
     repository text PRIMARY KEY,
@@ -683,6 +721,19 @@ impl Module for Review {
                  ON review.merge_attempts (person_id) WHERE person_id IS NOT NULL",
             )
             .index(
+                "review.branch_changes_due_idx",
+                "CREATE INDEX branch_changes_due_idx ON review.branch_changes (not_before) WHERE state = 'open'",
+            )
+            .index(
+                "review.branch_changes_settled_idx",
+                "CREATE INDEX branch_changes_settled_idx \
+                 ON review.branch_changes (settled_at) WHERE settled_at IS NOT NULL",
+            )
+            .index(
+                "review.branch_changes_person_idx",
+                "CREATE INDEX branch_changes_person_idx ON review.branch_changes (person_id)",
+            )
+            .index(
                 "review.merge_checks_due_idx",
                 "CREATE INDEX merge_checks_due_idx ON review.merge_checks (not_before, id)",
             )
@@ -746,6 +797,9 @@ impl Module for Review {
         let _ = svc
             .merges
             .set(registry.require::<dyn Merges>(lorehubapi::merges_rpc::REGISTRY_KEY));
+        let _ = svc
+            .changes
+            .set(registry.require::<dyn Changes>(lorehubapi::changes_rpc::REGISTRY_KEY));
         let _ = svc
             .directory
             .set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));

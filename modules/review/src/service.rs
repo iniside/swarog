@@ -5,15 +5,15 @@ use accountsapi::{Agents, Directory, ReportTokens};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use bus::Bus;
-use lorehubapi::{Merges, Revisions};
+use lorehubapi::{Changes, Merges, Revisions};
 use opsapi::{Error, Identity};
 use reviewapi::{
-    BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeAnswer, MergeRequest, MergeRequestPage,
-    MergeRequestView, MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, RepositoryCount, RepositoryRules,
-    RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus,
-    SetOwnerRule, SourceBranchDeletion, TimelinePage, UpdateAnswer, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES,
-    MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY,
-    TIMELINE_REOPENED,
+    BranchApproval, BranchApprovals, BranchCleanup, ChangeAnswer, DraftComment, MergeAnswer, MergeRequest,
+    MergeRequestPage, MergeRequestView, MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, ProposedChange,
+    RepositoryCount, RepositoryRules, RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment,
+    RevisionCommentPage, RevisionStatus, SetOwnerRule, SourceBranchDeletion, TimelinePage, UpdateAnswer, User,
+    ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED,
+    TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
 };
 use sqlx::PgPool;
 
@@ -42,6 +42,7 @@ pub struct Service {
     pub(crate) query: OnceLock<Arc<dyn AuthzQuery>>,
     pub(crate) revisions: OnceLock<Arc<dyn Revisions>>,
     pub(crate) merges: OnceLock<Arc<dyn Merges>>,
+    pub(crate) changes: OnceLock<Arc<dyn Changes>>,
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
     pub(crate) agents: OnceLock<Arc<dyn Agents>>,
     pub(crate) report_tokens: OnceLock<Arc<dyn ReportTokens>>,
@@ -56,6 +57,7 @@ impl Service {
             query: OnceLock::new(),
             revisions: OnceLock::new(),
             merges: OnceLock::new(),
+            changes: OnceLock::new(),
             directory: OnceLock::new(),
             agents: OnceLock::new(),
             report_tokens: OnceLock::new(),
@@ -75,6 +77,12 @@ impl Service {
 
     pub(crate) fn merges(&self) -> &Arc<dyn Merges> {
         self.merges
+            .get()
+            .expect("review.init must resolve lorehub before any op")
+    }
+
+    pub(crate) fn changes(&self) -> &Arc<dyn Changes> {
+        self.changes
             .get()
             .expect("review.init must resolve lorehub before any op")
     }
@@ -236,6 +244,15 @@ impl User for Service {
         let merge_request = self.insert_opened(&mut tx, &new, &source.name, reviewers).await?;
         tx.commit().await.map_err(internal)?;
         Ok(merge_request)
+    }
+
+    async fn propose_change(
+        &self,
+        identity: Identity,
+        change: ProposedChange,
+        token: String,
+    ) -> Result<ChangeAnswer, Error> {
+        self.propose_as(Self::caller(&identity)?, change, token).await
     }
 
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error> {

@@ -261,6 +261,8 @@ fn a_change_that_was_not_built_keeps_its_reason() {
         (ChangeRefusal::Busy, CommitReason::Busy),
         (ChangeRefusal::TooSlow, CommitReason::TooSlow),
         (ChangeRefusal::NotFound, CommitReason::NotFound),
+        (ChangeRefusal::StartNotOnParent, CommitReason::NotFound),
+        (ChangeRefusal::StartUnread, CommitReason::Unreachable),
         (ChangeRefusal::NotAllowed, CommitReason::NotAllowed),
         (ChangeRefusal::NotSetUp { reason: head() }, CommitReason::NotSetUp),
         (ChangeRefusal::Unreachable, CommitReason::Unreachable),

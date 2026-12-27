@@ -209,6 +209,6 @@ export LORE_TEST_WRITE_TOKEN LORE_TEST_FOREIGN_TOKEN
 
 cd "$here/../.."
 # One at a time: tests register the one repository's row.
-LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_REPOSITORY=live \
+LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_REPOSITORY=live LORE_TEST_WORK="$work" \
   LORE_TEST_ADMIN_TOKEN=$LORE_ACCESS_TOKEN LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
   cargo run -q -p verifyctl -- test -- -p lorehub --lib a_real_loreserver -- --ignored --test-threads=1

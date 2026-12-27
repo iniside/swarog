@@ -385,7 +385,9 @@ under the same rules, and refuses an agent, also when accounts does not say whet
   with its present head. Otherwise the start must be a revision the parent has or had as its head (its first-parent line, read as in
   **Merge detection** with the service token, once loreserver took the person's): `start_not_on_parent`, or `start_unread`
   when that could not be read. `CreateRefusal::is_lasting` tells the refusals that stay from those worth repeating; `unanswered` is open.
-- `build_change` checks the branch's head and uploads the revision, which no branch holds, within 8 seconds. It shares the merges'
+- `build_change` checks the branch's head and uploads the revision, which no branch holds, within 8 seconds. With `parent` the branch
+  need not be there yet: `head` is then its start, checked on the parent as at the create. So a new branch with a change is built, created
+  and pushed in this order, and a refused build leaves no branch. It shares the merges'
   places: one build per person, two in lorehub. Each build makes another revision, so the caller keeps the one it pushes.
 - `push_change` answers as `push_merge` in the table above, and waits 8 seconds, so an open push is settled 58 s after `start_by`. Only
   locks on the branch itself are in the way.
@@ -503,6 +505,29 @@ repository token, with the rights, the token rules and the 8 s of a merge. The m
   there, in whichever order the pushes land. The update stays on the source branch, unmerged, and the cleanup rule keeps the branch.
 - `review.get` does not say whether the target has something new: that is a walk of the history, and the portal has the merge base
   from Files changed.
+
+**A change on a new branch.** `review.proposeChange` (`POST /review/changes`, `modules/review/src/proposing.rs`) builds a change of
+files, creates a branch, pushes the change to it and opens the merge request into the target the person picked, through lorehub's `Changes`, with
+their repository token and the token rules of a merge. The caller needs `write` and may not be an agent.
+
+- The change is a `review.branch_changes` row, committed before anything is built. Its key is the branch id, which the
+  person's client chooses. It holds the person, the target, the text of the request and a digest of everything asked for, never the
+  token or the files. `kind` says how the revision is built (`files`).
+- The revision is built before the branch is created, so a change that cannot be made leaves no branch, and its corrected form
+  may use the name. Once the branch is at its start the built revision is kept in the row, before it is pushed, and no other one is pushed for the row. So the same change sent
+  again goes on where it stopped: one branch, one request. Another change, or another person, under the id is refused as `other_change`.
+- One call at a time holds the row, for at most 2 minutes. Another one, and one that takes longer than 25 s, is answered `running`.
+- After an answer that does not tell, the branch does: the change is there when the branch's history holds the revision,
+  also under somebody's later push. At another head without it the change ends as `head_moved`. While the head has not moved the
+  row stays open, also after a refusal: an earlier copy of the push may still land, up to 88 s after its start deadline (lorehub's 58 s and 30 s for clocks that differ).
+- A refusal with `lasting` ends the row, and the client needs a new branch id. Any other lets the same change be sent again. A branch whose creation stays
+  unanswered is given up after 10 minutes. After a push that is refused for good, or a stop between
+  the branch and the push that nobody repeats, the branch stays without a revision of its own and keeps its name.
+- The review worker has no token and pushes nothing. It opens the request of a pushed change, drops a row whose push can no longer land,
+  and one without a push 10 minutes after the last call. A pushed change it
+  cannot settle for 6 days ends as `unsettled`, a day before the waiting automatic draft is dropped. Settled rows go after 7 days. The request is opened in one transaction with the row, so only once.
+- The automatic draft waits while the row is open, and is not opened once the request is. When the row ended without a request,
+  a branch somebody did push to gets its draft.
 
 ## Source branches
 
