@@ -45,7 +45,7 @@ struct Wired {
 pub(crate) struct LorehubMerges {
     wired: OnceLock<Wired>,
     building: Mutex<HashSet<String>>,
-    build_within: Duration,
+    pub(crate) build_within: Duration,
     pub(crate) change_within: Duration,
     /// Reads histories with the service token, only once loreserver took the person's own.
     client: LazyClient,

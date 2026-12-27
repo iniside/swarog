@@ -128,13 +128,13 @@ pub enum Reason {
 }
 
 /// What stands at a path.
-enum Place {
+pub(crate) enum Place {
     File(NodeID, Node),
     /// Nothing; the folder that is there, and how many names of the path lead to it.
     Free(NodeID, usize),
 }
 
-enum Placing {
+pub(crate) enum Placing {
     Refused(Reason),
     Failed(Error),
 }
@@ -169,7 +169,7 @@ impl Repository {
             .await
     }
 
-    async fn change(&self, change: &Change) -> Result<Built, ChangeError> {
+    pub(crate) async fn change(&self, change: &Change) -> Result<Built, ChangeError> {
         let lore = &self.lore;
         let tree = self.state(change.branch.head.into()).await?;
         let mut paths = BTreeSet::new();
@@ -372,7 +372,7 @@ impl Repository {
 
     /// Follows `names` from the root. Lore finds a name in any case, so one spelled otherwise is refused
     /// rather than taken for the same or for another.
-    async fn find(&self, tree: &Arc<State>, names: &[&str]) -> Result<Place, Placing> {
+    pub(crate) async fn find(&self, tree: &Arc<State>, names: &[&str]) -> Result<Place, Placing> {
         let lore = &self.lore;
         let read = |e: StateError| failure!(self, "a path", e);
         let mut folder = ROOT_NODE;

@@ -10,10 +10,11 @@ use base64::Engine;
 use loreclient::{Action, ChangeError, Contents, CreateError, NewBranch, Reason, Repository};
 use lorehubapi::reasons::{MALFORMED_BRANCH, MALFORMED_CHANGE};
 use lorehubapi::{
-    BuildChange, BuiltChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome, CreateRefusal,
-    FileAction, FileChange, FileRefusal, PushChange, PushOutcome, RefusedFile, StoredContent, BRANCH_CREATE_SECS,
-    CHANGE_BUILD_SECS, MAX_BRANCH_NAME_BYTES, MAX_CHANGE_BYTES, MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES,
-    MAX_STORED_BYTES, MAX_STORED_FILES, MAX_STORED_FILE_BYTES, STORED_CHANGE_BUILD_SECS, STORED_CHECK_SECS,
+    BuildChange, BuildSuggestion, BuiltChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome,
+    CreateRefusal, FileAction, FileChange, FileRefusal, PushChange, PushOutcome, RefusedFile, StoredContent,
+    SuggestionOutcome, BRANCH_CREATE_SECS, CHANGE_BUILD_SECS, MAX_BRANCH_NAME_BYTES, MAX_CHANGE_BYTES,
+    MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES, MAX_STORED_BYTES, MAX_STORED_FILES, MAX_STORED_FILE_BYTES,
+    STORED_CHANGE_BUILD_SECS, STORED_CHECK_SECS,
 };
 use opsapi::Error;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -323,6 +324,10 @@ impl Changes for LorehubMerges {
         Ok(self.build_checked(Checked::new(change)?).await)
     }
 
+    async fn build_suggestion(&self, suggestion: BuildSuggestion) -> Result<SuggestionOutcome, Error> {
+        self.suggestion(suggestion).await
+    }
+
     async fn push_change(&self, push: PushChange) -> Result<PushOutcome, Error> {
         let asked = Asked::new(&push.repository, push.person, push.token)?;
         let wanted = Wanted {
@@ -374,7 +379,7 @@ pub(crate) fn change_refusal(e: ChangeError) -> ChangeRefusal {
     }
 }
 
-fn refused_file(refused: loreclient::Refusal) -> RefusedFile {
+pub(crate) fn refused_file(refused: loreclient::Refusal) -> RefusedFile {
     let (reason, at) = match refused.reason {
         Reason::Name => (FileRefusal::Name, None),
         Reason::Windows(name) => (FileRefusal::Windows, Some(name)),

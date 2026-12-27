@@ -418,6 +418,8 @@ under the same rules, and refuses an agent, also when accounts does not say whet
   need not be there yet: `head` is then its start, checked on the parent as at the create. So a new branch with a change is built, created
   and pushed in this order, and a refused build leaves no branch. It shares the merges'
   places: one build per person, two in lorehub. Each build makes another revision, so the caller keeps the one it pushes.
+- `build_suggestion` replaces one line of a text file, named by its number in an older revision, within 6 seconds and in the same places
+  (`modules/lorehub/src/suggest.rs`; **Applying a suggestion** below).
 - `push_change` answers as `push_merge` in the table above, and waits 8 seconds, so an open push is settled 58 s after `start_by`. Only
   locks on the branch itself are in the way.
 - Content by address (`stored`) is taken and checked as in `commitChange` (**Uploading content**).
@@ -533,6 +535,25 @@ repository token, with the rights, the token rules and the 8 s of a merge. The m
   there, in whichever order the pushes land. The update stays on the source branch, unmerged, and the cleanup rule keeps the branch.
 - `review.get` does not say whether the target has something new: that is a walk of the history, and the portal has the merge base
   from Files changed.
+
+**Applying a suggestion.** `review.applySuggestion` (`POST /review/merge-requests/{id}/apply-suggestion`, `modules/review/src/suggestions.rs`)
+puts the text a comment suggests in the place of its line, as a revision of the person on the source branch, and resolves the thread.
+Rights, token rules, Conflict and the 8 s are those of an update. The request names the comment and the head seen, never the text.
+
+- The comment starts an open thread on one line of the new side, with a revision, and holds exactly one `suggestion` code block, found
+  by a Markdown parser. An empty block deletes the line. `no_suggestion`, `several_suggestions`, `not_a_line_comment` and
+  `thread_resolved` name what is missing.
+- lorehub's `build_suggestion` compares the file at the comment's revision with the head and follows the line; a changed or deleted line
+  is `line_changed`. The new lines get the end the replaced line has; the byte order mark and the final newline, or its absence, stay.
+  UTF-8 text up to 700 KiB only.
+- The revision's message ends with a paragraph naming the comment's author and the comment. Before each build lorehub looks for that last
+  line on the source branch's first-parent line from the head down to the comment's revision, up to 500 revisions. Found, the answer
+  is `already_applied`: nothing is built and only the thread is resolved, also when the head moved. A history that is not read whole, or
+  does not hold the comment's revision, is `history_unread` and nothing is built.
+- Answers: `applied`, `already_applied`, `refused` or `unknown`. After `unknown`, and with `thread_resolved` false, the same call finishes
+  the work. A resolved thread is `thread_resolved` only once the branch's history was read without finding the suggestion.
+- `review.get` lists in `applicable_suggestions` the comments of its page this can be offered for, by what review holds itself. The
+  caller's rights, a changed line, the file's text and size, locks and an earlier apply are left to the call.
 
 **A change on a new branch.** `review.proposeChange` (`POST /review/changes`, `modules/review/src/proposing.rs`) builds a change of
 files, creates a branch, pushes the change to it and opens the merge request into the target the person picked, through lorehub's `Changes`, with

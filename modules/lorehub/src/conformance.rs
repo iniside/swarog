@@ -820,6 +820,9 @@ fn invalid<T>(answer: impl Future<Output = Result<T, Error>>) -> bool {
 #[path = "conformance_changes.rs"]
 mod changes;
 pub use changes::*;
+#[path = "conformance_suggestions.rs"]
+mod suggestions;
+pub use suggestions::*;
 #[path = "conformance_merges.rs"]
 mod merges;
 pub use merges::*;

@@ -46,7 +46,7 @@ fn bytes(hex: &[&str]) -> Vec<u8> {
         .collect()
 }
 
-fn blob(entries: &[(&[u8], u32, &[u8])]) -> Vec<u8> {
+pub(super) fn blob(entries: &[(&[u8], u32, &[u8])]) -> Vec<u8> {
     let mut blob = [0x6D65_7461u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
     for (key, tag, value) in entries {
         blob.extend((key.len() as u32).to_le_bytes());

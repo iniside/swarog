@@ -131,6 +131,7 @@ mod search;
 mod service;
 mod store;
 mod streams;
+mod suggest;
 mod token;
 mod touched;
 mod user;

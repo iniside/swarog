@@ -48,7 +48,7 @@ fn too_slow() -> Error {
     Error::unavailable("preparing the update took too long and nothing was changed; try again")
 }
 
-async fn in_time<T>(read: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+pub(crate) async fn in_time<T>(read: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
     tokio::time::timeout(CHECKS_WITHIN, read)
         .await
         .unwrap_or_else(|_| Err(too_slow()))
@@ -179,7 +179,7 @@ impl Service {
     }
 
     /// Refuses an agent and a caller without `write`.
-    async fn may_update(&self, caller: &str, repository: &str) -> Result<(), Error> {
+    pub(crate) async fn may_update(&self, caller: &str, repository: &str) -> Result<(), Error> {
         let unread = "who you are could not be checked and nothing was changed; try again";
         let (is_agent, may_write) =
             futures::try_join!(self.is_agent(caller, unread), self.may_write(caller, repository))?;
@@ -216,13 +216,17 @@ impl Service {
             Ok(pushed) => pushed,
             Err(_) => Err(Error::unavailable("lorehub: push_update timed out")),
         };
-        Ok(self.settle_update(merge_request, &built.revision, pushed).await)
+        Ok(self
+            .settle_push(merge_request, &merge_request.source_head, &built.revision, pushed)
+            .await)
     }
 
-    /// What became of the push of `revision`. After an answer that does not tell, the branch's head may.
-    async fn settle_update(
+    /// What became of the push of `revision` onto `onto`, an update's or a suggestion's. After an answer that does not
+    /// tell, the branch's head may.
+    pub(crate) async fn settle_push(
         &self,
         merge_request: &MergeRequest,
+        onto: &str,
         revision: &str,
         pushed: Result<PushOutcome, Error>,
     ) -> UpdateAnswer {
@@ -231,19 +235,19 @@ impl Service {
             Ok(PushOutcome::Landed { .. }) => return updated(revision),
             Ok(PushOutcome::LandedAs { revision: landed, .. }) => {
                 tracing::error!(merge_request_id = %id, pushed = %revision, %landed,
-                    "review: loreserver holds an update as another revision than the one pushed");
+                    "review: loreserver holds what was pushed to a source branch as another revision");
                 return updated(&landed);
             }
             Ok(PushOutcome::NotSent(refusal)) => return self.not_updated(&refusal).await,
             Err(e) if matches!(e.status, Status::Invalid | Status::NotFound) => {
-                tracing::error!(merge_request_id = %id, error = %e.msg, "review: lorehub did not take an update to push");
+                tracing::error!(merge_request_id = %id, error = %e.msg, "review: lorehub did not take a revision to push to a source branch");
                 return refused(NOT_SENT, &Details::default());
             }
             Ok(PushOutcome::Refused(refusal)) => Some(refusal),
             Ok(PushOutcome::Unanswered) => None,
             Err(e) => {
                 tracing::warn!(merge_request_id = %id, error = %e.msg,
-                    "review: an update was pushed without an answer from lorehub");
+                    "review: a source branch was pushed to without an answer from lorehub");
                 None
             }
         };
@@ -252,9 +256,7 @@ impl Service {
             (Ok(Some(head)), _) if head == revision => updated(revision),
             // The branch moved on, with the update below its head or without it.
             (_, Some(PushRefusal::TargetMoved)) => refused(REFUSED_SOURCE_MOVED, &Details::default()),
-            (Ok(Some(head)), Some(_)) if head != merge_request.source_head => {
-                refused(REFUSED_SOURCE_MOVED, &Details::default())
-            }
+            (Ok(Some(head)), Some(_)) if head != onto => refused(REFUSED_SOURCE_MOVED, &Details::default()),
             (Ok(_), Some(refusal)) => self.not_updated(&refusal).await,
             (_, None) | (Err(_), Some(_)) => answered(UPDATE_UNKNOWN),
         }

@@ -39,7 +39,8 @@ const BRANCH_AND_OWNER_WRITES: [&str; 4] = [
     "review.setPathOwners",
 ];
 
-const MUTATIONS: [&str; 24] = [
+const MUTATIONS: [&str; 25] = [
+    "review.applySuggestion",
     "review.close",
     "review.comment",
     "review.commentRevision",
@@ -448,6 +449,7 @@ fn every_op_answers_its_success_code() {
         ("review.setReviewers", 200),
         ("review.setRules", 200),
         ("review.timeline", 200),
+        ("review.applySuggestion", 200),
         ("review.updateBranch", 200),
         ("review.proposeChange", 200),
         ("review.viewed", 204),

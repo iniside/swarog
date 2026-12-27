@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
-# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs, live_changes.rs, live_uploads.rs), or with `portal` the portal's
+# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs, live_changes.rs, live_suggestions.rs, live_uploads.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), with `portal-merges` the
 # merge bases the portal reads (portal/src/lore/history_tests.rs), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
-# live_tests.rs, live_squash_tests.rs, live_update_tests.rs, live_change_tests.rs, live_stored_tests.rs, live_branch_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
+# live_tests.rs, live_squash_tests.rs, live_update_tests.rs, live_change_tests.rs, live_stored_tests.rs, live_branch_tests.rs, live_line_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
 # crate in a release build, which prints memory and threads.
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #

@@ -3998,6 +3998,7 @@ dependencies = [
  "lore-revision",
  "lore-storage",
  "lore-transport",
+ "similar",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -5831,6 +5832,7 @@ dependencies = [
  "lorehubevents",
  "opsapi",
  "pathpatterns",
+ "pulldown-cmark",
  "registry",
  "reviewapi",
  "reviewevents",

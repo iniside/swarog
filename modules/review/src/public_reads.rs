@@ -25,6 +25,7 @@ use crate::store::ListFilter;
 use crate::store_owner_reads::OwnersTouched;
 use crate::store_path_owners::StoredOwners;
 use crate::store_statuses::States;
+use crate::suggestions::applicable;
 
 /// How long `get` waits for the rights of the owners it names, and `get` and `list` for who else may review; what is not read by
 /// then is answered as unread.
@@ -207,6 +208,7 @@ impl Service {
             self.gates(std::slice::from_ref(&gated), name_owners).await?.remove(0)
         };
         let (comments, next_cursor) = page(rows, limit);
+        let applicable_suggestions = applicable(&merge_request, merges.running.is_some(), &comments);
         Ok(MergeRequestView {
             merge_request,
             reviewers,
@@ -227,6 +229,7 @@ impl Service {
             running_merge: merges.running,
             last_refusal: merges.refusal,
             merged_kind: merges.merged_kind,
+            applicable_suggestions,
         })
     }
 
@@ -421,13 +424,14 @@ impl WithoutUserIds for MergeRequestPage {
     }
 }
 
-/// The touched rules go too: a rule names its owners and a changed path. So do the merges asked for, which are
-/// about who may merge.
+/// The touched rules go too: a rule names its owners and a changed path. So do the merges asked for and the
+/// suggestions to apply, which are about who may write.
 impl WithoutUserIds for MergeRequestView {
     fn without_user_ids(mut self) -> Self {
         self.code_owners.rules.clear();
         self.running_merge = None;
         self.last_refusal = None;
+        self.applicable_suggestions.clear();
         self.merge_request = self.merge_request.without_user_ids();
         self.reviewers.iter_mut().for_each(|reviewer| reviewer.user_id.clear());
         self.comments.iter_mut().for_each(|comment| comment.author_id.clear());

@@ -105,7 +105,7 @@ pub(crate) static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-static COMMENT_COLUMNS: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static COMMENT_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "id::text AS id, author_id, author_handle, body, file, line, side, revision, \
          coalesce(thread_root::text, '') AS thread_root, resolved::int4::int8 AS resolved, \
@@ -183,7 +183,7 @@ fn reviewer(row: &PgRow) -> Result<Reviewer, sqlx::Error> {
     })
 }
 
-fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
+pub(crate) fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
     Ok(ReviewComment {
         id: row.try_get("id")?,
         author_id: row.try_get("author_id")?,

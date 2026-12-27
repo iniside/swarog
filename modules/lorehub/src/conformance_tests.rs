@@ -217,3 +217,16 @@ fn the_candidate_count_probe_refuses_one_over_the_cap() {
     assert!(!conformance_merged_heads_candidate_count_rejected(MAX_CANDIDATES));
     assert!(conformance_merged_heads_candidate_count_rejected(MAX_CANDIDATES + 1));
 }
+
+#[test]
+fn every_suggestion_probe_refuses_around_its_cap() {
+    let probe = |field: &'static str| move |len| conformance_build_suggestion_rejected(field, len);
+    exact(probe("repository"), ID_HEX_BYTES);
+    exact(probe("branch"), ID_HEX_BYTES);
+    exact(probe("head"), REVISION_HEX_BYTES);
+    exact(probe("seen"), REVISION_HEX_BYTES);
+    capped(probe("person"), MAX_USER_ID_BYTES);
+    capped(probe("token"), MAX_REPOSITORY_TOKEN_BYTES);
+    capped(probe("path"), MAX_CHANGE_PATH_BYTES);
+    capped(probe("message"), MAX_MERGE_MESSAGE_BYTES);
+}

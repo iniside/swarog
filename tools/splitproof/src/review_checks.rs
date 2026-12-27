@@ -69,6 +69,7 @@
 //! - [RV22] (`review_owners_checks.rs`) MR2 waits for a code owner of the file it changes.
 //! - [RV23] (`review_merging_checks.rs`) a merge of MR2 is refused by name, and one left open is settled by the worker;
 //!   [RV24] an update of its source branch is refused by name too, and [RV25] a change on a new branch.
+//! - [RV26] (`review_suggestion_checks.rs`) a suggestion on MR2 is refused by name and its thread stays open.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -915,6 +916,7 @@ async fn checks(
     crate::review_drafts_checks::assertions(ctx, pool, p, front, tag, &context).await?;
     crate::review_owners_checks::assertions(ctx, p, front, tag, &context).await?;
     crate::review_merging_checks::assertions(ctx, pool, p, front, tag, &context).await?;
+    crate::review_suggestion_checks::assertions(ctx, p, front, tag, &context).await?;
     let merged = crate::review_branch_checks::Merged {
         a: &a,
         repository,

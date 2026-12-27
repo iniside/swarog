@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use lorehubapi::{
-    BuildChange, BuiltChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome, CreateRefusal,
-    PushChange, PushOutcome, PushRefusal,
+    BuildChange, BuildSuggestion, BuiltChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome,
+    CreateRefusal, PushChange, PushOutcome, PushRefusal, SuggestionOutcome, SuggestionRefusal,
 };
 use opsapi::Error;
 
@@ -26,6 +26,8 @@ pub(super) struct FakeChanges {
     pub(super) no_create_answer: Mutex<bool>,
     /// Answers every build instead.
     pub(super) refuse_build: Mutex<Option<ChangeRefusal>>,
+    /// Answers every suggestion that is not applied yet instead.
+    pub(super) refuse_suggestion: Mutex<Option<SuggestionRefusal>>,
     /// Answers every push instead, which does not land.
     pub(super) refuse_push: Mutex<Option<PushAnswer>>,
     /// Lands every push and answers that nothing was heard of it.
@@ -35,16 +37,22 @@ pub(super) struct FakeChanges {
     /// The point after a branch was created.
     pub(super) created_gate: Mutex<Option<Gate>>,
     pub(super) build_gate: Mutex<Option<Gate>>,
+    /// The point after a suggestion was built.
+    pub(super) built_gate: Mutex<Option<Gate>>,
     pub(super) push_gate: Mutex<Option<Gate>>,
     /// The point after a push landed.
     pub(super) landed_gate: Mutex<Option<Gate>>,
     pub(super) creates: Mutex<Vec<CreateBranch>>,
     pub(super) builds: Mutex<Vec<BuildChange>>,
+    pub(super) suggestions: Mutex<Vec<BuildSuggestion>>,
     pub(super) pushes: Mutex<Vec<PushChange>>,
+    /// The last line of the message of each suggestion built, by revision, and the revisions that landed.
+    pub(super) built: Mutex<HashMap<String, String>>,
+    pub(super) landed: Mutex<Vec<String>>,
 }
 
 impl FakeChanges {
-    fn head(&self, branch: &str) -> String {
+    pub(super) fn head(&self, branch: &str) -> String {
         let known = self.lore.heads.lock().unwrap().get(branch).cloned();
         known.unwrap_or_else(|| head_of(branch))
     }
@@ -108,6 +116,35 @@ impl Changes for FakeChanges {
         }))
     }
 
+    async fn build_suggestion(&self, suggestion: BuildSuggestion) -> Result<SuggestionOutcome, Error> {
+        self.suggestions.lock().unwrap().push(suggestion.clone());
+        pass(&self.build_gate).await;
+        let named = suggestion.message.lines().last().unwrap_or_default().to_owned();
+        let head = self.head(&suggestion.branch);
+        {
+            let built = self.built.lock().unwrap();
+            let landed = self.landed.lock().unwrap();
+            if let Some(revision) = landed.iter().find(|revision| built.get(*revision) == Some(&named)) {
+                let revision = revision.clone();
+                return Ok(SuggestionOutcome::Already { revision, head });
+            }
+        }
+        if let Some(refusal) = self.refuse_suggestion.lock().unwrap().clone() {
+            return Ok(SuggestionOutcome::Refused(refusal));
+        }
+        if head != suggestion.head {
+            return Ok(SuggestionOutcome::Refused(SuggestionRefusal::HeadMoved { head }));
+        }
+        let revision = format!("{}{}", lore_id(), lore_id());
+        self.built.lock().unwrap().insert(revision.clone(), named);
+        pass(&self.built_gate).await;
+        Ok(SuggestionOutcome::Built(BuiltChange {
+            revision,
+            number: 7,
+            paths: vec![suggestion.path],
+        }))
+    }
+
     async fn push_change(&self, push: PushChange) -> Result<PushOutcome, Error> {
         self.pushes.lock().unwrap().push(push.clone());
         pass(&self.push_gate).await;
@@ -124,6 +161,7 @@ impl Changes for FakeChanges {
             }
             let mut histories = self.lore.histories.lock().unwrap();
             histories.insert(push.revision.clone(), vec![push.head]);
+            self.landed.lock().unwrap().push(push.revision.clone());
             self.lore.heads.lock().unwrap().insert(push.branch, push.revision);
         }
         pass(&self.landed_gate).await;

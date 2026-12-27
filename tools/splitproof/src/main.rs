@@ -66,6 +66,7 @@ mod review_drafts_checks;
 mod review_merging_checks;
 mod review_owners_checks;
 mod review_schema_checks;
+mod review_suggestion_checks;
 mod review_watch_checks;
 mod scheduler_admin_checks;
 mod shop_account_checks;

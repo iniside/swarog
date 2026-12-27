@@ -17,8 +17,10 @@
 //! branch after a merge where the repository's rule says so (`branch_deletes`). `merge_now` pushes a merge as the person who
 //! asks for it, with their own token, on a task the module owns (`merging`). Each is an attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
 //! detection record a merge the same way (`merged`). `update_branch` brings a source branch up to date with its target in the
-//! same way and leaves the new head to the push event (`updating`). `propose_change` creates a branch, pushes a change to it and opens its
-//! merge request, which the same worker does once the push is seen when the process or the answer was lost (`proposing`).
+//! same way and leaves the new head to the push event (`updating`), and so does `apply_suggestion` with the text a comment
+//! suggests, whose thread it then resolves (`suggestions`).
+//! `propose_change` creates a branch, pushes a change to it and opens its merge request, which the same worker does once the
+//! push is seen when the process or the answer was lost (`proposing`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -52,6 +54,7 @@ mod conformance_merging;
 mod conformance_owners;
 mod conformance_proposing;
 mod conformance_revisions;
+mod conformance_suggestions;
 mod drafts;
 mod merge_attempts;
 mod merge_checks;
@@ -91,6 +94,9 @@ mod store_purge;
 mod store_rules;
 mod store_source_checks;
 mod store_statuses;
+mod store_suggestions;
+mod suggestion_block;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 mod threads;

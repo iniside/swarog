@@ -11,12 +11,16 @@ mod policy_companies;
 mod policy_lorehub_changes;
 #[path = "policy_lorehub_merges.rs"]
 mod policy_lorehub_merges;
+#[path = "policy_lorehub_suggestions.rs"]
+mod policy_lorehub_suggestions;
 #[path = "policy_opinions.rs"]
 mod policy_opinions;
 #[path = "policy_review_drafts.rs"]
 mod policy_review_drafts;
 #[path = "policy_review_merging.rs"]
 mod policy_review_merging;
+#[path = "policy_review_suggestions.rs"]
+mod policy_review_suggestions;
 #[path = "policy_review_proposing.rs"]
 mod policy_review_proposing;
 #[path = "policy_roadmaps.rs"]
@@ -938,12 +942,14 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_address_book::input_policies());
     rows.extend(policy_companies::input_policies());
     rows.extend(policy_lorehub_changes::input_policies());
+    rows.extend(policy_lorehub_suggestions::input_policies());
     rows.extend(policy_lorehub_merges::input_policies());
     rows.extend(policy_opinions::input_policies());
     rows.extend(policy_shipping_lockers::input_policies());
     rows.extend(policy_shipping_returns::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_review_merging::input_policies());
+    rows.extend(policy_review_suggestions::input_policies());
     rows.extend(policy_review_proposing::input_policies());
     rows.extend(policy_roadmaps::input_policies());
     rows.extend(policy_saved_views::input_policies());
@@ -3483,6 +3489,7 @@ fn lorehub() -> Entry {
                             },
                         ],
                         policy_lorehub_changes::cap_cases(),
+                        policy_lorehub_suggestions::cap_cases(),
                         policy_lorehub_merges::cap_cases(),
                     ]
                     .concat(),
@@ -6831,6 +6838,7 @@ fn tracker() -> Entry {
                     ];
                     cases.extend(policy_review_drafts::cap_cases());
                     cases.extend(policy_review_merging::cap_cases());
+                    cases.extend(policy_review_suggestions::cap_cases());
                     cases.extend(policy_review_proposing::cap_cases());
                     cases.extend(policy_roadmaps::cap_cases());
                     cases.extend(policy_saved_views::cap_cases());

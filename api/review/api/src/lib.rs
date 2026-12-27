@@ -31,7 +31,9 @@ mod merging;
 mod owners;
 mod proposing;
 mod rules;
+mod states;
 mod statuses;
+mod suggestions;
 mod timeline;
 mod types;
 mod updating;
@@ -42,7 +44,9 @@ pub use merging::*;
 pub use owners::*;
 pub use proposing::*;
 pub use rules::*;
+pub use states::*;
 pub use statuses::*;
+pub use suggestions::*;
 pub use timeline::*;
 pub use types::*;
 pub use updating::*;
@@ -95,43 +99,6 @@ pub const MAX_FILE_BYTES: usize = 1_024;
 /// [`opsapi::Status::Conflict`]. Re-marking a file the user already marked replaces
 /// that mark, so it is not Conflict at the cap.
 pub const MAX_VIEWED_FILES: usize = 1_000;
-
-/// [`MergeRequest::state`] of a merge request open for review.
-pub const STATE_OPEN: &str = "open";
-
-/// [`MergeRequest::state`] after [`User::close`].
-pub const STATE_CLOSED: &str = "closed";
-
-/// [`MergeRequest::state`] once the target branch's head contains the source head.
-pub const STATE_MERGED: &str = "merged";
-
-/// The [`User::list`] `state` of the [`STATE_OPEN`] merge requests that are drafts; never a stored
-/// [`MergeRequest::state`].
-pub const STATE_DRAFT: &str = "draft";
-
-/// [`Reviewer::state`] of a reviewer who has not reviewed yet.
-pub const REVIEWER_REQUESTED: &str = "requested";
-
-/// [`Reviewer::state`] after a [`VERDICT_APPROVE`] review.
-pub const REVIEWER_APPROVED: &str = "approved";
-
-/// [`Reviewer::state`] after a [`VERDICT_REQUEST_CHANGES`] review.
-pub const REVIEWER_CHANGES_REQUESTED: &str = "changes_requested";
-
-/// [`ReviewComment::side`] of a line comment on the old (target) side of the diff.
-pub const SIDE_OLD: &str = "old";
-
-/// [`ReviewComment::side`] of a line comment on the new (source) side of the diff.
-pub const SIDE_NEW: &str = "new";
-
-/// [`User::review`] verdict that approves.
-pub const VERDICT_APPROVE: &str = "approve";
-
-/// [`User::review`] verdict that requests changes.
-pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
-
-/// [`User::review`] without a verdict: sends drafts and a body, and changes no reviewer and no merge gate.
-pub const VERDICT_COMMENT: &str = "comment";
 
 /// The client-facing review capability. Reads carry their cursor in the REQUEST BODY, so
 /// they are `POST`: the `#[http]` grammar has no query-parameter source. Reads are
@@ -334,6 +301,30 @@ pub trait User: Send + Sync {
         head: String,
         token: String,
     ) -> Result<UpdateAnswer, Error>;
+
+    /// Puts the text a review comment suggests in the place of the line it is on, as one revision of the caller on the
+    /// source branch of the open merge request, a draft too, and resolves the comment's thread. The text is the
+    /// comment's one `suggestion` code block, read from the stored comment; an empty block deletes the line. The line is
+    /// followed from the comment's revision to `head`, the source head the caller saw. Rights, `token` and Conflict are
+    /// those of [`User::update_branch`]; a comment that is not in this merge request is Invalid; everything else that is
+    /// in the way is a refusal in the answer. A repeated call never applies a suggestion twice: it finds the revision in
+    /// the branch's history and only resolves the thread. Answers within 8 seconds.
+    /// [`MergeRequestView::applicable_suggestions`] tells where this can be offered.
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/apply-suggestion",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn apply_suggestion(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        comment_id: String,
+        head: String,
+        token: String,
+    ) -> Result<SuggestionAnswer, Error>;
 
     /// Puts a change of files on a new branch and opens a merge request from it, as the caller, with the rights and the
     /// `token` of [`User::merge_now`]. The caller chooses the id of the new branch and sends the same change under it again

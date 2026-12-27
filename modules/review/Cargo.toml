@@ -53,6 +53,8 @@ sha2 = { workspace = true }
 invisiblechars = { workspace = true }
 # The patterns of the code owners.
 pathpatterns = { workspace = true }
+# Finds the `suggestion` code block of a comment as Markdown does.
+pulldown-cmark = { workspace = true }
 # The address of a reported build is parsed before it is stored.
 url = { workspace = true }
 

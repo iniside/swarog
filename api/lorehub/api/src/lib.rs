@@ -19,6 +19,7 @@ mod changes;
 mod history;
 mod merges;
 pub mod reasons;
+mod suggestions;
 mod types;
 
 pub use changes::{
@@ -36,6 +37,7 @@ pub use merges::{
     PushOutcome, PushRefusal, PushUpdate, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES,
     MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS, MERGE_PUSH_SETTLED_SECS,
 };
+pub use suggestions::{BuildSuggestion, SuggestionOutcome, SuggestionRefusal};
 pub use types::{
     ActivityEvent, ActivityPage, Created, Lock, LockPage, Marks, Member, Members, PublicUserHandles, Repository,
     RepositoryPage, ReviewerCandidates, UserProfile, UserProfiles, Visibility,
@@ -321,7 +323,13 @@ pub trait Changes: Send + Sync {
     /// with stored content [`STORED_CHANGE_BUILD_SECS`].
     async fn build_change(&self, change: BuildChange) -> Result<ChangeOutcome, Error>;
 
-    /// Moves the branch to exactly the revision a change answered, under the rules of [`Merges::push_merge`]. Foreign
+    /// Builds a revision that replaces one line of a text file. The line is named by its number in an older revision
+    /// and followed to the head the branch must still have; a line that was changed since is refused. The branch's
+    /// history is searched first, so a suggestion that is applied is never built again. Ends within
+    /// [`MERGE_BUILD_SECS`]; otherwise as [`Changes::build_change`].
+    async fn build_suggestion(&self, suggestion: BuildSuggestion) -> Result<SuggestionOutcome, Error>;
+
+    /// Moves the branch to exactly the revision a change or a suggestion answered, under the rules of [`Merges::push_merge`]. Foreign
     /// locks on this branch alone are in the way. An agent gets [`PushRefusal::NotAllowed`].
     async fn push_change(&self, push: PushChange) -> Result<PushOutcome, Error>;
 }

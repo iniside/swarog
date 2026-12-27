@@ -22,6 +22,7 @@
 mod change;
 mod compare;
 mod create;
+mod line;
 mod merge;
 mod push;
 mod replay;
@@ -50,6 +51,7 @@ use lore_transport::{Connection, ProtocolError, Revision, SessionPool};
 
 pub use change::{Action, Change, ChangeError, Contents, FileChange, Reason, Refusal};
 pub use create::{CreateError, NewBranch};
+pub use line::{LineChange, LineError};
 pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
 pub use push::{Landed, Lock, Push, PushError, PushRefusal};
 pub use replay::{Direction, Original, Replay, ReplayError, Replayed};
@@ -405,6 +407,10 @@ mod live_update_tests;
 #[cfg(test)]
 #[path = "live_replay_tests.rs"]
 mod live_replay_tests;
+
+#[cfg(test)]
+#[path = "live_line_tests.rs"]
+mod live_line_tests;
 
 #[cfg(test)]
 #[path = "live_measure.rs"]

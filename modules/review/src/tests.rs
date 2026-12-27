@@ -114,6 +114,8 @@ mod state;
 mod status_limits;
 #[path = "statuses_tests.rs"]
 mod statuses;
+#[path = "suggestions_tests.rs"]
+mod suggestions;
 #[path = "timeline_tests.rs"]
 mod timeline;
 #[path = "update_branch_tests.rs"]

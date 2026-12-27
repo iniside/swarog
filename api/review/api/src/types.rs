@@ -240,6 +240,13 @@ pub struct MergeRequestView {
     /// merge pushed to Lore by other means, and from a server without the field.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub merged_kind: String,
+    /// The ids of the comments among `comments` whose suggestion [`crate::User::apply_suggestion`] may be offered for:
+    /// they start an open thread on a line of the new side with a revision and hold exactly one `suggestion` block, and
+    /// the merge request is open with its source branch there and no merge under way. Not looked at: the caller's
+    /// rights, whether the line was changed since, whether the file is text of a size that can be changed, locks and
+    /// whether the suggestion was applied already; the call itself answers those. Empty in a public answer.
+    #[serde(default)]
+    pub applicable_suggestions: Vec<String>,
 }
 
 /// A file the caller marked viewed by [`crate::User::viewed`], at the `revision` of its latest

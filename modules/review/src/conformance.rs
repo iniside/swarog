@@ -32,6 +32,7 @@ pub use crate::conformance_merging::*;
 pub use crate::conformance_owners::*;
 pub use crate::conformance_proposing::*;
 pub use crate::conformance_revisions::*;
+pub use crate::conformance_suggestions::*;
 
 /// A repository or branch id has exactly this many bytes.
 #[doc(hidden)]

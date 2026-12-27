@@ -86,10 +86,13 @@ fn push_as(person: &str, token: &str) -> PushChange {
 /// What every op answers, for the check that no token is in it. The create goes to a repository no other test opens.
 pub(super) async fn every_call(merges: &LorehubMerges, person: &str, token: &str) -> String {
     let built = merges.build_change(build_as(person, token)).await;
+    let suggested = merges
+        .build_suggestion(super::suggestions::suggest_as(person, token))
+        .await;
     let pushed = merges.push_change(push_as(person, token)).await;
     let create = merges.create_branch(create_as(person, token));
     let created = tokio::time::timeout(Duration::from_secs(2), create).await;
-    format!("{built:?} {pushed:?} {created:?}")
+    format!("{built:?} {suggested:?} {pushed:?} {created:?}")
 }
 
 /// Asserts that every op is refused so, the create and the build under one name each.
