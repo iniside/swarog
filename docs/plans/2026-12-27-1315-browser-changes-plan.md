@@ -1,5 +1,5 @@
 # Changes from the browser
-Version: 3
+Version: 4
 
 Priority: next
 Area: lore
@@ -117,15 +117,17 @@ Done when `verifyctl test` is green for `review`.
 
 ### Step 8a (SWG-944): Edit a file in the portal [core-implementer, opus, medium]
 
-D6 and D7. Starts after steps 1 and 7b.
+D6, and the part of D7 that writes to the branch being viewed. Starts after steps 1 and 7a. The choice of a new branch comes with step 8b; both are deployed together.
 
 Tests: each kind of line end, mixed ones, byte order mark, no final newline, a file over the limit, text that grows over the limit when encoded, not UTF-8, a moved head that keeps the typed text, a lost answer, no write, a pinned revision, CSRF.
 
 Done when `verifyctl test` is green for `portal` and the page matches the mockup.
 
-### Step 8b (SWG-945): Add and delete a file in the portal [core-implementer, sonnet, medium]
+### Step 8b (SWG-945): Add, delete and the new branch in the portal [core-implementer, opus, medium]
 
-Tests: a taken name, a refused name, a new folder, a moved head, no write.
+Adding and deleting a file, and for all three pages the choice of D7 with a new branch and its request (D8) as the default. Starts after steps 7b and 8a.
+
+Tests: a taken name, a refused name, a new folder, a moved head, no write; a new branch with its request, a taken branch name, a repeated form with the same and with another text, a lost answer.
 
 Done when `verifyctl test` is green for `portal` and the pages match the mockup.
 
