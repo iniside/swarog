@@ -85,7 +85,8 @@ mkdir -p "$work/global" "$work/auth" "$work/repo"
   cd "$work/repo"
   echo content >text.txt
   [ "$suite" != portal ] || head -c 1200000000 /dev/urandom >large.bin
-  wait_for "loreserver" lore repository create "lore://127.0.0.1:$port/live"
+  # The create can hang for good while the server starts; killed, the next try passes.
+  wait_for "loreserver" timeout 20 lore repository create "lore://127.0.0.1:$port/live"
   lore stage --scan . >/dev/null
   lore commit init >/dev/null
   lore push >/dev/null
