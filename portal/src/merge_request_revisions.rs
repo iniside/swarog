@@ -18,13 +18,14 @@ use crate::branch_names::Ends;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::MergeRequest;
-use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
 use crate::lore::RepositoryId;
-use crate::merge_request_files::{changed, diff_pair};
+use crate::merge_request_base::{diff_pair, source_head};
+use crate::merge_request_files::changed;
 use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, Head, Read};
 use crate::pages::{ago, encode_path};
-use crate::pages_history::{first_line, hex, unhex};
+use crate::pages_history::{first_line, hex};
 use crate::read_budget;
 use crate::session::Session;
 use crate::views::{initials, Accounts, Names, User};
@@ -74,7 +75,8 @@ struct Walk {
     forked: bool,
 }
 
-/// Where a merge request's source branch forked from its target branch, of its branches `ends`: the source's first
+/// Where the list of a merge request's own revisions ends: where its source branch forked from its target branch, of
+/// its branches `ends`, also after the target was merged into the source. It is the source's first
 /// stack entry when that entry is the target branch; none when it is another branch, there is none or a branch was not
 /// read.
 pub(crate) fn fork_point(ends: &Ends) -> Option<Bytes> {
@@ -143,12 +145,11 @@ pub(crate) async fn authors(accounts: &Accounts<'_>, history: &History) -> Names
 
 /// The source's history from its head back to the fork point of its branches `ends`: one history read.
 async fn walk(repo: &Repo<'_>, mr: &MergeRequest, ends: &Ends) -> Result<Walk, BrowseError> {
-    let head =
-        unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+    let head = source_head(mr)?;
     let fork = fork_point(ends);
     let forked = fork.is_some();
     Ok(Walk {
-        history: source_history(repo, ends.source.as_ref(), Bytes::from(head), fork).await?,
+        history: source_history(repo, ends.source.as_ref(), head, fork).await?,
         forked,
     })
 }
@@ -165,10 +166,13 @@ async fn read(
     let repo = Repo::open(portal, session, repository, Instant::now()).await?;
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let files = counted(deadline, "files", &mr.id, async {
-        changed(&repo, diff_pair(mr, ends)?).await
+        match diff_pair(&repo, mr, ends).await? {
+            Some(pair) => changed(&repo, pair).await.map(Some),
+            None => Ok(None),
+        }
     });
     let (walked, files) = tokio::join!(walk(&repo, mr, ends), files);
-    Ok((walked?, files.map(|(count, cut)| files_label(count, cut))))
+    Ok((walked?, files.flatten().map(|(count, cut)| files_label(count, cut))))
 }
 
 async fn view(

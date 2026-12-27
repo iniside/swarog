@@ -17,7 +17,6 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
-use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
@@ -30,11 +29,12 @@ use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::merge_action::{Situation, MERGE_DIALOG, SQUASH_DIALOG};
 use crate::merge_box::{self, MergeBox, Reads};
+use crate::merge_request_base::{diff_pair, source_head};
 use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Pop};
-use crate::merge_request_files::{compare, diff_pair};
+use crate::merge_request_files::compare;
 use crate::merge_request_offers::{cleanup, deletable, merger, reopen_refused, Cleanup, Merger, DELETE_DIALOG};
 use crate::merge_request_panel::{head_revision, read_implements, squash_offer, HeadRevision, Implements};
-use crate::merge_request_revisions::source_history;
+use crate::merge_request_revisions::{fork_point, source_history};
 use crate::merge_request_timeline::{read_timeline, timeline_row, Source, TimelineRow};
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::pages_diff::{binary_view, BinaryView};
@@ -571,23 +571,18 @@ pub(crate) async fn counted<T>(
     read_budget::by(deadline, &format!("the {what} of merge request {id}"), read).await
 }
 
-/// The revisions of merge request `id` with its branches `ends` from `source` back to the fork point `fork`, read by
-/// `deadline` in one history read: "18", or "100+" past one history page; none without a fork point.
+/// The revisions of `mr` with its branches `ends` from its source head back to the fork point, read by `deadline` in
+/// one history read: "18", or "100+" past one history page; none without a fork point.
 pub(crate) async fn revision_count(
     repo: &Repo<'_>,
+    mr: &MergeRequest,
     ends: &Ends,
-    fork: Option<Bytes>,
-    source: Bytes,
     deadline: tokio::time::Instant,
-    id: &str,
 ) -> Option<String> {
-    let fork = fork?;
-    let history = counted(
-        deadline,
-        "revisions",
-        id,
-        source_history(repo, ends.source.as_ref(), source, Some(fork)),
-    )
+    let fork = fork_point(ends)?;
+    let history = counted(deadline, "revisions", &mr.id, async {
+        source_history(repo, ends.source.as_ref(), source_head(mr)?, Some(fork)).await
+    })
     .await?;
     Some(
         Count {
@@ -694,14 +689,17 @@ async fn counts(
 ) -> Counts {
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let read = async {
-        let pair = diff_pair(mr, ends)?;
         let repo = Repo::open(portal, session, repository, Instant::now()).await?;
-        let fork = pair.forked.then(|| pair.base.clone());
-        let source = pair.source.clone();
-        let revisions = revision_count(&repo, ends, fork, source, deadline, &mr.id);
+        let revisions = revision_count(&repo, mr, ends, deadline);
         let files = async {
-            let compared = counted(deadline, "files", &mr.id, compare(&repo, pair, 0, deadline)).await;
-            compared.map_or((None, None), |compared| {
+            let compared = counted(deadline, "files", &mr.id, async {
+                match diff_pair(&repo, mr, ends).await? {
+                    Some(pair) => compare(&repo, pair, 0, deadline).await.map(Some),
+                    None => Ok(None),
+                }
+            })
+            .await;
+            compared.flatten().map_or((None, None), |compared| {
                 let (count, cut, binary) = compared.totals();
                 (Some(files_label(count, cut)), binary_view(binary))
             })

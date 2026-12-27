@@ -79,7 +79,7 @@ pub(crate) async fn changes(
         let diff = bounded(all_by, &what, read).await?;
         let ends = (from, source.latest.clone());
         let sized = if lists { usize::MAX } else { SUMMARY_FILES };
-        let compared = compare_contents(repo, diff, ends, forked, sized, contents_by).await;
+        let compared = compare_contents(repo, diff, ends, sized, contents_by).await;
         build_by(compared, all_by)
             .await
             .map_err(|error| read_budget::failed(&what, &error))

@@ -1,7 +1,7 @@
-//! A merge request's Files changed page, `GET /r/{id}/mr/{mr}/files`, read-only: the diff from where the source branch
-//! forked from the target branch to the source head, a line diff of each of the first changed files, and the line
-//! threads of the merge request's first comment page placed by (file, side, line). Without a fork point the diff starts
-//! at the merge request's base head and the page says so; a diff that could not be read is a notice.
+//! A merge request's Files changed page, `GET /r/{id}/mr/{mr}/files`, read-only: the diff from the merge base of the
+//! target and the source to the source head ([`crate::merge_request_base`]), a line diff of each of the first changed
+//! files, and the line threads of the merge request's first comment page placed by (file, side, line). A target branch
+//! that could not be read, two branches with no common history and a diff that could not be read are each a notice.
 //!
 //! A thread on the rendered source head sits under its row (side `new` by the new line number, `old` by the old). One
 //! on another revision is listed above its file as outdated, one on line 0 above it as file-level, one whose line no
@@ -28,28 +28,27 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
-use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, signed_in, COUNT_BUDGET};
 use crate::diff_images::{read_files, Files};
-use crate::gateway::review::{DraftComment, MergeRequest, NewComment, ReviewComment};
+use crate::gateway::review::{DraftComment, NewComment, ReviewComment};
 use crate::gateway::{OpError, LOCK_PAGE};
 use crate::history_pages::READS_TIME;
 use crate::lock_rows::{held, Held, HeldRow};
-use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
+use crate::merge_request_base::{diff_pair, Pair};
 use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Places, Pop, Typed};
 use crate::merge_request_pages::{
     checked, files_label, head, may, query_value, read_merge_request, read_only_threads, refusal, revision_count,
     revisions_text, token, when, Head, May, Read, Thread,
 };
-use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
 use crate::pages_diff::{
     self, binary_view, position, row_of, Binary, BinaryView, Diffs, FileDiff, FileRow, LineForm, DIFF_TIME, MAX_DIFFS,
 };
-use crate::pages_history::{self, DIFF_CAP_LABEL};
+use crate::pages_history::DIFF_CAP_LABEL;
 use crate::read_budget;
 use crate::session::Session;
 use crate::views::User;
@@ -181,8 +180,10 @@ struct FilesPage {
     viewed_more: bool,
     /// The diff could not be read: the page says so in place of the files.
     failed: bool,
-    /// There is no fork point from the target branch: the diff starts at the merge request's base head.
-    fork_unknown: bool,
+    /// See [`Pair::target_unread`].
+    target_unread: bool,
+    /// The target and the source have no common history: the page says so in place of the files.
+    no_history: bool,
     count: usize,
     added: usize,
     removed: usize,
@@ -209,33 +210,12 @@ struct FilesPage {
     lock_page: u32,
 }
 
-/// What was read for the page: the diff, both sides of its first files and whether it starts at a fork point.
+/// What was read for the page: the diff and both sides of its first files.
 pub(crate) struct Compared {
     diff: Diff,
     reads: Vec<(pages_diff::Read, pages_diff::Read)>,
     late: bool,
     linked: Vec<FileDiff>,
-    pub(crate) forked: bool,
-}
-
-/// The pair of revisions a merge request's files are diffed between: from the fork point (`forked`), else the base
-/// head, to the source head. The Files changed page and the Conversation page's counts diff this one pair.
-pub(crate) struct Pair {
-    pub(crate) base: Bytes,
-    pub(crate) source: Bytes,
-    pub(crate) forked: bool,
-}
-
-/// The [`Pair`] of `mr` with its branches `ends`.
-pub(crate) fn diff_pair(mr: &MergeRequest, ends: &Ends) -> Result<Pair, BrowseError> {
-    let source = unhex(&mr.source_head, "source head")?;
-    let fork = fork_point(ends);
-    let forked = fork.is_some();
-    let base = match fork {
-        Some(fork) => fork,
-        None => unhex(&mr.base_head, "base head")?,
-    };
-    Ok(Pair { base, source, forked })
 }
 
 /// The changed files of `pair`: how many, and whether the diff was cut at its cap; one diff read, no content.
@@ -254,8 +234,14 @@ pub(crate) async fn compare(
     sized: usize,
     deadline: tokio::time::Instant,
 ) -> Result<Compared, BrowseError> {
-    let Pair { base, source, forked } = pair;
-    compare_from(repo, base, source, forked, sized, deadline).await
+    let Pair { base, source, .. } = pair;
+    let diff = repo
+        .diff(
+            RevisionRef::Signature(base.clone()),
+            RevisionRef::Signature(source.clone()),
+        )
+        .await?;
+    Ok(compare_contents(repo, diff, (base, source), sized, deadline).await)
 }
 
 impl Compared {
@@ -268,32 +254,12 @@ impl Compared {
     }
 }
 
-/// The diff from `base` (the fork point when `forked`) to `source` and the content of its first [`MAX_DIFFS`] changed
-/// files, both sides each, read until `deadline`; `sized` as in [`read_files`].
-pub(crate) async fn compare_from(
-    repo: &Repo<'_>,
-    base: Bytes,
-    source: Bytes,
-    forked: bool,
-    sized: usize,
-    deadline: tokio::time::Instant,
-) -> Result<Compared, BrowseError> {
-    let diff = repo
-        .diff(
-            RevisionRef::Signature(base.clone()),
-            RevisionRef::Signature(source.clone()),
-        )
-        .await?;
-    Ok(compare_contents(repo, diff, (base, source), forked, sized, deadline).await)
-}
-
-/// [`compare_from`] over a diff already read: the contents of its first [`MAX_DIFFS`] changes, read until
+/// [`compare`] over a diff already read: the contents of its first [`MAX_DIFFS`] changes, read until
 /// `deadline`.
 pub(crate) async fn compare_contents(
     repo: &Repo<'_>,
     diff: Diff,
     (from, to): (Bytes, Bytes),
-    forked: bool,
     sized: usize,
     deadline: tokio::time::Instant,
 ) -> Compared {
@@ -307,14 +273,7 @@ pub(crate) async fn compare_contents(
         reads,
         late,
         linked,
-        forked,
     }
-}
-
-fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
-    pages_history::unhex(text)
-        .map(Bytes::from)
-        .ok_or_else(|| not_found(format_args!("the {what} {text:?} is not hex")))
 }
 
 /// The diffed files: each with its new and its old path (empty when it did not move), the line diffs and the counts.
@@ -328,12 +287,11 @@ pub(crate) struct Built {
     pub(crate) count: usize,
 }
 
-/// What [`build`] makes of a [`Compared`]: the files, whether the content reads stopped at the deadline (`late`),
-/// whether the diff starts at a fork point and whether it was cut.
+/// What [`build`] makes of a [`Compared`]: the files, whether the content reads stopped at the deadline (`late`)
+/// and whether the diff was cut.
 pub(crate) struct Shown {
     pub(crate) built: Built,
     pub(crate) late: bool,
-    pub(crate) forked: bool,
     pub(crate) cut: bool,
 }
 
@@ -349,7 +307,6 @@ pub(crate) async fn build_by(compared: Compared, by: Option<tokio::time::Instant
         reads,
         late,
         linked,
-        forked,
     } = compared;
     let cut = diff.cut;
     let built = tokio::task::spawn_blocking(move || {
@@ -372,12 +329,7 @@ pub(crate) async fn build_by(compared: Compared, by: Option<tokio::time::Instant
     })
     .await;
     match built {
-        Ok(built) => Ok(Shown {
-            built,
-            late,
-            forked,
-            cut,
-        }),
+        Ok(built) => Ok(Shown { built, late, cut }),
         Err(error) => Err(BrowseError::Failed(format!("the files page was not built: {error}"))),
     }
 }
@@ -606,19 +558,20 @@ async fn render_page(
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let ((compared, revisions), marks, locks, drafts) = tokio::join!(
         async {
-            let opened = async {
-                let repo = Repo::open(portal, session, repository, Instant::now()).await?;
-                Ok::<_, BrowseError>((repo, diff_pair(mr, &ends)?))
+            let repo = match Repo::open(portal, session, repository, Instant::now()).await {
+                Ok(repo) => repo,
+                Err(error) => return (Err(error), None),
             };
-            match opened.await {
-                Ok((repo, pair)) => {
-                    let fork = pair.forked.then(|| pair.base.clone());
-                    let counting = tokio::time::Instant::now() + COUNT_BUDGET;
-                    let revisions = revision_count(&repo, &ends, fork, pair.source.clone(), counting, &mr.id);
-                    tokio::join!(compare(&repo, pair, usize::MAX, deadline), revisions)
-                }
-                Err(error) => (Err(error), None),
-            }
+            let counting = tokio::time::Instant::now() + COUNT_BUDGET;
+            let compared = async {
+                let Some(pair) = diff_pair(&repo, mr, &ends).await? else {
+                    return Ok(None);
+                };
+                let target_unread = pair.target_unread;
+                let compared = compare(&repo, pair, usize::MAX, deadline).await?;
+                Ok(Some((compared, target_unread)))
+            };
+            tokio::join!(compared, revision_count(&repo, mr, &ends, counting))
         },
         async {
             match writer {
@@ -660,10 +613,12 @@ async fn render_page(
     let binary = compared
         .as_ref()
         .ok()
-        .and_then(|compared| binary_view(compared.totals().2));
-    let built = match compared {
-        Ok(compared) => build(compared).await,
-        Err(error) => Err(error),
+        .and_then(Option::as_ref)
+        .and_then(|(compared, _)| binary_view(compared.totals().2));
+    let (built, target_unread) = match compared {
+        Ok(Some((compared, target_unread))) => (build(compared).await.map(Some), target_unread),
+        Ok(None) => (Ok(None), false),
+        Err(error) => (Err(error), false),
     };
     let mut threads = read_only_threads(&view.comments, &repo_href, now);
     let user = signed_in(portal, session).await;
@@ -710,7 +665,8 @@ async fn render_page(
         viewed_failed: writer.is_some() && marks.is_none(),
         viewed_more,
         failed: false,
-        fork_unknown: false,
+        target_unread,
+        no_history: false,
         count: 0,
         added: 0,
         removed: 0,
@@ -729,7 +685,11 @@ async fn render_page(
         lock_page: LOCK_PAGE,
     };
     let model = match built {
-        Ok(Shown {
+        Ok(None) => FilesPage {
+            no_history: true,
+            ..model
+        },
+        Ok(Some(Shown {
             built:
                 Built {
                     diffs:
@@ -746,9 +706,8 @@ async fn render_page(
                     count,
                 },
             late,
-            forked,
             cut,
-        }) => {
+        })) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)
@@ -791,7 +750,6 @@ async fn render_page(
             let tree = tree(files, &changed);
             let files_count = Some(files_label(count, cut));
             FilesPage {
-                fork_unknown: !forked,
                 files_count,
                 viewed_count,
                 count,

@@ -10,6 +10,7 @@ use lore_wire::lore::thin_client::v1::{
 };
 use tonic::codegen::Bytes;
 
+use crate::lore::fake_lore::diff_header;
 use crate::lore::LISTING_CAP;
 use crate::media::MAX_IMAGE;
 use crate::merge_request_pages::tests::{branch_id, fixture, sig, sig_hex, Fixture, REPO};
@@ -83,6 +84,8 @@ async fn setup(changes: Vec<RevisionDiffResponse>, levels: &[(&str, &[(&str, u64
         state.revisions.insert(sig(n).to_vec(), revision);
     }
     state.diff = changes;
+    let base = diff_header((sig(1), 1), (sig(TO), TO.into()), Some(sig(FROM)));
+    state.diffs.insert((sig(1).to_vec(), sig(TO).to_vec()), vec![base]);
     state.blobs.insert(
         blake3::hash(GIF).as_bytes().to_vec(),
         (

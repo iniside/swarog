@@ -228,6 +228,56 @@ impl Lore {
         .await
     }
 
+    /// The newest revision both the target head `target` and the source head `source` hold, the one a merge of the two
+    /// starts from; none when they have no common history. It is what the header of their `RevisionDiff` names, and
+    /// nothing past the header is read.
+    pub(crate) async fn merge_base(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        target: Bytes,
+        source: Bytes,
+    ) -> Result<Option<Bytes>, LoreError> {
+        if target == source {
+            return Ok(Some(source));
+        }
+        let message = RevisionDiffRequest {
+            autoresolve: false,
+            query_from: Some(revision_diff_request::QueryFrom::SignatureFrom(target.clone())),
+            query_to: Some(revision_diff_request::QueryTo::SignatureTo(source.clone())),
+        };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        let read = self
+            .bounded(async move {
+                let mut stream = client.revision_diff(request).await?.into_inner();
+                match stream.message().await?.and_then(|answer| answer.payload) {
+                    Some(Payload::Header(header)) => Ok(header),
+                    _ => Err(tonic::Status::data_loss(
+                        "loreserver RevisionDiff: the stream did not start with its header",
+                    )),
+                }
+            })
+            .await;
+        let header = match read {
+            // How loreserver answers two revisions with no common ancestor.
+            Err(LoreError::Failed {
+                code: tonic::Code::FailedPrecondition,
+                ..
+            }) => return Ok(None),
+            read => read?,
+        };
+        if header.signature_base.is_some() {
+            return Ok(header.signature_base);
+        }
+        // No base is named when one of the two is in the other's history; a revision is numbered above its parents.
+        let source_is_older = match (&header.identifier_from, &header.identifier_to) {
+            (Some(target), Some(source)) => source.number < target.number,
+            _ => false,
+        };
+        Ok(Some(if source_is_older { source } else { target }))
+    }
+
     /// The [`MergeDiff`] of the source head `source` into the target head `target`. A diff with a common ancestor
     /// (both sides moved) answers the target's own changes and the conflicts only, so what the merge changes is then
     /// read a second time, from that ancestor. Without one the first diff is used and nothing more is read, a source

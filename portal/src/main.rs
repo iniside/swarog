@@ -42,6 +42,7 @@ mod markdown;
 mod media;
 mod merge_action;
 mod merge_box;
+mod merge_request_base;
 mod merge_request_drafts;
 mod merge_request_files;
 mod merge_request_forms;

@@ -10,6 +10,7 @@ use tonic::codegen::Bytes;
 use tonic::Code;
 
 use crate::browse_pages::COUNT_BUDGET;
+use crate::lore::fake_lore::diff_header;
 use crate::lore::history::DIFF_CAP;
 use crate::merge_box::KIND_CAP;
 use crate::pages::size;
@@ -466,8 +467,8 @@ async fn a_files_diff_past_the_count_budget_leaves_the_files_count_and_the_binar
     {
         let mut state = f.lore.state.lock().unwrap();
         state.diff = vec![file_change("Content/B.uasset", Action::Add, None, Some(0xa1))];
-        // Only the counts' diff starts at the fork point: the merge box diffs from the target's head, and reads a second
-        // time, from a common ancestor, only when that answer names one, which this one does not.
+        let base = diff_header((sig(1), 1), (sig(5), 5), Some(sig(2)));
+        state.diffs.insert((sig(1).to_vec(), sig(5).to_vec()), vec![base]);
         state.late_diff = Some((sig(2).to_vec(), COUNT_BUDGET * 5));
     }
     let started = Instant::now();

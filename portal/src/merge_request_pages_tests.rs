@@ -1168,7 +1168,7 @@ impl Fixture {
             .name = name.to_string();
     }
 
-    pub(super) async fn revisions(&self) -> (StatusCode, String) {
+    pub(crate) async fn revisions(&self) -> (StatusCode, String) {
         self.page(&format!("{}/revisions", self.path(&self.mine))).await
     }
 

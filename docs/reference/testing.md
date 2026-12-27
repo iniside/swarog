@@ -85,6 +85,7 @@ TypeScript sources with their own pinned packages; the portal ships the built fi
   and removes the container (needs docker, node and the `lore` CLI). Run it when the Lore version changes: it pins
   the refusal messages `modules/lorehub/src/archive.rs` reads and the diffs `touched.rs` beside it reads. `loreserver.sh portal` runs the portal's test instead
   (`portal/src/lore/transfer_tests.rs`): a file of 1.2 GB downloaded and compared, with a pause of a minute in it.
+  `loreserver.sh portal-merges` runs the merge base test of `portal/src/lore/history_tests.rs`: targets merged into a source once and twice.
   `loreserver.sh loreclient` runs `core/loreclient/src/live_tests.rs` and `live_squash_tests.rs`: merges and squashes built and pushed in memory, compared with the
   `lore` CLI's own. `loreserver.sh loreclient-measure` prints the memory and threads of 240 merges in a release build.
 

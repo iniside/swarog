@@ -140,6 +140,11 @@ A merge request page's side panel shows the source and target branches and the s
 revision) under Details, and an Implements block listing the tracker items linked to the merge request
 (`tracker.itemsLinkedTo` / `publicItemsLinkedTo`, `portal/src/merge_request_panel.rs`); the head and the block are left out
 when their read failed, missed its budget or found nothing.
+**Files changed** and its count compare the merge base of the target and the source with the source head
+(`portal/src/merge_request_base.rs`), so a target merged into the source adds none of its files. The target is its latest
+revision; for a merged request the first parent of the merge revision; and when the branch cannot be read (the page says
+so), already holds the source or was fast-forwarded to it, the target head the request was opened on. The base can move with the target, while
+comments and viewed marks stay tied to the source head. The Revisions list and its count go back to the fork point.
 Review opens a draft into the default branch on the first push of a new branch, titled with the branch name and
 authored by the pusher if they read the repository; none when the pusher is unknown, the branch ever had a merge
 request or the repository has no default branch.

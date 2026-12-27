@@ -64,9 +64,11 @@
       {{- pending_drafts.notes(drafts_unreadable, pop, lost) }}
       {%- if failed %}
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The changes could not be read right now. Try again later.</div></div>
+      {%- elif no_history %}
+      <div class="banner info" style="margin-bottom: 12px"><div class="grow"><span class="ref">{{ head.source }}</span> and <span class="ref">{{ head.target }}</span> have no common history, so there is no revision to compare the changes with.</div></div>
       {%- else %}
-      {%- if fork_unknown %}
-      <div class="banner info">The fork point of <span class="ref">{{ head.source }}</span> from <span class="ref">{{ head.target }}</span> is unknown: the changes are compared with the revision the merge request was opened on.</div>
+      {%- if target_unread %}
+      <div class="banner info">The target branch could not be read: the changes are compared with the target as it was when the merge request was opened.</div>
       {%- endif %}
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} changes are shown: the diff was cut at {{ cap }}.</div>

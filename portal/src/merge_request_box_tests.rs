@@ -155,8 +155,8 @@ async fn a_merged_merge_request_names_its_merger_and_links_the_merged_revision_a
         .count();
     assert_eq!(
         diffs,
-        1,
-        "a merged request reads the files diff of its counts, never the merge diff: {:?}",
+        2,
+        "a merged request reads the merge base and the files diff of its counts, never the merge diff: {:?}",
         f.lore_calls()
     );
     assert!(
@@ -210,8 +210,8 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
         .count();
     assert_eq!(
         diffs,
-        1,
-        "a closed request reads the files diff of its counts, never the merge diff: {:?}",
+        2,
+        "a closed request reads the merge base and the files diff of its counts, never the merge diff: {:?}",
         f.lore_calls()
     );
     assert!(f.lock_calls().is_empty(), "a closed request reads no locks");

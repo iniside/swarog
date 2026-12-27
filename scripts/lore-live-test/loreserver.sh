@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
 # and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs), or with `portal` the portal's
-# download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), or with
+# download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), with `portal-merges` the
+# merge bases the portal reads (portal/src/lore/history_tests.rs), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
 # live_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
 # crate in a release build, which prints memory and threads.
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #
-#   bash scripts/lore-live-test/loreserver.sh [portal|loreclient [name]|loreclient-measure]
+#   bash scripts/lore-live-test/loreserver.sh [portal|portal-merges|loreclient [name]|loreclient-measure]
 #
 # LORE_TEST_IMAGE, LORE_TEST_PORT and LORE_TEST_ISSUER_PORT override the server image (v0.16.0) and the ports.
 set -euo pipefail
 
 case ${1:-lorehub} in
-  lorehub | portal | loreclient | loreclient-measure) suite=${1:-lorehub} ;;
+  lorehub | portal | portal-merges | loreclient | loreclient-measure) suite=${1:-lorehub} ;;
   *)
-    echo "lore-live-test: no suite '$1'; it is lorehub, portal, loreclient or loreclient-measure" >&2
+    echo "lore-live-test: no suite '$1'; it is lorehub, portal, portal-merges, loreclient or loreclient-measure" >&2
     exit 2
     ;;
 esac
@@ -99,7 +100,7 @@ if [ "$suite" = portal ]; then
   LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
     LORE_TEST_REPOSITORY_ID=$repository LORE_TEST_FILE="$work/repo/large.bin" \
     LORE_TEST_FILE_HASH=$(field hash <<<"$file") LORE_TEST_FILE_CONTEXT=$(field context <<<"$file") \
-    cargo run -q -p verifyctl -- test -- -p portal a_real_loreserver -- --ignored --nocapture
+    cargo run -q -p verifyctl -- test -- -p portal a_real_loreserver_serves -- --ignored --nocapture
   exit
 fi
 
@@ -168,9 +169,35 @@ heads="$work/heads"
   rm -r Docs
   save moved
   mark MOVED
+  [ "$suite" = portal-merges ] || exit 0
+  lore branch switch source >/dev/null
+  echo edited >Content/Maps/b.umap
+  save more
+  lore branch merge target --message "merge target again" >/dev/null
+  lore push >/dev/null
+  mark MERGED_TWICE
+  lore branch switch target >/dev/null
+  lore branch merge source --message "merge source" >/dev/null
+  lore push >/dev/null
+  mark LANDED
+  branch fork gone
+  echo gone >Texts/two.txt
+  save gone
+  mark GONE
+  lore branch switch fork >/dev/null
+  lore branch archive gone >/dev/null
 )
 # shellcheck disable=SC1090
 . "$heads"
+
+if [ "$suite" = portal-merges ]; then
+  repository=$(cd "$work/repo" && lore repository info | sed -n '1s/.*(\([0-9a-f]*\)).*/\1/p')
+  cd "$here/../.."
+  LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
+    LORE_TEST_REPOSITORY_ID=$repository \
+    cargo run -q -p verifyctl -- test -- -p portal a_real_loreserver_names -- --ignored
+  exit
+fi
 
 mint() { node -e 'fetch(process.argv[1]).then((r) => r.text()).then((t) => console.log(t.trim()))' "http://127.0.0.1:$issuer_port/mint?$1"; }
 LORE_TEST_WRITE_TOKEN=$(mint "sub=writer&permission=read,write&resource=*")

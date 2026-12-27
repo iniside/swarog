@@ -1,4 +1,4 @@
-//! The merge request Files changed page: the diff from the fork point, its threads placed by (file, side, line) on the
+//! The merge request Files changed page: the diff from the merge base, its threads placed by (file, side, line) on the
 //! rendered source head, and what it says when it cannot show everything.
 
 use axum::http::StatusCode;
@@ -131,7 +131,7 @@ impl Fixture {
             .cloned()
     }
 
-    fn set_mark(&self, file: &str, revision: &str) {
+    pub(crate) fn set_mark(&self, file: &str, revision: &str) {
         let key = (self.mine.clone(), file.to_string());
         self.gateway
             .state
@@ -144,7 +144,7 @@ impl Fixture {
 }
 
 /// The viewed form of the file's head: from its `<form` to its `</form>`; empty when none.
-fn viewed_form(body: &str) -> &str {
+pub(crate) fn viewed_form(body: &str) -> &str {
     let Some(action) = body.find(r#"/files/viewed""#) else {
         return "";
     };
@@ -162,7 +162,7 @@ fn after_row<'a>(body: &'a str, text: &str) -> &'a str {
 }
 
 /// The block of threads listed above the file under `class` ("outdated", "file-level", "unplaced"); empty when none.
-fn above<'a>(body: &'a str, class: &str) -> &'a str {
+pub(crate) fn above<'a>(body: &'a str, class: &str) -> &'a str {
     let Some(start) = body.find(&format!(r#"<div class="above {class}">"#)) else {
         return "";
     };
@@ -246,25 +246,6 @@ async fn a_thread_no_rendered_row_or_diff_shows_is_listed_never_dropped() {
         .find("Threads on files with no diff shown")
         .map_or("", |at| &body[at..]);
     assert!(elsewhere.contains("On a file not diffed"), "{body}");
-}
-
-#[tokio::test]
-async fn without_a_fork_point_the_diff_starts_at_the_base_head_and_says_so() {
-    let f = setup().await;
-    f.lore
-        .state
-        .lock()
-        .unwrap()
-        .branches
-        .retain(|b| b.name != "feature/mine");
-    f.source(5, None);
-    let (status, body) = f.files().await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(
-        body.contains("is unknown: the changes are compared with the revision the merge request was opened on"),
-        "{body}"
-    );
-    assert!(body.contains("L10 new"), "{body}");
 }
 
 #[tokio::test]
@@ -916,29 +897,6 @@ async fn locks_past_the_page_read_are_a_notice_beside_the_file_locks() {
     assert!(
         file_part(&body).contains("Locked by Bob#5678 · "),
         "the locks read still show: {body}"
-    );
-}
-
-#[tokio::test]
-async fn without_a_fork_point_the_files_page_leaves_the_revision_count_out() {
-    let f = setup().await;
-    f.chain(1, 5);
-    f.source(5, None);
-    let (status, body) = f.files().await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(
-        body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#),
-        "{body}"
-    );
-    let tabs = tabs(&body);
-    assert!(tabs.contains("/revisions\">Revisions</a>"), "{tabs}");
-    assert!(
-        tabs.contains(r#"Files changed <span class="count">1</span></a>"#),
-        "{tabs}"
-    );
-    assert!(
-        f.lore.state.lock().unwrap().histories.is_empty(),
-        "no fork point, no walk"
     );
 }
 

@@ -273,6 +273,81 @@ async fn an_ancestor_named_by_the_second_read_of_a_merge_diff_fails_it() {
     assert_eq!(merge.diff.changes.len(), 1, "mergeability keeps the first read");
 }
 
+#[tokio::test]
+async fn a_merge_base_is_the_header_s_or_the_older_of_two_revisions_one_of_which_holds_the_other() {
+    let fake = FakeLore::default();
+    let lore = lore_at(fake.serve(None).await);
+    for (target, source, base, met) in [(5, 4, Some("b"), "b"), (2, 4, None, "t"), (7, 4, None, "s")] {
+        let header = diff_header((sig("t"), target), (sig("s"), source), base.map(sig));
+        let answer = vec![header, change("theirs")];
+        let heads = (sig("t").to_vec(), sig("s").to_vec());
+        fake.state.lock().unwrap().diffs.insert(heads, answer);
+        let read = lore.merge_base(&REPO, TOKEN, sig("t"), sig("s")).await.unwrap();
+        assert_eq!(read, Some(sig(met)));
+    }
+    let asked = fake.seen().len();
+    let same = lore.merge_base(&REPO, TOKEN, sig("s"), sig("s")).await.unwrap();
+    assert_eq!(
+        (same, fake.seen().len()),
+        (Some(sig("s")), asked),
+        "equal heads ask nothing"
+    );
+    for (code, none) in [(tonic::Code::FailedPrecondition, true), (tonic::Code::Internal, false)] {
+        fake.state.lock().unwrap().refuse_diff_from = Some((sig("t").to_vec(), code));
+        let read = lore.merge_base(&REPO, TOKEN, sig("t"), sig("s")).await;
+        assert_eq!(matches!(read, Ok(None)), none, "{code:?}: {read:?}");
+    }
+}
+
+/// The script names each head after what was pushed: `SOURCE` and `TARGET` left `FORK`, `MERGED` is `SOURCE` with
+/// `TARGET` merged in and `MERGED_TWICE` with `TARGET_LATER` too, `LANDED` merges that into the target; `GONE` left
+/// `FORK` on a branch archived since.
+#[tokio::test]
+#[ignore = "needs a real loreserver: scripts/lore-live-test/loreserver.sh portal-merges starts one and runs this"]
+async fn a_real_loreserver_names_the_target_head_merged_into_a_source_as_their_merge_base() {
+    let var = |name: &str| {
+        std::env::var(name)
+            .unwrap_or_else(|_| panic!("{name} is unset: run scripts/lore-live-test/loreserver.sh portal-merges"))
+    };
+    let head = |name: &str| Bytes::from(crate::pages_history::unhex(&var(&format!("LORE_TEST_{name}"))).unwrap());
+    let lore = Lore::new(&var("LORE_TEST_URL").parse().unwrap(), None, Timeouts::DEFAULT).unwrap();
+    let repository = RepositoryId::parse(&var("LORE_TEST_REPOSITORY_ID")).unwrap();
+    let token = var("LORE_TEST_READ_TOKEN");
+    for (target, source, base) in [
+        ("FORK", "SOURCE", "FORK"),
+        ("TARGET", "SOURCE", "FORK"),
+        ("TARGET", "MERGED", "TARGET"),
+        ("TARGET_LATER", "MERGED", "TARGET"),
+        ("TARGET_LATER", "MERGED_TWICE", "TARGET_LATER"),
+        ("LANDED", "MERGED_TWICE", "MERGED_TWICE"),
+        ("TARGET", "FORK", "FORK"),
+        ("TARGET_LATER", "GONE", "FORK"),
+    ] {
+        let read = lore.merge_base(&repository, &token, head(target), head(source)).await;
+        assert_eq!(read.unwrap(), Some(head(base)), "{target} and {source}");
+    }
+    let paths = async |from: &str, to: &str| {
+        let (from, to) = (RevisionRef::Signature(head(from)), RevisionRef::Signature(head(to)));
+        let diff = lore.diff(&repository, &token, from, to).await.unwrap();
+        let files = diff.changes.iter().filter(|c| c.node_type() == NodeType::File);
+        let mut paths: Vec<_> = files.map(|c| c.path.clone()).collect();
+        paths.sort();
+        paths
+    };
+    let (a, b) = ("Content/Maps/a.umap", "Content/Maps/b.umap");
+    assert_eq!(
+        paths("FORK", "MERGED").await,
+        [a, "Texts/one.txt"],
+        "the target's file too"
+    );
+    assert_eq!(paths("TARGET", "MERGED").await, [a]);
+    assert_eq!(paths("TARGET_LATER", "MERGED_TWICE").await, [a, b]);
+    assert_eq!(paths("FORK", "GONE").await, ["Texts/two.txt"]);
+    let landed = RevisionRef::Signature(head("LANDED"));
+    let landed = lore.revision(&repository, &token, landed).await.unwrap();
+    assert_eq!(landed.parent_self.unwrap().signature, head("TARGET_LATER"));
+}
+
 fn change(path: &str) -> RevisionDiffResponse {
     RevisionDiffResponse {
         payload: Some(Payload::Change(DiffChange {

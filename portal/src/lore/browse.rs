@@ -266,6 +266,11 @@ impl<'a> Repo<'a> {
         Ok(self.lore.diff(&self.id, &self.token, from, to).await?)
     }
 
+    /// See [`Lore::merge_base`].
+    pub(crate) async fn merge_base(&self, target: Bytes, source: Bytes) -> Result<Option<Bytes>, BrowseError> {
+        Ok(self.lore.merge_base(&self.id, &self.token, target, source).await?)
+    }
+
     /// See [`Lore::merge_diff`].
     pub(crate) async fn merge_diff(&self, target: Bytes, source: Bytes) -> Result<MergeDiff, BrowseError> {
         Ok(self.lore.merge_diff(&self.id, &self.token, target, source).await?)
