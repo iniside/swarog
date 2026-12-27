@@ -9,7 +9,7 @@ fn main() -> ExitCode {
         let result = verifyctl::runner::workspace_root()
             .and_then(|root| verifyctl::locked_test::run(&root, &cargo_args, &verifyctl::runner::run_id()));
         return match result {
-            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Ok(code) => ExitCode::from(verifyctl::locked_test::exit_byte(code)),
             Err(error) => {
                 eprintln!("verifyctl: orchestration error: {error:#}");
                 ExitCode::from(verifyctl::Exit::Orchestration as u8)

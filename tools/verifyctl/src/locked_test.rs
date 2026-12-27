@@ -149,6 +149,12 @@ fn sleep_unless_interrupted(total: Duration) {
     }
 }
 
+/// The exit code this process ends with for cargo's `code`. One that does not fit a byte is a failure: Windows
+/// reports a crash as a negative number, which must never end as `0`.
+pub fn exit_byte(code: i32) -> u8 {
+    u8::try_from(code).unwrap_or(crate::Exit::Failed as u8)
+}
+
 /// Runs cargo as an owned child (its process tree dies with verifyctl) and returns its exit
 /// code; on Ctrl-C it stops the tree and returns the interrupted exit.
 fn cargo_child(cargo: &Path, root: &Path, env: &BTreeMap<OsString, OsString>, args: Vec<OsString>) -> Result<i32> {
@@ -259,6 +265,15 @@ mod tests {
         assert_eq!(parse(&argv(&["test"])), Some(vec![]));
         assert_eq!(parse(&argv(&["--fast"])), None);
         assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
+    fn a_crash_never_ends_as_success() {
+        assert_eq!(exit_byte(0), 0);
+        assert_eq!(exit_byte(101), 101);
+        // STATUS_STACK_OVERFLOW, as Windows reports it.
+        assert_eq!(exit_byte(0xC000_00FD_u32 as i32), 1);
+        assert_eq!(exit_byte(256), 1);
     }
 
     #[test]
