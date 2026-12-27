@@ -90,6 +90,9 @@ pub struct Refusal {
 pub enum Reason {
     /// A name of the path is empty, reserved or one Lore does not take.
     Name,
+    /// The change would add this name, which Windows cannot hold: a device's such as `CON` or `nul.txt`, or one with a
+    /// control character or any of `< > : " | ? *`. A dot or a space at the end and a `\` are a [`Reason::Name`].
+    Windows(String),
     /// The path is a link to another repository or lies under one.
     Link,
     /// There is no such file.
@@ -270,6 +273,9 @@ impl Repository {
                 (id, node, contents)
             }
             (Action::Add(contents), Place::Free(mut folder, mut known)) => {
+                if let Some(name) = names[known..].iter().find(|name| !windows_holds(name)) {
+                    return Err(Placing::Refused(Reason::Windows((*name).to_owned())));
+                }
                 if !fits(contents, None) {
                     return Err(Placing::Refused(Reason::Content));
                 }
@@ -356,6 +362,19 @@ impl Repository {
             .map_err(|e| failure!(self, "a file's content", e))?;
         Ok((written, bytes.len() as u64))
     }
+}
+
+/// Whether Windows can hold a file called `name`, which Lore takes: it refuses a dot or a space at the end and `\` itself.
+fn windows_holds(name: &str) -> bool {
+    const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    if name.contains(|c: char| c.is_control() || r#"<>:"|?*"#.contains(c)) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    // Windows takes the superscripts for digits too.
+    let port = ["COM", "LPT"].iter().find_map(|port| stem.strip_prefix(port));
+    let port = port.is_some_and(|rest| rest.chars().count() == 1 && rest.contains(|c| "123456789¹²³".contains(c)));
+    !port && !DEVICES.contains(&stem.as_str())
 }
 
 fn address(hash: [u8; 32], context: Context) -> Address {

@@ -418,7 +418,8 @@ unique index); while it is open, closing the request is Conflict "a merge is run
   revision loreserver answered. After any other answer the target's history decides.
 - The proof is the pushed revision itself, for a merge and a squash alike: loreserver v0.16.0 renumbers and re-signs a pushed revision
   only when its number is not one above the higher of its parents, which `loreclient` checks before it sends one
-  (`check_push` in `core/loreclient/src/push.rs`), so it is stored under the signature it was built with. A push names the target
+  (`check_push` in `core/loreclient/src/push.rs`), so it is stored under the signature it was built with. A revision built for
+  another branch is refused there too, since two branches can have one head. A push names the target
   head it was built on, so once the head is another one and its whole history lacks the revision, it can never land.
 - The review worker settles what is left open, at the earliest 10 s after the row was written and then every 10 s. It has no token
   and pushes nothing: it reads the target's head and asks `merged_heads` whether the history from it holds the revision. If so, the merge is

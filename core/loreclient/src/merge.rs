@@ -200,7 +200,7 @@ impl Repository {
         let tracker = Arc::new(StoreRequestTracker::default());
         let new: Vec<Address> = collect_new_fragments(lore.clone(), onto, built, true, tracker)
             .await
-            .map_err(|e| failure!(self, "what the merge adds", e))?;
+            .map_err(|e| failure!(self, "what the revision adds", e))?;
         let caller = self.context.globals().correlation_id.as_str();
         let opening = async { lore.remote().await?.unpinned_session_pool(lore.id, caller).await };
         let sessions = opening.await.map_err(|e| error(e, &self.token))?;
@@ -215,7 +215,7 @@ impl Repository {
                 .try_for_each_concurrent(UPLOADS_AT_ONCE, async |address| {
                     let (fragment, payload) = immutable::load_raw_store_retry(lore.immutable_store(), lore.id, address)
                         .await
-                        .map_err(|e| failure!(self, "what the merge adds", e))?;
+                        .map_err(|e| failure!(self, "what the revision adds", e))?;
                     immutable::store_raw_remote_retry(sessions.pick(), address, fragment, Some(payload))
                         .await
                         .map_err(|e| failure!(self, "the upload", e))

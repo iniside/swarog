@@ -86,7 +86,7 @@ TypeScript sources with their own pinned packages; the portal ships the built fi
   the refusal messages `modules/lorehub/src/archive.rs` reads and the diffs `touched.rs` beside it reads. `loreserver.sh portal` runs the portal's test instead
   (`portal/src/lore/transfer_tests.rs`): a file of 1.2 GB downloaded and compared, with a pause of a minute in it.
   `loreserver.sh portal-merges` runs the merge base test of `portal/src/lore/history_tests.rs`: targets merged into a source once and twice.
-  `loreserver.sh loreclient` runs `core/loreclient/src/live_tests.rs`, `live_squash_tests.rs`, `live_update_tests.rs` and `live_change_tests.rs`: merges, squashes, updates of a branch and changed files built and pushed in memory, compared with the
+  `loreserver.sh loreclient` runs `core/loreclient/src/live_tests.rs`, `live_squash_tests.rs`, `live_update_tests.rs`, `live_change_tests.rs` and `live_branch_tests.rs`: merges, squashes, updates of a branch, changed files and new branches made in memory and pushed, compared with the
   `lore` CLI's own. `loreserver.sh loreclient-measure` prints the memory and threads of 240 merges in a release build.
 
 ## Fixture isolation on the shared database

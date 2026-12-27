@@ -21,6 +21,7 @@
 
 mod change;
 mod compare;
+mod create;
 mod merge;
 mod push;
 
@@ -46,6 +47,7 @@ use lore_storage::{ImmutableStore, LocalMutableStoreError};
 use lore_transport::{Connection, ProtocolError, Revision};
 
 pub use change::{Action, Change, ChangeError, Contents, FileChange, Reason, Refusal};
+pub use create::{CreateError, NewBranch};
 pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
 pub use push::{Landed, Lock, Push, PushError, PushRefusal};
 
@@ -370,6 +372,10 @@ mod live_squash_tests;
 #[cfg(test)]
 #[path = "live_change_tests.rs"]
 mod live_change_tests;
+
+#[cfg(test)]
+#[path = "live_branch_tests.rs"]
+mod live_branch_tests;
 
 #[cfg(test)]
 #[path = "live_update_tests.rs"]

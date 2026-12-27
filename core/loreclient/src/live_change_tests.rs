@@ -1,30 +1,16 @@
 //! Files changed in memory and pushed to a stock loreserver: `scripts/lore-live-test/loreserver.sh loreclient`.
 //! The `lore` CLI makes the revisions ours are compared with.
 
-use lore_revision::node::{Node, NodeFileMode, ROOT_NODE};
+use lore_base::types::Address;
+use lore_revision::node::{Node, NodeFileMode, NodeFlags, ROOT_NODE};
 use lore_revision::state::Content;
 use lore_storage::hash::hash_string;
 
 use super::live_support::*;
 use super::*;
 
-fn add(path: &str, bytes: impl AsRef<[u8]>) -> FileChange {
-    file(path, Action::Add(Contents::Bytes(bytes.as_ref().to_vec())))
-}
-
-fn replace(path: &str, bytes: impl AsRef<[u8]>) -> FileChange {
-    file(path, Action::Replace(Contents::Bytes(bytes.as_ref().to_vec())))
-}
-
 fn delete(path: &str) -> FileChange {
     file(path, Action::Delete)
-}
-
-fn file(path: &str, action: Action) -> FileChange {
-    FileChange {
-        path: path.to_owned(),
-        action,
-    }
 }
 
 /// The content of `node` as one that is stored already.
@@ -37,35 +23,22 @@ fn stored(node: &Node) -> Contents {
 }
 
 async fn change_of(repository: &Repository, branch: &str, files: Vec<FileChange>) -> Change {
-    Change {
-        branch: repository.branch_head(branch).await.expect("branch"),
-        person: "writer".to_owned(),
-        message: "changed".to_owned(),
-        files,
-    }
+    change_on(repository.branch_head(branch).await.expect("branch"), files)
 }
 
 /// Pushes what was built, and fails when loreserver stores it as another revision.
-async fn push(repository: &Repository, change: &Change, built: &Built) -> Result<(), String> {
-    let sending = async {
-        let remote = repository.remote_revisions().await.expect("remote");
-        let (branch, revision) = (change.branch.id.into(), built.revision.into());
-        remote.branch_push(branch, revision, false, false).await
-    };
-    let answer = LORE_CONTEXT.scope(repository.context.clone(), Box::pin(sending)).await;
-    let answer = answer.map_err(|e| e.to_string())?;
-    if answer.revision_number == 0 {
-        return Err("the head is no parent of the revision".to_owned());
-    }
-    let landed: [u8; 32] = answer.revision.into();
-    assert_eq!((landed, answer.revision_number), (built.revision, built.number));
-    Ok(())
+async fn push(repository: &Repository, change: &Change, built: &Built) {
+    let landed = repository
+        .push_change(&push_change_of(change, built))
+        .await
+        .expect("push");
+    assert_eq!((landed.revision, landed.number), (built.revision, built.number));
 }
 
 async fn land(repository: &Repository, branch: &str, files: Vec<FileChange>) -> Built {
     let change = change_of(repository, branch, files).await;
     let built = repository.build_change(&change).await.expect("build");
-    push(repository, &change, &built).await.expect("push");
+    push(repository, &change, &built).await;
     assert_eq!(repository.branch_head(branch).await.expect("head").head, built.revision);
     built
 }
@@ -260,6 +233,8 @@ async fn a_real_loreserver_change_names_every_refusal() {
         (add("../x", "x"), Reason::Name),
         (add("Docs\\x", "x"), Reason::Name),
         (add("trailing.", "x"), Reason::Name),
+        (add("trailing ", "x"), Reason::Name),
+        (add("a:b", "x"), Reason::Name),
         (add(&long, "x"), Reason::Name),
         (add("Lib/new.txt", "x"), Reason::Link),
         (replace("Lib/lib.txt", "x"), Reason::Link),
@@ -337,7 +312,10 @@ async fn a_real_loreserver_change_names_every_refusal() {
     };
     let change = change_of(&repository, "main", vec![file("absent.txt", Action::Add(absent))]).await;
     let built = repository.build_change(&change).await;
-    assert!(matches!(built, Err(ChangeError::Failed(_))), "{built:?}");
+    let Err(ChangeError::Failed(e)) = built else {
+        panic!("{built:?}");
+    };
+    assert!(!e.to_string().contains("merge"), "{e}");
     assert_eq!(repository.branch_head("main").await.expect("head"), before);
 
     // A file that stays as it is does not hold up the others.
@@ -348,6 +326,95 @@ async fn a_real_loreserver_change_names_every_refusal() {
     )
     .await;
     assert_eq!(built.paths, ["b.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a real loreserver"]
+async fn a_real_loreserver_change_adds_no_name_windows_cannot_hold() {
+    let live = Live::new("windows-names");
+    live.write("a.txt", "a\n");
+    live.save("base");
+    let repository = live.open("writer", WRITE).await;
+    let names = [
+        "CON",
+        "nul",
+        "Aux.txt",
+        "prn.tar.gz",
+        "com1",
+        "LPT9.log",
+        "COM\u{b9}",
+        "NUL .txt",
+        "conout$",
+        "a<b",
+        "a>b",
+        "ab:c",
+        "a\"b",
+        "a|b",
+        "a?b",
+        "a*b",
+        "a\tb",
+        "a\u{7f}",
+    ];
+    let folders: Vec<String> = names.iter().map(|name| format!("{name}/x")).collect();
+    let paths = || names.iter().copied().chain(folders.iter().map(String::as_str));
+    let change = change_of(&repository, "main", paths().map(|path| add(path, "x")).collect()).await;
+    let Err(ChangeError::Refused(refused)) = repository.build_change(&change).await else {
+        panic!("not refused");
+    };
+    let expected: Vec<Refusal> = paths()
+        .map(|path| refusal(path, Reason::Windows(path.trim_end_matches("/x").to_owned())))
+        .collect();
+    assert_eq!(refused, expected);
+
+    let near = [
+        "CONSOLE",
+        "com",
+        "com10",
+        "COM0x",
+        "null.txt",
+        "a.con",
+        ".hidden",
+        "ä ö.txt",
+    ];
+    let files: Vec<FileChange> = near.iter().map(|name| add(name, "x")).collect();
+    let mut built = land(&repository, "main", files).await;
+    built.paths.sort();
+    let mut near = near.to_vec();
+    near.sort_unstable();
+    assert_eq!(built.paths, near);
+
+    // Such a name that is there already can be changed, deleted and added into.
+    let change = change_of(&repository, "main", vec![]).await;
+    let naming = async {
+        let tree = repository.state(change.branch.head.into()).await.expect("revision");
+        let folder = Node {
+            name_hash: hash_string("aux"),
+            ..Default::default()
+        };
+        let added = tree.node_add_staged(repository.lore.clone(), ROOT_NODE, folder, "aux");
+        let folder = added.await.expect("folder");
+        let node = Node {
+            name_hash: hash_string("nul.txt"),
+            flags: NodeFlags::File.bits(),
+            address: Address {
+                hash: Hash::default(),
+                context: [9; 16].into(),
+            },
+            ..Default::default()
+        };
+        let added = tree.node_add_staged(repository.lore.clone(), folder, node, "nul.txt");
+        added.await.expect("file");
+        repository.commit_tree(&change, tree, vec![]).await
+    };
+    let named = LORE_CONTEXT.scope(repository.context.clone(), Box::pin(naming)).await;
+    push(&repository, &change, &named.expect("commit")).await;
+    land(
+        &repository,
+        "main",
+        vec![replace("aux/nul.txt", "x"), add("aux/fine.txt", "x")],
+    )
+    .await;
+    land(&repository, "main", vec![delete("aux/nul.txt")]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -381,7 +448,7 @@ async fn a_real_loreserver_change_keeps_the_id_and_the_executable_bit() {
     };
     let marked = LORE_CONTEXT.scope(repository.context.clone(), Box::pin(marking)).await;
     let marked = marked.expect("commit");
-    push(&repository, &change, &marked).await.expect("push");
+    push(&repository, &change, &marked).await;
     let before = node_at(&repository, marked.revision, "Tools/run.sh").await;
     assert_eq!(before.mode, NodeFileMode::Executable.bits());
 
@@ -412,10 +479,21 @@ async fn a_real_loreserver_change_loses_to_another_on_the_same_head() {
     let first = repository.build_change(&one).await.expect("build one");
     let second = repository.build_change(&two).await.expect("build two");
     assert_eq!((first.onto, first.number), (second.onto, second.number));
-    push(&repository, &one, &first).await.expect("push one");
-    push(&repository, &two, &second).await.expect_err("the head has moved");
-    assert_eq!(repository.branch_head("main").await.expect("head").head, first.revision);
-    land(&repository, "main", two.files).await;
+    // Sent at once and past our own look at the head, so loreserver alone decides.
+    let (one, other) = (push_change_of(&one, &first), push_change_of(&two, &second));
+    let answers = tokio::join!(repository.send_push_scoped(&one), repository.send_push_scoped(&other));
+    let landed = match answers {
+        (Ok(landed), Err(PushError::Refused(PushRefusal::Moved)))
+        | (Err(PushError::Refused(PushRefusal::Moved)), Ok(landed)) => landed,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        repository.branch_head("main").await.expect("head").head,
+        landed.revision
+    );
+    // The one that lost is made again on the new head.
+    let files = vec![add("c.txt", "three\n")];
+    land(&repository, "main", files).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -174,6 +174,43 @@ pub(crate) fn push_of(merge: &Merge, built: &Built) -> Push {
     }
 }
 
+pub(crate) fn add(path: &str, bytes: impl AsRef<[u8]>) -> FileChange {
+    file(path, Action::Add(Contents::Bytes(bytes.as_ref().to_vec())))
+}
+
+pub(crate) fn replace(path: &str, bytes: impl AsRef<[u8]>) -> FileChange {
+    file(path, Action::Replace(Contents::Bytes(bytes.as_ref().to_vec())))
+}
+
+pub(crate) fn file(path: &str, action: Action) -> FileChange {
+    FileChange {
+        path: path.to_owned(),
+        action,
+    }
+}
+
+pub(crate) fn change_on(branch: Branch, files: Vec<FileChange>) -> Change {
+    Change {
+        branch,
+        person: "writer".to_owned(),
+        message: "changed".to_owned(),
+        files,
+    }
+}
+
+pub(crate) fn push_change_of(change: &Change, built: &Built) -> Push {
+    Push {
+        source_branch: None,
+        target_branch: change.branch.id,
+        revision: built.revision,
+        onto: built.onto,
+        squash_of: None,
+        person: change.person.clone(),
+        start_by: tokio::time::Instant::now() + Duration::from_secs(30),
+        answer_within: Duration::from_secs(30),
+    }
+}
+
 /// What a revision is but for the time and branch it was made: its parents, number, metadata and
 /// every node with its content, identity, mode, metadata and history, and the links.
 pub(crate) async fn picture(repository: &Repository, revision: [u8; 32]) -> Vec<String> {
