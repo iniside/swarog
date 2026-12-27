@@ -12,6 +12,9 @@
           {%- else %}
           <button class="btn sm" type="button" disabled title="The portal cannot read this file; fetch it with the Lore CLI.">Download</button>
           {%- endif %}
+          {%- if delete %}
+          <a class="btn sm danger-ghost" href="{{ delete }}">Delete</a>
+          {%- endif %}
         </div>
       {%- set model = media and media.kind == "model" %}
       <div class="{% if model %}stack{% else %}grid g-21{% endif %}">

@@ -905,7 +905,7 @@ async fn folder_page(
         let about = folder
             .is_empty()
             .then(|| About::root(&opened.listed, &repo, &tree, &history, &names).with_languages(languages));
-        let page = pages::files(FolderInput {
+        let mut page = pages::files(FolderInput {
             about,
             user: signed_in(portal, session).await,
             repo,
@@ -917,6 +917,7 @@ async fn folder_page(
             names: &names,
             now_ms: now_ms(),
         });
+        page.new_file = edit::new_file(&opened, session, folder);
         Ok(Built::Files(
             if folder.is_empty() {
                 "repo-files.html"

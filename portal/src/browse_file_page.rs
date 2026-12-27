@@ -86,7 +86,9 @@ pub(super) async fn file(
             Ok(text) => {
                 let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
                 let edit = edit::offered(&opened, session.as_deref()) && edit::editable(&text).is_ok();
-                return Ok(Built::Text(pages::file_text(input, &text, changed, edit)));
+                let mut page = pages::file_text(input, &text, changed, edit);
+                page.delete = edit::delete(&opened, session.as_deref(), &path);
+                return Ok(Built::Text(page));
             }
             Err(asset) => asset,
         };
@@ -113,7 +115,9 @@ pub(super) async fn file(
                 })
             }
         };
-        Ok(Built::Asset(pages::file_asset(input, asset, lock)))
+        let mut page = pages::file_asset(input, asset, lock);
+        page.delete = edit::delete(&opened, session.as_deref(), &path);
+        Ok(Built::Asset(page))
     }
     .await;
     answer(&portal, session.as_deref(), built).await

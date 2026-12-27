@@ -109,6 +109,7 @@ use axum::{middleware, Router};
 
 use crate::auth::public::PublicTokens;
 use crate::auth::{Issuer, Timeouts};
+use crate::browse_pages::edit::LoneForms;
 use crate::browse_pages::transfer::{self, Found, MAX_ADDRESSES};
 use crate::config::Config;
 use crate::connection::{Connections, Peer};
@@ -135,6 +136,7 @@ pub(crate) struct Portal {
     pub(crate) anonymous_limiter: Limiter,
     /// Its own buckets, so the pictures of a page never spend the page limit.
     pub(crate) media_limiter: Limiter,
+    pub(crate) lone_forms: LoneForms,
     pub(crate) logins: Capped<PreLogin>,
     pub(crate) sessions: Capped<Arc<Session>>,
     pub(crate) public_tokens: PublicTokens,
@@ -162,6 +164,7 @@ impl Portal {
             login_limiter: Limiter::login(),
             anonymous_limiter: Limiter::login(),
             media_limiter: Limiter::media(),
+            lone_forms: LoneForms::default(),
             logins: Capped::new(MAX_LOGINS),
             sessions: Capped::new(MAX_SESSIONS),
             public_tokens: PublicTokens::default(),
@@ -462,7 +465,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(
             counted(browse_pages::edit::routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
-                auth::routes::require_session,
+                auth::routes::require_session_or_form,
             )),
         )
         .merge(locks_public)

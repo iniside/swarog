@@ -76,6 +76,7 @@ const PATHS: &[(&str, &str)] = &[
     ("review/merge-requests/{}/ask-owners", "review.askOwners"),
     ("review/merge-requests/{}/merge", "review.mergeNow"),
     ("review/merge-requests/{}/update", "review.updateBranch"),
+    ("review/changes", "review.proposeChange"),
     ("review/merge-requests/{}/comments", "review.comment"),
     ("review/merge-requests/{}/resolve", "review.resolve"),
     ("review/merge-requests/{}/review", "review.review"),

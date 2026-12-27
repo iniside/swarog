@@ -29,6 +29,9 @@
           {%- if edit %}
           <a class="btn sm" href="{{ edit }}">Edit</a>
           {%- endif %}
+          {%- if delete %}
+          <a class="btn sm danger-ghost" href="{{ delete }}">Delete</a>
+          {%- endif %}
         </div>
         <div class="panel-body flush" style="overflow: hidden">
           <table class="cv" aria-label="File contents">

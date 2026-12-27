@@ -1,6 +1,7 @@
 //! The sign-in and sign-out routes, and the layers that keep a session's login fresh: one sends a
 //! request without a live session to `/login`, the other serves it as an anonymous visitor.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::header::{RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
+use axum::response::{AppendHeaders, Html, IntoResponse, IntoResponseParts, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use axum_extra::extract::CookieJar;
@@ -273,28 +274,119 @@ async fn to_login(request: Request) -> Response {
 pub(crate) async fn require_session(
     State(portal): State<Arc<Portal>>,
     jar: CookieJar,
+    request: Request,
+    next: Next,
+) -> Response {
+    match admit(&portal, None, jar, request).await {
+        Admitted::Goes(request) | Admitted::Ended(request) => next.run(request).await,
+        Admitted::Answered(response) => response,
+    }
+}
+
+/// Who sent the form of a request that passed [`require_session_or_form`].
+#[derive(Clone)]
+pub(crate) struct FormSender {
+    /// The browser says that a page of the portal sent it.
+    pub(crate) own_page: bool,
+    /// The session whose login could not be renewed now.
+    pub(crate) waiting: Option<Arc<Session>>,
+}
+
+/// [`require_session`] of pages with much typed text in their forms: a form a page of the portal sent goes on without
+/// a live session, with `None::<Arc<Session>>` and [`FormSender`] in its extensions, so that the text is shown again.
+/// It counts against the anonymous limit.
+pub(crate) async fn require_session_or_form(
+    State(portal): State<Arc<Portal>>,
+    Extension(Visitor(client)): Extension<Visitor>,
+    jar: CookieJar,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let now = Instant::now();
-    let Some(id) = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()) else {
-        return to_login(request).await;
+    let mut form = None;
+    if request.method() == Method::POST {
+        let site = request.headers().get("sec-fetch-site");
+        let own_page = site.is_some_and(|site| site.as_bytes() == b"same-origin");
+        form = own_page.then_some(client);
+        request.extensions_mut().insert(FormSender {
+            own_page,
+            waiting: None,
+        });
+    }
+    match admit(&portal, form, jar, request).await {
+        Admitted::Goes(request) => next.run(request).await,
+        Admitted::Ended(request) => (signed_out(&portal), next.run(request).await).into_response(),
+        Admitted::Answered(response) => response,
+    }
+}
+
+/// What becomes of a request to a page behind a session. The page runs outside of [`admit`], whose frame would
+/// otherwise lie under every page's.
+enum Admitted {
+    Goes(Request),
+    /// Goes on as a form without a session, whose cookie is to be cleared.
+    Ended(Request),
+    Answered(Response),
+}
+
+/// Puts the live session of `request` into its extensions. Without one, a form from the client `form` goes on as
+/// [`require_session_or_form`] says, and any other request is answered.
+async fn admit(portal: &Portal, form: Option<IpAddr>, jar: CookieJar, mut request: Request) -> Admitted {
+    let id = jar.get(SESSION_COOKIE).map(|c| c.value().to_string());
+    let live = id.and_then(|id| portal.sessions.get(&id, Instant::now()).map(|session| (id, session)));
+    let Some((id, session)) = live else {
+        return match form {
+            Some(client) => typed(portal, client, None, request).map_or_else(Admitted::Answered, Admitted::Goes),
+            None => Admitted::Answered(to_login(request).await),
+        };
     };
-    let Some(session) = portal.sessions.get(&id, now) else {
-        return to_login(request).await;
-    };
-    match keep_fresh(&portal, &id, &session, Instant::now).await {
-        Fresh::Ready => {
+    match (keep_fresh(portal, &id, &session, Instant::now).await, form) {
+        (Fresh::Ready, _) => {
             request.extensions_mut().insert(Some(session.clone()));
             request.extensions_mut().insert(session);
-            next.run(request).await
+            Admitted::Goes(request)
         }
-        Fresh::Ended => {
-            let clear = AppendHeaders([(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)))]);
-            (clear, to_login(request).await).into_response()
+        (Fresh::Ended, Some(client)) => match typed(portal, client, None, request) {
+            Ok(request) => Admitted::Ended(request),
+            Err(refused) => Admitted::Answered((signed_out(portal), refused).into_response()),
+        },
+        (Fresh::Ended, None) => Admitted::Answered((signed_out(portal), to_login(request).await).into_response()),
+        (Fresh::Unavailable(error), Some(client)) => {
+            tracing::warn!("a form came with a login that was not renewed: {error}");
+            typed(portal, client, Some(session), request).map_or_else(Admitted::Answered, Admitted::Goes)
         }
-        Fresh::Unavailable(error) => failed(&portal, &error, &return_page(request).await),
+        (Fresh::Unavailable(error), None) => Admitted::Answered(failed(portal, &error, &return_page(request).await)),
     }
+}
+
+/// Clears the cookie of a session that ended.
+fn signed_out(portal: &Portal) -> impl IntoResponseParts {
+    AppendHeaders([(SET_COOKIE, cookie(portal, SESSION_COOKIE, "", Some(0)))])
+}
+
+/// `request` as a form without a session.
+#[allow(clippy::result_large_err)]
+fn typed(
+    portal: &Portal,
+    client: IpAddr,
+    waiting: Option<Arc<Session>>,
+    mut request: Request,
+) -> Result<Request, Response> {
+    if !portal.anonymous_limiter.allow(client, Instant::now()) {
+        tracing::warn!("a form without a session refused: {client} is over its limit");
+        return Err(over_limit());
+    }
+    request.extensions_mut().insert(FormSender {
+        own_page: true,
+        waiting,
+    });
+    request.extensions_mut().insert(None::<Arc<Session>>);
+    Ok(request)
+}
+
+fn over_limit() -> Response {
+    let retry = AppendHeaders([(RETRY_AFTER, HeaderValue::from_static("1"))]);
+    let message = "Too many requests from your address. Wait a moment.";
+    (StatusCode::TOO_MANY_REQUESTS, retry, message).into_response()
 }
 
 /// Passes a request with a live session on as [`require_session`] does; any other goes on with
@@ -351,9 +443,7 @@ async fn optional(
         next.run(request).await
     } else {
         tracing::warn!("an anonymous page refused: {client} is over its limit");
-        let retry = AppendHeaders([(RETRY_AFTER, HeaderValue::from_static("1"))]);
-        let message = "Too many requests from your address. Wait a moment.";
-        (StatusCode::TOO_MANY_REQUESTS, retry, message).into_response()
+        over_limit()
     };
     if ended {
         response

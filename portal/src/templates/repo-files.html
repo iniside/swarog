@@ -8,6 +8,9 @@
             <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}{{ repo.on }}" style="color: var(--accent)">{{ repo.name }}</a></span>
             {%- endblock %}
             <span class="grow"></span>
+            {%- if new_file %}
+            <a class="btn sm" href="{{ new_file }}">New file</a>
+            {%- endif %}
             {%- block pathtools %}{% endblock %}
           </div>
           {%- if cut %}

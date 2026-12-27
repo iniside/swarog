@@ -13,43 +13,55 @@ use tonic::Code;
 use tower::ServiceExt as _;
 
 use crate::browse_pages::tests::{
-    anonymous_get, anonymous_portal, hex, lore, node_of, page, rooted, sig, signed_in_over, stored, typed, REPO,
+    anonymous_get, anonymous_portal, hex, lore, node_of, page, rooted, sig, stored, tuned, typed, REPO,
 };
+use crate::edit_action::{told_of, Kind, Outcome, Press};
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::FakeIssuer;
+use crate::gateway::changes::{Change, FileAction, NewBranch};
 use crate::limits::MAX_CHANGE_BYTES;
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::SCAN_BOUND;
 use crate::session::{Session, SESSION_COOKIE};
+use crate::Portal;
 
-const HEAD: [u8; 32] = [1; 32];
-const NEXT: [u8; 32] = [2; 32];
+pub(super) const HEAD: [u8; 32] = [1; 32];
+pub(super) const NEXT: [u8; 32] = [2; 32];
 
-struct Fixture {
-    app: Router,
-    cookie: String,
-    session: Arc<Session>,
-    lore: FakeLore,
-    gateway: FakeGateway,
-    _issuer: FakeIssuer,
+pub(super) struct Fixture {
+    pub(super) app: Router,
+    pub(super) cookie: String,
+    pub(super) session: Arc<Session>,
+    pub(super) lore: FakeLore,
+    pub(super) gateway: FakeGateway,
+    pub(super) issuer: FakeIssuer,
 }
 
 /// A writer of a repository whose `main` holds `a b.txt` with `content`.
-async fn fixture(content: &[u8]) -> Fixture {
+pub(super) async fn fixture(content: &[u8]) -> Fixture {
+    fixture_with(content, |_| ()).await
+}
+
+/// [`fixture`] with `tune` applied to the portal before it serves.
+pub(super) async fn fixture_with(content: &[u8], tune: impl FnOnce(&mut Portal)) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let lore = lore(Vec::new());
     let file = stored(&lore, "a b.txt", content);
     let lore = rooted(lore, vec![file]);
     let gateway = FakeGateway::over(&lore);
     gateway.state.lock().unwrap().actions = Some(vec!["read".to_string(), "write".to_string()]);
-    let (app, cookie, session) = signed_in_over(&issuer, &lore, &gateway, SCAN_BOUND).await;
+    let (app, cookie, session) = tuned(&issuer, &lore, &gateway, |portal| {
+        portal.lore.scan_bound = SCAN_BOUND;
+        tune(portal);
+    })
+    .await;
     Fixture {
         app,
         cookie,
         session,
         lore,
         gateway,
-        _issuer: issuer,
+        issuer,
     }
 }
 
@@ -58,12 +70,12 @@ fn path(route: &str) -> String {
 }
 
 /// `text` as a form field.
-fn field(text: &str) -> String {
+pub(super) fn field(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
 /// The text a browser has in the text area of `body`: without the first line end, line ends as LF, references read.
-fn area(body: &str) -> String {
+pub(super) fn area(body: &str) -> String {
     let start = body.find("<textarea").unwrap_or_else(|| panic!("no text area: {body}"));
     let start = start + body[start..].find('>').unwrap() + 1;
     let inner = &body[start..start + body[start..].find("</textarea>").unwrap()];
@@ -85,7 +97,7 @@ fn area(body: &str) -> String {
     text
 }
 
-fn input<'a>(body: &'a str, name: &str) -> &'a str {
+pub(super) fn input<'a>(body: &'a str, name: &str) -> &'a str {
     let start = body
         .find(&format!(r#"name="{name}""#))
         .unwrap_or_else(|| panic!("no {name}: {body}"));
@@ -100,10 +112,25 @@ impl Fixture {
         body
     }
 
-    async fn send(&self, path: &str, form: String) -> (StatusCode, Option<String>, String) {
-        let request = Request::post(path)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+    pub(super) async fn send(&self, path: &str, form: String) -> (StatusCode, Option<String>, String) {
+        self.send_as(Some(&self.cookie), false, path, form).await
+    }
+
+    /// Sends `form` with the cookie of a session, or none; `own_page` as a browser does from a page of the portal.
+    pub(super) async fn send_as(
+        &self,
+        cookie: Option<&str>,
+        own_page: bool,
+        path: &str,
+        form: String,
+    ) -> (StatusCode, Option<String>, String) {
+        let mut request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"));
+        }
+        if own_page {
+            request = request.header("sec-fetch-site", "same-origin");
+        }
         let response = self
             .app
             .clone()
@@ -120,7 +147,7 @@ impl Fixture {
     fn form(&self, head: &[u8], text: &str) -> String {
         let text = field(&text.replace('\n', "\r\n"));
         format!(
-            "csrf={}&head={}&message=Edit+it&text={text}",
+            "csrf={}&branch=main&where=here&head={}&message=Edit+it&text={text}",
             self.session.csrf,
             hex(head)
         )
@@ -130,7 +157,7 @@ impl Fixture {
         self.send(&path("edit"), self.form(&HEAD, text)).await
     }
 
-    fn answers(&self, status: StatusCode, answer: &str) {
+    pub(super) fn answers(&self, status: StatusCode, answer: &str) {
         self.gateway.state.lock().unwrap().commit_answer = Some((status, answer.to_string()));
     }
 
@@ -142,24 +169,24 @@ impl Fixture {
     }
 
     /// The branch gets a new head at which the file holds `content` once a change was sent.
-    fn moves(&self, content: &[u8]) {
+    pub(super) fn moves(&self, content: &[u8]) {
         let root = vec![stored(&self.lore, "a b.txt", content)];
         self.gateway.state.lock().unwrap().commit_moves = Some((Bytes::from_static(&NEXT), root));
     }
 
-    fn sent(&self) -> Vec<Value> {
+    pub(super) fn sent(&self) -> Vec<Value> {
         let calls = self.gateway.calls().into_iter();
         calls.filter(|c| c.path.ends_with("/changes")).map(|c| c.body).collect()
     }
 }
 
-fn content(sent: &Value) -> Vec<u8> {
+pub(super) fn content(sent: &Value) -> Vec<u8> {
     BASE64_STANDARD
         .decode(sent["files"][0]["content"].as_str().unwrap())
         .unwrap()
 }
 
-fn has(body: &str, texts: &[&str]) {
+pub(super) fn has(body: &str, texts: &[&str]) {
     for text in texts {
         assert!(body.contains(text), "{text} missing: {body}");
     }
@@ -321,8 +348,9 @@ async fn a_form_without_the_sessions_token_sends_nothing() {
     let f = fixture(b"one\n").await;
     f.answers(StatusCode::OK, r#"{"state":"committed"}"#);
     for csrf in ["", "csrf=wrong&"] {
-        let form = format!("{csrf}head={}&message=m&text=two", hex(&HEAD));
-        assert_eq!(f.send(&path("edit"), form).await.0, StatusCode::FORBIDDEN);
+        let form = format!("{csrf}branch=main&where=here&head={}&message=m&text=two", hex(&HEAD));
+        let (status, _, body) = f.send(&path("edit"), form).await;
+        assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, ""));
     }
     assert!(f.sent().is_empty());
 }
@@ -343,7 +371,7 @@ async fn what_the_portal_refuses_itself_keeps_the_text_and_sends_nothing() {
 
     let form = |head: &str, message: &str, text: &str| {
         let csrf = &f.session.csrf;
-        format!("csrf={csrf}&head={head}&message={message}&text={text}")
+        format!("csrf={csrf}&branch=main&where=here&head={head}&message={message}&text={text}")
     };
     let head = hex(&HEAD);
     let cases = [
@@ -394,26 +422,45 @@ async fn a_request_too_large_for_the_gateway_is_not_sent() {
     )
     .unwrap();
     let repository = crate::lore::RepositoryId::parse(REPO).unwrap();
-    let change = crate::gateway::changes::Replace {
+    let action = FileAction::Replace(vec![b'a'; MAX_CHANGE_BYTES]);
+    let change = Change {
         branch: "b",
         head: "h",
         message: "m",
         path: "p",
-        content: &vec![b'a'; MAX_CHANGE_BYTES],
+        action: &action,
+    };
+    let to = NewBranch {
+        id: "i",
+        name: "n",
+        target: "t",
+        title: "t",
+        description: "",
     };
     let token = "t".repeat(120_000);
-    let answer = gateway
-        .commit_replace("bearer", &repository, &change, &token)
-        .await
-        .unwrap();
+    let committed = gateway.commit_change("bearer", &repository, &change, &token).await;
+    let proposed = gateway
+        .propose_change("bearer", &repository, &change, &to, &token)
+        .await;
     assert!(f.sent().is_empty());
-    let why = super::Outcome::Refused(answer.refusal.unwrap());
-    let (status, told) = super::told_of(&why, "main", "p");
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    has(
-        &told.text[0].text,
-        &["the request that carries it is too large. Your text is kept."],
-    );
+    let why = [
+        Outcome::Refused(committed.unwrap().refusal.unwrap()),
+        Outcome::Proposed(proposed.unwrap().refusal.unwrap()),
+    ];
+    for why in why {
+        let press = Press {
+            kind: Kind::Edit,
+            path: "p",
+            on: "main",
+            to: None,
+        };
+        let (status, told) = told_of(&why, &press);
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        has(
+            &told.text[1].text,
+            &["the request that carries it is too large. Your text is kept."],
+        );
+    }
 }
 
 #[tokio::test]
@@ -576,7 +623,10 @@ async fn a_lore_server_that_does_not_answer_keeps_the_text() {
     }
     assert!(f.sent().is_empty());
     let (status, _, body) = f
-        .send(&format!("{}?branch=gone", path("edit")), f.form(&HEAD, "typed"))
+        .send(
+            &path("edit"),
+            f.form(&HEAD, "typed").replace("branch=main", "branch=gone"),
+        )
         .await;
     assert_ne!(status, StatusCode::OK);
     assert_eq!(area(&body), "typed", "{body}");

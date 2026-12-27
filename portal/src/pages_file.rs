@@ -130,6 +130,8 @@ pub(crate) struct FileTextPage {
     download: String,
     /// The page that changes the file; none for a viewer who may not, or a file it does not take.
     edit: Option<String>,
+    /// The page that deletes the file; none for a viewer who may not.
+    pub(crate) delete: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -153,6 +155,8 @@ pub(crate) struct FileAssetPage {
     lock: Option<LockView>,
     /// None when the portal cannot read the content whole (past the content cap, or stored in a form the portal cannot read).
     download: Option<String>,
+    /// The page that deletes the file; none for a viewer who may not.
+    pub(crate) delete: Option<String>,
 }
 
 /// The image or the player of a file page.
@@ -247,6 +251,7 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
         raw: input.file_link("/raw"),
         download: input.file_link("/download"),
         edit: edit.then(|| input.file_link("/edit")),
+        delete: None,
         path: input.path.to_string(),
         crumbs,
         name,
@@ -290,6 +295,7 @@ pub(crate) fn file_asset(input: FileInput<'_>, asset: Asset<'_>, lock: Option<Lo
         history,
         last,
         lock,
+        delete: None,
         user: input.user,
         repo: input.repo,
     }
