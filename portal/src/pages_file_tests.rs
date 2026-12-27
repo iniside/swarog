@@ -31,7 +31,7 @@ fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() 
     let known = [repo(1, "ashfall-game", "game")];
     let tree = tree(vec![node("Source/a<b>.cpp", NodeType::File, 4700, 1)], false);
     let input = file_input(&tree, first_node(&tree), "Source/a<b>.cpp", &known);
-    let model = pages::file_text(input, "int x = 1 < 2;\n\nreturn;\n", None);
+    let model = pages::file_text(input, "int x = 1 < 2;\n\nreturn;\n", None, false);
     let page = render("file-text.html", &model);
     assert!(
         page.contains(r#"<td class="ln">1</td><td class="src">int x = 1 &lt; 2;</td>"#),
@@ -76,7 +76,7 @@ fn the_text_file_page_marks_the_changed_lines_and_says_what_the_marks_mean() {
     let input = file_input(&tree, first_node(&tree), "a.txt", &known);
     let page = render(
         "file-text.html",
-        &pages::file_text(input, "one\ntwo\nthree\n", Some(vec![false, true, false])),
+        &pages::file_text(input, "one\ntwo\nthree\n", Some(vec![false, true, false]), false),
     );
     assert!(
         page.contains(r#"<tr><td class="ln">1</td><td class="src">one</td></tr>"#),
@@ -93,7 +93,10 @@ fn the_text_file_page_marks_the_changed_lines_and_says_what_the_marks_mean() {
     );
     // Marks that mark nothing draw no footer.
     let input = file_input(&tree, first_node(&tree), "a.txt", &known);
-    let page = render("file-text.html", &pages::file_text(input, "one\n", Some(vec![false])));
+    let page = render(
+        "file-text.html",
+        &pages::file_text(input, "one\n", Some(vec![false]), false),
+    );
     assert!(!page.contains("Highlighted lines"), "{page}");
 }
 

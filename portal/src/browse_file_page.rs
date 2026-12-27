@@ -22,7 +22,7 @@ use crate::pages::{self, Asset, FileInput, Lockable};
 use crate::session::Session;
 use crate::Portal;
 
-use super::{answer, clean, failed, now_ms, open_files, signed_in, text, Built, FilesParam, Opened, Reached};
+use super::{answer, clean, edit, failed, now_ms, open_files, signed_in, text, Built, FilesParam, Opened, Reached};
 
 pub(super) async fn file(
     State(portal): State<Arc<Portal>>,
@@ -85,7 +85,8 @@ pub(super) async fn file(
         let asset = match shown {
             Ok(text) => {
                 let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
-                return Ok(Built::Text(pages::file_text(input, &text, changed)));
+                let edit = edit::offered(&opened, session.as_deref()) && edit::editable(&text).is_ok();
+                return Ok(Built::Text(pages::file_text(input, &text, changed, edit)));
             }
             Err(asset) => asset,
         };
@@ -120,7 +121,7 @@ pub(super) async fn file(
 
 /// The file's text, or what its page draws instead. A file named as one of [`Format`]'s is never read as text:
 /// its root and first leaf say whether it is shown.
-async fn shown<'a>(
+pub(super) async fn shown<'a>(
     opened: &Opened<'_>,
     path: &str,
     node: &TreeNode,

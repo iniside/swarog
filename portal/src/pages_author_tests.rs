@@ -64,7 +64,7 @@ fn the_bar_a_row_and_the_file_header_name_the_committer_when_created_by_is_empty
         names: &names,
         now_ms: NOW,
     };
-    let header = serde_json::to_value(pages::file_text(input, "x\n", None)).unwrap();
+    let header = serde_json::to_value(pages::file_text(input, "x\n", None, false)).unwrap();
     assert_eq!(header["last"]["author"], "Dana#1");
 }
 

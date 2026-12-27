@@ -28,7 +28,7 @@ modules it names). The plan it landed under:
   each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
   `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
-  their forms, `/r/{id}/locks`, `/locks` and `/notifications`; and the tracker screens (Tracker, below): unconditionally
+  their forms, `GET`/`POST /r/{id}/edit/{*path}` (Edit file, below), `/r/{id}/locks`, `/locks` and `/notifications`; and the tracker screens (Tracker, below): unconditionally
   behind `optional_session` + `anonymous_limiter`, `GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`,
   `/t/{key}/docs` and `/t/{key}/docs/{slug}`, and under a linked repository `/r/{id}/issues`, `/r/{id}/issues/{n}`,
   `/r/{id}/docs` and `/r/{id}/docs/{slug}`, and the Roadmap `/r/{id}/roadmap`, `/r/{id}/roadmaps/{roadmap}` and
@@ -426,6 +426,18 @@ expires.
   (`return_page` in `portal/src/auth/routes.rs`).
 - Sign-out is a `POST /logout` with the session's CSRF token; it revokes the refresh token and drops the session.
 - Every issuer and loreserver call is bounded: 5 s to connect, 10 s for the call.
+
+**Edit file** (`portal/src/browse_edit.rs`). On a branch, a signed-in user with `write` gets Edit on the page of a text file
+of at most 700 KiB; a pinned revision, a visitor and media get none. `GET /r/{id}/edit/{*path}` shows the text with the
+branch's head, and its `POST` (CSRF) reads the file again at that head and sends one `lorehub.commitChange` with the
+person's own repository token, waiting up to 30 s. The typed text is laid line by line against the original
+(`portal/src/line_ends.rs`): a line that stayed keeps its own line end, a changed or new one takes the end of the line
+before it, and the byte order mark stays. A file with a carriage return alone is refused, since a browser would change
+it, and so is a change of a file with mixed line ends that moves over 2000 of its lines. Text that was not changed is
+answered "Nothing to save" and not sent. Every refusal shows the page again with the typed text. When the branch moved,
+nothing is sent: the page takes the new head only if the file is the same there, so a second press never writes over
+somebody's change to it. A lost answer says the change may have landed and names the branch's head. The route takes
+forms up to 8 MiB, since a form writes a line end with six bytes; a larger one is refused without its text.
 
 ## Security behaviour
 

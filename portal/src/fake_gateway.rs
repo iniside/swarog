@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use lore_wire::lore::model::v1::Repository;
+use lore_wire::lore::thin_client::v1::RevisionTreeResponse;
 use tokio::net::TcpListener;
 
 use crate::gateway::API_KEY_HEADER;
@@ -131,6 +132,10 @@ pub(crate) struct State {
     pub(crate) marks: std::collections::HashMap<String, (bool, bool)>,
     /// `lorehub.marks` answers this status, with `body` as its text.
     pub(crate) marks_status: Option<(StatusCode, String)>,
+    /// The answer of `lorehub.commitChange`; none set answers not found, as a gateway without the op.
+    pub(crate) commit_answer: Option<(StatusCode, String)>,
+    /// The head and the root level the first branch of the fake loreserver has once `lorehub.commitChange` was called.
+    pub(crate) commit_moves: Option<(tonic::codegen::Bytes, Vec<RevisionTreeResponse>)>,
     /// `review.activity` answers this status, with `body` as its text; `review_status` leaves it alone.
     pub(crate) review_activity_status: Option<(StatusCode, String)>,
     /// `notifications.list` answers this status, with `body` as its text.
@@ -200,6 +205,7 @@ impl FakeGateway {
             .route("/lorehub/repositories/{id}/details", post(update_details))
             .route("/lorehub/repositories/{id}/visibility", post(write))
             .route("/lorehub/repositories/{id}/locks/list", post(locks))
+            .route("/lorehub/repositories/{id}/changes", post(commit_change))
             .route("/lorehub/repositories/{id}/users", post(users))
             .route("/lorehub/public/repositories/{id}/locks/list", post(public_locks))
             .route("/lorehub/public/repositories/{id}/users", post(public_users))
@@ -350,6 +356,29 @@ async fn write(
         return (status, text).into_response();
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `lorehub.commitChange`: `commit_answer`, after `commit_moves`.
+async fn commit_change(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, uri.path().to_string(), &head, &body);
+    let (answer, moves) = {
+        let mut state = fake.state.lock().unwrap();
+        (state.commit_answer.clone(), state.commit_moves.take())
+    };
+    if let Some((latest, root)) = moves {
+        let mut lore = fake.lore.state.lock().unwrap();
+        lore.branches[0].latest = latest;
+        lore.levels.insert(String::new(), root);
+    }
+    match status.or(answer) {
+        Some((status, text)) => (status, [(header::CONTENT_TYPE, "application/json")], text).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// Whether the fake loreserver lists repository `id`, to the caller or publicly: what lorehub's mark ops read.

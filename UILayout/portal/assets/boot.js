@@ -129,6 +129,17 @@
     var sent = document.querySelector("form[data-merge][data-sent]");
     if (e.persisted && sent) location.replace(sent.getAttribute("data-page"));
   });
+  // A form[data-once] sends one request a press, and can be sent again when its page comes back from history.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form.hasAttribute || !form.hasAttribute("data-once")) return;
+    if (form.dataset.sent) e.preventDefault();
+    else form.dataset.sent = "1";
+  });
+  window.addEventListener("pageshow", function () {
+    var once = document.querySelectorAll("form[data-once]");
+    for (var o = 0; o < once.length; o++) delete once[o].dataset.sent;
+  });
   // A running merge: read the page again until its result shows, never over text somebody is typing.
   document.addEventListener("DOMContentLoaded", function () {
     var live = document.querySelector("[data-live]");

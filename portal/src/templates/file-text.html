@@ -26,6 +26,9 @@
           <div class="seg"><a class="on" href="{{ code }}" aria-current="page">Code</a><a href="{{ raw }}">Raw</a></div>
           <button class="btn sm" type="button" data-copy="{{ path }}">Copy path</button>
           <a class="btn sm" href="{{ download }}">Download</a>
+          {%- if edit %}
+          <a class="btn sm" href="{{ edit }}">Edit</a>
+          {%- endif %}
         </div>
         <div class="panel-body flush" style="overflow: hidden">
           <table class="cv" aria-label="File contents">

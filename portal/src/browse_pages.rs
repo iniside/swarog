@@ -44,6 +44,8 @@ use crate::tracker_pages::{project_not_found, valid_project_key};
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
 use crate::Portal;
 
+#[path = "browse_edit.rs"]
+pub(crate) mod edit;
 #[path = "browse_file_page.rs"]
 mod file_page;
 use file_page::file;

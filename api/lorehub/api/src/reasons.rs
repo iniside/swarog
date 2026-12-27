@@ -134,13 +134,17 @@ mod tests {
                 portal_limits::MAX_DESCRIPTION_BYTES,
                 portal_limits::MAX_TOPICS,
                 portal_limits::MAX_TOPIC_BYTES,
-                portal_limits::MAX_QUERY_BYTES
+                portal_limits::MAX_QUERY_BYTES,
+                portal_limits::MAX_CHANGE_BYTES,
+                portal_limits::MAX_COMMIT_MESSAGE_BYTES
             ),
             (
                 crate::MAX_DESCRIPTION_BYTES,
                 crate::MAX_TOPICS,
                 crate::MAX_TOPIC_BYTES,
-                crate::MAX_QUERY_BYTES
+                crate::MAX_QUERY_BYTES,
+                crate::MAX_CHANGE_BYTES,
+                crate::MAX_COMMIT_MESSAGE_BYTES
             )
         );
     }

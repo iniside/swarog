@@ -6,6 +6,7 @@
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::StatusCode;
@@ -19,6 +20,7 @@ use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
 use crate::reasons::REASON_TEXT;
 
 pub(crate) mod accounts;
+pub(crate) mod changes;
 pub(crate) mod inbox;
 pub(crate) mod review;
 pub(crate) mod tracker;
@@ -354,6 +356,18 @@ impl Gateway {
         bearer: Option<&str>,
         body: Option<&serde_json::Value>,
     ) -> Result<reqwest::Response, OpError> {
+        self.request_within(method, path, bearer, body, None).await
+    }
+
+    /// [`Gateway::request`] that waits for the answer as long as `within` says, by default as long as every call.
+    async fn request_within(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<&serde_json::Value>,
+        within: Option<Duration>,
+    ) -> Result<reqwest::Response, OpError> {
         let url = self
             .base
             .join(path)
@@ -371,6 +385,9 @@ impl Gateway {
         }
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(within) = within {
+            request = request.timeout(within);
         }
         let response = request.send().await?;
         let status = response.status();

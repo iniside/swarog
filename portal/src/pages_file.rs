@@ -128,6 +128,8 @@ pub(crate) struct FileTextPage {
     code: String,
     raw: String,
     download: String,
+    /// The page that changes the file; none for a viewer who may not, or a file it does not take.
+    edit: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -223,8 +225,8 @@ pub(crate) struct TextLine {
 }
 
 /// The text file page: `text` split into lines, no attribution column; `changed` marks, by line index, the lines the
-/// file's latest revision changed ([`crate::file_highlight`]), none when it is None.
-pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bool>>) -> FileTextPage {
+/// file's latest revision changed ([`crate::file_highlight`]), none when it is None; `edit` offers Edit.
+pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bool>>, edit: bool) -> FileTextPage {
     let (crumbs, name, history, last) = input.parts();
     let changed = changed.unwrap_or_default();
     let lines: Vec<TextLine> = text
@@ -244,6 +246,7 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
         code: input.file_link("/blob"),
         raw: input.file_link("/raw"),
         download: input.file_link("/download"),
+        edit: edit.then(|| input.file_link("/edit")),
         path: input.path.to_string(),
         crumbs,
         name,

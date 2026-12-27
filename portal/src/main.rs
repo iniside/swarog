@@ -22,6 +22,7 @@ mod confirm_dialog_tests;
 mod connection;
 mod cursor_trail;
 mod diff_images;
+mod edit_action;
 mod explore_pages;
 mod file_highlight;
 mod file_range;
@@ -32,6 +33,7 @@ mod home_pages;
 mod languages;
 mod limiter;
 mod limits;
+mod line_ends;
 mod lock_release;
 mod lock_rows;
 mod locks_pages;
@@ -453,6 +455,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(merge_request_new::routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::require_session,
+            )),
+        )
+        .merge(
+            counted(browse_pages::edit::routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
                 auth::routes::require_session,
             )),
