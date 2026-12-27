@@ -97,11 +97,13 @@
 
       <div class="grid g-21">
         <div class="stack">
-          <div class="row" style="gap: 10px">
+          <div class="row" style="gap: 10px; flex-wrap: wrap">
             <button class="refpicker" type="button" aria-label="Branch or revision"><span class="k">Branch</span>main<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px"><path d="M6 9l6 6 6-6"></path></svg></button>
             <span class="ref" style="font-size: 13px"><a href="repo-files.html" style="color: var(--accent)">ashfall-game</a> / <a href="repo-files.html" style="color: var(--accent)">main</a> / <a href="repo-folder.html" style="color: var(--accent)">Content</a> / <a href="repo-folder.html" style="color: var(--accent)">Maps</a> / <a href="repo-folder.html" style="color: var(--text)"><b>Frostreach</b></a></span>
             <span class="grow"></span>
             <button class="btn sm" type="button">Go to file</button>
+            <a class="btn sm" href="file-new.html">New file</a>
+            <a class="btn sm" href="file-upload.html">Upload files</a>
             <a class="btn sm" href="history.html?path=Content/Maps/Frostreach">History of this folder</a>
           </div>
 
@@ -165,6 +167,7 @@
           </div>
         </div>
       </div>
+    <div class="dim small" style="margin-top: 14px">New file and Upload files need the right to write and a branch: signed out, read only, at a pinned revision or under a link they are not drawn.</div>
     </div>
   </main>
 </div>

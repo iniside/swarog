@@ -15,6 +15,8 @@
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .small { font-size: 12px; }
 
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 6px; display: flex; gap: 8px; flex-wrap: wrap; }
   </style>
   <script src="assets/boot.js" defer></script>
 </head>
@@ -100,6 +102,8 @@
           <div class="seg"><button class="on" type="button">Code</button><button type="button">Raw</button></div>
           <button class="btn sm" type="button">Copy path</button>
           <button class="btn sm" type="button">Download</button>
+          <a class="btn sm" href="file-edit.html">Edit</a>
+          <a class="btn sm danger-ghost" href="file-delete.html">Delete</a>
         </div>
         <div class="panel-body flush" style="overflow: hidden">
           <table class="cv" aria-label="File contents with attribution">
@@ -138,6 +142,7 @@
           <div style="padding: 10px 14px; border-top: 1px solid var(--border)" class="dim small">Lines 30 to 142 are below. Highlighted lines changed in the latest revision for this file.</div>
         </div>
       </div>
+    <h2 style="margin: 28px 0 8px; font-size: 15px">Changing this file</h2><div class="dim small" style="margin-bottom: 12px; max-width: 760px">Edit takes UTF-8 text the page shows, up to 700 KiB. Delete takes any file. Both need the right to write and a branch.</div><div class="grid g-2" style="gap: 16px"><div style="min-width: 0"><div class="state-label">Over 700 KiB</div><div class="panel"><div class="file-head" style="background: var(--bg-sunken); flex-wrap: wrap"><span class="mono" style="min-width: 0; overflow-wrap: anywhere">Docs/combat-balance.csv</span><span class="dim">·</span><span class="dim">912 KB</span><span class="grow"></span><button class="btn sm" type="button">Download</button><button class="btn sm" type="button" disabled title="Too large to edit here: files up to 700 KiB">Edit</button><button class="btn sm danger-ghost" type="button">Delete</button></div></div><div class="dim small" style="margin-top: 4px">Too large to edit here: files up to 700 KiB can be edited. Change it with the Lore client, or upload a new version.</div></div><div style="min-width: 0"><div class="state-label">Not UTF-8 text<span class="dim" style="text-transform: none; letter-spacing: 0">no Edit</span></div><div class="panel"><div class="file-head" style="background: var(--bg-sunken); flex-wrap: wrap"><span class="mono" style="min-width: 0; overflow-wrap: anywhere">Content/UI/T_Map_Legend.png</span><span class="dim">·</span><span class="dim">88 KB</span><span class="grow"></span><button class="btn sm" type="button">Download</button><button class="btn sm danger-ghost" type="button">Delete</button></div></div></div><div style="min-width: 0"><div class="state-label">A pinned revision<span class="dim" style="text-transform: none; letter-spacing: 0">no Edit, no Delete</span></div><div class="panel"><div class="file-head" style="background: var(--bg-sunken); flex-wrap: wrap"><span class="mono" style="min-width: 0; overflow-wrap: anywhere">BTTask_WardenPatrol.cpp</span><span class="dim">·</span><span class="dim">C++ · at rev:2be6d41</span><span class="grow"></span><button class="btn sm" type="button">Download</button></div></div><div class="dim small" style="margin-top: 4px">A revision does not move. Open a branch to change the file.</div></div><div style="min-width: 0"><div class="state-label">No write, signed out, or under a link<span class="dim" style="text-transform: none; letter-spacing: 0">no Edit, no Delete</span></div><div class="panel"><div class="file-head" style="background: var(--bg-sunken); flex-wrap: wrap"><span class="mono" style="min-width: 0; overflow-wrap: anywhere">Plugins/LoreSource/LoreSource.uplugin</span><span class="dim">·</span><span class="dim">JSON · 1.1 KB</span><span class="grow"></span><button class="btn sm" type="button">Download</button></div></div></div></div>
     </div>
   </main>
 </div>

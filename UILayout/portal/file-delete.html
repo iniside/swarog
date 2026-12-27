@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: Delete file</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 6px; display: flex; gap: 8px; flex-wrap: wrap; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><span class="mono">main</span><span class="sep">/</span><span class="cur mono">Source/Ashfall/AI/BTTask_WardenPatrol.cpp</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head"><div class="grow"><h1>Delete file</h1><div class="sub"><span class="mono">ashfall-game</span> · branch <span class="mono">main</span> at <span class="mono">rev:c41f9e2</span></div></div></div>
+<div class="banner warn"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Delete <span class="mono">Source/Ashfall/AI/BTTask_WardenPatrol.cpp</span> (4.6 KB). Its history stays.</div></div>
+<div style="margin-top: 12px"><div class="form"><label class="fl" for="x-m">Message</label><div style="min-width: 0"><input id="x-m" class="input" style="width: 100%" value="Delete BTTask_WardenPatrol.cpp"><div class="help">The message of the revision.</div></div></div></div>
+<div class="panel" style="margin-top: 12px"><div class="panel-head"><div class="panel-title">Where the change goes</div></div><div class="panel-body"><div class="stack" style="gap: 12px"><label class="row" style="gap: 8px"><input type="radio" name="x-where" checked>Create a new branch with a merge request</label><div class="form"><label class="fl" for="x-b">Branch name</label><div style="min-width: 0"><input id="x-b" class="input mono" style="width: 100%" value="delete/bttask-wardenpatrol"></div><label class="fl" for="x-t">Target</label><div style="min-width: 0"><select id="x-t" class="select mono"><option selected>main</option><option>release/0.9</option></select></div><label class="fl" for="x-h">Title</label><div style="min-width: 0"><input id="x-h" class="input" style="width: 100%" value="Delete BTTask_WardenPatrol.cpp"></div><label class="fl" for="x-d">Description</label><div style="min-width: 0"><textarea id="x-d" class="textarea" style="min-height: 70px; font-family: var(--font-sans)"></textarea></div></div><label class="row" style="gap: 8px"><input type="radio" name="x-where">Commit to <span class="mono">main</span></label><div class="dim small">For a protected branch the Lore server decides.</div></div></div></div>
+<div class="row" style="gap: 8px; margin-top: 12px"><button class="btn danger" type="button">Delete file</button><a class="btn" href="file-text.html">Cancel</a></div>
+<h2 style="margin: 28px 0 8px; font-size: 15px">Refusals and states</h2><div class="grid g-2" style="gap: 16px"><div style="min-width: 0"><div class="state-label">Already gone</div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: the file is no longer on this branch.</div><a class="btn sm" href="file-text.html">Show the branch</a></div></div><div style="min-width: 0"><div class="state-label">The last file of a folder<span class="dim" style="text-transform: none; letter-spacing: 0">shown above the message</span></div><div class="banner info"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">The folder is left empty.</div></div></div><div style="min-width: 0"><div class="state-label">The branch moved<span class="dim" style="text-transform: none; letter-spacing: 0">the head you saw is old</span></div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: <span class="ref" style="overflow-wrap: anywhere">main</span> got a new revision, <span class="mono">rev:e51c0b8</span>. Nothing was written. </div><a class="btn sm" href="file-text.html">Show the branch</a></div></div><div style="min-width: 0"><div class="state-label">Path locked</div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: diego.r holds a lock on <span class="mono">Source/Ashfall/AI/BTTask_WardenPatrol.cpp</span> on <span class="ref" style="overflow-wrap: anywhere">main</span>. Nothing was written.</div></div></div><div style="min-width: 0"><div class="state-label">Protected branch, or no right to push</div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: the Lore server refused the push to <span class="ref" style="overflow-wrap: anywhere">main</span>. Choose a new branch. Nothing was written.</div></div></div><div style="min-width: 0"><div class="state-label">Branch name taken</div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: a branch with this name exists. Choose another name. Nothing was written.</div></div></div><div style="min-width: 0"><div class="state-label">The same form, another change<span class="dim" style="text-transform: none; letter-spacing: 0">sent twice with different content; the same content continues</span></div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: this form already created a branch with another change. Open the page again to start over.</div></div></div><div style="min-width: 0"><div class="state-label">No answer from the server</div><div class="banner warn"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">The change may have landed. <span class="ref" style="overflow-wrap: anywhere">main</span> is now at <span class="mono">rev:e51c0b8</span>. Look before you send it again.</div><a class="btn sm" href="file-text.html">Show the branch</a></div></div><div style="min-width: 0"><div class="state-label">Pushed, request not open yet<span class="dim" style="text-transform: none; letter-spacing: 0">new branch only</span></div><div class="banner info"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Your change is on the new branch. The merge request is being opened.</div><a class="btn sm" href="repo-merge-requests.html">Merge requests</a></div></div><div style="min-width: 0"><div class="state-label">Sign-in refused or expired</div><div class="banner err" role="alert"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">Not deleted: sign in again. Nothing was written. </div></div></div><div style="min-width: 0"><div class="state-label">No write<span class="dim" style="text-transform: none; letter-spacing: 0">no write, or an agent</span></div><div class="state compact" style="border: 1px dashed var(--border); border-radius: var(--radius)"><div class="state-title">You cannot change this repository</div><div class="state-detail">You need the right to write. Agents and API keys cannot use this page.</div></div></div><div style="min-width: 0"><div class="state-label">A pinned revision or a link</div><div class="state compact" style="border: 1px dashed var(--border); border-radius: var(--radius)"><div class="state-title">Nothing to change here</div><div class="state-detail">A revision does not move, and a path under a link belongs to another repository.</div></div></div></div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
