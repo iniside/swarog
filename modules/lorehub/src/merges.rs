@@ -1,4 +1,4 @@
-//! The `lorehubapi::Merges` capability: a merge built and pushed over Lore's own crates (`loreclient`)
+//! The `lorehubapi::Merges` capability: a merge, or an update of a branch, built and pushed over Lore's own crates (`loreclient`)
 //! with the repository token of the person who asked. accounts' `TokenVerifier` says whose the token is
 //! before loreserver is dialled; what that person may do is loreserver's answer.
 //!
@@ -13,9 +13,9 @@ use accountsapi::{SubjectKind, TokenVerifier};
 use async_trait::async_trait;
 use loreclient::{BuildError, Credentials, Landed, Merge, Push, PushError, Repository, Server};
 use lorehubapi::{
-    BuildMerge, BuildOutcome, BuildRefusal, BuiltMerge, ClashKind, MergeClash, MergeLock, Merges, PushMerge,
-    PushOutcome, PushRefusal, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES, MAX_USER_ID_BYTES,
-    MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS,
+    BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, BuiltMerge, ClashKind, MergeClash, MergeLock, Merges,
+    PushMerge, PushOutcome, PushRefusal, PushUpdate, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES,
+    MAX_REPOSITORY_TOKEN_BYTES, MAX_USER_ID_BYTES, MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS,
 };
 use opsapi::Error;
 use tokio::time::Instant;
@@ -157,33 +157,38 @@ impl LorehubMerges {
         Ok(server)
     }
 
-    async fn build(
-        &self,
-        asked: Asked,
-        source_head: Signature,
-        message: String,
-        squash: bool,
-    ) -> Result<BuiltMerge, BuildRefusal> {
+    async fn build_in_time(&self, asked: Asked, build: Build) -> BuildOutcome {
+        let building = Box::pin(self.build(asked, build));
+        match tokio::time::timeout(self.build_within, building).await {
+            Ok(Ok(built)) => BuildOutcome::Built(built),
+            Ok(Err(refusal)) => BuildOutcome::Refused(refusal),
+            Err(_) => BuildOutcome::Refused(BuildRefusal::TooSlow),
+        }
+    }
+
+    async fn build(&self, asked: Asked, build: Build) -> Result<BuiltMerge, BuildRefusal> {
         let server = self.admit(&asked.person, &asked.token).await?;
         // After the token check, so that nobody holds a place under another's name.
         let _place = self.place(&asked.person).ok_or(BuildRefusal::Busy)?;
         let repository = open(&server, &asked).await?;
-        let heads = tokio::try_join!(repository.branch(asked.source), repository.branch(asked.target));
+        let heads = tokio::try_join!(repository.branch(build.source), repository.branch(build.target));
         let (source, target) = heads.map_err(Stopped::from)?;
         if source.head == NONE || target.head == NONE {
             return Err(BuildRefusal::NotFound);
         }
-        if source.head != source_head {
-            return Err(BuildRefusal::SourceMoved {
-                head: to_hex(&source.head),
-            });
+        let (found, seen) = match build.seen {
+            Seen::Source(seen) => (source.head, seen),
+            Seen::Target(seen) => (target.head, seen),
+        };
+        if found != seen {
+            return Err(BuildRefusal::SourceMoved { head: to_hex(&found) });
         }
         let merge = Merge {
             source,
             target,
             person: asked.person,
-            message,
-            squash,
+            message: build.message,
+            squash: build.squash,
         };
         match repository.build_merge(&merge).await {
             Ok(built) => {
@@ -192,7 +197,7 @@ impl LorehubMerges {
                     revision: to_hex(&built.revision),
                     number: built.number,
                     target_head: to_hex(&built.onto),
-                    squash,
+                    squash: build.squash,
                     paths: listed(built.paths, String::len),
                     paths_total: total,
                 })
@@ -200,91 +205,21 @@ impl LorehubMerges {
             Err(e) => Err(build_refusal(e)),
         }
     }
-}
 
-/// The fields both calls share, checked.
-struct Asked {
-    repository: RepositoryId,
-    person: String,
-    token: Secret,
-    source: RepositoryId,
-    target: RepositoryId,
-}
-
-impl Asked {
-    fn new(repository: &str, person: String, token: String, source: &str, target: &str) -> Result<Asked, Error> {
-        if person.is_empty() || person.len() > MAX_USER_ID_BYTES {
-            return Err(Error::invalid("lorehub: malformed user id"));
-        }
-        if token.is_empty() || token.len() > MAX_REPOSITORY_TOKEN_BYTES {
-            return Err(Error::invalid("lorehub: malformed repository token"));
-        }
-        Ok(Asked {
-            repository: repository_id(repository)?,
-            person,
-            token: Secret::new(token),
-            source: branch_id(source)?,
-            target: branch_id(target)?,
-        })
-    }
-}
-
-async fn open(server: &Server, asked: &Asked) -> Result<Repository, Stopped> {
-    let label = format!("{}@{}", asked.person, to_hex(&asked.repository));
-    let credentials = Credentials::new(label, asked.token.expose())?;
-    Ok(server.open(asked.repository, credentials).await?)
-}
-
-#[async_trait]
-impl Merges for LorehubMerges {
-    async fn build_merge(&self, merge: BuildMerge) -> Result<BuildOutcome, Error> {
-        let source_head = revision("source_head", &merge.source_head)?;
-        if merge.message.is_empty() || merge.message.len() > MAX_MERGE_MESSAGE_BYTES {
-            return Err(Error::invalid("lorehub: malformed merge message"));
-        }
-        let asked = Asked::new(
-            &merge.repository,
-            merge.person,
-            merge.token,
-            &merge.source_branch,
-            &merge.target_branch,
-        )?;
-        let building = Box::pin(self.build(asked, source_head, merge.message, merge.squash));
-        let built = tokio::time::timeout(self.build_within, building).await;
-        Ok(match built.unwrap_or(Err(BuildRefusal::TooSlow)) {
-            Ok(built) => BuildOutcome::Built(built),
-            Err(refusal) => BuildOutcome::Refused(refusal),
-        })
-    }
-
-    async fn push_merge(&self, push: PushMerge) -> Result<PushOutcome, Error> {
-        let built = revision("revision", &push.revision)?;
-        let onto = revision("target_head", &push.target_head)?;
-        let squash_of = push
-            .squash_of
-            .as_deref()
-            .map(|head| revision("squash_of", head))
-            .transpose()?;
-        let asked = Asked::new(
-            &push.repository,
-            push.person,
-            push.token,
-            &push.source_branch,
-            &push.target_branch,
-        )?;
-        let start_by = Instant::now() + until(push.start_by, SystemTime::now()).min(PUSH_STARTS_WITHIN);
+    async fn push(&self, asked: Asked, wanted: Wanted) -> PushOutcome {
+        let start_by = Instant::now() + until(wanted.start_by, SystemTime::now()).min(PUSH_STARTS_WITHIN);
         let opening = Box::pin(async { open(&self.admit(&asked.person, &asked.token).await?, &asked).await });
         let repository = match tokio::time::timeout_at(start_by, opening).await {
             Ok(Ok(repository)) => repository,
-            Ok(Err(stopped)) => return Ok(PushOutcome::NotSent(stopped.into())),
-            Err(_) => return Ok(PushOutcome::NotSent(PushRefusal::TooLate)),
+            Ok(Err(stopped)) => return PushOutcome::NotSent(stopped.into()),
+            Err(_) => return PushOutcome::NotSent(PushRefusal::TooLate),
         };
         let push = Push {
-            source_branch: asked.source,
-            target_branch: asked.target,
-            revision: built,
-            onto,
-            squash_of,
+            source_branch: wanted.locks_of,
+            target_branch: wanted.branch,
+            revision: wanted.revision,
+            onto: wanted.onto,
+            squash_of: wanted.squash_of,
             person: asked.person,
             start_by,
             answer_within: Duration::from_secs(MERGE_PUSH_ANSWER_SECS),
@@ -299,7 +234,124 @@ impl Merges for LorehubMerges {
                 "lorehub: merge pushed"
             );
         }
-        Ok(outcome)
+        outcome
+    }
+}
+
+/// A merge or an update to build, checked.
+struct Build {
+    source: RepositoryId,
+    target: RepositoryId,
+    seen: Seen,
+    message: String,
+    squash: bool,
+}
+
+/// The head the person saw and the side of the build it is on: a merge's source, an update's target.
+enum Seen {
+    Source(Signature),
+    Target(Signature),
+}
+
+/// A built revision to push, checked.
+struct Wanted {
+    branch: RepositoryId,
+    revision: Signature,
+    onto: Signature,
+    squash_of: Option<Signature>,
+    /// The branch whose foreign locks count beside `branch`'s.
+    locks_of: Option<RepositoryId>,
+    start_by: u64,
+}
+
+/// The fields every call shares, checked.
+struct Asked {
+    repository: RepositoryId,
+    person: String,
+    token: Secret,
+}
+
+impl Asked {
+    fn new(repository: &str, person: String, token: String) -> Result<Asked, Error> {
+        if person.is_empty() || person.len() > MAX_USER_ID_BYTES {
+            return Err(Error::invalid("lorehub: malformed user id"));
+        }
+        if token.is_empty() || token.len() > MAX_REPOSITORY_TOKEN_BYTES {
+            return Err(Error::invalid("lorehub: malformed repository token"));
+        }
+        Ok(Asked {
+            repository: repository_id(repository)?,
+            person,
+            token: Secret::new(token),
+        })
+    }
+}
+
+async fn open(server: &Server, asked: &Asked) -> Result<Repository, Stopped> {
+    let label = format!("{}@{}", asked.person, to_hex(&asked.repository));
+    let credentials = Credentials::new(label, asked.token.expose())?;
+    Ok(server.open(asked.repository, credentials).await?)
+}
+
+/// A revision's message, neither empty nor too long.
+fn message(text: String) -> Result<String, Error> {
+    if text.is_empty() || text.len() > MAX_MERGE_MESSAGE_BYTES {
+        return Err(Error::invalid("lorehub: malformed merge message"));
+    }
+    Ok(text)
+}
+
+#[async_trait]
+impl Merges for LorehubMerges {
+    async fn build_merge(&self, merge: BuildMerge) -> Result<BuildOutcome, Error> {
+        let asked = Asked::new(&merge.repository, merge.person, merge.token)?;
+        let build = Build {
+            source: branch_id(&merge.source_branch)?,
+            target: branch_id(&merge.target_branch)?,
+            seen: Seen::Source(revision("source_head", &merge.source_head)?),
+            message: message(merge.message)?,
+            squash: merge.squash,
+        };
+        Ok(self.build_in_time(asked, build).await)
+    }
+
+    async fn push_merge(&self, push: PushMerge) -> Result<PushOutcome, Error> {
+        let asked = Asked::new(&push.repository, push.person, push.token)?;
+        let squash_of = push.squash_of.as_deref();
+        let wanted = Wanted {
+            branch: branch_id(&push.target_branch)?,
+            revision: revision("revision", &push.revision)?,
+            onto: revision("target_head", &push.target_head)?,
+            squash_of: squash_of.map(|head| revision("squash_of", head)).transpose()?,
+            locks_of: Some(branch_id(&push.source_branch)?),
+            start_by: push.start_by,
+        };
+        Ok(self.push(asked, wanted).await)
+    }
+
+    async fn build_update(&self, update: BuildUpdate) -> Result<BuildOutcome, Error> {
+        let asked = Asked::new(&update.repository, update.person, update.token)?;
+        let build = Build {
+            source: branch_id(&update.from_branch)?,
+            target: branch_id(&update.branch)?,
+            seen: Seen::Target(revision("head", &update.head)?),
+            message: message(update.message)?,
+            squash: false,
+        };
+        Ok(self.build_in_time(asked, build).await)
+    }
+
+    async fn push_update(&self, push: PushUpdate) -> Result<PushOutcome, Error> {
+        let asked = Asked::new(&push.repository, push.person, push.token)?;
+        let wanted = Wanted {
+            branch: branch_id(&push.branch)?,
+            revision: revision("revision", &push.revision)?,
+            onto: revision("head", &push.head)?,
+            squash_of: None,
+            locks_of: None,
+            start_by: push.start_by,
+        };
+        Ok(self.push(asked, wanted).await)
     }
 }
 

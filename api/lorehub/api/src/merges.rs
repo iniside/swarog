@@ -64,6 +64,68 @@ pub struct PushMerge {
     pub start_by: u64,
 }
 
+/// An update to build: what `from_branch` has now, merged into `branch`. Ids and revisions as in [`BuildMerge`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildUpdate {
+    pub repository: String,
+    /// The user id of the person who updates, recorded as author and committer.
+    pub person: String,
+    /// The person's repository token.
+    pub token: String,
+    /// The branch brought up to date.
+    pub branch: String,
+    /// The head `branch` must still have, the first parent of the update.
+    pub head: String,
+    pub from_branch: String,
+    /// The whole message of the revision, not empty.
+    pub message: String,
+}
+
+/// A built update to push.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushUpdate {
+    pub repository: String,
+    /// The user id of the person who updates, whose own locks are not in the way.
+    pub person: String,
+    /// The person's repository token.
+    pub token: String,
+    pub branch: String,
+    /// [`BuildUpdate::head`] of the build.
+    pub head: String,
+    /// [`BuiltMerge::revision`].
+    pub revision: String,
+    /// As [`PushMerge::start_by`].
+    pub start_by: u64,
+}
+
+impl fmt::Debug for BuildUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BuildUpdate")
+            .field("repository", &self.repository)
+            .field("person", &self.person)
+            .field("token", &"<redacted>")
+            .field("branch", &self.branch)
+            .field("head", &self.head)
+            .field("from_branch", &self.from_branch)
+            .field("message", &self.message)
+            .finish()
+    }
+}
+
+impl fmt::Debug for PushUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PushUpdate")
+            .field("repository", &self.repository)
+            .field("person", &self.person)
+            .field("token", &"<redacted>")
+            .field("branch", &self.branch)
+            .field("head", &self.head)
+            .field("revision", &self.revision)
+            .field("start_by", &self.start_by)
+            .finish()
+    }
+}
+
 impl fmt::Debug for BuildMerge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BuildMerge")
@@ -95,7 +157,7 @@ impl fmt::Debug for PushMerge {
     }
 }
 
-/// What [`crate::Merges::build_merge`] did.
+/// What [`crate::Merges::build_merge`] or [`crate::Merges::build_update`] did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildOutcome {
@@ -111,7 +173,7 @@ pub struct BuiltMerge {
     pub revision: String,
     /// Its number, one above the higher of its parents.
     pub number: u64,
-    /// The target branch's head it was built on, its first parent.
+    /// The head it was built on, its first parent: the target branch's, for an update [`BuildUpdate::head`].
     pub target_head: String,
     /// [`BuildMerge::squash`] as built; false from a lorehub that builds no squash, which made a merge.
     #[serde(default)]
@@ -123,7 +185,8 @@ pub struct BuiltMerge {
     pub paths_total: u64,
 }
 
-/// Why [`crate::Merges::build_merge`] built nothing. Only [`BuildRefusal::Clashes`],
+/// Why a build made nothing. For an update the target is the branch it takes from and the source the branch
+/// brought up to date, as in the merge request both belong to. Only [`BuildRefusal::Clashes`],
 /// [`BuildRefusal::NothingToMerge`] and [`BuildRefusal::SourceMoved`] say something about the branches
 /// themselves; after any other the same call may succeed later.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +195,7 @@ pub enum BuildRefusal {
     /// What the author has to settle in a working copy, sorted by path, at most [`MAX_MERGE_LISTED`]
     /// of the `total`.
     Clashes { clashes: Vec<MergeClash>, total: u64 },
-    /// The target already holds everything of the source.
+    /// The target already holds everything of the source; for an update, the source everything of the target.
     NothingToMerge,
     /// The source branch is at `head`, not at the head asked for.
     SourceMoved { head: String },
@@ -197,10 +260,10 @@ pub enum PushOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PushRefusal {
-    /// The target's head is no longer the one the revision was built on.
+    /// The head of the branch pushed to is no longer the one the revision was built on.
     TargetMoved,
-    /// Paths the merge changes that somebody else has locked on the target or the source branch, at
-    /// most [`MAX_MERGE_LISTED`] of the `total`.
+    /// Paths the revision changes that somebody else has locked, at most [`MAX_MERGE_LISTED`] of the `total`:
+    /// for a merge on the target or the source branch, for an update on the branch pushed to alone.
     Locked { locks: Vec<MergeLock>, total: u64 },
     /// `start_by` passed first.
     TooLate,

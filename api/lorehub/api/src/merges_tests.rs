@@ -26,7 +26,25 @@ fn the_token_is_not_in_the_debug_text() {
         squash_of: Some(text()),
         start_by: 1,
     };
-    let shown = format!("{build:?} {push:?}");
+    let build_update = BuildUpdate {
+        repository: text(),
+        person: text(),
+        token: "secret-token".into(),
+        branch: text(),
+        head: text(),
+        from_branch: text(),
+        message: text(),
+    };
+    let push_update = PushUpdate {
+        repository: text(),
+        person: text(),
+        token: "secret-token".into(),
+        branch: text(),
+        head: text(),
+        revision: text(),
+        start_by: 1,
+    };
+    let shown = format!("{build:?} {push:?} {build_update:?} {push_update:?}");
     assert!(!shown.contains("secret-token"), "{shown}");
 }
 

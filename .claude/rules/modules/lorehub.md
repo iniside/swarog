@@ -87,7 +87,7 @@ paths:
   Without a configured loreserver every method but `public_read` answers Unavailable. `init` serves `lorehubapi::Merges` beside it (wire-only, `modules/lorehub/src/merges.rs`): `build_merge` and
   `push_merge` run over `core/loreclient` with the caller's own repository token, checked by `TokenVerifier` for `LORE_AUDIENCE` and for being that
   person's, never with the service token; no authz check, the caller owes its rules; every refusal is typed, and only an Invalid error or `not_sent`
-  says that a push cannot land; one build per person at once, 6 s each; `LORE_GRPC_CA_FILE` refuses both. `lorehub.branch_created` carries `pushed_by` when the stream
+  says that a push cannot land; one build per person at once, 6 s each; `build_update` and `push_update` merge a branch's target into it, held to the head of the branch that moves and to the locks on it alone; `LORE_GRPC_CA_FILE` refuses both. `lorehub.branch_created` carries `pushed_by` when the stream
   heard that branch's push before the reconcile that first saw it, and `seeded` when that reconcile is the
   repository's first committed one (`lorehub.reconciled_repositories`, written in its transaction; a first reconcile
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in

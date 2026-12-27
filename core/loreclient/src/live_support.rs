@@ -163,7 +163,7 @@ pub(crate) async fn merge_of(repository: &Repository, source: &str, target: &str
 
 pub(crate) fn push_of(merge: &Merge, built: &Built) -> Push {
     Push {
-        source_branch: merge.source.id,
+        source_branch: Some(merge.source.id),
         target_branch: merge.target.id,
         revision: built.revision,
         onto: built.onto,

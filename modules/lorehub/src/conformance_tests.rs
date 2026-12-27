@@ -120,6 +120,40 @@ fn every_merge_probe_refuses_around_its_cap() {
 }
 
 #[test]
+fn every_update_probe_refuses_around_its_cap() {
+    for field in ["repository", "branch", "from_branch"] {
+        exact(|len| conformance_build_update_rejected(field, len), ID_HEX_BYTES);
+    }
+    for field in ["repository", "branch"] {
+        exact(|len| conformance_push_update_rejected(field, len), ID_HEX_BYTES);
+    }
+    exact(|len| conformance_build_update_rejected("head", len), REVISION_HEX_BYTES);
+    for field in ["head", "revision"] {
+        exact(|len| conformance_push_update_rejected(field, len), REVISION_HEX_BYTES);
+    }
+    for (field, cap) in [("person", MAX_USER_ID_BYTES), ("token", MAX_REPOSITORY_TOKEN_BYTES)] {
+        capped(|len| conformance_build_update_rejected(field, len), cap);
+        capped(|len| conformance_push_update_rejected(field, len), cap);
+        assert!(
+            conformance_build_update_rejected(field, 0),
+            "an empty {field} is refused"
+        );
+        assert!(
+            conformance_push_update_rejected(field, 0),
+            "an empty {field} is refused"
+        );
+    }
+    capped(
+        |len| conformance_build_update_rejected("message", len),
+        MAX_MERGE_MESSAGE_BYTES,
+    );
+    assert!(
+        conformance_build_update_rejected("message", 0),
+        "an empty message is refused"
+    );
+}
+
+#[test]
 fn the_invoke_input_probe_refuses_one_byte_over_the_cap() {
     assert!(!conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES));
     assert!(conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES + 1));

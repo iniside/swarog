@@ -3,7 +3,10 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use lorehubapi::{BuildMerge, BuildOutcome, BuildRefusal, BuiltMerge, Merges, PushMerge, PushOutcome, PushRefusal};
+use lorehubapi::{
+    BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, BuiltMerge, Merges, PushMerge, PushOutcome, PushRefusal,
+    PushUpdate,
+};
 use opsapi::Error;
 use tokio::sync::Notify;
 
@@ -92,5 +95,13 @@ impl Merges for FakeMerges {
             return Ok(PushOutcome::Unanswered);
         }
         Ok(PushOutcome::Landed { number: 7 })
+    }
+
+    async fn build_update(&self, _: BuildUpdate) -> Result<BuildOutcome, Error> {
+        unimplemented!("review updates no branch")
+    }
+
+    async fn push_update(&self, _: PushUpdate) -> Result<PushOutcome, Error> {
+        unimplemented!("review updates no branch")
     }
 }

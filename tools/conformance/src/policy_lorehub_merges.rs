@@ -13,7 +13,7 @@ const PERSON: &str = "lorehub's Merges op refuses an empty user id and one over 
 
 const TOKEN: &str = "lorehub's Merges op refuses an empty token and one over lorehubapi::MAX_REPOSITORY_TOKEN_BYTES (pinned at compile time to accountsapi::MAX_ACCESS_TOKEN_BYTES) with Invalid before accounts verifies it; it is never stored, logged or echoed. The case named after the op and the field drives the op itself with nothing wired";
 
-const MESSAGE: &str = "lorehub's Merges::build_merge refuses an empty message and one over lorehubapi::MAX_MERGE_MESSAGE_BYTES with Invalid before accounts or loreserver is asked; it goes into the merge revision's metadata only. The \"lorehub build merge message\" CapCase drives the op itself with nothing wired";
+const MESSAGE: &str = "lorehub's Merges op refuses an empty message and one over lorehubapi::MAX_MERGE_MESSAGE_BYTES with Invalid before accounts or loreserver is asked; it goes into the merge revision's metadata only. The case named after the op and the field drives the op itself with nothing wired";
 
 struct Field {
     name: &'static str,
@@ -152,6 +152,116 @@ const PUSH: [Field; 8] = [
     },
 ];
 
+const BUILD_UPDATE: [Field; 7] = [
+    Field {
+        name: "lorehub build update repository",
+        proves: &[("lorehub.buildUpdate", "update.repository")],
+        field: "repository",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
+    },
+    Field {
+        name: "lorehub build update person",
+        proves: &[("lorehub.buildUpdate", "update.person")],
+        field: "person",
+        cap: lorehub::conformance::MAX_USER_ID_BYTES,
+        exact: false,
+        basis: PERSON,
+    },
+    Field {
+        name: "lorehub build update token",
+        proves: &[("lorehub.buildUpdate", "update.token")],
+        field: "token",
+        cap: lorehub::conformance::MAX_REPOSITORY_TOKEN_BYTES,
+        exact: false,
+        basis: TOKEN,
+    },
+    Field {
+        name: "lorehub build update branch",
+        proves: &[("lorehub.buildUpdate", "update.branch")],
+        field: "branch",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
+    },
+    Field {
+        name: "lorehub build update head",
+        proves: &[("lorehub.buildUpdate", "update.head")],
+        field: "head",
+        cap: lorehub::conformance::REVISION_HEX_BYTES,
+        exact: true,
+        basis: REVISION,
+    },
+    Field {
+        name: "lorehub build update from branch",
+        proves: &[("lorehub.buildUpdate", "update.from_branch")],
+        field: "from_branch",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
+    },
+    Field {
+        name: "lorehub build update message",
+        proves: &[("lorehub.buildUpdate", "update.message")],
+        field: "message",
+        cap: lorehub::conformance::MAX_MERGE_MESSAGE_BYTES,
+        exact: false,
+        basis: MESSAGE,
+    },
+];
+
+const PUSH_UPDATE: [Field; 6] = [
+    Field {
+        name: "lorehub push update repository",
+        proves: &[("lorehub.pushUpdate", "push.repository")],
+        field: "repository",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
+    },
+    Field {
+        name: "lorehub push update person",
+        proves: &[("lorehub.pushUpdate", "push.person")],
+        field: "person",
+        cap: lorehub::conformance::MAX_USER_ID_BYTES,
+        exact: false,
+        basis: PERSON,
+    },
+    Field {
+        name: "lorehub push update token",
+        proves: &[("lorehub.pushUpdate", "push.token")],
+        field: "token",
+        cap: lorehub::conformance::MAX_REPOSITORY_TOKEN_BYTES,
+        exact: false,
+        basis: TOKEN,
+    },
+    Field {
+        name: "lorehub push update branch",
+        proves: &[("lorehub.pushUpdate", "push.branch")],
+        field: "branch",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
+    },
+    Field {
+        name: "lorehub push update head",
+        proves: &[("lorehub.pushUpdate", "push.head")],
+        field: "head",
+        cap: lorehub::conformance::REVISION_HEX_BYTES,
+        exact: true,
+        basis: REVISION,
+    },
+    Field {
+        name: "lorehub push update revision",
+        proves: &[("lorehub.pushUpdate", "push.revision")],
+        field: "revision",
+        cap: lorehub::conformance::REVISION_HEX_BYTES,
+        exact: true,
+        basis: REVISION,
+    },
+];
+
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |field: &Field| {
         let (method, name) = field.proves[0];
@@ -166,7 +276,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         };
         (key, policy)
     };
-    BUILD.iter().chain(&PUSH).map(row).collect()
+    let fields = BUILD.iter().chain(&PUSH).chain(&BUILD_UPDATE).chain(&PUSH_UPDATE);
+    fields.map(row).collect()
 }
 
 pub(crate) fn cap_cases() -> Vec<CapCase> {
@@ -181,5 +292,8 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
     };
     let build = BUILD.map(|field| case(field, lorehub::conformance::conformance_build_merge_rejected));
     let push = PUSH.map(|field| case(field, lorehub::conformance::conformance_push_merge_rejected));
-    build.into_iter().chain(push).collect()
+    let build_update = BUILD_UPDATE.map(|field| case(field, lorehub::conformance::conformance_build_update_rejected));
+    let push_update = PUSH_UPDATE.map(|field| case(field, lorehub::conformance::conformance_push_update_rejected));
+    let merge = build.into_iter().chain(push);
+    merge.chain(build_update).chain(push_update).collect()
 }

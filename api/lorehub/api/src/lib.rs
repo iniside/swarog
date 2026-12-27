@@ -23,9 +23,9 @@ pub use history::{
     ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, TouchedPatterns,
 };
 pub use merges::{
-    BuildMerge, BuildOutcome, BuildRefusal, BuiltMerge, ClashKind, MergeClash, MergeLock, PushMerge, PushOutcome,
-    PushRefusal, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES, MERGE_BUILD_SECS,
-    MERGE_PUSH_ANSWER_SECS, MERGE_PUSH_SETTLED_SECS,
+    BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, BuiltMerge, ClashKind, MergeClash, MergeLock, PushMerge,
+    PushOutcome, PushRefusal, PushUpdate, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES,
+    MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS, MERGE_PUSH_SETTLED_SECS,
 };
 pub use types::{
     ActivityEvent, ActivityPage, Created, Lock, LockPage, Marks, Member, Members, PublicUserHandles, Repository,
@@ -247,11 +247,11 @@ pub trait Revisions: Send + Sync {
 
 /// Makes merge revisions on loreserver with the repository token of the person who asked, never
 /// with lorehub's service token, so loreserver decides what that person may do.
-/// Wire-only: no `Identity`, no `#[http]`. Neither method is repeated by the edge.
+/// Wire-only: no `Identity`, no `#[http]`. No method is repeated by the edge.
 ///
 /// The token has to be a user token of `person` for Lore's audience; it is used for the call alone,
 /// never stored and in no error or log line. A malformed or oversized field is Invalid, before
-/// anything is read. Neither method asks authz or knows of merge requests: the caller owes every rule
+/// anything is read. No method asks authz or knows of merge requests: the caller owes every rule
 /// of its own.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
@@ -268,6 +268,15 @@ pub trait Merges: Send + Sync {
     /// method; **any other error leaves it open** whether the push lands, like
     /// [`PushOutcome::Unanswered`].
     async fn push_merge(&self, push: PushMerge) -> Result<PushOutcome, Error>;
+
+    /// Builds the merge of the head `from_branch` has now into `branch`, as [`Merges::build_merge`] builds
+    /// one: a merge request's target into its source. The head asked for is the one of `branch`, the
+    /// branch that will move.
+    async fn build_update(&self, update: BuildUpdate) -> Result<BuildOutcome, Error>;
+
+    /// Moves `branch` to exactly the revision an update answered, under the rules of
+    /// [`Merges::push_merge`]. Foreign locks on `branch` alone are in the way.
+    async fn push_update(&self, push: PushUpdate) -> Result<PushOutcome, Error>;
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,

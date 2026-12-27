@@ -10,8 +10,8 @@ use crate::merges::{build_refusal, listed, lore_server, push_outcome, until, Lor
 use accountsapi::SubjectKind;
 use loreclient::{BuildError, Clash, Landed, Push, PushError};
 use lorehubapi::{
-    BuildMerge, BuildOutcome, BuildRefusal, ClashKind, MergeClash, MergeLock, Merges, PushMerge, PushOutcome,
-    PushRefusal, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES,
+    BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, ClashKind, MergeClash, MergeLock, Merges, PushMerge,
+    PushOutcome, PushRefusal, PushUpdate, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES,
 };
 use std::sync::atomic::AtomicUsize;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -251,6 +251,49 @@ async fn only_the_persons_own_token_for_lore_reaches_loreserver() {
 }
 
 #[tokio::test]
+async fn an_update_takes_only_the_persons_own_token_for_lore() {
+    let (url, taken) = silent().await;
+    let merges = merges(&url, verifier(), Duration::from_secs(1));
+    let build = |token: &str| BuildUpdate {
+        repository: "7".repeat(32),
+        person: "p1".into(),
+        token: token.into(),
+        branch: "1".repeat(32),
+        head: "a".repeat(64),
+        from_branch: "2".repeat(32),
+        message: "Merge main into topic".into(),
+    };
+    let push = |token: &str| PushUpdate {
+        repository: "7".repeat(32),
+        person: "p1".into(),
+        token: token.into(),
+        branch: "1".repeat(32),
+        head: "a".repeat(64),
+        revision: "b".repeat(64),
+        start_by: unix_ms() + 700,
+    };
+    for token in [P2, OTHER_AUDIENCE, SERVICE, EXPIRED] {
+        assert_eq!(
+            merges.build_update(build(token)).await.unwrap(),
+            BuildOutcome::Refused(BuildRefusal::TokenRefused)
+        );
+        assert_eq!(
+            merges.push_update(push(token)).await.unwrap(),
+            PushOutcome::NotSent(PushRefusal::TokenRefused)
+        );
+    }
+    assert_eq!(taken.load(Ordering::SeqCst), 0, "loreserver was dialled");
+    assert_eq!(
+        merges.build_update(build(P1)).await.unwrap(),
+        BuildOutcome::Refused(BuildRefusal::TooSlow)
+    );
+    assert_eq!(
+        merges.push_update(push(P1)).await.unwrap(),
+        PushOutcome::NotSent(PushRefusal::TooLate)
+    );
+}
+
+#[tokio::test]
 async fn a_malformed_field_is_invalid_before_the_token_is_checked() {
     let verifier = verifier();
     let merges = merges("http://127.0.0.1:1", verifier.clone(), Duration::from_secs(1));
@@ -414,7 +457,7 @@ fn every_refusal_of_a_build_has_its_name() {
 #[test]
 fn every_answer_to_a_push_keeps_its_case() {
     let push = Push {
-        source_branch: [1; 16],
+        source_branch: Some([1; 16]),
         target_branch: [2; 16],
         revision: [3; 32],
         onto: [4; 32],

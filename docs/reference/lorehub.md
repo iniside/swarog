@@ -348,11 +348,15 @@ no error or log line.
 - `push_merge` pushes exactly that revision, after a look for locks somebody else holds on a path the merge changes. No push
   starts after `start_by`; one that did can land until 110 s after it (60 s of waiting for the answer, in which Lore may send
   it again, and loreserver's 50 s handler).
+- `build_update` and `push_update` bring a branch up to date: the head another branch has now is merged into it, with
+  the branch's own head as first parent. They work like the two above, but the head asked for is the one of the branch
+  that moves, and only locks on that branch are in the way. In their refusals `source_moved` and `target_moved` both mean
+  that this branch moved, and `nothing_to_merge` that it already holds everything.
 - An open repository can hold about 150 MiB, so none is kept between the two calls.
 
-| Answer of `push_merge` | Meaning |
+| Answer of `push_merge` and `push_update` | Meaning |
 |---|---|
-| `landed` | The target holds the revision, by this push or an earlier one. |
+| `landed` | The branch pushed to holds the revision, by this push or an earlier one. |
 | `landed_as` | The merge landed under another signature, which is named. |
 | `not_sent` with a reason | Nothing was sent; this push cannot land. |
 | `refused` with a reason | loreserver refused by name. An earlier copy of the push may have landed, and unless the reason is `target_moved` one may still land until 110 s after `start_by`. |

@@ -2,12 +2,12 @@
 //! a field's cap it answers its `not_set_up` refusal and past it only the field's own check answers
 //! `Invalid`.
 
-use lorehubapi::{BuildMerge, Merges as _, PushMerge};
+use lorehubapi::{BuildMerge, BuildUpdate, Merges as _, PushMerge, PushUpdate};
 
 use super::{hex, id, revision};
 use crate::merges::LorehubMerges;
 
-/// A repository token both ops take.
+/// A repository token every op takes.
 #[doc(hidden)]
 pub const MAX_REPOSITORY_TOKEN_BYTES: usize = lorehubapi::MAX_REPOSITORY_TOKEN_BYTES;
 /// The message of a merge revision.
@@ -66,4 +66,53 @@ pub fn conformance_push_merge_rejected(field: &str, len: usize) -> bool {
         other => panic!("PushMerge has no field {other}"),
     } = hex(len);
     super::invalid(async { LorehubMerges::default().push_merge(push).await })
+}
+
+/// Whether `build_update` refuses `field` at `len` bytes, every other one valid.
+#[doc(hidden)]
+pub fn conformance_build_update_rejected(field: &str, len: usize) -> bool {
+    let mut update = BuildUpdate {
+        repository: id(),
+        person: hex(1),
+        token: hex(1),
+        branch: id(),
+        head: revision(),
+        from_branch: id(),
+        message: hex(1),
+    };
+    *match field {
+        "repository" => &mut update.repository,
+        "person" => &mut update.person,
+        "token" => &mut update.token,
+        "branch" => &mut update.branch,
+        "head" => &mut update.head,
+        "from_branch" => &mut update.from_branch,
+        "message" => &mut update.message,
+        other => panic!("BuildUpdate has no field {other}"),
+    } = hex(len);
+    super::invalid(async { LorehubMerges::default().build_update(update).await })
+}
+
+/// Whether `push_update` refuses `field` at `len` bytes, every other one valid.
+#[doc(hidden)]
+pub fn conformance_push_update_rejected(field: &str, len: usize) -> bool {
+    let mut push = PushUpdate {
+        repository: id(),
+        person: hex(1),
+        token: hex(1),
+        branch: id(),
+        head: revision(),
+        revision: revision(),
+        start_by: u64::MAX,
+    };
+    *match field {
+        "repository" => &mut push.repository,
+        "person" => &mut push.person,
+        "token" => &mut push.token,
+        "branch" => &mut push.branch,
+        "head" => &mut push.head,
+        "revision" => &mut push.revision,
+        other => panic!("PushUpdate has no field {other}"),
+    } = hex(len);
+    super::invalid(async { LorehubMerges::default().push_update(push).await })
 }

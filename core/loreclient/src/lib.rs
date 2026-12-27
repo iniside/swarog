@@ -358,5 +358,9 @@ mod live_tests;
 mod live_squash_tests;
 
 #[cfg(test)]
+#[path = "live_update_tests.rs"]
+mod live_update_tests;
+
+#[cfg(test)]
 #[path = "live_measure.rs"]
 mod live_measure;

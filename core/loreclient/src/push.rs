@@ -1,4 +1,4 @@
-//! Pushing a built merge revision, with the checks loreserver does not make itself.
+//! Pushing a built revision, with the checks loreserver does not make itself.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,7 +19,9 @@ use crate::{error, failure, without, Error, Repository};
 /// A built revision to put on its target branch.
 #[derive(Clone, Debug)]
 pub struct Push {
-    pub source_branch: [u8; 16],
+    /// The branch whose foreign locks stand against the push beside the target's: a merge's source. None checks
+    /// the target's alone, as an update of a branch does, which leaves the branch it takes from as it was.
+    pub source_branch: Option<[u8; 16]>,
     pub target_branch: [u8; 16],
     pub revision: [u8; 32],
     /// The target head it was built on.
@@ -58,7 +60,7 @@ pub enum PushError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PushRefusal {
-    /// Paths the revision changes, in any spelling of their case, locked by somebody else on the target or the source branch.
+    /// Paths the revision changes, in any spelling of their case, locked by somebody else on a branch the push checks.
     #[error("{} paths are locked", .0.len())]
     Locked(Vec<Lock>),
     /// The target's head is no longer the one the revision was built on.
@@ -151,12 +153,12 @@ impl Repository {
         // A lock on the source names a file as the source does, which the target may have moved.
         let mut others = others
             .into_iter()
-            .filter(|lock| lock.branch == push.source_branch)
+            .filter(|lock| Some(lock.branch) == push.source_branch)
             .peekable();
-        if others.peek().is_some() {
+        if let (Some(source_branch), Some(_)) = (push.source_branch, others.peek()) {
             let base = branch::resolve_diff3_base(
                 self.lore.clone(),
-                push.source_branch.into(),
+                source_branch.into(),
                 source.revision(),
                 push.target_branch.into(),
                 first.revision(),
@@ -182,14 +184,17 @@ impl Repository {
             .map_err(|e| failure!(self, "the changes of the merge", e))
     }
 
-    /// The locks of both branches that somebody else holds.
+    /// The locks somebody else holds on the target and, when the push names it, the source branch.
     async fn foreign_locks(&self, push: &Push) -> Result<Vec<Lock>, Error> {
         let reading = async {
             let locks = self.lore.remote().await?.lock(self.lore.id).await?;
-            tokio::try_join!(
-                locks.query(Some(push.target_branch.into()), None, None),
-                locks.query(Some(push.source_branch.into()), None, None),
-            )
+            let of_source = async {
+                match push.source_branch {
+                    Some(branch) => locks.query(Some(branch.into()), None, None).await,
+                    None => Ok(Vec::new()),
+                }
+            };
+            tokio::try_join!(locks.query(Some(push.target_branch.into()), None, None), of_source)
         };
         let (target, source) = reading.await.map_err(|e| error(e, &self.token))?;
         Ok(target
