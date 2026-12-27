@@ -13,6 +13,7 @@ use tonic::Code;
 use crate::browse_pages::tests::STALE;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::change_summary::SUMMARY_TIME;
+use crate::lore::fake_lore::diff_header;
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{branch_id, encoded, fixture, sig, Fixture, BOB_HANDLE, REPO};
 
@@ -293,7 +294,10 @@ async fn a_summary_past_its_deadline_is_left_out_and_the_form_still_sends() {
     let f = setup().await;
     {
         let mut lore = f.lore.state.lock().unwrap();
-        // The summary diffs from the fork point and lists the head's revisions; mergeability diffs from main.
+        // The summary diffs from the merge base and lists the head's revisions; mergeability diffs from main.
+        let main = lore.branches[0].latest.clone();
+        let header = diff_header((main.clone(), 9), (sig(5), 5), Some(sig(2)));
+        lore.diffs.insert((main.to_vec(), sig(5).to_vec()), vec![header]);
         lore.late_diff = Some((sig(2).to_vec(), SUMMARY_TIME * 3));
         lore.late_history = Some((sig(5).to_vec(), SUMMARY_TIME * 3));
     }

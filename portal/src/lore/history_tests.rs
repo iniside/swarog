@@ -19,6 +19,7 @@ use url::Url;
 
 use super::{Count, Diff, Divergence, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
 use crate::auth::Timeouts;
+use crate::change_summary::not_held;
 use crate::lore::fake_lore::{diff_header, FakeLore, Seen};
 use crate::lore::linked::Link;
 use crate::lore::{Lore, LoreError, RepositoryId};
@@ -325,6 +326,29 @@ async fn a_real_loreserver_names_the_target_head_merged_into_a_source_as_their_m
     ] {
         let read = lore.merge_base(&repository, &token, head(target), head(source)).await;
         assert_eq!(read.unwrap(), Some(head(base)), "{target} and {source}");
+    }
+    // How far the target moved past a source: its first-parent walk back to the fork, cut at what the source holds.
+    let walk = async |from: &str| {
+        let query = HistoryQuery {
+            source: Some(head(from)),
+            target: Some(head("FORK")),
+            limit: HISTORY_PAGE,
+            ..Default::default()
+        };
+        lore.history(&repository, &token, query).await.unwrap()
+    };
+    for (target, source, base, behind) in [
+        ("TARGET", "SOURCE", "FORK", 1),
+        ("TARGET_LATER", "MERGED", "TARGET", 1),
+        // The base reached the target through the merge of the source, so it is not on the chain walked.
+        ("LANDED", "MERGED_TWICE", "MERGED_TWICE", 1),
+    ] {
+        let counted = not_held(&walk(target).await, &head(base), &walk(source).await);
+        assert_eq!(
+            (counted.revisions, counted.more),
+            (behind, false),
+            "{target} past {source}"
+        );
     }
     let paths = async |from: &str, to: &str| {
         let (from, to) = (RevisionRef::Signature(head(from)), RevisionRef::Signature(head(to)));

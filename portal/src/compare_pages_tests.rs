@@ -14,6 +14,7 @@ use tonic::codegen::Bytes;
 use crate::browse_pages::tests::STALE;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::fake_issuer::{HANDLE, USER_ID};
+use crate::lore::fake_lore::diff_header;
 use crate::lore::history::DIFF_CAP;
 use crate::lore::LISTING_CAP;
 use crate::merge_request_pages::tests::{
@@ -45,6 +46,22 @@ async fn setup(name: &str) -> Fixture {
     state.diff = vec![file("src/a.txt")];
     drop(state);
     f
+}
+
+impl Fixture {
+    /// Has loreserver name `base` as the merge base of a target at `target` and a source at `source` that both moved.
+    fn moved(&self, target: u8, source: u8, base: u8) {
+        let mut state = self.lore.state.lock().unwrap();
+        let header = diff_header(
+            (sig(target), target.into()),
+            (sig(source), source.into()),
+            Some(sig(base)),
+        );
+        let mut answer = vec![header];
+        answer.extend(state.diff.clone());
+        let pair = (sig(target).to_vec(), sig(source).to_vec());
+        state.diffs.insert(pair, answer);
+    }
 }
 
 /// A file at `path` changed in place, its content unread.
@@ -478,6 +495,7 @@ async fn the_strip_counts_the_revisions_ahead_and_behind_and_the_contributors_in
     let f = setup("topic").await;
     f.chain(1, 7);
     f.lore.state.lock().unwrap().branches[0].latest = sig(7);
+    f.moved(7, 5, 2);
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let strip = strip(&body);
@@ -500,15 +518,62 @@ async fn the_strip_counts_the_revisions_ahead_and_behind_and_the_contributors_in
 }
 
 #[tokio::test]
+async fn a_target_merged_into_the_source_is_neither_counted_behind_nor_diffed_again() {
+    let f = setup("topic").await;
+    f.chain(1, 7);
+    f.lore.state.lock().unwrap().branches[0].latest = sig(7);
+    f.moved(7, 5, 6);
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        strip(&body).contains("<div><b>1</b><span>revision behind</span></div>"),
+        "{body}"
+    );
+    let asked = f.lore.state.lock().unwrap().diff_requests.clone();
+    assert!(
+        asked.contains(&(sig(6).to_vec(), sig(5).to_vec())),
+        "the files from the merge base: {asked:?}"
+    );
+    assert!(
+        !asked.contains(&(sig(2).to_vec(), sig(5).to_vec())),
+        "not from the fork point: {asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_merge_base_that_reached_the_target_through_a_merge_still_ends_the_behind_count() {
+    let f = setup("topic").await;
+    f.chain(1, 7);
+    {
+        let mut state = f.lore.state.lock().unwrap();
+        state.branches[0].latest = sig(7);
+        // The source merged the target at 6; the base the server names is a revision of the source's own.
+        state.graph.get_mut(sig(4).as_ref()).unwrap().parent_other = Some(sig(6));
+    }
+    f.moved(7, 5, 40);
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        strip(&body).contains("<div><b>1</b><span>revision behind</span></div>"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn one_revision_ahead_and_behind_is_singular_and_two_authors_are_two_contributors() {
     let f = setup("topic").await;
     {
         let mut state = f.lore.state.lock().unwrap();
         state.branches.last_mut().unwrap().latest = sig(3);
-        state.branches[0].latest = sig(3);
+        // One revision of the target's own, on the fork point.
+        let mut theirs = state.graph[sig(3).as_ref()].clone();
+        theirs.id = sig(30);
+        state.graph.insert(sig(30).to_vec(), theirs);
+        state.branches[0].latest = sig(30);
         state.branches.last_mut().unwrap().stack[0].revision_signature = sig(2);
         state.graph.get_mut(sig(3).as_ref()).unwrap().created_by = BOB.to_string();
     }
+    f.moved(30, 3, 2);
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let one = strip(&body);

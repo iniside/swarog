@@ -384,6 +384,11 @@ impl Reviews {
         match op {
             "get" => self.get(id, body),
             "merge" if !self.without_merge => self.merge(id, body),
+            "update" if self.update_answer.is_some() => match self.update_answer.clone() {
+                Some(Ok(answer)) => Ok(Json(answer).into_response()),
+                Some(Err(refusal)) => Err(refusal),
+                None => Err((StatusCode::NOT_FOUND, "")),
+            },
             "comments" => self.comment(id, body),
             "resolve" => self.resolve(id, body),
             "review" => self.review(id, body),

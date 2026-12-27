@@ -76,6 +76,8 @@ pub(crate) struct Reviews {
     pub(crate) without_squash: bool,
     /// Answer as a gateway without `review.mergeNow`.
     pub(crate) without_merge: bool,
+    /// What `review.updateBranch` answers; unset, the gateway has no such route.
+    pub(crate) update_answer: Option<Result<Value, (StatusCode, &'static str)>>,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
@@ -157,6 +159,7 @@ impl Default for Reviews {
             merged_kinds: BTreeMap::new(),
             without_squash: false,
             without_merge: false,
+            update_answer: None,
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             activity: Vec::new(),

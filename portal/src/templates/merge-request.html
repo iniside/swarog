@@ -65,6 +65,9 @@
       {%- if notice %}
       <div class="banner {{ notice.class }}" style="margin-bottom: 12px"><div class="grow" style="min-width: 0; overflow-wrap: anywhere">{{ segments(notice.text) }}</div></div>
       {%- endif %}
+      {%- if reload %}
+      <span data-live="{{ reload }}" hidden></span>
+      {%- endif %}
       {{- pending_drafts.notes(drafts_unreadable, pop, lost) }}
       <div class="grid g-21">
         <div class="stack">
@@ -191,8 +194,8 @@
             <div class="mbox-cmd"><div class="mbox-cmd-head"><span>{% if act and act.button %}Or merge with the Lore client{% else %}Run with the Lore client{% endif %}</span></div><pre>{{ command_lines(merge.commands) }}</pre></div>
             {%- endif %}
             {%- if act and (act.head or act.button) %}
-            {%- if act.button or act.hint or act.reload %}
-            <div class="mbox-foot">{% if act.button %}<a class="btn primary" href="{{ href }}?confirm=merge" data-open="merge">{{ act.button.label }}</a>{% endif %}{% if act.squash %}<a class="btn" href="{{ href }}?confirm=squash" data-open="squash">{{ act.squash.label }}</a>{% endif %}<span class="dim small grow" style="flex-basis: 200px">{{ act.hint }}</span>{% if act.reload %}<a class="btn sm" href="{{ act.page }}">Reload</a>{% endif %}</div>
+            {%- if act.button or act.hint or act.reload or update %}
+            <div class="mbox-foot">{% if act.button %}<a class="btn primary" href="{{ href }}?confirm=merge" data-open="merge">{{ act.button.label }}</a>{% endif %}{% if act.squash %}<a class="btn" href="{{ href }}?confirm=squash" data-open="squash">{{ act.squash.label }}</a>{% endif %}{% if update %}<a class="btn" href="{{ href }}?confirm=update" data-open="update">Update branch</a>{% endif %}<span class="dim small grow" style="flex-basis: 200px">{{ act.hint }}{% if update %}{% if act.hint %} {% endif %}{{ update.hint }}{% endif %}</span>{% if act.reload %}<a class="btn sm" href="{{ act.page }}">Reload</a>{% endif %}</div>
             {%- endif %}
             {%- if act.live %}<span data-live="{{ act.page }}" hidden></span>{% endif %}
             {%- if act.button %}
@@ -217,6 +220,12 @@
             <div class="mbox-foot"><span class="dim small">Ask for another review. After one reviewer has given as many verdicts as the round limit, the merge stops waiting for approvals; changes requested still block.</span></div>
             {%- elif merge.kind == "blocked" and not merge.owners.detail %}
             <div class="mbox-foot"><span class="dim small">{% if merge.stale %}Ask {{ merge.stale | join(", ") }} to review the new revision.{% else %}Ask a reviewer to review this revision.{% endif %}</span></div>
+            {%- endif %}
+            {%- if update and not (act and (act.head or act.button)) %}
+            <div class="mbox-foot"><a class="btn" href="{{ href }}?confirm=update" data-open="update">Update branch</a><span class="dim small grow" style="flex-basis: 200px">{{ update.hint }}</span></div>
+            {%- endif %}
+            {%- if update %}
+            <div data-merge-running="update" hidden><div class="mbox-head" role="status" aria-live="polite"><span class="mbox-ico muted"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span><div class="grow"><div class="mbox-title">Updating the branch</div><div class="mbox-detail">Merging <span class="ref" style="overflow-wrap: anywhere">{{ update.target }}</span> into <span class="ref" style="overflow-wrap: anywhere">{{ update.source }}</span>. This page reloads when it is done.</div></div></div></div>
             {%- endif %}
             {%- if merge.owners.foot and (merge.kind == "blocked" or merge.owners.ask) and not (act and act.head) %}
             {%- if merge.owners.ask %}
@@ -292,6 +301,16 @@
         </form>
       </dialog>
       {%- endfor %}
+      {%- endif %}
+      {%- if update %}
+      <dialog class="modal" id="update" aria-labelledby="update-title" style="max-width: 520px"{% if open == "update" %} open data-opened="1"{% endif %}>
+        <form method="post" action="{{ href }}/update" data-page="{{ href }}" data-merge="update">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ update.head }}">
+          <div class="modal-head"><div class="modal-icon ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 8v8"></path><path d="M6 8c0 4 4 4 10 4"></path></svg></div><div class="grow"><h2 id="update-title">Update <span class="ref" style="overflow-wrap: anywhere">{{ update.source }}</span> from {{ update.target }}?</h2></div></div>
+          <div class="modal-body"><dl class="props"><dt>Source</dt><dd><span class="ref" style="overflow-wrap: anywhere">{{ update.source }}</span> at <span class="mono">rev:{{ update.head_short }}</span></dd><dt>From</dt><dd><span class="ref" style="overflow-wrap: anywhere">{{ update.target }}</span> at <span class="mono">rev:{{ update.target_short }}</span></dd><dt>Message</dt><dd><span class="mono" style="overflow-wrap: anywhere">Merge {{ update.target }} into {{ update.source }}</span></dd><dt>Author</dt><dd>You, as author and committer</dd></dl><p style="margin: 10px 0 0">Approvals and check results of this revision lapse, as after any push.</p></div>
+          <div class="modal-foot"><a class="btn" href="{{ href }}" data-close>Cancel</a><button class="btn primary" type="submit">Update branch</button></div>
+        </form>
+      </dialog>
       {%- endif %}
       {%- if cleanup and cleanup.offer %}
       <dialog class="modal" id="delete-source" aria-labelledby="delete-source-title" style="max-width: 520px"{% if open == "delete-source" %} open data-opened="1"{% endif %}>

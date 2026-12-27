@@ -106,7 +106,8 @@
     e.preventDefault();
     dlg.close();
   });
-  // The Merge button: one press sends one merge, and the box says it runs while the answer is awaited.
+  // The Merge and Update branch buttons: one press sends one request, and the box says it runs while the answer is
+  // awaited. A form's `data-merge` names its running block.
   document.addEventListener("submit", function (e) {
     var form = e.target;
     if (!form.hasAttribute || !form.hasAttribute("data-merge")) return;
@@ -114,7 +115,7 @@
     form.dataset.sent = "1";
     var dlg = form.closest("dialog");
     if (dlg && dlg.open) dlg.close();
-    var running = document.querySelector("[data-merge-running]");
+    var running = document.querySelector('[data-merge-running="' + form.getAttribute("data-merge") + '"]');
     if (!running) return;
     var box = running.parentNode;
     // `display`, not `hidden`: the box's parts set a display of their own.

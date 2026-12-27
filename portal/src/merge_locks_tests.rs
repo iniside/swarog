@@ -160,9 +160,10 @@ async fn a_late_read_of_the_sources_changes_is_a_failed_one_within_the_budget() 
 
     let started = Instant::now();
     let body = shown(&f, &format!("/r/{REPO}/mr/new?base=main&head=feature%2Fmine")).await;
+    // The form's summary diffs from the same merge base, under its own deadline.
     assert!(
-        started.elapsed() < SUMMARY_TIME,
-        "the new merge request page waits for the budget, not the diff"
+        started.elapsed() < SUMMARY_TIME + COUNT_BUDGET,
+        "the new merge request page waits for its deadlines, not the diff"
     );
     assert!(body.contains("2 files are locked by others"), "{body}");
     assert!(body.contains("Can merge without conflicts"), "{body}");

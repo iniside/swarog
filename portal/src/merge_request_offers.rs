@@ -31,7 +31,8 @@ pub(crate) struct Merger {
     pub(crate) cleanup: Option<bool>,
 }
 
-/// Reads [`Merger`] for `view`; nothing for a merge request no button could merge.
+/// Reads [`Merger`] for `view`; nothing for a merge request no button could change. Whether the user may write is
+/// read for a blocked merge too, since Update branch is offered then.
 pub(crate) async fn merger(
     portal: &Portal,
     session: Option<&Session>,
@@ -41,7 +42,7 @@ pub(crate) async fn merger(
     let Some(session) = session else {
         return Merger::default();
     };
-    if view.merge_request.state != "open" || !view.merge_allowed || view.running_merge.is_some() {
+    if view.merge_request.state != "open" || view.running_merge.is_some() {
         return Merger::default();
     }
     let what = format!("who may merge merge request {}", view.merge_request.id);
@@ -51,8 +52,8 @@ pub(crate) async fn merger(
     })
     .await;
     let writes = writes == Some(true);
-    if !writes {
-        return Merger::default();
+    if !writes || !view.merge_allowed {
+        return Merger { writes, cleanup: None };
     }
     let token = token(session).await;
     let what = format!("the branch cleanup rule for merge request {}", view.merge_request.id);

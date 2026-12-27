@@ -27,7 +27,7 @@ use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
-use crate::merge_action::{Situation, MERGE_DIALOG, SQUASH_DIALOG};
+use crate::merge_action::{Outcome, Situation, MERGE_DIALOG, SQUASH_DIALOG};
 use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_base::{diff_pair, source_head};
 use crate::merge_request_drafts::{self, Card, Drafts, Drawn, Pop};
@@ -36,13 +36,15 @@ use crate::merge_request_offers::{cleanup, deletable, merger, reopen_refused, Cl
 use crate::merge_request_panel::{head_revision, read_implements, squash_offer, HeadRevision, Implements};
 use crate::merge_request_revisions::{fork_point, source_history};
 use crate::merge_request_timeline::{read_timeline, timeline_row, Source, TimelineRow};
+use crate::merge_request_update::{standing, Offer, Standing, UPDATE_DIALOG};
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::pages_diff::{binary_view, BinaryView};
-use crate::pages_history::DIFF_CAP_LABEL;
+use crate::pages_history::{hex, DIFF_CAP_LABEL};
 use crate::read_budget;
 use crate::repository_names::{self, Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
 use crate::source_branch::{self, Notice};
+use crate::update_action;
 use crate::views::{initials, User, UNKNOWN_USER};
 use crate::{markdown, merge_request_forms, merge_request_review, Portal};
 
@@ -72,7 +74,14 @@ struct PageParams {
     done: String,
     /// The dialog to render open ([`crate::confirm_dialog`]).
     confirm: String,
+    /// The revision a press of Update branch answered with.
+    updated: String,
+    /// How often the page has read itself again since.
+    reads: u8,
 }
+
+/// How often the page reads itself again for the head of an update, 4 seconds apart.
+const UPDATED_READS: u8 = 8;
 
 /// What every page of a merge request shows over its tabs.
 #[derive(Serialize)]
@@ -170,6 +179,10 @@ struct ConversationPage {
     approvals: String,
     participants: Vec<Person>,
     may: May,
+    /// The Update branch button and its dialog; none where it is not offered.
+    update: Option<Offer>,
+    /// The page's address while it waits for the request to take the head of an update.
+    reload: Option<String>,
     merge: MergeBox,
     /// The statuses of the source head; none when the gateway answers without checks.
     checks: Option<checks::Panel>,
@@ -322,6 +335,7 @@ struct Input<'a> {
     deletable: bool,
     drafts: Drafts,
     merger: Merger,
+    standing: Standing,
     now: u64,
 }
 
@@ -343,6 +357,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         deletable,
         drafts,
         merger,
+        standing,
         now,
     } = input;
     let mut view = view;
@@ -456,6 +471,56 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         when: &ago_of,
     }
     .action();
+    // Not beside a merge press with no answer: that merge may still run.
+    let mut update = match standing {
+        Standing::Offered(offer) if !matches!(kept.merge, Some(Outcome::Unanswered)) => Some(*offer),
+        Standing::Current(ref latest) if !kept.updated.is_empty() && *latest == kept.updated => {
+            let (target, name) = (ends.target_name(), source.name.clone());
+            let text = vec![
+                source_branch::plain("Updated: "),
+                source_branch::branch(&target),
+                source_branch::plain(" is in "),
+                source_branch::branch(&name),
+                source_branch::plain(" at "),
+                source_branch::mono(source_branch::rev(latest)),
+                source_branch::plain("."),
+            ];
+            notice = notice.or(Some(Notice { class: "info", text }));
+            None
+        }
+        _ => None,
+    };
+    if let Some(outcome) = &kept.update {
+        let now_at = ends.source.as_ref().map(|branch| hex(&branch.latest));
+        let now_at = now_at.map(|head| head.chars().take(7).collect::<String>());
+        let told = update_action::told_of(outcome, &source.name, &ends.target_name(), now_at.as_deref());
+        if !told.retry {
+            update = None;
+        }
+        merge.action = Some(told.action);
+    }
+    // The box says how far the target moved instead of what a squash makes.
+    if update.is_some() {
+        if let Some(action) = &mut merge.action {
+            // Only the squash's own words: a refusal's advice stays, and its box has a head.
+            let squash_hint = action.head.is_none() && action.squash.is_some();
+            if squash_hint && merge_box::Gate::of(&view).overridden().is_none() {
+                action.hint.clear();
+            }
+        }
+    }
+    // The request takes the new head with the push event: the page reads itself again until it has it, a few times.
+    let catching_up = view.merge_request.state == "open"
+        && kept.updated_reads < UPDATED_READS
+        && !kept.updated.is_empty()
+        && ends.source.as_ref().is_some_and(|branch| {
+            let latest = hex(&branch.latest);
+            latest == kept.updated && latest != view.merge_request.source_head
+        });
+    let reload = catching_up.then(|| {
+        let (updated, reads) = (query_value(&kept.updated), kept.updated_reads + 1);
+        format!("{href}?updated={updated}&reads={reads}")
+    });
     if let Some(action) = &mut merge.action {
         let refused = action.refused.take().map(|text| Notice { class: "err", text });
         notice = notice.or(refused);
@@ -489,6 +554,8 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         approvals,
         participants: participants(mr, &view.comments),
         may,
+        update,
+        reload,
         merge,
         checks,
         banner,
@@ -760,7 +827,16 @@ async fn render_page(
             None => false,
         }
     };
-    let (reads, counts, timeline, implements, deletable, drafts, merger) = tokio::join!(
+    // Boxed, as `deletable` is: it opens the repository.
+    let offers = Box::pin(async {
+        let (merger, standing) = tokio::join!(
+            merger(portal, writer, repository, &view),
+            standing(portal, writer, repository, &view, &ends),
+        );
+        let standing = if merger.writes { standing } else { Standing::Unknown };
+        (merger, standing)
+    });
+    let (reads, counts, timeline, implements, deletable, drafts, (merger, standing)) = tokio::join!(
         merge_box::read(
             portal,
             session,
@@ -774,7 +850,7 @@ async fn render_page(
         read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
         deletable,
         merge_request_drafts::read(portal, writer.and(bearer.as_deref()), &view.merge_request.id),
-        Box::pin(merger(portal, writer, repository, &view)),
+        offers,
     );
     let model = conversation(Input {
         session: session.filter(|_| bearer.is_some()),
@@ -793,6 +869,7 @@ async fn render_page(
         deletable,
         drafts,
         merger,
+        standing,
         now: now_ms(),
     });
     let mut response = page(portal, "merge-request.html", &model);
@@ -817,9 +894,13 @@ async fn view(
             MERGE_DIALOG
         } else if params.confirm == SQUASH_DIALOG {
             SQUASH_DIALOG
+        } else if params.confirm == UPDATE_DIALOG {
+            UPDATE_DIALOG
         } else {
             ""
         },
+        updated: params.updated,
+        updated_reads: params.reads,
         ..Kept::default()
     };
     render(

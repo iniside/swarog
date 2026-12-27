@@ -1246,5 +1246,7 @@ mod counts_tests;
 mod owners_tests;
 #[path = "merge_request_panel_tests.rs"]
 mod panel_tests;
+#[path = "merge_request_update_tests.rs"]
+mod update_tests;
 
 pub(crate) use counts_tests::past_the_first_page_of_names;

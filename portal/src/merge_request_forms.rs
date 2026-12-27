@@ -36,6 +36,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/mr/{mr}/edit", post(edit))
         .route("/r/{id}/mr/{mr}/delete-source-branch", post(delete_source))
         .merge(crate::merge_request_merge::routes())
+        .merge(crate::merge_request_update::routes())
 }
 
 /// `reviewapi`'s Conflict reason for a reopen whose source branch was deleted.
@@ -101,6 +102,12 @@ pub(crate) struct Kept {
     pub(crate) owners_asked: Option<OwnersAsked>,
     /// What a press of the Merge button came to.
     pub(crate) merge: Option<Outcome>,
+    /// What a press of Update branch came to.
+    pub(crate) update: Option<crate::update_action::Outcome>,
+    /// The revision a press of Update branch answered with, as the address it redirected to names it.
+    pub(crate) updated: String,
+    /// How often the page has read itself again for it.
+    pub(crate) updated_reads: u8,
 }
 
 impl Kept {

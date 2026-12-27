@@ -1,9 +1,11 @@
-//! What merging one branch into another brings in: `source`'s revisions since it forked from `target` and
-//! `target`'s since then, and the files changed since that fork with their lines and asset sizes. The compare page
+//! What merging one branch into another brings in: `source`'s revisions since it forked from `target`, the revisions of
+//! `target` that `source` does not hold, and the files changed since the merge base of the two with their lines and
+//! asset sizes. The compare page
 //! reads it through [`changes`] and draws it in full; the new merge request form reads it under
 //! [`SUMMARY_TIME`] and draws the [`Summary`] of it. A part that was not read is absent or marked "+", never
 //! zero.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use lore_wire::lore::model::v1::Branch;
@@ -12,7 +14,7 @@ use tokio::time::Instant;
 use tonic::codegen::Bytes;
 
 use crate::browse_pages::COUNT_BUDGET;
-use crate::lore::browse::Repo;
+use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, RevisionRef, HISTORY_PAGE};
 use crate::merge_request_files::{build_by, compare_contents, Built, Shown};
 use crate::merge_request_revisions::source_history;
@@ -28,7 +30,7 @@ const SUMMARY_FILES: usize = 10;
 pub(crate) struct Changes {
     /// `source`'s revisions since the fork point, along its branch without one.
     pub(crate) history: Option<History>,
-    /// `target`'s revisions since the fork point; none without one.
+    /// [`behind`]; none without a fork point.
     pub(crate) behind: Option<Count>,
     pub(crate) files: Option<Shown>,
 }
@@ -47,10 +49,11 @@ async fn bounded<T, E: std::fmt::Display>(
 }
 
 /// The [`Changes`] of `source` into `target`, read at once, each failing alone. `fork` is `source`'s fork point
-/// from `target`; without it the diff starts at `target`'s latest revision, and the history is read only for a page
-/// that `lists` the revisions, since it counts nothing "ahead"; such a page also shows every file's size, another the
-/// first [`SUMMARY_FILES`]. The content reads stop at `contents_by`; with `all_by` the history, the diff and the line
-/// diffs end by it too.
+/// from `target`; without it the history is read only for a page that `lists` the revisions, since it counts nothing
+/// "ahead"; such a page also shows every file's size, another the first [`SUMMARY_FILES`]. The diff starts at the merge
+/// base of the two, so a `target` merged into `source` adds none of its files; without a common history it starts at
+/// `target`'s latest revision. The content reads stop at `contents_by`; with `all_by` the history, the merge base, the
+/// diff and the line diffs end by it too.
 pub(crate) async fn changes(
     repo: &Repo<'_>,
     target: &Branch,
@@ -61,7 +64,6 @@ pub(crate) async fn changes(
     all_by: Option<Instant>,
 ) -> Changes {
     let forked = fork.is_some();
-    let from = fork.clone().unwrap_or_else(|| target.latest.clone());
     let what = format!("the revisions of {:?}", source.name);
     let history = async {
         let read = source_history(repo, Some(source), source.latest.clone(), fork.clone());
@@ -70,42 +72,88 @@ pub(crate) async fn changes(
             false => None,
         }
     };
-    let files = async {
-        let what = format!("the diff of {:?} from {:?}", source.name, target.name);
-        let read = repo.diff(
-            RevisionRef::Signature(from.clone()),
-            RevisionRef::Signature(source.latest.clone()),
-        );
-        let diff = bounded(all_by, &what, read).await?;
-        let ends = (from, source.latest.clone());
-        let sized = if lists { usize::MAX } else { SUMMARY_FILES };
-        let compared = compare_contents(repo, diff, ends, sized, contents_by).await;
-        build_by(compared, all_by)
-            .await
-            .map_err(|error| read_budget::failed(&what, &error))
-            .ok()
+    let base = async {
+        let what = format!("the merge base of {:?} and {:?}", target.name, source.name);
+        let read = repo.merge_base(target.latest.clone(), source.latest.clone());
+        bounded(all_by, &what, read).await
     };
-    let (history, files, behind) = tokio::join!(history, files, behind_within(repo, target, fork.clone()));
+    // The files wait for the merge base alone, so a late history leaves them.
+    let files = async {
+        let base = base.await;
+        // A merge base that was not read leaves the files out: the diff from another revision would show wrong ones.
+        let Some(found) = &base else {
+            return (base, None);
+        };
+        let from = found.clone().unwrap_or_else(|| target.latest.clone());
+        let what = format!("the diff of {:?} from {:?}", source.name, target.name);
+        let shown = async {
+            let read = repo.diff(
+                RevisionRef::Signature(from.clone()),
+                RevisionRef::Signature(source.latest.clone()),
+            );
+            let diff = bounded(all_by, &what, read).await?;
+            let ends = (from, source.latest.clone());
+            let sized = if lists { usize::MAX } else { SUMMARY_FILES };
+            let compared = compare_contents(repo, diff, ends, sized, contents_by).await;
+            build_by(compared, all_by)
+                .await
+                .map_err(|error| read_budget::failed(&what, &error))
+                .ok()
+        };
+        let shown = shown.await;
+        (base, shown)
+    };
+    let (history, (base, files)) = tokio::join!(history, files);
+    let moved = async {
+        let (fork, base, history) = (fork?, base??, history.as_ref()?);
+        let what = format!("how far {:?} moved past {:?}", target.name, source.name);
+        let budget = Instant::now() + COUNT_BUDGET;
+        let by = all_by.map_or(budget, |all_by| all_by.min(budget));
+        let read = behind(repo, target.latest.clone(), base, fork, history);
+        read_budget::by(by, &what, read).await
+    };
+    let behind = moved.await;
     Changes { history, behind, files }
 }
 
-/// `target`'s revisions since `fork`, the other side's fork point from it, walked from `target`'s latest within
-/// [`COUNT_BUDGET`]; none without a fork point, or when the walk failed or ran late, so the page leaves the strip's
-/// ahead and behind out, and the page is marked partial; no fork point is an answer, not a miss.
-async fn behind_within(repo: &Repo<'_>, target: &Branch, fork: Option<Bytes>) -> Option<Count> {
-    let fork = fork?;
+/// The revisions of a target, from its latest, that a source does not hold, counted back to the first one it does:
+/// one history walk back to `fork`, the source's fork point, cut at the merge base `base` or at a revision the source
+/// merged in, as its history back to the fork, `source`, names it. A walk can only be told to stop at one revision, and
+/// a merge base that reached the target through a merge is not on the chain the walk follows.
+pub(crate) async fn behind(
+    repo: &Repo<'_>,
+    target_latest: Bytes,
+    base: Bytes,
+    fork: Bytes,
+    source: &History,
+) -> Result<Count, BrowseError> {
     let query = HistoryQuery {
-        source: Some(target.latest.clone()),
+        source: Some(target_latest),
         target: Some(fork),
         limit: HISTORY_PAGE,
         ..Default::default()
     };
-    let what = format!("how far {:?} moved since the fork", target.name);
-    let history = read_budget::within(COUNT_BUDGET, &what, repo.history(query)).await?;
-    Some(Count {
-        revisions: history.revisions.len(),
-        more: history.more,
-    })
+    Ok(not_held(&repo.history(query).await?, &base, source))
+}
+
+/// The cut of [`behind`]: how many of `history`, the target's walk, come before the first revision the source holds.
+pub(crate) fn not_held(history: &History, base: &Bytes, source: &History) -> Count {
+    let merged_in: HashSet<&Bytes> = source
+        .revisions
+        .iter()
+        .filter_map(|r| r.parent_other.as_ref())
+        .collect();
+    let held = history
+        .revisions
+        .iter()
+        .position(|r| r.id == *base || merged_in.contains(&r.id));
+    match held {
+        Some(revisions) => Count { revisions, more: false },
+        None => Count {
+            revisions: history.revisions.len(),
+            more: history.more,
+        },
+    }
 }
 
 #[derive(Serialize)]

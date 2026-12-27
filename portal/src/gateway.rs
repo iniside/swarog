@@ -392,7 +392,11 @@ impl Gateway {
                 let text = response.text().await.unwrap_or_default();
                 OpError::Conflict(text.chars().take(REASON_TEXT).collect())
             }
-            StatusCode::SERVICE_UNAVAILABLE => OpError::Unavailable(format!("{path} answered {status}")),
+            StatusCode::SERVICE_UNAVAILABLE => {
+                let text = response.text().await.unwrap_or_default();
+                let reason: String = text.chars().take(REASON_TEXT).collect();
+                OpError::Unavailable(format!("{path} answered {status}: {reason}"))
+            }
             other => OpError::Failed(format!("{path} answered {other}")),
         })
     }

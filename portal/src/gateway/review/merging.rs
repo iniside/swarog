@@ -38,6 +38,17 @@ pub(crate) struct RefusedPath {
     pub(crate) owner_handle: String,
 }
 
+/// The answer of `review.updateBranch` (`reviewapi::UpdateAnswer`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct UpdateAnswer {
+    /// `updated`, `nothing_new`, `refused` or `unknown`.
+    pub(crate) state: String,
+    /// The source branch's new head, only when updated.
+    pub(crate) head: String,
+    pub(crate) refusal: Option<MergeRefusal>,
+}
+
 /// A merge under way (`reviewapi::RunningMerge`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -58,5 +69,12 @@ impl Review<'_> {
     ) -> Result<MergeAnswer, OpError> {
         let body = serde_json::json!({ "head": head, "kind": kind, "token": token });
         self.call(&merge_request_path(id, "merge")?, &body).await
+    }
+
+    /// Merges the target of `id` into its source branch at the source head `head`, with `token`, the caller's token
+    /// of its repository. Sent once.
+    pub(crate) async fn update_branch(&self, id: &str, head: &str, token: &str) -> Result<UpdateAnswer, OpError> {
+        let body = serde_json::json!({ "head": head, "token": token });
+        self.call(&merge_request_path(id, "update")?, &body).await
     }
 }

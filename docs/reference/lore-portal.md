@@ -330,6 +330,18 @@ merged. A refused press that could be tried again, on a box that is no longer re
 now, such as conflicts the moved target brought. A gateway without the op leaves the page as it is and, after a press, says merging from the page is not
 available. Agents merge through the tracker; review refuses them here.
 
+**Update branch** (`portal/src/merge_request_update.rs`). On an open request whose target has something new, a
+signed-in user with `write` gets an Update branch button in the merge box, also while the merge is blocked. Both the
+target's head and the source's head must differ from their merge base: a source that is its own merge base was merged
+outside the portal and not yet seen as merged. It is not offered while a merge runs, for a deleted source branch, while
+review has another source head than the branch, or when a read failed. The hint counts the target's revisions the
+source does not hold (only for a source forked from the target; else it names no number). The button opens a
+confirmation (`?confirm=update` without script) and `POST /r/{id}/mr/{mr}/update` (CSRF) sends one
+`review.updateBranch` with the head the page showed and the person's own repository token. Approvals and check results
+lapse, as after any push. After an update the page says so (`?updated=<rev>`, shown only if the branches bear it out)
+and reads itself again until review has the new head. A refusal is told in the box; a refused push is never said to be
+unable to land, and an unanswered press names the source branch's current head.
+
 **New merge request** (`portal/src/merge_request_new.rs`). Under Reviewers a line says what the target branch shown asks
 for, from `review.rules`, read within 1 s; there is none while review is not required or the rules or the target are not
 read. Reviewers are check boxes over
@@ -339,7 +351,9 @@ banner. A pick the list no longer holds, or cannot show, moves into the field; t
 each, and more than 16 are refused on the form. An **Update** button draws the form again for the branches chosen,
 keeping every value and the Write or Preview side; like Write and Preview it sends nothing to review, and Enter
 creates. Beside the form stands a Change summary (`portal/src/change_summary.rs`, which the compare page reads too):
-revisions ahead and behind, files, lines, asset sizes and the first 10 files, under one deadline of 3 seconds. What was
+revisions ahead and behind, files, lines, asset sizes and the first 10 files, under one deadline of 3 seconds. The files, here and on the compare page, are
+those changed from the merge base of the two branches; "behind" counts the base branch's revisions the head branch does
+not hold. What was
 not read is left out or marked "+", never shown as zero, and opening the request does not depend on it.
 
 ## Configuration

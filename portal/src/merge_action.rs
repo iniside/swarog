@@ -84,7 +84,7 @@ pub(crate) struct Head {
 }
 
 #[derive(Serialize)]
-struct FileRow {
+pub(crate) struct FileRow {
     path: String,
     note: String,
 }
@@ -113,11 +113,11 @@ pub(crate) struct Action {
     pub(crate) head: Option<Head>,
     /// The page's own URL with its comment page: what a reload reads, never the address a press posted to.
     pub(crate) page: String,
-    files: Vec<FileRow>,
+    pub(crate) files: Vec<FileRow>,
     /// The words beside the button or the link, empty for none.
-    hint: String,
+    pub(crate) hint: String,
     /// A link that reads the page again.
-    reload: bool,
+    pub(crate) reload: bool,
     pub(crate) button: Option<Button>,
     /// The second button; never without the first.
     pub(crate) squash: Option<Button>,
@@ -151,7 +151,7 @@ fn branch(name: &str) -> Segment {
 }
 
 /// The holders of the locks in the way, each once; "Somebody" for none known.
-fn holders(paths: &[RefusedPath]) -> String {
+pub(crate) fn holders(paths: &[RefusedPath]) -> String {
     let mut names: Vec<&str> = Vec::new();
     for path in paths {
         if !path.owner_handle.is_empty() && !names.contains(&path.owner_handle.as_str()) {
@@ -362,7 +362,7 @@ fn told(refusal: &MergeRefusal, source: &str, target: &str) -> Told {
     told
 }
 
-fn head(
+pub(crate) fn head(
     class: &'static str,
     icon: &'static str,
     role: &'static str,
@@ -382,7 +382,7 @@ fn refused(title: Vec<Segment>, detail: Vec<Segment>) -> Option<Head> {
     head("err", "err", "alert", title, detail)
 }
 
-fn files(paths: &[RefusedPath], total: i64) -> Vec<FileRow> {
+pub(crate) fn files(paths: &[RefusedPath], total: i64) -> Vec<FileRow> {
     let mut rows: Vec<FileRow> = paths
         .iter()
         .map(|p| FileRow {
