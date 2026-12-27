@@ -1,5 +1,5 @@
 # Changes from the browser
-Version: 1
+Version: 3
 
 Priority: next
 Area: lore
@@ -26,7 +26,7 @@ Research: `docs/research/2026-12-27-1315-browser-changes-seams-summary.md`.
 - **D6 Text edits.** UTF-8 files the page shows, up to 700 KiB. The limit is checked on the encoded request too, which is refused by name when it does not fit through the gateway; the portal's own form limit is raised for this route. The original line ends, byte order mark and final newline are kept. A file with mixed line ends keeps the ends of every line that was not changed. The executable bit and the file's identity stay.
 - **D7 Where a change goes.** The person picks: a new branch with a merge request, which is the default, or the branch being viewed. For a protected branch loreserver decides. Paths under a link are refused. A pinned revision offers no edit.
 - **D8 New branch with a request** is one operation of review. Before the branch is created, review commits a row with the branch's id, the person, target, title, description and a digest of the change. Then the branch is created, the change pushed and the request opened, in this order. The automatic draft skips a branch that has such a row. A repeated form with the same digest continues where the first stopped; another digest is refused by name. A worker, which has no token and never pushes, opens the request once the push is seen, and drops the row when no push came. Rows go with their repository, and a purge clears the person.
-- **D9 Suggestions.** A `suggestion` block in a comment on one line of the new side replaces that line with any number of lines. Whoever may write the source branch may apply it. The commented line is followed through the diff from the comment's revision to the head and must be unchanged there; otherwise Apply is not offered. The revision's message names the reviewer and the comment. Applying resolves the thread; a repeat that finds that revision in the branch's history only resolves the thread.
+- **D9 Suggestions.** A `suggestion` block in a comment on one line of the new side replaces that line with any number of lines. Whoever may write the source branch may apply it. The commented line is followed through the diff from the comment's revision to the head and must be unchanged there; otherwise Apply is not offered. The revision's message names the reviewer and the comment. Applying resolves the thread; a repeat that finds that revision in the branch's history only resolves the thread. The page then offers the ordinary Resolve button instead of Apply; it needs nothing of its own.
 - **D10 Revert and cherry-pick** always make a new branch with a request; the person picks the target. A merge revision is undone against its first parent, and the dialog says so. Conflicts are refused with their paths. A cherry-pick is authored by the person who pressed; the message names the original author and revision.
 - **D11 Uploads** up to 100 MiB per file, 20 files and 500 MiB together, one upload at a time per person, 10 minutes at most. The portal streams them to loreserver with the person's token; lorehub gets only path, address and size, and checks that the content is there and complete before it commits, with a time limit of its own. A token that expires on the way or an upload that breaks off commits nothing.
 - **D12 Working alone.** Missing approvals do not block when no user other than the author, agents included, holds `write` or `review` on the repository or globally. Service clients do not count, because they cannot review. The page says why. A failed or incomplete read requires approvals. Review reads this through a capability of lorehub for the page, and again just before the merge transaction; a member added after that read does not stop this merge. Changes requested, code owners and required checks stay as they are.
@@ -151,11 +151,19 @@ Done when `verifyctl test` is green for `portal` and the page matches the mockup
 
 ### Step 11 (SWG-949): Build a revert and a cherry-pick [core-implementer, opus, medium]
 
-D10 in the crate and in the operation of step 7b. The first test is the one of the research: a conflicting change must never be dropped in silence.
+D10 in the crate only: build a revert and a cherry-pick with a chosen base, on a known head. The first test is the one of the research: a conflicting change must never be dropped in silence.
 
 Tests against a real loreserver: both on a plain, a merge and a squashed revision, a conflict, nothing to change, the first revision, a deleted and an added file, the same result as the CLI.
 
 Done when these are green.
+
+### Step 11b (SWG-954): The operation for a revert and a cherry-pick [core-implementer, opus, medium]
+
+D10 through lorehub and the operation of step 7b. Starts after steps 7b and 11.
+
+Tests: a target other than the default, a revision of another repository, a repeated form, no write, a conflict with its paths, the original author named in a cherry-pick.
+
+Done when `verifyctl test` is green for the touched crates and `conformancecheck` and `archcheck` are clean apart from the goldens.
 
 ### Step 12 (SWG-950): Revert and cherry-pick in the portal [core-implementer, sonnet, medium]
 
