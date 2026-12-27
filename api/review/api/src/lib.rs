@@ -32,6 +32,7 @@ mod rules;
 mod statuses;
 mod timeline;
 mod types;
+mod updating;
 pub use cleanup::*;
 pub use drafts::*;
 pub use merging::*;
@@ -40,6 +41,7 @@ pub use rules::*;
 pub use statuses::*;
 pub use timeline::*;
 pub use types::*;
+pub use updating::*;
 
 /// Length of a repository or branch id.
 pub const LORE_ID_LEN: usize = 32;
@@ -339,6 +341,26 @@ pub trait User: Send + Sync {
         kind: String,
         token: String,
     ) -> Result<MergeAnswer, Error>;
+
+    /// Merges what the target branch has now into the source branch of the open merge request, a draft too, as the
+    /// caller, with the rights and the `token` of [`User::merge_now`]. The merge gate does not matter. `head` is the
+    /// source head the caller saw: when the branch is at another one nothing is written. A merge request that is not
+    /// open, whose source branch was deleted or that has a merge under way is [`opsapi::Status::Conflict`]. Approvals
+    /// and checks lapse as after any push. Answers within 8 seconds.
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/update",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn update_branch(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        token: String,
+    ) -> Result<UpdateAnswer, Error>;
 
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
     /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`

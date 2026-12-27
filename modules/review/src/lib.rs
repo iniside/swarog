@@ -16,7 +16,8 @@
 //! by the same worker whenever an event says that it may have changed (`source_checks`), and it deletes the source
 //! branch after a merge where the repository's rule says so (`branch_deletes`). `merge_now` pushes a merge as the person who
 //! asks for it, with their own token, on a task the module owns (`merging`). Each is an attempt, which the same worker settles when its push brought no clear answer (`merge_attempts`); it and the
-//! detection record a merge the same way (`merged`).
+//! detection record a merge the same way (`merged`). `update_branch` brings a source branch up to date with its target in the
+//! same way and leaves the new head to the push event (`updating`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -89,6 +90,7 @@ mod store_statuses;
 mod tests;
 mod threads;
 mod timeline_store;
+mod updating;
 mod verdicts;
 mod webhook_source;
 

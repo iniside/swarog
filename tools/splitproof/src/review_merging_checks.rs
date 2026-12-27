@@ -12,6 +12,9 @@
 //! loreserver, does not find the revision and closes it as `target_moved`; the view shows the running merge and then
 //! the refusal, and closing the merge request is refused while it runs.
 //!
+//! `[RV24]`: `review.updateBranch` of the same request with the same token crosses the same hops and lorehub's
+//! `build_update`, is refused by the same name and changes nothing; a head nobody has there answers as moved.
+//!
 //! Not break-run: it needs a full run, which is the owner's gate. By its assertions it catches an op that is not
 //! registered on the gateway or on review-svc's edge, a review-svc without lorehub's `Merges`, a token in the answer,
 //! and a worker that leaves an attempt open.
@@ -19,7 +22,9 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use reviewapi::{MERGE_KIND_MERGE, MERGE_KIND_SQUASH, MERGE_REFUSED, REFUSED_TARGET_MOVED};
+use reviewapi::{
+    MERGE_KIND_MERGE, MERGE_KIND_SQUASH, MERGE_REFUSED, REFUSED_SOURCE_MOVED, REFUSED_TARGET_MOVED, UPDATE_REFUSED,
+};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
@@ -106,6 +111,25 @@ pub(super) async fn assertions(
             "gated={gated_code} {gated} override={override_code} merge={merge_code} {merged} squash={squash_code} {squashed} during={} close={close_code} after={refusal}",
             during["running_merge"]
         ),
+    );
+
+    let path = format!("{request}/update");
+    let update = json!({ "head": head, "token": TOKEN });
+    let (update_code, updated) = server_call(ctx, front, a, &path, update).await?;
+    let other = json!({ "head": "d".repeat(64), "token": TOKEN });
+    let (moved_code, moved) = server_call(ctx, front, a, &path, other).await?;
+    let (_, view) = server_call(ctx, front, a, &format!("{request}/get"), get).await?;
+    p.check(
+        &format!("[RV24{tag}] review.updateBranch of MR2 with a token accounts did not mint -> 200 refused as token_refused, the token in no answer; at a head the branch does not have -> refused as source_moved; MR2 stays open at its head"),
+        update_code == 200
+            && updated["state"] == json!(UPDATE_REFUSED)
+            && updated["refusal"]["reason"] == json!("token_refused")
+            && moved_code == 200
+            && moved["refusal"]["reason"] == json!(REFUSED_SOURCE_MOVED)
+            && [&updated, &moved].iter().all(|answer| !answer.to_string().contains(TOKEN))
+            && view["merge_request"]["state"] == json!("open")
+            && view["merge_request"]["source_head"] == json!(head),
+        format!("update={update_code} {updated} moved={moved_code} {moved} after={}", view["merge_request"]),
     );
     Ok(())
 }

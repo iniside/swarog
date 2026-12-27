@@ -35,6 +35,8 @@ pub(super) struct FakeMerges {
     pub(super) push_gate: Mutex<Option<Gate>>,
     pub(super) builds: Mutex<Vec<BuildMerge>>,
     pub(super) pushes: Mutex<Vec<PushMerge>>,
+    pub(super) update_builds: Mutex<Vec<BuildUpdate>>,
+    pub(super) update_pushes: Mutex<Vec<PushUpdate>>,
 }
 
 async fn pass(gate: &Mutex<Option<Gate>>) {
@@ -97,11 +99,41 @@ impl Merges for FakeMerges {
         Ok(PushOutcome::Landed { number: 7 })
     }
 
-    async fn build_update(&self, _: BuildUpdate) -> Result<BuildOutcome, Error> {
-        unimplemented!("review updates no branch")
+    async fn build_update(&self, update: BuildUpdate) -> Result<BuildOutcome, Error> {
+        self.update_builds.lock().unwrap().push(update.clone());
+        pass(&self.build_gate).await;
+        if let Some(refusal) = self.refuse_build.lock().unwrap().clone() {
+            return Ok(BuildOutcome::Refused(refusal));
+        }
+        let head = self.head(&update.branch);
+        if head != update.head {
+            return Ok(BuildOutcome::Refused(BuildRefusal::SourceMoved { head }));
+        }
+        Ok(BuildOutcome::Built(BuiltMerge {
+            revision: format!("{}{}", lore_id(), lore_id()),
+            number: 7,
+            target_head: head,
+            paths: Vec::new(),
+            paths_total: 0,
+            squash: false,
+        }))
     }
 
-    async fn push_update(&self, _: PushUpdate) -> Result<PushOutcome, Error> {
-        unimplemented!("review updates no branch")
+    async fn push_update(&self, push: PushUpdate) -> Result<PushOutcome, Error> {
+        self.update_pushes.lock().unwrap().push(push.clone());
+        pass(&self.push_gate).await;
+        if let Some(refuse) = *self.refuse_push.lock().unwrap() {
+            return refuse();
+        }
+        if self.head(&push.branch) != push.head {
+            return Ok(PushOutcome::Refused(PushRefusal::TargetMoved));
+        }
+        let mut histories = self.lore.histories.lock().unwrap();
+        histories.insert(push.revision.clone(), vec![push.head]);
+        self.lore.heads.lock().unwrap().insert(push.branch, push.revision);
+        if *self.lose_answer.lock().unwrap() {
+            return Ok(PushOutcome::Unanswered);
+        }
+        Ok(PushOutcome::Landed { number: 7 })
     }
 }

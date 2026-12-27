@@ -5,6 +5,7 @@
 //! would leave a merge nobody recorded. What a stopped process leaves is settled by `merge_attempts`.
 //! A squash goes the same way; only the revision lorehub builds is another.
 //! The token is in memory for as long as its calls take and nowhere else.
+//! [`crate::updating`] shares the rights check, the time limits and the tasks.
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -38,25 +39,25 @@ use crate::service::Service;
 use crate::service_helpers::Reader;
 
 /// How long the caller waits for the merge; one that takes longer is answered as running.
-const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(8);
 
 /// How much of it may go by before the merge is built.
-const BUILT_WITHIN: Duration = Duration::from_millis(7500);
+pub(crate) const BUILT_WITHIN: Duration = Duration::from_millis(7500);
 
 /// One round of the reads about the caller and the reviewers.
-const CHECKS_WITHIN: Duration = Duration::from_millis(1500);
+pub(crate) const CHECKS_WITHIN: Duration = Duration::from_millis(1500);
 
 // A build may take all the time lorehub gives it.
 const _: () = assert!(BUILT_WITHIN.as_millis() >= CHECKS_WITHIN.as_millis() + (MERGE_BUILD_SECS as u128) * 1000);
 const _: () = assert!(MAX_MERGE_TOKEN_BYTES == MAX_REPOSITORY_TOKEN_BYTES);
 
 /// How long the push is waited for: its start, loreserver's answer and room for lorehub's own.
-const PUSH_WITHIN: Duration = Duration::from_secs(START_WITHIN.as_secs() + MERGE_PUSH_ANSWER_SECS + 10);
+pub(crate) const PUSH_WITHIN: Duration = Duration::from_secs(START_WITHIN.as_secs() + MERGE_PUSH_ANSWER_SECS + 10);
 
 /// Bytes of a branch name in a merge revision's message.
 const MAX_NAME_BYTES: usize = 1024;
 
-/// The merges whose push may be under way in this process, held apart from the calls that asked for them.
+/// The merges and updates whose push may be under way in this process, held apart from the calls that asked for them.
 #[derive(Default)]
 pub(crate) struct Merging(Mutex<Running>);
 
@@ -68,7 +69,7 @@ struct Running {
 
 impl Merging {
     /// Runs `merge` to its end whether or not somebody waits; false when the module is stopping.
-    fn spawn(&self, merge: impl Future<Output = ()> + Send + 'static) -> bool {
+    pub(crate) fn spawn(&self, merge: impl Future<Output = ()> + Send + 'static) -> bool {
         let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
         while let Some(ended) = running.tasks.try_join_next() {
             log_ended(ended);
@@ -146,7 +147,7 @@ fn kind_of(kind: &str) -> Result<Kind, Error> {
     }
 }
 
-fn check_token(token: &str) -> Result<(), Error> {
+pub(crate) fn check_token(token: &str) -> Result<(), Error> {
     if token.is_empty() || token.len() > MAX_MERGE_TOKEN_BYTES {
         return Err(Error::invalid(format!(
             "token must be 1 to {MAX_MERGE_TOKEN_BYTES} bytes"
@@ -155,13 +156,19 @@ fn check_token(token: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A branch name as a revision's message holds it: on one line and bounded.
+pub(crate) fn in_message(name: &str) -> String {
+    let mut name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    while name.len() > MAX_NAME_BYTES {
+        name.pop();
+    }
+    name
+}
+
 /// The message of the merge or squash revision. Its last paragraph is ours, so nothing a person wrote stands where
 /// the tracker reads trailers from.
 fn message(source: &str, merge_request: &MergeRequest, kind: Kind) -> String {
-    let mut source = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    while source.len() > MAX_NAME_BYTES {
-        source.pop();
-    }
+    let source = in_message(source);
     let title = merge_request.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let number = merge_request.number;
     let how = match kind {
@@ -171,6 +178,7 @@ fn message(source: &str, merge_request: &MergeRequest, kind: Kind) -> String {
     format!("Merge {source}: {title} (!{number})\n\nMerge request !{number}, {how} in the portal.")
 }
 
+const _: () = assert!(2 * MAX_NAME_BYTES + 128 < MAX_MERGE_MESSAGE_BYTES);
 const _: () = assert!(MAX_NAME_BYTES + reviewapi::MAX_TITLE_BYTES + 128 < MAX_MERGE_MESSAGE_BYTES);
 
 fn answered(state: &str) -> MergeAnswer {
@@ -293,7 +301,7 @@ impl Service {
         }
     }
 
-    async fn refuse_running(&self, id: &str) -> Result<(), Error> {
+    pub(crate) async fn refuse_running(&self, id: &str) -> Result<(), Error> {
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
         if self.store.attempt_open_tx(&mut conn, id).await.map_err(internal)? {
             return Err(Error::conflict(MERGE_RUNNING));
@@ -303,22 +311,28 @@ impl Service {
 
     /// Refuses an agent and a caller without `write`; answers the caller's handle.
     async fn may_merge(&self, caller: &str, repository: &str) -> Result<String, Error> {
-        let agents = async {
-            let parents = self.agents().parents_of(vec![caller.to_string()]).await;
-            parents.map_err(|e| {
-                tracing::warn!(error = %e.msg, "review: whether a merge is asked for by an agent was not read");
-                Error::unavailable("who you are could not be checked and nothing was merged; try again")
-            })
-        };
-        let (parents, may_write, handle) =
-            futures::try_join!(agents, self.may_write(caller, repository), self.handle_of(caller))?;
-        if !parents.is_empty() {
+        let unread = "who you are could not be checked and nothing was merged; try again";
+        let (is_agent, may_write, handle) = futures::try_join!(
+            self.is_agent(caller, unread),
+            self.may_write(caller, repository),
+            self.handle_of(caller)
+        )?;
+        if is_agent {
             return Err(Error::forbidden(AGENT_MAY_NOT_MERGE));
         }
         if !may_write {
             return Err(Error::forbidden(NOT_WRITER));
         }
         Ok(handle)
+    }
+
+    /// Whether `caller` is an agent; Unavailable with `unread` when accounts did not say.
+    pub(crate) async fn is_agent(&self, caller: &str, unread: &'static str) -> Result<bool, Error> {
+        let parents = self.agents().parents_of(vec![caller.to_string()]).await.map_err(|e| {
+            tracing::warn!(error = %e.msg, "review: whether a push is asked for by an agent was not read");
+            Error::unavailable(unread)
+        })?;
+        Ok(!parents.is_empty())
     }
 
     /// Whether each reviewer may review now. One that cannot be read is an error: it may be the one whose word counts.

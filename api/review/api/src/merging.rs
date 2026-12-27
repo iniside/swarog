@@ -60,7 +60,7 @@ pub struct MergeRefusal {
     pub reason: String,
     /// What happened and what to do, for people.
     pub text: String,
-    /// [`MERGE_KIND_MERGE`] or [`MERGE_KIND_SQUASH`].
+    /// [`MERGE_KIND_MERGE`] or [`MERGE_KIND_SQUASH`]; empty in the refusal of an update.
     pub kind: String,
     /// Up to [`MAX_REFUSED_PATHS`] files in the way.
     #[serde(default)]

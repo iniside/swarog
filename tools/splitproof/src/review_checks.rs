@@ -67,7 +67,8 @@
 //! - [RV20] (`review_approvals_checks.rs`) `main` gets a number of approvals of its own and MR2 waits for it.
 //! - [RV21] (`review_drafts_checks.rs`) B saves a draft on MR2 and sends it without a verdict.
 //! - [RV22] (`review_owners_checks.rs`) MR2 waits for a code owner of the file it changes.
-//! - [RV23] (`review_merging_checks.rs`) a merge of MR2 is refused by name, and one left open is settled by the worker.
+//! - [RV23] (`review_merging_checks.rs`) a merge of MR2 is refused by name, and one left open is settled by the worker;
+//!   [RV24] an update of its source branch is refused by name too.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from

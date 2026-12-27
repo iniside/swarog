@@ -111,6 +111,8 @@ mod status_limits;
 mod statuses;
 #[path = "timeline_tests.rs"]
 mod timeline;
+#[path = "update_branch_tests.rs"]
+mod update_branch;
 #[path = "viewed_tests.rs"]
 mod viewed;
 #[path = "webhook_tests.rs"]

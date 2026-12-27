@@ -1,4 +1,4 @@
-//! The probes of `merge_now`, run as [`crate::conformance`] says.
+//! The probes of `merge_now` and `update_branch`, run as [`crate::conformance`] says.
 
 use reviewapi::{User as _, MERGE_KIND_MERGE};
 
@@ -9,6 +9,28 @@ fn rejected(id: String, head: String, token: String) -> bool {
         |svc| async move { svc.merge_now(user(), id, head, MERGE_KIND_MERGE.into(), token).await },
         invalid,
     )
+}
+
+fn update_rejected(id: String, head: String, token: String) -> bool {
+    outcome(
+        |svc| async move { svc.update_branch(user(), id, head, token).await },
+        invalid,
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_update_merge_request_id_rejected(len: usize) -> bool {
+    update_rejected(hex(len), revision(), "t".into())
+}
+
+#[doc(hidden)]
+pub fn conformance_update_head_rejected(len: usize) -> bool {
+    update_rejected(MERGE_REQUEST_ID.into(), hex(len), "t".into())
+}
+
+#[doc(hidden)]
+pub fn conformance_update_token_rejected(len: usize) -> bool {
+    update_rejected(MERGE_REQUEST_ID.into(), revision(), "t".repeat(len))
 }
 
 #[doc(hidden)]

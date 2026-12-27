@@ -131,6 +131,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.setReviewers", verb: "POST", path: "/review/merge-requests/{id}/reviewers", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.setRules", verb: "POST", path: "/review/repositories/{id}/rules", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "review.timeline", verb: "POST", path: "/review/merge-requests/{merge_request_id}/timeline", auth: "user", success: 200, path_args: &[("merge_request_id", "merge_request_id")] },
+    OpInfo { method: "review.updateBranch", verb: "POST", path: "/review/merge-requests/{id}/update", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.viewed", verb: "POST", path: "/review/merge-requests/{id}/viewed", auth: "user", success: 204, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.viewedFiles", verb: "POST", path: "/review/merge-requests/{id}/viewed/list", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "shipping.addAddress", verb: "POST", path: "/shipping/addresses", auth: "user", success: 201, path_args: &[] },

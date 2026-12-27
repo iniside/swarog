@@ -47,6 +47,12 @@ pub(crate) const MERGE_HEAD_MOVED: &str = "the merge request moved on; reload it
 /// What `merge_now` answers an agent (Forbidden).
 pub(crate) const AGENT_MAY_NOT_MERGE: &str = "an agent may not merge in the portal";
 
+/// What `update_branch` answers an agent (Forbidden).
+pub(crate) const AGENT_MAY_NOT_UPDATE: &str = "an agent may not update a branch in the portal";
+
+/// What `update_branch` answers when the source branch was deleted (Conflict).
+pub(crate) const NO_SOURCE_TO_UPDATE: &str = "the source branch was deleted, so it cannot be updated";
+
 /// What `merge_now` answers when the target's history could not be read as far as needed to rule out that an earlier
 /// merge is in it (Conflict).
 pub(crate) const EARLIER_MERGE_UNKNOWN: &str = "an earlier merge of this request may be in the target branch, whose \

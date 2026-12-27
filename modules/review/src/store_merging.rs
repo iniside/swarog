@@ -76,6 +76,18 @@ impl Store {
         row.as_ref().map(merge_request).transpose()
     }
 
+    /// The state of a merge request and whether a merge of it is under way.
+    pub(crate) async fn state_and_merge(&self, id: &str) -> Result<Option<(String, bool)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT state, EXISTS (SELECT 1 FROM review.merge_attempts a \
+                                   WHERE a.merge_request_id = m.id AND a.state = 'open') \
+             FROM review.merge_requests m WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     /// Keeps the files loreserver's refusal of an open attempt names.
     pub(crate) async fn note_refused_paths_tx(
         &self,

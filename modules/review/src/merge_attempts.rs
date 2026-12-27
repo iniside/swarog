@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt};
-use lorehubapi::{PushOutcome, PushRefusal, MERGE_PUSH_SETTLED_SECS};
+use lorehubapi::{MergeLock, PushOutcome, PushRefusal, MERGE_PUSH_SETTLED_SECS};
 use opsapi::{Error, Status};
 use reviewapi::{MergeRequest, REFUSED_TARGET_MOVED};
 use sqlx::PgConnection;
@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use crate::checks::{EARLIER_MERGE_UNKNOWN, MERGE_RUNNING};
 use crate::internal;
 use crate::merge_checks::{backoff, bounded, no_branch_head, LEASE, ROWS_PER_PASS};
-use crate::merge_refusals::{of_locks, of_push};
+use crate::merge_refusals::{of_locks, of_push, Details};
 use crate::merged::{Found, Merger, Target};
 use crate::service::Service;
 use crate::store_merge_attempts::{is_second_open_attempt, Attempt};
@@ -210,7 +210,14 @@ impl Service {
         let PushRefusal::Locked { locks, total } = refusal else {
             return;
         };
-        let mut details = of_locks(locks, *total);
+        let (details, holders) = self.locked(locks, *total).await;
+        self.keep_locks(attempt, details, holders).await;
+    }
+
+    /// The `locks` in a push's way with the handles of their holders where the directory answers in time, and the
+    /// holders' ids.
+    pub(crate) async fn locked(&self, locks: &[MergeLock], total: u64) -> (Details, Vec<String>) {
+        let mut details = of_locks(locks, total);
         let holders: BTreeSet<String> = details.paths.iter().map(|p| p.owner_id.clone()).collect();
         let holders: Vec<String> = holders.into_iter().filter(|id| !id.is_empty()).collect();
         if !holders.is_empty() {
@@ -225,6 +232,10 @@ impl Service {
                 _ => tracing::warn!("review: the handles of lock holders were not read"),
             }
         }
+        (details, holders)
+    }
+
+    async fn keep_locks(&self, attempt: &Attempt, mut details: Details, holders: Vec<String>) {
         let noted = async {
             let mut tx = self.store.pool.begin().await?;
             let ids: Vec<&str> = holders.iter().map(String::as_str).collect();

@@ -458,6 +458,21 @@ be an agent; while accounts cannot say that, it is Unavailable.
   or 320 calls; past that the merge is refused, since a second one could be made.
 - When the time to build runs out, the answer is `merged` if the request is recorded as merged, else Unavailable asking to reload.
 
+**Updating the source branch.** `review.updateBranch` (`POST /review/merge-requests/{id}/update`, `modules/review/src/updating.rs`)
+merges the target into the source through lorehub's `build_update` and `push_update`. It takes the head the person saw and their
+repository token, with the rights, the token rules and the 8 s of a merge. The merge gate does not matter and a draft may be updated.
+
+- Conflict: a merge under way, a request that is not open, a deleted source. The first two are looked at again before the push.
+- Answers: `updated` with the new head, `nothing_new`, `refused` with the reasons, files and lock holders of a merge, or `unknown` when
+  the push may have landed and the branch's head does not tell. `source_moved` is the one reason for a source branch at another
+  head than the one seen, whether review, the build or the push found it.
+- No attempt is kept: the push names the head the person saw, so the same update lands once. Review writes no new head; the push
+  event does, and with it approvals and checks lapse and the merge check is queued.
+- A merge that starts after the last look is not stopped. It lands at the head it was asked for and the request is recorded as merged
+  there, in whichever order the pushes land. The update stays on the source branch, unmerged, and the cleanup rule keeps the branch.
+- `review.get` does not say whether the target has something new: that is a walk of the history, and the portal has the merge base
+  from Files changed.
+
 ## Source branches
 
 **A deleted source.** `lorehub.branch_deleted`, `branch_created` and `branch_pushed` have no order between them, so

@@ -131,6 +131,37 @@ fn text(reason: &str) -> &'static str {
     }
 }
 
+/// What a person reads for `reason` of an update, which brings the target's changes into the source branch.
+fn update_text(reason: &str) -> &'static str {
+    match reason {
+        REFUSED_CONFLICTS => "both branches changed the same files; merge the target into the source branch in a working copy, resolve them and push",
+        REFUSED_LOCKED => "somebody else holds a lock on files this update changes; ask them to release it, then try again",
+        REFUSED_SOURCE_MOVED => "the source branch is at another revision than the one you saw; reload the page, then try again",
+        NO_COMMON_HISTORY => "no common revision of the two branches was found; try again, and update in a working copy if it stays so",
+        BUSY => "the server is building other merges; try again in a moment",
+        TOO_SLOW | TOO_LATE => "preparing the update took too long and nothing was changed; try again, and update in a working copy if it stays so",
+        NOT_FOUND => "the repository or one of the branches is not on the server; reload the page",
+        TOKEN_REFUSED => "the server did not accept your sign-in for this repository; sign in again, then try again",
+        NOT_ALLOWED => "you may not push to the source branch of this merge request",
+        NOT_SET_UP => "updating from the portal is not set up on this server; update in a working copy",
+        UNREACHABLE | NOT_SENT => "the server could not be reached and nothing was changed; try again",
+        _ => "the branch was not updated; try again, and update in a working copy if it stays so",
+    }
+}
+
+/// The refusal of an update. The branch that is pushed to is the merge request's source, whichever call found it moved.
+pub(crate) fn of_update(reason: &str, details: &Details) -> MergeRefusal {
+    let reason = if reason == REFUSED_TARGET_MOVED {
+        REFUSED_SOURCE_MOVED
+    } else {
+        reason
+    };
+    MergeRefusal {
+        text: update_text(reason).to_string(),
+        ..view(reason, details, "", "", "")
+    }
+}
+
 pub(crate) fn view(reason: &str, details: &Details, kind: &str, by_handle: &str, at: &str) -> MergeRefusal {
     MergeRefusal {
         reason: reason.to_string(),

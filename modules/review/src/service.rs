@@ -11,8 +11,9 @@ use reviewapi::{
     BranchApproval, BranchApprovals, BranchCleanup, DraftComment, MergeAnswer, MergeRequest, MergeRequestPage,
     MergeRequestView, MergeRevisionRef, MergedSource, OwnersAsked, PathOwners, RepositoryCount, RepositoryRules,
     RequiredChecks, ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, RevisionStatus,
-    SetOwnerRule, SourceBranchDeletion, TimelinePage, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES,
-    MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY, TIMELINE_REOPENED,
+    SetOwnerRule, SourceBranchDeletion, TimelinePage, UpdateAnswer, User, ViewedFilePage, MAX_COUNTED_REPOSITORIES,
+    MAX_FILE_BYTES, MAX_VIEWED_FILES, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_READY,
+    TIMELINE_REOPENED,
 };
 use sqlx::PgPool;
 
@@ -403,6 +404,17 @@ impl User for Service {
     ) -> Result<MergeAnswer, Error> {
         let caller = Self::caller(&identity)?;
         self.merge_as(&caller, &merge_request_id, &head, &kind, token).await
+    }
+
+    async fn update_branch(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        token: String,
+    ) -> Result<UpdateAnswer, Error> {
+        let caller = Self::caller(&identity)?;
+        self.update_as(&caller, &merge_request_id, &head, token).await
     }
 
     async fn comment(
