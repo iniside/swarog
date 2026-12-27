@@ -1,5 +1,5 @@
 //! The `lorehubapi::Merges` capability: a merge, or an update of a branch, built and pushed over Lore's own crates (`loreclient`)
-//! with the repository token of the person who asked. accounts' `TokenVerifier` says whose the token is
+//! with the repository token of the person who asked; `changes.rs` does the same for changed files. accounts' `TokenVerifier` says whose the token is
 //! before loreserver is dialled; what that person may do is loreserver's answer.
 //!
 //! An open repository holds what a build read and made, up to about 150 MiB, so it lives for one call:
@@ -9,19 +9,20 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use accountsapi::{SubjectKind, TokenVerifier};
+use accountsapi::{Agents, SubjectKind, TokenVerifier};
 use async_trait::async_trait;
 use loreclient::{BuildError, Credentials, Landed, Merge, Push, PushError, Repository, Server};
 use lorehubapi::{
     BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, BuiltMerge, ClashKind, MergeClash, MergeLock, Merges,
-    PushMerge, PushOutcome, PushRefusal, PushUpdate, MAX_MERGE_LISTED, MAX_MERGE_MESSAGE_BYTES,
-    MAX_REPOSITORY_TOKEN_BYTES, MAX_USER_ID_BYTES, MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS,
+    PushMerge, PushOutcome, PushRefusal, PushUpdate, CHANGE_BUILD_SECS, CHANGE_PUSH_ANSWER_SECS, MAX_MERGE_LISTED,
+    MAX_MERGE_MESSAGE_BYTES, MAX_REPOSITORY_TOKEN_BYTES, MAX_USER_ID_BYTES, MERGE_BUILD_SECS, MERGE_PUSH_ANSWER_SECS,
 };
 use opsapi::Error;
 use tokio::time::Instant;
 
 use crate::ancestry::{Signature, NONE};
 use crate::bridge::{Bridge, BridgeConfig, Secret, CA_FILE_VAR, GRPC_URL_VAR};
+use crate::client::{LazyClient, LoreClient};
 use crate::revisions::{branch_id, repository_id, revision};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -37,24 +38,31 @@ pub(crate) const LISTED_BYTES: usize = 4 << 20;
 struct Wired {
     bridge: Option<Arc<Bridge>>,
     verifier: Arc<dyn TokenVerifier>,
+    agents: Arc<dyn Agents>,
 }
 
-/// Provided at `register`; `init` hands it the bridge and the verifier.
+/// Provided at `register`; `init` hands it the bridge and accounts' lookups.
 pub(crate) struct LorehubMerges {
     wired: OnceLock<Wired>,
     building: Mutex<HashSet<String>>,
     build_within: Duration,
+    pub(crate) change_within: Duration,
+    /// Reads histories with the service token, only once loreserver took the person's own.
+    client: LazyClient,
 }
 
 impl Default for LorehubMerges {
     fn default() -> Self {
-        LorehubMerges::building_within(Duration::from_secs(MERGE_BUILD_SECS))
+        LorehubMerges {
+            change_within: Duration::from_secs(CHANGE_BUILD_SECS),
+            ..LorehubMerges::building_within(Duration::from_secs(MERGE_BUILD_SECS))
+        }
     }
 }
 
-/// Why a call ended before or beside the merge itself; both answers name each of them.
+/// Why a call ended before or beside the merge or change itself; every answer names each of them.
 #[derive(Debug, PartialEq, Eq)]
-enum Stopped {
+pub(crate) enum Stopped {
     NotFound,
     TokenRefused,
     NotAllowed,
@@ -89,7 +97,7 @@ impl From<Stopped> for PushRefusal {
 /// loreclient cuts the token out of its texts, so they may be logged.
 impl From<loreclient::Error> for Stopped {
     fn from(e: loreclient::Error) -> Self {
-        tracing::warn!(error = %e, "lorehub: a merge was stopped");
+        tracing::warn!(error = %e, "lorehub: a call as a person was stopped");
         match e {
             loreclient::Error::Environment(_) | loreclient::Error::Address(_) => Stopped::NotSetUp(e.to_string()),
             loreclient::Error::Refused(_) => Stopped::NotAllowed,
@@ -100,7 +108,7 @@ impl From<loreclient::Error> for Stopped {
 }
 
 /// A person's place among the builds, free again when dropped.
-struct Building<'a> {
+pub(crate) struct Building<'a> {
     all: &'a Mutex<HashSet<String>>,
     person: String,
 }
@@ -117,18 +125,56 @@ impl LorehubMerges {
             wired: OnceLock::new(),
             building: Mutex::default(),
             build_within,
+            change_within: build_within,
+            client: LazyClient::default(),
         }
     }
 
-    /// Sets the configured bridge, `None` without one, and what tells whose a token is.
-    pub(crate) fn wire(&self, bridge: Option<Arc<Bridge>>, verifier: Arc<dyn TokenVerifier>) -> anyhow::Result<()> {
+    /// Sets the configured bridge, `None` without one, what tells whose a token is and what names agents.
+    pub(crate) fn wire(
+        &self,
+        bridge: Option<Arc<Bridge>>,
+        verifier: Arc<dyn TokenVerifier>,
+        agents: Arc<dyn Agents>,
+    ) -> anyhow::Result<()> {
         self.wired
-            .set(Wired { bridge, verifier })
+            .set(Wired {
+                bridge,
+                verifier,
+                agents,
+            })
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
     }
 
-    /// `None` while a merge of `person` is being built.
-    fn place(&self, person: &str) -> Option<Building<'_>> {
+    /// The client that reads with the service token.
+    pub(crate) fn lore(&self) -> Result<&LoreClient, Stopped> {
+        let bridge = self.wired.get().and_then(|wired| wired.bridge.as_deref());
+        self.client.get(bridge).map_err(|e| {
+            tracing::warn!(error = %e.msg, "lorehub: no loreserver client for a history");
+            Stopped::Unreachable
+        })
+    }
+
+    /// Whether `person` is an agent, who may change nothing here; not knowing it stops the call.
+    pub(crate) async fn is_agent(&self, person: &str) -> Result<bool, Stopped> {
+        let not_set_up = || Stopped::NotSetUp(format!("{GRPC_URL_VAR} is not set"));
+        let wired = self.wired.get().filter(|wired| wired.bridge.is_some());
+        match wired
+            .ok_or_else(not_set_up)?
+            .agents
+            .parents_of(vec![person.to_owned()])
+            .await
+        {
+            Ok(parents) => Ok(!parents.is_empty()),
+            Err(e) => {
+                tracing::warn!(status = ?e.status, "lorehub: accounts did not say whether a person is an agent");
+                Err(Stopped::Unreachable)
+            }
+        }
+    }
+
+    /// `None` while a merge or change of `person` is being built.
+    pub(crate) fn place(&self, person: &str) -> Option<Building<'_>> {
         let mut all = self.building.lock().unwrap_or_else(|e| e.into_inner());
         all.insert(person.to_owned()).then(|| Building {
             all: &self.building,
@@ -137,7 +183,7 @@ impl LorehubMerges {
     }
 
     /// The loreserver to dial, once accounts said that `token` is `person`'s.
-    async fn admit(&self, person: &str, token: &Secret) -> Result<Server, Stopped> {
+    pub(crate) async fn admit(&self, person: &str, token: &Secret) -> Result<Server, Stopped> {
         let not_set_up = || Stopped::NotSetUp(format!("{GRPC_URL_VAR} is not set"));
         let wired = self.wired.get().ok_or_else(not_set_up)?;
         let config = &wired.bridge.as_ref().ok_or_else(not_set_up)?.config;
@@ -150,7 +196,7 @@ impl LorehubMerges {
             Ok(Some(subject)) if subject.kind == SubjectKind::User && subject.id == person => {}
             Ok(_) => return Err(Stopped::TokenRefused),
             Err(e) => {
-                tracing::warn!(status = ?e.status, "lorehub: accounts did not check a merge's token");
+                tracing::warn!(status = ?e.status, "lorehub: accounts did not check a person's token");
                 return Err(Stopped::Unreachable);
             }
         }
@@ -206,9 +252,14 @@ impl LorehubMerges {
         }
     }
 
-    async fn push(&self, asked: Asked, wanted: Wanted) -> PushOutcome {
+    pub(crate) async fn push(&self, asked: Asked, wanted: Wanted) -> PushOutcome {
         let start_by = Instant::now() + until(wanted.start_by, SystemTime::now()).min(PUSH_STARTS_WITHIN);
-        let opening = Box::pin(async { open(&self.admit(&asked.person, &asked.token).await?, &asked).await });
+        let opening = Box::pin(async {
+            if wanted.change && self.is_agent(&asked.person).await? {
+                return Err(Stopped::NotAllowed);
+            }
+            open(&self.admit(&asked.person, &asked.token).await?, &asked).await
+        });
         let repository = match tokio::time::timeout_at(start_by, opening).await {
             Ok(Ok(repository)) => repository,
             Ok(Err(stopped)) => return PushOutcome::NotSent(stopped.into()),
@@ -222,16 +273,25 @@ impl LorehubMerges {
             squash_of: wanted.squash_of,
             person: asked.person,
             start_by,
-            answer_within: Duration::from_secs(MERGE_PUSH_ANSWER_SECS),
+            answer_within: Duration::from_secs(if wanted.change {
+                CHANGE_PUSH_ANSWER_SECS
+            } else {
+                MERGE_PUSH_ANSWER_SECS
+            }),
         };
-        let outcome = push_outcome(&push, repository.push_merge(&push).await);
+        let answer = if wanted.change {
+            repository.push_change(&push).await
+        } else {
+            repository.push_merge(&push).await
+        };
+        let outcome = push_outcome(&push, answer);
         if let PushOutcome::Landed { number } | PushOutcome::LandedAs { number, .. } = &outcome {
             tracing::info!(
                 repository = %to_hex(&asked.repository),
                 branch = %to_hex(&push.target_branch),
                 revision = %to_hex(&push.revision),
                 number,
-                "lorehub: merge pushed"
+                "lorehub: revision pushed as a person"
             );
         }
         outcome
@@ -254,25 +314,27 @@ enum Seen {
 }
 
 /// A built revision to push, checked.
-struct Wanted {
-    branch: RepositoryId,
-    revision: Signature,
-    onto: Signature,
-    squash_of: Option<Signature>,
+pub(crate) struct Wanted {
+    pub(crate) branch: RepositoryId,
+    pub(crate) revision: Signature,
+    pub(crate) onto: Signature,
+    pub(crate) squash_of: Option<Signature>,
     /// The branch whose foreign locks count beside `branch`'s.
-    locks_of: Option<RepositoryId>,
-    start_by: u64,
+    pub(crate) locks_of: Option<RepositoryId>,
+    /// A revision of changed files, not a merge.
+    pub(crate) change: bool,
+    pub(crate) start_by: u64,
 }
 
 /// The fields every call shares, checked.
-struct Asked {
-    repository: RepositoryId,
-    person: String,
-    token: Secret,
+pub(crate) struct Asked {
+    pub(crate) repository: RepositoryId,
+    pub(crate) person: String,
+    pub(crate) token: Secret,
 }
 
 impl Asked {
-    fn new(repository: &str, person: String, token: String) -> Result<Asked, Error> {
+    pub(crate) fn new(repository: &str, person: String, token: String) -> Result<Asked, Error> {
         if person.is_empty() || person.len() > MAX_USER_ID_BYTES {
             return Err(Error::invalid("lorehub: malformed user id"));
         }
@@ -287,16 +349,17 @@ impl Asked {
     }
 }
 
-async fn open(server: &Server, asked: &Asked) -> Result<Repository, Stopped> {
+pub(crate) async fn open(server: &Server, asked: &Asked) -> Result<Repository, Stopped> {
     let label = format!("{}@{}", asked.person, to_hex(&asked.repository));
     let credentials = Credentials::new(label, asked.token.expose())?;
     Ok(server.open(asked.repository, credentials).await?)
 }
 
 /// A revision's message, neither empty nor too long.
-fn message(text: String) -> Result<String, Error> {
-    if text.is_empty() || text.len() > MAX_MERGE_MESSAGE_BYTES {
-        return Err(Error::invalid("lorehub: malformed merge message"));
+pub(crate) fn message(text: String) -> Result<String, Error> {
+    // A NUL would stop the reconcile that writes the message into `lorehub.events`.
+    if text.is_empty() || text.len() > MAX_MERGE_MESSAGE_BYTES || text.contains('\0') {
+        return Err(Error::invalid("lorehub: malformed revision message"));
     }
     Ok(text)
 }
@@ -324,6 +387,7 @@ impl Merges for LorehubMerges {
             onto: revision("target_head", &push.target_head)?,
             squash_of: squash_of.map(|head| revision("squash_of", head)).transpose()?,
             locks_of: Some(branch_id(&push.source_branch)?),
+            change: false,
             start_by: push.start_by,
         };
         Ok(self.push(asked, wanted).await)
@@ -349,6 +413,7 @@ impl Merges for LorehubMerges {
             onto: revision("head", &push.head)?,
             squash_of: None,
             locks_of: None,
+            change: false,
             start_by: push.start_by,
         };
         Ok(self.push(asked, wanted).await)
@@ -394,7 +459,7 @@ pub(crate) fn push_outcome(push: &Push, answer: Result<Landed, PushError>) -> Pu
         Err(PushError::NotSent(refusal)) => PushOutcome::NotSent(push_refusal(refusal)),
         Err(PushError::Refused(refusal)) => PushOutcome::Refused(push_refusal(refusal)),
         Err(PushError::Unanswered(e)) => {
-            tracing::warn!(error = %e, "lorehub: a merge was pushed without a clear answer");
+            tracing::warn!(error = %e, "lorehub: a revision was pushed without a clear answer");
             PushOutcome::Unanswered
         }
     }
@@ -416,11 +481,11 @@ fn push_refusal(refusal: loreclient::PushRefusal) -> PushRefusal {
         loreclient::PushRefusal::Moved => PushRefusal::TargetMoved,
         loreclient::PushRefusal::TooLate => PushRefusal::TooLate,
         loreclient::PushRefusal::NotAMerge(text) => {
-            tracing::warn!(error = %text, "lorehub: a push named no merge");
+            tracing::warn!(error = %text, "lorehub: a push named another kind of revision");
             PushRefusal::NotTheMerge
         }
         loreclient::PushRefusal::NotAllowed(text) => {
-            tracing::warn!(error = %text, "lorehub: loreserver refused a merge");
+            tracing::warn!(error = %text, "lorehub: loreserver refused a push");
             PushRefusal::NotAllowed
         }
         loreclient::PushRefusal::Failed(e) => Stopped::from(e).into(),

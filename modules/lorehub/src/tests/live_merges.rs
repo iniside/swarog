@@ -20,7 +20,7 @@ use lorehubapi::{
 const PATH: &str = "Content/Maps/a.umap";
 
 /// The id and head of the live branch `name`, in hex.
-async fn branch(live: &Live, repository: &RepositoryId, name: &str) -> (String, String) {
+pub(super) async fn branch(live: &Live, repository: &RepositoryId, name: &str) -> (String, String) {
     let by_name = BranchGetRequest {
         query: Some(Query::Name(name.into())),
     };

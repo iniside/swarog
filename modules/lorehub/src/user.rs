@@ -1,7 +1,7 @@
 //! The user-facing repository ops (`lorehubapi::User`): list, public_list (the rows lorehub's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
-//! set_visibility, the search of `search.rs`, the details edit of `details.rs`, the member ops of `members.rs`, the reviewer list of `reviewer_candidates.rs`, the lock reads of `locks.rs` and the user names
-//! of `users.rs`. Create and
+//! set_visibility, the search of `search.rs`, the details edit of `details.rs`, the member ops of `members.rs`, the reviewer list of `reviewer_candidates.rs`, the lock reads of `locks.rs`, the user names
+//! of `users.rs` and the change of files of `commit.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the user's intent in
 //! `lorehub.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's user (`service.rs`).
@@ -61,6 +61,8 @@ pub(crate) struct LorehubUser {
     pub(crate) users: Arc<dyn Directory>,
     /// accounts' agent-to-parent relation, which labels an activity actor as an agent.
     pub(crate) agents: Arc<dyn Agents>,
+    /// Builds and pushes a change of files with the caller's own token.
+    pub(crate) merges: Arc<crate::merges::LorehubMerges>,
 }
 
 fn user(identity: &Identity) -> Result<Principal, Error> {
@@ -546,6 +548,27 @@ impl lorehubapi::User for LorehubUser {
         write_visibility(query, write, &repository, anonymous, public, PublicRefusal::user_error).await?;
         tracing::info!(repository = %repository, by = %caller.id, public, "lorehub: repository visibility set");
         Ok(())
+    }
+
+    async fn commit_change(
+        &self,
+        identity: Identity,
+        repository: String,
+        branch: String,
+        head: String,
+        message: String,
+        files: Vec<lorehubapi::FileChange>,
+        token: String,
+    ) -> Result<lorehubapi::CommitAnswer, Error> {
+        let commit = crate::commit::Commit {
+            repository,
+            branch,
+            head,
+            message,
+            files,
+            token,
+        };
+        self.commit_as(user(&identity)?, commit).await
     }
 
     async fn locks(

@@ -1,4 +1,4 @@
-//! `[LP1]`-`[LP11]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
+//! `[LP1]`-`[LP12]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lorehub's `#[http]` routes from
@@ -62,6 +62,9 @@
 //!   and `lorehub.marks` as B -> 200 starred and not watching: the read is the configured anonymous
 //!   client's (authz-svc in the split). On Q, which only the decoy client and A read, both -> 404
 //!   [`UNKNOWN_REPOSITORY`]. `lorehub.list` as A then shows R with 1 star and no watcher.
+//! - [LP12] `lorehub.commitChange` on R as A with a repository token accounts did not mint -> 200 refused as
+//!   `token_refused`, the token not in the answer: lorehub-svc asked accounts-svc whether A is an agent, then whose
+//!   the token is. As C, a viewer since [LP3] -> 403 [`MAY_NOT_COMMIT`]; as B -> 404 [`UNKNOWN_REPOSITORY`].
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
 //! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
@@ -73,7 +76,7 @@ use std::time::Duration;
 use accountsapi::grant_types::AUTHORIZATION_CODE;
 use anyhow::{bail, Context as _, Result};
 use authzapi::CREATOR_ROLE;
-use lorehubapi::reasons::{DETAILS_CHANGED, MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
+use lorehubapi::reasons::{DETAILS_CHANGED, MAY_NOT_COMMIT, MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
 use processctl::PROOF_LOREHUB_PUBLIC_CLIENT_ID;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -99,7 +102,7 @@ const API_KEY: &str = "dev-key-client";
 /// (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
 const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-/// `[LP1{tag}]`-`[LP11{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
+/// `[LP1{tag}]`-`[LP12{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
 /// A transport or setup error is ONE named failing check, `[LP0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
@@ -651,6 +654,32 @@ async fn checks(
             && counted_code == 200
             && counts == Some((Some(json!(1)), Some(json!(0)))),
         format!("star={star_code} {starred} marks={marks_code} {marks} q_star={q_star_code} {q_star} q_marks={q_marks_code} {q_marks} list={counted_code} counts={counts:?}"),
+    );
+
+    // ---- [LP12] commitChange: refused by the token, the role and the read check -------------------
+    let commit_path = format!("/lorehub/repositories/{repo}/changes");
+    let forged = "splitproof-no-token-of-accounts";
+    let commit = json!({
+        "branch": "1".repeat(32),
+        "head": "a".repeat(64),
+        "message": "Edit a.txt",
+        "files": [{"path": "a.txt", "action": "replace", "content": "Yg=="}],
+        "token": forged,
+    });
+    let (forged_code, refused) = post(ctx, front, true, Some(&a.token), &commit_path, commit.clone()).await?;
+    let (viewer_code, viewer) = post(ctx, front, true, Some(&c.token), &commit_path, commit.clone()).await?;
+    let (stranger_code, stranger) = post(ctx, front, true, Some(&b.token), &commit_path, commit).await?;
+    p.check(
+        &format!("[LP12{tag}] lorehub.commitChange on R through {front}: A with a token accounts did not mint -> 200 refused as token_refused, the token not in the answer; C, a viewer -> 403 {MAY_NOT_COMMIT:?}; B, who cannot read R -> 404 {UNKNOWN_REPOSITORY:?}"),
+        forged_code == 200
+            && refused["state"] == json!("refused")
+            && refused["refusal"]["reason"] == json!("token_refused")
+            && !refused.to_string().contains(forged)
+            && viewer_code == 403
+            && is_reason(&viewer, MAY_NOT_COMMIT)
+            && stranger_code == 404
+            && is_reason(&stranger, UNKNOWN_REPOSITORY),
+        format!("a={forged_code} {refused} c={viewer_code} {viewer} b={stranger_code} {stranger}"),
     );
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------

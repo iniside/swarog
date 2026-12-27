@@ -337,7 +337,7 @@ pub(super) struct Ops {
     pub(super) pool: PgPool,
     pub(super) rows: Inserted,
     pub(super) authz: Arc<UserAuthz>,
-    fake: FakeLore,
+    pub(super) fake: FakeLore,
     pub(super) user: LorehubUser,
 }
 
@@ -388,6 +388,7 @@ pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<
         public_client: public.map(str::to_owned),
         users: Arc::new(Unused),
         agents: Arc::new(Unused),
+        merges: Arc::default(),
     };
     Some(Ops {
         rows: Inserted::new(&pool),

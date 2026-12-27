@@ -168,6 +168,7 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
         "review.reportStatus",
         "a CI job reports with a key of its own, limited to this op",
     ),
+    ("lorehub.commitChange", PORTAL_ONLY),
     ("lorehub.reviewerCandidates", PORTAL_ONLY),
     ("review.setRequiredChecks", PORTAL_ONLY),
     ("review.revisionStatuses", PORTAL_ONLY),

@@ -42,6 +42,8 @@
 //!
 //! `lorehubapi::Merges` (`merges.rs`), provided and served beside it, builds a merge on loreserver and
 //! pushes it with the repository token of the person who asked, over Lore's own crates (`loreclient`).
+//! `lorehubapi::Changes` (`changes.rs`), served by the same value, creates a branch and changes files so; the user op
+//! `lorehub.commitChange` (`commit.rs`) is a person's change of files at the gateway.
 //!
 //! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
@@ -106,7 +108,9 @@ mod ancestry;
 mod archive;
 mod bridge;
 mod catalog;
+mod changes;
 mod client;
+mod commit;
 mod default_role;
 mod details;
 mod event_log;
@@ -423,7 +427,7 @@ impl Module for Lorehub {
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
-    /// repository. `accounts`: the token verifier, the user directory, the agents (`parents_of`, for activity labels) and the client directory.
+    /// repository. `accounts`: the token verifier, the user directory, the agents (`parents_of`, for activity labels and to refuse them a change of files) and the client directory.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "accounts".into()]
     }
@@ -433,6 +437,8 @@ impl Module for Lorehub {
             .provide::<dyn lorehubapi::Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY, self.revisions.clone());
         ctx.registry()
             .provide::<dyn lorehubapi::Merges>(lorehubapi::merges_rpc::REGISTRY_KEY, self.merges.clone());
+        ctx.registry()
+            .provide::<dyn lorehubapi::Changes>(lorehubapi::changes_rpc::REGISTRY_KEY, self.merges.clone());
         Ok(())
     }
 
@@ -545,8 +551,11 @@ impl Module for Lorehub {
             query: query.clone(),
             public_client: public_client.clone(),
         })?;
-        self.merges
-            .wire(bridge.as_ref().map(|(bridge, _)| bridge.clone()), verifier.clone())?;
+        self.merges.wire(
+            bridge.as_ref().map(|(bridge, _)| bridge.clone()),
+            verifier.clone(),
+            agents.clone(),
+        )?;
         // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
         let revisions = self.revisions.clone();
         ctx.contribute(
@@ -557,6 +566,11 @@ impl Module for Lorehub {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| lorehubrpc::merges_rpc::register_server(server, merges)),
+        );
+        let changes = self.merges.clone();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| lorehubrpc::changes_rpc::register_server(server, changes)),
         );
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
@@ -601,6 +615,7 @@ impl Module for Lorehub {
             public_client: public_client.clone(),
             users: directory.clone(),
             agents,
+            merges: self.merges.clone(),
         });
         for op in lorehubapi::user_rpc::operations(user.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);

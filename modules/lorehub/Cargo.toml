@@ -71,6 +71,8 @@ async-trait = { workspace = true }
 tracing = { workspace = true }
 # The New repository action's random repository and default-branch ids.
 rand = { workspace = true }
+# The content of a changed file arrives as standard base64.
+base64 = { workspace = true }
 # A blob read over storage `Get`: the fragment leaf decoder shared with the portal.
 lorefragment = { workspace = true }
 # The path patterns of `Revisions::touched_patterns`: their syntax and matching.

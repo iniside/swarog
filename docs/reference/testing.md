@@ -80,7 +80,7 @@ TypeScript sources with their own pinned packages; the portal ships the built fi
   needs a prebuilt CLI, since `server` may not depend on it: `cargo build -p tracker-cli`, then
   `TRACKER_CLI_BIN=target/debug/tracker.exe cargo run -p verifyctl -- test -- -p server --test tracker_cli -- --ignored`
   (`target/debug/tracker` off Windows). It is one rollout: the machine lock runs it alone.
-- `modules/lorehub/src/tests/live_lore.rs` (archiving a branch and asking what a merge touches, on a real loreserver) and `live_merges.rs` beside it (a merge and an update built and pushed with a person's token, no token in a debug log) are `#[ignore]`d, so `verifyctl` never
+- `modules/lorehub/src/tests/live_lore.rs` (archiving a branch and asking what a merge touches, on a real loreserver) and `live_merges.rs` beside it (a merge and an update built and pushed with a person's token, no token in a debug log) and `live_changes.rs` (a branch created and changed, and `lorehub.commitChange`) are `#[ignore]`d, so `verifyctl` never
   runs them: `bash scripts/lore-live-test/loreserver.sh` starts a stock loreserver v0.16.0 in docker on throwaway data, runs it
   and removes the container (needs docker, node and the `lore` CLI). Run it when the Lore version changes: it pins
   the refusal messages `modules/lorehub/src/archive.rs` reads and the diffs `touched.rs` beside it reads. `loreserver.sh portal` runs the portal's test instead

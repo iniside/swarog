@@ -182,6 +182,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             leaderboardapi::leaderboard_rpc::describe(),
         ),
         (
+            "lorehubapi::changes_rpc",
+            lorehubapi::changes_rpc::route_bindings(),
+            lorehubapi::changes_rpc::describe(),
+        ),
+        (
             "lorehubapi::merges_rpc",
             lorehubapi::merges_rpc::route_bindings(),
             lorehubapi::merges_rpc::describe(),

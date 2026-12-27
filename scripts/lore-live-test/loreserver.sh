@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
-# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs), or with `portal` the portal's
+# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs, live_changes.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), with `portal-merges` the
 # merge bases the portal reads (portal/src/lore/history_tests.rs), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
@@ -208,6 +208,7 @@ LORE_TEST_FOREIGN_TOKEN=$(mint "sub=writer&permission=read,write&resource=$(prin
 export LORE_TEST_WRITE_TOKEN LORE_TEST_FOREIGN_TOKEN
 
 cd "$here/../.."
+# One at a time: tests register the one repository's row.
 LORE_TEST_URL="http://127.0.0.1:$port" LORE_TEST_REPOSITORY=live \
   LORE_TEST_ADMIN_TOKEN=$LORE_ACCESS_TOKEN LORE_TEST_READ_TOKEN=$(cat "$work/reader") \
-  cargo run -q -p verifyctl -- test -- -p lorehub --lib a_real_loreserver -- --ignored
+  cargo run -q -p verifyctl -- test -- -p lorehub --lib a_real_loreserver -- --ignored --test-threads=1

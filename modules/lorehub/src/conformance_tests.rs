@@ -156,6 +156,56 @@ fn every_update_probe_refuses_around_its_cap() {
 }
 
 #[test]
+fn every_change_probe_refuses_around_its_cap() {
+    type Probe = fn(&str, usize) -> bool;
+    let create: Probe = conformance_create_branch_rejected;
+    let (build, push, commit): (Probe, Probe, Probe) = (
+        conformance_build_change_rejected,
+        conformance_push_change_rejected,
+        conformance_commit_change_rejected,
+    );
+    for (probe, field, len) in [
+        (create, "repository", ID_HEX_BYTES),
+        (create, "branch", ID_HEX_BYTES),
+        (create, "parent", ID_HEX_BYTES),
+        (create, "start", REVISION_HEX_BYTES),
+        (build, "repository", ID_HEX_BYTES),
+        (build, "branch", ID_HEX_BYTES),
+        (build, "head", REVISION_HEX_BYTES),
+        (build, "hash", REVISION_HEX_BYTES),
+        (build, "file", ID_HEX_BYTES),
+        (push, "repository", ID_HEX_BYTES),
+        (push, "branch", ID_HEX_BYTES),
+        (push, "head", REVISION_HEX_BYTES),
+        (push, "revision", REVISION_HEX_BYTES),
+        (commit, "repository", ID_HEX_BYTES),
+        (commit, "branch", ID_HEX_BYTES),
+        (commit, "head", REVISION_HEX_BYTES),
+    ] {
+        exact(|at| probe(field, at), len);
+    }
+    for (probe, field, cap) in [
+        (create, "person", MAX_USER_ID_BYTES),
+        (create, "token", MAX_REPOSITORY_TOKEN_BYTES),
+        (create, "name", MAX_BRANCH_NAME_BYTES),
+        (build, "person", MAX_USER_ID_BYTES),
+        (build, "token", MAX_REPOSITORY_TOKEN_BYTES),
+        (build, "message", MAX_MERGE_MESSAGE_BYTES),
+        (build, "files", MAX_CHANGE_FILES),
+        (build, "path", MAX_CHANGE_PATH_BYTES),
+        (push, "person", MAX_USER_ID_BYTES),
+        (push, "token", MAX_REPOSITORY_TOKEN_BYTES),
+        (commit, "token", MAX_REPOSITORY_TOKEN_BYTES),
+        (commit, "message", MAX_COMMIT_MESSAGE_BYTES),
+        (commit, "files", MAX_CHANGE_FILES),
+        (commit, "path", MAX_CHANGE_PATH_BYTES),
+    ] {
+        capped(|at| probe(field, at), cap);
+        assert!(probe(field, 0), "an empty {field} is refused");
+    }
+}
+
+#[test]
 fn the_invoke_input_probe_refuses_one_byte_over_the_cap() {
     assert!(!conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES));
     assert!(conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES + 1));

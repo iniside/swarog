@@ -625,6 +625,7 @@ where
             public_client: Some("conformance-anonymous".to_string()),
             users: Arc::new(NoAuthz),
             agents: Arc::new(NoAuthz),
+            merges: Arc::default(),
         }
     };
     matches!(rt.block_on(op(user)), Err(e) if e.status == opsapi::Status::Invalid)
@@ -816,6 +817,9 @@ fn invalid<T>(answer: impl Future<Output = Result<T, Error>>) -> bool {
     matches!(rt.block_on(answer), Err(e) if e.status == opsapi::Status::Invalid)
 }
 
+#[path = "conformance_changes.rs"]
+mod changes;
+pub use changes::*;
 #[path = "conformance_merges.rs"]
 mod merges;
 pub use merges::*;

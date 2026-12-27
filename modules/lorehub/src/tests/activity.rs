@@ -12,7 +12,7 @@ use lorehubevents::{
 };
 
 /// accounts' agent relation over a fixed agent-to-parent list.
-struct Parents(Vec<(String, String)>);
+pub(super) struct Parents(Vec<(String, String)>);
 
 #[async_trait]
 impl Agents for Parents {
@@ -32,7 +32,7 @@ impl Agents for Parents {
 }
 
 /// accounts' agent relation, unreachable.
-struct NoAgents;
+pub(super) struct NoAgents;
 
 #[async_trait]
 impl Agents for NoAgents {
@@ -50,7 +50,7 @@ fn handles(pairs: &[(&str, &str)]) -> Arc<Handles> {
     ))
 }
 
-fn parents(pairs: &[(&str, &str)]) -> Arc<Parents> {
+pub(super) fn parents(pairs: &[(&str, &str)]) -> Arc<Parents> {
     Arc::new(Parents(
         pairs.iter().map(|(a, p)| (a.to_string(), p.to_string())).collect(),
     ))

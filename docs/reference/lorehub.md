@@ -197,7 +197,7 @@ Setup, on the process hosting lorehub (monolith or lorehub-svc):
 |---|---|
 | `LORE_GRPC_URL` | loreserver's gRPC listener, `http://host:port` or `https://host:port` (no path, query or credentials). `http` logs a warning: the service token crosses the network in clear. |
 | `LOREHUB_BRIDGE_CLIENT_ID`, `LOREHUB_BRIDGE_CLIENT_SECRET` | The client above. These two and `LORE_GRPC_URL` are set together or not at all, and need `LORE_AUDIENCE`; otherwise startup fails. |
-| `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Lore's own crates cannot be held to it, so `lorehubapi::Merges` refuses every merge with `not_set_up` while it is set. Set without the bridge or with `http`, startup fails. |
+| `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Lore's own crates cannot be held to it, so `lorehubapi::Merges` and `Changes` refuse every call with `not_set_up` while it is set. Set without the bridge or with `http`, startup fails. |
 | `LOREHUB_BRIDGE_SWEEP_SECS` | Whole seconds, 1 to 86400, default 60. |
 | `LORE_HTTP_URL` | Optional, needs no bridge: loreserver's HTTP listener (`[server.http] port`), same URL form as `LORE_GRPC_URL`; the health check calls `GET /health_check` there with a 5 s timeout. An `https` URL is verified like `LORE_GRPC_URL`. A malformed value fails startup. |
 
@@ -295,6 +295,22 @@ stored text and in the comparison. At most 10 topics, each 1 to 32 of `a` to `z`
 case without repeats, in the order given. A `NULL` description was never set; an empty one was cleared. The `list` rows
 carry `topics` and `registered_at`.
 
+`lorehub.commitChange` (`POST /lorehub/repositories/{id}/changes`; `modules/lorehub/src/commit.rs`) changes files of an existing
+branch in one revision, as the caller, with the caller's own repository token. The body has the `branch` id, the `head` the
+person saw, a `message`, the `files` and the `token`. A file has a `path`, an `action` (`add`, `replace`, `delete`) and, unless
+deleted, its whole `content` in base64, which grows any text by a third, so 700 KiB fit the gateway's 1 MiB body. The caller
+needs `write` and may not be an agent (both Forbidden); a repository they cannot read is NotFound.
+
+- Limits: 700 KiB of content together (`too_large`), 100 files, 4000 bytes of message. The message gets LF line ends and the last
+  paragraph "Changed in the portal.". `stored` content is Invalid.
+- 200 with `state` `committed` (`revision`, `head`), `refused` (`refusal.reason`) or `unknown`. Reasons: `head_moved` (with the
+  `head`), `files` (each path with its reason), `nothing_changed`, `too_large`, `locked` (path, owner's id and handle), `not_allowed`,
+  `token_refused`, `not_found`, `busy`, `too_slow`, `not_set_up`, `unreachable`. loreserver gives a protected branch and a missing right one
+  answer, so both are `not_allowed`.
+- Nothing is stored. loreserver takes the revision only on the head it was built on, so a repeat cannot land twice. After an
+  unclear answer lorehub reads the branch: `unknown` means that the change may have landed or may until 58 s after its push was to start.
+- It ends within 28 s: 3 for the checks, 8 for the build, 5 until the push starts, 8 for its answer, 3 to read the branch.
+
 `lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
 
 `lorehubapi::Revisions::touched_patterns` (wire-only; `modules/lorehub/src/touched.rs`) tells which of 1 to 50 path patterns
@@ -361,6 +377,20 @@ no error or log line.
 | `not_sent` with a reason | Nothing was sent; this push cannot land. |
 | `refused` with a reason | loreserver refused by name. An earlier copy of the push may have landed, and unless the reason is `target_moved` one may still land until 110 s after `start_by`. |
 | `unanswered`, or an error but Invalid | Open: it may have landed, or may until 110 s after `start_by`. |
+
+`lorehubapi::Changes` (wire-only; `modules/lorehub/src/changes.rs`) creates a branch and changes files there, with the person's token
+under the same rules, and refuses an agent, also when accounts does not say whether the person is one. Every call can be repeated.
+
+- `create_branch` takes the new branch's id from the caller. An id that is there already is checked against the whole call and answered
+  with its present head. Otherwise the start must be a revision the parent has or had as its head (its first-parent line, read as in
+  **Merge detection** with the service token, once loreserver took the person's): `start_not_on_parent`, or `start_unread`
+  when that could not be read. `CreateRefusal::is_lasting` tells the refusals that stay from those worth repeating; `unanswered` is open.
+- `build_change` checks the branch's head and uploads the revision, which no branch holds, within 8 seconds. It shares the merges'
+  places: one build per person, two in lorehub. Each build makes another revision, so the caller keeps the one it pushes.
+- `push_change` answers as `push_merge` in the table above, and waits 8 seconds, so an open push is settled 58 s after `start_by`. Only
+  locks on the branch itself are in the way.
+- **Content by address (`stored`) is not checked to be there**: a revision that names missing content cannot be read. No caller may
+  send it yet.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lorehub/src/token.rs`).

@@ -99,6 +99,18 @@ pub const LAST_OWNER: &str = "lorehub: that member is the repository's last owne
 /// Invalid: the caller already pins [`crate::MAX_PINS`] repositories it reads.
 pub const PIN_LIMIT: &str = "lorehub: at most 20 repositories can be pinned; unpin one first";
 
+/// Invalid: a change with no files, more than [`crate::MAX_CHANGE_FILES`], a path that is empty or over
+/// [`crate::MAX_CHANGE_PATH_BYTES`], or content that does not fit the file's action or is no base64.
+pub const MALFORMED_CHANGE: &str = "lorehub: malformed file change";
+/// Invalid: the message is blank or over [`crate::MAX_COMMIT_MESSAGE_BYTES`].
+pub const MALFORMED_MESSAGE: &str = "lorehub: malformed commit message";
+/// Invalid: a file names stored content, which no client may do.
+pub const STORED_CONTENT: &str = "lorehub: stored content is not taken here";
+/// Forbidden: the caller reads the repository but holds no `write` there.
+pub const MAY_NOT_COMMIT: &str = "lorehub: changing files needs write on the repository";
+/// Forbidden: the caller is an agent.
+pub const AGENT_MAY_NOT_COMMIT: &str = "lorehub: an agent may not change files in the portal";
+
 // The portal may depend on no workspace crate (archcheck rule 24), so it keeps copies of the
 // reasons it renders in a plain constants file; this test pins each copy to the contract.
 #[cfg(test)]

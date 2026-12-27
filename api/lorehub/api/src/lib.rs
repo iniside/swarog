@@ -1,9 +1,10 @@
 //! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver and archives a branch there for a trusted peer, the wire-only [`Merges`] capability, which
-//! builds and pushes a merge there with a person's own token, and the client-facing [`User`] capability, which lists,
-//! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, manages their members, names who may review, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
-//! into the child `revisions_rpc`, `merges_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
+//! builds and pushes a merge there with a person's own token, the wire-only [`Changes`] capability, which creates a
+//! branch and changes files there with one, and the client-facing [`User`] capability, which lists,
+//! creates and deletes the caller's repositories, searches the public ones, edits their description and topics, commits changes to their files, manages their members, names who may review, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
+//! into the child `revisions_rpc`, `merges_rpc`, `changes_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorehubrpc`.
 //!
 //! Every id is lowercase hex, as in `lorehubevents`: a repository and a branch are 32 characters,
@@ -14,11 +15,18 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 
+mod changes;
 mod history;
 mod merges;
 pub mod reasons;
 mod types;
 
+pub use changes::{
+    BuildChange, BuiltChange, ChangeOutcome, ChangeRefusal, CommitAnswer, CommitReason, CommitRefusal, CommitState,
+    CreateBranch, CreateOutcome, CreateRefusal, FileAction, FileChange, FileRefusal, LockInWay, PushChange,
+    RefusedFile, StoredContent, BRANCH_CREATE_SECS, CHANGE_BUILD_SECS, CHANGE_PUSH_ANSWER_SECS,
+    CHANGE_PUSH_SETTLED_SECS, MAX_CHANGE_BYTES, MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES, MAX_COMMIT_MESSAGE_BYTES,
+};
 pub use history::{
     ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, TouchedPatterns,
 };
@@ -291,9 +299,34 @@ pub trait Merges: Send + Sync {
     async fn push_update(&self, push: PushUpdate) -> Result<PushOutcome, Error>;
 }
 
+/// Creates branches and changes files on loreserver with the repository token of the person who asked, under the rules of
+/// [`Merges`] for the token, for malformed fields and for what the caller owes. An agent is refused, and so is a person
+/// of whom accounts does not say that they are none.
+/// Wire-only: no `Identity`, no `#[http]`. No method is repeated by the edge.
+///
+/// A new branch with a change on it takes three calls, each of which may be repeated after a stop: `create_branch` with
+/// the same id finds the branch it made; `build_change` touches no branch and makes another revision each time, so the
+/// caller keeps the revision before it pushes; `push_change` of a revision that is the head already answers
+/// [`PushOutcome::Landed`].
+#[rpc(prefix = "lorehub")]
+#[async_trait]
+pub trait Changes: Send + Sync {
+    /// Creates a branch under the id the caller chose. An error but Invalid leaves it open whether the branch is
+    /// there, like [`CreateOutcome::Unanswered`].
+    async fn create_branch(&self, branch: CreateBranch) -> Result<CreateOutcome, Error>;
+
+    /// Builds a revision that changes files on the head the branch must still have and uploads it to loreserver, where
+    /// no branch holds it. It ends within [`CHANGE_BUILD_SECS`].
+    async fn build_change(&self, change: BuildChange) -> Result<ChangeOutcome, Error>;
+
+    /// Moves the branch to exactly the revision a change answered, under the rules of [`Merges::push_merge`]. Foreign
+    /// locks on this branch alone are in the way. An agent gets [`PushRefusal::NotAllowed`].
+    async fn push_change(&self, push: PushChange) -> Result<PushOutcome, Error>;
+}
+
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and every op but `public_list`, `public_search`, `public_locks` and `public_users` needs a user identity. Without a configured
-/// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`, `public_search`,
+/// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable and `commit_change` is refused as `not_set_up`; `list`, `public_list`, `public_search`,
 /// the member ops, `update_details`, `set_visibility`, `users` and `public_users` need none.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
@@ -534,6 +567,37 @@ pub trait User: Send + Sync {
         public: bool,
         shown_public: bool,
     ) -> Result<(), Error>;
+
+    /// Changes files of the branch `branch` (its id) of `repository` in one revision on `head`, the head the caller saw,
+    /// as the caller. When the branch is at another head nothing is written, so a repeat lands once at most. The caller
+    /// needs `write` there (else Forbidden [`reasons::MAY_NOT_COMMIT`]) and may not be an agent (Forbidden
+    /// [`reasons::AGENT_MAY_NOT_COMMIT`]); a repository the caller cannot read is NotFound; a protected branch is
+    /// loreserver's to refuse. `token` is the caller's own repository token, used for this call alone, never stored,
+    /// logged or echoed.
+    ///
+    /// `message` gets LF line ends and lorehub's own last paragraph; one that is blank or over
+    /// [`MAX_COMMIT_MESSAGE_BYTES`] is Invalid [`reasons::MALFORMED_MESSAGE`]. No files, more than
+    /// [`MAX_CHANGE_FILES`], or a file whose fields do not fit its action or are too long is Invalid
+    /// [`reasons::MALFORMED_CHANGE`], [`FileChange::stored`] Invalid [`reasons::STORED_CONTENT`]. An Unavailable error
+    /// wrote nothing. Answers within 28 seconds.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/repositories/{id}/changes",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn commit_change(
+        &self,
+        identity: Identity,
+        repository: String,
+        branch: String,
+        head: String,
+        message: String,
+        files: Vec<FileChange>,
+        token: String,
+    ) -> Result<CommitAnswer, Error>;
 
     /// One page of the locks held in `repository`, as lorehub's event bridge last saw them; `branch`
     /// empty is every branch, else the live branches of that name only. A repository the caller

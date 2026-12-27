@@ -2,12 +2,13 @@
 //! answers are named, a loreserver that never answers and a caller that gives up, and that no token
 //! reaches a log. Merges on a real loreserver: `live_lore.rs`.
 
+use super::activity::parents;
 use super::bridge_config::{bridge_vars, config_of, TempFile, AUDIENCE};
-use super::token_cache::Mint;
+use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::{Bridge, CA_FILE_VAR};
 use crate::merges::{build_refusal, listed, lore_server, push_outcome, until, LorehubMerges, LISTED_BYTES};
-use accountsapi::SubjectKind;
+use accountsapi::{Agents, SubjectKind};
 use loreclient::{BuildError, Clash, Landed, Push, PushError};
 use lorehubapi::{
     BuildMerge, BuildOutcome, BuildRefusal, BuildUpdate, ClashKind, MergeClash, MergeLock, Merges, PushMerge,
@@ -99,8 +100,8 @@ impl tracing::Subscriber for &'static Recorder {
 #[derive(Default)]
 pub(super) struct Verifier {
     pub(super) known: HashMap<String, (SubjectKind, String, String)>,
-    down: AtomicBool,
-    asked: AtomicUsize,
+    pub(super) down: AtomicBool,
+    pub(super) asked: AtomicUsize,
 }
 
 impl Verifier {
@@ -137,13 +138,13 @@ impl TokenVerifier for Verifier {
     }
 }
 
-const P1: &str = "header.payload.secret-of-p1";
-const P2: &str = "header.payload.secret-of-p2";
-const OTHER_AUDIENCE: &str = "header.payload.secret-for-swarog";
-const SERVICE: &str = "header.payload.secret-of-a-client";
-const EXPIRED: &str = "header.payload.secret-expired";
+pub(super) const P1: &str = "header.payload.secret-of-p1";
+pub(super) const P2: &str = "header.payload.secret-of-p2";
+pub(super) const OTHER_AUDIENCE: &str = "header.payload.secret-for-swarog";
+pub(super) const SERVICE: &str = "header.payload.secret-of-a-client";
+pub(super) const EXPIRED: &str = "header.payload.secret-expired";
 
-fn verifier() -> Arc<Verifier> {
+pub(super) fn verifier() -> Arc<Verifier> {
     Verifier::knowing(&[
         (P1, SubjectKind::User, "p1", AUDIENCE),
         (P2, SubjectKind::User, "p2", AUDIENCE),
@@ -154,10 +155,21 @@ fn verifier() -> Arc<Verifier> {
 
 /// `Merges` over the loreserver at `url`, whose builds may take `within`.
 pub(super) fn merges(url: &str, verifier: Arc<Verifier>, within: Duration) -> LorehubMerges {
+    merges_with(url, verifier, parents(&[]), "service", within)
+}
+
+/// [`merges`] with accounts' agents and the token lorehub reads histories with.
+pub(super) fn merges_with(
+    url: &str,
+    verifier: Arc<Verifier>,
+    agents: Arc<dyn Agents>,
+    service: &str,
+    within: Duration,
+) -> LorehubMerges {
     let config = config_of(&bridge_vars(url)).unwrap().unwrap();
     let merges = LorehubMerges::building_within(within);
-    let bridge = Bridge::new(config, Mint::answering(vec![]));
-    merges.wire(Some(Arc::new(bridge)), verifier).unwrap();
+    let bridge = Bridge::new(config, Mint::answering(vec![token(service)]));
+    merges.wire(Some(Arc::new(bridge)), verifier, agents).unwrap();
     merges
 }
 
@@ -200,7 +212,7 @@ async fn refused(merges: &LorehubMerges, merge: BuildMerge) -> BuildRefusal {
 }
 
 /// A server that takes connections and never answers, with how many it took.
-async fn silent() -> (String, Arc<AtomicUsize>) {
+pub(super) async fn silent() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let taken = Arc::new(AtomicUsize::new(0));
@@ -372,7 +384,7 @@ async fn no_push_starts_after_its_time() {
 #[tokio::test]
 async fn a_setup_that_cannot_merge_is_refused_by_name() {
     let unset = LorehubMerges::default();
-    unset.wire(None, verifier()).unwrap();
+    unset.wire(None, verifier(), parents(&[])).unwrap();
     let ca = rcgen::generate_simple_self_signed(vec!["lore.example".to_owned()]).unwrap();
     let file = TempFile::new("merges-ca.pem", ca.cert.pem().as_bytes());
     let mut vars = bridge_vars("https://lore.example");
@@ -380,7 +392,7 @@ async fn a_setup_that_cannot_merge_is_refused_by_name() {
     let config = config_of(&vars).unwrap().unwrap();
     let own_ca = LorehubMerges::default();
     let bridge = Bridge::new(config, Mint::answering(vec![]));
-    own_ca.wire(Some(Arc::new(bridge)), verifier()).unwrap();
+    own_ca.wire(Some(Arc::new(bridge)), verifier(), parents(&[])).unwrap();
     for (merges, variable) in [(unset, "LORE_GRPC_URL"), (own_ca, CA_FILE_VAR)] {
         match refused(&merges, build_as("p1", P1)).await {
             BuildRefusal::NotSetUp { reason } => assert!(reason.contains(variable), "{reason}"),
@@ -596,6 +608,7 @@ async fn no_token_reaches_a_log_or_an_answer() {
             verifier.down.store(down, Ordering::SeqCst);
             answers += &format!("{:?}", merges.build_merge(build_as("p1", TOKEN)).await);
             answers += &format!("{:?}", merges.push_merge(push_as("p1", TOKEN, 2000)).await);
+            answers += &super::changes::every_call(&merges, "p1", TOKEN).await;
         }
     }
     assert!(!answers.contains("nobody-may-read"), "{answers}");

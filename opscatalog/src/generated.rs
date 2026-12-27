@@ -51,6 +51,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "lorehub.activity", verb: "POST", path: "/lorehub/activity", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "lorehub.addMember", verb: "POST", path: "/lorehub/repositories/{id}/members", auth: "user", success: 201, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.changeMember", verb: "POST", path: "/lorehub/repositories/{id}/members/change", auth: "user", success: 200, path_args: &[("repository", "id")] },
+    OpInfo { method: "lorehub.commitChange", verb: "POST", path: "/lorehub/repositories/{id}/changes", auth: "user", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.create", verb: "POST", path: "/lorehub/repositories", auth: "user", success: 201, path_args: &[] },
     OpInfo { method: "lorehub.delete", verb: "POST", path: "/lorehub/repositories/{id}/delete", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.list", verb: "POST", path: "/lorehub/repositories/list", auth: "user", success: 200, path_args: &[] },

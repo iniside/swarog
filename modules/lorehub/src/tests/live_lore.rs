@@ -31,7 +31,7 @@ use tonic::{Code, Request};
 pub(super) struct Live {
     pub(super) url: String,
     /// Holds `read`, `write` and `admin`.
-    admin: String,
+    pub(super) admin: String,
     pub(super) channel: Channel,
 }
 
@@ -79,7 +79,7 @@ impl Live {
         request
     }
 
-    fn client(&self) -> LoreClient {
+    pub(super) fn client(&self) -> LoreClient {
         let config = config_of(&bridge_vars(&self.url)).unwrap().unwrap();
         let tokens = TokenCache::new(Mint::answering(vec![token(&self.admin)]), &config);
         LoreClient::new(&config, Arc::new(tokens)).unwrap()

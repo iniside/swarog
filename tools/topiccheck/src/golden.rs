@@ -351,6 +351,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             authzapi::authz_query_rpc::describe().ops,
         ),
         (
+            "lorehubapi::changes_rpc",
+            lorehubapi::changes_rpc::route_bindings(),
+            lorehubapi::changes_rpc::wire_ops(),
+            lorehubapi::changes_rpc::body_shapes(),
+            lorehubapi::changes_rpc::describe().ops,
+        ),
+        (
             "lorehubapi::merges_rpc",
             lorehubapi::merges_rpc::route_bindings(),
             lorehubapi::merges_rpc::wire_ops(),

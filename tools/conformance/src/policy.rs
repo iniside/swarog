@@ -7,6 +7,8 @@ use crate::input_inventory::{Exposure, InputKey};
 mod policy_address_book;
 #[path = "policy_companies.rs"]
 mod policy_companies;
+#[path = "policy_lorehub_changes.rs"]
+mod policy_lorehub_changes;
 #[path = "policy_lorehub_merges.rs"]
 mod policy_lorehub_merges;
 #[path = "policy_opinions.rs"]
@@ -933,6 +935,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     ];
     rows.extend(policy_address_book::input_policies());
     rows.extend(policy_companies::input_policies());
+    rows.extend(policy_lorehub_changes::input_policies());
     rows.extend(policy_lorehub_merges::input_policies());
     rows.extend(policy_opinions::input_policies());
     rows.extend(policy_shipping_lockers::input_policies());
@@ -3476,6 +3479,7 @@ fn lorehub() -> Entry {
                                 probe: Arc::new(lorehub::conformance::conformance_cp_invoke_input_rejected),
                             },
                         ],
+                        policy_lorehub_changes::cap_cases(),
                         policy_lorehub_merges::cap_cases(),
                     ]
                     .concat(),
