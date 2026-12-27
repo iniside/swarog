@@ -24,6 +24,7 @@ mod compare;
 mod create;
 mod merge;
 mod push;
+mod replay;
 
 use std::fmt;
 use std::panic;
@@ -50,6 +51,7 @@ pub use change::{Action, Change, ChangeError, Contents, FileChange, Reason, Refu
 pub use create::{CreateError, NewBranch};
 pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
 pub use push::{Landed, Lock, Push, PushError, PushRefusal};
+pub use replay::{Direction, Original, Replay, ReplayError, Replayed};
 
 /// The threads of Lore's pools together, its smallest working size.
 const LORE_THREADS: usize = 8;
@@ -380,6 +382,10 @@ mod live_branch_tests;
 #[cfg(test)]
 #[path = "live_update_tests.rs"]
 mod live_update_tests;
+
+#[cfg(test)]
+#[path = "live_replay_tests.rs"]
+mod live_replay_tests;
 
 #[cfg(test)]
 #[path = "live_measure.rs"]

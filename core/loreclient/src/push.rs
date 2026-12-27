@@ -115,7 +115,7 @@ impl Repository {
         self.push(push, Kind::of_merge(push)).await
     }
 
-    /// [`Repository::push_merge`] for a revision of [`Repository::build_change`].
+    /// [`Repository::push_merge`] for a revision of [`Repository::build_change`] or [`Repository::build_replay`].
     pub async fn push_change(&self, push: &Push) -> Result<Landed, PushError> {
         self.push(push, Kind::Change).await
     }
@@ -220,7 +220,7 @@ impl Repository {
         Err(PushRefusal::Locked(held))
     }
 
-    async fn changes(&self, from: &Arc<State>, to: &Arc<State>) -> Result<Vec<NodeChange>, Error> {
+    pub(crate) async fn changes(&self, from: &Arc<State>, to: &Arc<State>) -> Result<Vec<NodeChange>, Error> {
         let (from, to) = (from.clone(), to.clone());
         state::diff_collect(self.lore.clone(), from, self.lore.clone(), to, None, FilterMode::View)
             .await

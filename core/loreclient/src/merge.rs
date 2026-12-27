@@ -14,6 +14,7 @@ use lore_revision::link::{link_pins_by_path, LinkAtPath};
 use lore_revision::metadata::{self, Metadata};
 use lore_revision::node::{Node, NodeFlags, NodeIDExt};
 use lore_revision::repository::RepositoryContext;
+use lore_revision::revision::DiffResult;
 use lore_revision::state::{collect_new_fragments, Content, State};
 use lore_revision::util::request_tracker::StoreRequestTracker;
 use lore_revision::{branch, commit, immutable, infer};
@@ -123,7 +124,7 @@ impl Repository {
             return Err(BuildError::Clashes(clashes(linked, ClashKind::Link)));
         }
 
-        let mut diff = branch::diff3_collect(
+        let diff = branch::diff3_collect(
             lore.clone(),
             source_branch,
             source_head,
@@ -135,6 +136,34 @@ impl Repository {
         )
         .await
         .map_err(|e| failure!(self, "the comparison", e))?;
+        let changes = self.settled(diff).await?;
+
+        let paths = paths(&changes);
+        let source = self.state(source_head).await?;
+        if merge.squash {
+            forget_revision(&source, &changes);
+        }
+        let mut metadata = revision_metadata(&merge.target, &merge.person, &merge.message)
+            .map_err(|e| failure!(self, "the revision's metadata", e))?;
+        if !merge.squash {
+            metadata
+                .set_string(metadata::MERGED_BY, &merge.person)
+                .map_err(|e| failure!(self, "the revision's metadata", e))?;
+        }
+        let (target, tree) = self.merged_tree(target_head, &source, changes, &metadata).await?;
+        self.upload(target, tree.clone()).await?;
+        Ok(Built {
+            revision: tree.revision().into(),
+            number: tree.revision_number(),
+            onto: merge.target.head,
+            paths,
+        })
+    }
+
+    /// The changes of `diff` with its conflicts merged as text, or everything in it that has to be settled in a
+    /// working copy.
+    pub(crate) async fn settled(&self, mut diff: DiffResult) -> Result<Vec<NodeChange>, BuildError> {
+        let lore = &self.lore;
         let mut clashing = BTreeSet::new();
         for change in diff.changes.iter().filter(|change| touches_link(lore, change)) {
             clashing.insert(clash(change, ClashKind::Link));
@@ -157,20 +186,22 @@ impl Repository {
         if !clashing.is_empty() {
             return Err(BuildError::Clashes(clashing.into_iter().collect()));
         }
+        Ok(diff.changes)
+    }
 
-        let paths = paths(&diff.changes);
-        let (target, tree, source) = tokio::try_join!(
-            self.state(target_head),
-            self.state(target_head),
-            self.state(source_head)
-        )?;
-        if merge.squash {
-            forget_revision(&source, &diff.changes);
-        }
-        commit::merge_tree_changes(lore.clone(), tree.clone(), &source, &mut diff.changes)
+    /// Commits `changes`, taken from `source`, on `onto` in memory. Answers `onto` and the new revision.
+    pub(crate) async fn merged_tree(
+        &self,
+        onto: Hash,
+        source: &Arc<State>,
+        mut changes: Vec<NodeChange>,
+        metadata: &Metadata,
+    ) -> Result<(Arc<State>, Arc<State>), Error> {
+        let lore = &self.lore;
+        let (onto, tree) = tokio::try_join!(self.state(onto), self.state(onto))?;
+        commit::merge_tree_changes(lore.clone(), tree.clone(), source, &mut changes)
             .await
             .map_err(|e| failure!(self, "the merged tree", e))?;
-        let metadata = revision_metadata(merge).map_err(|e| failure!(self, "the revision's metadata", e))?;
         tree.set_metadata_hash(
             metadata
                 .serialize(lore.clone())
@@ -180,17 +211,10 @@ impl Repository {
         let token = lore
             .try_write_token()
             .ok_or_else(|| Error::Unavailable("no write token".to_owned()))?;
-        let revision = tree
-            .serialize(lore.clone(), token)
+        tree.serialize(lore.clone(), token)
             .await
             .map_err(|e| failure!(self, "the merge revision", e))?;
-        self.upload(target, tree.clone()).await?;
-        Ok(Built {
-            revision: revision.into(),
-            number: tree.revision_number(),
-            onto: merge.target.head,
-            paths,
-        })
+        Ok((onto, tree))
     }
 
     /// Puts on loreserver whatever `built` holds, `onto` does not and loreserver lacks. Lore's own writes
@@ -226,7 +250,7 @@ impl Repository {
     }
 
     /// The paths of the links that differ between two revisions.
-    async fn changed_links(&self, from: Hash, to: Hash) -> Result<Vec<String>, Error> {
+    pub(crate) async fn changed_links(&self, from: Hash, to: Hash) -> Result<Vec<String>, Error> {
         let links = async |revision: Hash| {
             let state = self.state(revision).await?;
             link_pins_by_path(&state, self.lore.clone())
@@ -335,16 +359,17 @@ impl Repository {
     }
 }
 
-fn revision_metadata(merge: &Merge) -> Result<Metadata, metadata::MetadataError> {
+pub(crate) fn revision_metadata(
+    branch: &Branch,
+    person: &str,
+    message: &str,
+) -> Result<Metadata, metadata::MetadataError> {
     let mut metadata = Metadata::new();
-    metadata.set_branch(merge.target.id.into())?;
+    metadata.set_branch(branch.id.into())?;
     metadata.set_u64(metadata::TIMESTAMP, lore_revision::util::time::timestamp())?;
-    metadata.set_string(metadata::MESSAGE, &merge.message)?;
+    metadata.set_string(metadata::MESSAGE, message)?;
     for key in [metadata::CREATED_BY, metadata::COMMITTED_BY] {
-        metadata.set_string(key, &merge.person)?;
-    }
-    if !merge.squash {
-        metadata.set_string(metadata::MERGED_BY, &merge.person)?;
+        metadata.set_string(key, person)?;
     }
     Ok(metadata)
 }
@@ -352,7 +377,7 @@ fn revision_metadata(merge: &Merge) -> Result<Metadata, metadata::MetadataError>
 /// Lore's merge takes the revision of `source` for the second parent: zero, it records none, numbers above the first
 /// parent alone and leaves the source out of the files' history. It finds the metadata of a changed file on the source by
 /// that same revision, so the source's states in `changes` lose it too.
-fn forget_revision(source: &State, changes: &[NodeChange]) {
+pub(crate) fn forget_revision(source: &State, changes: &[NodeChange]) {
     let head = source.revision();
     for change in changes {
         let state = &change.to.mapping.state;
@@ -374,7 +399,7 @@ fn clash(change: &NodeChange, kind: ClashKind) -> Clash {
     }
 }
 
-fn clashes(paths: Vec<String>, kind: ClashKind) -> Vec<Clash> {
+pub(crate) fn clashes(paths: Vec<String>, kind: ClashKind) -> Vec<Clash> {
     let sorted: BTreeSet<_> = paths.into_iter().map(|path| Clash { path, kind }).collect();
     sorted.into_iter().collect()
 }
