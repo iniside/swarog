@@ -298,18 +298,47 @@ carry `topics` and `registered_at`.
 `lorehub.commitChange` (`POST /lorehub/repositories/{id}/changes`; `modules/lorehub/src/commit.rs`) changes files of an existing
 branch in one revision, as the caller, with the caller's own repository token. The body has the `branch` id, the `head` the
 person saw, a `message`, the `files` and the `token`. A file has a `path`, an `action` (`add`, `replace`, `delete`) and, unless
-deleted, its whole `content` in base64, which grows any text by a third, so 700 KiB fit the gateway's 1 MiB body. The caller
+deleted, either its whole `content` in base64, which grows any text by a third, so 700 KiB fit the gateway's 1 MiB body, or
+`stored`: the `hash`, `file` id and `size` of content that is on loreserver already (**Uploading content**). The caller
 needs `write` and may not be an agent (both Forbidden); a repository they cannot read is NotFound.
 
-- Limits: 700 KiB of content together (`too_large`), 100 files, 4000 bytes of message. The message gets LF line ends and the last
-  paragraph "Changed in the portal.". `stored` content is Invalid.
+- Limits: 700 KiB of `content` together (`too_large`), 100 files, 4000 bytes of message; of `stored` content 20 files, 100 MiB
+  each and 500 MiB together, refused by path. The message gets LF line ends and the last paragraph "Changed in the portal.".
 - 200 with `state` `committed` (`revision`, `head`), `refused` (`refusal.reason`) or `unknown`. Reasons: `head_moved` (with the
   `head`), `files` (each path with its reason), `nothing_changed`, `too_large`, `locked` (path, owner's id and handle), `not_allowed`,
   `token_refused`, `not_found`, `busy`, `too_slow`, `not_set_up`, `unreachable`. loreserver gives a protected branch and a missing right one
   answer, so both are `not_allowed`.
 - Nothing is stored. loreserver takes the revision only on the head it was built on, so a repeat cannot land twice. After an
   unclear answer lorehub reads the branch: `unknown` means that the change may have landed or may until 58 s after its push was to start.
-- It ends within 28 s: 3 for the checks, 8 for the build, 5 until the push starts, 8 for its answer, 3 to read the branch.
+- It ends within 28 s: 3 for the checks, 8 for the build (10 with `stored` content, of which its check takes at most 5), 4 until
+  the push starts, 8 for its answer, 3 to read the branch.
+
+**Uploading content** (`core/loreclient/src/stored.rs`). An uploader stores the content on loreserver with the person's
+repository token, then names it in `commitChange` or `build_change`. `modules/lorehub/src/tests/live_uploads.rs` does these
+steps against a real loreserver and compares every address and byte with the Lore CLI's:
+
+1. The file id, 16 bytes: for a file that is there, the id it has in the branch (the `context` of its address); for a new
+   file a random one, not zero and not used twice in the change. Every fragment is stored under this id.
+2. An empty file stores nothing: its hash is 32 zero bytes, its size 0.
+3. Up to 262144 bytes (256 KiB) are one fragment: the whole content, `flags` 0. Its BLAKE3 hash is the file's hash.
+4. Larger content is cut by FastCDC as the crate `fastcdc` 3.2 does it: `v2020`, minimum 32768, average 65536, maximum 262144,
+   `Normalization::Level1`. Each part is a fragment with `flags` 0 under its own BLAKE3 hash. The next part depends
+   on the next 262144 bytes alone, so a stream is cut the same with that much buffered, or all the rest at the end.
+5. Then the list: for each part in order its hash (32 bytes) and its offset in the file (8 bytes, little-endian). The list
+   is a fragment with `flags` 1, `size_payload` the bytes of the list and `size_content` the bytes of the file. The BLAKE3 hash
+   of the list is the file's hash. 100 MiB have at most 3200 parts, so one list always holds them.
+6. gRPC `lore.storage.v1.StorageService/Put`, with the token as bearer and the repository's 16 bytes in the
+   `lore-partition-bin` metadata, takes fragments as a stream and answers each with a status. `size_content` of a part is its own
+   size. Only status 0 for every fragment means stored; storing one again is harmless. The payload may also be LZ4 or Zstd with
+   its flag; hashes are always of the bytes before compression.
+
+Before the build lorehub asks loreserver, with the person's token and for this repository alone, for the size of each content and
+of every fragment its list names. It reads the lists, never the content. Refusals by path: `not_stored` (also for content that only
+another repository, or another file, has), `incomplete`, `other_size`, `cut` (not cut as above), `content` (a replaced file's
+content under another id), `file_id` (zero or twice in the change), `too_large` (over 100 MiB), `too_much` (over 20 files or 500
+MiB with those before it). **Not checked:** that no other file of the branch has a new file's id. Lore has no index of
+ids, so that would read the whole tree; two files with one id make Lore take one for the other moved. Whoever holds `write` can do
+the same with the CLI.
 
 `lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
 
@@ -385,14 +414,13 @@ under the same rules, and refuses an agent, also when accounts does not say whet
   with its present head. Otherwise the start must be a revision the parent has or had as its head (its first-parent line, read as in
   **Merge detection** with the service token, once loreserver took the person's): `start_not_on_parent`, or `start_unread`
   when that could not be read. `CreateRefusal::is_lasting` tells the refusals that stay from those worth repeating; `unanswered` is open.
-- `build_change` checks the branch's head and uploads the revision, which no branch holds, within 8 seconds. With `parent` the branch
+- `build_change` checks the branch's head and uploads the revision, which no branch holds, within 8 seconds, with `stored` content 10. With `parent` the branch
   need not be there yet: `head` is then its start, checked on the parent as at the create. So a new branch with a change is built, created
   and pushed in this order, and a refused build leaves no branch. It shares the merges'
   places: one build per person, two in lorehub. Each build makes another revision, so the caller keeps the one it pushes.
 - `push_change` answers as `push_merge` in the table above, and waits 8 seconds, so an open push is settled 58 s after `start_by`. Only
   locks on the branch itself are in the way.
-- **Content by address (`stored`) is not checked to be there**: a revision that names missing content cannot be read. No caller may
-  send it yet.
+- Content by address (`stored`) is taken and checked as in `commitChange` (**Uploading content**).
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lorehub/src/token.rs`).

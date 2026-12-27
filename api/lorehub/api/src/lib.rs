@@ -26,6 +26,7 @@ pub use changes::{
     CreateBranch, CreateOutcome, CreateRefusal, FileAction, FileChange, FileRefusal, LockInWay, PushChange,
     RefusedFile, StoredContent, BRANCH_CREATE_SECS, CHANGE_BUILD_SECS, CHANGE_PUSH_ANSWER_SECS,
     CHANGE_PUSH_SETTLED_SECS, MAX_CHANGE_BYTES, MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES, MAX_COMMIT_MESSAGE_BYTES,
+    MAX_STORED_BYTES, MAX_STORED_FILES, MAX_STORED_FILE_BYTES, STORED_CHANGE_BUILD_SECS, STORED_CHECK_SECS,
 };
 pub use history::{
     ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, PatternTouch, TouchedPatterns,
@@ -316,7 +317,8 @@ pub trait Changes: Send + Sync {
     async fn create_branch(&self, branch: CreateBranch) -> Result<CreateOutcome, Error>;
 
     /// Builds a revision that changes files on the head the branch must still have, or on the start of a branch to come,
-    /// and uploads it to loreserver, where no branch holds it. It ends within [`CHANGE_BUILD_SECS`].
+    /// and uploads it to loreserver, where no branch holds it. It ends within [`CHANGE_BUILD_SECS`],
+    /// with stored content [`STORED_CHANGE_BUILD_SECS`].
     async fn build_change(&self, change: BuildChange) -> Result<ChangeOutcome, Error>;
 
     /// Moves the branch to exactly the revision a change answered, under the rules of [`Merges::push_merge`]. Foreign
@@ -578,8 +580,8 @@ pub trait User: Send + Sync {
     /// `message` gets LF line ends and lorehub's own last paragraph; one that is blank or over
     /// [`MAX_COMMIT_MESSAGE_BYTES`] is Invalid [`reasons::MALFORMED_MESSAGE`]. No files, more than
     /// [`MAX_CHANGE_FILES`], or a file whose fields do not fit its action or are too long is Invalid
-    /// [`reasons::MALFORMED_CHANGE`], [`FileChange::stored`] Invalid [`reasons::STORED_CONTENT`]. An Unavailable error
-    /// wrote nothing. Answers within 28 seconds.
+    /// [`reasons::MALFORMED_CHANGE`]. Large contents are stored on loreserver first and named by [`FileChange::stored`]; one
+    /// that is not there whole or is over a limit is refused by its path. An Unavailable error wrote nothing. Answers within 28 seconds.
     #[http(
         verb = "POST",
         path = "/lorehub/repositories/{id}/changes",

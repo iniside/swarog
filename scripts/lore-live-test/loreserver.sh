@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs the ignored tests against a real, stock loreserver on throwaway data, then removes the container
-# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs, live_changes.rs), or with `portal` the portal's
+# and its files: lorehub's (modules/lorehub/src/tests/live_lore.rs, live_merges.rs, live_changes.rs, live_uploads.rs), or with `portal` the portal's
 # download of a file over 1 GiB (portal/src/lore/transfer_tests.rs; needs 3 GB of disk), with `portal-merges` the
 # merge bases the portal reads (portal/src/lore/history_tests.rs), or with
 # `loreclient` that crate's connection and merges over Lore's own crates (core/loreclient/src/tests.rs,
-# live_tests.rs, live_squash_tests.rs, live_update_tests.rs, live_change_tests.rs, live_branch_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
+# live_tests.rs, live_squash_tests.rs, live_update_tests.rs, live_change_tests.rs, live_stored_tests.rs, live_branch_tests.rs); a word after it picks tests by name. `loreclient-measure` runs live_measure.rs of that
 # crate in a release build, which prints memory and threads.
 # Needs docker, node and the lore CLI. The test waits for the machine rollout lock like any other.
 #
@@ -172,6 +172,19 @@ heads="$work/heads"
   rm -r Docs
   save moved
   mark MOVED
+  if [ "$suite" = lorehub ]; then
+    # Files the CLI cuts and stores, which the test stores again as an uploader does: around the size of one fragment,
+    # one of many, and one whose parts are alike.
+    branch fork cli-uploads
+    mkdir Uploads
+    for size in 1 262143 262144 262145 31457280; do head -c "$size" /dev/urandom >"Uploads/$size.bin"; done
+    head -c 3000000 /dev/zero >Uploads/zeros.bin
+    save uploads
+    for f in Uploads/*.bin; do
+      echo "$(basename "$f") $(lore --json file info "$f" | sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' | head -n 1)"
+    done >"$work/uploads"
+    mkdir "$work/uploaded" && cp Uploads/*.bin "$work/uploaded"
+  fi
   [ "$suite" = portal-merges ] || exit 0
   lore branch switch source >/dev/null
   echo edited >Content/Maps/b.umap

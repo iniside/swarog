@@ -25,6 +25,7 @@ mod create;
 mod merge;
 mod push;
 mod replay;
+mod stored;
 
 use std::fmt;
 use std::panic;
@@ -45,13 +46,14 @@ use lore_revision::state::State;
 use lore_storage::local::immutable_store::{create, ImmutableStoreCreateOptions, ImmutableStoreSettings};
 use lore_storage::local::mutable_store::{LocalMutableStore, MutableStoreSettings};
 use lore_storage::{ImmutableStore, LocalMutableStoreError};
-use lore_transport::{Connection, ProtocolError, Revision};
+use lore_transport::{Connection, ProtocolError, Revision, SessionPool};
 
 pub use change::{Action, Change, ChangeError, Contents, FileChange, Reason, Refusal};
 pub use create::{CreateError, NewBranch};
 pub use merge::{BuildError, Built, Clash, ClashKind, Merge};
 pub use push::{Landed, Lock, Push, PushError, PushRefusal};
 pub use replay::{Direction, Original, Replay, ReplayError, Replayed};
+pub use stored::STORED_CHECK_WITHIN;
 
 /// The threads of Lore's pools together, its smallest working size.
 const LORE_THREADS: usize = 8;
@@ -301,6 +303,19 @@ impl Repository {
         opening.await.map_err(|e| error(e, &self.token))
     }
 
+    /// Sessions of the repository's storage on loreserver.
+    async fn sessions(&self) -> Result<Arc<SessionPool>, Error> {
+        let caller = self.context.globals().correlation_id.as_str();
+        let opening = async {
+            self.lore
+                .remote()
+                .await?
+                .unpinned_session_pool(self.lore.id, caller)
+                .await
+        };
+        opening.await.map_err(|e| error(e, &self.token))
+    }
+
     async fn state(&self, revision: Hash) -> Result<Arc<State>, Error> {
         State::deserialize(self.lore.clone(), revision)
             .await
@@ -374,6 +389,10 @@ mod live_squash_tests;
 #[cfg(test)]
 #[path = "live_change_tests.rs"]
 mod live_change_tests;
+
+#[cfg(test)]
+#[path = "live_stored_tests.rs"]
+mod live_stored_tests;
 
 #[cfg(test)]
 #[path = "live_branch_tests.rs"]

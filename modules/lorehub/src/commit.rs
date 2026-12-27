@@ -6,11 +6,11 @@ use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use authzapi::Principal;
-use lorehubapi::reasons::{AGENT_MAY_NOT_COMMIT, MALFORMED_MESSAGE, MAY_NOT_COMMIT, STORED_CONTENT};
+use lorehubapi::reasons::{AGENT_MAY_NOT_COMMIT, MALFORMED_MESSAGE, MAY_NOT_COMMIT};
 use lorehubapi::{
     BuildChange, ChangeOutcome, ChangeRefusal, Changes, CommitAnswer, CommitReason, CommitRefusal, CommitState,
-    LockInWay, MergeLock, PushChange, PushOutcome, PushRefusal, CHANGE_BUILD_SECS, CHANGE_PUSH_ANSWER_SECS,
-    MAX_COMMIT_MESSAGE_BYTES, MAX_MERGE_MESSAGE_BYTES, WRITE_ACTION,
+    LockInWay, MergeLock, PushChange, PushOutcome, PushRefusal, CHANGE_PUSH_ANSWER_SECS, MAX_COMMIT_MESSAGE_BYTES,
+    MAX_MERGE_MESSAGE_BYTES, STORED_CHANGE_BUILD_SECS, WRITE_ACTION,
 };
 use opsapi::Error;
 use tokio::time::Instant;
@@ -26,13 +26,13 @@ const LAST_PARAGRAPH: &str = "\n\nChanged in the portal.";
 const _: () = assert!(MAX_COMMIT_MESSAGE_BYTES + LAST_PARAGRAPH.len() <= MAX_MERGE_MESSAGE_BYTES);
 
 const CHECKS_WITHIN: Duration = Duration::from_secs(3);
-const PUSH_STARTS_WITHIN: Duration = Duration::from_secs(5);
+const PUSH_STARTS_WITHIN: Duration = Duration::from_secs(4);
 /// For the reads after the push.
 const LOOK_WITHIN: Duration = Duration::from_secs(3);
 // The gateway ends a request after 30 s.
 const _: () = assert!(
     CHECKS_WITHIN.as_secs()
-        + CHANGE_BUILD_SECS
+        + STORED_CHANGE_BUILD_SECS
         + PUSH_STARTS_WITHIN.as_secs()
         + CHANGE_PUSH_ANSWER_SECS
         + LOOK_WITHIN.as_secs()
@@ -131,9 +131,6 @@ async fn in_time<T>(within: Duration, read: impl Future<Output = Result<T, Error
 
 impl LorehubUser {
     pub(crate) async fn commit_as(&self, caller: Principal, commit: Commit) -> Result<CommitAnswer, Error> {
-        if commit.files.iter().any(|file| file.stored.is_some()) {
-            return Err(Error::invalid(STORED_CONTENT));
-        }
         let mut push = PushChange {
             repository: commit.repository.clone(),
             person: caller.id.clone(),

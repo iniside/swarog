@@ -26,6 +26,14 @@ fn replaced(path: String) -> FileChange {
     }
 }
 
+fn stored(hash: String, file: String) -> FileChange {
+    FileChange {
+        content: None,
+        stored: Some(StoredContent { hash, file, size: 1 }),
+        ..replaced(hex(1))
+    }
+}
+
 /// Whether `create_branch` refuses `field` at `len` bytes, every other one valid.
 #[doc(hidden)]
 pub fn conformance_create_branch_rejected(field: &str, len: usize) -> bool {
@@ -63,11 +71,6 @@ pub fn conformance_build_change_rejected(field: &str, len: usize) -> bool {
         parent: Some(id()),
         message: hex(1),
         files: vec![replaced(hex(1))],
-    };
-    let stored = |hash, file| FileChange {
-        content: None,
-        stored: Some(StoredContent { hash, file, size: 1 }),
-        ..replaced(hex(1))
     };
     match field {
         "repository" => change.repository = hex(len),
@@ -114,8 +117,11 @@ pub fn conformance_push_change_rejected(field: &str, len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_commit_change_rejected(field: &str, len: usize) -> bool {
     let of = |name: &str, valid: String| if name == field { hex(len) } else { valid };
-    let files = if field == "files" { len } else { 1 };
-    let files = vec![replaced(of("path", hex(1))); files];
+    let files = match field {
+        "files" => vec![replaced(hex(1)); len],
+        "hash" | "file" => vec![stored(of("hash", revision()), of("file", id()))],
+        _ => vec![replaced(of("path", hex(1)))],
+    };
     let (repository, branch, head) = (of("repository", id()), of("branch", id()), of("head", revision()));
     let (message, token) = (of("message", hex(1)), of("token", hex(1)));
     user_rejected(|p| async move {

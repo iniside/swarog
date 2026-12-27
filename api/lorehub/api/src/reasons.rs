@@ -104,8 +104,6 @@ pub const PIN_LIMIT: &str = "lorehub: at most 20 repositories can be pinned; unp
 pub const MALFORMED_CHANGE: &str = "lorehub: malformed file change";
 /// Invalid: the message is blank or over [`crate::MAX_COMMIT_MESSAGE_BYTES`].
 pub const MALFORMED_MESSAGE: &str = "lorehub: malformed commit message";
-/// Invalid: a file names stored content, which no client may do.
-pub const STORED_CONTENT: &str = "lorehub: stored content is not taken here";
 /// Forbidden: the caller reads the repository but holds no `write` there.
 pub const MAY_NOT_COMMIT: &str = "lorehub: changing files needs write on the repository";
 /// Forbidden: the caller is an agent.

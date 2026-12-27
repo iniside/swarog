@@ -3153,6 +3153,7 @@ mod leader;
 mod live_changes;
 mod live_lore;
 mod live_merges;
+mod live_uploads;
 mod locks;
 mod lore_client;
 mod marks;

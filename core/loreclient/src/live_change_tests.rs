@@ -311,11 +311,10 @@ async fn a_real_loreserver_change_names_every_refusal() {
         size: 5,
     };
     let change = change_of(&repository, "main", vec![file("absent.txt", Action::Add(absent))]).await;
-    let built = repository.build_change(&change).await;
-    let Err(ChangeError::Failed(e)) = built else {
-        panic!("{built:?}");
+    let Err(ChangeError::Refused(refused)) = repository.build_change(&change).await else {
+        panic!("not refused");
     };
-    assert!(!e.to_string().contains("merge"), "{e}");
+    assert_eq!(refused, [refusal("absent.txt", Reason::NotStored)]);
     assert_eq!(repository.branch_head("main").await.expect("head"), before);
 
     // A file that stays as it is does not hold up the others.

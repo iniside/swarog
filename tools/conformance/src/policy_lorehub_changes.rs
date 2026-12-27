@@ -25,8 +25,6 @@ const CONTENT: &str = "The transport bounds it (the gateway's 1 MiB body, the ed
 const ACTION: &str =
     "a unit enum of lorehubapi (add, replace, delete): any other value fails to decode before lorehub runs";
 
-const STORED: &str = "lorehub.commitChange refuses a file with any stored content with Invalid as its first check after the user identity, whatever the address holds; lorehub's test a_change_that_cannot_be_is_refused_before_anything_is_read drives it";
-
 struct Field {
     name: &'static str,
     /// The op and the field's wire name.
@@ -231,7 +229,7 @@ const PUSH: [Field; 6] = [
     },
 ];
 
-const COMMIT: [Field; 6] = [
+const COMMIT: [Field; 8] = [
     Field {
         name: "lorehub commit change repository",
         proves: &[("lorehub.commitChange", "repository")],
@@ -271,6 +269,22 @@ const COMMIT: [Field; 6] = [
         cap: lorehub::conformance::MAX_CHANGE_PATH_BYTES,
         exact: false,
         basis: PATH,
+    },
+    Field {
+        name: "lorehub commit change stored hash",
+        proves: &[("lorehub.commitChange", "files.stored.hash")],
+        field: "hash",
+        cap: lorehub::conformance::REVISION_HEX_BYTES,
+        exact: true,
+        basis: REVISION,
+    },
+    Field {
+        name: "lorehub commit change stored file",
+        proves: &[("lorehub.commitChange", "files.stored.file")],
+        field: "file",
+        cap: lorehub::conformance::ID_HEX_BYTES,
+        exact: true,
+        basis: ID,
     },
     Field {
         name: "lorehub commit change token",
@@ -324,8 +338,6 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         ("lorehub.buildChange", "change.files.content", Exposure::Wire, CONTENT),
         ("lorehub.commitChange", "files.action", Exposure::External, ACTION),
         ("lorehub.commitChange", "files.content", Exposure::External, CONTENT),
-        ("lorehub.commitChange", "files.stored.file", Exposure::External, STORED),
-        ("lorehub.commitChange", "files.stored.hash", Exposure::External, STORED),
     ] {
         rows.push((key(method, name, exposure), InputPolicy::Opaque { rationale }));
     }

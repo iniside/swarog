@@ -89,6 +89,18 @@ fn the_answers_are_pinned_on_the_wire() {
         serde_json::to_value(refused).unwrap(),
         json!({"refused": {"files": {"files": [{"path": "a", "reason": "other_case", "at": "A"}]}}})
     );
+    for (reason, wire) in [
+        (FileRefusal::Content, "content"),
+        (FileRefusal::FileId, "file_id"),
+        (FileRefusal::NotStored, "not_stored"),
+        (FileRefusal::Incomplete, "incomplete"),
+        (FileRefusal::OtherSize, "other_size"),
+        (FileRefusal::Cut, "cut"),
+        (FileRefusal::TooLarge, "too_large"),
+        (FileRefusal::TooMuch, "too_much"),
+    ] {
+        assert_eq!(serde_json::to_value(reason).unwrap(), json!(wire));
+    }
     let answer = CommitAnswer {
         state: CommitState::Refused,
         revision: String::new(),

@@ -12,7 +12,8 @@ use lorehubapi::reasons::{MALFORMED_BRANCH, MALFORMED_CHANGE};
 use lorehubapi::{
     BuildChange, BuiltChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome, CreateRefusal,
     FileAction, FileChange, FileRefusal, PushChange, PushOutcome, RefusedFile, StoredContent, BRANCH_CREATE_SECS,
-    MAX_BRANCH_NAME_BYTES, MAX_CHANGE_BYTES, MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES,
+    CHANGE_BUILD_SECS, MAX_BRANCH_NAME_BYTES, MAX_CHANGE_BYTES, MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES,
+    MAX_STORED_BYTES, MAX_STORED_FILES, MAX_STORED_FILE_BYTES, STORED_CHANGE_BUILD_SECS, STORED_CHECK_SECS,
 };
 use opsapi::Error;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -23,6 +24,11 @@ use crate::merges::{message, open, Asked, LorehubMerges, Stopped, Wanted};
 use crate::revisions::{branch_id, revision};
 use crate::service::{from_hex, hex_array, to_hex};
 use crate::store::RepositoryId;
+
+const _: () = assert!(loreclient::STORED_CHECK_WITHIN.as_secs() == STORED_CHECK_SECS);
+
+/// What a change with stored content may take longer than another.
+const STORED_LONGER: Duration = Duration::from_secs(STORED_CHANGE_BUILD_SECS - CHANGE_BUILD_SECS);
 
 impl From<Stopped> for ChangeRefusal {
     fn from(stopped: Stopped) -> Self {
@@ -48,7 +54,7 @@ impl From<Stopped> for CreateRefusal {
     }
 }
 
-/// A change to build, every field checked but the size of its contents.
+/// A change to build, every field checked but the sizes of its contents.
 pub(crate) struct Checked {
     asked: Asked,
     branch: RepositoryId,
@@ -84,6 +90,39 @@ impl Checked {
             _ => 0,
         });
         sizes.sum::<usize>() > MAX_CHANGE_BYTES
+    }
+
+    /// The path and stated size of each stored content.
+    fn stored(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.files.iter().filter_map(|file| match &file.action {
+            Action::Add(Contents::Stored { size, .. }) | Action::Replace(Contents::Stored { size, .. }) => {
+                Some((file.path.as_str(), *size))
+            }
+            _ => None,
+        })
+    }
+
+    /// The stored contents that are over a limit by the size the change states; the build checks that size.
+    fn over_limits(&self) -> Vec<RefusedFile> {
+        let (mut files, mut bytes) = (0, 0u64);
+        let over = |(path, size): (&str, u64)| {
+            let reason = if size > MAX_STORED_FILE_BYTES {
+                FileRefusal::TooLarge
+            } else {
+                files += 1;
+                bytes += size;
+                if files <= MAX_STORED_FILES && bytes <= MAX_STORED_BYTES {
+                    return None;
+                }
+                FileRefusal::TooMuch
+            };
+            Some(RefusedFile {
+                path: path.to_owned(),
+                reason,
+                at: None,
+            })
+        };
+        self.stored().filter_map(over).collect()
     }
 }
 
@@ -177,7 +216,13 @@ impl LorehubMerges {
                 limit: MAX_CHANGE_BYTES as u64,
             });
         }
-        match timeout(self.change_within, Box::pin(self.change(change))).await {
+        let files = change.over_limits();
+        if !files.is_empty() {
+            return ChangeOutcome::Refused(ChangeRefusal::Files { files });
+        }
+        let stored = change.stored().next().is_some();
+        let within = self.change_within + if stored { STORED_LONGER } else { Duration::ZERO };
+        match timeout(within, Box::pin(self.change(change))).await {
             Ok(Ok(built)) => ChangeOutcome::Built(built),
             Ok(Err(refusal)) => ChangeOutcome::Refused(refusal),
             Err(_) => ChangeOutcome::Refused(ChangeRefusal::TooSlow),
@@ -321,6 +366,7 @@ pub(crate) fn change_refusal(e: ChangeError) -> ChangeRefusal {
     match e {
         ChangeError::NothingToChange => ChangeRefusal::NothingChanged,
         ChangeError::Busy => ChangeRefusal::Busy,
+        ChangeError::TooSlow => ChangeRefusal::TooSlow,
         ChangeError::Refused(refused) => ChangeRefusal::Files {
             files: refused.into_iter().map(refused_file).collect(),
         },
@@ -340,6 +386,11 @@ fn refused_file(refused: loreclient::Refusal) -> RefusedFile {
         Reason::InsideFile(file) => (FileRefusal::InsideFile, Some(file)),
         Reason::Repeated => (FileRefusal::Repeated, None),
         Reason::Content => (FileRefusal::Content, None),
+        Reason::FileId => (FileRefusal::FileId, None),
+        Reason::NotStored => (FileRefusal::NotStored, None),
+        Reason::Incomplete => (FileRefusal::Incomplete, None),
+        Reason::OtherSize => (FileRefusal::OtherSize, None),
+        Reason::Cut => (FileRefusal::Cut, None),
     };
     RefusedFile {
         path: refused.path,

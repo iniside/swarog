@@ -4,11 +4,20 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Bytes of all file contents of one change together, before their base64.
+/// Bytes of all contents one change carries in itself ([`FileChange::content`]) together, before their base64.
 pub const MAX_CHANGE_BYTES: usize = 700 * 1024;
 
 /// The most files one change names.
 pub const MAX_CHANGE_FILES: usize = 100;
+
+/// The most files with [`FileChange::stored`] content one change names.
+pub const MAX_STORED_FILES: usize = 20;
+
+/// Bytes of one stored content.
+pub const MAX_STORED_FILE_BYTES: u64 = 100 << 20;
+
+/// Bytes of the stored contents of one change together.
+pub const MAX_STORED_BYTES: u64 = 500 << 20;
 
 /// Bytes of the path of a changed file.
 pub const MAX_CHANGE_PATH_BYTES: usize = 4096;
@@ -21,8 +30,15 @@ pub const MAX_COMMIT_MESSAGE_BYTES: usize = 4000;
 /// it waits for the answer.
 pub const BRANCH_CREATE_SECS: u64 = 8;
 
-/// Seconds after which [`crate::Changes::build_change`] gives up with [`ChangeRefusal::TooSlow`].
+/// Seconds after which [`crate::Changes::build_change`] gives up with [`ChangeRefusal::TooSlow`] on a change without
+/// stored content.
 pub const CHANGE_BUILD_SECS: u64 = 8;
+
+/// Seconds the check of the stored contents of a change may take, with [`ChangeRefusal::TooSlow`] after them.
+pub const STORED_CHECK_SECS: u64 = 5;
+
+/// As [`CHANGE_BUILD_SECS`] for a change with stored content, the check of it included.
+pub const STORED_CHANGE_BUILD_SECS: u64 = 10;
 
 /// Seconds [`crate::Changes::push_change`] waits for loreserver's answer once the push was sent.
 pub const CHANGE_PUSH_ANSWER_SECS: u64 = 8;
@@ -64,7 +80,8 @@ pub struct BuildChange {
     pub parent: Option<String>,
     /// The whole message of the revision, not empty.
     pub message: String,
-    /// At least one and at most [`MAX_CHANGE_FILES`], their contents together at most [`MAX_CHANGE_BYTES`].
+    /// At least one and at most [`MAX_CHANGE_FILES`], the contents they carry together at most [`MAX_CHANGE_BYTES`]; of
+    /// stored contents at most [`MAX_STORED_FILES`], [`MAX_STORED_FILE_BYTES`] each and [`MAX_STORED_BYTES`] together.
     pub files: Vec<FileChange>,
 }
 
@@ -111,14 +128,19 @@ pub enum FileAction {
     Delete,
 }
 
-/// The address of content in this repository's store. **Nobody checks yet that it is there and whole**, so none is
-/// taken from a client: a revision that names missing content cannot be read.
+/// The address of content the person stored in this repository on loreserver before, cut as `docs/reference/lorehub.md`
+/// says (**Uploading content**). lorehub asks loreserver, with the person's token and for this repository alone, whether
+/// it is there whole and of this size, and builds nothing otherwise.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredContent {
     /// 64 lowercase hex characters.
     pub hash: String,
-    /// The id of the file it was stored for, 32 lowercase hex characters: the replaced file's own, or a new one.
+    /// The id of the file it was stored for, 32 lowercase hex characters: the replaced file's own, or for a new file a
+    /// random one, not zero and once in the change. **Not checked:** whether another file of the branch has it. Lore keeps
+    /// no index of ids; two files with one id make Lore take one for the other moved. Whoever holds `write` can do the
+    /// same with the Lore CLI.
     pub file: String,
+    /// Bytes of the whole content; with 0 the hash is all zeros and nothing is stored.
     pub size: u64,
 }
 
@@ -273,13 +295,14 @@ pub enum ChangeRefusal {
     Files { files: Vec<RefusedFile> },
     /// Every file already is as the change would make it.
     NothingChanged,
-    /// The contents are together over `limit` bytes.
+    /// The contents the change carries are together over `limit` bytes.
     TooLarge { limit: u64 },
     /// The person is an agent.
     Agent,
     /// A revision of the person is being built already, or as many as lorehub builds at once are.
     Busy,
-    /// It took longer than [`CHANGE_BUILD_SECS`].
+    /// It took longer than [`CHANGE_BUILD_SECS`], with stored content [`STORED_CHANGE_BUILD_SECS`] or its check
+    /// [`STORED_CHECK_SECS`].
     TooSlow,
     /// `branch` is not there and its parent never had `head` as its head.
     StartNotOnParent,
@@ -330,8 +353,22 @@ pub enum FileRefusal {
     InsideFile,
     /// The change names the path more than once.
     Repeated,
-    /// The stored content belongs to another file, or its hash and size contradict each other.
+    /// The stored content belongs to another file than the one it replaces, or its hash and size contradict each other.
     Content,
+    /// The id of a new file's stored content is zero, or another file of the change has it.
+    FileId,
+    /// This repository holds no such content for this file, whatever another one holds.
+    NotStored,
+    /// Parts of the stored content are not there, or not of the length its list says.
+    Incomplete,
+    /// The stored content has another size than the change says.
+    OtherSize,
+    /// The stored content is not cut as the Lore CLI cuts a file.
+    Cut,
+    /// The stored content is over [`MAX_STORED_FILE_BYTES`].
+    TooLarge,
+    /// The stored contents are over [`MAX_STORED_FILES`] or [`MAX_STORED_BYTES`] with this one and those before it.
+    TooMuch,
 }
 
 /// What became of [`crate::User::commit_change`].
@@ -382,7 +419,7 @@ pub enum CommitReason {
     /// Files cannot be changed as asked.
     Files,
     NothingChanged,
-    /// The contents are together over [`MAX_CHANGE_BYTES`].
+    /// The contents the change carries are together over [`MAX_CHANGE_BYTES`].
     TooLarge,
     /// Somebody else holds locks on changed files.
     Locked,

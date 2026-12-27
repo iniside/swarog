@@ -225,9 +225,7 @@ impl Repository {
         let new: Vec<Address> = collect_new_fragments(lore.clone(), onto, built, true, tracker)
             .await
             .map_err(|e| failure!(self, "what the revision adds", e))?;
-        let caller = self.context.globals().correlation_id.as_str();
-        let opening = async { lore.remote().await?.unpinned_session_pool(lore.id, caller).await };
-        let sessions = opening.await.map_err(|e| error(e, &self.token))?;
+        let sessions = self.sessions().await?;
         for asked in new.chunks(ASKED_AT_ONCE) {
             let held = sessions.pick().query(asked).await.map_err(|e| error(e, &self.token))?;
             let missing = asked

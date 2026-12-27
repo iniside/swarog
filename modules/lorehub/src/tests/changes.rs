@@ -16,7 +16,8 @@ use loreclient::{ChangeError, CreateError, Reason, Refusal};
 use lorehubapi::{
     BuildChange, ChangeOutcome, ChangeRefusal, Changes, CreateBranch, CreateOutcome, CreateRefusal, FileAction,
     FileChange, FileRefusal, PushChange, PushOutcome, PushRefusal, RefusedFile, StoredContent, MAX_CHANGE_BYTES,
-    MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES, MAX_MERGE_MESSAGE_BYTES,
+    MAX_CHANGE_FILES, MAX_CHANGE_PATH_BYTES, MAX_MERGE_MESSAGE_BYTES, MAX_STORED_BYTES, MAX_STORED_FILES,
+    MAX_STORED_FILE_BYTES,
 };
 use tokio::time::Instant;
 
@@ -30,6 +31,18 @@ pub(super) fn file(action: FileAction, path: &str, content: Option<&[u8]>) -> Fi
         action,
         content: content.map(base64),
         stored: None,
+    }
+}
+
+/// A new file whose content is on loreserver already.
+pub(super) fn stored(path: &str, size: u64) -> FileChange {
+    FileChange {
+        stored: Some(StoredContent {
+            hash: "a".repeat(64),
+            file: "b".repeat(32),
+            size,
+        }),
+        ..file(FileAction::Add, path, None)
     }
 }
 
@@ -181,14 +194,7 @@ async fn a_malformed_field_is_invalid_before_the_token_is_checked() {
         let e = merges.create_branch(create).await.unwrap_err();
         assert_eq!(e.status, Status::Invalid, "create {at}: {e:?}");
     }
-    fn stored() -> StoredContent {
-        StoredContent {
-            hash: "a".repeat(64),
-            file: "b".repeat(32),
-            size: 1,
-        }
-    }
-    let builds: [fn(&mut BuildChange); 14] = [
+    let builds: [fn(&mut BuildChange); 15] = [
         |c| c.person = String::new(),
         |c| c.head = String::new(),
         |c| c.message = String::new(),
@@ -201,13 +207,14 @@ async fn a_malformed_field_is_invalid_before_the_token_is_checked() {
         |c| c.files[0].content = None,
         |c| c.files[0].content = Some("not base64!".into()),
         |c| c.files[0].action = FileAction::Delete,
-        |c| c.files[0].stored = Some(stored()),
+        |c| c.files[0].stored = stored("a", 1).stored,
         |c| {
-            c.files[0].content = None;
-            c.files[0].stored = Some(StoredContent {
-                hash: "a".repeat(63),
-                ..stored()
-            });
+            c.files = vec![stored("a", 1)];
+            c.files[0].stored.as_mut().unwrap().hash.pop();
+        },
+        |c| {
+            c.files = vec![stored("a", 1)];
+            c.files[0].action = FileAction::Delete;
         },
     ];
     for (at, change) in builds.iter().enumerate() {
@@ -243,6 +250,56 @@ async fn contents_over_the_limit_are_refused_by_name_before_the_build() {
     assert_eq!(taken.load(Ordering::SeqCst), 0);
     let at = merges.build_change(of([MAX_CHANGE_BYTES - 1, 1])).await.unwrap();
     assert_eq!(at, ChangeOutcome::Refused(ChangeRefusal::TooSlow));
+}
+
+#[tokio::test]
+async fn stored_contents_over_a_limit_are_refused_by_path_before_the_build() {
+    let (url, taken) = silent().await;
+    let verifier = verifier();
+    let merges = merges(&url, verifier.clone(), Duration::from_millis(100));
+    let ask = async |sizes: &[u64]| {
+        let mut files: Vec<FileChange> = (0..)
+            .zip(sizes)
+            .map(|(at, size)| stored(&format!("{at}"), *size))
+            .collect();
+        files.push(file(FileAction::Replace, "a.txt", Some(b"b\n")));
+        files.push(file(FileAction::Delete, "b.txt", None));
+        let change = BuildChange {
+            files,
+            ..build_as("p1", P1)
+        };
+        merges.build_change(change).await.unwrap()
+    };
+    let refused = |files: &[(&str, FileRefusal)]| {
+        let files = files.iter().map(|(path, reason)| RefusedFile {
+            path: (*path).into(),
+            reason: *reason,
+            at: None,
+        });
+        ChangeOutcome::Refused(ChangeRefusal::Files { files: files.collect() })
+    };
+    let (large, much) = (FileRefusal::TooLarge, FileRefusal::TooMuch);
+    let full = MAX_STORED_FILE_BYTES;
+    assert_eq!(
+        ask(&[1, full + 1, 2, u64::MAX]).await,
+        refused(&[("1", large), ("3", large)])
+    );
+    let fit = (MAX_STORED_BYTES / full) as usize;
+    assert_eq!(
+        ask(&[vec![full; fit], vec![0, 1]].concat()).await,
+        refused(&[("6", much)])
+    );
+    assert_eq!(ask(&[1; MAX_STORED_FILES + 1]).await, refused(&[("20", much)]));
+    assert_eq!(verifier.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(taken.load(Ordering::SeqCst), 0);
+
+    let slow = ChangeOutcome::Refused(ChangeRefusal::TooSlow);
+    assert_eq!(
+        ask(&[MAX_STORED_BYTES / 20; MAX_STORED_FILES]).await,
+        slow,
+        "at the limits"
+    );
+    assert_eq!(ask(&vec![full; fit]).await, slow, "at the limits");
 }
 
 #[tokio::test]
@@ -328,6 +385,7 @@ fn every_refusal_of_a_change_has_its_name() {
     for (answer, refusal) in [
         (ChangeError::NothingToChange, ChangeRefusal::NothingChanged),
         (ChangeError::Busy, ChangeRefusal::Busy),
+        (ChangeError::TooSlow, ChangeRefusal::TooSlow),
         (failed(loreclient::Error::Refused(text())), ChangeRefusal::NotAllowed),
         (failed(loreclient::Error::NotFound(text())), ChangeRefusal::NotFound),
         (
@@ -349,6 +407,11 @@ fn every_refusal_of_a_change_has_its_name() {
         (Reason::InsideFile(at()), FileRefusal::InsideFile, Some(at())),
         (Reason::Repeated, FileRefusal::Repeated, None),
         (Reason::Content, FileRefusal::Content, None),
+        (Reason::FileId, FileRefusal::FileId, None),
+        (Reason::NotStored, FileRefusal::NotStored, None),
+        (Reason::Incomplete, FileRefusal::Incomplete, None),
+        (Reason::OtherSize, FileRefusal::OtherSize, None),
+        (Reason::Cut, FileRefusal::Cut, None),
     ];
     let mut refused = Vec::new();
     let mut files = Vec::new();

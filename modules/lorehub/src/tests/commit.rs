@@ -3,7 +3,7 @@
 //! loreserver: `live_changes.rs`.
 
 use super::activity::{parents, NoAgents};
-use super::changes::file;
+use super::changes::{file, stored};
 use super::fake_lore::{revision_item, wire_branch};
 use super::members;
 use super::merges::{merges, merges_with, silent, verifier, EXPIRED, P1, P2};
@@ -12,11 +12,11 @@ use super::user::{as_user, assert_refused, insert_named, ops, Handles, Loreserve
 use super::*;
 use crate::user::MISSING_USER;
 use lorehubapi::reasons::{
-    AGENT_MAY_NOT_COMMIT, MALFORMED_CHANGE, MALFORMED_MESSAGE, MAY_NOT_COMMIT, STORED_CONTENT, UNKNOWN_REPOSITORY,
+    AGENT_MAY_NOT_COMMIT, MALFORMED_CHANGE, MALFORMED_MESSAGE, MAY_NOT_COMMIT, UNKNOWN_REPOSITORY,
 };
 use lorehubapi::{
-    ChangeRefusal, CommitAnswer, CommitReason, CommitState, FileAction, FileChange, LockInWay, MergeLock, PushChange,
-    PushOutcome, PushRefusal, StoredContent, User, MAX_CHANGE_BYTES, MAX_COMMIT_MESSAGE_BYTES,
+    ChangeRefusal, CommitAnswer, CommitReason, CommitState, FileAction, FileChange, FileRefusal, LockInWay, MergeLock,
+    PushChange, PushOutcome, PushRefusal, User, MAX_CHANGE_BYTES, MAX_COMMIT_MESSAGE_BYTES, MAX_STORED_FILE_BYTES,
 };
 use opsapi::Identity;
 
@@ -77,6 +77,17 @@ async fn a_person_with_write_and_their_own_token_commits_and_nobody_else() {
         assert_eq!(reason(&answer), Some(CommitReason::TokenRefused));
     }
 
+    let over = vec![stored("a.bin", MAX_STORED_FILE_BYTES + 1)];
+    let viewer = commit(&t.user, as_user("p2"), &repo, "m", over.clone(), P2).await;
+    assert_refused(viewer, Status::Forbidden, MAY_NOT_COMMIT);
+    let answer = commit(&t.user, as_user("p1"), &repo, "m", over, P1).await.unwrap();
+    assert_eq!(reason(&answer), Some(CommitReason::Files));
+    let files = answer.refusal.unwrap().files;
+    assert_eq!(
+        (files[0].path.as_str(), files[0].reason),
+        ("a.bin", FileRefusal::TooLarge)
+    );
+
     let agent = merges_with(&url, verifier(), parents(&[("p1", "p2")]), "service", second);
     t.user.merges = Arc::new(agent);
     let answer = commit(&t.user, as_user("p1"), &repo, "m", edit(), P1).await;
@@ -109,14 +120,9 @@ async fn a_change_that_cannot_be_is_refused_before_anything_is_read() {
         assert_refused(answer, Status::Invalid, MALFORMED_MESSAGE);
     }
     assert_refused(as_p1("m".into(), vec![]).await, Status::Invalid, MALFORMED_CHANGE);
-    let mut stored = edit();
-    stored[0].content = None;
-    stored[0].stored = Some(StoredContent {
-        hash: "a".repeat(64),
-        file: "b".repeat(32),
-        size: 1,
-    });
-    assert_refused(as_p1("m".into(), stored).await, Status::Invalid, STORED_CONTENT);
+    let mut both = edit();
+    both[0].stored = stored("a.txt", 1).stored;
+    assert_refused(as_p1("m".into(), both).await, Status::Invalid, MALFORMED_CHANGE);
 
     let sized = |size: usize| vec![file(FileAction::Add, "a.txt", Some(&vec![b'"'; size]))];
     let answer = as_p1("m".into(), sized(MAX_CHANGE_BYTES + 1)).await.unwrap();

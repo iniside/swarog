@@ -23,7 +23,7 @@ use lorehubapi::{
 
 const TEXT: &str = "Texts/one.txt";
 
-fn changes(live: &Live) -> LorehubMerges {
+pub(super) fn changes(live: &Live) -> LorehubMerges {
     let (writer, reader, foreign) = (
         var("LORE_TEST_WRITE_TOKEN"),
         var("LORE_TEST_READ_TOKEN"),
@@ -39,11 +39,11 @@ fn changes(live: &Live) -> LorehubMerges {
 }
 
 /// The id of the live branch `name` and its head, in hex.
-async fn named(live: &Live, repo: &RepositoryId, name: &str) -> (String, String) {
+pub(super) async fn named(live: &Live, repo: &RepositoryId, name: &str) -> (String, String) {
     super::live_merges::branch(live, repo, name).await
 }
 
-fn new_branch(repo: &RepositoryId, name: &str, parent: &str, start: &str) -> CreateBranch {
+pub(super) fn new_branch(repo: &RepositoryId, name: &str, parent: &str, start: &str) -> CreateBranch {
     CreateBranch {
         repository: to_hex(repo),
         person: "writer".into(),

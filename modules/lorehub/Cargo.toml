@@ -79,6 +79,8 @@ lorefragment = { workspace = true }
 pathpatterns = { workspace = true }
 
 [dev-dependencies]
+# An upload cut as Lore's CLI cuts a file: the version Lore's own crates bring.
+fastcdc = "3.2"
 # The blob tests' LZ4 payloads.
 lz4_flex = { workspace = true }
 testdb = { workspace = true }

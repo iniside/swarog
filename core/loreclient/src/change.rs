@@ -1,7 +1,7 @@
 //! Building a revision that changes files of a branch head, without a working copy. As for a merge, the
 //! revision and what is new in it are on loreserver when it is answered, and no branch holds it yet.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use lore_base::runtime::LORE_CONTEXT;
@@ -13,7 +13,8 @@ use lore_revision::state::{Content, LevelMark, State, StateError};
 use lore_revision::{commit, immutable};
 use lore_storage::hash::hash_string;
 
-use crate::{compare, context_of, error, failure, Branch, Built, Error, Repository};
+use crate::stored::Stated;
+use crate::{compare, context_of, error, failure, Branch, Built, Error, Repository, STORED_CHECK_WITHIN};
 
 /// Files to change on a branch head. The head is taken as given, not read again.
 #[derive(Clone, Debug)]
@@ -46,11 +47,13 @@ pub enum Action {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Contents {
     Bytes(Vec<u8>),
-    /// Content loreserver already holds in this repository. That it is there whole and has this size is
-    /// for the caller to check.
+    /// Content loreserver already holds in this repository, cut as Lore's CLI cuts a file. [`Repository::build_change`]
+    /// asks loreserver whether it is there whole and has this size.
     Stored {
         hash: [u8; 32],
-        /// The id of the file it was stored for: the replaced file's own, or a new one for a file to add.
+        /// The id of the file it was stored for: the replaced file's own, or a new random one for a file to add. That no
+        /// other file of the tree has the new one is **not checked**: Lore keeps no index of ids, so it would take a read
+        /// of the whole tree. Whoever may write can give a file such an id with the CLI too.
         file: [u8; 16],
         size: u64,
     },
@@ -73,6 +76,9 @@ pub enum ChangeError {
     /// This process builds as many revisions as it may at once; the same call may succeed a moment later.
     #[error("too many revisions are being built")]
     Busy,
+    /// loreserver did not describe the stored contents within [`STORED_CHECK_WITHIN`].
+    #[error("the stored contents took too long to check")]
+    TooSlow,
     /// Every path that cannot be changed as asked, in the order of the change and never empty.
     #[error("{} paths cannot be changed", .0.len())]
     Refused(Vec<Refusal>),
@@ -107,8 +113,18 @@ pub enum Reason {
     InsideFile(String),
     /// The change names the path more than once.
     Repeated,
-    /// The stored content belongs to another file, or its hash and size contradict each other.
+    /// The stored content belongs to another file than the one it replaces, or its hash and size contradict each other.
     Content,
+    /// The new id of the stored content is zero, or another file of the change has it.
+    FileId,
+    /// loreserver holds no such content for this file in this repository.
+    NotStored,
+    /// A fragment of the stored content is not there, or is not the one its list tells of.
+    Incomplete,
+    /// The stored content has another size than stated.
+    OtherSize,
+    /// The stored content is cut into other fragments than Lore's CLI makes of a file.
+    Cut,
 }
 
 /// What stands at a path.
@@ -131,6 +147,8 @@ impl From<Error> for Placing {
 
 /// A file whose content is still to be set.
 struct Filling<'a> {
+    /// Its place in the change.
+    at: usize,
     path: &'a str,
     id: NodeID,
     node: Node,
@@ -139,7 +157,7 @@ struct Filling<'a> {
 
 impl Repository {
     /// Builds and uploads a revision on `change.branch.head` with the files changed. A refused change
-    /// uploads nothing. Dropping the future stops it; what was uploaded by then stays on loreserver, held
+    /// uploads nothing. Stored contents are checked first, for up to [`STORED_CHECK_WITHIN`]. Dropping the future stops it; what was uploaded by then stays on loreserver, held
     /// by no branch.
     pub async fn build_change(&self, change: &Change) -> Result<Built, ChangeError> {
         let _permit = compare::permit(&compare::BUILDING)
@@ -155,26 +173,53 @@ impl Repository {
         let lore = &self.lore;
         let tree = self.state(change.branch.head.into()).await?;
         let mut paths = BTreeSet::new();
-        let mut refused = Vec::new();
+        let mut refused = BTreeMap::new();
         let mut filling = Vec::new();
         let mut named = HashSet::new();
-        for FileChange { path, action } in &change.files {
+        // The ids of the files that are there and that the change names.
+        let mut held = HashSet::new();
+        for (at, FileChange { path, action }) in change.files.iter().enumerate() {
             let placed = if named.insert(path.to_lowercase()) {
-                self.place(&tree, path, action, &mut paths).await
+                self.place(&tree, at, path, action, &mut paths, &mut held).await
             } else {
                 Err(Placing::Refused(Reason::Repeated))
             };
             match placed {
                 Ok(file) => filling.extend(file),
                 Err(Placing::Failed(e)) => return Err(e.into()),
-                Err(Placing::Refused(reason)) => refused.push(Refusal {
-                    path: path.clone(),
-                    reason,
-                }),
+                Err(Placing::Refused(reason)) => {
+                    refused.insert(at, reason);
+                }
             }
         }
+        let mut given = HashSet::new();
+        let mut stated = Vec::new();
+        for file in &filling {
+            let Contents::Stored { hash, size, .. } = file.contents else {
+                continue;
+            };
+            let id = file.node.address.context;
+            let added = paths.contains(file.path);
+            if added && (held.contains(&id) || !given.insert(id)) {
+                refused.insert(file.at, Reason::FileId);
+            } else if *size > 0 {
+                stated.push(Stated {
+                    at: file.at,
+                    address: address(*hash, id),
+                    size: *size,
+                });
+            }
+        }
+        if !stated.is_empty() {
+            let checking = tokio::time::timeout(STORED_CHECK_WITHIN, self.unfit(&stated));
+            refused.extend(checking.await.map_err(|_| ChangeError::TooSlow)??);
+        }
         if !refused.is_empty() {
-            return Err(ChangeError::Refused(refused));
+            let refusal = |(at, reason): (usize, Reason)| Refusal {
+                path: change.files[at].path.clone(),
+                reason,
+            };
+            return Err(ChangeError::Refused(refused.into_iter().map(refusal).collect()));
         }
         for file in filling {
             let (address, size) = self.contents(file.contents, file.node.address.context).await?;
@@ -239,13 +284,15 @@ impl Repository {
     }
 
     /// Does `action` in `tree`, but for the content of a file, which it answers. What it makes or
-    /// deletes goes into `paths`.
+    /// deletes goes into `paths`, the id of a file that is there into `held`.
     async fn place<'a>(
         &self,
         tree: &Arc<State>,
+        at: usize,
         path: &'a str,
         action: &'a Action,
         paths: &mut BTreeSet<String>,
+        held: &mut HashSet<Context>,
     ) -> Result<Option<Filling<'a>>, Placing> {
         let lore = &self.lore;
         let names: Vec<&str> = path.split('/').collect();
@@ -264,17 +311,22 @@ impl Repository {
                     return Err(Error::Unavailable(format!("{path} was not deleted: {marked:?}")).into());
                 }
                 paths.insert(path.to_owned());
+                held.insert(node.address.context);
                 return Ok(None);
             }
             (Action::Replace(contents), Place::File(id, node)) => {
                 if !fits(contents, Some(node.address.context)) {
                     return Err(Placing::Refused(Reason::Content));
                 }
+                held.insert(node.address.context);
                 (id, node, contents)
             }
             (Action::Add(contents), Place::Free(mut folder, mut known)) => {
                 if let Some(name) = names[known..].iter().find(|name| !windows_holds(name)) {
                     return Err(Placing::Refused(Reason::Windows((*name).to_owned())));
+                }
+                if matches!(contents, Contents::Stored { file, .. } if Context::from(*file).is_zero()) {
+                    return Err(Placing::Refused(Reason::FileId));
                 }
                 if !fits(contents, None) {
                     return Err(Placing::Refused(Reason::Content));
@@ -303,6 +355,7 @@ impl Repository {
             }
         };
         Ok(Some(Filling {
+            at,
             path,
             id,
             node,
@@ -390,7 +443,7 @@ fn fits(contents: &Contents, file: Option<Context>) -> bool {
         Contents::Bytes(_) => true,
         Contents::Stored { hash, file: of, size } => {
             let of = Context::from(*of);
-            !of.is_zero() && file.is_none_or(|file| file == of) && Hash::from(*hash).is_zero() == (*size == 0)
+            file.is_none_or(|file| file == of) && Hash::from(*hash).is_zero() == (*size == 0)
         }
     }
 }

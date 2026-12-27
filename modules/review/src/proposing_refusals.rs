@@ -101,6 +101,14 @@ fn refused_file(file: lorehubapi::RefusedFile) -> RefusedFile {
         FileRefusal::InsideFile => "inside_file",
         FileRefusal::Repeated => "repeated",
         FileRefusal::Content => "content",
+        // Of content stored before, which review never names.
+        FileRefusal::FileId => "file_id",
+        FileRefusal::NotStored => "not_stored",
+        FileRefusal::Incomplete => "incomplete",
+        FileRefusal::OtherSize => "other_size",
+        FileRefusal::Cut => "cut",
+        FileRefusal::TooLarge => "too_large",
+        FileRefusal::TooMuch => "too_much",
     };
     RefusedFile {
         path: file.path,
