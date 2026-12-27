@@ -2,16 +2,18 @@
 //! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`); `default_branch` reads
 //! `RepositoryGet`; `public_read` asks authz whether the anonymous client reads a granted repository;
 //! `archive_branch` deletes a branch of a granted repository on loreserver (`archive.rs`);
-//! `touched_patterns` matches path patterns against `RevisionDiff` (`touched.rs`).
-//! Without a configured bridge every method but `public_read` answers Unavailable.
+//! `touched_patterns` matches path patterns against `RevisionDiff` (`touched.rs`); `others_may_review` reads authz's
+//! holders (`other_reviewers.rs`).
+//! Without a configured bridge every method but `public_read` and `others_may_review` answers Unavailable.
 
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
+use lorehubapi::reasons::{MALFORMED_USER, UNKNOWN_REPOSITORY};
 use lorehubapi::{
     ArchiveOutcome, ArchiveRefusal, BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, TouchedPatterns,
-    MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH,
+    MAX_CANDIDATES, MAX_USER_ID_BYTES, NO_HEAD, UNKNOWN_BRANCH,
 };
 use opsapi::Error;
 
@@ -20,16 +22,29 @@ use crate::archive;
 use crate::bridge::Bridge;
 use crate::client::{LazyClient, LoreClient};
 use crate::locks::{anonymous, reads_granted};
+use crate::other_reviewers;
 use crate::service::{from_hex, hex_array, to_hex};
 use crate::store::{RepositoryId, Store};
 use crate::touched;
 
-/// What `public_read`, `archive_branch` (the rows only) and the gRPC user lookups' partition check read: the registry rows, authz and
+/// What `public_read`, `others_may_review`, `archive_branch` (the rows only) and the gRPC user lookups' partition check read: the registry rows, authz and
 /// `LOREHUB_PUBLIC_CLIENT_ID`.
 pub(crate) struct PublicAccess {
     pub(crate) store: Store,
     pub(crate) query: Arc<dyn AuthzQuery>,
     pub(crate) public_client: Option<String>,
+}
+
+impl PublicAccess {
+    /// Whether `repository` has a granted row; Unavailable when the rows cannot be read.
+    async fn granted(&self, repository: &RepositoryId) -> Result<bool, Error> {
+        let row = self
+            .store
+            .registration(repository)
+            .await
+            .map_err(|e| Error::unavailable(format!("lorehub: reading the registration: {e}")))?;
+        Ok(row.is_some_and(|row| row.granted))
+    }
 }
 
 /// Provided at `register`; `init` hands it the bridge and the public access.
@@ -48,7 +63,7 @@ impl LorehubRevisions {
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
     }
 
-    /// Sets what `public_read` and `archive_branch` read.
+    /// Sets what `public_read`, `others_may_review` and `archive_branch` read.
     pub(crate) fn wire_access(&self, access: PublicAccess) -> anyhow::Result<()> {
         self.access
             .set(access)
@@ -178,6 +193,18 @@ impl Revisions for LorehubRevisions {
         reads_granted(&access.store, &*access.query, caller, &id, repository).await
     }
 
+    async fn others_may_review(&self, repository: String, user: String) -> Result<bool, Error> {
+        let id = repository_id(&repository)?;
+        if user.is_empty() || user.len() > MAX_USER_ID_BYTES {
+            return Err(Error::invalid(MALFORMED_USER));
+        }
+        let access = self.access()?;
+        if !access.granted(&id).await? {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
+        other_reviewers::others_may_review(&*access.query, &repository, &user).await
+    }
+
     async fn touched_patterns(
         &self,
         repository: String,
@@ -212,13 +239,7 @@ impl Revisions for LorehubRevisions {
         }
         let lore = self.lore()?;
         // An unregistered repository has no holders left to ask for the archive.
-        let registered = self
-            .access()?
-            .store
-            .registration(&repository)
-            .await
-            .map_err(|e| Error::unavailable(format!("lorehub: reading the registration: {e}")))?;
-        if !registered.is_some_and(|row| row.granted) {
+        if !self.access()?.granted(&repository).await? {
             return Ok(ArchiveOutcome::Refused(ArchiveRefusal::UnknownBranch));
         }
         archive::archive(lore, &repository, &branch, expected).await

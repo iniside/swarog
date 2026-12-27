@@ -343,7 +343,13 @@ fn the_branch_and_owner_ops_are_posts_with_only_the_repository_on_the_path() {
 #[test]
 fn answers_without_later_fields_still_read() {
     let mut view = serde_json::to_value(crate::MergeRequestView::default()).unwrap();
-    for field in ["review_blocked", "required_checks", "statuses", "code_owners"] {
+    for field in [
+        "review_blocked",
+        "required_checks",
+        "statuses",
+        "code_owners",
+        "approvals_waived",
+    ] {
         view.as_object_mut().unwrap().remove(field).expect(field);
     }
     let view: crate::MergeRequestView = serde_json::from_value(view).unwrap();

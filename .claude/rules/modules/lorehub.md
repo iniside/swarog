@@ -84,7 +84,9 @@ paths:
   caller does; refusals are the typed `ArchiveRefusal`, and Unavailable may hide a delete that went through). It refuses a repository with no granted row, sends no delete
   unless the default branch is known, asks loreserver for the
   branch's locks, never `lorehub.locks`, needs `write` on the service client, and its refusal words are pinned by `scripts/lore-live-test/loreserver.sh`.
-  Without a configured loreserver every method but `public_read` answers Unavailable. `init` serves `lorehubapi::Merges` beside it (wire-only, `modules/lorehub/src/merges.rs`): `build_merge` and
+  `others_may_review` (`other_reviewers.rs`) says from authz's holders whether another user may review a repository,
+  `true` when the lists were not read whole.
+  Without a configured loreserver every method but `public_read` and `others_may_review` answers Unavailable. `init` serves `lorehubapi::Merges` beside it (wire-only, `modules/lorehub/src/merges.rs`): `build_merge` and
   `push_merge` run over `core/loreclient` with the caller's own repository token, checked by `TokenVerifier` for `LORE_AUDIENCE` and for being that
   person's, never with the service token; no authz check, the caller owes its rules; every refusal is typed, and only an Invalid error or `not_sent`
   says that a push cannot land; one build per person at once, 6 s each; `build_update` and `push_update` merge a branch's target into it, held to the head of the branch that moves and to the locks on it alone; `LORE_GRPC_CA_FILE` refuses both. `lorehub.branch_created` carries `pushed_by` when the stream

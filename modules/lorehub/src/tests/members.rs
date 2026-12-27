@@ -253,12 +253,6 @@ impl AuthzQuery for MemberAuthz {
                 global: false,
             })
             .collect();
-        let global = self.global.lock().unwrap();
-        holders.extend(global.iter().map(|(key, role)| Holder {
-            principal: principal_of(key),
-            role: role.clone(),
-            global: true,
-        }));
         let second = self.second.lock().unwrap();
         holders.extend(
             second
@@ -278,8 +272,36 @@ impl AuthzQuery for MemberAuthz {
         Ok(HoldersPage { holders, next })
     }
 
-    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the member ops list no holders of the kind")
+    async fn holders_of_kind(&self, kind: String, cursor: Option<String>, limit: u32) -> Result<HoldersPage, Error> {
+        assert_eq!(kind, KIND);
+        self.read("holders_of_kind", String::new())?;
+        let holder = |key: &str, role: &str, global| Holder {
+            principal: principal_of(key),
+            role: role.to_string(),
+            global,
+        };
+        let mut holders: Vec<Holder> = Vec::new();
+        holders.extend(
+            self.global
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(key, role)| holder(key, role, true)),
+        );
+        holders.extend(
+            self.on
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|((key, _), role)| holder(key, role, false)),
+        );
+        holders.sort_by_key(|h| (h.principal.clone(), !h.global, h.role.clone()));
+        holders.dedup();
+        let from: usize = cursor.map_or(0, |cursor| cursor.parse().unwrap());
+        let to = holders.len().min(from + limit as usize);
+        let next = (to < holders.len()).then(|| to.to_string());
+        let holders = holders[from..to].to_vec();
+        Ok(HoldersPage { holders, next })
     }
 
     async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {

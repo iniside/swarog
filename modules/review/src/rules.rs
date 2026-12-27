@@ -214,18 +214,29 @@ pub(crate) struct MergeBlockers {
     pub(crate) owners: bool,
     /// [`approvals_in_force`] for the target branch, in every state of the merge request.
     pub(crate) approvals_required: Option<i64>,
+    /// Approvals are missing and not waited for, since nobody may give them.
+    pub(crate) approvals_waived: bool,
+}
+
+/// What lifts a part of the review.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Lifts<'a> {
+    /// The source head the author last overrode the review at, empty for none.
+    pub(crate) override_head: &'a str,
+    /// Nobody but the author may review ([`Service::nobody_else_reviews`]): lifts the missing approvals alone.
+    pub(crate) nobody_else: bool,
 }
 
 /// Why the author may not merge yet under `rules`. `reviewers` are the rows that count, the reviewers who may
 /// review now (`Service::gates`); `states` holds the `(context, state)` pairs of the current source head.
-/// Review, the code owners included, blocks only while `review_required` is on and the author's `override_head` is
-/// not the current source head; a deleted source branch and the required checks of an open merge request block
-/// whatever the review says. The code owners' lines take `rights` as [`OwnersAnswer::blockers`] does.
+/// Review, the code owners included, blocks only while `review_required` is on and the author's override is not at
+/// the current source head. A reviewer who counts is somebody who may review, whatever `lifts` says. A deleted source
+/// branch and the required checks of an open merge request block whatever the review says. The code owners' lines take `rights` as [`OwnersAnswer::blockers`] does.
 pub(crate) fn merge_blockers(
     merge_request: &MergeRequest,
     reviewers: &[Reviewer],
     rules: &RepositoryRules,
-    override_head: &str,
+    lifts: Lifts<'_>,
     states: &[(String, String)],
     owners: &OwnersAnswer<'_>,
     rights: Option<&Rights>,
@@ -246,13 +257,16 @@ pub(crate) fn merge_blockers(
         lines.push("the merge request is a draft".to_string());
     }
     let before_review = lines.len();
-    let lifted = lifted_by(merge_request, reviewers, rules, override_head);
+    let lifted = lifted_by(merge_request, reviewers, rules, lifts.override_head);
     if !matches!(lifted, LIFTED_BY_OVERRIDE | LIFTED_BY_NO_REVIEW) {
         lines.extend(changes_requested(reviewers));
     }
     let mut owners_block = false;
+    let mut approvals_waived = false;
     if let ("", Some(required)) = (lifted, approvals_required) {
-        lines.extend(missing_approvals(reviewers, required));
+        let missing = missing_approvals(reviewers, required);
+        approvals_waived = missing.is_some() && lifts.nobody_else && reviewers.is_empty();
+        lines.extend(missing.filter(|_| !approvals_waived));
         let owners = owners.blockers(rights);
         owners_block = !owners.is_empty();
         lines.extend(owners);
@@ -264,7 +278,22 @@ pub(crate) fn merge_blockers(
         review: review_blocks,
         owners: owners_block,
         approvals_required,
+        approvals_waived,
     }
+}
+
+/// Whether the merge gate depends on who else may review: approvals are missing, nothing lifts them, and no reviewer
+/// counts, which would answer it.
+pub(crate) fn asks_who_else_reviews(
+    merge_request: &MergeRequest,
+    reviewers: &[Reviewer],
+    rules: &RepositoryRules,
+    override_head: &str,
+) -> bool {
+    merge_request.state == STATE_OPEN
+        && reviewers.is_empty()
+        && lifted_by(merge_request, reviewers, rules, override_head).is_empty()
+        && approvals_in_force(rules, &merge_request.target_branch).is_some_and(|required| required > 0)
 }
 
 /// Why neither approvals nor code owners are waited for, as `reviewapi::CodeOwnersGate::lifted`; empty while they

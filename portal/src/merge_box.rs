@@ -157,6 +157,8 @@ pub(crate) struct Gate {
     /// The approvals given at the source head and the number asked of the target branch; none while review is not
     /// required and from a gateway without the number.
     asked: Option<(i64, i64)>,
+    /// Review does not wait for the missing ones, since nobody but the author may give one.
+    waived: bool,
 }
 
 impl Gate {
@@ -169,6 +171,7 @@ impl Gate {
             overridden: active.then(|| view.override_reason.clone()),
             review_clear: view.required_checks.is_some() && !view.review_blocked,
             asked: view.approvals_required.map(|required| (view.approvals, required)),
+            waived: view.approvals_waived,
             code_owners: view.code_owners.clone(),
             required: view.required_checks.as_deref().map_or_else(Vec::new, |required| {
                 checks::required(required, view.statuses.as_deref().unwrap_or_default())
@@ -238,6 +241,8 @@ pub(crate) struct MergeBox {
     has: i64,
     /// The number the round limit lifted, "2 approvals": the merge no longer waits for it.
     lifted: Option<String>,
+    /// The number not waited for because nobody but the author may review, "2 approvals".
+    waived: Option<String>,
     /// The target branch asks for no approval.
     needs_none: bool,
     approved: Vec<String>,
@@ -371,6 +376,7 @@ pub(crate) fn merge_box(
         needs: None,
         has: 0,
         lifted: None,
+        waived: None,
         needs_none: false,
         approved,
         pending,
@@ -551,8 +557,14 @@ pub(crate) fn merge_box(
                 class: "ok",
                 text: format!("No approvals needed for {target}"),
             };
+        } else if given < required && gate.waived {
+            shown.waived = Some(approvals_of(required));
+            shown.approvals = Check {
+                class: "ok",
+                text: format!("{count}: nobody else can review"),
+            };
         } else if given < required && (!gate.review() || (changes_requested && !gate.awaits_approvals())) {
-            // Review asks for the number and does not wait for it: only the round limit does that without an override.
+            // Review asks for the number and does not wait for it: what is left without an override is the round limit.
             shown.lifted = Some(approvals_of(required));
             shown.approvals = Check {
                 class: "ok",

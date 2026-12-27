@@ -211,6 +211,9 @@ pub(crate) struct MergeRequestView {
     /// required and from a gateway without the number.
     #[serde(default)]
     pub(crate) approvals_required: Option<i64>,
+    /// Approvals are missing and not waited for: nobody but the author may give one. False from a gateway without it.
+    #[serde(default)]
+    pub(crate) approvals_waived: bool,
     /// The merge under way.
     #[serde(default)]
     pub(crate) running_merge: Option<RunningMerge>,

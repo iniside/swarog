@@ -501,11 +501,20 @@ counts approved reviewers who are `current`; only reviewers who hold `write` or 
 a draft, or its source branch was deleted; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
 current approvals than required (with it off only not-open, draft and a deleted source block). Missing approvals stop blocking once any counted
 reviewer's `rounds` reaches `round_limit`; changes requested at the current head block at any round. The code owners (below)
-are waited for exactly while the approvals are. An author's override at
+are lifted by the same round limit and override as the approvals. An author's override at
 the current head lifts all three. On an open request each required check (below) that is not `success` at the source head adds
 one blocker more, which neither an override nor `review_required` off lifts; `review_blocked` says whether the review is
 among the blockers, since `merge_blockers` is text for people. `review.mergeNow` refuses while it is closed; a push made
 outside review is only observed.
+
+**Working alone.** Missing approvals do not block while no user but the author holds `write` or `review` on the
+repository, there or globally; an agent is a user, a service client is not. `review.get` and `review.publicGet` say so as
+`approvals_waived`. It lifts nothing else: changes requested, code owners and required checks block as before. Review asks
+`lorehubapi::Revisions::others_may_review` (wire-only; `modules/lorehub/src/other_reviewers.rs`), which reads authz's
+roles, the holders on the repository and the global ones, up to 10 pages of 500 rows each. An answer that fails, comes too
+late (3 s for a page, 1.5 s for a merge) or was cut keeps the approvals required, and so does a counted reviewer. The pages ask only
+where approvals are missing. `mergeNow` asks before the build and again just before its transaction; a member added after
+that does not stop the merge.
 
 **Approvals per target branch.** `review.setBranchApprovals` (`POST /review/repositories/{id}/branch-approvals`, lorehub
 `admin` or `owner`) saves the whole list of up to 50 branches with 0 to 10 approvals each (`review.branch_approvals`),

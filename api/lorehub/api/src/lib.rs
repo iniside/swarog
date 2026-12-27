@@ -153,7 +153,7 @@ pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
 /// A Lore repository's branches and history, read from loreserver with lorehub's service token, and
 /// the one write a peer asks for, [`Revisions::archive_branch`].
 /// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method but
-/// `public_read` is Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
+/// `public_read` and `others_may_review` is Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait Revisions: Send + Sync {
@@ -195,6 +195,18 @@ pub trait Revisions: Send + Sync {
     /// Unavailable, never `true`. Needs no loreserver.
     #[retry_safe]
     async fn public_read(&self, repository: String) -> Result<bool, Error>;
+
+    /// Whether a user other than `user` holds [`WRITE_ACTION`] or [`REVIEW_ACTION`] on the granted
+    /// repository `repository`, through a role there or a global one. Agents count as the users they are,
+    /// service clients never. `false` only when every holder was read: authz is read up to a bound, and past it
+    /// the answer is `true`. So a caller takes an error as `true` too.
+    ///
+    /// **Checks no permission**: it names nobody, but the caller owes the check of who may know.
+    ///
+    /// A malformed id, or a `user` that is empty or over [`MAX_USER_ID_BYTES`], is Invalid; an id with no
+    /// granted row NotFound; an unreachable authz Unavailable. Needs no loreserver.
+    #[retry_safe]
+    async fn others_may_review(&self, repository: String, user: String) -> Result<bool, Error>;
 
     /// Which `patterns` a merge of `source_head` into `target_head` touches: per pattern, whether a
     /// path the source changed matches it. When both moved since their merge base, the source's

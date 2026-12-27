@@ -88,6 +88,41 @@ async fn beside_changes_requested_the_approvals_line_is_red_only_until_the_round
 }
 
 #[tokio::test]
+async fn where_nobody_else_can_review_the_box_says_why_it_waits_for_nobody() {
+    let alone = async |required_check: bool| {
+        let f = fixture().await;
+        f.asks_of_main(2);
+        {
+            let reviews = &mut f.gateway.state.lock().unwrap().reviews;
+            reviews.nobody_else = true;
+            reviews.reviewers.insert(f.mine.clone(), Vec::new());
+            if required_check {
+                reviews.required_checks = (vec!["ci/build".to_string()], 1);
+            }
+        }
+        f.own_box().await
+    };
+    let line = "0 of 2 approvals for main: nobody else can review";
+    let ready = alone(false).await;
+    for text in [
+        "Ready to merge",
+        r#"Nobody but the author can review in this repository, so the merge does not wait for the 2 approvals <span class="ref">main</span> asks for."#,
+        line,
+        "Run with the Lore client",
+    ] {
+        assert!(ready.contains(text), "{text} missing: {ready}");
+    }
+    assert!(!ready.contains("round limit is reached"), "{ready}");
+
+    let blocked = alone(true).await;
+    assert!(
+        blocked.contains("Not ready to merge") && blocked.contains(line),
+        "{blocked}"
+    );
+    assert!(!blocked.contains("needs 2 approvals"), "{blocked}");
+}
+
+#[tokio::test]
 async fn a_branch_that_asks_for_none_says_so() {
     let f = fixture().await;
     f.asks_of_main(0);

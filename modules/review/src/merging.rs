@@ -33,7 +33,7 @@ use crate::merge_attempts::{Kind, NewAttempt, Settled, START_WITHIN, TARGET_MOVE
 use crate::merge_refusals;
 use crate::merged::{Found, Merger, Target};
 use crate::owner_gate::{OwnersAnswer, Rights};
-use crate::rules::merge_blockers;
+use crate::rules::{merge_blockers, Lifts};
 use crate::service::Service;
 use crate::service_helpers::Reader;
 
@@ -248,10 +248,10 @@ impl Service {
         if self.record_if_landed(&merge_request).await? {
             return Ok(Prepared::Done(self.merged_answer(id).await?));
         }
-        let rights = self.reviewers_rights(&merge_request).await?;
+        let may_review = self.who_may_review(&merge_request).await?;
         {
             let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-            self.pass_gate(&mut conn, id, head, &rights).await?;
+            self.pass_gate(&mut conn, id, head, &may_review).await?;
         }
         let source = self
             .revisions()
@@ -334,8 +334,28 @@ impl Service {
         Ok(rights)
     }
 
+    /// What the gate needs of others: the reviewers' rights, and whether anybody but the author may review.
+    async fn who_may_review(&self, merge_request: &MergeRequest) -> Result<MayReview, Error> {
+        let (repository, author) = (&merge_request.repository, &merge_request.author_id);
+        let until = Instant::now() + CHECKS_WITHIN;
+        let (rights, nobody_else) = futures::join!(
+            self.reviewers_rights(merge_request),
+            self.nobody_else_reviews(repository, author, until),
+        );
+        Ok(MayReview {
+            rights: rights?,
+            nobody_else,
+        })
+    }
+
     /// Refuses with Conflict unless the merge request, as `conn` sees it, is at `head` and the merge gate is open.
-    async fn pass_gate(&self, conn: &mut PgConnection, id: &str, head: &str, rights: &Rights) -> Result<(), Error> {
+    async fn pass_gate(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+        head: &str,
+        may_review: &MayReview,
+    ) -> Result<(), Error> {
         let store = &self.store;
         let Some(merge_request) = store.merge_request_tx(conn, id).await.map_err(internal)? else {
             return Err(Error::not_found(NO_MERGE_REQUEST));
@@ -356,7 +376,7 @@ impl Service {
         // A reviewer who came after the rights were read passed that check in the write that added them.
         let counting: Vec<Reviewer> = present
             .into_iter()
-            .filter(|r| rights.get(&r.user_id).copied().flatten().unwrap_or(true))
+            .filter(|r| may_review.rights.get(&r.user_id).copied().flatten().unwrap_or(true))
             .collect();
         let answer = OwnersAnswer::of(&merge_request, &owners, touched.get(id), &counting);
         let states = states.into_values().next().unwrap_or_default();
@@ -364,7 +384,10 @@ impl Service {
             &merge_request,
             &counting,
             &rules,
-            &override_head,
+            Lifts {
+                override_head: &override_head,
+                nobody_else: may_review.nobody_else,
+            },
             &states,
             &answer,
             None,
@@ -463,12 +486,12 @@ impl Service {
         if self.record_if_landed(merge_request).await? {
             return self.merged_answer(&merge_request.id).await;
         }
-        let (rights, _) = futures::try_join!(
-            self.reviewers_rights(merge_request),
+        let (may_review, _) = futures::try_join!(
+            self.who_may_review(merge_request),
             in_time(self.may_merge(person, &merge_request.repository)),
         )?;
         let mut tx = self.begin_write(merge_request, Some(person), &[]).await?;
-        self.pass_gate(&mut tx, &merge_request.id, head, &rights).await?;
+        self.pass_gate(&mut tx, &merge_request.id, head, &may_review).await?;
         let unproven = self
             .store
             .unproven_elsewhere_tx(&mut tx, &merge_request.id, &built.target_head)
@@ -534,6 +557,12 @@ impl Service {
             }
         }
     }
+}
+
+/// Who may review, as read just before the gate.
+struct MayReview {
+    rights: Rights,
+    nobody_else: bool,
 }
 
 /// What the reads and the build came to.

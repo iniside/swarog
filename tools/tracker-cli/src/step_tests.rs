@@ -926,6 +926,14 @@ fn a_step_held_by_a_code_owner_says_so_and_keeps_the_code_of_waiting_for_review(
         assert_eq!(code, 120, "{out}{err}");
         assert!(err.contains(what) && err.contains("merge request !9 "), "{what}: {err}");
     }
+    // Approvals nobody can give are not what the step waits for.
+    let mut waived: Value = serde_json::from_str(view("open", 0, false, None)).unwrap();
+    waived["code_owners"] = json!({ "state": "known", "awaited": true, "rules": [{ "state": "waiting" }] });
+    waived["approvals_required"] = json!(1);
+    waived["approvals_waived"] = json!(true);
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, leak(waived))];
+    let (_, out, err) = status(answers, &NoGit, false);
+    assert!(err.contains("waits for a code owner to approve its head"), "{out}{err}");
 }
 
 /// The request with the required checks `a`, `b`, ... in the states given, none for one never reported.

@@ -75,6 +75,8 @@ mod merge_revisions;
 mod merge_squash;
 #[path = "merges_fake.rs"]
 mod merges_fake;
+#[path = "nobody_else_tests.rs"]
+mod nobody_else;
 #[path = "open_counts_tests.rs"]
 mod open_counts;
 #[path = "override_tests.rs"]

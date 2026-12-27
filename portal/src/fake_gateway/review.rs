@@ -115,6 +115,8 @@ pub(crate) struct Reviews {
     pub(crate) approvals_refusal: Option<(StatusCode, &'static str)>,
     /// Answer as a gateway without the numbers: no list in the rules, no number in a view, not the op.
     pub(crate) without_approvals: bool,
+    /// Nobody but the authors may review: missing approvals do not block.
+    pub(crate) nobody_else: bool,
     /// What `get` answers as `code_owners` of a merge request and the blocker lines it adds, by id.
     pub(crate) code_owners: BTreeMap<String, (Value, Vec<String>)>,
     /// The answer of `review.askOwners`, or its refusal.
@@ -174,6 +176,7 @@ impl Default for Reviews {
             approvals: (Vec::new(), 0),
             approvals_refusal: None,
             without_approvals: false,
+            nobody_else: false,
             code_owners: BTreeMap::new(),
             owners_asked: None,
             owners: (Vec::new(), 0),
@@ -544,6 +547,10 @@ impl Reviews {
         if !self.without_approvals && review_required {
             view["approvals_required"] = json!(self.approvals_asked(&view["merge_request"]));
         }
+        if self.nobody_else {
+            let required = view["approvals_required"].as_i64().unwrap_or(0);
+            view["approvals_waived"] = json!((approvals as i64) < required);
+        }
         if !self.without_checks {
             view["review_blocked"] = json!(review_blocked);
             view["required_checks"] = json!(self.required_checks.0);
@@ -602,7 +609,7 @@ impl Reviews {
         let at_round_limit = reviewers
             .iter()
             .any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit);
-        if !at_round_limit && (approvals as i64) < required {
+        if !at_round_limit && !self.nobody_else && (approvals as i64) < required {
             blockers.push(format!(
                 "{approvals} of {required} required approvals at the current head"
             ));

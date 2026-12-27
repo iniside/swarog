@@ -284,7 +284,8 @@ approvals makes the row count as typed, so no change is lost unseen. A listed br
 by id, and is called deleted only on Lore's `deleted` flag: a read that fails shows the id as unknown. The merge box of
 an open request says "given of required approvals for target" from the view's `approvals_required`, and that the round
 limit lifted the number when review asks for more than given and no longer blocks, or blocks on changes requested
-without the sentence about missing approvals; an override shows no number. From a gateway without the fields none of
+without the sentence about missing approvals; an override shows no number. With `approvals_waived` the box says instead
+that nobody but the author can review in the repository. From a gateway without the fields none of
 this is drawn.
 
 **Code owners** (`portal/src/manage_pages/path_owners.rs`). Settings has a **Code owners** form (`POST

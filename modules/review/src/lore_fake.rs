@@ -68,6 +68,13 @@ pub(super) struct FakeLore {
     pub(super) default_down: Mutex<bool>,
     /// The repositories `public_read` answers true for.
     pub(super) public: Mutex<Vec<String>>,
+    /// The `(repository, user)` pairs `others_may_review` answers false for.
+    pub(super) alone: Mutex<Vec<(String, String)>>,
+    /// What it answers instead, and whether it never answers.
+    pub(super) others_failure: Mutex<Option<fn() -> Error>>,
+    pub(super) others_hang: Mutex<bool>,
+    /// The repositories it was asked about.
+    pub(super) others_calls: Mutex<Vec<String>>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     pub(super) calls: Mutex<Vec<(String, String, usize)>>,
     /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
@@ -157,6 +164,17 @@ impl Revisions for FakeLore {
             return Err(Error::unavailable("fake lorehub down"));
         }
         Ok(self.public.lock().unwrap().contains(&repository))
+    }
+
+    async fn others_may_review(&self, repository: String, user: String) -> Result<bool, Error> {
+        self.others_calls.lock().unwrap().push(repository.clone());
+        if *self.others_hang.lock().unwrap() {
+            return std::future::pending().await;
+        }
+        if let Some(failure) = *self.others_failure.lock().unwrap() {
+            return Err(failure());
+        }
+        Ok(!self.alone.lock().unwrap().contains(&(repository, user)))
     }
 
     async fn touched_patterns(

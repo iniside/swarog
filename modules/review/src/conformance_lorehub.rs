@@ -25,6 +25,10 @@ impl Revisions for DownRevisions {
         Err(Error::unavailable("conformance: lorehub down"))
     }
 
+    async fn others_may_review(&self, _: String, _: String) -> Result<bool, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
+    }
+
     async fn touched_patterns(
         &self,
         _: String,

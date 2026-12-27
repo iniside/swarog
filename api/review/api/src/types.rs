@@ -179,7 +179,7 @@ pub struct MergeRequestView {
     /// deleted, is a draft, or
     /// (with `review_required`) a reviewer requested changes at the current head, at any round, or
     /// fewer current approvals than `approvals_required` while no reviewer's
-    /// `rounds` reached [`RepositoryRules::round_limit`].
+    /// `rounds` reached [`RepositoryRules::round_limit`] and somebody but the author may review.
     /// Only a reviewer who holds `write` on the repository now counts, in each of these.
     /// While approvals count, so do the code owners: one sentence for each touched rule nobody met, or one while the
     /// changed files are not known. [`User::public_get`] answers one sentence that names neither rule nor owner.
@@ -217,9 +217,15 @@ pub struct MergeRequestView {
     /// The approvals the rules ask of a request into this target branch: its number in
     /// [`RepositoryRules::branch_approvals`], else [`RepositoryRules::approvals_required`]. Absent while
     /// `review_required` is off and from a server without the field; `0` only when the number is `0`. A reviewer
-    /// at the round limit and an override lift the approvals but leave the number.
+    /// at the round limit and an override lift the approvals but leave the number, and so does `approvals_waived`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approvals_required: Option<i64>,
+    /// Fewer approvals than `approvals_required` were given and the merge does not wait for the rest: nobody but
+    /// the author holds `write` or `review` on the repository. Changes requested, code owners and required checks
+    /// still block. False too when an override or the round limit lifted the approvals, and while who may
+    /// review cannot be read, which leaves the approvals required.
+    #[serde(default)]
+    pub approvals_waived: bool,
     /// What the merge request waits for from the code owners ([`RepositoryRules::path_owners`]).
     #[serde(default)]
     pub code_owners: CodeOwnersGate,

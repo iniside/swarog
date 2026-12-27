@@ -5,6 +5,8 @@ use std::sync::Arc;
 use crate::input_inventory::{Exposure, InputKey};
 #[path = "policy_address_book.rs"]
 mod policy_address_book;
+#[path = "policy_companies.rs"]
+mod policy_companies;
 #[path = "policy_lorehub_merges.rs"]
 mod policy_lorehub_merges;
 #[path = "policy_opinions.rs"]
@@ -17,8 +19,6 @@ mod policy_review_merging;
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
 mod policy_saved_views;
-#[path = "policy_companies.rs"]
-mod policy_companies;
 #[path = "policy_shipping_lockers.rs"]
 mod policy_shipping_lockers;
 #[path = "policy_shipping_returns.rs"]
@@ -354,6 +354,8 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("lorehub.branchHead", "branch", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head branch\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.branchHead", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.defaultBranch", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::default_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub default branch repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.othersMayReview", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::others_may_review refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the registry row or authz; with no public access wired it then answers Unavailable. The \"lorehub others may review repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with nothing wired, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.othersMayReview", "user", Wire), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lorehub's Revisions::others_may_review refuses an empty user id and one over lorehubapi::MAX_USER_ID_BYTES with Invalid right after the id check, before it reads the registry row or authz; the id is only compared with the holders authz answers. The \"lorehub others may review user\" CapCase drives the op itself on the lorehubapi::Revisions impl with nothing wired: at the cap it answers Unavailable, over it Invalid" }),
         (key("lorehub.publicRead", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::public_read refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the registry row or authz; with no public access wired it then answers Unavailable. The \"lorehub public read repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with nothing wired, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lorehub.addMember", "handle", External), Validated { cap: lorehub::conformance::MAX_HANDLE_BYTES, basis: "lorehub's User::add_member refuses a handle over lorehubapi::MAX_HANDLE_BYTES (pinned at compile time to accountsapi::MAX_HANDLE_BYTES) with Invalid as its first check after the user identity, before the id check, any statement, authz or the accounts lookup; the handle goes to accounts' find_by_handle only, bound and never interpolated. The \"lorehub add member handle\" CapCase drives the op itself as a user with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
         (key("lorehub.addMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::add_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the handle and role caps and before any statement or authz call. The \"lorehub add member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
@@ -2889,6 +2891,26 @@ fn lorehub() -> Entry {
                                 credential: None,
                                 proves: &[("lorehub.publicRead", "repository")],
                                 probe: Arc::new(lorehub::conformance::conformance_public_read_repository_rejected),
+                            },
+                            CapCase {
+                                name: "lorehub others may review repository",
+                                cap: lorehub::conformance::ID_HEX_BYTES,
+                                exact: true,
+                                writer: None,
+                                credential: None,
+                                proves: &[("lorehub.othersMayReview", "repository")],
+                                probe: Arc::new(
+                                    lorehub::conformance::conformance_others_may_review_repository_rejected,
+                                ),
+                            },
+                            CapCase {
+                                name: "lorehub others may review user",
+                                cap: lorehub::conformance::MAX_USER_ID_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("lorehub.othersMayReview", "user")],
+                                probe: Arc::new(lorehub::conformance::conformance_others_may_review_user_rejected),
                             },
                             CapCase {
                                 name: "lorehub merged heads repository",

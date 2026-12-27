@@ -8,6 +8,7 @@ use reviewapi::{
     RevisionStatus, TimelinePage, MAX_ID_BYTES, MAX_REVIEWERS, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN,
     TIMELINE_REVIEWERS,
 };
+use tokio::time::Instant;
 
 use crate::checks::{
     check_lore_id, check_text, check_timeline_limit, decode_cursor, is_uuid_text, merge_request_id, page,
@@ -15,7 +16,9 @@ use crate::checks::{
 };
 use crate::internal;
 use crate::owner_gate::{OwnersAnswer, Rights};
-use crate::rules::{approvals_at_head, lifted_by, merge_blockers, MergeBlockers, UNKNOWN_USER};
+use crate::rules::{
+    approvals_at_head, asks_who_else_reviews, lifted_by, merge_blockers, Lifts, MergeBlockers, UNKNOWN_USER,
+};
 use crate::service::Service;
 use crate::service_helpers::Reader;
 use crate::store::ListFilter;
@@ -23,7 +26,8 @@ use crate::store_owner_reads::OwnersTouched;
 use crate::store_path_owners::StoredOwners;
 use crate::store_statuses::States;
 
-/// How long `get` waits for the rights of the owners it names; one not read by then is answered as unread.
+/// How long `get` waits for the rights of the owners it names, and `get` and `list` for who else may review; what is not read by
+/// then is answered as unread.
 const RIGHTS_BUDGET: Duration = Duration::from_secs(3);
 
 impl Service {
@@ -218,6 +222,7 @@ impl Service {
             required_checks: rules.required_checks.contexts,
             statuses,
             approvals_required: blockers.approvals_required,
+            approvals_waived: blockers.approvals_waived,
             code_owners,
             running_merge: merges.running,
             last_refusal: merges.refusal,
@@ -291,11 +296,19 @@ impl Service {
             .try_collect()
             .await?;
         let may_review: HashMap<(&str, &str), bool> = pairs.into_iter().zip(may_review).collect();
+        let counting: Vec<Vec<Reviewer>> = merge_requests
+            .iter()
+            .map(|m| {
+                let repository = m.merge_request.repository.as_str();
+                let counts = |r: &&Reviewer| may_review[&(r.user_id.as_str(), repository)];
+                m.reviewers.iter().filter(counts).cloned().collect()
+            })
+            .collect();
+        let alone = self.authors_alone(merge_requests, &counting).await;
         let mut gates = Vec::with_capacity(merge_requests.len());
-        for m in merge_requests {
+        for (m, counting) in merge_requests.iter().zip(counting) {
             let repository = m.merge_request.repository.as_str();
             let counts = |r: &Reviewer| may_review[&(r.user_id.as_str(), repository)];
-            let counting: Vec<Reviewer> = m.reviewers.iter().filter(|r| counts(r)).cloned().collect();
             let owners = OwnersAnswer::of(m.merge_request, m.owners, m.touched, &counting);
             let lifted = lifted_by(m.merge_request, &counting, m.rules, m.override_head);
             let mut rights = Rights::new();
@@ -319,7 +332,10 @@ impl Service {
                 m.merge_request,
                 &counting,
                 m.rules,
-                m.override_head,
+                Lifts {
+                    override_head: m.override_head,
+                    nobody_else: alone.contains(&(repository, m.merge_request.author_id.as_str())),
+                },
                 m.states,
                 &owners,
                 name_owners.then_some(&rights),
@@ -336,6 +352,32 @@ impl Service {
             });
         }
         Ok(gates)
+    }
+
+    /// The (repository, author) pairs of `merge_requests` where nobody but the author may review, asked once each
+    /// and only where the gate depends on it, [`MAX_REVIEWERS`] at a time; `counting` holds the reviewers that count.
+    async fn authors_alone<'a>(
+        &self,
+        merge_requests: &[Gated<'a>],
+        counting: &[Vec<Reviewer>],
+    ) -> BTreeSet<(&'a str, &'a str)> {
+        let until = Instant::now() + RIGHTS_BUDGET;
+        let asked: BTreeSet<(&str, &str)> = merge_requests
+            .iter()
+            .zip(counting)
+            .filter(|(m, counting)| asks_who_else_reviews(m.merge_request, counting, m.rules, m.override_head))
+            .map(|(m, _)| (m.merge_request.repository.as_str(), m.merge_request.author_id.as_str()))
+            .collect();
+        let answers: Vec<_> = asked
+            .iter()
+            .map(|(repository, author)| self.nobody_else_reviews(repository, author, until))
+            .collect();
+        let answers: Vec<bool> = futures::stream::iter(answers).buffered(MAX_REVIEWERS).collect().await;
+        asked
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(pair, alone)| alone.then_some(pair))
+            .collect()
     }
 }
 

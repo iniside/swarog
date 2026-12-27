@@ -251,6 +251,7 @@ fn owners_wait(view: &Value) -> Option<&'static str> {
     if view["approvals_required"]
         .as_i64()
         .is_some_and(|required| approvals < required)
+        && view["approvals_waived"] != true
     {
         return None;
     }

@@ -139,7 +139,7 @@
               {%- elif merge.kind == "locked" %}
               <div class="mbox-title">Files are locked by others</div><div class="mbox-detail">{% if merge.locked_detail %}{{ merge.locked_detail }}{% else %}Others hold locks on <span class="ref">{{ merge.source }}</span>. A merge is refused while one is on a file it changes.{% endif %}</div>
               {%- else %}
-              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">{% if merge.owners.ready_detail %}{{ merge.owners.ready_detail }}{% elif merge.overridden %}{{ merge.overridden }}{% elif merge.lifted %}The round limit is reached, so the merge no longer waits for the {{ merge.lifted }} <span class="ref">{{ merge.target }}</span> asks for. Changes requested still block.{% elif merge.needs_none %}<span class="ref">{{ merge.target }}</span> needs no approvals.{% else %}All checks of the merge box pass.{% endif %}</div>
+              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">{% if merge.owners.ready_detail %}{{ merge.owners.ready_detail }}{% elif merge.overridden %}{{ merge.overridden }}{% elif merge.lifted %}The round limit is reached, so the merge no longer waits for the {{ merge.lifted }} <span class="ref">{{ merge.target }}</span> asks for. Changes requested still block.{% elif merge.waived %}Nobody but the author can review in this repository, so the merge does not wait for the {{ merge.waived }} <span class="ref">{{ merge.target }}</span> asks for.{% elif merge.needs_none %}<span class="ref">{{ merge.target }}</span> needs no approvals.{% else %}All checks of the merge box pass.{% endif %}</div>
               {%- endif %}
             </div></div>
             {%- if act and act.files %}

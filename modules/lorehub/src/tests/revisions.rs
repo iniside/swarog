@@ -308,6 +308,7 @@ async fn register_provides_revisions_under_its_key() {
         "lorehub.mergedHeads",
         "lorehub.defaultBranch",
         "lorehub.archiveBranch",
+        "lorehub.othersMayReview",
     ] {
         assert!(
             methods.iter().any(|m| m == method),

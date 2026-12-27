@@ -16,6 +16,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_merged_heads_repository_rejected, ID_HEX_BYTES);
     exact(conformance_default_branch_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_read_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_others_may_review_repository_rejected, ID_HEX_BYTES);
     exact(conformance_archive_branch_repository_rejected, ID_HEX_BYTES);
     exact(conformance_archive_branch_branch_rejected, ID_HEX_BYTES);
     exact(conformance_archive_branch_expected_head_rejected, REVISION_HEX_BYTES);
@@ -53,6 +54,7 @@ fn capped(probe: impl Fn(usize) -> bool, cap: usize) {
 
 #[test]
 fn every_user_probe_refuses_one_byte_over_its_cap() {
+    capped(conformance_others_may_review_user_rejected, MAX_USER_ID_BYTES);
     capped(conformance_touched_patterns_pattern_rejected, MAX_PATH_PATTERN_BYTES);
     capped(conformance_touched_patterns_pattern_count_rejected, MAX_PATH_PATTERNS);
     capped(conformance_create_name_rejected, MAX_NAME_BYTES);
