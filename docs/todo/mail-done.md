@@ -1,7 +1,9 @@
 # Mail
 
-Last updated: 2026-11-17
+Last updated: 2026-12-28
 
+- [x] **In-tree producer for `mail.send_requested`** (2026-12-28, company-people step 3)
+  MAIL-03. `accounts`, `shipping`, `wishes` and `companies` emit it.
 - [x] **`admin.action` row for a remote admin submit** (2026-11-17, admin-control-plane-redesign step 11)
   MAIL-05. Mail's operator actions are `cp.invoke` calls from the portal, which appends an
   `admin.action` for every invoke attempt (`core/admin/src/routes.rs` `audit`) in both
