@@ -86,6 +86,12 @@ of the listing and live in the address; the text typed is also looked up as a co
 `store.productsByCode`; without it, or with an older server, nothing is found by a code and the rows show no codes. Pages that order for a company stand in
 `src/live/account/ForBuyers.tsx`, which offers the companies to somebody who buys for themselves and tells everybody else what the page is for.
 
+The same people find "Order by code" there (`src/live/account/BulkOrderPage.tsx`, `/account/company/bulk`): a pasted list of codes and quantities, read by the rules in
+`src/live/bulkList.ts`, whose codes are looked up in parts of 50 (`src/live/useBulkList.ts`; `store.productsByCode`, and a server or a key without it is told on the page).
+Each line shows the code and the quantity that were read and one state, counted with what the cart already holds. The amounts are those of the company's quote for the ready
+lines alone; a quote that fails or is refused leaves the states, and one that does not agree with the lookup reads the codes again once. Only ready lines go into the cart,
+with the family's picture when `store.familyCards` answered it, and the others stay in the list. The list lives in the page: another company, a sign-out or leaving the page drops it.
+
 Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`, one company by `?company=<id>`): its details, their role and their limit;
 managers and accountants also see the people, and a manager changes the role, the name and the limit of the others and removes them
 (`src/live/account/CompanyPeople.tsx`, `src/live/account/PersonDialog.tsx`). What a role may do on the pages is decided in `src/live/memberships.ts`; the server

@@ -4,7 +4,11 @@ export type LineCheck =
   | { kind: 'ok' }
   | { kind: 'short'; available: number }
   | { kind: 'sold_out' }
-  | { kind: 'unknown'; code: string; suggestion?: string }
+  | { kind: 'unknown'; code: string }
+  | { kind: 'choice'; options: { family: Family; variant: Variant }[] }
+  | { kind: 'no_vat' }
+  | { kind: 'too_many'; left: number }
+  | { kind: 'no_line' }
   | { kind: 'no_qty' }
   | { kind: 'bad_qty'; raw: string }
   | { kind: 'merged'; into: number };
@@ -21,29 +25,25 @@ export interface ParsedLine {
 
 const HEADERS = new Set(['sku', 'code', 'kod', 'product', 'produkt', 'product_id', 'indeks', 'index', 'qty', 'ilosc', 'ilość', 'quantity']);
 
-function distance(a: string, b: string): number {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = row[0]!;
-    row[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const keep = row[j]!;
-      row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = keep;
-    }
-  }
-  return row[b.length]!;
-}
+/** Codes the demo keeps for states its own catalogue never reaches, with the families that stand behind them. */
+const SPECIAL: Record<string, { families: string[]; check: 'choice' | 'no_vat' | 'too_many' | 'no_line' }> = {
+  'kov-100': { families: ['paring-90', 'candle-holder'], check: 'choice' },
+  'kov-200': { families: ['bread-240'], check: 'no_vat' },
+  'kov-300': { families: ['care-oil'], check: 'too_many' },
+  'kov-400': { families: ['fire-poker'], check: 'no_line' },
+};
+export const MOST_PIECES = 1000;
+export const MOST_LINES = 50;
 
-function suggest(code: string, all: { family: Family; variant: Variant }[]): string | undefined {
-  const prefixed = all.find((x) => x.variant.product_id.startsWith(`${code}-`) && x.variant.stock > 0) ?? all.find((x) => x.variant.product_id.startsWith(`${code}-`));
-  if (prefixed) return prefixed.variant.product_id;
-  let best: { id: string; d: number } | undefined;
-  for (const x of all) {
-    const d = distance(code, x.variant.product_id);
-    if (!best || d < best.d) best = { id: x.variant.product_id, d };
+/** The code stands first; with a separator the quantity is the next cell, and a further filled one leaves no quantity to tell. */
+function split(raw: string): [code: string, quantity: string] {
+  if (/[\t;|]/.test(raw)) {
+    const [code = '', ...rest] = raw.split(/[\t;|]/).map((cell) => cell.trim());
+    while (rest.at(-1) === '') rest.pop();
+    return [code, rest.join('; ')];
   }
-  return best && best.d <= 3 ? best.id : undefined;
+  const [, code, quantity] = /^(.*\S)\s+(\S+)$/.exec(raw.trim()) ?? [];
+  return code === undefined ? [raw.trim(), ''] : [code.replace(/\s*,$/, ''), quantity!];
 }
 
 export function splitLines(text: string): string[] {
@@ -56,28 +56,29 @@ export function parseList(text: string, families: Family[], inCart: (product_id:
   const out: ParsedLine[] = [];
   const first = new Map<string, ParsedLine>();
   splitLines(text).forEach((raw, index) => {
-    const tokens = raw
-      .replace(/["']/g, ' ')
-      .split(/[\s,;|]+/)
-      .filter(Boolean);
-    if (tokens.length === 0) return;
-    if (out.length === 0 && HEADERS.has(tokens[0]!.toLowerCase())) return;
-    const codeToken = tokens.find((tk) => !/^\d+$/.test(tk));
-    const qtyToken = tokens.find((tk) => tk !== codeToken);
-    const sku = (codeToken ?? tokens[0]!).toLowerCase();
-    const found = byId.get(sku);
+    if (!/[^\s;|]/.test(raw)) return;
+    const [code, qty] = split(raw.replace(/["']/g, ''));
+    if (out.length === 0 && HEADERS.has(code.toLowerCase())) return;
+    const sku = code.toLowerCase();
+    const special = SPECIAL[sku];
+    const fits = (special?.families ?? []).flatMap((id) => all.find((x) => x.family.id === id) ?? []);
+    const found = byId.get(sku) ?? (fits.length === 1 ? fits[0] : undefined);
     const base = { index, sku, quantity: 0, family: found?.family, variant: found?.variant, inCart: inCart(sku) };
-    if (!codeToken || !found) {
-      out.push({ ...base, check: { kind: 'unknown', code: codeToken ?? raw.trim(), suggestion: codeToken ? suggest(sku, all) : undefined } });
+    if (!found && fits.length === 0) {
+      out.push({ ...base, check: { kind: 'unknown', code } });
       return;
     }
-    if (qtyToken === undefined) {
+    if (qty === '') {
       out.push({ ...base, check: { kind: 'no_qty' } });
       return;
     }
-    const quantity = /^\d+$/.test(qtyToken) ? Number(qtyToken) : NaN;
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
-      out.push({ ...base, check: { kind: 'bad_qty', raw: qtyToken } });
+    const quantity = /^\d+$/.test(qty) ? Number(qty) : NaN;
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+      out.push({ ...base, check: { kind: 'bad_qty', raw: qty } });
+      return;
+    }
+    if (special) {
+      out.push({ ...base, quantity, check: special.check === 'choice' ? { kind: 'choice', options: fits } : special.check === 'too_many' ? { kind: 'too_many', left: MOST_PIECES } : { kind: special.check } });
       return;
     }
     const earlier = first.get(sku);
@@ -127,11 +128,9 @@ export function sampleLists(families: Family[], lang: 'en' | 'pl') {
   const soldOut = own.flatMap((f) => f.variants).find((v) => v.stock === 0);
   const short = own.find((f) => f.id === 'pan-carbon')?.variants[0];
   const partner = families.find((f) => f.source === 'partner')?.variants[0];
-  const typo = good ? good.product_id.slice(0, -2) + good.product_id.slice(-1) : 'chef-21O';
   const errors = [
     'SKU;Qty',
     good ? `${good.product_id};2` : '',
-    `${typo};1`,
     soldOut ? `${soldOut.product_id};2` : '',
     short ? `${short.product_id};${short.stock + 4}` : '',
     'pan-crepe',
@@ -140,5 +139,6 @@ export function sampleLists(families: Family[], lang: 'en' | 'pl') {
     partner ? `${partner.product_id};2` : '',
     'dragon-blade 3',
   ].filter(Boolean);
-  return { clean: ['SKU\tQty', ...clean].join('\n'), errors: errors.join('\n') };
+  const more = ['KOV-100;2', 'KOV-200;1', `KOV-300;${MOST_PIECES + 200}`, 'KOV-400;1', good ? `${good.product_id};20;5` : ''].filter(Boolean);
+  return { clean: ['SKU\tQty', ...clean].join('\n'), errors: errors.join('\n'), more: more.join('\n') };
 }

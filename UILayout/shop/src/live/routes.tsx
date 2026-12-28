@@ -6,6 +6,7 @@ import { ForgotPage } from './account/ForgotPage';
 import { ResetPage } from './account/ResetPage';
 import { InvitationPage } from './account/InvitationPage';
 import { VerifyPage } from './account/VerifyPage';
+import { BulkOrderPage } from './account/BulkOrderPage';
 import { CompanyOrderPage } from './account/CompanyOrderPage';
 import { CompanyPage } from './account/CompanyPage';
 import { DeletePage } from './account/DeletePage';
@@ -59,6 +60,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <Overview /> },
           { path: 'orders', element: <OrdersPage /> },
           { path: 'company', element: <CompanyPage /> },
+          { path: 'company/bulk', element: <BulkOrderPage /> },
           { path: 'company/prices', element: <PriceTablePage /> },
           { path: 'company/:companyId/orders/:id', element: <CompanyOrderPage /> },
           { path: 'alerts', element: <AlertsPage /> },

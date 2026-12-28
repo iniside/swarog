@@ -50,7 +50,19 @@ describe('reading the text', () => {
     ['AB 1, X ; 2', 'AB 1, X', '2', 2],
     ['AB-1|2', 'AB-1', '2', 2],
     ['AB 1 2;', 'AB 1 2', '', undefined],
-    ['AB-1;;2', 'AB-1', '', undefined],
+    ['AB-1;20;5', 'AB-1', '20; 5', undefined],
+    ['AB-1\t20\t5', 'AB-1', '20; 5', undefined],
+    ['AB-1|2|| ', 'AB-1', '2', 2],
+    ['AB-1;;2', 'AB-1', '; 2', undefined],
+    ['AB-1\t\t"2"', 'AB-1', '; 2', undefined],
+    ['"AB 1"\t"2"', 'AB 1', '2', 2],
+    ['"AB;1" ; 2', 'AB;1', '2', 2],
+    ['"3"" AB";2', '3" AB', '2', 2],
+    ['AB 3";2', 'AB 3"', '2', 2],
+    ['AB-1\xa02', 'AB-1', '2', 2],
+    ['\xa0AB-1\xa0;\xa02\xa0', 'AB-1', '2', 2],
+    ['AB-1;1\xa0000', 'AB-1', '1\xa0000', undefined],
+    ['NOZ 1 200', 'NOZ 1', '200', 200],
     [';2', '', '2', 2],
     ['  AB-1   2 ', 'AB-1', '2', 2],
     ['AB-1, 2', 'AB-1', '2', 2],
@@ -75,7 +87,7 @@ describe('reading the text', () => {
   });
 
   it('skips headings on the first line alone, and never a line with a number', () => {
-    for (const heading of ['SKU;Qty', 'Kod produktu\tIlość (szt.)', 'code quantity', 'Indeks']) {
+    for (const heading of ['SKU;Qty', '"SKU";"Qty"', 'Kod produktu\tIlość (szt.)', 'code quantity', 'Indeks']) {
       const list = readList(`\n${heading}\nA 1`);
       expect(list.heading).toBe(heading);
       expect(list.lines.map(({ at, code }) => [at, code])).toEqual([[2, 'A']]);
@@ -171,6 +183,12 @@ describe('looking the codes up', () => {
     });
     expect(await lookUpCodes(Array.from({ length: 51 }, (_, n) => `p${n}`), () => wanted)).toEqual({ kind: 'stopped' });
     expect(asked).toHaveLength(1);
+    wanted = true;
+    expect(await lookUpCodes(['a'], () => wanted)).toEqual({ kind: 'stopped' });
+    serve(() => {
+      wanted = false;
+      return refuse(503);
+    });
     wanted = true;
     expect(await lookUpCodes(['a'], () => wanted)).toEqual({ kind: 'stopped' });
   });

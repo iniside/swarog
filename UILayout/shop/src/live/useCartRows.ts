@@ -17,11 +17,11 @@ export interface CartRow {
 }
 
 /** The chosen options of a line, in words. */
-export const lineDetail = (line: CartLine, lang: 'en' | 'pl') =>
+export const lineDetail = (line: Pick<CartLine, 'axes' | 'variant'>, lang: 'en' | 'pl') =>
   [...line.axes.map((a) => `${localized(a.axisLabel, lang, a.axis)}: ${localized(a.valueLabel, lang, a.value)}`), line.variant].filter(Boolean).join(' · ');
 
 /** A line as one name, which tells the variants of a product apart. */
-export const lineName = (line: CartLine, lang: 'en' | 'pl') => [localized(line.names, lang, line.name), lineDetail(line, lang)].filter(Boolean).join(', ');
+export const lineName = (line: Pick<CartLine, 'names' | 'name' | 'axes' | 'variant'>, lang: 'en' | 'pl') => [localized(line.names, lang, line.name), lineDetail(line, lang)].filter(Boolean).join(', ');
 
 export const priceChanged = (row: CartRow) => row.was !== undefined && (row.was.price !== row.price || row.was.currency !== row.currency);
 

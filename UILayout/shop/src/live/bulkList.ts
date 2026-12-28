@@ -32,10 +32,15 @@ const HEADING_WORDS = new Set(
 
 const rowsOf = (text: string) => text.split(/\r\n?|\n/);
 
+/** A separator and its cell; a sheet can write a cell in quotes, with its own quotes doubled. */
+const CELL = /[\t;|](?:[^\S\t]*"((?:[^"]|"")*)"[^\S\t]*(?=[\t;|]|$)|([^\t;|]*))/g;
+
 function split(row: string): [code: string, typed: string] {
   if (/[\t;|]/.test(row)) {
-    const [code = '', typed = ''] = row.split(/[\t;|]/);
-    return [code.trim(), typed.trim()];
+    const [code = '', ...rest] = [...`;${row}`.matchAll(CELL)].map(([, quoted, plain = '']) => (quoted?.replaceAll('""', '"') ?? plain).trim());
+    while (rest.at(-1) === '') rest.pop();
+    // Nobody knows which of several cells is the quantity: joined like this they never read as one.
+    return [code, rest.join('; ')];
   }
   const [, code, typed] = /^(.*\S)\s+(\S+)$/.exec(row.trim()) ?? [];
   if (code === undefined || typed === undefined) return [row.trim(), ''];
@@ -50,7 +55,7 @@ function quantityOf(typed: string): number | undefined {
 function isHeading(row: string): boolean {
   const words = row
     .toLowerCase()
-    .split(/[\s,;|.:_()/#-]+/)
+    .split(/[\s,;|.:_()/#"-]+/)
     .filter(Boolean);
   return words.length > 0 && words.every((word) => HEADING_WORDS.has(word));
 }
@@ -75,7 +80,7 @@ export type LookedUp =
   /** `wanted` said no; what was read is dropped. */
   | { kind: 'stopped' };
 
-/** Reads what the codes fit, 50 at a time, one part after another; `wanted` is asked before and after each. A part that fails throws. */
+/** Reads what the codes fit, 50 at a time, one part after another; `wanted` is asked before and after each. A part that fails throws while it is wanted. */
 export async function lookUpCodes(codes: string[], wanted: () => boolean = () => true): Promise<LookedUp> {
   const matches = new Map<string, CodeMatch>();
   const keys = [...new Set(codes.map(codeOf))];
@@ -85,7 +90,13 @@ export async function lookUpCodes(codes: string[], wanted: () => boolean = () =>
   for (let from = 0; from < asked.length; from += MAX_ASKED_CODES) {
     if (!wanted()) return { kind: 'stopped' };
     const part = asked.slice(from, from + MAX_ASKED_CODES);
-    const answers = await productsByCode(part);
+    let answers: CodeMatch[] | undefined;
+    try {
+      answers = await productsByCode(part);
+    } catch (error) {
+      if (!wanted()) return { kind: 'stopped' };
+      throw error;
+    }
     if (!answers) return wanted() ? { kind: 'unsupported' } : { kind: 'stopped' };
     part.forEach((key, n) => matches.set(key, answers[n]!));
   }
@@ -123,21 +134,20 @@ export interface CheckedLine extends ListLine {
 /** The product chosen for a code that several have, by `codeOf` the code. */
 export type Choices = Readonly<Record<string, string>>;
 
-const wantedOf = (product: CodeProduct, quantity: number): Wanted => ({
-  item: {
-    productId: product.productId,
-    familyId: product.familyId,
-    name: product.name,
-    names: product.names,
-    axes: product.axes,
-    ...(product.axes.length === 0 && product.title !== product.name && { variant: product.title }),
-    price: product.price,
-    currency: product.currency,
-    source: product.source,
-  },
-  quantity,
-  available: product.available,
+/** The product as a line of the cart. */
+export const itemOf = (product: CodeProduct): Wanted['item'] => ({
+  productId: product.productId,
+  familyId: product.familyId,
+  name: product.name,
+  names: product.names,
+  axes: product.axes,
+  ...(product.axes.length === 0 && product.title !== product.name && { variant: product.title }),
+  price: product.price,
+  currency: product.currency,
+  source: product.source,
 });
+
+const wantedOf = (product: CodeProduct, quantity: number): Wanted => ({ item: itemOf(product), quantity, available: product.available });
 
 /** The state of each line in turn: only a ready one takes room in the cart from those after it. */
 export function checkList(lines: ListLine[], matches: Matches, cart: CartLine[], choices: Choices = {}): CheckedLine[] {
@@ -185,8 +195,13 @@ export function checkList(lines: ListLine[], matches: Matches, cart: CartLine[],
 
 const readyOf = (checked: CheckedLine[]) => checked.flatMap(({ state }) => (state.kind === 'ready' ? [state] : []));
 
-/** The ready lines, for `addMany`. */
-export const wantedLines = (checked: CheckedLine[]): Wanted[] => readyOf(checked).map(({ product, quantity }) => wantedOf(product, quantity));
+/** The ready lines, for `addMany`; `pictureOf` answers the picture of a product id when there is one. */
+export const wantedLines = (checked: CheckedLine[], pictureOf: (productId: string) => string | undefined = () => undefined): Wanted[] =>
+  readyOf(checked).map(({ product, quantity }) => {
+    const image = pictureOf(product.productId);
+    const { item, ...wanted } = wantedOf(product, quantity);
+    return { ...wanted, item: { ...item, ...(image !== undefined && { image }) } };
+  });
 
 /** The ready lines, for `quoteForCompany`. */
 export const quoteLines = (checked: CheckedLine[]): (OrderLine & { price: number })[] => readyOf(checked).map(({ product, quantity }) => ({ product_id: product.productId, quantity, price: product.price }));

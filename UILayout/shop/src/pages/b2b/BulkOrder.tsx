@@ -14,9 +14,11 @@ import { orderText } from '../../features/b2b/orderText';
 import { lowerLine, parseList, replaceLine, sampleLists } from '../../features/b2b/parse';
 import type { ParsedLine } from '../../features/b2b/parse';
 import { pieceNet, vatOf } from '../../features/b2b/pricing';
+import { useB2b } from '../../api/b2b';
 import { useText, useT } from '../../i18n';
 import { useAsync } from '../../lib/useAsync';
 import { useCart } from '../../state/cart';
+import { useSession } from '../../state/session';
 import { emit } from '../../state/hood';
 import { useSettings } from '../../state/settings';
 
@@ -41,9 +43,21 @@ function Workbench({ families }: { families: Family[] }) {
   const toast = useToast();
   const navigate = useNavigate();
   const cart = useCart();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  /** What the demo shows of a shop that is slow, does not answer or refuses. */
+  const state = params.get('state');
+  const checking = state === 'checking' || state === 'failed';
+  const priced = !checking && state !== 'no-prices';
+  const retry = (
+    <Button variant="secondary" size="sm" onClick={() => setParams({}, { replace: true })}>
+      {x.retry}
+    </Button>
+  );
   const samples = useMemo(() => sampleLists(families, lang), [families, lang]);
-  const [text, setText] = useState(() => (params.get('sample') === 'errors' ? samples.errors : params.get('sample') === 'clean' ? samples.clean : ''));
+  const [text, setText] = useState(() => {
+    const sample = params.get('sample');
+    return sample === 'errors' || sample === 'clean' || sample === 'more' ? samples[sample] : '';
+  });
   const inCart = (id: string) => cart.items.find((i) => i.product_id === id)?.quantity ?? 0;
   const lines = parseList(text, families, inCart);
   const marks = useLineMarks()(lines);
@@ -99,27 +113,48 @@ function Workbench({ families }: { families: Family[] }) {
             {x.clear}
           </Button>
         </div>
+        {state === 'failed' ? (
+          <Banner tone="danger" title={x.failed} action={retry}>
+            {x.failedBody}
+          </Banner>
+        ) : null}
         <Panel title={x.summary}>
           <p aria-live="polite" className="flex flex-col type-small">
-            <span className="text-success">{x.ready(ready.length)}</span>
-            {problems.length > 0 ? <span className="text-warning">{x.problems(problems.length)}</span> : null}
+            {checking ? (
+              <span className="text-muted">{x.checking}</span>
+            ) : (
+              <>
+                <span className="text-success">{x.ready(ready.length)}</span>
+                {problems.length > 0 ? <span className="text-warning">{x.problems(problems.length)}</span> : null}
+              </>
+            )}
           </p>
+          {state === 'no-prices' ? (
+            <Banner tone="warning" title={x.noPrices} action={retry}>
+              {x.noPricesBody}
+            </Banner>
+          ) : null}
+          {state === 'over-limit' ? (
+            <Banner tone="warning" title={x.overLimit}>
+              {x.overLimitBody(money(Math.floor(net / 2)), money(net))}
+            </Banner>
+          ) : null}
           <dl className="flex flex-col gap-2 border-t border-line pt-3 tabular-nums">
             <div className="flex justify-between gap-4">
               <dt className="text-muted">{x.totalNet}</dt>
-              <dd className="font-semibold">{money(net)}</dd>
+              <dd className="font-semibold">{priced ? money(net) : '—'}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted">{x.vat}</dt>
-              <dd>{money(vatOf(net))}</dd>
+              <dd>{priced ? money(vatOf(net)) : '—'}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted">{x.gross}</dt>
-              <dd>{money(net + vatOf(net))}</dd>
+              <dd>{priced ? money(net + vatOf(net)) : '—'}</dd>
             </div>
           </dl>
           <p className="type-caption text-muted">{x.note}</p>
-          <Button block disabled={ready.length === 0} onClick={() => addLines(ready)}>
+          <Button block disabled={ready.length === 0 || checking} onClick={() => addLines(ready)}>
             {ready.length > 0 ? x.addAll(ready.length) : x.nothingReady}
           </Button>
           <Link to="/cart" className="focus-ring min-h-11 self-start rounded-sm py-2 type-small font-semibold text-accent">
@@ -132,7 +167,7 @@ function Workbench({ families }: { families: Family[] }) {
           <Empty title={x.emptyTitle} body={x.emptyBody} />
         ) : (
           <HoodMarker on={hood} label="erp.stock">
-            <BulkLines lines={own} actions={actions} caption={x.caption} />
+            <BulkLines lines={own} actions={actions} caption={x.caption} checking={checking} priced={priced} />
           </HoodMarker>
         )}
         {partner.length > 0 ? (
@@ -141,7 +176,7 @@ function Workbench({ families }: { families: Family[] }) {
               tone="info"
               title={x.partnerTitle}
               action={
-                <Button variant="secondary" size="sm" disabled={cartHasOwn || partnerReady.length === 0} onClick={() => addLines(partnerReady)}>
+                <Button variant="secondary" size="sm" disabled={cartHasOwn || partnerReady.length === 0 || checking} onClick={() => addLines(partnerReady)}>
                   {x.partnerAdd}
                 </Button>
               }
@@ -149,7 +184,7 @@ function Workbench({ families }: { families: Family[] }) {
               {x.partnerBody}
               {cartHasOwn ? ` ${x.partnerBlocked}` : ''}
             </Banner>
-            <BulkLines lines={partner} actions={actions} caption={x.partnerTitle} />
+            <BulkLines lines={partner} actions={actions} caption={x.partnerTitle} checking={checking} priced={priced} />
           </section>
         ) : null}
       </div>
@@ -160,6 +195,9 @@ function Workbench({ families }: { families: Family[] }) {
 export function BulkOrder() {
   const x = useText(orderText).bulk;
   const state = useAsync(() => catalog.families(), []);
+  const me = useSession((s) => s.customer?.id);
+  const role = useB2b((s) => s.users.find((user) => user.id === me)?.role);
+  if (role === 'accountant') return <Empty title={x.accountant} body={x.accountantBody} />;
   return (
     <div className="flex flex-col gap-8">
       <header className="flex max-w-3xl flex-col gap-2">
