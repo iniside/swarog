@@ -14,18 +14,18 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
-| `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the accounts that may buy for them, at most 50 companies each; a deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. No caller in `store` yet. The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for), `CompanyDirectory` (wire-only: may this user buy for this company, the company with this number, and names and numbers by ids) |
+| `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the accounts that may buy for them, at most 50 companies each; a deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. `store` asks it who may buy for a company (**The prices of a company**). The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for), `CompanyDirectory` (wire-only: may this user buy for this company, the company with this number, and names and numbers by ids) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed`, `PriceLists` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
 `api/shipping/events/src/lib.rs:36`, `modules/shipping/src/lib.rs:112`, `modules/erp/src/lib.rs:248-250`.
 
-The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `companies` only `accounts`, `store` calls nothing. Products and
+The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `companies` only `accounts`, and `store` asks `companies` only when a request names a company. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `notifications` (the shipped and delivered notices),
@@ -39,6 +39,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 
 | Process | Dials | Notes |
 |---|---|---|
+| `store-svc` | `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`) | an optional peer: without it `store-svc` stays ready and only the requests for a company are refused; `cmd/store-svc/src/lib.rs` |
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
@@ -185,7 +186,7 @@ chose to wait (**What the customer chooses**).
 ### Price lists
 
 A feeder gives the store its price lists for companies through the wire-only `PriceLists` (`modules/store/src/price_lists.rs`).
-`erp` feeds them; nothing reads them yet. The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md). A list has a source, a
+`erp` feeds them, and the calls under **The prices of a company** read them. The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md). A list has a source, a
 reference, a name and a currency; a row is a product, a least quantity and a gross price.
 
 - **A run** is any number of `put_price_lists` calls and one `finish_price_run`. The feeder numbers its runs upwards. The rows of a run
@@ -194,6 +195,22 @@ reference, a name and a currency; a row is a product, a least quantity and a gro
 - **A list no longer named** by the finished run is gone, so a run finished without any list takes them all away.
 - **A row for an unknown product** is left out and comes with a later run. Of two rows of one product and least quantity the lower price counts.
 - A reader takes `store.price_feeds.finished_run` and the rows of that run in one statement.
+
+### The prices of a company
+
+`store.company_price_lists` names the list of a company by its source and reference; no page writes it yet. Two calls take a
+`company_id` and need a signed-in user who may buy for it (`modules/store/src/company_prices.rs`, `modules/store/src/company_quote.rs`):
+`POST /store/company/prices` (`store.companyPrices`) answers up to 100 products with their breaks, and `POST /store/company/quote`
+(`store.quoteCompanyCart`) what a cart costs, both with the net amounts. The checkout does not take a company yet.
+
+- **The price** of a product is the lowest of the public one and of every row of the list, in the currency of the offer, whose least
+  quantity all its pieces in the cart reach (`price_company_cart` in `modules/store/src/cart_rule.rs`). When the total would be below
+  `STORE_SMALLEST_PAYABLE`, the public prices count for the whole cart. The delivery is free from its amount at the prices that count.
+- **No product set and no code** applies; a code is in `refusal` as `code_not_for_company`.
+- **`obstacle`** with `company_vat_unknown` names the lines, and the delivery when it costs something, that have no known VAT rate: such
+  a cart cannot be ordered for a company.
+- **Refusals** start with a word, as those of the checkout: `company_not_allowed` (403) alike for a stranger, a company that is off and
+  one that does not exist, and `company_no_answer` (503) when `companies` gave no answer within 8 s. A quote without a company never asks it.
 
 ### Product families
 
@@ -1091,6 +1108,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | For | Operations |
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
+  | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -1103,7 +1121,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them.
+  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them, and the three for a company once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

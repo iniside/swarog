@@ -3,8 +3,8 @@
 
 use opsapi::Error;
 use storeapi::{
-    CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, CODE_NO_PRODUCT, CODE_OTHER_CURRENCY,
-    CODE_SETS_CHEAPER, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
+    CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_FOR_COMPANY, CODE_NOT_VALID, CODE_NO_PRODUCT,
+    CODE_OTHER_CURRENCY, CODE_SETS_CHEAPER, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
 };
 
 /// The smallest total, delivery included, that an order with a code or a product set may have, in minor units of any
@@ -43,6 +43,8 @@ pub(crate) enum Refusal {
     TotalTooSmall(i64),
     /// The cart costs no less with it than with its product sets alone.
     SetsCheaper,
+    /// The order is for a company, whatever the code.
+    ForCompany,
 }
 
 impl Refusal {
@@ -58,6 +60,7 @@ impl Refusal {
             Refusal::TakesNothing => CODE_TAKES_NOTHING,
             Refusal::TotalTooSmall(_) => CODE_TOTAL_TOO_SMALL,
             Refusal::SetsCheaper => CODE_SETS_CHEAPER,
+            Refusal::ForCompany => CODE_NOT_FOR_COMPANY,
         }
     }
 
@@ -78,6 +81,7 @@ impl Refusal {
                 format!("with the promo code the order would cost less than {least} (minor units)")
             }
             Refusal::SetsCheaper => "the cart costs no less with the promo code than with its sets alone".to_owned(),
+            Refusal::ForCompany => "promo codes do not apply to an order for a company".to_owned(),
         };
         Error::conflict(format!("{}: {text}", self.word()))
     }

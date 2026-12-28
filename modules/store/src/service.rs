@@ -1,7 +1,8 @@
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use bus::Bus;
+use companiesapi::CompanyDirectory;
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
@@ -21,6 +22,7 @@ pub(crate) struct Service {
     pub(crate) listing_reads: Arc<Semaphore>,
     /// The smallest total of an order with a promo code or a product set, in minor units.
     pub(crate) smallest_payable: i64,
+    pub(crate) companies: OnceLock<Arc<dyn CompanyDirectory>>,
 }
 
 impl Service {
@@ -33,6 +35,7 @@ impl Service {
             auto_refund_after,
             return_origins: RwLock::new(ReturnOrigins::default()),
             smallest_payable: DEFAULT_SMALLEST_PAYABLE,
+            companies: OnceLock::new(),
         }
     }
 

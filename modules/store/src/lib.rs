@@ -3,7 +3,7 @@
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
-//! reconciliation worker, the price lists a feeder keeps for companies, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
+//! reconciliation worker, the price lists a feeder keeps for companies and what they make a cart cost, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
 //! a problem.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
@@ -19,6 +19,8 @@ mod catalog;
     expect(dead_code, reason = "no caller outside the tests until the admin saves the setting")
 )]
 mod code_with_sets;
+mod company_prices;
+mod company_quote;
 pub mod conformance;
 mod delivery;
 mod facets;
@@ -99,6 +101,7 @@ pub use webhooks::WebhookOutcome;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
+use companiesapi::CompanyDirectory;
 use lifecycle::{Context, Ddl, Module};
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
@@ -409,7 +412,7 @@ impl Module for StoreModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        Vec::new()
+        vec!["companies".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -488,6 +491,7 @@ impl Module for StoreModule {
             .sql(prices::PRICE_FUNCTIONS_DDL)
             .sql(price_lists::PRICE_LIST_TABLES_DDL)
             .sql(price_lists::PRICE_LIST_FUNCTIONS_DDL)
+            .sql(company_prices::COMPANY_PRICE_LISTS_DDL)
             .sql(ratings::REVIEW_TOTALS_DDL)
             .sql(promo_codes::PROMO_CODE_TABLES_DDL)
             .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
@@ -617,6 +621,10 @@ impl Module for StoreModule {
             .on_tx_raw(sweep::RESERVATIONS_SUB, schedulerevents::FIRED.topic(), sweep);
 
         let svc = self.svc();
+        let _ = svc.companies.set(
+            ctx.registry()
+                .require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY),
+        );
         let reconcile: Arc<dyn bus::TxHandler> = Arc::new(reconcile::ReconcileSweep {
             auto_refund_after: svc.auto_refund_after,
         });

@@ -84,6 +84,11 @@ async fn gateway_svc_passes_the_largest_media_file_and_its_headers_unchanged() {
     let module = store::StoreModule::new();
     module.register(&ctx).unwrap();
     module.migrate(&ctx).await.unwrap();
+    // The media route asks no other module, so nobody listens here.
+    let caller = remote::test_only_reconnecting_edge_caller("127.0.0.1:1");
+    for factory in companiesrpc::remote_factories() {
+        factory(&ctx, caller.clone());
+    }
     module.init(&ctx).unwrap();
     let feed = ctx
         .registry()

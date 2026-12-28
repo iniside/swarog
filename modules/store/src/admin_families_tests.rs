@@ -287,6 +287,7 @@ impl Portal {
         module.register(&ctx).unwrap();
         module.migrate(&ctx).await.unwrap();
         ctx.contribute(controlplane::PROVIDER_SLOT, Arc::new(provider) as Arc<dyn Provider>);
+        crate::company_prices::tests::provide(&ctx);
         module.init(&ctx).unwrap();
         module.start(&ctx).await.unwrap();
         Portal {

@@ -555,6 +555,8 @@ store.checkProducts	product_ids	external
 store.chooseOnProblem	choice	wire
 store.chooseOnProblem	order_id	wire
 store.chooseOnProblem	user_id	wire
+store.companyPrices	company_id	external
+store.companyPrices	product_ids	external
 store.familyCards	product_ids	external
 store.familyProductIds	product_id	wire
 store.findOrder	order_id	wire
@@ -583,6 +585,10 @@ store.putPriceLists	source	wire
 store.quoteCart	code	external
 store.quoteCart	delivery_method	external
 store.quoteCart	lines.product_id	external
+store.quoteCompanyCart	code	external
+store.quoteCompanyCart	company_id	external
+store.quoteCompanyCart	delivery_method	external
+store.quoteCompanyCart	lines.product_id	external
 store.receivedProducts	product_ids	wire
 store.receivedProducts	user_id	wire
 store.replaceMedia	external_ref	wire

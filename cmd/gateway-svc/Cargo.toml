@@ -55,6 +55,7 @@ opscatalog = { workspace = true }
 rcgen = { workspace = true }
 # `store_media.rs` puts the binary in front of the store module's own HTTP routes.
 store = { workspace = true }
+companiesrpc = { workspace = true }
 storeapi = { workspace = true }
 testdb = { workspace = true }
 asyncevents = { workspace = true }

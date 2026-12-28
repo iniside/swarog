@@ -8,8 +8,9 @@ use storeapi::{
     CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, QuoteLine, QuotedCode, QuotedPieces, QuotedSet,
 };
 
-use crate::cart_rule::PaidPieces;
+use crate::cart_rule::{PaidPieces, QuantityPrice};
 use crate::catalog::{is_uuid_text, on_sale};
+use crate::company_prices::{company_rows_join, quantity_prices};
 use crate::delivery::check_key;
 use crate::orders::check_lines;
 use crate::product_sets::{in_force, InForce, InForceJson};
@@ -18,75 +19,81 @@ use crate::service::{internal, Service};
 use crate::set_rule::AppliedSet;
 use crate::vat;
 
-/// The products on sale; each row carries the asked method when it is on in the product's currency, and
-/// the sets in force, the same in every row.
+/// The products on sale; each row carries the asked method when it is on in the product's currency, the
+/// sets in force, the same in every row, and the rows of the asked company's price list for it.
 const QUOTE_SQL: &str = concat!(
     "SELECT p.id, o.price, o.currency, \
             EXISTS (SELECT 1 FROM store.delivery_methods a WHERE a.active AND a.currency = o.currency) AS delivered, \
-            m.price AS method_price, m.free_from, d.vat_rate_bp, v.rate_bp AS method_vat_rate_bp, (SELECT ",
+            m.price AS method_price, m.free_from, d.vat_rate_bp, v.rate_bp AS method_vat_rate_bp, \
+            c.least_quantities, c.prices, (SELECT ",
     in_force!(),
     ") AS in_force \
        FROM store.products p JOIN store.offers o ON o.product_id = p.id \
        LEFT JOIN store.product_details d ON d.product_id = p.id \
        LEFT JOIN store.delivery_methods m ON m.key = $2 AND m.active AND m.currency = o.currency \
-       LEFT JOIN store.delivery_method_vat_rates v ON v.method_key = m.key \
-      WHERE p.id = ANY ($1) AND ",
+       LEFT JOIN store.delivery_method_vat_rates v ON v.method_key = m.key ",
+    company_rows_join!("$3"),
+    "WHERE p.id = ANY ($1) AND ",
     on_sale!()
 );
 
 #[derive(sqlx::FromRow)]
-struct QuoteRow {
-    id: String,
-    price: i64,
-    currency: String,
+pub(crate) struct QuoteRow {
+    pub(crate) id: String,
+    pub(crate) price: i64,
+    pub(crate) currency: String,
     delivered: bool,
     method_price: Option<i64>,
     free_from: Option<i64>,
-    vat_rate_bp: Option<i32>,
-    method_vat_rate_bp: Option<i32>,
+    pub(crate) vat_rate_bp: Option<i32>,
+    pub(crate) method_vat_rate_bp: Option<i32>,
+    least_quantities: Option<Vec<i64>>,
+    prices: Option<Vec<i64>>,
     in_force: Json<InForceJson>,
 }
 
 impl QuoteRow {
-    /// What delivery costs, or `None` while a method is still to be chosen.
-    fn delivery(&self, method: Option<&str>, list_total: i64) -> Result<Option<i64>, Error> {
-        let Some(key) = method else {
-            return Ok((!self.delivered).then_some(0));
+    /// What delivery costs for a sum of the products, or `None` while a method is still to be chosen.
+    pub(crate) fn delivery(&self, method: Option<&str>) -> Result<impl Fn(i64) -> Option<i64> + use<>, Error> {
+        let chosen = match (method, self.method_price) {
+            (None, _) => None,
+            (Some(_), None) => {
+                return Err(Error::conflict("the delivery method is not offered for this cart"));
+            }
+            (Some(key), Some(price)) => Some(DeliveryMethod {
+                key: key.to_owned(),
+                names: LocalText::default(),
+                price,
+                currency: self.currency.clone(),
+                free_from: self.free_from,
+                estimated_days: 0,
+                kind: None,
+            }),
         };
-        let Some(price) = self.method_price else {
-            return Err(Error::conflict("the delivery method is not offered for this cart"));
-        };
-        let method = DeliveryMethod {
-            key: key.to_owned(),
-            names: LocalText::default(),
-            price,
-            currency: self.currency.clone(),
-            free_from: self.free_from,
-            estimated_days: 0,
-            kind: None,
-        };
-        Ok(Some(method.price_for(list_total)))
+        let not_chosen = (!self.delivered).then_some(0);
+        Ok(move |sum| chosen.as_ref().map_or(not_chosen, |m| Some(m.price_for(sum))))
+    }
+
+    /// The rows of the asked company's price list for the product.
+    pub(crate) fn quantity_prices(&self) -> Vec<QuantityPrice> {
+        quantity_prices(self.least_quantities.as_deref(), self.prices.as_deref())
     }
 }
 
-impl Service {
-    pub(crate) async fn quote_cart(
-        &self,
-        asked: Vec<CartLine>,
-        code: Option<String>,
-        delivery_method: Option<String>,
-    ) -> Result<CartQuote, Error> {
-        check_lines(&asked)?;
-        let method = delivery_method.as_deref();
-        method.map_or(Ok(()), check_key)?;
-        let ids = asked.iter().map(|l| l.product_id.as_str());
-        let ids: Vec<&str> = ids.filter(|id| is_uuid_text(id)).collect();
-        let rows: Vec<QuoteRow> = sqlx::query_as(QUOTE_SQL)
-            .bind(&ids)
-            .bind(method)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(internal)?;
+/// The asked lines that are on sale, at the public prices, in the order asked.
+pub(crate) struct OnSale<'a> {
+    pub(crate) first: &'a QuoteRow,
+    /// The product of each line.
+    pub(crate) rows: Vec<&'a QuoteRow>,
+    pub(crate) lines: Vec<ListLine<'a>>,
+    /// The position of each line among the asked ones.
+    pub(crate) positions: Vec<u32>,
+    /// The positions of the asked lines that are not on sale.
+    pub(crate) left_out: Vec<u32>,
+}
+
+impl<'a> OnSale<'a> {
+    pub(crate) fn of(asked: &[CartLine], rows: &'a [QuoteRow]) -> Result<OnSale<'a>, Error> {
         let Some(first) = rows.first() else {
             return Err(Error::invalid("no product of the cart is on sale"));
         };
@@ -94,19 +101,73 @@ impl Service {
             return Err(Error::invalid("a cart's offers must share one currency"));
         }
         let by_id: HashMap<&str, &QuoteRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
-        let (mut lines, mut left_out) = (Vec::with_capacity(asked.len()), Vec::new());
-        for (at, line) in (0u32..).zip(&asked) {
-            match by_id.get(line.product_id.as_str()) {
-                Some(row) => lines.push(ListLine {
-                    product_id: &row.id,
-                    quantity: line.quantity,
-                    list_price: row.price,
-                }),
-                None => left_out.push(at),
-            }
+        let mut cart = OnSale {
+            first,
+            rows: Vec::with_capacity(asked.len()),
+            lines: Vec::with_capacity(asked.len()),
+            positions: Vec::with_capacity(asked.len()),
+            left_out: Vec::new(),
+        };
+        for (at, line) in (0u32..).zip(asked) {
+            let Some(row) = by_id.get(line.product_id.as_str()) else {
+                cart.left_out.push(at);
+                continue;
+            };
+            cart.rows.push(row);
+            cart.lines.push(ListLine {
+                product_id: &row.id,
+                quantity: line.quantity,
+                list_price: row.price,
+            });
+            cart.positions.push(at);
         }
+        Ok(cart)
+    }
+}
+
+/// What a quote refuses before it reads anything.
+pub(crate) fn check_asked(lines: &[CartLine], method: Option<&str>) -> Result<(), Error> {
+    check_lines(lines)?;
+    method.map_or(Ok(()), check_key)
+}
+
+impl Service {
+    /// The products of the lines that are on sale, with the rows of the price list of `company` when it is named.
+    pub(crate) async fn read_cart(
+        &self,
+        asked: &[CartLine],
+        method: Option<&str>,
+        company: Option<&str>,
+    ) -> Result<Vec<QuoteRow>, Error> {
+        let ids = asked.iter().map(|l| l.product_id.as_str());
+        let ids: Vec<&str> = ids.filter(|id| is_uuid_text(id)).collect();
+        sqlx::query_as(QUOTE_SQL)
+            .bind(&ids)
+            .bind(method)
+            .bind(company)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)
+    }
+
+    pub(crate) async fn quote_cart(
+        &self,
+        asked: Vec<CartLine>,
+        code: Option<String>,
+        delivery_method: Option<String>,
+    ) -> Result<CartQuote, Error> {
+        let method = delivery_method.as_deref();
+        check_asked(&asked, method)?;
+        let rows = self.read_cart(&asked, method, None).await?;
+        let OnSale {
+            first,
+            rows: products,
+            lines,
+            left_out,
+            ..
+        } = OnSale::of(&asked, &rows)?;
         let list_total = list_total(&lines);
-        let delivery = first.delivery(method, list_total)?;
+        let delivery = first.delivery(method)?(list_total);
         let in_force = InForce::try_from(first.in_force.0.clone())?;
         let (code, not_usable) = match &code {
             Some(typed) => {
@@ -138,9 +199,7 @@ impl Service {
             },
         };
         let quoted: Vec<QuoteLine> = lines.iter().zip(&priced.lines).map(quoted).collect();
-        let taxed = quoted
-            .iter()
-            .map(|l| (by_id[l.product_id.as_str()].vat_rate_bp, l.total));
+        let taxed = products.iter().zip(&quoted).map(|(row, l)| (row.vat_rate_bp, l.total));
         let vat = vat::breakdown(taxed, delivery.map(|price| (first.method_vat_rate_bp, price)));
         Ok(CartQuote {
             lines: quoted,

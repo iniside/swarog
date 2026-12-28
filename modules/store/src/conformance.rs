@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use opsapi::{Identity, Status};
+use companiesapi::{Company, CompanyDirectory, CompanyName, FoundCompany};
+use opsapi::{Error, Identity, Status};
 use storeapi::{
     AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
     PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup, ProductKind,
@@ -41,13 +42,18 @@ fn answer<F: std::future::Future>(call: impl FnOnce(Service) -> F) -> F::Output 
     let rt = runtime();
     let svc = {
         let _guard = rt.enter();
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(std::time::Duration::from_millis(250))
-            .connect_lazy(DEAD_DSN)
-            .expect("lazy pool from a well-formed DSN");
-        Service::new(pool, Arc::new(bus::Bus::new()), None)
+        dead_service()
     };
     rt.block_on(call(svc))
+}
+
+/// Made inside a runtime, over a pool that cannot connect.
+fn dead_service() -> Service {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .connect_lazy(DEAD_DSN)
+        .expect("lazy pool from a well-formed DSN");
+    Service::new(pool, Arc::new(bus::Bus::new()), None)
 }
 
 fn rejected<F, T>(call: impl FnOnce(Service) -> F) -> bool
@@ -331,6 +337,47 @@ pub fn conformance_quote_delivery_method_rejected(len: usize) -> bool {
         quantity: 1,
     };
     rejected(|svc| async move { svc.quote_cart(vec![line], None, Some(text(len))).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_company_quote_delivery_method_rejected(len: usize) -> bool {
+    let line = CartLine {
+        product_id: PROBE_ID.into(),
+        quantity: 1,
+    };
+    rejected(|svc| async move {
+        let who = Identity::user(PROBE_USER);
+        svc.quote_company_cart(who, PROBE_ID.into(), vec![line], None, Some(text(len)))
+            .await
+    })
+}
+
+struct UnavailableCompanies;
+
+#[async_trait::async_trait]
+impl CompanyDirectory for UnavailableCompanies {
+    async fn company_for_buyer(&self, _: String, _: String) -> Result<Option<Company>, Error> {
+        Err(Error::unavailable("companies is down"))
+    }
+
+    async fn company_by_number(&self, _: String) -> Result<Option<FoundCompany>, Error> {
+        Err(Error::unavailable("companies is down"))
+    }
+
+    async fn company_names(&self, _: Vec<String>) -> Result<Vec<CompanyName>, Error> {
+        Err(Error::unavailable("companies is down"))
+    }
+}
+
+/// The prices of a company over a `companies` that answers Unavailable: an error, never "may not buy".
+#[doc(hidden)]
+pub async fn conformance_companies_outage() -> Result<(), Error> {
+    let svc = dead_service();
+    let _ = svc
+        .companies
+        .set(Arc::new(UnavailableCompanies) as Arc<dyn CompanyDirectory>);
+    let who = Identity::user(PROBE_USER);
+    svc.company_prices(who, PROBE_ID.into(), Vec::new()).await.map(|_| ())
 }
 
 #[doc(hidden)]

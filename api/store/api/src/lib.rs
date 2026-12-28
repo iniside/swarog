@@ -12,6 +12,7 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod cart;
+mod company;
 mod delivery;
 mod families;
 mod listing;
@@ -23,6 +24,7 @@ mod quote;
 mod vat;
 
 pub use cart::*;
+pub use company::*;
 pub use delivery::*;
 pub use families::*;
 pub use listing::*;
@@ -485,6 +487,45 @@ pub trait Storefront: Send + Sync {
         code: Option<String>,
         delivery_method: Option<String>,
     ) -> Result<CartQuote, Error>;
+
+    /// What the named products cost the company, each known one once, in product id order, on sale or not. The
+    /// price list of the company counts when it is in the currency of the offer; without one the only break is
+    /// the public price. An id that names no product, a malformed one included, is left out. More than
+    /// `MAX_PRICED_PRODUCTS` ids are `Status::Invalid`.
+    ///
+    /// A caller who may not buy for the company gets `Status::Forbidden` with `COMPANY_NOT_ALLOWED`, and
+    /// `Status::Unavailable` with `COMPANY_NO_ANSWER` when that is not known now. It is never
+    /// `Status::NotFound`: that is a process that does not know the call yet.
+    #[http(verb = "POST", path = "/store/company/prices", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn company_prices(
+        &self,
+        identity: Identity,
+        company_id: String,
+        product_ids: Vec<String>,
+    ) -> Result<Vec<CompanyPrice>, Error>;
+
+    /// What the lines cost the company now. It is the source of every number a cart shows to a customer who
+    /// buys for a company. Nothing is held or written; the stock is not judged, nor whether the lines are of
+    /// one source.
+    ///
+    /// The price of a product is the lowest of its public price and of the rows of the company's price list
+    /// whose least quantity the cart reaches with all its pieces of that product. When the order would then cost
+    /// less than the smallest total that can be paid, the public prices count for the whole cart. The delivery
+    /// is priced by `DeliveryMethod::price_for` the sum at the prices that count.
+    ///
+    /// The errors about the company are those of `company_prices`, those about the cart and the delivery method
+    /// those of `quote_cart`; the cart's shape is judged first.
+    #[http(verb = "POST", path = "/store/company/quote", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn quote_company_cart(
+        &self,
+        identity: Identity,
+        company_id: String,
+        lines: Vec<CartLine>,
+        code: Option<String>,
+        delivery_method: Option<String>,
+    ) -> Result<CompanyQuote, Error>;
 
     /// The payment providers `begin_payment` takes now, by name; empty when nothing can be paid. A
     /// provider that is not set up is left out, without a reason. One with `methods` lets the customer choose

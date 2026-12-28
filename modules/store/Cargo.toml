@@ -19,6 +19,8 @@ edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 storeapi = { workspace = true }
+# Who may buy for a company, asked only when a request names one.
+companiesapi = { workspace = true }
 # The edge register_server faces of the five store contracts (its own glue).
 storerpc = { workspace = true }
 storeevents = { workspace = true }
@@ -58,6 +60,7 @@ testdb = { workspace = true }
 admin = { workspace = true }
 # A local HTTPS double of api.stripe.com.
 outbound = { workspace = true, features = ["testing"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+# `test-util`: a paused clock gives up a `companies` that never answers.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 serde_json = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

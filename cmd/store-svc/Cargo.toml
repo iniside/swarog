@@ -14,8 +14,20 @@ app = { workspace = true }
 edge = { workspace = true }
 lifecycle = { workspace = true }
 metrics = { workspace = true }
+remote = { workspace = true }
+companiesrpc = { workspace = true }
 store = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+asyncevents = { workspace = true }
+async-trait = { workspace = true }
+companiesapi = { workspace = true }
+httpmw = { workspace = true }
+opsapi = { workspace = true }
+sqlx = { workspace = true }
+storeapi = { workspace = true }
+testdb = { workspace = true }

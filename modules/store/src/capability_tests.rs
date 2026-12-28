@@ -28,6 +28,7 @@ async fn caps(pool: &PgPool) -> Caps {
     let m = StoreModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
+    crate::company_prices::tests::provide(&ctx);
     m.init(&ctx).unwrap();
     let reg = ctx.registry();
     Caps {

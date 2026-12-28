@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS store.order_delivery_vat_rates (
 pub(crate) type Taxed = (Option<i32>, i64);
 
 /// The net amount in `gross`, rounded half up.
-fn net_of(gross: i64, rate_bp: i32) -> i64 {
+pub(crate) fn net_of(gross: i64, rate_bp: i32) -> i64 {
     let whole = 10_000 + i64::from(rate_bp);
     (gross * 10_000 + whole / 2) / whole
 }
@@ -91,6 +91,23 @@ pub(crate) fn breakdown(lines: impl IntoIterator<Item = Taxed>, delivery: Option
         gross: rates.iter().map(|r| r.gross).sum(),
         rates,
     })
+}
+
+/// What of a document has no known rate: the positions of its lines, and whether its delivery has none.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unrated {
+    pub(crate) lines: Vec<usize>,
+    pub(crate) delivery: bool,
+}
+
+/// `None` when every rate that [`breakdown`] needs is known.
+pub(crate) fn unrated(lines: &[Taxed], delivery: Option<Taxed>) -> Option<Unrated> {
+    let of_lines = lines.iter().enumerate().filter(|(_, (rate, _))| rate.is_none());
+    let unrated = Unrated {
+        lines: of_lines.map(|(at, _)| at).collect(),
+        delivery: delivery.is_some_and(|(rate, price)| price > 0 && rate.is_none()),
+    };
+    (unrated.delivery || !unrated.lines.is_empty()).then_some(unrated)
 }
 
 #[cfg(test)]

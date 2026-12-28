@@ -119,6 +119,22 @@ fn the_order_mail_settings_reach_only_the_process_that_hosts_shipping() {
     );
 }
 
+/// store-svc knows where `companies` answers and does not wait for it: only a request for a company asks it.
+#[test]
+fn store_reaches_companies_without_waiting_for_it() {
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &EnvironmentSnapshot::from_values([]));
+        let companies = fleet.service("companies-svc").unwrap().edge_port.unwrap();
+        let store = fleet.service("store-svc").unwrap();
+        assert_eq!(
+            store.env.get("COMPANIES_EDGE_ADDR"),
+            Some(&format!("127.0.0.1:{companies}")),
+            "{flavor:?}"
+        );
+        assert!(store.dependencies.is_empty(), "{flavor:?}");
+    }
+}
+
 /// Alerts can be asked for in a local monolith and in the wishes-svc of the split `Proof` fleet. A shell reaches
 /// the development fleets only, and there only the process that hosts wishes.
 #[test]

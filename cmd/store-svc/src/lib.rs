@@ -1,5 +1,14 @@
 use lifecycle::{Module, ProcessWiring};
 
-pub fn modules(_wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
-    vec![Box::new(metrics::Metrics::new()), Box::new(store::StoreModule::new())]
+pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
+    vec![
+        Box::new(metrics::Metrics::new()),
+        Box::new(store::StoreModule::new()),
+        // Optional: only a request for a company asks this peer, so the store stays ready without it.
+        Box::new(remote::Stub::optional(
+            "companies",
+            wiring.peer_or("companies", "127.0.0.1:9028"),
+            companiesrpc::remote_factories(),
+        )),
+    ]
 }

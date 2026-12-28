@@ -19,10 +19,10 @@ mod policy_opinions;
 mod policy_review_drafts;
 #[path = "policy_review_merging.rs"]
 mod policy_review_merging;
-#[path = "policy_review_suggestions.rs"]
-mod policy_review_suggestions;
 #[path = "policy_review_proposing.rs"]
 mod policy_review_proposing;
+#[path = "policy_review_suggestions.rs"]
+mod policy_review_suggestions;
 #[path = "policy_roadmaps.rs"]
 mod policy_roadmaps;
 #[path = "policy_saved_views.rs"]
@@ -31,6 +31,8 @@ mod policy_saved_views;
 mod policy_shipping_lockers;
 #[path = "policy_shipping_returns.rs"]
 mod policy_shipping_returns;
+#[path = "policy_store_company.rs"]
+mod policy_store_company;
 #[path = "policy_store_families.rs"]
 mod policy_store_families;
 #[path = "policy_store_listing.rs"]
@@ -958,6 +960,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_families::input_policies());
     rows.extend(policy_store_listing::input_policies());
     rows.extend(policy_store_prices::input_policies());
+    rows.extend(policy_store_company::input_policies());
     rows.extend(policy_store_quote::input_policies());
     rows.extend(policy_store_media::input_policies());
     rows.extend(policy_store_refunds::input_policies());
@@ -5283,138 +5286,150 @@ fn store() -> Entry {
             ),
             (
                 Convention::InputByteCaps,
-                Stance::Applies(Fixture::InputByteCaps([vec![
-                    CapCase {
-                        name: "store upsert products source",
-                        cap: storeapi::MAX_SOURCE_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.upsertProducts", "source")],
-                        probe: Arc::new(store::conformance::conformance_upsert_source_rejected),
-                    },
-                    CapCase {
-                        name: "store upsert products external ref",
-                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.upsertProducts", "decls.external_ref")],
-                        probe: Arc::new(store::conformance::conformance_upsert_external_ref_rejected),
-                    },
-                    CapCase {
-                        name: "store upsert products title",
-                        cap: storeapi::MAX_TITLE_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.upsertProducts", "decls.title")],
-                        probe: Arc::new(store::conformance::conformance_upsert_title_rejected),
-                    },
-                    CapCase {
-                        name: "store upsert products description",
-                        cap: storeapi::MAX_DESCRIPTION_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.upsertProducts", "decls.description")],
-                        probe: Arc::new(store::conformance::conformance_upsert_description_rejected),
-                    },
-                    CapCase {
-                        name: "store set stock source",
-                        cap: storeapi::MAX_SOURCE_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.setStock", "source")],
-                        probe: Arc::new(store::conformance::conformance_set_stock_source_rejected),
-                    },
-                    CapCase {
-                        name: "store set stock external ref",
-                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.setStock", "levels.external_ref")],
-                        probe: Arc::new(store::conformance::conformance_set_stock_external_ref_rejected),
-                    },
-                    CapCase {
-                        name: "store retire source",
-                        cap: storeapi::MAX_SOURCE_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.retire", "source")],
-                        probe: Arc::new(store::conformance::conformance_retire_source_rejected),
-                    },
-                    CapCase {
-                        name: "store retire external ref",
-                        cap: storeapi::MAX_EXTERNAL_REF_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.retire", "external_ref")],
-                        probe: Arc::new(store::conformance::conformance_retire_external_ref_rejected),
-                    },
-                    CapCase {
-                        name: "store start checkout idempotency key",
-                        cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.startCheckout", "idempotency_key")],
-                        probe: Arc::new(store::conformance::conformance_checkout_idempotency_key_rejected),
-                    },
-                    CapCase {
-                        name: "store start checkout delivery method",
-                        cap: storeapi::MAX_DELIVERY_KEY_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.startCheckout", "delivery_method")],
-                        probe: Arc::new(store::conformance::conformance_checkout_delivery_method_rejected),
-                    },
-                    CapCase {
-                        name: "store begin payment return url",
-                        cap: storeapi::MAX_RETURN_URL_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.beginPayment", "return_url")],
-                        probe: Arc::new(store::conformance::conformance_begin_payment_return_url_rejected),
-                    },
-                    CapCase {
-                        name: "store report fulfilled fulfiller",
-                        cap: store::conformance::MAX_FULFILLER_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.reportFulfilled", "fulfiller")],
-                        probe: Arc::new(store::conformance::conformance_fulfilled_fulfiller_rejected),
-                    },
-                    CapCase {
-                        name: "store report fulfilled idempotency key",
-                        cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
-                        exact: false,
-                        writer: None,
-                        credential: None,
-                        proves: &[("store.reportFulfilled", "idempotency_key")],
-                        probe: Arc::new(store::conformance::conformance_fulfilled_idempotency_key_rejected),
-                    },
-                    CapCase {
-                        name: "cp.invoke store input value",
-                        cap: store::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
-                        exact: false,
-                        writer: Some("store"),
-                        credential: None,
-                        proves: &[],
-                        probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
-                    },
-                ], policy_store_families::cap_cases(), policy_store_listing::cap_cases(), policy_store_media::cap_cases(), policy_store_prices::cap_cases(), policy_store_quote::cap_cases(), policy_store_refunds::cap_cases()].concat())),
+                Stance::Applies(Fixture::InputByteCaps(
+                    [
+                        vec![
+                            CapCase {
+                                name: "store upsert products source",
+                                cap: storeapi::MAX_SOURCE_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.upsertProducts", "source")],
+                                probe: Arc::new(store::conformance::conformance_upsert_source_rejected),
+                            },
+                            CapCase {
+                                name: "store upsert products external ref",
+                                cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.upsertProducts", "decls.external_ref")],
+                                probe: Arc::new(store::conformance::conformance_upsert_external_ref_rejected),
+                            },
+                            CapCase {
+                                name: "store upsert products title",
+                                cap: storeapi::MAX_TITLE_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.upsertProducts", "decls.title")],
+                                probe: Arc::new(store::conformance::conformance_upsert_title_rejected),
+                            },
+                            CapCase {
+                                name: "store upsert products description",
+                                cap: storeapi::MAX_DESCRIPTION_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.upsertProducts", "decls.description")],
+                                probe: Arc::new(store::conformance::conformance_upsert_description_rejected),
+                            },
+                            CapCase {
+                                name: "store set stock source",
+                                cap: storeapi::MAX_SOURCE_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.setStock", "source")],
+                                probe: Arc::new(store::conformance::conformance_set_stock_source_rejected),
+                            },
+                            CapCase {
+                                name: "store set stock external ref",
+                                cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.setStock", "levels.external_ref")],
+                                probe: Arc::new(store::conformance::conformance_set_stock_external_ref_rejected),
+                            },
+                            CapCase {
+                                name: "store retire source",
+                                cap: storeapi::MAX_SOURCE_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.retire", "source")],
+                                probe: Arc::new(store::conformance::conformance_retire_source_rejected),
+                            },
+                            CapCase {
+                                name: "store retire external ref",
+                                cap: storeapi::MAX_EXTERNAL_REF_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.retire", "external_ref")],
+                                probe: Arc::new(store::conformance::conformance_retire_external_ref_rejected),
+                            },
+                            CapCase {
+                                name: "store start checkout idempotency key",
+                                cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.startCheckout", "idempotency_key")],
+                                probe: Arc::new(store::conformance::conformance_checkout_idempotency_key_rejected),
+                            },
+                            CapCase {
+                                name: "store start checkout delivery method",
+                                cap: storeapi::MAX_DELIVERY_KEY_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.startCheckout", "delivery_method")],
+                                probe: Arc::new(store::conformance::conformance_checkout_delivery_method_rejected),
+                            },
+                            CapCase {
+                                name: "store begin payment return url",
+                                cap: storeapi::MAX_RETURN_URL_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.beginPayment", "return_url")],
+                                probe: Arc::new(store::conformance::conformance_begin_payment_return_url_rejected),
+                            },
+                            CapCase {
+                                name: "store report fulfilled fulfiller",
+                                cap: store::conformance::MAX_FULFILLER_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.reportFulfilled", "fulfiller")],
+                                probe: Arc::new(store::conformance::conformance_fulfilled_fulfiller_rejected),
+                            },
+                            CapCase {
+                                name: "store report fulfilled idempotency key",
+                                cap: storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
+                                exact: false,
+                                writer: None,
+                                credential: None,
+                                proves: &[("store.reportFulfilled", "idempotency_key")],
+                                probe: Arc::new(store::conformance::conformance_fulfilled_idempotency_key_rejected),
+                            },
+                            CapCase {
+                                name: "cp.invoke store input value",
+                                cap: store::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                                exact: false,
+                                writer: Some("store"),
+                                credential: None,
+                                proves: &[],
+                                probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
+                            },
+                        ],
+                        policy_store_company::cap_cases(),
+                        policy_store_families::cap_cases(),
+                        policy_store_listing::cap_cases(),
+                        policy_store_media::cap_cases(),
+                        policy_store_prices::cap_cases(),
+                        policy_store_quote::cap_cases(),
+                        policy_store_refunds::cap_cases(),
+                    ]
+                    .concat(),
+                )),
             ),
             (
                 Convention::InfraOutage503,
-                na("store has no credential verifier; its one remote dependency is Stripe, whose outage the provider classifies as ProviderError::Unavailable and the store answers as 503 (store's stripe tests), and a failed Postgres read or write is a 500"),
+                Stance::Applies(Fixture::InfraOutage503(policy_store_company::outage_cases())),
             ),
             (Convention::ArgonParity, na("store performs no password hashing")),
         ],

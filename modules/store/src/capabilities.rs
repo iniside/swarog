@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage,
-    FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems, Orders,
-    PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer,
-    ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel,
-    Storefront,
+    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CompanyPrice, CompanyQuote, DeliveryMethod,
+    FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage,
+    OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists,
+    PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct,
+    RefundPieces, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -56,6 +56,26 @@ impl Storefront for Service {
         delivery_method: Option<String>,
     ) -> Result<CartQuote, Error> {
         Service::quote_cart(self, lines, code, delivery_method).await
+    }
+
+    async fn company_prices(
+        &self,
+        identity: Identity,
+        company_id: String,
+        product_ids: Vec<String>,
+    ) -> Result<Vec<CompanyPrice>, Error> {
+        Service::company_prices(self, identity, company_id, product_ids).await
+    }
+
+    async fn quote_company_cart(
+        &self,
+        identity: Identity,
+        company_id: String,
+        lines: Vec<CartLine>,
+        code: Option<String>,
+        delivery_method: Option<String>,
+    ) -> Result<CompanyQuote, Error> {
+        Service::quote_company_cart(self, identity, company_id, lines, code, delivery_method).await
     }
 
     async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {

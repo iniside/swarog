@@ -24,13 +24,15 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 #[test]
 fn method_names_are_distinct_across_the_seven_traits() {
     // These methods are asserted here and left out of the count below.
-    const UNCOUNTED: [&str; 8] = [
+    const UNCOUNTED: [&str; 10] = [
         "store.listFamilies",
         "store.getFamily",
         "store.familyCards",
         "store.listDeliveryMethods",
         "store.checkProducts",
         "store.quoteCart",
+        "store.companyPrices",
+        "store.quoteCompanyCart",
         "store.listPaymentProviders",
         "store.cancelOrder",
     ];
@@ -121,6 +123,8 @@ fn only_the_reads_before_an_order_are_public() {
             "/store/payment-providers",
             AuthReq::None,
         ),
+        ("store.companyPrices", "POST", "/store/company/prices", AuthReq::User),
+        ("store.quoteCompanyCart", "POST", "/store/company/quote", AuthReq::User),
         ("store.startCheckout", "POST", "/store/checkout", AuthReq::User),
         ("store.beginPayment", "POST", "/store/orders/{id}/pay", AuthReq::User),
         ("store.myOrders", "POST", "/store/orders/list", AuthReq::User),

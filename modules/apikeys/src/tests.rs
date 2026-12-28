@@ -77,6 +77,9 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("store.checkProducts", "none"),
         ("store.quoteCart", "none"),
         ("store.listPaymentProviders", "none"),
+        ("companies.myCompanies", "user"),
+        ("store.companyPrices", "user"),
+        ("store.quoteCompanyCart", "user"),
         ("store.startCheckout", "user"),
         ("store.beginPayment", "user"),
         ("store.myOrders", "user"),
@@ -211,12 +214,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("wishes.askAlert", STOREFRONT_ONLY),
     ("wishes.stopAlert", STOREFRONT_ONLY),
     ("wishes.stopAlertsByLink", STOREFRONT_ONLY),
-    ("companies.myCompanies", NO_PAGE_YET),
+    ("companies.myCompanies", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
-
-const NO_PAGE_YET: &str = "no page of the shop asks for it, so no dev role but the full one holds it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 
@@ -276,6 +277,8 @@ const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.listDeliveryMethods", STOREFRONT_ONLY),
     ("store.checkProducts", STOREFRONT_ONLY),
     ("store.quoteCart", STOREFRONT_ONLY),
+    ("store.companyPrices", STOREFRONT_ONLY),
+    ("store.quoteCompanyCart", STOREFRONT_ONLY),
     ("store.listPaymentProviders", STOREFRONT_ONLY),
     ("store.cancelOrder", STOREFRONT_ONLY),
 ];
