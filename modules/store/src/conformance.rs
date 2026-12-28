@@ -13,6 +13,7 @@ use storeapi::{
 };
 
 use crate::admin::{StoreAdmin, REFUND};
+use crate::company_approvals::ApprovalRequest;
 use crate::fake::{FakeProvider, FAKE};
 use crate::orders::CheckoutRequest;
 use crate::providers::stripe::StripeProvider;
@@ -353,6 +354,37 @@ pub fn conformance_company_quote_delivery_method_rejected(len: usize) -> bool {
     })
 }
 
+/// Drives one text of `ask_company_approval`, named by its path on the wire, without a `companies`: what passes the
+/// checks is Unavailable.
+#[doc(hidden)]
+pub fn conformance_ask_approval_field_rejected(field: &str, len: usize) -> bool {
+    let mut request = approval_request();
+    match field {
+        "idempotency_key" => request.key = text(len),
+        "delivery_method" => request.delivery_method = Some(text(len)),
+        "note" => request.note = Some(text(len)),
+        other => panic!("no ask_company_approval field {other:?}"),
+    }
+    rejected(|svc| async move {
+        svc.ask_company_approval(Identity::user(PROBE_USER), PROBE_ID.into(), request)
+            .await
+    })
+}
+
+fn approval_request() -> ApprovalRequest {
+    ApprovalRequest {
+        lines: vec![CartLine {
+            product_id: PROBE_ID.into(),
+            quantity: 1,
+        }],
+        key: "k".into(),
+        delivery_method: None,
+        shown_total: 1,
+        code: None,
+        note: None,
+    }
+}
+
 struct UnavailableCompanies;
 
 #[async_trait::async_trait]
@@ -400,6 +432,23 @@ pub async fn conformance_company_orders_outage() -> Result<(), Error> {
         .company_orders(who, PROBE_ID.into(), String::new(), 0)
         .await;
     asked.map(|_| ())
+}
+
+/// A request for approval and the reads of one's own over the same `companies`: an error, never "may not buy".
+#[doc(hidden)]
+pub async fn conformance_company_approvals_outage() -> Result<(), Error> {
+    let who = || Identity::user(PROBE_USER);
+    let svc = without_companies();
+    let listed = svc.my_company_approvals(who(), PROBE_ID.into(), String::new(), 0);
+    let one = svc.my_company_approval(who(), PROBE_ID.into(), PROBE_ID.into());
+    let asked = svc.ask_company_approval(who(), PROBE_ID.into(), approval_request());
+    for answer in [listed.await.map(|_| ()), one.await.map(|_| ())] {
+        match answer {
+            Err(e) if e.status == Status::Unavailable => {}
+            other => return other,
+        }
+    }
+    asked.await.map(|_| ())
 }
 
 #[doc(hidden)]

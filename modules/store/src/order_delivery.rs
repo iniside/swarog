@@ -63,9 +63,9 @@ type ChosenRow = (
 );
 
 pub(crate) struct OrderDelivery {
-    method: DeliveryMethod,
-    name_pl: String,
-    name_en: String,
+    pub(crate) method: DeliveryMethod,
+    pub(crate) name_pl: String,
+    pub(crate) name_en: String,
     erp_ref: Option<String>,
     pub(crate) vat_rate_bp: Option<i32>,
 }

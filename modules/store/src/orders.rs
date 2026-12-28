@@ -1,4 +1,3 @@
-use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use bus::AnyTx;
@@ -7,13 +6,15 @@ use opsapi::{Error, Identity};
 use sqlx::types::Json;
 use sqlx::PgConnection;
 use storeapi::{
-    AttentionReason, CartLine, Order, StockLevel, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING,
-    CHECKOUT_TOTAL_CHANGED, MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
+    AttentionReason, CartLine, Order, StockLevel, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING, MAX_CART_LINES,
+    MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
 };
 use storeevents::RefundReason;
 
+use crate::cart_products::{self, check_shown, product_ids, CartProduct, OrderableCart};
 use crate::cart_rule::{PaidPieces, PricedCart};
-use crate::catalog::{is_uuid_text, on_sale, LOCK_EXISTING_SQL};
+use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
+use crate::company_obstacle::Obstacle;
 use crate::delivery::check_key;
 use crate::order_company;
 use crate::order_delivery;
@@ -25,7 +26,7 @@ use crate::payment_methods::Method;
 use crate::payments::VerifiedReversal;
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_codes::code_of;
-use crate::promo_rule::{list_total, ListLine, Refusal};
+use crate::promo_rule::{list_total, Refusal};
 use crate::service::{caller, internal, Service};
 use crate::short_orders::{mark_below_committed_on, mark_order_on};
 use crate::stock::check_levels;
@@ -66,14 +67,6 @@ pub enum PaidOutcome {
     Mismatch,
     Unchanged,
 }
-
-const LOCK_CART_SQL: &str = concat!(
-    "SELECT p.id, p.source, p.kind, p.external_ref, p.title, o.price, o.currency, ",
-    on_sale!(),
-    ", d.vat_rate_bp FROM store.products p JOIN store.offers o ON o.product_id = p.id \
-       LEFT JOIN store.product_details d ON d.product_id = p.id \
-      WHERE p.id = ANY ($1) ORDER BY p.id FOR NO KEY UPDATE OF p"
-);
 
 const REPLAY_SQL: &str = "SELECT id FROM store.orders WHERE user_id = $1 AND idempotency_key = $2";
 
@@ -216,7 +209,14 @@ type PaidRow = (
     Option<String>,
 );
 
-type CartRow = (String, String, String, String, String, i64, String, bool, Option<i32>);
+pub(crate) fn check_idempotency_key(key: &str) -> Result<(), Error> {
+    if key.is_empty() || key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err(Error::invalid(format!(
+            "idempotency_key must be 1..={MAX_IDEMPOTENCY_KEY_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
 
 fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
     let CheckoutRequest {
@@ -227,11 +227,7 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         code,
         company_id,
     } = request;
-    if idempotency_key.is_empty() || idempotency_key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(Error::invalid(format!(
-            "idempotency_key must be 1..={MAX_IDEMPOTENCY_KEY_BYTES} bytes"
-        )));
-    }
+    check_idempotency_key(idempotency_key)?;
     check_lines(lines)?;
     delivery_method.as_deref().map_or(Ok(()), check_key)?;
     if (code.is_some() || company_id.is_some()) && shown_total.is_none() {
@@ -243,7 +239,7 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
 }
 
 /// The products in turn with their quantities, neighbouring lines of one product taken together.
-fn folded<'a>(lines: impl Iterator<Item = (&'a str, i64)>) -> Vec<(&'a str, i64)> {
+pub(crate) fn folded<'a>(lines: impl Iterator<Item = (&'a str, i64)>) -> Vec<(&'a str, i64)> {
     let mut folded: Vec<(&str, i64)> = Vec::new();
     for (product_id, quantity) in lines {
         match folded.last_mut() {
@@ -610,17 +606,8 @@ impl Service {
         company: Option<&Company>,
     ) -> Result<Option<String>, Error> {
         let lines = &request.lines;
-        let ids: Vec<String> = lines
-            .iter()
-            .map(|l| l.product_id.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let rows: Vec<CartRow> = sqlx::query_as(LOCK_CART_SQL)
-            .bind(&ids)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(internal)?;
+        let ids = product_ids(lines);
+        let products = cart_products::lock_on(conn, &ids).await?;
         // The same request may have committed while this one waited for the products: its order answers, not
         // a refusal from what changed since.
         let (used, Json(in_force)): (bool, Json<InForceJson>) = sqlx::query_as(KEY_AND_SETS_SQL)
@@ -633,45 +620,24 @@ impl Service {
         if used {
             return Ok(None);
         }
-        let by_id: HashMap<&str, &CartRow> = rows.iter().map(|r| (r.0.as_str(), r)).collect();
-        if let Some(l) = lines.iter().find(|l| !by_id.contains_key(l.product_id.as_str())) {
-            return Err(Error::not_found(format!("no such product {}", l.product_id)));
-        }
-        if rows.iter().map(|r| r.1.as_str()).collect::<BTreeSet<_>>().len() > 1 {
-            return Err(Error::invalid("a cart holds products of one source only"));
-        }
-        if rows.iter().map(|r| r.6.as_str()).collect::<BTreeSet<_>>().len() > 1 {
-            return Err(Error::invalid("a cart's offers must share one currency"));
-        }
-        if let Some(r) = rows.iter().find(|r| !r.7) {
-            return Err(Error::conflict(format!("product {} is off sale", r.0)));
-        }
-        let source = &rows[0].1;
-        let currency = &rows[0].6;
-        let line_rows: Vec<&CartRow> = lines.iter().map(|l| by_id[l.product_id.as_str()]).collect();
-        let listed: Vec<ListLine<'_>> = line_rows
-            .iter()
-            .zip(lines)
-            .map(|(row, line)| ListLine {
-                product_id: &row.0,
-                quantity: line.quantity,
-                list_price: row.5,
-            })
-            .collect();
+        let cart = OrderableCart::of(lines, &products)?;
+        let (source, currency, listed) = (cart.source, cart.currency, &cart.listed);
         let method = request.delivery_method.as_deref();
         let delivery = order_delivery::choose_on(conn, method, currency).await?;
         let sets;
         let (priced, delivery_price, code): (PricedCart<'_>, i64, _) = match company {
             Some(company) => {
-                let rates: Vec<Option<i32>> = line_rows.iter().map(|r| r.8).collect();
                 let has_code = request.code.is_some();
-                let (priced, delivery_price) = self
-                    .price_for_company_on(conn, company, currency, &listed, &rates, delivery.as_ref(), has_code)
+                let priced = self
+                    .price_for_company_on(conn, company, &cart, delivery.as_ref(), has_code)
                     .await?;
-                (priced, delivery_price, None)
+                if let Some(limit) = priced.over_limit {
+                    return Err(Obstacle::OverLimit(limit).into_error());
+                }
+                (priced.cart, priced.delivery, None)
             }
             None => {
-                let sum = list_total(&listed);
+                let sum = list_total(listed);
                 let delivery_price = delivery.as_ref().map_or(0, |d| d.price_for(sum));
                 sets = InForce::try_from(in_force)?;
                 let code = match &request.code {
@@ -681,7 +647,7 @@ impl Service {
                         Some(code.map_err(Refusal::into_error)?)
                     }
                 };
-                let priced = self.price_cart(&listed, currency, &sets, code.as_ref(), Some(delivery_price));
+                let priced = self.price_cart(listed, currency, &sets, code.as_ref(), Some(delivery_price));
                 (priced, delivery_price, code)
             }
         };
@@ -689,11 +655,7 @@ impl Service {
             return Err(refusal.into_error());
         }
         let total = priced.products_total + delivery_price;
-        if request.shown_total.is_some_and(|shown| shown != total) {
-            return Err(Error::conflict(format!(
-                "{CHECKOUT_TOTAL_CHANGED}: the total is not the one the customer was shown"
-            )));
-        }
+        check_shown(request.shown_total, total)?;
         let id: Option<String> = sqlx::query_scalar(INSERT_ORDER_SQL)
             .bind(user)
             .bind(&request.key)
@@ -709,20 +671,20 @@ impl Service {
         };
         order_number::assign_on(conn, &id, order_number::random_number).await?;
         self.reserve_on(conn, &id, lines, CHECKOUT_TTL).await?;
-        let of_lines = line_rows.iter().zip(&priced.lines);
-        let (made_rows, made): (Vec<&CartRow>, Vec<&PaidPieces>) = of_lines
+        let of_lines = cart.rows.iter().zip(&priced.lines);
+        let (made_rows, made): (Vec<&CartProduct>, Vec<&PaidPieces>) = of_lines
             .flat_map(|(row, pieces)| pieces.iter().map(move |p| (*row, p)))
             .unzip();
         sqlx::query(INSERT_LINES_SQL)
             .bind(&id)
             .bind((0..made.len() as i32).collect::<Vec<_>>())
-            .bind(made_rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>())
-            .bind(made_rows.iter().map(|r| r.2.as_str()).collect::<Vec<_>>())
-            .bind(made_rows.iter().map(|r| r.3.as_str()).collect::<Vec<_>>())
-            .bind(made_rows.iter().map(|r| r.4.as_str()).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.external_ref.as_str()).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>())
             .bind(made.iter().map(|p| p.pieces.quantity).collect::<Vec<_>>())
             .bind(made.iter().map(|p| p.unit_price).collect::<Vec<_>>())
-            .bind(made_rows.iter().map(|r| r.8).collect::<Vec<_>>())
+            .bind(made_rows.iter().map(|r| r.vat_rate_bp).collect::<Vec<_>>())
             .execute(&mut *conn)
             .await
             .map_err(internal)?;

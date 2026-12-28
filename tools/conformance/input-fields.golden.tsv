@@ -571,6 +571,12 @@ storage.put	acl	external
 storage.put	collection	external
 storage.put	key	external
 storage.put	value	external
+store.askCompanyApproval	code	external
+store.askCompanyApproval	company_id	external
+store.askCompanyApproval	delivery_method	external
+store.askCompanyApproval	idempotency_key	external
+store.askCompanyApproval	lines.product_id	external
+store.askCompanyApproval	note	external
 store.askPartialRefund	key	wire
 store.askPartialRefund	order_id	wire
 store.beginPayment	method	external
@@ -606,6 +612,10 @@ store.listFamilies	filter.currency	external
 store.listFamilies	query	external
 store.listFamilies	sort	external
 store.listProducts	cursor	external
+store.myCompanyApproval	approval_id	external
+store.myCompanyApproval	company_id	external
+store.myCompanyApprovals	company_id	external
+store.myCompanyApprovals	cursor	external
 store.myOrders	cursor	external
 store.orderOwner	order_id	wire
 store.productsByCode	codes	external

@@ -13,6 +13,7 @@
 mod admin;
 mod capabilities;
 mod card_words;
+mod cart_products;
 mod cart_rule;
 mod catalog;
 #[cfg_attr(
@@ -21,6 +22,9 @@ mod catalog;
 )]
 mod code_with_sets;
 mod codes;
+mod company_approval_read;
+mod company_approval_tables;
+mod company_approvals;
 mod company_checkout;
 mod company_obstacle;
 mod company_orders;
@@ -511,6 +515,8 @@ impl Module for StoreModule {
             .sql(code_with_sets::CODE_WITH_SETS_FUNCTIONS_DDL)
             .sql(order_choices::ORDER_CHOICES_TABLES_DDL)
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
+            .sql(company_approval_tables::APPROVAL_TABLES_DDL)
+            .sql(company_approval_tables::APPROVAL_FUNCTIONS_DDL)
             .index(codes::CODE_INDEX, codes::CODE_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
@@ -576,6 +582,15 @@ impl Module for StoreModule {
             .index(
                 "store.order_companies_company_idx",
                 "CREATE INDEX order_companies_company_idx ON store.order_companies (company_id, order_id)",
+            )
+            .index(
+                "store.company_approvals_buyer_idx",
+                "CREATE INDEX company_approvals_buyer_idx ON store.company_approvals \
+                 (company_id, user_id, created_at DESC, id DESC)",
+            )
+            .index(
+                "store.company_approval_orders_approval_idx",
+                "CREATE INDEX company_approval_orders_approval_idx ON store.company_approval_orders (approval_id)",
             )
             .index(
                 "store.payment_jobs_due_idx",

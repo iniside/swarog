@@ -285,6 +285,29 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
   those of the delivery methods and the one the limit has now. Managers and accountants find the orders of the company there too, and the
   cart and the checkout tell a buyer over the limit the limit, the net amount and what to do.
 
+### Requests for approval
+
+A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). So far
+a request can be sent and read by the buyer; nothing decides about one or orders with it yet, and the live shop has no page for it.
+
+| Call | Operation |
+|---|---|
+| `POST /store/companies/{company_id}/my-approvals` with `lines`, `idempotency_key`, `delivery_method`, `shown_total` and optional `note`; answers 201 with the request | `store.askCompanyApproval` |
+| `POST /store/companies/{company_id}/my-approvals/list` with `cursor` and `limit`: the caller's own, newest first | `store.myCompanyApprovals` |
+| `GET /store/companies/{company_id}/my-approvals/{id}`: one of them | `store.myCompanyApproval` |
+
+- **What it keeps.** The lines with title, quantity and price, the delivery, the net and gross total, the limit of that moment and the note
+  (1000 bytes). No address, phone or email. It holds no goods, and stock is not looked at.
+- **Refusals** are those of the checkout, from the same code (`modules/store/src/cart_products.rs`, `modules/store/src/company_checkout.rs`), but for
+  the limit and the stock. Two are its own: `company_approval_not_needed` (409) for a cart the caller may order, and `company_approvals_full` (409)
+  from the eleventh open request of a buyer for a company. A key used with other contents is `key_used` (409).
+- **How it stands** is `waiting`, `changes_wanted`, `approved`, `ordered`, `rejected`, `withdrawn` or `expired`. A request waits 14 days. Running out is read from the
+  time (`store.company_approval_standing`), and an approval counts as ordered while an order made with it is not cancelled.
+- `companies` is asked at every call, a repeated key included: somebody who may not buy for the company any more gets `company_not_allowed` (403)
+  also for their own requests, and `company_no_answer` (503) means that it is not known now.
+- **Tables.** `store.company_approvals` has the state, `store.company_approval_revisions` with `store.company_approval_lines` each content that was sent with its key
+  and what was decided about it, and `store.company_approval_orders` the orders made with a request.
+
 ### The company of an order
 
 - `store.order_companies` keeps the company's id, name, VAT number and address as they were when the order was made
@@ -1223,6 +1246,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart`, `store.productsByCode` |
   | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation`, `companies.lookAtInvitation`, `companies.acceptInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
+  | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -1235,7 +1259,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people and the two for its orders once every companies process does too.
+  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people the two for its orders and the three for approvals once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

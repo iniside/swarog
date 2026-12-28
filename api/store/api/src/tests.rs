@@ -24,7 +24,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 #[test]
 fn method_names_are_distinct_across_the_seven_traits() {
     // These methods are asserted here and left out of the count below.
-    const UNCOUNTED: [&str; 13] = [
+    const UNCOUNTED: [&str; 16] = [
         "store.listFamilies",
         "store.getFamily",
         "store.familyCards",
@@ -36,6 +36,9 @@ fn method_names_are_distinct_across_the_seven_traits() {
         "store.quoteCompanyCart",
         "store.companyOrders",
         "store.companyOrder",
+        "store.askCompanyApproval",
+        "store.myCompanyApprovals",
+        "store.myCompanyApproval",
         "store.listPaymentProviders",
         "store.cancelOrder",
     ];
@@ -143,6 +146,24 @@ fn only_the_reads_before_an_order_are_public() {
             "store.companyOrder",
             "GET",
             "/store/companies/{company_id}/orders/{id}",
+            AuthReq::User,
+        ),
+        (
+            "store.askCompanyApproval",
+            "POST",
+            "/store/companies/{company_id}/my-approvals",
+            AuthReq::User,
+        ),
+        (
+            "store.myCompanyApprovals",
+            "POST",
+            "/store/companies/{company_id}/my-approvals/list",
+            AuthReq::User,
+        ),
+        (
+            "store.myCompanyApproval",
+            "GET",
+            "/store/companies/{company_id}/my-approvals/{id}",
             AuthReq::User,
         ),
         ("store.cancelOrder", "POST", "/store/orders/{id}/cancel", AuthReq::User),
@@ -985,6 +1006,7 @@ fn paged_reads_take_cursor_and_limit_from_the_body() {
         ("store.listFamilies", &["filter", "sort", "query", "facets"][..]),
         ("store.myOrders", &[][..]),
         ("store.companyOrders", &["company_id"][..]),
+        ("store.myCompanyApprovals", &["company_id"][..]),
     ] {
         let op = storefront_rpc::describe()
             .ops

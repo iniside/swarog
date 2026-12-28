@@ -25,6 +25,7 @@ macro_rules! ts {
         )
     };
 }
+pub(crate) use ts;
 
 // `payable_until` is told only while `begin_payment` would take the order. The refund job is matched by
 // the payment that paid the order: the refund of a mismatched payment is a job of the same order. The sets

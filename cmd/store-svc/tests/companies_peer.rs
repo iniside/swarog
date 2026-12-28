@@ -8,7 +8,8 @@ use lifecycle::{Context, ProcessWiring};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
     CartLine, CatalogFeed, CompanyOrderPage, CompanyPrice, Offer, PriceSource, ProductDecl, ProductKind, ProductTexts,
-    Storefront, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_ORDERS_NOT_ALLOWED, COMPANY_OVER_LIMIT,
+    Storefront, COMPANY_APPROVAL_NOT_NEEDED, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_ORDERS_NOT_ALLOWED,
+    COMPANY_OVER_LIMIT,
 };
 
 const COMPANY: &str = "00000000-0000-4000-8000-00000000c001";
@@ -182,6 +183,14 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
     let store = ctx
         .registry()
         .require::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY);
+    let ask = |user: &str, shown_total| {
+        let line = CartLine {
+            product_id: product_id.clone(),
+            quantity: 1,
+        };
+        let (who, company) = (Identity::user(user), COMPANY.into());
+        store.ask_company_approval(who, company, vec![line], "k".into(), None, shown_total, None, None)
+    };
     let quote = |user: &str| {
         let line = CartLine {
             product_id: product_id.clone(),
@@ -197,6 +206,13 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
     assert_eq!(obstacle.reason, COMPANY_OVER_LIMIT);
     assert_eq!((limit.amount, limit.currency.as_str()), (999, "PLN"));
     assert_eq!(quote("mary").await.unwrap().obstacle, None);
+
+    let sent = ask("anna", 1_230).await.unwrap();
+    assert_eq!((sent.limit.amount, sent.net_total), (999, 1_000));
+    let mine = store.my_company_approvals(Identity::user("anna"), COMPANY.into(), String::new(), 0);
+    assert_eq!(mine.await.unwrap().items, [sent]);
+    assert_refused(ask("mary", 1_230).await, Status::Conflict, COMPANY_APPROVAL_NOT_NEEDED);
+    assert_refused(ask("bob", 1_230).await, Status::Forbidden, COMPANY_NOT_ALLOWED);
 
     pool.close().await;
     sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))

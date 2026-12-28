@@ -7,9 +7,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyOrder, CompanyOrderPage, CompanyPrice,
-    CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order,
-    OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage, CompanyOrder,
+    CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort,
+    FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
+    ReceivedProduct, Storefront,
 };
 
 pub const LAMP: &str = "00000000-0000-4000-8000-0000000000a1";
@@ -204,6 +205,39 @@ impl Storefront for OneFamily {
         _company_id: String,
         _order_id: String,
     ) -> Result<CompanyOrder, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn ask_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: i64,
+        _code: Option<String>,
+        _note: Option<String>,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn my_company_approvals(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<CompanyApprovalPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn my_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+    ) -> Result<CompanyApproval, Error> {
         unreachable!("no list asks this")
     }
 

@@ -29,7 +29,7 @@ impl Shop {
         &self.w.svc
     }
 
-    async fn add(&self, settings: &MethodSettings) -> String {
+    pub(crate) async fn add(&self, settings: &MethodSettings) -> String {
         let key = unique("t-");
         self.save(&key, None, settings).await;
         key

@@ -19,7 +19,7 @@ use crate::product_sets::tests as sets;
 use crate::vat::tests::Kit;
 
 /// A shop whose courier has a rate, and the `companies` it asks. `COMPANY` has the list "7".
-async fn setup() -> Option<(Kit, Arc<Companies>)> {
+pub(crate) async fn setup() -> Option<(Kit, Arc<Companies>)> {
     let k = Kit::new().await?;
     let companies = Arc::new(Companies::default());
     let _ = k.s.svc().companies.set(companies.clone());
@@ -28,19 +28,19 @@ async fn setup() -> Option<(Kit, Arc<Companies>)> {
     Some((k, companies))
 }
 
-fn anna() -> Identity {
+pub(crate) fn anna() -> Identity {
     Identity::user(BUYER)
 }
 
 impl Kit {
-    fn for_company(&self, lines: &[CartLine], shown_total: i64) -> CheckoutRequest {
+    pub(crate) fn for_company(&self, lines: &[CartLine], shown_total: i64) -> CheckoutRequest {
         CheckoutRequest {
             company_id: Some(COMPANY.into()),
             ..cart(lines, None, Some(&self.s.courier), shown_total)
         }
     }
 
-    async fn company_quote(&self, lines: &[CartLine]) -> CompanyQuote {
+    pub(crate) async fn company_quote(&self, lines: &[CartLine]) -> CompanyQuote {
         let method = Some(self.s.courier.clone());
         let quoted = self
             .s
@@ -49,12 +49,12 @@ impl Kit {
         quoted.await.unwrap()
     }
 
-    async fn press(&self, request: &CheckoutRequest) -> Result<Order, Error> {
+    pub(crate) async fn press(&self, request: &CheckoutRequest) -> Result<Order, Error> {
         self.s.svc().checkout(anna(), request.clone()).await
     }
 
     /// The orders of `BUYER` and the pieces held for them.
-    async fn made(&self) -> (i64, i64) {
+    pub(crate) async fn made(&self) -> (i64, i64) {
         sqlx::query_as(
             "SELECT count(*), COALESCE((SELECT sum(r.quantity) FROM store.reservations r), 0)::bigint \
                FROM store.orders WHERE user_id = $1",

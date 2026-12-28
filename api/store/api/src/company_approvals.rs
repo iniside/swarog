@@ -1,0 +1,112 @@
+//! A buyer's request that a manager approves an order over their limit.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{CompanyOrderLimit, OrderDelivery};
+
+/// The word of a request refused with `Status::Conflict` because the caller may order this cart without an approval.
+pub const COMPANY_APPROVAL_NOT_NEEDED: &str = "company_approval_not_needed";
+/// The word of a request refused with `Status::Conflict` because the caller has `MAX_OPEN_APPROVALS` open ones for the
+/// company.
+pub const COMPANY_APPROVALS_FULL: &str = "company_approvals_full";
+
+/// Most open requests of one buyer for one company. Open is one that waits, one a manager wants changed, and an
+/// approved one that was not ordered, each until its `CompanyApproval::expires_at`.
+pub const MAX_OPEN_APPROVALS: i64 = 10;
+/// Byte cap on the note of the buyer and on the comment of a decision.
+pub const MAX_APPROVAL_TEXT_BYTES: usize = 1000;
+
+/// How a request stands now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Waiting,
+    ChangesWanted,
+    Approved,
+    /// Approved, and an order was made with it that is not cancelled.
+    Ordered,
+    Rejected,
+    /// Taken back by the buyer.
+    Withdrawn,
+    /// Nobody acted on it in time: no manager, or no buyer after an answer.
+    Expired,
+}
+
+/// What a manager said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalVerdict {
+    Approved,
+    Rejected,
+    ChangesWanted,
+}
+
+/// What a manager decided about the revision a request is at. `decided_by` is their account, which may have left the
+/// company or be deleted since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalDecision {
+    pub verdict: ApprovalVerdict,
+    pub decided_by: String,
+    pub decided_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// A line of a request, at the price the company had when it was sent. `unit_price` is gross; `net_price` and
+/// `net_total` are the net amounts of it and of that times `quantity`, each rounded on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalLine {
+    pub product_id: String,
+    pub title: String,
+    pub quantity: i64,
+    pub unit_price: i64,
+    pub net_price: i64,
+    pub net_total: i64,
+}
+
+/// A request that a manager of the company approves an order over the limit of the buyer. It holds no goods and no
+/// price: both are checked again when the buyer orders.
+///
+/// Amounts are in minor units of `currency` and gross unless named net. `total` and `net_total` include the
+/// delivery, which is absent only while the store offers none in the currency. `limit` is that of the buyer when they
+/// sent it and may be in another currency.
+///
+/// `revision` starts at 1 and counts the contents sent: the lines, the amounts, `limit`, `note` and `asked_at` are
+/// those of this revision, and so is `decision`, absent while there is none. `created_at` is when the first one was
+/// sent. `expires_at` is until when it waits, or until when an approval is good; for an `Expired` one it is past, and
+/// a request that is rejected, withdrawn or ordered has none. `order_id` is the order of an `Ordered` one. Every
+/// time is RFC 3339.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyApproval {
+    pub id: String,
+    pub company_id: String,
+    /// The buyer.
+    pub user_id: String,
+    pub state: ApprovalState,
+    pub revision: i64,
+    pub currency: String,
+    pub lines: Vec<ApprovalLine>,
+    pub products_total: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<OrderDelivery>,
+    pub total: i64,
+    pub net_total: i64,
+    pub limit: CompanyOrderLimit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at: String,
+    pub asked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ApprovalDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+}
+
+/// One page of requests. `next_cursor` is opaque and empty on the last page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyApprovalPage {
+    pub items: Vec<CompanyApproval>,
+    pub next_cursor: String,
+}
