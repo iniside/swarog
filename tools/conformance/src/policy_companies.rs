@@ -14,6 +14,14 @@ const IDS_BASIS: &str = "companies::reads::names_of refuses a list over companie
 
 const PEOPLE_ID_RATIONALE: &str = "an opaque uuid: companies::service::uuid_key admits only the 36-byte hyphenated hex shape and the op answers NotFound, as for a company the caller is not in, for anything else before any statement; a bound parameter, never stored or echoed";
 
+const PERSON_ID_RATIONALE: &str = "an opaque uuid: companies::manager::keys admits only what companies::service::uuid_key does and answers NotFound, as for somebody who is not in the company, for anything else before any statement; a bound parameter that a change stores only beside a row of companies.buyers or companies.accountants with that very id, never echoed";
+
+const ROLE_RATIONALE: &str = "a closed vocabulary, not free text: serde admits only the variants of companiesapi::CompanyRole and the op answers Invalid for anything else before any statement; stored as which table holds the person";
+
+const CURRENCY_RATIONALE: &str = "a fixed shape: companies::manager::check_limit admits only three ASCII uppercase letters and the op answers Invalid, without repeating the text, for anything else before any statement";
+
+const NAME_BASIS: &str = "companies::manager::check_name trims the name and refuses one over companiesapi::MAX_PERSON_NAME_BYTES as the first statement of Service::set_person, before any SQL. The \"companies person name\" CapCase drives Buyer::set_person_name ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
 /// The input policy of the companies operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |method: &str, field: &str, rationale| {
@@ -24,13 +32,18 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         };
         (key, InputPolicy::Opaque { rationale })
     };
-    let people_id = InputKey {
-        wire_method: "companies.companyPeople".to_owned(),
-        wire_field_name: "company_id".to_owned(),
-        exposure: Exposure::External,
+    let external = |method: &str, field: &str, policy| {
+        let key = InputKey {
+            wire_method: method.to_owned(),
+            wire_field_name: field.to_owned(),
+            exposure: Exposure::External,
+        };
+        (key, policy)
     };
-    let people_id_policy = InputPolicy::Opaque {
-        rationale: PEOPLE_ID_RATIONALE,
+    let opaque = |rationale| InputPolicy::Opaque { rationale };
+    let name_policy = InputPolicy::Validated {
+        cap: companiesapi::MAX_PERSON_NAME_BYTES,
+        basis: NAME_BASIS,
     };
     let ids = InputKey {
         wire_method: "companies.companyNames".to_owned(),
@@ -41,15 +54,29 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         cap: companiesapi::MAX_COMPANY_IDS,
         basis: IDS_BASIS,
     };
-    vec![
+    let mut rows = vec![
         row("companies.companyByNumber", "tax_number", NUMBER_RATIONALE),
         row("companies.companyForBuyer", "company_id", ID_RATIONALE),
         row("companies.companyForBuyer", "user_id", ID_RATIONALE),
         row("companies.companyRole", "company_id", ID_RATIONALE),
         row("companies.companyRole", "user_id", ID_RATIONALE),
         (ids, ids_policy),
-        (people_id, people_id_policy),
-    ]
+        external("companies.companyPeople", "company_id", opaque(PEOPLE_ID_RATIONALE)),
+        external("companies.setPersonLimit", "limit.currency", opaque(CURRENCY_RATIONALE)),
+        external("companies.setPersonName", "name", name_policy),
+        external("companies.setPersonRole", "role", opaque(ROLE_RATIONALE)),
+    ];
+    for method in [
+        "companies.clearPersonLimit",
+        "companies.removePerson",
+        "companies.setPersonLimit",
+        "companies.setPersonName",
+        "companies.setPersonRole",
+    ] {
+        rows.push(external(method, "company_id", opaque(PEOPLE_ID_RATIONALE)));
+        rows.push(external(method, "user_id", opaque(PERSON_ID_RATIONALE)));
+    }
+    rows
 }
 
 fn outage(answer: Result<(), opsapi::Error>) -> OutageClass {
@@ -76,6 +103,15 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("companies.companyNames", "company_ids")],
                         probe: Arc::new(companies::conformance::conformance_company_ids_rejected),
+                    },
+                    CapCase {
+                        name: "companies person name",
+                        cap: companiesapi::MAX_PERSON_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("companies.setPersonName", "name")],
+                        probe: Arc::new(companies::conformance::conformance_person_name_rejected),
                     },
                     CapCase {
                         name: "companies form name",

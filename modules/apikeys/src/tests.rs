@@ -80,6 +80,11 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("companies.myCompanies", "user"),
         ("companies.myMemberships", "user"),
         ("companies.companyPeople", "user"),
+        ("companies.setPersonRole", "user"),
+        ("companies.setPersonName", "user"),
+        ("companies.setPersonLimit", "user"),
+        ("companies.clearPersonLimit", "user"),
+        ("companies.removePerson", "user"),
         ("store.companyPrices", "user"),
         ("store.quoteCompanyCart", "user"),
         ("store.startCheckout", "user"),
@@ -219,6 +224,11 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("companies.myCompanies", STOREFRONT_ONLY),
     ("companies.myMemberships", STOREFRONT_ONLY),
     ("companies.companyPeople", STOREFRONT_ONLY),
+    ("companies.setPersonRole", STOREFRONT_ONLY),
+    ("companies.setPersonName", STOREFRONT_ONLY),
+    ("companies.setPersonLimit", STOREFRONT_ONLY),
+    ("companies.clearPersonLimit", STOREFRONT_ONLY),
+    ("companies.removePerson", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

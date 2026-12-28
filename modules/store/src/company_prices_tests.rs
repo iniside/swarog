@@ -28,6 +28,7 @@ fn bistro() -> Company {
             city: "Warszawa".into(),
             country: "PL".into(),
         },
+        ..Company::default()
     }
 }
 

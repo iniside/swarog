@@ -2,7 +2,7 @@
 //! `accounts`, which knows whether an account exists.
 //!
 //! `Buyer` tells a customer the companies they may buy for (`reads`), all companies they are in with their role, and
-//! the people of one (`people`). `CompanyDirectory` tells other modules whether a user may buy for a company, what
+//! the people of one (`people`), and lets a manager change them (`manager`). `CompanyDirectory` tells other modules whether a user may buy for a company, what
 //! they are in it and which company has a VAT number. The operator makes and changes companies and says who buys for
 //! them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
 //! companies (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
@@ -10,6 +10,7 @@
 mod admin;
 #[doc(hidden)]
 pub mod conformance;
+mod manager;
 mod operator;
 mod people;
 mod purge;

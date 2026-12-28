@@ -59,7 +59,7 @@ pub(crate) async fn companies(pool: &PgPool) -> (Arc<Service>, Arc<FakeAccounts>
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 3);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 8);
     (m.svc(), accounts)
 }
 

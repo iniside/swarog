@@ -4,9 +4,12 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use companiesapi::{
     Buyer, Company, CompanyDirectory, CompanyName, CompanyPeople, CompanyRole, FoundCompany, Memberships, MyCompanies,
+    OrderLimit,
 };
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
+
+use crate::manager::caller;
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
@@ -40,6 +43,51 @@ impl Buyer for Service {
 
     async fn company_people(&self, identity: Identity, company_id: String) -> Result<CompanyPeople, Error> {
         self.read_people(&identity, &company_id).await
+    }
+
+    async fn set_person_role(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        role: Option<CompanyRole>,
+    ) -> Result<(), Error> {
+        let by = caller(&identity)?;
+        let role = role.ok_or_else(|| Error::invalid("role is required"))?;
+        self.set_person(&company_id, &user_id, Some(role), None, Some(by)).await
+    }
+
+    async fn set_person_name(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        name: Option<String>,
+    ) -> Result<(), Error> {
+        let by = caller(&identity)?;
+        let name = name.ok_or_else(|| Error::invalid("name is required"))?;
+        self.set_person(&company_id, &user_id, None, Some(&name), Some(by))
+            .await
+    }
+
+    async fn set_person_limit(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        limit: OrderLimit,
+    ) -> Result<(), Error> {
+        let by = caller(&identity)?;
+        self.set_limit(&company_id, &user_id, Some(&limit), Some(by)).await
+    }
+
+    async fn clear_person_limit(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error> {
+        self.set_limit(&company_id, &user_id, None, Some(caller(&identity)?))
+            .await
+    }
+
+    async fn remove_person(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error> {
+        self.take_out(&company_id, &user_id, Some(caller(&identity)?)).await
     }
 }
 

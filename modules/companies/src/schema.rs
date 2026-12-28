@@ -18,10 +18,15 @@
 //! - `buyers`: the accounts that may buy for a company, in every version of every process.
 //! - `managers`: the buyers who are managers. A row, as one of `buyer_names`, goes with the row of `buyers`.
 //! - `buyer_names`: the name of a buyer inside the company, for those who were given one.
+//! - `buyer_limits`: the most a buyer may spend on one order, net. It counts only for a buyer who is no manager
+//!   (`companies.limits`), and `companies.set_person` deletes it when one becomes a manager.
 //! - `accountants`: the accounts that see a company and may not buy for it. An older process may add one of them as a
 //!   buyer; then the row of `buyers` counts (`companies.people`).
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock with the deletion of its rows
 //!   and checked under that lock before one is added.
+//!
+//! A writer changes a role or a name through `companies.set_person`, which clears what the new role may not keep;
+//! `companies.change_person` alone leaves the limit.
 //!
 //! `companies.people` decides who is in which company as what. Under the locks a writer counts by it the companies of
 //! an account (`companiesapi::MAX_COMPANIES_PER_BUYER`) and the people of a company
@@ -73,6 +78,16 @@ CREATE TABLE IF NOT EXISTS companies.buyer_names (
 	name       text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 200),
 	CONSTRAINT buyer_names_pkey PRIMARY KEY (company_id, user_id),
 	CONSTRAINT buyer_names_buyer_fkey FOREIGN KEY (company_id, user_id)
+		REFERENCES companies.buyers (company_id, user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS companies.buyer_limits (
+	company_id text   NOT NULL,
+	user_id    text   NOT NULL,
+	amount     bigint NOT NULL CHECK (amount > 0),
+	currency   text   NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+	CONSTRAINT buyer_limits_pkey PRIMARY KEY (company_id, user_id),
+	CONSTRAINT buyer_limits_buyer_fkey FOREIGN KEY (company_id, user_id)
 		REFERENCES companies.buyers (company_id, user_id) ON DELETE CASCADE
 );
 
@@ -244,6 +259,72 @@ BEGIN
 	v_bought := FOUND;
 	DELETE FROM companies.accountants WHERE company_id = p_company AND user_id = p_user;
 	RETURN CASE WHEN v_bought OR FOUND THEN 'removed' ELSE 'no person' END;
+END;
+$$;
+
+-- The limits that count, at most one per company and account.
+CREATE OR REPLACE FUNCTION companies.limits()
+RETURNS TABLE (company_id text, user_id text, amount bigint, currency text)
+LANGUAGE sql STABLE AS $$
+	SELECT l.company_id, l.user_id, l.amount, l.currency
+	  FROM companies.buyer_limits l
+	 WHERE NOT EXISTS (SELECT 1 FROM companies.managers m WHERE m.company_id = l.company_id AND m.user_id = l.user_id)
+$$;
+
+-- companies.change_person with its answers; a manager keeps no limit.
+CREATE OR REPLACE FUNCTION companies.set_person(p_company text, p_user text, p_role text, p_name text, p_by text)
+RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_answer text;
+BEGIN
+	v_answer := companies.change_person(p_company, p_user, p_role, p_name, p_by);
+	IF v_answer IN ('changed', 'same') THEN
+		DELETE FROM companies.buyer_limits l
+		 WHERE l.company_id = p_company AND l.user_id = p_user
+		   AND EXISTS (SELECT 1 FROM companies.managers m WHERE m.company_id = p_company AND m.user_id = p_user);
+	END IF;
+	RETURN v_answer;
+END;
+$$;
+
+-- Sets the limit of a buyer; a NULL amount takes it away. 'changed', 'same', 'not buyer' for somebody in another
+-- role, and 'no person', 'self' and 'not manager' as companies.change_person.
+CREATE OR REPLACE FUNCTION companies.set_limit(p_company text, p_user text, p_amount bigint, p_currency text,
+                                               p_by text) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_role text;
+BEGIN
+	PERFORM companies.lock_company(p_company);
+	PERFORM companies.lock_user(p_user);
+	IF p_by IS NOT NULL AND NOT companies.manages(p_company, p_by) THEN
+		RETURN 'not manager';
+	END IF;
+	IF p_by = p_user THEN
+		RETURN 'self';
+	END IF;
+	IF EXISTS (SELECT 1 FROM companies.purged_users WHERE user_id = p_user) THEN
+		RETURN 'no person';
+	END IF;
+	-- The DELETE of an older process ends before this or waits for it.
+	PERFORM 1 FROM companies.buyers WHERE company_id = p_company AND user_id = p_user FOR UPDATE;
+	SELECT p.role INTO v_role FROM companies.people() p WHERE p.company_id = p_company AND p.user_id = p_user;
+	IF NOT FOUND THEN
+		RETURN 'no person';
+	END IF;
+	IF v_role <> 'buyer' THEN
+		RETURN 'not buyer';
+	END IF;
+	IF p_amount IS NULL THEN
+		DELETE FROM companies.buyer_limits WHERE company_id = p_company AND user_id = p_user;
+	ELSE
+		INSERT INTO companies.buyer_limits AS l (company_id, user_id, amount, currency)
+		VALUES (p_company, p_user, p_amount, p_currency)
+		ON CONFLICT (company_id, user_id) DO UPDATE SET amount = excluded.amount, currency = excluded.currency
+		 WHERE (l.amount, l.currency) <> (excluded.amount, excluded.currency);
+	END IF;
+	RETURN CASE WHEN FOUND THEN 'changed' ELSE 'same' END;
 END;
 $$;
 

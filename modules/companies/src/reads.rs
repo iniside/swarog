@@ -1,7 +1,7 @@
 //! What a customer and other modules read. A deleted account has no row in `buyers`, so no read asks for its
 //! tombstone.
 
-use companiesapi::{Company, CompanyAddress, CompanyName, FoundCompany, MyCompanies, MAX_COMPANY_IDS};
+use companiesapi::{Company, CompanyAddress, CompanyName, FoundCompany, MyCompanies, OrderLimit, MAX_COMPANY_IDS};
 use opsapi::{Error, Identity};
 
 use crate::service::{internal, uuid_key, Service};
@@ -14,8 +14,10 @@ SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.co
  ORDER BY c.name, c.id";
 
 const FOR_BUYER_SQL: &str = "\
-SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.country, c.active \
+SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.country, c.active, \
+       l.amount AS limit_amount, l.currency AS limit_currency \
   FROM companies.buyers b JOIN companies.companies c ON c.id = b.company_id \
+  LEFT JOIN companies.limits() l ON l.company_id = b.company_id AND l.user_id = b.user_id \
  WHERE b.user_id = $1 AND b.company_id = $2 AND c.active";
 
 const BY_NUMBER_SQL: &str = "\
@@ -37,6 +39,28 @@ pub(crate) struct CompanyRow {
     active: bool,
 }
 
+/// The columns of a left join of `companies.limits`.
+#[derive(sqlx::FromRow)]
+pub(crate) struct LimitRow {
+    limit_amount: Option<i64>,
+    limit_currency: Option<String>,
+}
+
+impl LimitRow {
+    pub(crate) fn limit(self) -> Option<OrderLimit> {
+        let (amount, currency) = self.limit_amount.zip(self.limit_currency)?;
+        Some(OrderLimit { amount, currency })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct BuyerCompanyRow {
+    #[sqlx(flatten)]
+    company: CompanyRow,
+    #[sqlx(flatten)]
+    limit: LimitRow,
+}
+
 impl CompanyRow {
     pub(crate) fn found(self) -> FoundCompany {
         FoundCompany {
@@ -51,6 +75,7 @@ impl CompanyRow {
                     city: self.city,
                     country: self.country,
                 },
+                order_limit: None,
             },
             active: self.active,
         }
@@ -75,13 +100,16 @@ impl Service {
         let (Some(user), Some(company)) = (uuid_key(user_id), uuid_key(company_id)) else {
             return Ok(None);
         };
-        let row: Option<CompanyRow> = sqlx::query_as(FOR_BUYER_SQL)
+        let row: Option<BuyerCompanyRow> = sqlx::query_as(FOR_BUYER_SQL)
             .bind(user)
             .bind(company)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(row.map(|row| row.found().company))
+        Ok(row.map(|row| Company {
+            order_limit: row.limit.limit(),
+            ..row.company.found().company
+        }))
     }
 
     pub(crate) async fn names_of(&self, company_ids: &[String]) -> Result<Vec<CompanyName>, Error> {

@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
-use companiesapi::{CompanyAddress, CompanyDirectory};
+use companiesapi::{Buyer, CompanyAddress, CompanyDirectory};
 use controlplane::{InvokeCall, Provider};
-use opsapi::{Error, Status};
+use opsapi::{Error, Identity, Status};
 
 use crate::admin::{CompaniesAdmin, MODULE};
 use crate::operator::{check, CompanyDraft};
@@ -95,6 +95,13 @@ pub fn conformance_city_rejected(len: usize) -> bool {
 pub fn conformance_company_ids_rejected(count: usize) -> bool {
     let ids = vec![PROBE_ID.to_string(); count];
     invalid(async move { dead_service().company_names(ids).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_person_name_rejected(len: usize) -> bool {
+    let (who, id) = (Identity::user(PROBE_ID), PROBE_ID.to_string());
+    let name = "a".repeat(len);
+    invalid(async move { dead_service().set_person_name(who, id.clone(), id, Some(name)).await })
 }
 
 #[doc(hidden)]

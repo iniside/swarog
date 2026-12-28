@@ -4,18 +4,22 @@ use accountsapi::MAX_LOOKUP_IDS;
 use companiesapi::{CompanyPeople, CompanyRole, Membership, Memberships, Person};
 use opsapi::{Error, Identity};
 
-use crate::reads::CompanyRow;
+use crate::reads::{CompanyRow, LimitRow};
 use crate::service::{internal, uuid_key, Service};
 
 const MEMBERSHIPS_SQL: &str = "\
-SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.country, c.active, p.role \
+SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.country, c.active, p.role, \
+       l.amount AS limit_amount, l.currency AS limit_currency \
   FROM companies.people() p JOIN companies.companies c ON c.id = p.company_id \
+  LEFT JOIN companies.limits() l ON l.company_id = p.company_id AND l.user_id = p.user_id \
  WHERE p.user_id = $1 AND c.active \
  ORDER BY c.name, c.id";
 
 const PEOPLE_SQL: &str = "\
-SELECT p.user_id, p.role, p.name, to_char(p.since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+SELECT p.user_id, p.role, p.name, to_char(p.since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS since, \
+       l.amount AS limit_amount, l.currency AS limit_currency \
   FROM companies.people() p JOIN companies.companies c ON c.id = p.company_id \
+  LEFT JOIN companies.limits() l ON l.company_id = p.company_id AND l.user_id = p.user_id \
  WHERE p.company_id = $1 AND c.active \
  ORDER BY p.since, p.user_id";
 
@@ -28,6 +32,18 @@ struct MembershipRow {
     #[sqlx(flatten)]
     company: CompanyRow,
     role: String,
+    #[sqlx(flatten)]
+    limit: LimitRow,
+}
+
+#[derive(sqlx::FromRow)]
+struct PersonRow {
+    user_id: String,
+    role: String,
+    name: Option<String>,
+    since: String,
+    #[sqlx(flatten)]
+    limit: LimitRow,
 }
 
 fn role(text: &str) -> Result<CompanyRole, Error> {
@@ -40,7 +56,7 @@ fn role(text: &str) -> Result<CompanyRole, Error> {
 }
 
 /// A company that is off, one that does not exist and one the caller is not in are told alike.
-fn no_company() -> Error {
+pub(crate) fn no_company() -> Error {
     Error::not_found("no such company")
 }
 
@@ -58,6 +74,7 @@ impl Service {
             Ok(Membership {
                 role: role(&row.role)?,
                 company: row.company.found().company,
+                order_limit: row.limit.limit(),
             })
         });
         Ok(Memberships {
@@ -70,24 +87,25 @@ impl Service {
             .user_id()
             .ok_or_else(|| Error::invalid("the people of a company need the caller's identity"))?;
         let company = uuid_key(company_id).ok_or_else(no_company)?;
-        let rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as(PEOPLE_SQL)
+        let rows: Vec<PersonRow> = sqlx::query_as(PEOPLE_SQL)
             .bind(company)
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        let caller = rows.iter().find(|row| row.0 == user).ok_or_else(no_company)?;
-        if role(&caller.1)? == CompanyRole::Buyer {
+        let caller = rows.iter().find(|row| row.user_id == user).ok_or_else(no_company)?;
+        if role(&caller.role)? == CompanyRole::Buyer {
             return Err(Error::forbidden("a buyer does not see the people of the company"));
         }
         let mut items = rows
             .into_iter()
-            .map(|(user_id, text, name, since)| {
+            .map(|row| {
                 Ok(Person {
-                    role: role(&text)?,
-                    user_id,
-                    name,
+                    role: role(&row.role)?,
+                    user_id: row.user_id,
+                    name: row.name,
                     display_name: None,
-                    since,
+                    since: row.since,
+                    order_limit: row.limit.limit(),
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;

@@ -129,6 +129,8 @@ characters.create	class	external
 characters.create	name	external
 characters.delete	character_id	external
 characters.ownerOf	character_id	wire
+companies.clearPersonLimit	company_id	external
+companies.clearPersonLimit	user_id	external
 companies.companyByNumber	tax_number	wire
 companies.companyForBuyer	company_id	wire
 companies.companyForBuyer	user_id	wire
@@ -136,6 +138,17 @@ companies.companyNames	company_ids	wire
 companies.companyPeople	company_id	external
 companies.companyRole	company_id	wire
 companies.companyRole	user_id	wire
+companies.removePerson	company_id	external
+companies.removePerson	user_id	external
+companies.setPersonLimit	company_id	external
+companies.setPersonLimit	limit.currency	external
+companies.setPersonLimit	user_id	external
+companies.setPersonName	company_id	external
+companies.setPersonName	name	external
+companies.setPersonName	user_id	external
+companies.setPersonRole	company_id	external
+companies.setPersonRole	role	external
+companies.setPersonRole	user_id	external
 cp.invoke	req.action	wire
 cp.invoke	req.entity.id	wire
 cp.invoke	req.entity.kind	wire

@@ -106,7 +106,7 @@ pub(crate) struct BuyerRecord {
     pub(crate) added_at: String,
 }
 
-fn optional(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
+pub(crate) fn optional(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
     let value = value.trim();
     if value.len() > cap {
         return Err(refused(field, format_args!("must be at most {cap} bytes")));

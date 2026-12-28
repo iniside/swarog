@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::AnyTx;
-use companiesapi::{Buyer, CompanyDirectory, CompanyRole};
+use companiesapi::{Buyer, CompanyDirectory, CompanyRole, OrderLimit, NOT_A_MANAGER};
 use lifecycle::Context;
 use opsapi::{Caller, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const DAN: &str = "00000000-0000-4000-8000-00000000000d";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const NUMBER: &str = "5260250274";
 
@@ -154,7 +155,7 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
             .await
             .unwrap()
     };
-    for (user, role) in [(ANN, "buyer"), (BOB, "buyer"), (EVE, "accountant")] {
+    for (user, role) in [(ANN, "buyer"), (BOB, "buyer"), (DAN, "manager"), (EVE, "accountant")] {
         assert_eq!(add(user, role).await, "added");
     }
 
@@ -199,6 +200,21 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
         Some((seen[0].clone(), true))
     );
     assert_eq!(directory.company_by_number("1234563218".into()).await.unwrap(), None);
+
+    let limit = OrderLimit {
+        amount: 50_000,
+        currency: "PLN".into(),
+    };
+    let set_limit = async |by: &str| {
+        let who = Identity::user(by);
+        let call = buyer.set_person_limit(who, company.clone(), BOB.into(), limit.clone());
+        call.await
+    };
+    set_limit(DAN).await.unwrap();
+    assert_eq!(may_buy(BOB).await.unwrap().order_limit, Some(limit.clone()));
+    let refused = set_limit(ANN).await.unwrap_err();
+    assert_eq!(refused.status, Status::Forbidden);
+    assert!(refused.msg.starts_with(NOT_A_MANAGER), "{}", refused.msg);
 
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());

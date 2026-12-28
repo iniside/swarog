@@ -158,7 +158,8 @@ webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 // holds the public catalogue and what a customer does with their own account and orders.
 const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily,\
 store.familyCards,store.listDeliveryMethods,store.checkProducts,store.quoteCart,store.listPaymentProviders,\
-companies.myCompanies,companies.myMemberships,companies.companyPeople,store.companyPrices,store.quoteCompanyCart,\
+companies.myCompanies,companies.myMemberships,companies.companyPeople,companies.setPersonRole,\
+companies.setPersonName,companies.setPersonLimit,companies.clearPersonLimit,companies.removePerson,store.companyPrices,store.quoteCompanyCart,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\

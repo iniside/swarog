@@ -15,6 +15,22 @@ pub const MAX_COMPANY_POSTAL_CODE_BYTES: usize = 20;
 /// Byte cap on `CompanyAddress::city`.
 pub const MAX_COMPANY_CITY_BYTES: usize = 100;
 
+/// Byte cap on `Person::name`.
+pub const MAX_PERSON_NAME_BYTES: usize = 200;
+/// Largest `OrderLimit::amount`.
+pub const MAX_ORDER_LIMIT: i64 = 1_000_000_000_000;
+
+/// The fixed words that start the message of a refused change of the people of a company.
+///
+/// The caller is in the company and no manager of it. The status is `Status::Forbidden`.
+pub const NOT_A_MANAGER: &str = "not_a_manager";
+/// The caller named themselves. The status is `Status::Forbidden`.
+pub const OWN_PERSON: &str = "own_person";
+/// The company has no such person, or not any more. The status is `Status::NotFound`.
+pub const NO_PERSON: &str = "no_person";
+/// The person is a manager or an accountant now. The status is `Status::Conflict`.
+pub const LIMIT_ONLY_FOR_BUYER: &str = "limit_only_for_buyer";
+
 /// How many companies one account may be in, in all roles together, those that are off included.
 pub const MAX_COMPANIES_PER_BUYER: i64 = 50;
 /// How many people one company may have.
@@ -30,14 +46,27 @@ pub struct CompanyAddress {
     pub country: String,
 }
 
+/// The most a buyer may spend on one order for a company: the net total with the delivery, `1..=MAX_ORDER_LIMIT` in
+/// minor units of `currency` (ISO 4217, uppercase). An order in another currency is over it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderLimit {
+    pub amount: i64,
+    pub currency: String,
+}
+
 /// A company as it is now. `id` never changes; `tax_number` is its Polish VAT number (NIP), ten digits
 /// without separators, and belongs to one company.
+///
+/// `order_limit` is that of the user [`CompanyDirectory::company_for_buyer`] was asked about, `None` when they have
+/// none. No other answer fills it: there `None` says nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Company {
     pub id: String,
     pub name: String,
     pub tax_number: String,
     pub address: CompanyAddress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_limit: Option<OrderLimit>,
 }
 
 /// The companies the caller may buy for, by name, at most `MAX_COMPANIES_PER_BUYER`.
@@ -75,11 +104,13 @@ pub enum CompanyRole {
     Accountant,
 }
 
-/// A company the caller is in, and as what.
+/// A company the caller is in, as what, and the limit they have there; only a buyer has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Membership {
     pub company: Company,
     pub role: CompanyRole,
+    #[serde(default)]
+    pub order_limit: Option<OrderLimit>,
 }
 
 /// The companies the caller is in, by name.
@@ -90,6 +121,7 @@ pub struct Memberships {
 
 /// Somebody in a company. `name` is the one they were given inside the company, `display_name` the one of their
 /// account; each is `None` when there is none, and `display_name` also when it holds an email address. `since` is RFC 3339 in UTC.
+/// Only a buyer has an `order_limit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub user_id: String,
@@ -99,6 +131,8 @@ pub struct Person {
     pub display_name: Option<String>,
     pub role: CompanyRole,
     pub since: String,
+    #[serde(default)]
+    pub order_limit: Option<OrderLimit>,
 }
 
 /// The people of a company, those who are in it longest first.
@@ -107,7 +141,11 @@ pub struct CompanyPeople {
     pub items: Vec<Person>,
 }
 
-/// What a signed-in customer reads of the companies they are in.
+/// What a signed-in customer reads of the companies they are in, and what a manager changes there.
+///
+/// A change is refused alike in every call that makes one: `Status::NotFound` for a company the caller is not in, one
+/// that is switched off and one that does not exist, and the words from [`NOT_A_MANAGER`] to [`LIMIT_ONLY_FOR_BUYER`].
+/// Whether the caller is a manager is decided with the change, so one who stopped being it changes nothing.
 #[rpc(prefix = "companies")]
 #[async_trait]
 pub trait Buyer: Send + Sync {
@@ -134,6 +172,76 @@ pub trait Buyer: Send + Sync {
     )]
     #[retry_safe]
     async fn company_people(&self, identity: Identity, company_id: String) -> Result<CompanyPeople, Error>;
+
+    /// Gives the person this role; they keep their name and since when they belong. Somebody who becomes a manager or
+    /// an accountant loses their limit. A missing `role` is `Status::Invalid`.
+    #[http(
+        verb = "PUT",
+        path = "/companies/{id}/people/{user_id}/role",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", user_id = "user_id")
+    )]
+    async fn set_person_role(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        role: Option<CompanyRole>,
+    ) -> Result<(), Error>;
+
+    /// Gives the person this name inside the company; an empty one takes it away. A missing one, one over
+    /// `MAX_PERSON_NAME_BYTES` and one with control or invisible characters are `Status::Invalid`.
+    #[http(
+        verb = "PUT",
+        path = "/companies/{id}/people/{user_id}/name",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", user_id = "user_id")
+    )]
+    async fn set_person_name(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        name: Option<String>,
+    ) -> Result<(), Error>;
+
+    /// Sets the limit of a buyer. One that breaks the rules on [`OrderLimit`] is `Status::Invalid`, a missing one too.
+    #[http(
+        verb = "PUT",
+        path = "/companies/{id}/people/{user_id}/limit",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", user_id = "user_id")
+    )]
+    async fn set_person_limit(
+        &self,
+        identity: Identity,
+        company_id: String,
+        user_id: String,
+        limit: OrderLimit,
+    ) -> Result<(), Error>;
+
+    /// Takes the limit of a buyer away; `Ok` also when they have none.
+    #[http(
+        verb = "DELETE",
+        path = "/companies/{id}/people/{user_id}/limit",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", user_id = "user_id")
+    )]
+    async fn clear_person_limit(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error>;
+
+    /// Removes the person from the company, whatever their role.
+    #[http(
+        verb = "DELETE",
+        path = "/companies/{id}/people/{user_id}",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", user_id = "user_id")
+    )]
+    async fn remove_person(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error>;
 }
 
 /// The companies, for another module. WIRE-ONLY on purpose: no `#[http]`, so nobody can look companies up
