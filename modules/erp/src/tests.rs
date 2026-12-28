@@ -7,7 +7,10 @@ use lifecycle::{Context, Module};
 use opsapi::Error;
 use shippingapi::{Address, OrderAddress, ShipmentStatus, Shipments};
 use sqlx::PgPool;
-use storeapi::{CatalogFeed, MediaDecl, MediaFile, MediaListOutcome, ProductDecl, StockLevel, MAX_TITLE_BYTES};
+use storeapi::{
+    CatalogFeed, MediaDecl, MediaFile, MediaListOutcome, PriceListDecl, PriceLists, PriceRunAnswer, ProductDecl,
+    StockLevel, MAX_TITLE_BYTES,
+};
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
 
@@ -161,6 +164,19 @@ impl CatalogFeed for FakeCatalog {
     }
 }
 
+struct NoPriceLists;
+
+#[async_trait]
+impl PriceLists for NoPriceLists {
+    async fn put_price_lists(&self, _: String, _: i64, _: Vec<PriceListDecl>) -> Result<PriceRunAnswer, Error> {
+        panic!("only the price pass sends price lists")
+    }
+
+    async fn finish_price_run(&self, _: String, _: i64) -> Result<PriceRunAnswer, Error> {
+        panic!("only the price pass sends price lists")
+    }
+}
+
 /// The fake ERP that creates the sales order and then loses the answer.
 struct LoseCreateAnswer(FakeErp);
 
@@ -304,6 +320,8 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
     let store = Arc::new(FakeCatalog::default());
     ctx.registry()
         .provide::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY, store.clone());
+    ctx.registry()
+        .provide::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY, Arc::new(NoPriceLists));
     let m = ErpModule::with_provider("fake");
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
@@ -773,6 +791,8 @@ async fn a_missing_provider_builds_and_fails_at_migrate() {
         storeapi::catalog_feed_rpc::REGISTRY_KEY,
         Arc::new(FakeCatalog::default()),
     );
+    ctx.registry()
+        .provide::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY, Arc::new(NoPriceLists));
     let m = ErpModule::with_provider("");
     m.register(&ctx).unwrap();
     m.init(&ctx).unwrap();

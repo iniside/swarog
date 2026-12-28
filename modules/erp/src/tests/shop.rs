@@ -298,7 +298,7 @@ pub(super) fn sent(products: &[ErpProduct]) -> (BTreeMap<String, ProductDecl>, B
     (decls, feed.notes)
 }
 
-pub(super) fn service(k: &Kit, adapter: Arc<dyn ErpAdapter>) -> Service {
+pub(crate) fn service(k: &Kit, adapter: Arc<dyn ErpAdapter>) -> Service {
     let service = Service::new(k.pool.clone());
     let _ = service.adapter.set(adapter);
     let _ = service.shipments.set(k.shipments.clone());

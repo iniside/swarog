@@ -16,6 +16,8 @@ use tokio::task::JoinHandle;
 
 use crate::adapter::{DonePicking, ErpDetails, ErpError, ErpProduct, OrderLine};
 use crate::feed::{feed, Feed};
+use crate::media::MEDIA_CLAIM;
+use crate::prices::PRICES_CLAIM;
 use crate::projection::SOURCE;
 use crate::service::{internal, Service};
 use crate::worker::CALL_TIMEOUT;
@@ -35,8 +37,9 @@ pub(crate) const SYNC_TICK: Duration = Duration::from_secs(5);
 
 const _: () = assert!(CALL_TIMEOUT.as_secs() * 4 < SYNC_LEASE.as_secs());
 
-const MARK_DUE_SQL: &str = "UPDATE erp.sync_state SET due = true WHERE source = $1";
+const MARK_DUE_SQL: &str = "UPDATE erp.sync_state SET due = true WHERE source = ANY($1::text[])";
 
+// The clock keeps the revision above every earlier one also when the row was made anew.
 const CLAIM_SYNC_SQL: &str = "\
 UPDATE erp.sync_state SET due = false, generation = generation + 1, \
        source_rev = GREATEST(source_rev + 1, (extract(epoch FROM clock_timestamp()) * 1000)::bigint), \
@@ -123,7 +126,7 @@ impl TxHandler for SyncDue {
 }
 
 pub(crate) async fn mark_due_on(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query(MARK_DUE_SQL).bind(SOURCE).execute(conn).await?;
+    sqlx::query(MARK_DUE_SQL).bind(vec![SOURCE]).execute(conn).await?;
     Ok(())
 }
 
@@ -156,6 +159,11 @@ impl Lease {
 
     pub(crate) fn timed_out(&self) -> bool {
         self.timed_out.load(Ordering::Relaxed)
+    }
+
+    /// Above the one of every earlier claim of the same row.
+    pub(crate) fn source_rev(&self) -> i64 {
+        self.source_rev
     }
 
     fn guard(&self) -> Result<(), Error> {
@@ -271,6 +279,15 @@ impl Service {
         Ok(())
     }
 
+    pub(crate) async fn mark_due(&self, claims: &[&str]) -> Result<(), Error> {
+        sqlx::query(MARK_DUE_SQL)
+            .bind(claims)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     pub(crate) async fn claim(&self, claim: &str, started: Instant) -> Result<Option<Lease>, Error> {
         let row: Option<(i32, i64)> = sqlx::query_as(CLAIM_SYNC_SQL)
             .bind(claim)
@@ -290,9 +307,9 @@ impl Service {
         let mut report = SyncReport::default();
         let catalog = self.sync_catalog(lease, &mut report).await;
         let shipped = self.report_pickings(lease).await;
-        // Media follow in a pass of their own, which nothing here waits for.
-        if let Err(e) = self.mark_media_due().await {
-            tracing::warn!(error = %e.msg, "erp: the media pass was not marked due");
+        // Media and price lists follow in passes of their own, which nothing here waits for.
+        if let Err(e) = self.mark_due(&[MEDIA_CLAIM, PRICES_CLAIM]).await {
+            tracing::warn!(error = %e.msg, "erp: the media and price passes were not marked due");
         }
         match (catalog, shipped) {
             (Ok(()), Ok(n)) => {
@@ -604,7 +621,11 @@ impl Service {
     }
 }
 
-pub(crate) fn spawn_sync_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
+/// Runs `pass` at every `SYNC_TICK` until `stop`.
+pub(crate) fn spawn_ticking<F: Future<Output = ()> + Send>(
+    mut stop: watch::Receiver<bool>,
+    pass: impl Fn() -> F + Send + 'static,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SYNC_TICK);
         loop {
@@ -616,6 +637,15 @@ pub(crate) fn spawn_sync_worker(svc: Arc<Service>, mut stop: watch::Receiver<boo
                     }
                 }
             }
+            pass().await;
+        }
+    })
+}
+
+pub(crate) fn spawn_sync_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
+    spawn_ticking(stop, move || {
+        let svc = svc.clone();
+        async move {
             match svc.run_sync().await {
                 Ok(SyncRun::Ran(report)) => tracing::debug!(?report, "erp: sync pass done"),
                 Ok(SyncRun::Skipped) => {}

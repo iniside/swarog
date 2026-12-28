@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use sqlx::PgPool;
-use storeapi::LocalText;
+use storeapi::{LocalText, PriceListDecl, PriceRowDecl};
 
 use shippingapi::{Address, OrderAddress};
 
@@ -144,6 +144,73 @@ impl FakeErp {
             given += u64::from(rows > 0);
         }
         Ok(given)
+    }
+
+    /// Adds the lists whose reference the fake ERP does not hold and answers how many; a list already there is
+    /// left as it is.
+    pub(crate) async fn add_price_lists(&self, lists: &[PriceListDecl]) -> Result<u64, ErpError> {
+        let added = sqlx::query(
+            "INSERT INTO erp.fake_price_lists (reference, name, currency, rows) \
+             SELECT reference, name, currency, rows \
+               FROM jsonb_to_recordset($1::jsonb) AS x(reference text, name text, currency text, rows jsonb) \
+             ON CONFLICT (reference) DO NOTHING",
+        )
+        .bind(json(&lists)?)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?
+        .rows_affected();
+        Ok(added)
+    }
+
+    /// Whether the fake ERP holds the list, which it then has as given.
+    pub(crate) async fn save_price_list(&self, list: &PriceListDecl) -> Result<bool, ErpError> {
+        let saved = sqlx::query(
+            "UPDATE erp.fake_price_lists SET name = $2, currency = $3, rows = $4::jsonb WHERE reference = $1",
+        )
+        .bind(&list.reference)
+        .bind(&list.name)
+        .bind(&list.currency)
+        .bind(json(&list.rows)?)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?
+        .rows_affected();
+        Ok(saved > 0)
+    }
+
+    pub(crate) async fn remove_price_list(&self, reference: &str) -> Result<bool, ErpError> {
+        let removed = sqlx::query("DELETE FROM erp.fake_price_lists WHERE reference = $1")
+            .bind(reference)
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?
+            .rows_affected();
+        Ok(removed > 0)
+    }
+
+    /// The list of this reference, or every one without a reference.
+    pub(crate) async fn held_price_lists(&self, reference: Option<&str>) -> Result<Vec<PriceListDecl>, ErpError> {
+        let lists: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT reference, name, currency, rows::text FROM erp.fake_price_lists \
+              WHERE $1::text IS NULL OR reference = $1 ORDER BY reference",
+        )
+        .bind(reference)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unavailable)?;
+        lists
+            .into_iter()
+            .map(|(reference, name, currency, rows)| {
+                let rows: Vec<PriceRowDecl> = serde_json::from_str(&rows).map_err(unavailable)?;
+                Ok(PriceListDecl {
+                    reference,
+                    name,
+                    currency,
+                    rows,
+                })
+            })
+            .collect()
     }
 
     pub(crate) async fn remove_product(&self, external_ref: &str) -> Result<(), ErpError> {
@@ -352,6 +419,10 @@ impl ErpAdapter for FakeErp {
             .await
             .map_err(unavailable)?
             .ok_or_else(|| ErpError::Rejected(format!("fake erp: no media file {key}")))
+    }
+
+    async fn price_lists(&self) -> Result<Option<Vec<PriceListDecl>>, ErpError> {
+        self.held_price_lists(None).await.map(Some)
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError> {

@@ -333,6 +333,99 @@ async fn fake_controls_change_the_fake_tables() {
         .unwrap();
 }
 
+fn list_values<'a>(reference: &'a str, rows: &'a str) -> [(&'a str, &'a str); 4] {
+    [
+        (FIELD_REFERENCE, reference),
+        (FIELD_NAME, "Gastro"),
+        (FIELD_CURRENCY, "PLN"),
+        (FIELD_ROWS, rows),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_price_list_is_added_edited_and_removed_in_the_fake_erp() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = SYNC_SERIAL.lock().await;
+    let k = kit(&pool).await;
+    let a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
+    let fake = FakeErp::new(pool.clone());
+    sqlx::query("DELETE FROM erp.fake_price_lists WHERE reference LIKE 'ADM-%'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let reference = format!("ADM-{}", uuid());
+    let held = async || fake.held_price_lists(Some(&reference)).await.unwrap();
+    let refused = async |values: &[(&str, &str)], field: &str| {
+        let out = a.invoke(call(ADD_PRICE_LIST, None, values)).await.unwrap();
+        match out {
+            InvokeOutcome::FieldErrors(e) => e.get(field).cloned().unwrap_or_else(|| panic!("{field}: {e:?}")),
+            other => panic!("{field}: {other:?}"),
+        }
+    };
+
+    for (rows, says) in [
+        ("PAN 24 1 900\nPAN 24 one 900", "Line 2: the least quantity"),
+        ("PAN 900", "Line 1: needs"),
+        ("PAN 0 900", "Line 1: the least quantity must be at least 1"),
+        ("PAN 1 -5", "Line 1: price must be"),
+    ] {
+        let why = refused(&list_values(&reference, rows), FIELD_ROWS).await;
+        assert!(why.starts_with(says), "{rows:?}: {why}");
+    }
+    refused(&list_values("", ""), FIELD_REFERENCE).await;
+    let mut wrong = list_values(&reference, "");
+    wrong[2].1 = "zl";
+    refused(&wrong, FIELD_CURRENCY).await;
+    wrong[1].1 = " ";
+    refused(&wrong, FIELD_NAME).await;
+    assert!(held().await.is_empty());
+
+    let values = list_values(&reference, "PAN 24  1 900\n\n PAN 24 5 800 ");
+    let out = a.invoke(call(ADD_PRICE_LIST, None, &values)).await.unwrap();
+    assert!(matches!(out, InvokeOutcome::Ok { .. }), "{out:?}");
+    let rows_of = |l: &PriceListDecl| -> Vec<_> {
+        let row = |r: &storeapi::PriceRowDecl| (r.external_ref.clone(), r.least_quantity, r.price);
+        l.rows.iter().map(row).collect()
+    };
+    let list = held().await.remove(0);
+    assert_eq!(rows_of(&list), [("PAN 24".into(), 1, 900), ("PAN 24".into(), 5, 800)]);
+    assert!(fake.price_lists().await.unwrap().unwrap().contains(&list));
+    refused(&values, FIELD_REFERENCE).await;
+
+    let listed = rows(&a, FAKE_PRICE_LISTS).await;
+    assert_eq!(find(&listed, &reference).unwrap().cells[3].value, "2");
+
+    let prep = PrepareCall {
+        module: MODULE.into(),
+        action: EDIT_PRICE_LIST.into(),
+        entity: None,
+        item: Some(reference.clone()),
+        items: Vec::new(),
+        operator: "tester".into(),
+    };
+    let Then::Form(f) = a.prepare(prep).await.unwrap() else {
+        panic!("edit price list prepares a form");
+    };
+    let shown = f.fields.iter().find(|f| f.key == FIELD_ROWS).unwrap();
+    assert_eq!(shown.default.as_deref(), Some("PAN 24 1 900\nPAN 24 5 800"));
+
+    let values = list_values(&reference, "PAN 24 5 700");
+    a.invoke(call(EDIT_PRICE_LIST, Some(&reference), &values[1..]))
+        .await
+        .unwrap();
+    assert_eq!(rows_of(&held().await[0]), [("PAN 24".into(), 5, 700)]);
+
+    a.invoke(call(REMOVE_PRICE_LIST, Some(&reference), &[])).await.unwrap();
+    assert!(held().await.is_empty());
+    for action in [EDIT_PRICE_LIST, REMOVE_PRICE_LIST] {
+        let e = a
+            .invoke(call(action, Some(&reference), &values[1..]))
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, Status::NotFound, "{action}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn fake_controls_are_refused_when_the_provider_is_odoo() {
     let Some(pool) = test_pool().await else { return };
@@ -347,6 +440,9 @@ async fn fake_controls_are_refused_when_the_provider_is_odoo() {
         call(SET_LEVEL, Some(&reference), &[(FIELD_LEVEL, "1")]),
         call(REMOVE_PRODUCT, Some(&reference), &[]),
         call(COMPLETE_PICKING, Some(&reference), &[(FIELD_TRACKING, "T")]),
+        call(ADD_PRICE_LIST, None, &list_values(&reference, "")),
+        call(EDIT_PRICE_LIST, Some(&reference), &list_values(&reference, "")),
+        call(REMOVE_PRICE_LIST, Some(&reference), &[]),
     ];
     for c in calls {
         let action = c.action.clone();
@@ -354,7 +450,7 @@ async fn fake_controls_are_refused_when_the_provider_is_odoo() {
         assert_eq!(e.status, Status::Conflict, "{action}");
     }
     assert_eq!(fake_product_row(&pool, &reference).await, None);
-    for panel in [FAKE_PRODUCTS, FAKE_ORDERS] {
+    for panel in [FAKE_PRODUCTS, FAKE_PRICE_LISTS, FAKE_ORDERS] {
         assert!(matches!(
             a.panel(query(panel)).await.unwrap().primitive,
             Primitive::Empty { .. }
@@ -454,6 +550,10 @@ async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_
     let k = kit(&pool).await;
     let mut a = ErpAdmin::new(k.svc.clone(), setup(ProviderKind::Fake, None));
     a.demo = demo.clone();
+    for l in &mut a.demo_price_lists {
+        l.reference.insert_str(0, &tag);
+    }
+    let demo_lists = a.demo_price_lists.clone();
     let by_hand = &refs[0];
     let input = product_input(by_hand, "Mine");
     a.invoke(call(ADD_PRODUCT, None, &pairs(&input))).await.unwrap();
@@ -478,6 +578,15 @@ async fn the_demo_button_adds_its_families_once_and_leaves_an_operators_product_
         } else {
             assert_eq!(Some(p), demo.iter().find(|d| d.external_ref == p.external_ref));
         }
+    }
+
+    let fake = FakeErp::new(pool.clone());
+    for l in &demo_lists {
+        assert_eq!(
+            fake.held_price_lists(Some(&l.reference)).await.unwrap().first(),
+            Some(l)
+        );
+        assert!(fake.remove_price_list(&l.reference).await.unwrap());
     }
 
     k.sync().await;

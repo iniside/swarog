@@ -19,7 +19,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
 | `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the accounts that may buy for them, at most 50 companies each; a deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. No caller in `store` yet. The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for), `CompanyDirectory` (wire-only: may this user buy for this company, the company with this number, and names and numbers by ids) |
-| `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed` and `Shipments` |
+| `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed`, `PriceLists` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
@@ -185,7 +185,7 @@ chose to wait (**What the customer chooses**).
 ### Price lists
 
 A feeder gives the store its price lists for companies through the wire-only `PriceLists` (`modules/store/src/price_lists.rs`).
-Nothing feeds or reads them yet; the rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md). A list has a source, a
+`erp` feeds them; nothing reads them yet. The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md). A list has a source, a
 reference, a name and a currency; a row is a product, a least quantity and a gross price.
 
 - **A run** is any number of `put_price_lists` calls and one `finish_price_run`. The feeder numbers its runs upwards. The rows of a run
@@ -1053,17 +1053,25 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 ## Local run: the fake provider and the fake ERP
 
 - **Fake ERP.** `ERP_PROVIDER=fake` keeps the ERP's state in schema `erp`. The Shop → ERP admin page has "Fake ERP:
-  products" (add, edit, remove, set stock level, "Load demo catalogue") and "Fake ERP: sales orders" (complete
+  products" (add, edit, remove, set stock level, "Load demo catalogue"), "Fake ERP: price lists" (add, edit, remove; the
+  prices are lines of product, least quantity and gross price in minor units) and "Fake ERP: sales orders" (complete
   picking); "Sync now" runs a pass at once. The demo button adds KOVAN products with their families, categories, VAT
   and Polish and English texts, and two pictures per product and one 3D model; it leaves a reference the fake ERP already
   holds as it is, and gives it the demo media when the fake ERP keeps none for it. The files are renders of the design
-  system's own models (`modules/erp/demo-media/`, written by `UILayout/shop/tools/demo-media/render.mjs`).
+  system's own models (`modules/erp/demo-media/`, written by `UILayout/shop/tools/demo-media/render.mjs`). It also adds two
+  price lists for companies with quantity breaks.
 - **Media in the sync.** A pass of its own, marked due by each sync pass and claimed apart from it, sends the lists that
   changed (`modules/erp/src/media.rs`): a hung or failed media call delays no product or stock. It uploads only files the
   store does not have yet. A product the store answers `NotFound` for is tried again. A file the store refuses is left
   out of its list and not sent again until the ERP gives it another key; the ERP page shows "Last media error" and "Media
   files refused". A list the ERP cannot give changes no picture in the store. A pass starts no further product after 60 s; the
   rest follow at the next tick, or at the next sync when the pass sent nothing and only products that failed before are left.
+- **Price lists in the sync.** Another pass of its own, marked due by each sync pass, sends every list the ERP has in one
+  run (`modules/erp/src/prices.rs`). The run is finished only when the ERP gave its whole answer and the store took every
+  batch; otherwise the last finished lists stay and the next sync tries again. A list or row the store would refuse is left
+  out. The ERP page shows either as "Last price list error", also for a store that does not know the call yet. The run
+  number follows the clock, so it stays above the last one when `erp.sync_state` is lost. An adapter that reads no lists,
+  as the Odoo one, sends nothing: lists fed before stay in the store.
 - **What a sync leaves out.** A product with a bad reference, title or currency, or a price that is missing or out of range, is listed under "Skipped invalid
   products" and not sent. A bad optional detail is shortened or dropped, the product is sent, and "Products with notes"
   says what was left out; of products with equal axis values, or past a group's limit, the ones the ERP lists later

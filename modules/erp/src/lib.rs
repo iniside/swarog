@@ -7,7 +7,8 @@
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
 //! customers, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
 //! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
-//! A media worker of its own then sends the pictures and 3D models that changed.
+//! A media worker of its own then sends the pictures and 3D models that changed, and a price worker the price
+//! lists for companies to `storeapi::PriceLists`.
 //! One adapter per process, chosen by `ERP_PROVIDER`: `fake` or `odoo` (JSON-2).
 
 mod adapter;
@@ -21,6 +22,7 @@ mod fake;
 mod feed;
 mod media;
 mod odoo;
+mod prices;
 mod projection;
 mod secrets;
 mod service;
@@ -40,7 +42,7 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use sealing::Kek;
 use shippingapi::Shipments;
-use storeapi::CatalogFeed;
+use storeapi::{CatalogFeed, PriceLists};
 
 const SCHEMA_CREATE_DDL: &str = "CREATE SCHEMA IF NOT EXISTS erp;";
 
@@ -126,6 +128,8 @@ INSERT INTO erp.sync_state (source) VALUES ('erp') ON CONFLICT (source) DO NOTHI
 
 INSERT INTO erp.sync_state (source) VALUES ('erp-media') ON CONFLICT (source) DO NOTHING;
 
+INSERT INTO erp.sync_state (source) VALUES ('erp-prices') ON CONFLICT (source) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS erp.media_files (
 	source  text NOT NULL,
 	key     text NOT NULL,
@@ -155,6 +159,13 @@ CREATE TABLE IF NOT EXISTS erp.fake_product_media (
 	alt_pl       text,
 	alt_en       text,
 	CONSTRAINT fake_product_media_pkey PRIMARY KEY (external_ref, position)
+);
+
+CREATE TABLE IF NOT EXISTS erp.fake_price_lists (
+	reference text  CONSTRAINT fake_price_lists_pkey PRIMARY KEY,
+	name      text  NOT NULL,
+	currency  text  NOT NULL,
+	rows      jsonb NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS erp.synced_products (
@@ -372,6 +383,10 @@ impl Module for ErpModule {
             ctx.registry()
                 .require::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY),
         );
+        let _ = svc.price_lists.set(
+            ctx.registry()
+                .require::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY),
+        );
 
         ctx.bus()
             .on_tx_raw(sync::SYNC_SUB, schedulerevents::FIRED.topic(), Arc::new(sync::SyncDue));
@@ -423,6 +438,7 @@ impl Module for ErpModule {
             worker::spawn_worker(self.svc(), stop_rx.clone()),
             sync::spawn_sync_worker(self.svc(), stop_rx.clone()),
             media::spawn_media_worker(self.svc(), stop_rx.clone()),
+            prices::spawn_price_worker(self.svc(), stop_rx.clone()),
         ];
         if self.anonymize.get() == Some(&true) {
             tasks.push(anonymize::spawn_anonymize_worker(self.svc(), stop_rx));

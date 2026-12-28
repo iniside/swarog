@@ -165,11 +165,8 @@ fn group_reference(d: &ProductDecl) -> Option<&str> {
 
 /// The price the product is sold for, or why it cannot be sold at all.
 fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
-    if p.external_ref.is_empty() || p.external_ref.len() > MAX_EXTERNAL_REF_BYTES {
-        return Err(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
-    }
-    if p.external_ref.contains('\0') {
-        return Err("external_ref must not contain a NUL byte".into());
+    if let Some(why) = reference_fault(&p.external_ref) {
+        return Err(why);
     }
     // A name with axis values after it is shortened to make room for them.
     let name = name(p);
@@ -182,13 +179,29 @@ fn sellable_price(p: &ErpProduct) -> Result<i64, String> {
     let Some(price) = p.price else {
         return Err("the ERP gives no price, or one that is not a number".into());
     };
-    if !(0..=MAX_PRICE).contains(&price) {
-        return Err(format!("price must be 0..={MAX_PRICE}"));
+    match price_fault(price).or_else(|| currency_fault(&p.currency)) {
+        Some(why) => Err(why),
+        None => Ok(price),
     }
-    if p.currency.len() != CURRENCY_CODE_BYTES || !p.currency.bytes().all(|c| c.is_ascii_uppercase()) {
-        return Err("currency must be an ISO 4217 code such as PLN".into());
+}
+
+/// Why the store would refuse a product reference; the two below say it of a price and a currency.
+pub(crate) fn reference_fault(external_ref: &str) -> Option<String> {
+    if external_ref.is_empty() || external_ref.len() > MAX_EXTERNAL_REF_BYTES {
+        return Some(format!("external_ref must be 1..={MAX_EXTERNAL_REF_BYTES} bytes"));
     }
-    Ok(price)
+    external_ref
+        .contains('\0')
+        .then(|| "external_ref must not contain a NUL byte".into())
+}
+
+pub(crate) fn price_fault(price: i64) -> Option<String> {
+    (!(0..=MAX_PRICE).contains(&price)).then(|| format!("price must be 0..={MAX_PRICE}"))
+}
+
+pub(crate) fn currency_fault(currency: &str) -> Option<String> {
+    let fits = currency.len() == CURRENCY_CODE_BYTES && currency.bytes().all(|c| c.is_ascii_uppercase());
+    (!fits).then(|| "currency must be an ISO 4217 code such as PLN".into())
 }
 
 fn decl(p: &ErpProduct, price: i64, notes: &mut Vec<String>) -> ProductDecl {
@@ -329,7 +342,7 @@ fn titled(
 }
 
 /// A value that identifies something, so it is never rewritten.
-fn is_key(value: &str, cap: usize) -> bool {
+pub(crate) fn is_key(value: &str, cap: usize) -> bool {
     !value.is_empty() && value.len() <= cap && !value.chars().any(char::is_control)
 }
 
@@ -396,7 +409,13 @@ fn local(text: &LocalText, cap: usize, refused: fn(char) -> bool, what: &str, no
 
 /// `value` with CRLF read as LF, without the characters `refused` names (a line break or tab among
 /// them becomes a space) and cut to `cap` bytes; `None` when nothing is left.
-fn fit(value: &str, cap: usize, refused: fn(char) -> bool, what: &str, notes: &mut Vec<String>) -> Option<String> {
+pub(crate) fn fit(
+    value: &str,
+    cap: usize,
+    refused: fn(char) -> bool,
+    what: &str,
+    notes: &mut Vec<String>,
+) -> Option<String> {
     let value = value.replace("\r\n", "\n");
     let mut kept: String = value
         .chars()

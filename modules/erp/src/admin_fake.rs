@@ -184,7 +184,12 @@ fn int(input: &BTreeMap<String, String>, key: &str, label: &str, errors: &mut BT
     }
 }
 
-fn required(input: &BTreeMap<String, String>, key: &str, label: &str, errors: &mut BTreeMap<String, String>) -> String {
+pub(super) fn required(
+    input: &BTreeMap<String, String>,
+    key: &str,
+    label: &str,
+    errors: &mut BTreeMap<String, String>,
+) -> String {
     let value = input.get(key).map(|s| s.trim()).unwrap_or("");
     if value.is_empty() {
         errors.insert(key.to_string(), format!("Enter the {label}"));
@@ -226,7 +231,7 @@ fn product_input(reference: String, input: &BTreeMap<String, String>) -> Result<
 }
 
 impl ErpAdmin {
-    fn fake_banner(&self) -> Result<Option<PanelBody>, Error> {
+    pub(super) fn fake_banner(&self) -> Result<Option<PanelBody>, Error> {
         Ok(match self.setup()?.kind {
             ProviderKind::Fake => None,
             ProviderKind::Odoo => Some(empty("No fake ERP", FAKE_ONLY)),
@@ -427,10 +432,27 @@ impl ErpAdmin {
         let added = self.fake.load(&self.demo).await.map_err(erp_error)?;
         // A catalogue loaded before it had media gets them here.
         let pictured = self.fake.load_media(&self.demo_media).await.map_err(erp_error)?;
-        Ok(done(match (added, pictured) {
-            (0, 0) => "The demo catalogue is already in the fake ERP".to_string(),
-            (0, n) => format!("Demo media added to {n} products; the next sync applies them"),
-            (n, _) => format!("Demo catalogue: {n} added to the fake ERP; the next sync applies it"),
+        let priced = self
+            .fake
+            .add_price_lists(&self.demo_price_lists)
+            .await
+            .map_err(erp_error)?;
+        let parts: Vec<String> = [
+            (added, "products"),
+            (if added == 0 { pictured } else { 0 }, "products given media"),
+            (priced, "price lists"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+        Ok(done(if parts.is_empty() {
+            "The demo catalogue is already in the fake ERP".to_string()
+        } else {
+            format!(
+                "Demo catalogue: {} added to the fake ERP; the next sync applies them",
+                parts.join(", ")
+            )
         }))
     }
 }

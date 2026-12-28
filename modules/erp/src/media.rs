@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use crate::adapter::ErpMedia;
 use crate::projection::SOURCE;
 use crate::service::{internal, Service};
-use crate::sync::{erp_error, Lease, SYNC_LEASE, SYNC_TICK};
+use crate::sync::{erp_error, spawn_ticking, Lease, SYNC_LEASE};
 use crate::worker::CALL_TIMEOUT;
 
 /// The row of `erp.sync_state` that holds the media pass's claim and last error.
@@ -56,8 +56,6 @@ INSERT INTO erp.media_files (source, key, sha256, kind, refused) VALUES ($1, $2,
 ON CONFLICT (source, key) DO UPDATE SET sha256 = EXCLUDED.sha256, kind = EXCLUDED.kind, refused = EXCLUDED.refused";
 
 const FORGET_FILES_SQL: &str = "DELETE FROM erp.media_files WHERE source = $1 AND NOT (key = ANY($2::text[]))";
-
-const MARK_DUE_SQL: &str = "UPDATE erp.sync_state SET due = true WHERE source = $1";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MediaReport {
@@ -139,15 +137,6 @@ impl Service {
         result.map(Some)
     }
 
-    pub(crate) async fn mark_media_due(&self) -> Result<(), Error> {
-        sqlx::query(MARK_DUE_SQL)
-            .bind(MEDIA_CLAIM)
-            .execute(&self.pool)
-            .await
-            .map_err(internal)?;
-        Ok(())
-    }
-
     async fn media_pass(&self, lease: &Lease, budget: Duration) -> Result<MediaReport, Error> {
         let lists = lease
             .call("list media", async {
@@ -168,7 +157,7 @@ impl Service {
                 // A pass that sent nothing and has only failed products left would repeat every
                 // tick: they wait for the next sync.
                 if report.sent > 0 || place == NEVER_TRIED {
-                    self.mark_media_due().await?;
+                    self.mark_due(&[MEDIA_CLAIM]).await?;
                 }
                 break;
             }
@@ -373,18 +362,10 @@ impl Service {
     }
 }
 
-pub(crate) fn spawn_media_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(SYNC_TICK);
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
-                }
-            }
+pub(crate) fn spawn_media_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
+    spawn_ticking(stop, move || {
+        let svc = svc.clone();
+        async move {
             match svc.run_media().await {
                 Ok(Some(report)) => tracing::debug!(?report, "erp: media pass done"),
                 Ok(None) => {}

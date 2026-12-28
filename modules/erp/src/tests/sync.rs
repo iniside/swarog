@@ -4,7 +4,7 @@ use super::*;
 /// tests run one at a time and each asserts only on its own references and orders.
 pub(crate) static SYNC_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) fn product(external_ref: &str, level: i64) -> ErpProduct {
+pub(crate) fn product(external_ref: &str, level: i64) -> ErpProduct {
     ErpProduct {
         id: external_ref.into(),
         external_ref: external_ref.into(),
@@ -46,7 +46,7 @@ impl Kit {
         self.svc.run_sync().await.unwrap()
     }
 
-    pub(super) async fn make_sync_due(&self) {
+    pub(crate) async fn make_sync_due(&self) {
         let mut conn = self.pool.acquire().await.unwrap();
         crate::sync::mark_due_on(&mut conn).await.unwrap();
     }

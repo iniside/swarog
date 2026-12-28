@@ -15,11 +15,13 @@ use controlplane::{
 };
 use opsapi::Error;
 use sealing::Kek;
+use storeapi::PriceListDecl;
 
 use crate::adapter::{ErpDetails, ErpError, ErpProduct};
 use crate::config::{ProviderKind, FAKE_PROVIDER, ODOO_PROVIDER, PROVIDER_ENV, SECRETS_KEK_ENV};
 use crate::demo_media::DemoMedia;
 use crate::fake::FakeErp;
+use crate::feed::currency_fault;
 use crate::odoo::OdooErp;
 use crate::secrets::{self, ODOO_API_KEY};
 use crate::service::{internal, Service};
@@ -28,6 +30,10 @@ use crate::sync::mark_due_on;
 #[path = "admin_fake.rs"]
 mod fake_controls;
 use fake_controls::{fake_actions, product_fields, remove_confirm};
+
+#[path = "admin_prices.rs"]
+mod price_controls;
+use price_controls::{list_fields, price_actions, remove_list_confirm};
 
 pub(crate) const MODULE: &str = "erp";
 const SECTION: &str = "shop";
@@ -44,6 +50,7 @@ pub(crate) const SKIPPED: &str = "erp.skipped";
 pub(crate) const NOTES: &str = "erp.notes";
 pub(crate) const JOBS: &str = "erp.jobs";
 pub(crate) const FAKE_PRODUCTS: &str = "erp.fake.products";
+pub(crate) const FAKE_PRICE_LISTS: &str = "erp.fake.price_lists";
 pub(crate) const FAKE_ORDERS: &str = "erp.fake.orders";
 pub(crate) const NAV_ATTENTION: &str = "nav.attention";
 
@@ -55,6 +62,9 @@ pub(crate) const ADD_PRODUCT: &str = "fake-add-product";
 pub(crate) const EDIT_PRODUCT: &str = "fake-edit-product";
 pub(crate) const SET_LEVEL: &str = "fake-set-level";
 pub(crate) const REMOVE_PRODUCT: &str = "fake-remove-product";
+pub(crate) const ADD_PRICE_LIST: &str = "fake-add-price-list";
+pub(crate) const EDIT_PRICE_LIST: &str = "fake-edit-price-list";
+pub(crate) const REMOVE_PRICE_LIST: &str = "fake-remove-price-list";
 pub(crate) const COMPLETE_PICKING: &str = "fake-complete-picking";
 
 pub(crate) const FIELD_KEY: &str = "api_key";
@@ -65,6 +75,8 @@ pub(crate) const FIELD_PRICE: &str = "price";
 pub(crate) const FIELD_CURRENCY: &str = "currency";
 pub(crate) const FIELD_ACTIVE: &str = "active";
 pub(crate) const FIELD_LEVEL: &str = "level";
+pub(crate) const FIELD_NAME: &str = "name";
+pub(crate) const FIELD_ROWS: &str = "rows";
 pub(crate) const FIELD_TRACKING: &str = "tracking";
 
 const LIST_CAP: i64 = 100;
@@ -93,6 +105,7 @@ pub(crate) struct ErpAdmin {
     /// What "Load demo catalogue" adds.
     demo: Vec<ErpProduct>,
     demo_media: Vec<DemoMedia>,
+    demo_price_lists: Vec<PriceListDecl>,
 }
 
 impl ErpAdmin {
@@ -106,6 +119,7 @@ impl ErpAdmin {
             fake,
             demo,
             demo_media,
+            demo_price_lists: crate::demo::price_lists(),
         }
     }
 
@@ -344,6 +358,7 @@ pub(crate) fn manifest() -> Manifest {
                 SKIPPED.to_string(),
                 NOTES.to_string(),
                 FAKE_PRODUCTS.to_string(),
+                FAKE_PRICE_LISTS.to_string(),
                 FAKE_ORDERS.to_string(),
             ]),
             params: Vec::new(),
@@ -367,6 +382,10 @@ pub(crate) fn manifest() -> Manifest {
             ContributionDecl {
                 cache_ttl_s: None,
                 ..contribution(FAKE_PRODUCTS, 50, "Fake ERP: products")
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(FAKE_PRICE_LISTS, 55, "Fake ERP: price lists")
             },
             ContributionDecl {
                 cache_ttl_s: None,
@@ -404,6 +423,7 @@ pub(crate) fn manifest() -> Manifest {
         ]
         .into_iter()
         .chain(fake_actions())
+        .chain(price_actions())
         .collect(),
         search: Vec::new(),
         writes: true,
@@ -418,8 +438,9 @@ SELECT to_char(s.last_finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), s.l
        (SELECT count(*) FROM erp.synced_products WHERE retired_at IS NULL) \
   FROM erp.sync_state s WHERE s.source = 'erp'";
 
-const MEDIA_SQL: &str = "\
+const FOLLOWING_SQL: &str = "\
 SELECT (SELECT last_error FROM erp.sync_state WHERE source = 'erp-media'), \
+       (SELECT last_error FROM erp.sync_state WHERE source = 'erp-prices'), \
        (SELECT count(*) FROM erp.media_files WHERE refused IS NOT NULL)";
 
 const OPEN_ATTENTION_SQL: &str = "SELECT count(*) FROM erp.attention WHERE cleared_at IS NULL";
@@ -543,7 +564,7 @@ impl ErpAdmin {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
-        let (media_error, refused): (Option<String>, i64) = sqlx::query_as(MEDIA_SQL)
+        let (media_error, prices_error, refused): (Option<String>, Option<String>, i64) = sqlx::query_as(FOLLOWING_SQL)
             .fetch_one(&self.svc.pool)
             .await
             .map_err(internal)?;
@@ -571,6 +592,7 @@ impl ErpAdmin {
                     "Media files refused".to_string(),
                     text(CellKind::Number, refused.to_string()),
                 ),
+                ("Last price list error".to_string(), opt(CellKind::Mono, prices_error)),
             ],
             columns: 1,
             item: None,
@@ -828,6 +850,7 @@ impl Provider for ErpAdmin {
             SKIPPED => self.skipped().await,
             NOTES => self.notes().await,
             FAKE_PRODUCTS => self.fake_products().await,
+            FAKE_PRICE_LISTS => self.fake_price_lists().await,
             FAKE_ORDERS => self.fake_orders().await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
@@ -868,6 +891,18 @@ impl Provider for ErpAdmin {
                 self.fake_only()?;
                 self.remove_product(&req).await
             }
+            ADD_PRICE_LIST => {
+                self.fake_only()?;
+                self.add_price_list(&req).await
+            }
+            EDIT_PRICE_LIST => {
+                self.fake_only()?;
+                self.edit_price_list(&req).await
+            }
+            REMOVE_PRICE_LIST => {
+                self.fake_only()?;
+                self.remove_price_list(&req).await
+            }
             COMPLETE_PICKING => {
                 self.fake_only()?;
                 self.complete_picking(&req).await
@@ -890,6 +925,19 @@ impl Provider for ErpAdmin {
             REMOVE_PRODUCT => {
                 self.fake_only()?;
                 Ok(Then::Confirm(remove_confirm(item(req.item.as_deref())?)))
+            }
+            EDIT_PRICE_LIST => {
+                self.fake_only()?;
+                let list = self.fake_price_list(item(req.item.as_deref())?).await?;
+                Ok(Then::Form(form(
+                    list_fields(Some(&list)),
+                    "Save",
+                    &format!("Edit {}", list.reference),
+                )))
+            }
+            REMOVE_PRICE_LIST => {
+                self.fake_only()?;
+                Ok(Then::Confirm(remove_list_confirm(item(req.item.as_deref())?)))
             }
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }

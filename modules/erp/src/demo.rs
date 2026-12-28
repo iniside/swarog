@@ -1,6 +1,7 @@
-//! The fake ERP's demo catalogue: a few KOVAN products, most of them variants of a family.
+//! The fake ERP's demo catalogue: a few KOVAN products, most of them variants of a family, and price lists
+//! for companies.
 
-use storeapi::{AxisValue, Category, LocalText, ProductGroup, ProductTexts};
+use storeapi::{AxisValue, Category, LocalText, PriceListDecl, PriceRowDecl, ProductGroup, ProductTexts};
 
 use crate::adapter::{ErpDetails, ErpProduct};
 
@@ -177,5 +178,53 @@ pub(crate) fn catalogue() -> Vec<ErpProduct> {
     FAMILIES
         .iter()
         .flat_map(|f| f.variants.iter().map(|v| product(f, v)))
+        .collect()
+}
+
+/// Reference and name of each demo price list, and its rows: product, least quantity and price.
+type DemoPrices = (&'static str, &'static str, &'static [(&'static str, i64, i64)]);
+
+const PRICE_LISTS: &[DemoPrices] = &[
+    (
+        "KOVAN-GASTRO",
+        "Gastronomia",
+        &[
+            ("KOVAN-CHEF-210-OAK-SATIN", 1, 65_900),
+            ("KOVAN-CHEF-210-OAK-SATIN", 5, 61_900),
+            ("KOVAN-PAN-CARBON-24", 1, 36_900),
+            ("KOVAN-PAN-CARBON-24", 5, 34_900),
+            ("KOVAN-PAN-CARBON-24", 20, 31_900),
+            ("KOVAN-PAN-CARBON-28", 5, 39_900),
+        ],
+    ),
+    (
+        "KOVAN-HURT",
+        "Hurt",
+        &[
+            ("KOVAN-HATCHET-OAK", 10, 39_900),
+            ("KOVAN-HATCHET-WALNUT", 10, 43_900),
+            ("KOVAN-HATCHET-ASH", 10, 37_900),
+            ("KOVAN-FIRE-POKER", 1, 16_900),
+            ("KOVAN-FIRE-POKER", 10, 14_900),
+        ],
+    ),
+];
+
+pub(crate) fn price_lists() -> Vec<PriceListDecl> {
+    PRICE_LISTS
+        .iter()
+        .map(|(reference, name, rows)| PriceListDecl {
+            reference: (*reference).into(),
+            name: (*name).into(),
+            currency: "PLN".into(),
+            rows: rows
+                .iter()
+                .map(|(external_ref, least_quantity, price)| PriceRowDecl {
+                    external_ref: (*external_ref).into(),
+                    least_quantity: *least_quantity,
+                    price: *price,
+                })
+                .collect(),
+        })
         .collect()
 }

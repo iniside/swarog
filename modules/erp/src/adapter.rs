@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shippingapi::Address;
-use storeapi::{AxisValue, Category, LocalText, ProductGroup, ProductTexts};
+use storeapi::{AxisValue, Category, LocalText, PriceListDecl, ProductGroup, ProductTexts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ErpError {
@@ -154,6 +154,13 @@ pub(crate) trait ErpAdapter: Send + Sync {
     /// The bytes of the file `product_media` listed under `key`.
     async fn media_file(&self, key: &str) -> Result<Vec<u8>, ErpError> {
         Err(ErpError::Rejected(format!("the ERP has no media file {key}")))
+    }
+
+    /// Every price list the ERP keeps for companies, with all its rows; a list missing from the answer is
+    /// gone. An answer that leaves anything unknown is an error, never a shorter list. `None`, the default,
+    /// from an ERP this adapter reads no lists of.
+    async fn price_lists(&self) -> Result<Option<Vec<PriceListDecl>>, ErpError> {
+        Ok(None)
     }
 
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;

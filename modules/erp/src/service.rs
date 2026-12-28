@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 use opsapi::Error;
 use shippingapi::Shipments;
 use sqlx::PgPool;
-use storeapi::CatalogFeed;
+use storeapi::{CatalogFeed, PriceLists};
 
 use crate::adapter::ErpAdapter;
 
@@ -12,6 +12,7 @@ pub(crate) struct Service {
     pub(crate) adapter: OnceLock<Arc<dyn ErpAdapter>>,
     pub(crate) shipments: OnceLock<Arc<dyn Shipments>>,
     pub(crate) catalog: OnceLock<Arc<dyn CatalogFeed>>,
+    pub(crate) price_lists: OnceLock<Arc<dyn PriceLists>>,
 }
 
 impl Service {
@@ -21,6 +22,7 @@ impl Service {
             adapter: OnceLock::new(),
             shipments: OnceLock::new(),
             catalog: OnceLock::new(),
+            price_lists: OnceLock::new(),
         }
     }
 
@@ -41,6 +43,12 @@ impl Service {
         self.catalog
             .get()
             .ok_or_else(|| Error::unavailable("erp: the store catalog feed is not wired"))
+    }
+
+    pub(crate) fn price_lists(&self) -> Result<&Arc<dyn PriceLists>, Error> {
+        self.price_lists
+            .get()
+            .ok_or_else(|| Error::unavailable("erp: the store price lists are not wired"))
     }
 }
 
