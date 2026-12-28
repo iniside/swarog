@@ -11,7 +11,7 @@ import { liveText } from './text';
 
 export const TYPING_PAUSE_MS = 400;
 
-export function SearchBox() {
+export function SearchBox({ label, placeholder }: { label?: string; placeholder?: string }) {
   const x = useText(liveText);
   const submitLabel = useText(browseText).search.submit;
   const [params, setParams] = useSearchParams();
@@ -55,8 +55,8 @@ export function SearchBox() {
   return (
     <form role="search" onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <SearchField
-        label={x.searchLabel}
-        placeholder={x.searchPlaceholder}
+        label={label ?? x.searchLabel}
+        placeholder={placeholder ?? x.searchPlaceholder}
         autoComplete="off"
         value={draft}
         onChange={(event) => {

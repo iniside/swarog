@@ -7,7 +7,7 @@ import { SpecTable } from '@kovan/ds/components/ProductDetail';
 import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
 import { useAccount } from './account/session';
-import { chooseCompany, loadCompanies, useBuying, useCompany } from './company';
+import { chooseCompany, companyLabel, loadCompanies, useBuying, useCompany } from './company';
 import { COMPANY_OVER_LIMIT, companyPrice, problemOf } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
 import { companyText } from './companyText';
@@ -43,7 +43,6 @@ export function HeaderCompany() {
   const x = useText(companyText);
   const { companies, companyId, company } = useCompany();
   if (companies.length === 0 && companyId === undefined) return null;
-  const alike = (name: string) => companies.filter((one) => one.name === name).length > 1;
   return (
     <Select
       label={x.buyFor}
@@ -54,7 +53,7 @@ export function HeaderCompany() {
       options={[
         { value: '', label: x.forMe },
         ...(companyId !== undefined && !company ? [{ value: companyId, label: x.chosenUnread }] : []),
-        ...companies.map(({ id, name, taxNumber }) => ({ value: id, label: alike(name) ? `${name} (${taxNumber})` : name })),
+        ...companies.map((one) => ({ value: one.id, label: companyLabel(one, companies) })),
       ]}
     />
   );
@@ -128,7 +127,7 @@ export function PublicPricesNote() {
   return companyId === undefined ? null : <p className="type-small text-muted">{x.publicPrices(company?.name ?? x.theCompany)}</p>;
 }
 
-function Problem({ problem, retry }: { problem: CompanyProblem; retry: () => void }) {
+export function Problem({ problem, retry }: { problem: CompanyProblem; retry: () => void }) {
   const x = useText(companyText);
   const [title, body] = x.problem[problem];
   return (

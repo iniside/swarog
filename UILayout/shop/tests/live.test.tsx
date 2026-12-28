@@ -19,7 +19,7 @@ describe('the live catalogue', () => {
       tagline: {},
       badge: {},
       category: {},
-      variants: [{ id: 'a', axes: [], price: 1299, currency: 'HUF', available: 0, vatRateBp: undefined }],
+      variants: [{ id: 'a', titles: {}, axes: [], price: 1299, currency: 'HUF', available: 0, vatRateBp: undefined }],
     });
     const full = toFamily(family('f', [{ id: 'a', vat: 2300, texts: { description: { pl: 'Opis' } } }], { category: { reference: 'k', name: { pl: 'Noże' } } }));
     expect(full.category).toEqual({ pl: 'Noże' });

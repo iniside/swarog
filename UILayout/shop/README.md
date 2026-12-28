@@ -80,6 +80,12 @@ An order over the buyer's limit is stopped in the cart and on the review page wi
 limit was lowered meanwhile says the same. The review page tells that the managers and accountants of the company see the order.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 
+Whoever may buy for a company finds "Price table" in the account menu (`src/live/account/PriceTablePage.tsx`, `/account/company/prices`): every product on sale with its
+code, options, stock, the prices of the chosen company and their breaks, asked 100 at a time (`src/live/useCompanyPrices.ts`). The search, category and stock filter are those
+of the listing and live in the address; the text typed is also looked up as a code (`src/live/priceTable.ts`), and what has it stands first. The key needs
+`store.productsByCode`; without it, or with an older server, nothing is found by a code and the rows show no codes. Pages that order for a company stand in
+`src/live/account/ForBuyers.tsx`, which offers the companies to somebody who buys for themselves and tells everybody else what the page is for.
+
 Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`, one company by `?company=<id>`): its details, their role and their limit;
 managers and accountants also see the people, and a manager changes the role, the name and the limit of the others and removes them
 (`src/live/account/CompanyPeople.tsx`, `src/live/account/PersonDialog.tsx`). What a role may do on the pages is decided in `src/live/memberships.ts`; the server

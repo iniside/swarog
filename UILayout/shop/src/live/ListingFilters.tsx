@@ -20,10 +20,10 @@ interface Props {
   onChange: (next: Question) => void;
 }
 
-const categoryValue = (c: { source: string; reference: string }) => `${c.source}/${c.reference}`;
+export const categoryValue = (c: { source: string; reference: string }) => `${c.source}/${c.reference}`;
 
 /** The chosen entries stay in their lists with no count, so they can be taken back. */
-function useGroups({ question, facets }: Pick<Props, 'question' | 'facets'>) {
+export function useGroups({ question, facets }: Pick<Props, 'question' | 'facets'>) {
   const { lang } = useI18n();
   const categories = (facets?.categories ?? []).map((c) => ({ value: categoryValue(c), source: c.source, reference: c.reference, name: localized(c.name, lang, c.reference), families: c.families }));
   const chosen = question.category;

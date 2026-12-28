@@ -141,6 +141,12 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && useBuying.getState().read === 'failed') void loadCompanies();
 });
 
+/** A company's name, with the tax number when another of them has the same name. */
+export const companyLabel = ({ name, taxNumber }: Company, all: Company[]) => (all.filter((one) => one.name === name).length > 1 ? `${name} (${taxNumber})` : name);
+
+/** Whether the pages that order for a company are offered. */
+export const useMayOrder = () => useCompany().companies.length > 0;
+
 export function useCompany() {
   const { status, userId } = useAccount();
   const { owner, companies, read, chosen, notice } = useBuying();

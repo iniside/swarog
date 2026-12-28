@@ -71,11 +71,21 @@ export interface LiveRating {
   averageHundredths: number;
 }
 
+/** `code`, `title`, `titles` and the labels are absent from an older server, and from the last cards of a very large answer. */
+export interface LiveCardVariant extends LiveOption {
+  axes: LiveLabelledAxis[];
+  /** As the feeder wrote it. */
+  code?: string;
+  /** The product's own words, `title` in no stated language. */
+  title?: string;
+  titles: LocalText;
+}
+
 export interface LiveCard extends LiveHead {
   image?: LiveImage;
   /** Absent without a review, and from a server that knows none. */
   rating?: LiveRating;
-  variants: LiveOption[];
+  variants: LiveCardVariant[];
 }
 
 /** How many families each filter would leave. */
@@ -169,6 +179,8 @@ function localText(value: unknown): LocalText {
   return out;
 }
 
+const optionalText = (value: unknown) => (value === undefined || value === null ? undefined : text(value));
+
 /** The server leaves `reduction` out when there is none. */
 function lowestPrice(reduction: unknown): number | undefined {
   if (reduction === undefined || reduction === null) return undefined;
@@ -231,7 +243,15 @@ function readCard(value: unknown): LiveCard {
   const view = fields(value);
   const variants = list(view.variants).map((item) => {
     const v = fields(item);
-    const read = { id: id(v.product_id), axes: list(v.axes).map(axis), ...amounts(v.price, v.currency, v.available, v.vat_rate_bp), lowestPrice: lowestPrice(v.reduction) };
+    const read = {
+      id: id(v.product_id),
+      code: optionalText(v.code),
+      title: optionalText(v.title),
+      titles: localText(v.titles),
+      axes: list(v.axes).map(axis),
+      ...amounts(v.price, v.currency, v.available, v.vat_rate_bp),
+      lowestPrice: lowestPrice(v.reduction),
+    };
     return v.filtered_out === true ? { ...read, filteredOut: true } : read;
   });
   return { ...head(view), image: view.image === undefined ? undefined : image(view.image), rating: rating(view.rating), variants };

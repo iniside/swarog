@@ -43,14 +43,31 @@ export interface Break {
   net?: number;
 }
 
-export async function companyPrice(companyId: string, productId: string, as: string): Promise<{ currency: string; breaks: Break[] }> {
-  const body = await ask('/store/company/prices', { company_id: companyId, product_ids: [productId] }, as);
-  const one = (Array.isArray(body) ? body.map(fields) : []).find((item) => item.product_id === productId);
-  if (!one || typeof one.currency !== 'string' || !Array.isArray(one.breaks) || one.breaks.length === 0) throw malformed();
-  return {
-    currency: one.currency,
-    breaks: one.breaks.map(fields).map((row) => ({ least: amount(row.least_quantity), price: amount(row.price), ...(present(row.net_price) && { net: amount(row.net_price) }) })),
-  };
+/** What a product costs a company; the first break is the price from one piece up. */
+export interface CompanyPrice {
+  currency: string;
+  breaks: Break[];
+}
+
+/** How many products one `companyPrices` names (`api/store`). */
+export const MAX_PRICED_PRODUCTS = 100;
+
+/** The prices of up to 100 products by product id; one the shop does not know is left out. */
+export async function companyPrices(companyId: string, productIds: string[], as: string): Promise<Map<string, CompanyPrice>> {
+  const body = await ask('/store/company/prices', { company_id: companyId, product_ids: productIds }, as);
+  if (!Array.isArray(body)) throw malformed();
+  return new Map(
+    body.map(fields).map(({ product_id: productId, currency, breaks }) => {
+      if (typeof productId !== 'string' || typeof currency !== 'string' || !Array.isArray(breaks) || breaks.length === 0) throw malformed();
+      return [productId, { currency, breaks: breaks.map(fields).map((row) => ({ least: amount(row.least_quantity), price: amount(row.price), ...(present(row.net_price) && { net: amount(row.net_price) }) })) }];
+    }),
+  );
+}
+
+export async function companyPrice(companyId: string, productId: string, as: string): Promise<CompanyPrice> {
+  const price = (await companyPrices(companyId, [productId], as)).get(productId);
+  if (!price) throw malformed();
+  return price;
 }
 
 /** `lines` are as for `quoteCart`. */

@@ -13,6 +13,7 @@ import { Goodbye } from './account/Goodbye';
 import { OrdersPage } from './account/OrdersPage';
 import { PasswordPage } from './account/PasswordPage';
 import { SessionsPage } from './account/SessionsPage';
+import { PriceTablePage } from './account/PriceTablePage';
 import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
 import { SignIn } from './account/SignIn';
@@ -58,6 +59,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <Overview /> },
           { path: 'orders', element: <OrdersPage /> },
           { path: 'company', element: <CompanyPage /> },
+          { path: 'company/prices', element: <PriceTablePage /> },
           { path: 'company/:companyId/orders/:id', element: <CompanyOrderPage /> },
           { path: 'alerts', element: <AlertsPage /> },
           { path: 'profile', element: <ProfilePage /> },
