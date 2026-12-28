@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 mod cart;
 mod company;
+mod company_orders;
 mod delivery;
 mod families;
 mod listing;
@@ -25,6 +26,7 @@ mod vat;
 
 pub use cart::*;
 pub use company::*;
+pub use company_orders::*;
 pub use delivery::*;
 pub use families::*;
 pub use listing::*;
@@ -653,6 +655,44 @@ pub trait Storefront: Send + Sync {
     )]
     #[retry_safe]
     async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
+
+    /// The orders made for a company, one page, newest first, for its managers and accountants.
+    ///
+    /// Anybody else gets `Status::Forbidden` with `COMPANY_ORDERS_NOT_ALLOWED`, and `Status::Unavailable` with
+    /// `COMPANY_NO_ANSWER` when the caller's role is not known now. It is never `Status::NotFound`: that is a process
+    /// that does not know the call yet.
+    #[http(
+        verb = "POST",
+        path = "/store/companies/{company_id}/orders/list",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id")
+    )]
+    #[retry_safe]
+    async fn company_orders(
+        &self,
+        identity: Identity,
+        company_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CompanyOrderPage, Error>;
+
+    /// One order made for the company, with the errors of `company_orders`. An unknown order, a private one and one
+    /// of another company are `Status::NotFound`, all alike.
+    #[http(
+        verb = "GET",
+        path = "/store/companies/{company_id}/orders/{id}",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id", order_id = "id")
+    )]
+    #[retry_safe]
+    async fn company_order(
+        &self,
+        identity: Identity,
+        company_id: String,
+        order_id: String,
+    ) -> Result<CompanyOrder, Error>;
 
     /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open
     /// checkout session is expired at the provider soon after. A payment that still arrives makes the

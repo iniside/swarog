@@ -21,6 +21,7 @@ mod catalog;
 mod code_with_sets;
 mod company_checkout;
 mod company_obstacle;
+mod company_orders;
 mod company_prices;
 mod company_quote;
 pub mod conformance;
@@ -568,6 +569,10 @@ impl Module for StoreModule {
             .index(
                 "store.orders_user_created_idx",
                 "CREATE INDEX orders_user_created_idx ON store.orders (user_id, created_at DESC, id DESC)",
+            )
+            .index(
+                "store.order_companies_company_idx",
+                "CREATE INDEX order_companies_company_idx ON store.order_companies (company_id, order_id)",
             )
             .index(
                 "store.payment_jobs_due_idx",

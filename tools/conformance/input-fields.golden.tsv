@@ -571,6 +571,10 @@ store.checkProducts	product_ids	external
 store.chooseOnProblem	choice	wire
 store.chooseOnProblem	order_id	wire
 store.chooseOnProblem	user_id	wire
+store.companyOrder	company_id	external
+store.companyOrder	order_id	external
+store.companyOrders	company_id	external
+store.companyOrders	cursor	external
 store.companyPrices	company_id	external
 store.companyPrices	product_ids	external
 store.familyCards	product_ids	external

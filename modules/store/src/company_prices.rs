@@ -1,8 +1,10 @@
 //! The price list an operator gave a company, what it makes products cost, and who may ask for that.
 
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
-use companiesapi::Company;
+use companiesapi::{Company, CompanyDirectory};
 use opsapi::{Error, Identity};
 use storeapi::{CompanyPrice, PriceBreak, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, MAX_PRICED_PRODUCTS};
 
@@ -157,6 +159,31 @@ pub(crate) fn quantity_prices(least_quantities: Option<&[i64]>, prices: Option<&
 }
 
 impl Service {
+    /// One question to `companies`. Every error is no answer and never a "no", the `NotFound` of a peer that does not
+    /// know the call included.
+    pub(crate) async fn ask_companies<T, F>(
+        &self,
+        question: impl FnOnce(Arc<dyn CompanyDirectory>) -> F,
+    ) -> Result<T, Error>
+    where
+        F: Future<Output = Result<T, Error>>,
+    {
+        let no_answer = |why: String| {
+            tracing::warn!(error = %why, "store: companies did not say what a customer may do for a company");
+            Error::unavailable(format!(
+                "{COMPANY_NO_ANSWER}: the company could not be checked; nothing was done, try again"
+            ))
+        };
+        let Some(companies) = self.companies.get() else {
+            return Err(no_answer("the capability is not wired".into()));
+        };
+        match tokio::time::timeout(COMPANIES_DEADLINE, question(companies.clone())).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(e)) => Err(no_answer(format!("{:?}: {}", e.status, e.msg))),
+            Err(_) => Err(no_answer(format!("no answer within {COMPANIES_DEADLINE:?}"))),
+        }
+    }
+
     /// The company, when the caller may buy for it now. A customer who names no company never comes here.
     pub(crate) async fn company_of_buyer(&self, identity: &Identity, company_id: &str) -> Result<Company, Error> {
         let user = caller(identity, "buying for a company")?;
@@ -168,22 +195,9 @@ impl Service {
         if !is_uuid_text(company_id) {
             return Err(not_allowed());
         }
-        let no_answer = |why: String| {
-            tracing::warn!(error = %why, "store: companies did not say who may buy for a company");
-            Error::unavailable(format!(
-                "{COMPANY_NO_ANSWER}: the company could not be checked; nothing was done, try again"
-            ))
-        };
-        let Some(companies) = self.companies.get() else {
-            return Err(no_answer("the capability is not wired".into()));
-        };
-        let asked = companies.company_for_buyer(user, company_id.to_owned());
-        match tokio::time::timeout(COMPANIES_DEADLINE, asked).await {
-            Ok(Ok(Some(company))) => Ok(company),
-            Ok(Ok(None)) => Err(not_allowed()),
-            Ok(Err(e)) => Err(no_answer(format!("{:?}: {}", e.status, e.msg))),
-            Err(_) => Err(no_answer(format!("no answer within {COMPANIES_DEADLINE:?}"))),
-        }
+        let asked = company_id.to_owned();
+        let company = self.ask_companies(|companies| async move { companies.company_for_buyer(user, asked).await });
+        company.await?.ok_or_else(not_allowed)
     }
 
     /// `Storefront::company_prices`.

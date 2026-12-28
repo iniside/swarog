@@ -9,9 +9,9 @@ use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard,
-    FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck,
-    ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote,
+    DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order, OrderPage, Orders,
+    PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
 };
 use tokio::sync::oneshot;
 use wishesapi::Wishlist;
@@ -295,6 +295,25 @@ impl Storefront for FakeStore {
     }
 
     async fn get_my_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn company_orders(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<CompanyOrderPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn company_order(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _order_id: String,
+    ) -> Result<CompanyOrder, Error> {
         unreachable!("no list asks this")
     }
 

@@ -374,15 +374,32 @@ impl CompanyDirectory for UnavailableCompanies {
     }
 }
 
-/// The prices of a company over a `companies` that answers Unavailable: an error, never "may not buy".
-#[doc(hidden)]
-pub async fn conformance_companies_outage() -> Result<(), Error> {
+fn without_companies() -> Service {
     let svc = dead_service();
     let _ = svc
         .companies
         .set(Arc::new(UnavailableCompanies) as Arc<dyn CompanyDirectory>);
+    svc
+}
+
+/// The prices of a company over a `companies` that answers Unavailable: an error, never "may not buy".
+#[doc(hidden)]
+pub async fn conformance_companies_outage() -> Result<(), Error> {
     let who = Identity::user(PROBE_USER);
-    svc.company_prices(who, PROBE_ID.into(), Vec::new()).await.map(|_| ())
+    let asked = without_companies()
+        .company_prices(who, PROBE_ID.into(), Vec::new())
+        .await;
+    asked.map(|_| ())
+}
+
+/// The orders of a company over the same `companies`: an error, never "may not see them".
+#[doc(hidden)]
+pub async fn conformance_company_orders_outage() -> Result<(), Error> {
+    let who = Identity::user(PROBE_USER);
+    let asked = without_companies()
+        .company_orders(who, PROBE_ID.into(), String::new(), 0)
+        .await;
+    asked.map(|_| ())
 }
 
 #[doc(hidden)]

@@ -87,6 +87,8 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("companies.removePerson", "user"),
         ("store.companyPrices", "user"),
         ("store.quoteCompanyCart", "user"),
+        ("store.companyOrders", "user"),
+        ("store.companyOrder", "user"),
         ("store.startCheckout", "user"),
         ("store.beginPayment", "user"),
         ("store.myOrders", "user"),
@@ -293,6 +295,8 @@ const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.quoteCart", STOREFRONT_ONLY),
     ("store.companyPrices", STOREFRONT_ONLY),
     ("store.quoteCompanyCart", STOREFRONT_ONLY),
+    ("store.companyOrders", STOREFRONT_ONLY),
+    ("store.companyOrder", STOREFRONT_ONLY),
     ("store.listPaymentProviders", STOREFRONT_ONLY),
     ("store.cancelOrder", STOREFRONT_ONLY),
 ];

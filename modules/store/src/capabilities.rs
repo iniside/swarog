@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CompanyPrice, CompanyQuote, DeliveryMethod,
-    FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage,
-    OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists,
-    PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct,
-    RefundPieces, StockLevel, Storefront,
+    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice,
+    CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl,
+    MediaListOutcome, Order, OrderPage, OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption,
+    PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage,
+    ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -120,6 +120,25 @@ impl Storefront for Service {
 
     async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
         Service::get_my_order(self, identity, order_id).await
+    }
+
+    async fn company_orders(
+        &self,
+        identity: Identity,
+        company_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CompanyOrderPage, Error> {
+        Service::company_orders(self, identity, company_id, cursor, limit).await
+    }
+
+    async fn company_order(
+        &self,
+        identity: Identity,
+        company_id: String,
+        order_id: String,
+    ) -> Result<CompanyOrder, Error> {
+        Service::company_order(self, identity, company_id, order_id).await
     }
 
     async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {

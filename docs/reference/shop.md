@@ -259,6 +259,12 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 - The admin's Orders page shows the company under the buyer, and the net amount and the VAT of every order whose rates are known under
   its total. Refunds and returns of such an order work on the gross prices it paid, as for a private one.
 - The company on the order and at the ERP stays when the buyer's account is deleted.
+- **Who sees it.** `POST /store/companies/{company_id}/orders/list` (`store.companyOrders`, pages, newest first) and
+  `GET /store/companies/{company_id}/orders/{id}` (`store.companyOrder`) answer the managers and accountants of the company
+  (`modules/store/src/company_orders.rs`): number, time, state, the id of who made it, lines, net, VAT and gross amounts and what was
+  refunded; no address, phone, email or payment. `companies` is asked for the role at every call, before a connection is taken.
+  Anybody else, a buyer included, gets a 403 with `company_orders_not_allowed`, alike for a company that is off or does not exist, and
+  `company_no_answer` (503) means that the role is not known now. Paying, cancelling and returning stay with the person who made it.
 - An older `store`, gateway or `erp` takes such an order for a private one, so every process runs this version before the first company is made.
 
 ### Product families
@@ -1160,6 +1166,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart` |
   | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson` |
+  | The orders of a company | `store.companyOrders`, `store.companyOrder` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -1172,7 +1179,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them, and the three for a company and those for its people once every companies process does too.
+  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them, and the three for a company, those for its people and the two for its orders once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

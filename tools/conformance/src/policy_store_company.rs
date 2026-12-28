@@ -1,4 +1,4 @@
-//! The rows of the prices, the quote and the checkout of a company in the input policy, its cap case and the outage of
+//! The rows of the prices, the quote, the checkout and the orders of a company in the input policy, its cap case and the outage of
 //! `companies` (split from `policy.rs`, which only takes them).
 
 use std::sync::Arc;
@@ -18,8 +18,16 @@ const METHOD: &str = "store::quote::check_asked runs store::delivery::check_key 
 
 const CHECKOUT_COMPANY: &str = "an opaque uuid: a key that has its order only compares the id with the one the order keeps; for a fresh key store::company_prices answers any id store::catalog::is_uuid_text does not admit as a company the caller may not buy for, the rest is only asked of companies.companyForBuyer, and the order and its prices take the id that answer gives, never the caller's bytes";
 
+const READER_COMPANY: &str = "an opaque uuid: store::company_orders answers any id store::catalog::is_uuid_text does not admit as a company whose orders the caller may not see, before any call and any statement; the rest is asked of companies.companyRole and bound, in lowercase, only as a lookup parameter, never stored or echoed";
+
+const ORDERS_CURSOR: &str = "an opaque uuid cursor: store::catalog::decode_cursor admits only the empty string or the 36-byte hyphenated hex shape and answers Invalid(\"malformed cursor\") for anything else before any call and any statement; it is only bound as a keyset parameter, never stored or echoed";
+
+const COMPANY_ORDER: &str = "an opaque uuid: store::company_orders answers NotFound for any id store::catalog::is_uuid_text does not admit, before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
+
 const PRICES_CALL: &str = "store.companyPrices";
 const QUOTE_CALL: &str = "store.quoteCompanyCart";
+const ORDERS_CALL: &str = "store.companyOrders";
+const ORDER_CALL: &str = "store.companyOrder";
 const CHECKOUT_CALL: &str = "store.startCheckout";
 
 fn key(method: &str, field: &str) -> InputKey {
@@ -38,6 +46,10 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     };
     vec![
         (key(CHECKOUT_CALL, "company_id"), opaque(CHECKOUT_COMPANY)),
+        (key(ORDERS_CALL, "company_id"), opaque(READER_COMPANY)),
+        (key(ORDERS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
+        (key(ORDER_CALL, "company_id"), opaque(READER_COMPANY)),
+        (key(ORDER_CALL, "order_id"), opaque(COMPANY_ORDER)),
         (key(PRICES_CALL, "company_id"), opaque(COMPANY)),
         (key(PRICES_CALL, "product_ids"), opaque(PRODUCTS)),
         (key(QUOTE_CALL, "code"), opaque(CODE)),
@@ -59,19 +71,27 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
     }]
 }
 
+fn outage_class(answer: Result<(), opsapi::Error>) -> OutageClass {
+    match answer {
+        Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+        Err(error) => OutageClass::Other(format!("unexpected error status {:?}: {}", error.status, error.msg)),
+        Ok(()) => OutageClass::Other("the call succeeded with its peer down".into()),
+    }
+}
+
 pub(crate) fn outage_cases() -> Vec<OutageCase> {
-    vec![OutageCase {
-        name: "store company_prices over a CompanyDirectory capability that answers Unavailable",
-        probe: Arc::new(|| {
-            Box::pin(async {
-                match store::conformance::conformance_companies_outage().await {
-                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                    Err(error) => {
-                        OutageClass::Other(format!("unexpected error status {:?}: {}", error.status, error.msg))
-                    }
-                    Ok(()) => OutageClass::Other("the call succeeded with its peer down".into()),
-                }
-            })
-        }),
-    }]
+    vec![
+        OutageCase {
+            name: "store company_prices over a CompanyDirectory capability that answers Unavailable",
+            probe: Arc::new(|| {
+                Box::pin(async { outage_class(store::conformance::conformance_companies_outage().await) })
+            }),
+        },
+        OutageCase {
+            name: "store company_orders over a CompanyDirectory capability that answers Unavailable",
+            probe: Arc::new(|| {
+                Box::pin(async { outage_class(store::conformance::conformance_company_orders_outage().await) })
+            }),
+        },
+    ]
 }

@@ -12,7 +12,7 @@ pub const MAX_PRICED_PRODUCTS: usize = MAX_FAMILY_VARIANTS;
 /// The caller may not buy for the company, it is switched off or it does not exist; which of them is not told.
 /// The status is `Status::Forbidden`.
 pub const COMPANY_NOT_ALLOWED: &str = "company_not_allowed";
-/// Whether the caller may buy for the company could not be found out. The request did nothing and may be
+/// What the caller may do for the company could not be found out. The request did nothing and may be
 /// repeated. The status is `Status::Unavailable`.
 pub const COMPANY_NO_ANSWER: &str = "company_no_answer";
 /// Something of the cart has no known VAT rate, so a company cannot order it: the word of

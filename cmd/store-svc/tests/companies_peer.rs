@@ -1,5 +1,5 @@
-//! The modules of store-svc against a live edge of `companies`: the question who may buy for a company goes over it,
-//! and an older peer or none at all is never a "no" and does not make the process unready.
+//! The modules of store-svc against a live edge of `companies`: the questions who may buy for a company and
+//! who may see its orders go over it, and an older peer or none at all is never a "no" and does not make the process unready.
 
 use std::sync::Arc;
 
@@ -7,8 +7,8 @@ use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCom
 use lifecycle::{Context, ProcessWiring};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
-    CartLine, CatalogFeed, CompanyPrice, Offer, PriceSource, ProductDecl, ProductKind, ProductTexts, Storefront,
-    COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_OVER_LIMIT,
+    CartLine, CatalogFeed, CompanyOrderPage, CompanyPrice, Offer, PriceSource, ProductDecl, ProductKind, ProductTexts,
+    Storefront, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_ORDERS_NOT_ALLOWED, COMPANY_OVER_LIMIT,
 };
 
 const COMPANY: &str = "00000000-0000-4000-8000-00000000c001";
@@ -39,8 +39,12 @@ impl CompanyDirectory for Companies {
         unreachable!("no buyer asks this")
     }
 
-    async fn company_role(&self, _: String, _: String) -> Result<Option<CompanyRole>, Error> {
-        unreachable!("no buyer asks this")
+    async fn company_role(&self, user_id: String, _: String) -> Result<Option<CompanyRole>, Error> {
+        Ok(match user_id.as_str() {
+            "anna" => Some(CompanyRole::Buyer),
+            "adam" => Some(CompanyRole::Accountant),
+            _ => None,
+        })
     }
 }
 
@@ -84,27 +88,43 @@ async fn ask(store: &Arc<dyn Storefront>, user: &str) -> Result<Vec<CompanyPrice
         .await
 }
 
-fn assert_refused(answer: Result<Vec<CompanyPrice>, Error>, status: Status, word: &str) {
+async fn orders(store: &Arc<dyn Storefront>, user: &str) -> Result<CompanyOrderPage, Error> {
+    store
+        .company_orders(Identity::user(user), COMPANY.into(), String::new(), 0)
+        .await
+}
+
+fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, status: Status, word: &str) {
     let e = answer.unwrap_err();
     assert_eq!(e.status, status, "{}", e.msg);
     assert!(e.msg.starts_with(word), "{}", e.msg);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn store_svc_asks_its_companies_peer_who_may_buy() {
+async fn store_svc_asks_its_companies_peer_who_may_buy_and_who_sees_the_orders() {
     let Some(pool) = testdb::test_pool().await else { return };
     let companies = peer(true);
     let store = storefront(&pool, companies.local_addr().to_string()).await;
     assert_eq!(ask(&store, "anna").await.unwrap(), []);
     assert_refused(ask(&store, "bob").await, Status::Forbidden, COMPANY_NOT_ALLOWED);
+    orders(&store, "adam").await.unwrap();
+    for user in ["anna", "bob"] {
+        assert_refused(
+            orders(&store, user).await,
+            Status::Forbidden,
+            COMPANY_ORDERS_NOT_ALLOWED,
+        );
+    }
 
     let older = peer(false);
     let store = storefront(&pool, older.local_addr().to_string()).await;
     assert_refused(ask(&store, "anna").await, Status::Unavailable, COMPANY_NO_ANSWER);
+    assert_refused(orders(&store, "adam").await, Status::Unavailable, COMPANY_NO_ANSWER);
 
     let nobody = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let store = storefront(&pool, nobody.to_string()).await;
     assert_refused(ask(&store, "anna").await, Status::Unavailable, COMPANY_NO_ANSWER);
+    assert_refused(orders(&store, "adam").await, Status::Unavailable, COMPANY_NO_ANSWER);
     store.quote_cart(Vec::new(), None, None).await.unwrap_err();
     assert_eq!(store.check_products(Vec::new()).await.unwrap(), []);
 }

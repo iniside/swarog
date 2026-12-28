@@ -355,31 +355,36 @@ pub(crate) async fn load_order_on(conn: &mut PgConnection, order_id: &str) -> Re
     Ok(load_orders_on(conn, &[order_id]).await?.pop())
 }
 
+/// The page of the orders `ids`, which were read with one more than `limit` to tell whether there is a next one.
+pub(crate) async fn page_on(conn: &mut PgConnection, mut ids: Vec<String>, limit: i64) -> Result<OrderPage, Error> {
+    let more = ids.len() as i64 > limit;
+    ids.truncate(limit as usize);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let items = load_orders_on(conn, &ids).await?;
+    if items.len() != ids.len() {
+        return Err(internal("an order vanished while paging"));
+    }
+    let next_cursor = match (more, items.last()) {
+        (true, Some(last)) => last.id.clone(),
+        _ => String::new(),
+    };
+    Ok(OrderPage { items, next_cursor })
+}
+
 impl Service {
     pub(crate) async fn my_orders(&self, identity: Identity, cursor: String, limit: i64) -> Result<OrderPage, Error> {
         let user = caller(&identity, "list my orders")?;
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let mut conn = self.pool.acquire().await.map_err(internal)?;
-        let mut ids: Vec<String> = sqlx::query_scalar(MY_ORDERS_SQL)
+        let ids: Vec<String> = sqlx::query_scalar(MY_ORDERS_SQL)
             .bind(&user)
             .bind(after)
             .bind(limit + 1)
             .fetch_all(&mut *conn)
             .await
             .map_err(internal)?;
-        let more = ids.len() as i64 > limit;
-        ids.truncate(limit as usize);
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let items = load_orders_on(&mut conn, &ids).await?;
-        if items.len() != ids.len() {
-            return Err(internal("an order vanished while paging"));
-        }
-        let next_cursor = match (more, items.last()) {
-            (true, Some(last)) => last.id.clone(),
-            _ => String::new(),
-        };
-        Ok(OrderPage { items, next_cursor })
+        page_on(&mut conn, ids, limit).await
     }
 
     pub(crate) async fn get_my_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,8 @@ pub(crate) struct Companies {
     pub(crate) hangs: bool,
     /// Set once `BUYER` may not buy for `COMPANY` any more.
     pub(crate) removed: AtomicBool,
+    /// What `company_role` answers for `COMPANY`, by user; somebody without a row is not in it.
+    pub(crate) roles: Mutex<HashMap<&'static str, CompanyRole>>,
     /// That of `BUYER`; `None` is also what a manager has, and what an older `companies` answers.
     pub(crate) limit: Mutex<Option<OrderLimit>>,
 }
@@ -51,17 +54,19 @@ impl Companies {
             currency: currency.into(),
         });
     }
+
+    async fn answers(&self) -> Result<(), Error> {
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
+        self.fails.lock().unwrap().clone().map_or(Ok(()), Err)
+    }
 }
 
 #[async_trait::async_trait]
 impl CompanyDirectory for Companies {
     async fn company_for_buyer(&self, user_id: String, company_id: String) -> Result<Option<Company>, Error> {
-        if self.hangs {
-            std::future::pending::<()>().await;
-        }
-        if let Some(e) = self.fails.lock().unwrap().clone() {
-            return Err(e);
-        }
+        self.answers().await?;
         let buys = user_id == BUYER && !self.removed.load(Ordering::SeqCst);
         let order_limit = self.limit.lock().unwrap().clone();
         Ok((buys && company_id.eq_ignore_ascii_case(COMPANY)).then(|| Company {
@@ -78,8 +83,10 @@ impl CompanyDirectory for Companies {
         unreachable!("no buyer asks this")
     }
 
-    async fn company_role(&self, _: String, _: String) -> Result<Option<CompanyRole>, Error> {
-        unreachable!("no buyer asks this")
+    async fn company_role(&self, user_id: String, company_id: String) -> Result<Option<CompanyRole>, Error> {
+        self.answers().await?;
+        let role = self.roles.lock().unwrap().get(user_id.as_str()).copied();
+        Ok(role.filter(|_| company_id.eq_ignore_ascii_case(COMPANY)))
     }
 }
 
@@ -254,7 +261,7 @@ async fn the_prices_of_a_company_are_the_steps_below_the_public_price() {
 }
 
 /// A service whose database cannot be reached, so an answer shows that nothing was read.
-fn dead(companies: Option<Companies>) -> Service {
+pub(crate) fn dead(companies: Option<Companies>) -> Service {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(50))
         .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend")
