@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/live/account/session';
-import { family, json } from './live-fixtures';
+import { family, json, refuse } from './live-fixtures';
 
 type Body = Record<string, unknown>;
 
@@ -59,7 +59,7 @@ function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body; orde
     if (status === undefined) return undefined;
     delete server.fail[kind];
     if (status === 0) throw new TypeError('network');
-    return json({ err: server.words }, status);
+    return refuse(status, server.words);
   };
   vi.stubGlobal('fetch', async (url: string, request: RequestInit = {}) => {
     if (url === 'config.json') return json({ api_key: 'browser-key' });
@@ -73,9 +73,9 @@ function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body; orde
     if (url === '/store/products/check') return json((init.onSale ?? ['a']).map((product_id) => ({ product_id, price: 1500, currency: 'EUR', on_sale: true, available: 3 })));
     const listed = /^\/opinions\/products\/([ab])\/list$/.exec(url);
     if (listed) {
-      if (server.listStatus) return json({}, server.listStatus);
+      if (server.listStatus) return refuse(server.listStatus);
       const page = server.pages[`${body.sort} ${body.cursor}`];
-      return page ? json(page) : json({}, 404);
+      return page ? json(page) : refuse(404);
     }
     const own = /^\/opinions\/products\/([abz])\/mine$/.exec(url);
     if (own) {
@@ -96,7 +96,7 @@ function shop(init: { signedIn?: boolean; mine?: Body | null; pages?: Body; orde
       if (server.loseSave) throw new TypeError('network');
       return json({ state: 'waiting', content });
     }
-    return json({}, 404);
+    return refuse(404);
   });
   return server;
 }

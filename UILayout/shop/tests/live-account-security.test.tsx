@@ -5,7 +5,7 @@ import { describeAgent } from '../src/live/account/agent';
 import { browserLock, LEASE_MS } from '../src/live/account/lock';
 import type { Session } from '../src/live/account/session';
 import { useSettings } from '../src/state/settings';
-import { json } from './live-fixtures';
+import { json, refuse, refuseAt } from './live-fixtures';
 
 const FIREFOX = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
 const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
@@ -62,7 +62,7 @@ function accounts({ provider = 'password' } = {}) {
     }
     if (url === '/accounts/session/login') return signedIn(server.open(body.email!.split('@')[0]!));
     const user = bearer(init);
-    if (!user) return json({}, 401);
+    if (!user) return refuse(401);
     if (url === '/accounts/session/password') {
       if (body.current_password !== server.password) return json({ err: 'the current password is wrong' }, 403);
       server.password = body.new_password!;
@@ -77,13 +77,13 @@ function accounts({ provider = 'password' } = {}) {
     if (url === '/accounts/sessions/revoke') return json({ revoked: server.sessions.delete(body.family_id!) });
     if (url === '/accounts/delete/begin') return json({ ticket: server.ticket, expires_at: '2026-12-22T10:10:00Z' });
     if (url === '/accounts/delete') {
-      if (body.ticket !== server.ticket) return json({}, 404);
+      if (body.ticket !== server.ticket) return refuse(404);
       server.deleted = true;
       end(user);
       return json({});
     }
     if (url === '/accounts/customer-profile') return json({ contact_email: `${user}@example.com`, contact_email_read_only: true, first_name: user, last_name: '', phone: '', language: '' });
-    return json({}, 404);
+    return refuse(404);
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     if (server.down) throw new TypeError('offline');
@@ -93,7 +93,7 @@ function accounts({ provider = 'password' } = {}) {
     await server.hold[url];
     const fail = server.fail[url];
     if (fail === 0) throw new TypeError('timed out');
-    if (fail !== undefined) return json({}, fail);
+    if (fail !== undefined) return refuseAt(url, fail);
     const answer = carry(url, init, sent);
     if (server.lose.has(url)) {
       // Its cookie is lost with it.

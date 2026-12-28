@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createHashRouter, createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { card, family, json } from './live-fixtures';
+import { card, family, json, refuse } from './live-fixtures';
 
 const TOKEN = 'T'.repeat(43);
 const STOP = '/wishes/alerts/stop';
@@ -89,10 +89,10 @@ function serve(extra: Partial<Server> = {}) {
     const variants = [{ id: 'a', price: 20_000, currency: 'PLN', available: server.available }];
     if (url.startsWith('/store/families/cards')) return json([{ product_ids: body.product_ids, card: card('fa', variants) }]);
     if (url.startsWith('/store/families/')) return json(family('fa', variants));
-    if (url === STOP) return server.stopAnswers === 204 ? new Response(null, { status: 204 }) : json({}, server.stopAnswers);
+    if (url === STOP) return server.stopAnswers === 204 ? new Response(null, { status: 204 }) : refuse(server.stopAnswers);
     if (url.startsWith('/wishes/mine')) return json({ items: [] });
-    if (!url.startsWith('/wishes/alerts')) return json({}, 404);
-    if (server.absent) return json({}, server.absent);
+    if (!url.startsWith('/wishes/alerts')) return refuse(404);
+    if (server.absent) return refuse(server.absent);
     await server.held;
     const mine = (server.alerts[user] ??= []);
     if (method === 'GET') {
@@ -104,7 +104,7 @@ function serve(extra: Partial<Server> = {}) {
       server.alerts[user] = mine.filter((alert) => url !== `/wishes/alerts/${alert.id}`);
       return new Response(null, { status: 204 });
     }
-    if (server.askFails) return json({}, server.askFails);
+    if (server.askFails) return refuse(server.askFails);
     const alert: Alert = { id: `${user}-${body.kind}`, product_id: body.product_id, kind: body.kind, ...(body.kind === 'price' && { target: body.target, price: 20_000, currency: 'PLN' }), asked_at: '2026-12-23T00:00:00Z' };
     server.alerts[user] = [alert, ...mine.filter((other) => other.kind !== body.kind)];
     return json(alert);

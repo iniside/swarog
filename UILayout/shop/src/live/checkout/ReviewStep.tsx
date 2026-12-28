@@ -36,7 +36,7 @@ import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; forCompany?: boolean; limit?: OrderLimit; price?: CartPrice };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; limit?: OrderLimit; price?: CartPrice };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -192,7 +192,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       return;
     }
     const word = outcome.kind === 'refused' ? outcome.word : undefined;
-    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, forCompany: companyId !== undefined, limit: outcome.kind === 'refused' ? outcome.limit : undefined, price, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
+    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, limit: outcome.kind === 'refused' ? outcome.limit : undefined, price, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
     if (outcome.kind === 'refused') {
       if (word === CODE_ALREADY_USED && code !== undefined) dropCode(code);
       cart.check.again();
@@ -234,7 +234,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     ...p.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
-  const companyWord = told?.limit ? overLimit(told.limit, told.price) : told?.forCompany ? Object.entries(y.refused).find(([name]) => name === told.word)?.[1] : undefined;
+  const known = told?.limit ? overLimit(told.limit, told.price) : Object.entries(y.refused).find(([name]) => name === told?.word)?.[1];
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
     <Button
       variant="secondary"
@@ -297,7 +297,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
             title={words[0]!}
             action={wayOut()}
           >
-            {companyWord ?? (word ? reasonOf(k, word) : words[1])}
+            {known ?? (word ? reasonOf(k, word) : words[1])}
             {told.kind === 'refused' && ready && priced && delivery !== undefined && told.total !== money(total) && <> {x.totalWas(told.total, money(total))}</>}
           </Banner>
         </div>

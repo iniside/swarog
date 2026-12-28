@@ -8,9 +8,11 @@ import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { alertText } from '../alertText';
+import { invitationPageText } from '../invitationPageText';
 import { useMemberships, wantMemberships } from '../memberships';
 import { orderText } from '../orderText';
 import { peopleText } from '../peopleText';
+import { useMailLink } from './mailLink';
 import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
 import { securityText } from './securityText';
@@ -44,6 +46,8 @@ function Pages() {
   const alerts = useText(alertText);
   const people = useText(peopleText);
   const { items: companies } = useMemberships();
+  const invitation = useText(invitationPageText);
+  const { token: invited } = useMailLink('invitation');
   const { pathname } = useLocation();
   // A failed read is tried again on the next page.
   useEffect(wantMemberships, [pathname]);
@@ -52,6 +56,8 @@ function Pages() {
     { id: '/account', label: text.overview },
     { id: '/account/orders', label: orders.mine },
     ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
+    // A way back from the profile, where an address is given or verified first.
+    ...(invited ? [{ id: '/invitation', label: invitation.page }] : []),
     { id: '/account/alerts', label: alerts.title },
     { id: '/account/profile', label: text.profile },
     { id: '/account/addresses', label: text.addresses },

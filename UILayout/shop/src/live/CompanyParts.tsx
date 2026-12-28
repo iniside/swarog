@@ -26,7 +26,7 @@ export function useNetGross(currency: string | undefined) {
   };
 }
 
-/** The limit of the buyer, what `price` comes to beside it, and what they can do. */
+/** The limit of the buyer, what `price` comes to when that is over it, and what they can do. */
 export function useOverLimit() {
   const x = useText(companyText);
   const { moneyIn } = useI18n();
@@ -34,7 +34,7 @@ export function useOverLimit() {
     const known = x.limitIs(moneyIn(limit.amount, limit.currency));
     if (price && price.currency !== limit.currency) return [known, x.otherCurrency(price.currency), x.limitWaysCurrency].join(' ');
     const net = price?.company?.net;
-    return [known, net !== undefined && (price!.delivery === undefined ? x.comesToBare : x.comesTo)(moneyIn(net, price!.currency)), x.limitWays].filter(Boolean).join(' ');
+    return [known, net !== undefined && net > limit.amount && (price!.delivery === undefined ? x.comesToBare : x.comesTo)(moneyIn(net, price!.currency)), x.limitWays].filter(Boolean).join(' ');
   };
 }
 

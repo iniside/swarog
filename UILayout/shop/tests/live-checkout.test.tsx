@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 const line = (id: string, extra: Partial<CartLine> = {}): CartLine => ({
   productId: id,
@@ -67,11 +67,11 @@ function serve(extra: Partial<Server> = {}) {
     if (url === 'config.json') return json({ api_key: 'browser-key' });
     if (url === '/accounts/session/logout') return new Response(null, { status: server.logout });
     if (url.startsWith('/accounts/session/')) return server.user ? json({ user_id: server.user, token: 'access' }) : json({}, 401);
-    if (url === '/store/products/check') return server.checkFails ? json({}, server.checkFails) : json(server.checks);
-    if (url === '/store/delivery-methods') return typeof server.methods === 'number' ? json({}, server.methods) : json(server.methods);
-    if (url === '/shipping/addresses') return server.bookFails ? json({}, server.bookFails) : json(book);
+    if (url === '/store/products/check') return server.checkFails ? refuse(server.checkFails) : json(server.checks);
+    if (url === '/store/delivery-methods') return typeof server.methods === 'number' ? refuse(server.methods) : json(server.methods);
+    if (url === '/shipping/addresses') return server.bookFails ? refuse(server.bookFails) : json(book);
     if (url === '/accounts/customer-profile') return json({ contact_email: 'ann@example.com', contact_email_read_only: true });
-    return json({}, 404);
+    return refuse(404);
   });
   return server;
 }

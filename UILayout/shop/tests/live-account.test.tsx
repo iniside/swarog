@@ -5,7 +5,7 @@ import { LEASE_MS } from '../src/live/account/lock';
 import { passwordRules, returnPath } from '../src/live/account/rules';
 import type { Session } from '../src/live/account/session';
 import { useSettings } from '../src/state/settings';
-import { card, json } from './live-fixtures';
+import { card, json, refuse } from './live-fixtures';
 
 /**
  * One browser in front of a server: the cookie is shared by every tab. A refresh or a sign-in sets
@@ -41,7 +41,7 @@ function browser() {
     if (url === '/store/families/list') return json({ items: [card('a')], next_cursor: '' });
     if (url === '/accounts/customer-profile') {
       const token = (init.headers as Record<string, string>).Authorization!.slice('Bearer '.length);
-      if (!server.valid.has(token)) return json({}, 401);
+      if (!server.valid.has(token)) return refuse(401);
       return json({ contact_email: `${token.split('-')[0]}@example.com`, first_name: '', last_name: '' });
     }
     const route = url.replace('/accounts/session/', '');

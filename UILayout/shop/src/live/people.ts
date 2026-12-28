@@ -1,10 +1,12 @@
 /** The people of a company, for its managers and accountants, and what a manager changes (`api/companies`: `Buyer`). */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { send, statusOf } from './account/api';
+import { useCallback } from 'react';
+import { send } from './account/api';
 import { loadMemberships, readRole } from './memberships';
 import type { CompanyRole } from './memberships';
 import { fields, malformed, readLimit, refusalWord } from './quote';
 import type { OrderLimit } from './quote';
+import { useMemberRead } from './useMemberRead';
+import type { MemberRead } from './useMemberRead';
 
 export interface Person {
   userId: string;
@@ -81,39 +83,19 @@ export function labelsOf(list: Person[], unnamed: (mark: string) => string): Map
   );
 }
 
-interface State {
-  /** `stale`: the last read failed, and `people` are those of an earlier one. `shut`: the server does not show them. */
-  read: 'loading' | 'failed' | 'shut' | 'stale' | 'ready';
+export interface PeopleRead extends Pick<MemberRead<Person[]>, 'read' | 'reload'> {
   people: Person[];
 }
 
-export type PeopleRead = State & { reload: () => Promise<void> };
+const NOBODY: Person[] = [];
 
 /** Everybody in the company as `as` sees them; `role` is what the page takes `as` for. */
 export function usePeople(companyId: string, as: string, role: CompanyRole): PeopleRead {
-  const [state, setState] = useState<State>({ read: 'loading', people: [] });
-  const newest = useRef(0);
-  const read = useCallback(async () => {
-    const turn = ++newest.current;
-    setState((now) => (now.read === 'failed' || now.read === 'shut' ? { read: 'loading', people: [] } : now));
-    try {
-      const list = await listPeople(companyId, as);
-      if (turn !== newest.current) return;
-      setState({ read: 'ready', people: list });
-      if (list.some((person) => person.userId === as && person.role !== role)) void loadMemberships();
-    } catch (error) {
-      if (turn !== newest.current) return;
-      const status = statusOf(error);
-      if (status === 403 || status === 404) {
-        // The caller's own place in the company changed: the names go, and their role is read again.
-        setState({ read: 'shut', people: [] });
-        void loadMemberships();
-      } else setState((now) => (now.people.length > 0 ? { ...now, read: 'stale' } : { read: 'failed', people: [] }));
-    }
+  const load = useCallback(async () => {
+    const list = await listPeople(companyId, as);
+    if (list.some((person) => person.userId === as && person.role !== role)) void loadMemberships();
+    return list;
   }, [companyId, as, role]);
-  useEffect(() => {
-    void read();
-    return () => void newest.current++;
-  }, [read]);
-  return { ...state, reload: read };
+  const { read, data = NOBODY, reload } = useMemberRead(load);
+  return { read, people: data, reload };
 }

@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavedAddress } from '../src/live/account/addresses';
 import type { Session } from '../src/live/account/session';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 const saved = (id: string, is_default = false): SavedAddress => ({
   id,
@@ -43,7 +43,7 @@ function shop({ book = [] as SavedAddress[], readOnly = true } = {}) {
     if (server.refuse) {
       const status = server.refuse;
       server.refuse = 0;
-      return json({ err: server.words }, status);
+      return refuse(status, server.words);
     }
     const entry = (body as { entry?: SavedAddress } | undefined)?.entry;
     if (method === 'POST' && entry) server.book = [...server.book, { ...entry, id: `new-${server.writes.length}` }];

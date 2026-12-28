@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 type Role = 'manager' | 'buyer' | 'accountant';
 const order = (id: string, user_id: string, extra: object = {}) => ({
@@ -44,17 +44,17 @@ class Shop {
     if (url === '/companies/mine') return json({ items: [] });
     if (url === '/companies/memberships') return json({ items: mine.map(({ id, role }) => ({ company: { id, name: id.toUpperCase(), tax_number: '', address: {} }, role })) });
     const [, peopleOf] = /^\/companies\/([^/]+)\/people$/.exec(url) ?? [];
-    if (peopleOf) return this.peopleDown ? json({}, 503) : json({ items: Object.entries(this.companies[peopleOf]!).map(([user_id, role]) => ({ user_id, name: `Name of ${user_id}`, role, since: '2026-12-01T10:00:00Z' })) });
+    if (peopleOf) return this.peopleDown ? refuse(503) : json({ items: Object.entries(this.companies[peopleOf]!).map(([user_id, role]) => ({ user_id, name: `Name of ${user_id}`, role, since: '2026-12-01T10:00:00Z' })) });
     const [, companyId, id] = /^\/store\/companies\/([^/]+)\/orders\/([^/]+)$/.exec(url) ?? [];
-    if (!companyId || !id) return json({}, 404);
+    if (!companyId || !id) return refuse(404);
     await this.held;
     if (this.refuse) return this.refuse();
     const role = this.companies[companyId]?.[this.user];
-    if (role === undefined || role === 'buyer') return json({ status: 'Forbidden', err: 'company_orders_not_allowed: words' }, 403);
+    if (role === undefined || role === 'buyer') return refuse(403, 'company_orders_not_allowed: words');
     const orders = this.orders[companyId] ?? [];
     if (id !== 'list') {
       const found = orders.find((one) => one.id === id);
-      return found ? json(found) : json({ status: 'NotFound', err: 'no such order' }, 404);
+      return found ? json(found) : refuse(404, 'no such order');
     }
     const { cursor } = JSON.parse(init.body as string) as { cursor: string };
     this.cursors.push(cursor);
@@ -121,7 +121,7 @@ it('a buyer has no such list, and no page of an order made by somebody else', as
 });
 
 it.each([404, 403])('an older service or key that answers %i has no orders and no error', async (status) => {
-  shop.refuse = () => json({}, status);
+  shop.refuse = () => refuse(status);
   await open();
   await screen.findByText('Name of bob');
   await waitFor(() => expect(section()).toBeNull());
@@ -129,7 +129,7 @@ it.each([404, 403])('an older service or key that answers %i has no orders and n
 });
 
 it('without an answer says so and tries again', async () => {
-  shop.refuse = () => json({ status: 'Unavailable', err: 'company_no_answer: words' }, 503);
+  shop.refuse = () => refuse(503, 'company_no_answer: words');
   await open();
   await screen.findByText('The orders of the company did not load');
   shop.refuse = undefined;
@@ -176,6 +176,22 @@ it('the page of an order has its maker, the net, VAT and gross amounts and what 
   const summary = screen.getByRole('region', { name: 'Order summary' }).textContent;
   for (const text of ['Delivery€10.00 net (€12.30 gross)', 'Total net€30.00', 'Total, gross€36.90', 'Including VAT: €6.90']) expect(summary).toContain(text);
   screen.getByText('Refunded from this order: €5.00');
+});
+
+it('the way back leads to the company of the order, also after a reload', async () => {
+  shop.companies = { bolt: { ann: 'manager' }, acme: { ann: 'accountant', bob: 'buyer' } };
+  const router = await open('/account/company/acme/orders/2');
+  const back = await screen.findByRole('link', { name: 'Back to the company' });
+  await act(async () => void fireEvent.click(back));
+  await card('3');
+  expect(screen.getByLabelText<HTMLSelectElement>('Which company').value).toBe('acme');
+  const { pathname, search } = router.state.location;
+  cleanup();
+  session?.close();
+  await open(pathname + search);
+  await card('3');
+  await act(async () => void fireEvent.change(screen.getByLabelText('Which company'), { target: { value: 'bolt' } }));
+  await screen.findByText('No orders yet');
 });
 
 it('the page of an order is in Polish too', async () => {

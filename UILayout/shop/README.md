@@ -68,6 +68,9 @@ which is gone on with at its own numbers. A code that does not count stops the o
 cancels an earlier order that holds it. The code leaves the cart when an order with it is paid. Where the quote answers 404 or
 403 there is no code field and nothing is sent with a code.
 
+A refused operation answers plain text, mostly `word: words`, and a session route JSON with `err`; `src/live/refusal.ts` reads both. The words only tell refusals apart: the customer
+reads the page's own text for a word it knows and a general one for any other.
+
 A signed-in customer who may buy for a company (`GET /companies/mine`) chooses "for me" or the company in the header (`src/live/company.ts`,
 `src/live/CompanyParts.tsx`); nobody else sees the choice. The browser keeps the two ids only and forgets them at sign-out, and a company that is gone gives way to
 "for me" with a notice. For a company the product page, the cart, the checkout and the order show the net amounts first, all of them from `store`
@@ -77,13 +80,20 @@ An order over the buyer's limit is stopped in the cart and on the review page wi
 limit was lowered meanwhile says the same. The review page tells that the managers and accountants of the company see the order.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 
-Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`): its details, their role and their limit;
+Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`, one company by `?company=<id>`): its details, their role and their limit;
 managers and accountants also see the people, and a manager changes the role, the name and the limit of the others and removes them
 (`src/live/account/CompanyPeople.tsx`, `src/live/account/PersonDialog.tsx`). What a role may do on the pages is decided in `src/live/memberships.ts`; the server
 decides for real. A limit is typed as the language writes amounts (`parseAmount` in `src/lib/money.ts`), and an amount that could mean two things is asked for
 again. Nothing of it is stored in the browser, and a server or a key without the calls shows no entry. The key needs `companies.myMemberships`,
 `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit` and `companies.removePerson`.
-Below the people, managers and accountants find the orders of the company (`src/live/account/CompanyOrders.tsx`), each with a page of its own
+Below the people a manager finds the open invitations, invites by email and withdraws (`src/live/account/CompanyInvitations.tsx`, `src/live/invitations.ts`). An invitation
+whose sender is no manager any more is marked as not working, by the list of people. The key needs `companies.companyInvitations`, `companies.invitePerson` and
+`companies.withdrawInvitation`; without the first there is no such section.
+The link of an invitation mail opens `/invitation` (`src/live/account/InvitationPage.tsx`): the company, the role and the expiry before sign-in, then the way through sign-in or
+registration and back, the verified email, and accepting. Its token leaves the address before anything renders and stays in the session storage of the tab
+(`src/live/account/invitationLink.ts`) until it is used, over, or the person signs out; only "Sign out and use another account" on that page keeps it. The key needs
+`companies.lookAtInvitation` and `companies.acceptInvitation`.
+Below the invitations, managers and accountants find the orders of the company (`src/live/account/CompanyOrders.tsx`), each with a page of its own
 (`/account/company/:companyId/orders/:id`, `src/live/account/CompanyOrderPage.tsx`). The maker is named by the list of people, and somebody who is not in it any more is
 "a former person". A server or a key without `store.companyOrders` and `store.companyOrder` shows no orders.
 

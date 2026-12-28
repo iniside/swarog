@@ -33,8 +33,8 @@ export function Outcome({ title, body, children }: { title: string; body: string
   );
 }
 
-export const Go = ({ to, quiet, children }: { to: string; quiet?: boolean; children: ReactNode }) => (
-  <Link to={to} className={buttonClass({ variant: quiet ? 'secondary' : 'primary', size: 'md' })}>
+export const Go = ({ to, state, quiet, children }: { to: string; state?: object; quiet?: boolean; children: ReactNode }) => (
+  <Link to={to} state={state} className={buttonClass({ variant: quiet ? 'secondary' : 'primary', size: 'md' })}>
     {children}
   </Link>
 );

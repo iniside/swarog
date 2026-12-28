@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/live/account/session';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 type Body = Record<string, unknown>;
 
@@ -55,7 +55,7 @@ function shop(init: { order?: Body; returns?: Body | null } = {}) {
     if (status === undefined) return undefined;
     delete server.fail[kind];
     if (status === 0) throw new TypeError('network');
-    return json({ err: server.words }, status);
+    return refuse(status, server.words);
   };
   vi.stubGlobal('fetch', async (url: string, request: RequestInit = {}) => {
     if (url === 'config.json') return json({ api_key: 'browser-key' });
@@ -68,7 +68,7 @@ function shop(init: { order?: Body; returns?: Body | null } = {}) {
     if (url === '/shipping/orders/o1/returns' && method === 'GET') {
       // The answer is what the server held when it was asked, however late it arrives.
       const headers = server.now ? { date: new Date(server.now).toUTCString() } : undefined;
-      const answer = refusal('read') ?? (server.returns ? new Response(JSON.stringify(server.returns), { headers }) : json({}, 404));
+      const answer = refusal('read') ?? (server.returns ? new Response(JSON.stringify(server.returns), { headers }) : refuse(404));
       await server.hold.read;
       return answer;
     }
@@ -90,7 +90,7 @@ function shop(init: { order?: Body; returns?: Body | null } = {}) {
       if (server.loseWithdrawal) throw new TypeError('network');
       return json(gone);
     }
-    return json({}, 404);
+    return refuse(404);
   });
   return server;
 }

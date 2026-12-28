@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { card, facets, family, json } from './live-fixtures';
+import { card, facets, family, json, refuse } from './live-fixtures';
 
 const KEY = 'kovan-live-wishes';
 
@@ -80,30 +80,30 @@ function serve(extra: Partial<Server> = {}) {
       return new Response(null, { status: 204 });
     }
     if (url.startsWith('/accounts/session/')) return server.user ? json({ user_id: server.user, token: 'access' }) : json({}, 401);
-    if (url === '/accounts/me' && server.meFails.has(server.user)) return json({}, 503);
+    if (url === '/accounts/me' && server.meFails.has(server.user)) return refuse(503);
     if (url === '/accounts/me') return json({ identities: [{ provider: server.guests.has(server.user) ? 'guest' : 'password', subject: 's' }] });
     if (url === '/store/families/list') return json({ items: [cardOf('fa')], next_cursor: '', facets: facets() });
     if (url === '/store/families/cards') {
       const asked: string[] = body.product_ids;
-      if (asked.length > 50) return json({}, 400);
+      if (asked.length > 50) return refuse(400);
       const found = [...new Set(asked.flatMap((id) => server.families[id] ?? []))].sort();
       return json(found.map((id) => ({ product_ids: asked.filter((p) => server.families[p] === id), card: cardOf(id) })));
     }
     if (url.startsWith('/store/families/')) {
       const id = url.slice('/store/families/'.length);
       const of = server.families[id];
-      return of ? json(family(of, productsOf(of).map((p) => ({ id: p })))) : json({}, 404);
+      return of ? json(family(of, productsOf(of).map((p) => ({ id: p })))) : refuse(404);
     }
-    if (!url.startsWith('/wishes/') || !server.wishes) return json({}, 404);
+    if (!url.startsWith('/wishes/') || !server.wishes) return refuse(404);
     const user = server.user;
     const list = (server.lists[user] ??= []);
     if (method === 'PUT') await server.held;
     if (method === 'GET') {
       await server.heldRead;
-      if (server.readFails) return json({}, server.readFails);
+      if (server.readFails) return refuse(server.readFails);
     }
     if (method === 'GET') return json({ items: list.map((id) => ({ product_id: id, added_at: '2026-12-23T00:00:00Z' })) });
-    if (server.writeFails) return json({}, server.writeFails);
+    if (server.writeFails) return refuse(server.writeFails);
     if (url === '/wishes/mine/import') {
       const fresh = (body.product_ids as string[]).filter((id) => server.families[id] && !list.some((held) => server.families[held] === server.families[id]));
       const taken = fresh.slice(0, Math.max(0, server.room - list.length));
@@ -117,7 +117,7 @@ function serve(extra: Partial<Server> = {}) {
     }
     const held = list.find((other) => server.families[other] === server.families[id]);
     if (held) return json({ product_id: held });
-    if (list.length >= server.room) return json({}, 409);
+    if (list.length >= server.room) return refuse(409);
     list.unshift(id);
     return json({ product_id: id });
   });

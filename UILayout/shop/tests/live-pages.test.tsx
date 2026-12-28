@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../src/live/routes';
 import { RE_READ_MS } from '../src/live/useFamily';
 import { useSettings } from '../src/state/settings';
-import { card, family, json, serve } from './live-fixtures';
+import { card, family, json, serve, refuse } from './live-fixtures';
 import type { Spec } from './live-fixtures';
 
 afterEach(() => {
@@ -39,7 +39,7 @@ describe('the listing page', () => {
   it('shows an error with a retry, then one card per family', async () => {
     let down = true;
     const item = card('f', knives, { tagline: { pl: 'Kuty ręcznie' }, badge: { en: 'New', pl: 'Nowość' }, names: { pl: 'Nóż szefa' } });
-    serve({ page: () => (down ? json({}, 503) : json({ items: [item], next_cursor: '' })) });
+    serve({ page: () => (down ? refuse(503) : json({ items: [item], next_cursor: '' })) });
     open('/products');
     const retry = await screen.findByRole('button', { name: 'Try again' });
     down = false;
@@ -195,7 +195,7 @@ describe('the product page', () => {
     open('/product/a');
     await heading('Name f');
 
-    answer = () => json({}, 503);
+    answer = () => refuse(503);
     await shownAgain();
     expect(screen.getByText(/PLN\s549\.00/)).toBeTruthy();
 
@@ -214,7 +214,7 @@ describe('the product page', () => {
     cleanup();
 
     let down = true;
-    serve({ families: { a: () => (down ? json({}, 503) : json(family('a'))) } });
+    serve({ families: { a: () => (down ? refuse(503) : json(family('a'))) } });
     open('/product/a');
     const retry = await screen.findByRole('button', { name: 'Try again' });
     down = false;

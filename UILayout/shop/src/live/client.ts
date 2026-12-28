@@ -1,5 +1,6 @@
 /** The live build's HTTP client: same origin, the browser key from config.json, no bearer. */
 import { ApiError } from '../api/error';
+import { refusalIn } from './refusal';
 
 const TIMEOUT_MS = 15_000;
 
@@ -17,10 +18,7 @@ async function requestJson(url: string, init: RequestInit = {}): Promise<unknown
   } catch {
     throw new ApiError('Unavailable', `${url} did not answer`);
   }
-  if (!response.ok) {
-    const refusal = (await response.json().catch(() => undefined)) as { err?: unknown } | null | undefined;
-    throw new ApiError(kindOf(response.status), `${url} answered ${response.status}`, response.status, typeof refusal?.err === 'string' ? refusal.err : '');
-  }
+  if (!response.ok) throw new ApiError(kindOf(response.status), `${url} answered ${response.status}`, response.status, await refusalIn(response));
   try {
     return await response.json();
   } catch {

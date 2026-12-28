@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { family, json } from './live-fixtures';
+import { family, json, refuse } from './live-fixtures';
 
 const left = vi.hoisted(() => vi.fn());
 vi.mock('../src/live/checkout/leave', () => ({ leave: left }));
@@ -102,7 +102,7 @@ class Shop {
     this.calls.push({ route: `${method} ${url}`, user, body });
     if (url === 'config.json') return json({ api_key: 'browser-key' });
     if (url === '/accounts/session/guest') {
-      if (this.fail.guest) return json({}, this.fail.guest);
+      if (this.fail.guest) return refuse(this.fail.guest);
       this.user = `guest${++this.guests}`;
       return this.answer('guest', json({ user_id: this.user, token: this.user }));
     }
@@ -115,35 +115,35 @@ class Shop {
     if (url.startsWith('/store/families/')) return json(family('f', [{ id: 'a', available: this.free('a') }]));
     if (url === '/store/delivery-methods') return json(this.methods);
     if (url === '/store/payment-providers') return json(this.providers.map((provider) => ({ provider, methods: this.terms })));
-    if (url === '/shipping/addresses') return method === 'GET' ? json(this.book) : json({}, this.bookFull ? 409 : 201);
-    if (url === '/accounts/customer-profile') return this.contact ? json({ contact_email: this.contact, contact_email_read_only: true }) : json({}, 404);
+    if (url === '/shipping/addresses') return method === 'GET' ? json(this.book) : this.bookFull ? refuse(409, 'an address book holds at most 20 addresses') : json({}, 201);
+    if (url === '/accounts/customer-profile') return this.contact ? json({ contact_email: this.contact, contact_email_read_only: true }) : refuse(404);
     if (url === '/store/checkout') return this.checkout(user, body);
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id && o.user === user);
-    if (!order) return json({}, 404);
+    if (!order) return refuse(404);
     if (!action) {
       const headers = this.dated ? { date: new Date(Date.now() + this.skew).toUTCString() } : undefined;
       return new Response(JSON.stringify(this.view(order)), { status: 200, headers });
     }
     if (action === 'cancel') {
-      if (order.state !== 'pending' && order.state !== 'cancelled') return json({}, 409);
+      if (order.state !== 'pending' && order.state !== 'cancelled') return refuse(409);
       order.state = 'cancelled';
       return json(this.view(order));
     }
     // A server without returns: the page shows nothing of them.
-    if (action === 'returns') return json({}, 404);
+    if (action === 'returns') return refuse(404);
     if (action === 'shipment') {
-      if (this.fail.shipment) return json({}, this.fail.shipment);
-      return order.shipment ? json({ order_id: id, address: home, tracking: '', ...order.shipment }) : json({}, 404);
+      if (this.fail.shipment) return refuse(this.fail.shipment);
+      return order.shipment ? json({ order_id: id, address: home, tracking: '', ...order.shipment }) : refuse(404);
     }
     if (action === 'address') {
-      if (this.fail.address) return json({}, this.fail.address);
+      if (this.fail.address) return refuse(this.fail.address);
       order.address = body as unknown as Order['address'];
       return this.answer('address', json({ order_id: id, status: 'awaiting', tracking: '' }));
     }
-    if (this.fail.pay) return json({}, this.fail.pay);
-    if (order.state !== 'pending' || order.expired || (order.session && order.session !== body.provider)) return json({ err: 'words' }, 409);
-    if (this.refuse) return json({ err: `${this.refuse}: words` }, 409);
+    if (this.fail.pay) return refuse(this.fail.pay);
+    if (order.state !== 'pending' || order.expired || (order.session && order.session !== body.provider)) return refuse(409, 'words');
+    if (this.refuse) return refuse(409, `${this.refuse}: words`);
     order.session = body.provider as string;
     // A call without a method keeps the open page's.
     order.method = (body.method as string) ?? order.method;
@@ -151,15 +151,15 @@ class Shop {
   };
 
   private async checkout(user: string, body: Record<string, unknown>) {
-    if (this.fail.checkout) return json({}, this.fail.checkout);
+    if (this.fail.checkout) return refuse(this.fail.checkout);
     const { lines, idempotency_key: key, delivery_method: wanted, shown_total: shown } = body as { lines: Order['lines']; idempotency_key: string; delivery_method: string | null; shown_total: number };
     const same = JSON.stringify([lines, wanted]);
     let order = this.orders.find((o) => o.user === user && o.key === key);
-    if (order && order.body !== same) return json({}, 409);
+    if (order && order.body !== same) return refuse(409);
     if (!order) {
       const method = this.methods.find((m) => m.key === wanted);
       const total = lines.reduce((sum, l) => sum + l.quantity * this.price, 0) + (method?.price ?? 0);
-      if (!method || shown !== total || lines.some((l) => l.quantity > this.free(l.product_id))) return json({ err: 'words' }, 409);
+      if (!method || shown !== total || lines.some((l) => l.quantity > this.free(l.product_id))) return refuse(409, 'words');
       order = { id: `o${this.orders.length + 1}`, user, key, body: same, lines, total, state: 'pending' };
       this.orders.push(order);
     }

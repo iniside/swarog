@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 const left = vi.hoisted(() => vi.fn());
 vi.mock('../src/live/checkout/leave', () => ({ leave: left }));
@@ -142,7 +142,7 @@ class Shop {
 
   private quote({ lines: asked, code, delivery_method: method }: { lines: Lines; code?: string; delivery_method?: string }) {
     const lines = asked.filter((l) => !this.gone.has(l.product_id));
-    if (!lines.length) return json({ status: 'Invalid', err: 'words' }, 400);
+    if (!lines.length) return refuse(400, 'words');
     const refusal = code === undefined ? undefined : (this.refuses(code, lines) ?? this.setsCheaper(code, lines));
     const percent = code === undefined || refusal ? 0 : this.codes[code]!.percent;
     const list = this.sum({ lines, price: this.price });
@@ -185,7 +185,7 @@ class Shop {
 
   private checkout(user: string, body: Record<string, unknown>) {
     const { lines, idempotency_key: key, code, shown_total: shown } = body as { lines: Lines; idempotency_key: string; code?: string; shown_total?: number };
-    const no = (word: string) => json({ status: 'Conflict', err: `${word}: a reason in words: with colons` }, 409);
+    const no = (word: string) => refuse(409, `${word}: a reason in words: with colons`);
     const asked = JSON.stringify([lines, body.delivery_method, code]);
     let order = this.orders.find((o) => o.user === user && o.key === key);
     if (order && order.asked !== asked) return no('key_used');
@@ -217,7 +217,7 @@ class Shop {
       return json((body.product_ids as string[]).map((id) => ({ product_id: id, price: this.price, currency: 'EUR', on_sale: !this.gone.has(id), available: 9 })));
     }
     if (url === '/store/cart/quote') {
-      if (this.noQuote) return json({}, this.noQuote);
+      if (this.noQuote) return refuse(this.noQuote);
       const answer = this.quote(body as Parameters<Shop['quote']>[0]);
       await this.slow[String(body.code)];
       return answer;
@@ -228,9 +228,9 @@ class Shop {
     if (url === '/store/checkout') return this.checkout(user, body);
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id && o.user === user);
-    if (!order || action === 'returns' || action === 'shipment') return json({}, 404);
+    if (!order || action === 'returns' || action === 'shipment') return refuse(404);
     if (action === 'cancel') {
-      if (order.state !== 'pending' && order.state !== 'cancelled') return json({}, 409);
+      if (order.state !== 'pending' && order.state !== 'cancelled') return refuse(409);
       order.state = 'cancelled';
     }
     if (action === 'pay') return json({ redirect_url: `/store/pay/fake/${id}` });
@@ -523,6 +523,19 @@ describe('ordering with a code', () => {
     expect(cancels()).toEqual([]);
     await click('Remove code LATO10');
     await sums('Total€25.00');
+  });
+
+  it('is told apart from an attempt the shop has with other contents, also for a private customer', async () => {
+    hold([line('a')]);
+    open('/checkout/review');
+    await waitFor(async () => expect((await orderButton()).disabled).toBe(false));
+    const answer = shop.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => (url === '/store/checkout' ? refuse(409, 'key_used: the idempotency key was used for another cart') : answer(url, init)));
+    await press();
+    await main().findByText(/already has an order from this attempt with other contents/);
+    vi.stubGlobal('fetch', answer);
+    await press();
+    await gone();
   });
 
   it('whose percentage changed asks for a new quote', async () => {

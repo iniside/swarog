@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/live/account/session';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 type Body = Record<string, unknown>;
 
@@ -46,7 +46,7 @@ function shop(first: Body, shipment?: string) {
     if (url === '/accounts/me') return json({ identities: [{ provider: 'password', subject: 'ann' }] });
     if (url === '/store/payment-providers') return json([{ provider: 'stripe' }]);
     server.calls.push({ route: `${request.method ?? 'GET'} ${url}`, body: request.body ? (JSON.parse(request.body as string) as Body) : {} });
-    if (url === '/store/orders/o1') return (request.headers as Record<string, string>).Authorization === 'Bearer ann' ? json(server.order) : json({}, 404);
+    if (url === '/store/orders/o1') return (request.headers as Record<string, string>).Authorization === 'Bearer ann' ? json(server.order) : refuse(404);
     if (url === '/shipping/orders/o1/shipment' && server.shipment) return json({ order_id: 'o1', status: server.shipment, tracking: '', address: {} });
     if (url === '/shipping/orders/o1/problem-choice') {
       await server.hold;
@@ -54,9 +54,9 @@ function shop(first: Body, shipment?: string) {
       server.fail = undefined;
       if ((fail === undefined || server.carried) && server.next) server.order = server.next;
       if (fail === 0) throw new TypeError('network');
-      return fail === undefined ? new Response(null, { status: 204 }) : json({ err: server.words }, fail);
+      return fail === undefined ? new Response(null, { status: 204 }) : refuse(fail, server.words);
     }
-    return json({}, 404);
+    return refuse(404);
   });
   return server;
 }

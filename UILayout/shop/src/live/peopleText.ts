@@ -188,3 +188,6 @@ const pl: typeof en = {
 
 export const peopleText = { en, pl };
 export type PeopleText = typeof en;
+
+/** Why a change was not made when the shop gave no word the page knows. */
+export const refusedBody = (x: PeopleText, status: number) => (status === 429 ? x.limited : status >= 500 ? x.failedBody : x.refused);

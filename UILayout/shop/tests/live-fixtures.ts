@@ -58,7 +58,13 @@ export const family = (id: string, variants: Spec[] = [{ id }], extra: object = 
 /** The `facets` of a first page. */
 export const facets = (extra: object = {}) => ({ total: 1, in_stock: 1, categories: [], axes: [], prices: [], ...extra });
 
-export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** An operation refused as the gateway answers it: the bare text. */
+export const refuse = (status: number, words = 'words') => new Response(words, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+
+/** A refusal of `url`: the session routes alone word theirs in JSON. */
+export const refuseAt = (url: string, status: number, words?: string) => (url.startsWith('/accounts/session/') ? json({ status: 'Refused', err: words ?? 'words' }, status) : refuse(status, words));
 
 type Answer = () => Response | Promise<Response>;
 
@@ -75,7 +81,7 @@ export function serve({ families = {}, page, config = () => json({ api_key: 'bro
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
       return page(body.cursor as string, body);
     }
-    return (families[url.replace('/store/families/', '')] ?? (() => json({}, 404)))();
+    return (families[url.replace('/store/families/', '')] ?? (() => refuse(404, 'no such family')))();
   });
   return calls;
 }

@@ -3,7 +3,7 @@ import { placed, summary } from '../src/live/cards';
 import { getFamily, listPage, PAGE_LIMIT, toCard, toFamily } from '../src/live/catalog';
 import { axesOf, fromPrices, localized, preferred } from '../src/live/family';
 import { amountText, cleanQuery, parseAmount, readQuestion, requestOf, writeQuestion } from '../src/live/question';
-import { card, facets, family, json, serve } from './live-fixtures';
+import { card, facets, family, json, serve, refuse } from './live-fixtures';
 import type { Spec } from './live-fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -58,7 +58,7 @@ describe('the live catalogue', () => {
     [400, 'Invalid'],
     [404, 'NotFound'],
   ])('maps status %i to %s', async (status, kind) => {
-    serve({ page: () => json({}, status) });
+    serve({ page: () => refuse(status) });
     await expect(listPage({}, '')).rejects.toMatchObject({ kind });
   });
 

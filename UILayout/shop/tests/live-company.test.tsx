@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { card, facets, family, json } from './live-fixtures';
+import { card, facets, family, json, refuse } from './live-fixtures';
 
 const left = vi.hoisted(() => vi.fn());
 vi.mock('../src/live/checkout/leave', () => ({ leave: left }));
@@ -23,7 +23,7 @@ interface Order {
   companyId?: string;
   state: string;
 }
-const word = (reason: string, status: number) => json({ status: 'Refused', err: `${reason}: words: with colons` }, status);
+const word = (reason: string, status: number) => refuse(status, `${reason}: words: with colons`);
 const netOf = (gross: number) => Math.round(gross / 1.23);
 
 /** The store and `companies` as far as a company's purchase needs them. A piece is 10.00; a company pays 9.00, from ten 8.00. */
@@ -39,6 +39,8 @@ class Shop {
   noVat = new Set<string>();
   /** The most one order of the buyer may come to, net. */
   limit?: { amount: number; currency: string };
+  /** The quote names the obstacle and leaves the limit out. */
+  untoldLimit = false;
   /** The checkout passes over the company, as an older version does. */
   older = false;
   loseCheckout = false;
@@ -90,7 +92,7 @@ class Shop {
       products_total: products,
       ...(delivery !== undefined && { delivery, delivery_net: netOf(delivery) }),
       total,
-      ...(unknown.length ? { obstacle: { reason: 'company_vat_unknown', lines: unknown, delivery: false } } : { ...(over && { obstacle: { reason: 'company_over_limit', lines: [], delivery: false, limit: this.limit } }), vat: { net: netOf(total), vat: total - netOf(total), gross: total, rates: [] } }),
+      ...(unknown.length ? { obstacle: { reason: 'company_vat_unknown', lines: unknown, delivery: false } } : { ...(over && { obstacle: { reason: 'company_over_limit', lines: [], delivery: false, ...(!this.untoldLimit && { limit: this.limit }) } }), vat: { net: netOf(total), vat: total - netOf(total), gross: total, rates: [] } }),
     });
   }
 
@@ -126,7 +128,7 @@ class Shop {
     if (url === '/accounts/session/refresh') await this.checking;
     if (url.startsWith('/accounts/session/')) return this.user ? json({ user_id: this.user, token: this.user }) : json({}, 401);
     if (url === '/accounts/me') return json({ identities: [{ provider: 'password', subject: this.user }] });
-    if (url === '/companies/mine') return this.companiesDown ? json({}, this.companiesDown) : json({ items: this.companies[this.user] ?? [] });
+    if (url === '/companies/mine') return this.companiesDown ? refuse(this.companiesDown) : json({ items: this.companies[this.user] ?? [] });
     if (url.startsWith('/store/company/')) {
       if (this.refuse) return this.refuse();
       if (!this.allowed(body.company_id)) return word('company_not_allowed', 403);
@@ -147,7 +149,7 @@ class Shop {
     if (url === '/store/checkout') return this.checkout(body);
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id);
-    if (!order || action === 'returns' || action === 'shipment') return json({}, 404);
+    if (!order || action === 'returns' || action === 'shipment') return refuse(404);
     if (action === 'cancel') order.state = 'cancelled';
     if (action === 'pay') return json({ redirect_url: `/store/pay/fake/${id}` });
     return json(this.view(order));
@@ -389,9 +391,9 @@ describe('the prices of a company', () => {
   it.each([
     ['company_no_answer', () => word('company_no_answer', 503), 'The company could not be checked'],
     ['company_not_allowed', () => word('company_not_allowed', 403), 'You cannot buy for this company'],
-    ['a server without the call', () => json({}, 404), 'This shop does not sell to companies now'],
-    ['a key without the call', () => json({}, 403), 'This shop does not sell to companies now'],
-    ['another failure', () => json({}, 500), 'The prices of the company did not load'],
+    ['a server without the call', () => refuse(404), 'This shop does not sell to companies now'],
+    ['a key without the call', () => refuse(403), 'This shop does not sell to companies now'],
+    ['another failure', () => refuse(500), 'The prices of the company did not load'],
   ])('after %s are told as missing, never replaced by the public ones', async (_name, answer, title) => {
     shop.refuse = answer;
     await signedIn();
@@ -480,6 +482,32 @@ describe('the limit of a buyer', () => {
     expect(shop.orders).toEqual([]);
     expect(app.readAttempt()).toBeUndefined();
     expect(left).not.toHaveBeenCalled();
+  });
+
+  it('refused though the order seen is not over it names no amount as over', async () => {
+    await review();
+    shop.refuseCheckout = () => word('company_over_limit: 1951 EUR', 409);
+    await press();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Your limit for one order is €19\.51 net, with delivery\. Order less, ask a manager/));
+    expect(screen.getByRole('alert').textContent).not.toContain('This order comes to');
+  });
+
+  it.each(['company_over_limit', 'company_over_limit: 12x EUR'])('refused as %s without a readable amount is told without it', async (reason) => {
+    await review();
+    shop.refuseCheckout = () => word(reason, 409);
+    await press();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('The order is over your limit for one order for this company.'));
+    expect(shop.orders).toEqual([]);
+  });
+
+  it('told by a quote without the limit still stops the cart', async () => {
+    shop.limit = { amount: 700, currency: 'EUR' };
+    shop.untoldLimit = true;
+    await signedIn();
+    app.chooseCompany('c1');
+    open('/cart');
+    await main().findByText(/^The order is over your limit for one order for this company\./);
+    await blocked('Go to checkout');
   });
 
   it('goes from loading over loaded to signed out, and leaves nothing behind', async () => {

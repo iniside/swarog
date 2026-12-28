@@ -6,7 +6,7 @@ import type { CartLine } from '../src/live/cart';
 import { useQuoting } from '../src/live/quote';
 import { routes } from '../src/live/routes';
 import { useSettings } from '../src/state/settings';
-import { family, json } from './live-fixtures';
+import { family, json, refuse } from './live-fixtures';
 import type { Spec } from './live-fixtures';
 
 afterEach(() => {
@@ -43,7 +43,7 @@ function serve({ check = () => json([]), variants = [] as Spec[] }: { check?: ()
       asked.push(JSON.parse(init.body as string));
       return check();
     }
-    if (url === '/store/cart/quote') return json({}, 404);
+    if (url === '/store/cart/quote') return refuse(404);
     return json(family('f', variants));
   });
   return asked;
@@ -151,7 +151,7 @@ describe('the cart page', () => {
     hold(line('a', { quantity: 2 }));
     // Known to have no quote, so the page adds the stored prices up itself.
     useQuoting.setState({ offered: false });
-    serve({ check: () => (down ? json({}, 503) : json([checked('a')])) });
+    serve({ check: () => (down ? refuse(503) : json([checked('a')])) });
     open('/cart');
     await screen.findByText(/could not be checked/);
     expect(summary()).toContain('€20.00');

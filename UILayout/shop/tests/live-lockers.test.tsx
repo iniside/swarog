@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 const left = vi.hoisted(() => vi.fn());
 vi.mock('../src/live/checkout/leave', () => ({ leave: left }));
@@ -36,7 +36,7 @@ class Shop {
   refuse?: { status: number; err?: string };
   payFails = false;
   /** What the shipment of an order answers; without one it has none. */
-  shipment: () => Response = () => json({}, 404);
+  shipment: () => Response = () => refuse(404);
   /** Runs before the address is answered. */
   during?: () => void;
 
@@ -65,14 +65,14 @@ class Shop {
     }
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((o) => o.id === id);
-    if (!order) return json({}, 404);
+    if (!order) return refuse(404);
     if (action === 'shipment') return this.shipment();
     if (action === 'cancel') order.state = 'cancelled';
     if (action === 'address') {
       this.during?.();
-      return this.refuse ? json({ err: this.refuse.err ?? '' }, this.refuse.status) : json({});
+      return this.refuse ? refuse(this.refuse.status, this.refuse.err ?? '') : json({});
     }
-    if (action === 'pay') return this.payFails ? json({}, 503) : json({ redirect_url: `/store/pay/fake/${id}` });
+    if (action === 'pay') return this.payFails ? refuse(503) : json({ redirect_url: `/store/pay/fake/${id}` });
     return json(this.view(order));
   };
 
@@ -267,12 +267,12 @@ describe('the search for lockers', () => {
 
   it.each([
     ['nothing found', () => json([]), 'No parcel locker fits this. Try another town, postal code or code.', 'Żaden automat paczkowy nie pasuje. Spróbuj innej miejscowości, kodu pocztowego lub kodu automatu.'],
-    ['no provider', () => json({ err: 'no_locker_provider: words' }, 503), 'This shop cannot send to parcel lockers now', 'Ten sklep nie wysyła teraz do automatów paczkowych'],
-    ['no answer', () => json({ err: 'no_locker_answer: words' }, 503), 'The search for parcel lockers did not answer', 'Wyszukiwarka automatów paczkowych nie odpowiedziała'],
-    ['a refusal without a word', () => json({}, 503), 'The search for parcel lockers did not answer', 'Wyszukiwarka automatów paczkowych nie odpowiedziała'],
+    ['no provider', () => refuse(503, 'no_locker_provider: words'), 'This shop cannot send to parcel lockers now', 'Ten sklep nie wysyła teraz do automatów paczkowych'],
+    ['no answer', () => refuse(503, 'no_locker_answer: words'), 'The search for parcel lockers did not answer', 'Wyszukiwarka automatów paczkowych nie odpowiedziała'],
+    ['a refusal without a word', () => refuse(503), 'The search for parcel lockers did not answer', 'Wyszukiwarka automatów paczkowych nie odpowiedziała'],
     ['an answer that is no list', () => json({ lockers: [] }), 'The search for parcel lockers did not answer', 'Wyszukiwarka automatów paczkowych nie odpowiedziała'],
-    ['an older shipping', () => json({ err: 'unknown operation' }, 404), 'Parcel lockers cannot be searched now', 'Nie można teraz szukać automatów paczkowych'],
-    ['a key without the search', () => json({}, 403), 'Parcel lockers cannot be searched now', 'Nie można teraz szukać automatów paczkowych'],
+    ['an older shipping', () => refuse(404, 'unknown operation'), 'Parcel lockers cannot be searched now', 'Nie można teraz szukać automatów paczkowych'],
+    ['a key without the search', () => refuse(403), 'Parcel lockers cannot be searched now', 'Nie można teraz szukać automatów paczkowych'],
   ])('tells %s in its own words, in both languages, and leaves the other methods to choose', async (_, answer, en, pl) => {
     shop.search = answer;
     open('/checkout/delivery');
@@ -287,7 +287,7 @@ describe('the search for lockers', () => {
   });
 
   it('is asked again from its error, with the focus kept on the page', async () => {
-    shop.search = () => json({ err: 'no_locker_answer: words' }, 503);
+    shop.search = () => refuse(503, 'no_locker_answer: words');
     open('/checkout/delivery');
     await find();
     await main().findByText('The search for parcel lockers did not answer');
@@ -558,13 +558,13 @@ describe('the order page of an order to a locker', () => {
   });
 
   it('does not take no answer for no locker', async () => {
-    shop.shipment = () => json({}, 503);
+    shop.shipment = () => refuse(503);
     await placed();
     await main().findByText('This page cannot tell now which parcel locker the order has.');
     expect(await main().findByText(/The order may still have no parcel locker/)).toBeTruthy();
     expect(main().queryByRole('heading', { name: MISSING })).toBeNull();
     expect(await main().findByRole('button', { name: 'Pay again' })).toBeTruthy();
-    shop.shipment = () => json({}, 404);
+    shop.shipment = () => refuse(404);
     await click('button', 'Try again');
     await main().findByRole('heading', { name: MISSING });
   });
@@ -647,7 +647,7 @@ describe('the locker an order already holds', () => {
     shop.shipment = shipmentTo('WAW01');
     await reload('/checkout/review');
     await main().findByText('Code: WAW01');
-    shop.shipment = () => json({}, 503);
+    shop.shipment = () => refuse(503);
     act(() => void document.dispatchEvent(new Event('visibilitychange')));
     await main().findByText('Your order already holds the parcel locker you chose.');
     expect(main().queryByText('Code: WAW01')).toBeNull();

@@ -5,26 +5,23 @@ import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { DataTable } from '@kovan/ds/components/Structure';
 import type { Column } from '@kovan/ds/components/Structure';
 import { useI18n, useText } from '../../i18n/core';
-import { canHaveLimit, isIn, loadMemberships, manages, membershipOf, ROLES } from '../memberships';
+import { canHaveLimit, ROLES } from '../memberships';
 import type { Membership } from '../memberships';
 import { labelsOf } from '../people';
 import type { Outdated, PeopleRead, Person } from '../people';
 import { peopleText } from '../peopleText';
-import type { Notice } from './CompanyPage';
+import type { Displaced, Notice } from './CompanyPage';
 import { PersonDialog } from './PersonDialog';
 import type { Change } from './PersonDialog';
 import { useAccount } from './session';
 
 /** Everybody in the company, with a manager's changes. `say` tells on the page what a press did. */
-export function CompanyPeople({ company, list, say }: { company: Membership; list: PeopleRead; say: (notice?: Notice) => void }) {
+export function CompanyPeople({ company, manager, list, say, displaced }: { company: Membership; manager: boolean; list: PeopleRead; say: (notice?: Notice) => void; displaced: Displaced }) {
   const x = useText(peopleText);
   const { moneyIn, date, locale } = useI18n();
   const { userId } = useAccount();
   const { read, people, reload } = list;
   const [open, setOpen] = useState<{ person: Person; change: Change }>();
-  /** The membership the server has refused as no manager's; the next one it answers counts again. */
-  const [refusedAs, setRefusedAs] = useState<Membership>();
-  const manager = manages(company.role) && refusedAs !== company;
   const labels = labelsOf(people, x.unnamed);
   const labelOf = (person: Person) => labels.get(person.userId) ?? person.name ?? person.displayName ?? x.unnamed(person.userId.slice(-6));
 
@@ -47,11 +44,7 @@ export function CompanyPeople({ company, list, say }: { company: Membership; lis
     };
     if (why === 'noPerson' || why === 'notBuyer') tell(x.outdated[why](labelOf(person)));
     else if (why === 'ownPerson') tell(x.outdated.ownPerson);
-    else {
-      if (why === 'notManager') setRefusedAs(membershipOf(company.id));
-      await loadMemberships();
-      return tell(why === 'notManager' ? x.outdated.notManager : isIn(company.id) ? x.outdated.notOffered : x.outdated.gone(company.name));
-    }
+    else return tell(await displaced(why));
     await reload();
   };
 

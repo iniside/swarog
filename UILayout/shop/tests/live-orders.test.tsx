@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/live/account/session';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 const order = (id: string, more: Record<string, unknown> = {}) => ({
   id,
@@ -28,7 +28,7 @@ function shop(pages: unknown[][] = [[]]) {
     if (url === 'config.json') return json({ api_key: 'browser-key' });
     if (url.startsWith('/accounts/session/')) {
       if (url.endsWith('/login')) server.signedIn = true;
-      return server.signedIn ? json({ user_id: 'ann', token: 'access' }) : json({}, 401);
+      return server.signedIn ? json({ user_id: 'ann', token: 'access' }) : refuse(401);
     }
     expect(url).toBe('/store/orders/list');
     const body = JSON.parse(init.body as string) as { cursor: string; limit: number };
@@ -36,7 +36,7 @@ function shop(pages: unknown[][] = [[]]) {
     if (server.refuse) {
       const status = server.refuse;
       server.refuse = 0;
-      return json({}, status);
+      return refuse(status);
     }
     const at = Number(body.cursor || 0);
     return json({ items: server.pages[at], next_cursor: at + 1 < server.pages.length ? String(at + 1) : '' });

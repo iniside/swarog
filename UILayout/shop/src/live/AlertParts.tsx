@@ -98,9 +98,13 @@ export function TargetForm({ field, label, hint, open, busy, onSubmit }: { field
   );
 }
 
-/** Says that no mail comes before the contact address is verified, and how to do that. The profile alone says which it is. */
-export function VerifyAddress({ user }: { user: string }) {
-  const x = useText(alertText);
+/**
+ * Says what waits for a verified contact address, by default the mails of the alerts, and how to verify it. The profile
+ * alone says which it is.
+ */
+export function VerifyAddress({ user, words }: { user: string; words?: Pick<(typeof alertText)['en'], 'unverified' | 'unverifiedLater' | 'unchecked'> }) {
+  const alerts = useText(alertText);
+  const x = { ...alerts, ...words };
   const [profile, setProfile] = useState<Profile | 'failed'>();
   const [round, setRound] = useState(0);
   const { verified } = useAccount();

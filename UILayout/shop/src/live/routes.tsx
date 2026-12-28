@@ -4,6 +4,7 @@ import { Account, Overview } from './account/Account';
 import { AddressesPage } from './account/AddressesPage';
 import { ForgotPage } from './account/ForgotPage';
 import { ResetPage } from './account/ResetPage';
+import { InvitationPage } from './account/InvitationPage';
 import { VerifyPage } from './account/VerifyPage';
 import { CompanyOrderPage } from './account/CompanyOrderPage';
 import { CompanyPage } from './account/CompanyPage';
@@ -47,6 +48,7 @@ export const routes: RouteObject[] = [
       { path: '/forgot', element: <ForgotPage /> },
       { path: '/reset', element: <ResetPage /> },
       { path: '/verify', element: <VerifyPage /> },
+      { path: '/invitation', element: <InvitationPage /> },
       { path: '/goodbye', element: <Goodbye /> },
       { path: '/stop-alerts', element: <StopAlertsPage /> },
       {

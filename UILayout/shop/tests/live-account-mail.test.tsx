@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { returnPath } from '../src/live/account/rules';
 import type { Session } from '../src/live/account/session';
 import { useSettings } from '../src/state/settings';
-import { json } from './live-fixtures';
+import { json, refuse, refuseAt } from './live-fixtures';
 
 const TOKEN = 'T'.repeat(43);
 const RESET = '/accounts/session/password/reset';
@@ -39,7 +39,7 @@ function accounts({ signedIn = '' } = {}) {
     server.calls.push({ url, body });
     const fail = server.fail[url];
     if (fail === 0) throw new TypeError('timed out');
-    if (fail !== undefined) return json({}, fail);
+    if (fail !== undefined) return refuseAt(url, fail);
     if (url === REFRESH) return server.cookie && !server.ended.has(server.cookie) ? session(server.cookie) : json({}, 401);
     if (url === '/accounts/session/register') return session(String(body.email).split('@')[0]!);
     if (url === RESET_REQUEST || url === VERIFY_REQUEST) return new Response(null, { status: 202 });
@@ -55,7 +55,7 @@ function accounts({ signedIn = '' } = {}) {
     if (url === '/accounts/customer-profile') {
       return json({ contact_email: 'ann@example.com', contact_email_read_only: true, contact_email_verified_at: server.verifiedAt, first_name: '', last_name: '', phone: '', language: '' });
     }
-    return json({}, 404);
+    return refuse(404);
   });
   return server;
 }

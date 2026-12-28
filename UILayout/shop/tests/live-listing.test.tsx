@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../src/live/routes';
 import { TYPING_PAUSE_MS } from '../src/live/SearchBox';
 import { useSettings } from '../src/state/settings';
-import { card, facets, json, serve } from './live-fixtures';
+import { card, facets, json, serve, refuse } from './live-fixtures';
 
 afterEach(() => {
   cleanup();
@@ -114,7 +114,7 @@ describe('the filtered listing', () => {
 
   it.each([429, 503])('keeps what is shown when a question is refused with %i, and retries it', async (status) => {
     let down = true;
-    serve({ page: (_, body) => (body.query && down ? json({}, status) : page(body.query ? ['b'] : ['a'])) });
+    serve({ page: (_, body) => (body.query && down ? refuse(status) : page(body.query ? ['b'] : ['a'])) });
     const router = open('/products');
     await shows('a');
     await act(() => router.navigate('/products?q=oak'));
@@ -138,7 +138,7 @@ describe('the filtered listing', () => {
 
   it('starts again from the first page when the cursor is refused', async () => {
     let first = 0;
-    const calls = serve({ page: (cursor) => (cursor === '' ? page((first += 1) === 1 ? ['a'] : ['z'], { next_cursor: first === 1 ? 'old' : '' }) : json({}, 400)) });
+    const calls = serve({ page: (cursor) => (cursor === '' ? page((first += 1) === 1 ? ['a'] : ['z'], { next_cursor: first === 1 ? 'old' : '' }) : refuse(400)) });
     open('/products');
     await shows('a');
     await click('button', 'Show more');
@@ -147,7 +147,7 @@ describe('the filtered listing', () => {
   });
 
   it('does not ask again and again when the first page is refused', async () => {
-    const calls = serve({ page: () => json({}, 400) });
+    const calls = serve({ page: () => refuse(400) });
     open('/products');
     expect(await screen.findByText('The list could not be updated')).toBeTruthy();
     await act(async () => {});
@@ -235,7 +235,7 @@ describe('the listing by stars', () => {
   });
 
   it('falls back to the default order when an older server refuses the bookmarked rating', async () => {
-    const calls = serve({ page: (_, body) => (body.sort === 'rating' ? json({}, 400) : page(['a'])) });
+    const calls = serve({ page: (_, body) => (body.sort === 'rating' ? refuse(400) : page(['a'])) });
     const router = open('/products?stock=1&stars=4&sort=rating');
     await shows('a');
     expect(router.state.location.search).toBe('?stock=1');
@@ -263,7 +263,7 @@ describe('the listing by stars', () => {
   });
 
   it('asks for the rating again after another question was refused', async () => {
-    const calls = serve({ page: (_, body) => (body.query === 'bad' ? json({}, 400) : items([rated('a', 450)])) });
+    const calls = serve({ page: (_, body) => (body.query === 'bad' ? refuse(400) : items([rated('a', 450)])) });
     const router = open('/products?q=bad');
     expect(await screen.findByText('The list could not be updated')).toBeTruthy();
     await act(() => router.navigate('/products?sort=rating'));

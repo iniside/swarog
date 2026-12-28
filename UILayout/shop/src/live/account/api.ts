@@ -1,5 +1,6 @@
 /** Operations on the signed-in customer's own data: the storefront key, and the bearer the session adds. */
 import { apiKey } from '../client';
+import { refusalIn } from '../refusal';
 import { session, SessionError } from './session';
 
 /** A status of 0 is a request nobody answered. `reason` is the server's words, for telling which value it refused. */
@@ -19,10 +20,7 @@ export async function send(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: stri
     if (body) headers['Content-Type'] = 'application/json';
     const response = await session.authorized(path, { method, headers, body: body && JSON.stringify(body) }, as);
     answered?.(response);
-    if (!response.ok) {
-      const refusal = (await response.json().catch(() => undefined)) as { err?: unknown } | undefined;
-      throw new Refused(response.status, typeof refusal?.err === 'string' ? refusal.err : '');
-    }
+    if (!response.ok) throw new Refused(response.status, await refusalIn(response));
     return response.status === 204 ? undefined : await response.json();
   } catch (error) {
     if (error instanceof Refused) throw error;

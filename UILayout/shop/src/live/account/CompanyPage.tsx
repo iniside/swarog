@@ -1,5 +1,6 @@
 /** The company of the customer: its details, their role and limit, and for those who see them its people. */
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { CompanyCard, RoleBadge } from '@kovan/ds/components/Business';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
@@ -7,10 +8,11 @@ import { Select } from '@kovan/ds/components/Field';
 import { Empty, NotFound } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
 import { useCompany } from '../company';
-import { canHaveLimit, loadMemberships, oversees, useMemberships } from '../memberships';
+import { canHaveLimit, isIn, loadMemberships, manages, membershipOf, oversees, useMemberships } from '../memberships';
 import type { Membership } from '../memberships';
 import { usePeople } from '../people';
 import { peopleText } from '../peopleText';
+import { CompanyInvitations } from './CompanyInvitations';
 import { CompanyOrders } from './CompanyOrders';
 import { CompanyPeople } from './CompanyPeople';
 import { useAccount } from './session';
@@ -22,11 +24,17 @@ export interface Notice {
   body?: string;
 }
 
+/**
+ * For a change refused because the caller is no manager, or because the server does not know the company or the call:
+ * reads their role again and answers what to say.
+ */
+export type Displaced = (why: 'notManager' | 'noCompany') => Promise<string>;
+
 export function CompanyPage() {
   const x = useText(peopleText);
   const { items, read } = useMemberships();
   const { companyId } = useCompany();
-  const [shown, setShown] = useState<string>();
+  const [params, setParams] = useSearchParams();
   const [notice, setNotice] = useState<Notice>();
   const told = useRef<HTMLDivElement>(null);
   useEffect(() => void loadMemberships(), []);
@@ -36,7 +44,7 @@ export function CompanyPage() {
 
   if (read === 'absent') return <NotFound />;
   const find = (id: string | undefined) => items.find((one) => one.id === id);
-  const company = find(shown) ?? find(companyId) ?? items[0];
+  const company = find(params.get('company') ?? undefined) ?? find(companyId) ?? items[0];
   const alike = (name: string) => items.filter((one) => one.name === name).length > 1;
   return (
     <>
@@ -65,7 +73,7 @@ export function CompanyPage() {
           value={company.id}
           onChange={(event) => {
             setNotice(undefined);
-            setShown(event.target.value);
+            setParams({ company: event.target.value }, { replace: true });
           }}
           options={items.map(({ id, name, taxNumber }) => ({ value: id, label: alike(name) ? `${name} (${taxNumber})` : name }))}
         />
@@ -76,13 +84,23 @@ export function CompanyPage() {
   );
 }
 
-/** One read of the people serves their list and the makers of the orders, so both follow a change. */
+/** One read of the people serves their list, the senders of the invitations and the makers of the orders, so all follow a change. */
 function Overseen({ company, say }: { company: Membership; say: (notice?: Notice) => void }) {
+  const x = useText(peopleText);
   const { userId } = useAccount();
+  /** The membership the server has refused as no manager's; the next one it answers counts again. */
+  const [refusedAs, setRefusedAs] = useState<Membership>();
+  const manager = manages(company.role) && refusedAs !== company;
+  const displaced: Displaced = async (why) => {
+    if (why === 'notManager') setRefusedAs(membershipOf(company.id));
+    await loadMemberships();
+    return why === 'notManager' ? x.outdated.notManager : isIn(company.id) ? x.outdated.notOffered : x.outdated.gone(company.name);
+  };
   const people = usePeople(company.id, userId, company.role);
   return (
     <>
-      <CompanyPeople company={company} list={people} say={say} />
+      <CompanyPeople company={company} manager={manager} list={people} say={say} displaced={displaced} />
+      {manager && <CompanyInvitations company={company} people={people} say={say} displaced={displaced} />}
       <CompanyOrders company={company} people={people} />
     </>
   );

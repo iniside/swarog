@@ -12,7 +12,7 @@ import type { CompanyOrder } from '../companyOrders';
 import { companyOrdersText } from '../companyOrdersText';
 import { useNetGross } from '../CompanyParts';
 import { companyText } from '../companyText';
-import { loadMemberships, oversees, useMemberships } from '../memberships';
+import { companyPage, loadMemberships, oversees, useMemberships } from '../memberships';
 import type { Membership } from '../memberships';
 import { orderText } from '../orderText';
 import { usePeople } from '../people';
@@ -27,7 +27,7 @@ export function CompanyOrderPage() {
   if (company) return <Order key={`${companyId} ${id}`} company={company} id={id} />;
   if (read === 'idle' || read === 'loading') return <Skeleton className="h-64 w-full" label={x.loading} />;
   if (read === 'failed') return <Failed retry={() => void loadMemberships()} />;
-  return <None />;
+  return <None companyId={companyId} />;
 }
 
 function Failed({ retry }: { retry: () => void }) {
@@ -39,22 +39,22 @@ function Failed({ retry }: { retry: () => void }) {
   );
 }
 
-function Back() {
+function Back({ companyId }: { companyId: string }) {
   const x = useText(companyOrdersText);
   return (
-    <Link to="/account/company" className={buttonClass({ variant: 'secondary', className: 'self-start' })}>
+    <Link to={companyPage(companyId)} className={buttonClass({ variant: 'secondary', className: 'self-start' })}>
       {x.back}
     </Link>
   );
 }
 
-function None() {
+function None({ companyId }: { companyId: string }) {
   const x = useText(companyOrdersText);
   return (
     <>
       <h1 className="type-display-lg">{x.none}</h1>
       <p>{x.noneBody}</p>
-      <Back />
+      <Back companyId={companyId} />
     </>
   );
 }
@@ -70,9 +70,9 @@ function Order({ company, id }: { company: Membership; id: string }) {
     if (problem === 'shut') void loadMemberships();
   }, [problem]);
   if (read.status === 'loading') return <Skeleton className="h-64 w-full" label={x.loading} />;
-  if (read.status === 'ready') return <Shown order={read.data} company={company.name} maker={maker(read.data)} />;
+  if (read.status === 'ready') return <Shown order={read.data} company={company} maker={maker(read.data)} />;
   if (problem === 'failed') return <Failed retry={read.reload} />;
-  if (problem === 'absent') return <None />;
+  if (problem === 'absent') return <None companyId={company.id} />;
   return (
     <Banner tone="warning" title={x.shut} action={<Button variant="secondary" onClick={read.reload}>{x.retry}</Button>}>
       {x.shutBody}
@@ -80,7 +80,7 @@ function Order({ company, id }: { company: Membership; id: string }) {
   );
 }
 
-function Shown({ order, company, maker }: { order: CompanyOrder; company: string; maker?: string }) {
+function Shown({ order, company, maker }: { order: CompanyOrder; company: Membership; maker?: string }) {
   const x = useText(companyOrdersText);
   const o = useText(orderText);
   const c = useText(checkoutText);
@@ -93,7 +93,7 @@ function Shown({ order, company, maker }: { order: CompanyOrder; company: string
       <h1 className="break-words type-display-lg">{o.title(order.number ?? order.id)}</h1>
       <div className="flex flex-col items-start gap-2">
         <CompanyOrderState state={order.state} />
-        <p>{y.listFor(company)}</p>
+        <p>{y.listFor(company.name)}</p>
         {maker && <p className="break-words">{maker}</p>}
         {order.createdAt !== undefined && <p>{o.placed(date(order.createdAt))}</p>}
         <p className="type-small text-muted">{x.notShown}</p>
@@ -126,7 +126,7 @@ function Shown({ order, company, maker }: { order: CompanyOrder; company: string
         totalNote={order.vat === undefined ? undefined : c.vatIncluded(money(order.vat))}
       />
       {order.refunded !== undefined && <p className="font-semibold">{o.refundedPart(money(order.refunded))}</p>}
-      <Back />
+      <Back companyId={company.id} />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { json } from './live-fixtures';
+import { json, refuse } from './live-fixtures';
 
 type Role = 'manager' | 'buyer' | 'accountant';
 interface Person {
@@ -13,7 +13,7 @@ interface Person {
   order_limit?: { amount: number; currency: string };
 }
 const person = (user_id: string, role: Role, extra: Partial<Person> = {}): Person => ({ user_id, name: user_id[0]!.toUpperCase() + user_id.slice(1), role, since: '2026-12-01T10:00:00Z', ...extra });
-const word = (reason: string, status: number) => json({ status: 'Refused', err: `${reason}: words: with colons` }, status);
+const word = (reason: string, status: number) => refuse(status, `${reason}: words: with colons`);
 const none = () => new Response(null, { status: 204 });
 
 /** `companies` with the rules of a manager's changes; the companies are keyed by id. */
@@ -40,8 +40,8 @@ class Shop {
     const people = this.people[id] ?? [];
     const me = people.find((one) => one.user_id === this.user);
     const other = people.find((one) => one.user_id === userId);
-    if (this.changeDown) return json({}, this.changeDown);
-    if (!me) return json({ status: 'NotFound', err: 'no such company' }, 404);
+    if (this.changeDown) return refuse(this.changeDown);
+    if (!me) return refuse(404, 'no such company');
     if (me.role !== 'manager') return word('not_a_manager', 403);
     if (me === other) return word('own_person', 403);
     if (!other) return word('no_person', 404);
@@ -65,15 +65,15 @@ class Shop {
     if (url === '/companies/mine') return json({ items: this.mine().filter(({ one }) => one.role !== 'accountant').map(({ id }) => this.company(id)) });
     if (url === '/companies/memberships') {
       await this.held;
-      if (this.membershipsDown) return json({}, this.membershipsDown);
+      if (this.membershipsDown) return refuse(this.membershipsDown);
       return json({ items: this.mine().map(({ id, one }) => ({ company: this.company(id), role: one.role, order_limit: one.order_limit ?? null })) });
     }
     if (url === '/store/delivery-methods') return json(this.currencies.map((currency) => ({ key: currency, names: {}, price: 1500, currency, estimated_days: 2 })));
     const [, id, userId, what] = /^\/companies\/([^/]+)\/people(?:\/([^/]+)(?:\/(\w+))?)?$/.exec(url) ?? [];
     if (id && !userId) {
-      if (this.peopleDown) return json({}, this.peopleDown);
+      if (this.peopleDown) return refuse(this.peopleDown);
       const role = this.people[id]?.find((one) => one.user_id === this.user)?.role;
-      return role === undefined ? json({}, 404) : role === 'buyer' ? json({}, 403) : json({ items: this.people[id] });
+      return role === undefined ? refuse(404) : role === 'buyer' ? refuse(403) : json({ items: this.people[id] });
     }
     if (id && userId) {
       const body = init.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : {};
@@ -86,7 +86,7 @@ class Shop {
       }
       return answer;
     }
-    return json({}, 404);
+    return refuse(404);
   };
 }
 

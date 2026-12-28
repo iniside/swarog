@@ -106,6 +106,9 @@ export const membershipOf = (companyId: string) => useStored.getState().items.fi
 
 export const isIn = (companyId: string) => membershipOf(companyId) !== undefined;
 
+/** The page of one company; without it in the address the page shows the one chosen in the header. */
+export const companyPage = (companyId: string) => `/account/company?company=${encodeURIComponent(companyId)}`;
+
 function follow({ status, userId }: AccountState) {
   const { owner } = useStored.getState();
   if (status === 'signedIn' && owner !== userId) useStored.setState({ ...NOBODY, owner: userId }, true);
