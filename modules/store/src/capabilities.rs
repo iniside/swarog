@@ -80,8 +80,9 @@ impl Storefront for Service {
         lines: Vec<CartLine>,
         code: Option<String>,
         delivery_method: Option<String>,
+        approval_id: Option<String>,
     ) -> Result<CompanyQuote, Error> {
-        Service::quote_company_cart(self, identity, company_id, lines, code, delivery_method).await
+        Service::quote_company_cart(self, identity, company_id, lines, code, delivery_method, approval_id).await
     }
 
     async fn list_payment_providers(&self) -> Result<Vec<PaymentOption>, Error> {
@@ -97,6 +98,7 @@ impl Storefront for Service {
         shown_total: Option<i64>,
         code: Option<String>,
         company_id: Option<String>,
+        approval_id: Option<String>,
     ) -> Result<Order, Error> {
         let request = CheckoutRequest {
             lines,
@@ -105,6 +107,7 @@ impl Storefront for Service {
             shown_total,
             code,
             company_id,
+            approval_id,
         };
         Service::checkout(self, identity, request).await
     }

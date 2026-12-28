@@ -287,8 +287,9 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 
 ### Requests for approval
 
-A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). So far
-a request can be sent, revised and withdrawn by the buyer and decided by a manager; nothing orders with it yet, and the live shop has no page for it.
+A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). The
+buyer sends, revises and withdraws a request, a manager decides, and the buyer then orders and pays what was approved like any other order. In the live shop
+the buyer sends and follows requests; ordering with an approval and deciding have no page yet.
 
 | Call | Operation |
 |---|---|
@@ -316,6 +317,15 @@ a request can be sent, revised and withdrawn by the buyer and decided by a manag
   judged once the request is locked; else the answer is `company_approval_changed`. The same verdict and comment of the same manager again answers the request and sends no second event; the first
   one sends the event below in its transaction. An approval is
   good for 7 days, and the buyer has 14 days to send what a manager wants changed.
+- **Ordering with it** (`modules/store/src/company_approval_fit.rs`). `POST /store/company/quote` and `POST /store/checkout` take an optional `approval_id`. The limit
+  does not count while the request is approved, has not run out, has no order that is not cancelled, has the same products, quantities, delivery method and
+  currency, and neither the gross nor the net total is higher now. A lower limit since then changes nothing. Everything else is checked as without it.
+  - The quote answers `approval`: empty when it fits, else a `reason` with the `lines` and `missing` products that differ or the `order_id` made with it. The
+    checkout refuses with the same word (409): `company_approval_unknown`, `_not_approved`, `_expired`, `_used`, `_other_lines`, `_other_delivery` or
+    `_higher_total`. It does so also for a cart within the limit, so no other order is made unnoticed; without `approval_id` that cart is ordered as usual.
+  - An order made with it names it in `approval_id`, also when it is under the limit, and the idempotency key names it too. One approval has one order at a
+    time: the next one is possible once that is cancelled without a payment. A payment that comes after that goes to the operator (`paid_after_cancel`).
+  - The checkout locks the products and then the request, a late payment locks the products too, so each sees what the other did.
 - **Who reads.** Managers and accountants read all requests of the company with `decision.decided_by`; everybody else gets `company_approvals_not_allowed` (403),
   whether the company exists or not.
 - **What goes** (`modules/store/src/company_approval_purge.rs`). `user.deleted` (`store.user-deleted.v1`) withdraws the open requests of the account, empties the notes and

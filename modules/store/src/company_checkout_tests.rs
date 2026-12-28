@@ -45,7 +45,7 @@ impl Kit {
         let quoted = self
             .s
             .svc()
-            .quote_company_cart(anna(), COMPANY.into(), lines.to_vec(), None, method);
+            .quote_company_cart(anna(), COMPANY.into(), lines.to_vec(), None, method, None);
         quoted.await.unwrap()
     }
 
@@ -136,7 +136,7 @@ async fn an_order_for_a_company_is_the_quote_it_was_shown() {
     let pins = [line(&pin, 1)];
     let quoted =
         k.s.svc()
-            .quote_company_cart(anna(), COMPANY.into(), pins.to_vec(), None, None);
+            .quote_company_cart(anna(), COMPANY.into(), pins.to_vec(), None, None, None);
     assert_eq!(quoted.await.unwrap().total, 150);
     let request = CheckoutRequest {
         delivery_method: None,
@@ -326,6 +326,7 @@ async fn a_company_gets_back_what_it_paid_and_its_order_crosses_the_edge() {
         r.shown_total,
         None,
         r.company_id,
+        None,
     );
     let o = pressed.await.unwrap();
     assert_eq!((o.total, &o.company), (total, &Some(bistro())));

@@ -39,6 +39,8 @@ const ASK_NOTE: &str = "store::company_approvals::written trims the note and ref
 
 const APPROVAL: &str = "an opaque uuid: store::company_approval_read answers NotFound for any id store::catalog::is_uuid_text does not admit, before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
 
+const NAMED_APPROVAL: &str = "an opaque uuid: store::company_approval_fit answers any id store::catalog::is_uuid_text does not admit as a request the caller does not have, before any statement about it; a well-formed id is bound as a lookup parameter, an order is tied only to the request it matched, and a key that has its order only compares the id with the one the order keeps";
+
 const SEEN_STATE: &str = "a closed vocabulary, not free text: storeapi::ApprovalState is an enum, so the request decode refuses any other value, and store::company_approvals::Seen refuses a state the change is not taken from";
 
 const VERDICT: &str = "a closed vocabulary, not free text: storeapi::ApprovalVerdict is an enum, so the request decode refuses any other value";
@@ -120,6 +122,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(APPROVALS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
         (key(APPROVAL_CALL, "company_id"), opaque(COMPANY)),
         (key(APPROVAL_CALL, "approval_id"), opaque(APPROVAL)),
+        (key(CHECKOUT_CALL, "approval_id"), opaque(NAMED_APPROVAL)),
         (key(CHECKOUT_CALL, "company_id"), opaque(CHECKOUT_COMPANY)),
         (key(ORDERS_CALL, "company_id"), opaque(READER_COMPANY)),
         (key(ORDERS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
@@ -128,6 +131,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(PRICES_CALL, "company_id"), opaque(COMPANY)),
         (key(PRICES_CALL, "product_ids"), opaque(PRODUCTS)),
         (key(CODES_CALL, "codes"), opaque(CODES)),
+        (key(QUOTE_CALL, "approval_id"), opaque(NAMED_APPROVAL)),
         (key(QUOTE_CALL, "code"), opaque(CODE)),
         (key(QUOTE_CALL, "company_id"), opaque(COMPANY)),
         (key(QUOTE_CALL, "delivery_method"), method),

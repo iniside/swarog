@@ -56,6 +56,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         mismatched_payments: Vec::new(),
         vat: None,
         company: None,
+        approval_id: None,
     }
 }
 

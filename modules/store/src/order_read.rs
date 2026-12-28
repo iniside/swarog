@@ -41,7 +41,7 @@ const ORDERS_SQL: &str = concat!(
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        co.company_id, co.name AS company_name, co.tax_number AS company_tax_number, co.line1 AS company_line1, \
        co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
-       co.country AS company_country, \
+       co.country AS company_country, ao.approval_id, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
     ts!("sc.chosen_at"),
     " AS stock_chosen_at, \
@@ -74,6 +74,7 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_delivery_kinds dk ON dk.order_id = o.id \
        LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
        LEFT JOIN store.order_companies co ON co.order_id = o.id \
+       LEFT JOIN store.company_approval_orders ao ON ao.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
        LEFT JOIN LATERAL ( \
@@ -147,6 +148,7 @@ struct OrderRow {
     charged_back_at: Option<String>,
     refunded_in_parts: Option<i64>,
     sets: Option<Json<Vec<OrderSet>>>,
+    approval_id: Option<String>,
     #[sqlx(flatten)]
     company: CompanyColumns,
 }
@@ -346,6 +348,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             mismatched_payments,
             vat,
             company,
+            approval_id: row.approval_id,
         };
         orders.insert(id, order);
     }

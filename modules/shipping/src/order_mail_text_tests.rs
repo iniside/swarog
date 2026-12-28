@@ -61,6 +61,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         mismatched_payments: Vec::new(),
         vat: None,
         company: None,
+        approval_id: None,
     }
 }
 

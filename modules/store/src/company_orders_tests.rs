@@ -205,6 +205,7 @@ async fn one_order_tells_its_amounts_and_nothing_private() {
         delivery_net: Some(1_545),
         total: 2 * 1_230 + PRICE,
         vat: o.vat.clone(),
+        approval_id: None,
         refunded: None,
     };
     assert_eq!(got, want);

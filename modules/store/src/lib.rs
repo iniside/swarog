@@ -23,6 +23,7 @@ mod catalog;
 mod code_with_sets;
 mod codes;
 mod company_approval_decisions;
+mod company_approval_fit;
 mod company_approval_purge;
 mod company_approval_read;
 mod company_approval_tables;

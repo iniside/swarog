@@ -34,6 +34,7 @@ fn told(o: Order) -> CompanyOrder {
         delivery_net: o.delivery.and_then(|d| d.net_price),
         total: o.total,
         vat: o.vat,
+        approval_id: o.approval_id,
         refunded: match o.refunded_at {
             Some(_) => Some(o.total),
             None => o.refunded_in_parts,

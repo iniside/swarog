@@ -21,6 +21,24 @@ pub const COMPANY_APPROVALS_NOT_ALLOWED: &str = "company_approvals_not_allowed";
 /// The word of a decision refused with `Status::Forbidden` because the request is the caller's own.
 pub const COMPANY_APPROVAL_OWN: &str = "company_approval_own";
 
+/// Why an approval does not count for a cart: the word of `ApprovalFit::reason`, and that of a checkout refused with
+/// `Status::Conflict`.
+///
+/// The caller has no such request for the company; whether somebody else has is not told.
+pub const COMPANY_APPROVAL_UNKNOWN: &str = "company_approval_unknown";
+/// It waits, or it was rejected, withdrawn or sent back for changes.
+pub const COMPANY_APPROVAL_NOT_APPROVED: &str = "company_approval_not_approved";
+/// It ran out.
+pub const COMPANY_APPROVAL_EXPIRED: &str = "company_approval_expired";
+/// An order was made with it that is not cancelled without a payment.
+pub const COMPANY_APPROVAL_USED: &str = "company_approval_used";
+/// Another product or quantity was approved.
+pub const COMPANY_APPROVAL_OTHER_LINES: &str = "company_approval_other_lines";
+/// Another delivery method was approved.
+pub const COMPANY_APPROVAL_OTHER_DELIVERY: &str = "company_approval_other_delivery";
+/// The gross or the net total is higher than the approved one now, or in another currency.
+pub const COMPANY_APPROVAL_HIGHER_TOTAL: &str = "company_approval_higher_total";
+
 /// Most open requests of one buyer for one company. Open is one that waits, one a manager wants changed, and an
 /// approved one that was not ordered, each until its `CompanyApproval::expires_at`.
 pub const MAX_OPEN_APPROVALS: i64 = 10;
@@ -112,6 +130,24 @@ pub struct CompanyApproval {
     pub expires_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<ApprovalDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+}
+
+/// Whether an approval counts for a cart. Without a `reason` it does; else that is the first `COMPANY_APPROVAL_*` word
+/// that applies, in the order they are declared, or a word of a newer store.
+///
+/// With `COMPANY_APPROVAL_OTHER_LINES`, `lines` are the positions of the lines, counted from 0 as they were asked, that
+/// are not on sale or whose product was approved in another quantity or not at all, and `missing` the approved products
+/// that no line asks for. With `COMPANY_APPROVAL_USED`, `order_id` is the caller's order made with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalFit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<String>,
 }

@@ -172,4 +172,8 @@ pub struct Order {
     /// The company the order was made for; absent for a private order and from an older store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub company: Option<OrderCompany>,
+    /// The request for approval the order was made with, `CompanyApproval::id`; absent for an order made without one
+    /// and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
 }

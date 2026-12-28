@@ -6,9 +6,10 @@ use opsapi::{Error, Identity};
 use storeapi::{CartLine, CodeRefusal, CompanyQuote, CompanyQuoteLine};
 
 use crate::cart_rule::QuantityPrice;
-use crate::company_obstacle::judge;
+use crate::company_approval_fit::{self, misfit, Named, Priced};
+use crate::company_obstacle::{judge, Obstacle};
 use crate::quote::{check_asked, OnSale};
-use crate::service::Service;
+use crate::service::{caller, Service};
 use crate::vat::{net_of, net_of_delivery, Taxed};
 
 impl Service {
@@ -20,6 +21,7 @@ impl Service {
         asked: Vec<CartLine>,
         code: Option<String>,
         delivery_method: Option<String>,
+        approval_id: Option<String>,
     ) -> Result<CompanyQuote, Error> {
         let method = delivery_method.as_deref();
         check_asked(&asked, method)?;
@@ -55,17 +57,41 @@ impl Service {
         let taxed_delivery = priced.delivery.map(|price| (cart.first.method_vat_rate_bp, price));
         let limit = company.order_limit.as_ref();
         let (vat, obstacle) = judge(limit, &cart.first.currency, &taxed, taxed_delivery);
+        let total = priced.products_total + priced.delivery.unwrap_or(0);
+        let approval = match &approval_id {
+            None => None,
+            Some(id) => {
+                let named = Named {
+                    id,
+                    company_id: &company.id,
+                    buyer: &caller(&identity, "buying for a company")?,
+                };
+                let terms = company_approval_fit::read(&self.pool, named).await?;
+                let priced = Priced {
+                    lines: &asked,
+                    left_out: &cart.left_out,
+                    currency: &cart.first.currency,
+                    method,
+                    total,
+                    vat: vat.as_ref(),
+                };
+                Some(company_approval_fit::told(misfit(terms.as_ref(), &priced)))
+            }
+        };
+        let approved = approval.as_ref().is_some_and(|fit| fit.reason.is_none());
+        let obstacle = obstacle.filter(|obstacle| !(approved && matches!(obstacle, Obstacle::OverLimit(_))));
         Ok(CompanyQuote {
             currency: cart.first.currency.clone(),
             products_total: priced.products_total,
             delivery: priced.delivery,
             delivery_net: taxed_delivery.and_then(net_of_delivery),
-            total: priced.products_total + priced.delivery.unwrap_or(0),
+            total,
             refusal: priced.refusal.map(|refusal| CodeRefusal {
                 reason: refusal.word().into(),
                 least: refusal.least(),
             }),
             obstacle: obstacle.map(|obstacle| obstacle.told(&cart.positions)),
+            approval,
             vat,
             lines,
             left_out: cart.left_out,

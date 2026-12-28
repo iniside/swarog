@@ -322,4 +322,38 @@ BEGIN
 	RETURN COALESCE(cardinality(v_ids), 0);
 END
 $fn$;
+
+-- What the request of the buyer approves at its revision, each product once, and how it stands at p_at with the order
+-- made with it.
+CREATE OR REPLACE FUNCTION store.approval_terms(p_company text, p_approval text, p_buyer text, p_at timestamptz)
+RETURNS TABLE (
+	standing text, order_id text, currency text, total bigint, net_total bigint, delivery_key text,
+	product_ids text[], quantities bigint[]
+)
+LANGUAGE sql STABLE AS $fn$
+	SELECT store.approval_standing_at(a.state, a.expires_at, o.id, p_at), o.id, r.currency, r.total, r.net_total,
+	       r.delivery_key, l.product_ids, l.quantities
+	  FROM store.company_approvals a
+	  JOIN store.company_approval_revisions r ON r.approval_id = a.id AND r.revision = a.revision
+	 CROSS JOIN LATERAL (SELECT store.company_approval_order(a.id) AS id) o
+	 CROSS JOIN LATERAL (
+	       SELECT array_agg(p.product_id) AS product_ids, array_agg(p.quantity) AS quantities
+	         FROM (SELECT x.product_id, sum(x.quantity)::bigint AS quantity FROM store.company_approval_lines x
+	                WHERE x.approval_id = a.id AND x.revision = a.revision GROUP BY x.product_id) p) l
+	 WHERE a.id = p_approval AND a.company_id = p_company AND a.user_id = p_buyer
+$fn$;
+
+-- The same once the request is locked. The products of the order come before it, so a late payment for an order made
+-- with the approval, which locks them too, is either seen here or finds the next order made.
+CREATE OR REPLACE FUNCTION store.lock_approval_terms(p_company text, p_approval text, p_buyer text)
+RETURNS TABLE (
+	standing text, order_id text, currency text, total bigint, net_total bigint, delivery_key text,
+	product_ids text[], quantities bigint[]
+)
+LANGUAGE plpgsql VOLATILE AS $fn$
+BEGIN
+	PERFORM store.lock_approval(p_company, p_approval, p_buyer, NULL);
+	RETURN QUERY SELECT t.* FROM store.approval_terms(p_company, p_approval, p_buyer, clock_timestamp()) t;
+END
+$fn$;
 "#;

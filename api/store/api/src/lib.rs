@@ -265,6 +265,9 @@ pub trait Storefront: Send + Sync {
     /// less than the smallest total that can be paid, the public prices count for the whole cart. The delivery
     /// is priced by `DeliveryMethod::price_for` the sum at the prices that count.
     ///
+    /// `approval_id` is a request of the caller for this company. `CompanyQuote::approval` then tells whether it approves
+    /// this cart now, by the rule of `start_checkout`, and never whether another caller has such a request.
+    ///
     /// The errors about the company are those of `company_prices`, those about the cart and the delivery method
     /// those of `quote_cart`; the cart's shape is judged first.
     #[http(verb = "POST", path = "/store/company/quote", auth = "user", success = 200)]
@@ -276,6 +279,7 @@ pub trait Storefront: Send + Sync {
         lines: Vec<CartLine>,
         code: Option<String>,
         delivery_method: Option<String>,
+        approval_id: Option<String>,
     ) -> Result<CompanyQuote, Error>;
 
     /// The payment providers `begin_payment` takes now, by name; empty when nothing can be paid. A
@@ -321,10 +325,18 @@ pub trait Storefront: Send + Sync {
     /// An older store or gateway ignores the company and answers a private order, one without `Order::company`,
     /// so no company is made before every process knows this parameter.
     ///
+    /// `approval_id` is a request of the caller for this company, `Status::Invalid` without a `company_id`. The limit
+    /// does not count when the request is approved, has not run out, has no order but ones cancelled without a payment,
+    /// has the products, quantities, delivery method and currency of this cart, and neither its gross nor its net total
+    /// is lower than that of this order. The order is then made with it, over the limit or not, and
+    /// `Order::approval_id` names it. Otherwise the checkout is `Status::Conflict` with the word of
+    /// `ApprovalFit::reason`, also when the cart is within the limit: leave the approval out to order without it. An
+    /// older store ignores the approval, so it refuses an order over the limit.
+    ///
     /// `idempotency_key` is required and scoped to the caller: a replay with the same lines, delivery
-    /// method, code and company returns the original order, whatever its `shown_total` and whatever changed
+    /// method, code, company and approval returns the original order, whatever its `shown_total` and whatever changed
     /// since, the caller's right to buy for the company included; neighbouring lines of one product count as one
-    /// line. The same key with other lines, another method, another code or another company, none included, is
+    /// line. The same key with other lines, another method, another code, another company or another approval, none included, is
     /// `Status::Conflict` with `CHECKOUT_KEY_USED`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]
@@ -338,6 +350,7 @@ pub trait Storefront: Send + Sync {
         shown_total: Option<i64>,
         code: Option<String>,
         company_id: Option<String>,
+        approval_id: Option<String>,
     ) -> Result<Order, Error>;
 
     /// Opens a hosted checkout at the named provider for the caller's pending order and

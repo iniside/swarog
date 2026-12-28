@@ -636,6 +636,7 @@ store.putPriceLists	source	wire
 store.quoteCart	code	external
 store.quoteCart	delivery_method	external
 store.quoteCart	lines.product_id	external
+store.quoteCompanyCart	approval_id	external
 store.quoteCompanyCart	code	external
 store.quoteCompanyCart	company_id	external
 store.quoteCompanyCart	delivery_method	external
@@ -663,6 +664,7 @@ store.reviseCompanyApproval	seen_state	external
 store.setStock	levels.external_ref	wire
 store.setStock	reflected_orders	wire
 store.setStock	source	wire
+store.startCheckout	approval_id	external
 store.startCheckout	code	external
 store.startCheckout	company_id	external
 store.startCheckout	delivery_method	external

@@ -83,6 +83,7 @@ pub(crate) fn request(product: &str, quantity: i64, method: Option<&str>, shown_
         shown_total,
         code: None,
         company_id: None,
+        approval_id: None,
     }
 }
 

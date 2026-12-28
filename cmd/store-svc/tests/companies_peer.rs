@@ -199,7 +199,7 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
             product_id: product_id.clone(),
             quantity: 1,
         };
-        store.quote_company_cart(Identity::user(user), COMPANY.into(), vec![line], None, None)
+        store.quote_company_cart(Identity::user(user), COMPANY.into(), vec![line], None, None, None)
     };
 
     let over = quote("anna").await.unwrap();

@@ -522,6 +522,7 @@ fn wire_types_round_trip() {
         }],
         vat: None,
         company: Some(OrderCompany::default()),
+        approval_id: Some("a1".into()),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),

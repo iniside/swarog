@@ -263,6 +263,7 @@ impl Storefront for FakeStore {
         _lines: Vec<CartLine>,
         _code: Option<String>,
         _delivery_method: Option<String>,
+        _approval_id: Option<String>,
     ) -> Result<CompanyQuote, Error> {
         unreachable!("no list asks this")
     }
@@ -280,6 +281,7 @@ impl Storefront for FakeStore {
         _shown_total: Option<i64>,
         _code: Option<String>,
         _company_id: Option<String>,
+        _approval_id: Option<String>,
     ) -> Result<Order, Error> {
         unreachable!("no list asks this")
     }

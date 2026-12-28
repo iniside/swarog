@@ -14,6 +14,7 @@ use storeevents::RefundReason;
 use crate::cart_products::{self, check_shown, product_ids, CartProduct, OrderableCart};
 use crate::cart_rule::{PaidPieces, PricedCart};
 use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
+use crate::company_approval_fit::{self, misfit, Named, Priced};
 use crate::company_obstacle::Obstacle;
 use crate::delivery::check_key;
 use crate::order_company;
@@ -46,8 +47,8 @@ pub struct VerifiedPayment {
     pub session_id: Option<String>,
 }
 
-/// What a checkout asks for. The caller, `key`, `lines`, `delivery_method`, `code` and `company_id`
-/// identify the request; `shown_total` only guards the creation of the order.
+/// What a checkout asks for. The caller, `key`, `lines`, `delivery_method`, `code`, `company_id`
+/// and `approval_id` identify the request; `shown_total` only guards the creation of the order.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckoutRequest {
     pub(crate) lines: Vec<CartLine>,
@@ -58,6 +59,8 @@ pub(crate) struct CheckoutRequest {
     pub(crate) code: Option<String>,
     /// The company it is for; without one the order is private.
     pub(crate) company_id: Option<String>,
+    /// The approval of the company it is made with.
+    pub(crate) approval_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,10 +229,14 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         shown_total,
         code,
         company_id,
+        approval_id,
     } = request;
     check_idempotency_key(idempotency_key)?;
     check_lines(lines)?;
     delivery_method.as_deref().map_or(Ok(()), check_key)?;
+    if approval_id.is_some() && company_id.is_none() {
+        return Err(Error::invalid("approval_id needs the company_id it was approved for"));
+    }
     if (code.is_some() || company_id.is_some()) && shown_total.is_none() {
         return Err(Error::invalid(format!(
             "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code or for a company needs the total the customer was shown"
@@ -266,7 +273,12 @@ fn answers(order: &Order, request: &CheckoutRequest) -> bool {
     };
     let made = order.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
     let asked = request.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
-    same_code && same_company && method == request.delivery_method.as_deref() && folded(made) == folded(asked)
+    let same_approval = request.approval_id == order.approval_id;
+    same_code
+        && same_company
+        && same_approval
+        && method == request.delivery_method.as_deref()
+        && folded(made) == folded(asked)
 }
 
 pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
@@ -322,6 +334,7 @@ impl Service {
             shown_total: None,
             code: None,
             company_id: None,
+            approval_id: None,
         };
         self.checkout(identity, request).await
     }
@@ -591,7 +604,7 @@ impl Service {
             Ok(Some(order))
         } else {
             Err(Error::conflict(format!(
-                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method, promo code or company"
+                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method, promo code, company or approval"
             )))
         }
     }
@@ -631,8 +644,30 @@ impl Service {
                 let priced = self
                     .price_for_company_on(conn, company, &cart, delivery.as_ref(), has_code)
                     .await?;
-                if let Some(limit) = priced.over_limit {
-                    return Err(Obstacle::OverLimit(limit).into_error());
+                match (&request.approval_id, priced.over_limit) {
+                    // An approval that does not fit is refused also under the limit: the buyer asked for the approved
+                    // order, and another one could be made beside it unnoticed.
+                    (Some(id), _) => {
+                        let named = Named {
+                            id,
+                            company_id: &company.id,
+                            buyer: user,
+                        };
+                        let terms = company_approval_fit::lock_on(conn, named).await?;
+                        let asked = Priced {
+                            lines,
+                            left_out: &[],
+                            currency,
+                            method,
+                            total: priced.cart.products_total + priced.delivery,
+                            vat: priced.vat.as_ref(),
+                        };
+                        if let Some(misfit) = misfit(terms.as_ref(), &asked) {
+                            return Err(misfit.into_error());
+                        }
+                    }
+                    (None, Some(limit)) => return Err(Obstacle::OverLimit(limit).into_error()),
+                    (None, None) => {}
                 }
                 (priced.cart, priced.delivery, None)
             }
@@ -693,6 +728,9 @@ impl Service {
         }
         if let Some(company) = company {
             order_company::store_on(conn, &id, company).await?;
+        }
+        if let Some(approval_id) = &request.approval_id {
+            company_approval_fit::tie_on(conn, &id, approval_id).await?;
         }
         if let Some(code) = &code {
             let before: Vec<i64> = made.iter().map(|p| p.pieces.set_price).collect();

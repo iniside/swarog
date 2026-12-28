@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CodeRefusal, VatBreakdown, MAX_FAMILY_VARIANTS};
+use crate::{ApprovalFit, CodeRefusal, VatBreakdown, MAX_FAMILY_VARIANTS};
 
 /// Most product ids of one `Storefront::company_prices` call.
 pub const MAX_PRICED_PRODUCTS: usize = MAX_FAMILY_VARIANTS;
@@ -93,8 +93,9 @@ pub struct CompanyObstacle {
 /// `lines`, `left_out`, `delivery` and `total` are as in `CartQuote`, at the prices of the company. No product
 /// set and no promo code applies: an asked code is always in `refusal` with `CODE_NOT_FOR_COMPANY`.
 ///
-/// With an `obstacle` the prices are there, but a checkout for the company would be refused. `delivery_net` is
-/// the net amount of `delivery`. `vat` is the VAT in `total`, counted on the whole document, so its net can
+/// With an `obstacle` the prices are there, but a checkout for the company would be refused. `approval` tells whether the
+/// request for approval the quote was asked with counts for the cart; one that does takes `COMPANY_OVER_LIMIT` away. It
+/// is absent when none was named and from an older store. `delivery_net` is the net amount of `delivery`. `vat` is the VAT in `total`, counted on the whole document, so its net can
 /// differ from the sum of the net amounts of the lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyQuote {
@@ -111,6 +112,8 @@ pub struct CompanyQuote {
     pub refusal: Option<CodeRefusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obstacle: Option<CompanyObstacle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalFit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vat: Option<VatBreakdown>,
 }

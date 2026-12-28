@@ -28,6 +28,7 @@ fn what_is_not_known_is_absent_on_the_wire() {
             delivery: false,
             limit: None,
         }),
+        approval: None,
         vat: None,
     };
     let wire = json!({
@@ -53,6 +54,13 @@ fn what_is_not_known_is_absent_on_the_wire() {
     });
     assert_eq!(serde_json::to_value(&over).unwrap(), wire);
     assert_eq!(serde_json::from_value::<CompanyObstacle>(wire).unwrap(), over);
+
+    let fits = json!({});
+    assert_eq!(serde_json::to_value(ApprovalFit::default()).unwrap(), fits);
+    assert_eq!(
+        serde_json::from_value::<ApprovalFit>(fits).unwrap(),
+        ApprovalFit::default()
+    );
 
     let price = PriceBreak {
         least_quantity: 1,

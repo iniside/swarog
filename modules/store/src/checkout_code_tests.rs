@@ -644,6 +644,7 @@ async fn a_peer_process_reads_the_code_of_an_order_and_the_word_of_a_refusal() {
             Some(shown),
             code.map(Into::into),
             None,
+            None,
         )
     };
     assert_eq!(

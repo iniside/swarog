@@ -328,6 +328,7 @@ fn checkout_rejected(key: String, delivery_method: Option<String>) -> bool {
         shown_total: None,
         code: None,
         company_id: None,
+        approval_id: None,
     };
     rejected(|svc| async move { svc.checkout(Identity::user(PROBE_USER), request).await })
 }
@@ -349,7 +350,7 @@ pub fn conformance_company_quote_delivery_method_rejected(len: usize) -> bool {
     };
     rejected(|svc| async move {
         let who = Identity::user(PROBE_USER);
-        svc.quote_company_cart(who, PROBE_ID.into(), vec![line], None, Some(text(len)))
+        svc.quote_company_cart(who, PROBE_ID.into(), vec![line], None, Some(text(len)), None)
             .await
     })
 }

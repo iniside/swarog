@@ -522,6 +522,7 @@ async fn a_peer_process_reads_the_sets_of_an_order_and_nothing_new_on_one_withou
             Some(shown),
             None,
             None,
+            None,
         )
     };
     let split = press(vec![line(&ids[0], 2), line(&ids[1], 1)], 66_000).await.unwrap();

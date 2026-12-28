@@ -24,7 +24,7 @@ impl Kit {
     ) -> Result<CompanyQuote, Error> {
         let (code, method) = (code.map(Into::into), method.map(Into::into));
         self.svc
-            .quote_company_cart(Identity::user(who), company.into(), lines.to_vec(), code, method)
+            .quote_company_cart(Identity::user(who), company.into(), lines.to_vec(), code, method, None)
             .await
     }
 
@@ -93,6 +93,7 @@ async fn a_company_pays_the_prices_of_its_list_without_sets_and_codes() {
         total: 7_435,
         refusal: None,
         obstacle: None,
+        approval: None,
         vat: Some(VatBreakdown {
             net: 6_045,
             vat: 1_390,

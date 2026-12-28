@@ -70,6 +70,7 @@ fn cart(product: &str, method: &str) -> CheckoutRequest {
         shown_total: None,
         code: None,
         company_id: None,
+        approval_id: None,
     }
 }
 

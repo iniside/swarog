@@ -16,6 +16,7 @@ pub const COMPANY_ORDERS_NOT_ALLOWED: &str = "company_orders_not_allowed";
 /// which is absent for an order without a delivery method. `delivery_net` is absent when the VAT rate of the delivery
 /// is not known, `vat` as in `Order`. `refunded` is what the store gave back so far, the whole `total` after a full
 /// refund; absent while that is nothing. A payment the customer's bank took back is told by `state` only.
+/// `approval_id` is as in `Order`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyOrder {
     pub id: String,
@@ -36,6 +37,8 @@ pub struct CompanyOrder {
     pub vat: Option<VatBreakdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refunded: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<String>,
 }
 
 /// One page of the orders of a company. `next_cursor` is opaque and empty on the last page.
