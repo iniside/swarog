@@ -129,7 +129,7 @@ pub(crate) async fn while_open(
     let holder = pid(&mut tx).await;
     let made = s
         .svc()
-        .create_pending_on(&mut tx, first.0.user_id().unwrap(), first.1)
+        .create_pending_on(&mut tx, first.0.user_id().unwrap(), first.1, None)
         .await
         .unwrap()
         .unwrap();
@@ -643,6 +643,7 @@ async fn a_peer_process_reads_the_code_of_an_order_and_the_word_of_a_refusal() {
             Some(s.courier.clone()),
             Some(shown),
             code.map(Into::into),
+            None,
         )
     };
     assert_eq!(

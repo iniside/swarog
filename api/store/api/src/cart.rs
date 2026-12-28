@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// The order would cost another total than `shown_total`.
 pub const CHECKOUT_TOTAL_CHANGED: &str = "total_changed";
-/// The request has a promo code and no `shown_total`.
+/// The request has a promo code or names a company, and has no `shown_total`.
 pub const CHECKOUT_SHOWN_TOTAL_MISSING: &str = "shown_total_missing";
-/// The caller used the idempotency key for another cart, delivery method or promo code.
+/// The caller used the idempotency key for another cart, delivery method, promo code or company.
 pub const CHECKOUT_KEY_USED: &str = "key_used";
 
 /// A product of a cart as it is now. `price` is in minor units of `currency` (ISO 4217). `on_sale` is

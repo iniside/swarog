@@ -90,6 +90,7 @@ impl Storefront for Service {
         delivery_method: Option<String>,
         shown_total: Option<i64>,
         code: Option<String>,
+        company_id: Option<String>,
     ) -> Result<Order, Error> {
         let request = CheckoutRequest {
             lines,
@@ -97,6 +98,7 @@ impl Storefront for Service {
             delivery_method,
             shown_total,
             code,
+            company_id,
         };
         Service::checkout(self, identity, request).await
     }

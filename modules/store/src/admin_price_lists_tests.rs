@@ -325,3 +325,39 @@ async fn a_list_beyond_those_offered_is_still_the_companys_fed_list() {
     assert!(message.contains("already has the price list Bistro,"), "{message}");
     k.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_can_be_bought_now_decides_whether_a_currency_reaches_every_offer() {
+    let Some((k, a, _)) = setup().await else { return };
+    let mut ended = crate::tests::decl("ended", 1_000);
+    ended.offer.currency = "EUR".into();
+    ended.offer.available_until = Some("2020-01-01T00:00:00Z".into());
+    let mut post = crate::tests::decl("DELIVERY-SECRET-REF", 1_000);
+    post.offer.currency = "EUR".into();
+    k.svc.upsert_products("feed".into(), vec![ended]).await.unwrap();
+    k.svc.upsert_products("erp".into(), vec![post]).await.unwrap();
+    let method = crate::delivery::tests::settings(1_900);
+    let saved = k.svc.save_delivery_method("courier", None, &method, "tester").await;
+    assert_eq!(saved.unwrap(), crate::delivery::MethodSaved::Saved);
+    assert_eq!(said(give(&a, ALFA, BISTRO).await), "Alfa has the price list Bistro now");
+    assert_eq!(shown(&a, None).await.0[0][2], "from the list");
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_read_of_the_currencies_gives_no_list() {
+    let Some((k, a, _)) = setup().await else { return };
+    let rename = |sql: &'static str| sqlx::query(sql).execute(&k.pool);
+    rename("ALTER TABLE store.delivery_methods RENAME TO away")
+        .await
+        .unwrap();
+    let given = a
+        .invoke(call(GIVE_LIST, None, &[(FIELD_NUMBER, ALFA), (FIELD_LIST, BISTRO)]))
+        .await;
+    assert_eq!(given.unwrap_err().status, Status::Internal);
+    rename("ALTER TABLE store.away RENAME TO delivery_methods")
+        .await
+        .unwrap();
+    assert!(shown(&a, None).await.0.is_empty());
+    k.close().await;
+}

@@ -1,4 +1,4 @@
-//! The rows of the prices and the quote of a company in the input policy, its cap case and the outage of
+//! The rows of the prices, the quote and the checkout of a company in the input policy, its cap case and the outage of
 //! `companies` (split from `policy.rs`, which only takes them).
 
 use std::sync::Arc;
@@ -16,8 +16,11 @@ const CODE: &str = "never read: a quote for a company refuses every code with on
 
 const METHOD: &str = "store::quote::check_asked runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method before the company is asked for. The \"store quote company cart delivery method\" CapCase drives Service::quote_company_cart ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
 
+const CHECKOUT_COMPANY: &str = "an opaque uuid: a key that has its order only compares the id with the one the order keeps; for a fresh key store::company_prices answers any id store::catalog::is_uuid_text does not admit as a company the caller may not buy for, the rest is only asked of companies.companyForBuyer, and the order and its prices take the id that answer gives, never the caller's bytes";
+
 const PRICES_CALL: &str = "store.companyPrices";
 const QUOTE_CALL: &str = "store.quoteCompanyCart";
+const CHECKOUT_CALL: &str = "store.startCheckout";
 
 fn key(method: &str, field: &str) -> InputKey {
     InputKey {
@@ -34,6 +37,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         basis: METHOD,
     };
     vec![
+        (key(CHECKOUT_CALL, "company_id"), opaque(CHECKOUT_COMPANY)),
         (key(PRICES_CALL, "company_id"), opaque(COMPANY)),
         (key(PRICES_CALL, "product_ids"), opaque(PRODUCTS)),
         (key(QUOTE_CALL, "code"), opaque(CODE)),

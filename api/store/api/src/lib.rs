@@ -569,12 +569,24 @@ pub trait Storefront: Send + Sync {
     /// `CHECKOUT_SHOWN_TOTAL_MISSING`, a replay too. An older store ignores the code, so its total is not
     /// the shown one.
     ///
+    /// `company_id` is a company the caller buys for; without one the order is private. The prices are those of
+    /// `quote_company_cart`, and the order keeps the company in `Order::company`. It needs `shown_total`, else it
+    /// is `Status::Invalid` with `CHECKOUT_SHOWN_TOTAL_MISSING`, a replay too. A caller who may not buy for the
+    /// company gets `Status::Forbidden` with `COMPANY_NOT_ALLOWED`, and `Status::Unavailable` with
+    /// `COMPANY_NO_ANSWER` when that is not known now: this request made no order and may be repeated under its
+    /// key. A code is `Status::Conflict` with `CODE_NOT_FOR_COMPANY`, and a line or a paid delivery without a
+    /// known VAT rate `Status::Conflict` with `COMPANY_VAT_UNKNOWN`; the quote names them in its `obstacle`.
+    /// An older store or gateway ignores the company and answers a private order, one without `Order::company`,
+    /// so no company is made before every process knows this parameter.
+    ///
     /// `idempotency_key` is required and scoped to the caller: a replay with the same lines, delivery
-    /// method and code returns the original order, whatever its `shown_total` and whatever changed
-    /// since; neighbouring lines of one product count as one line. The same key with other lines, another method, or another code, none included, is
+    /// method, code and company returns the original order, whatever its `shown_total` and whatever changed
+    /// since, the caller's right to buy for the company included; neighbouring lines of one product count as one
+    /// line. The same key with other lines, another method, another code or another company, none included, is
     /// `Status::Conflict` with `CHECKOUT_KEY_USED`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]
+    #[allow(clippy::too_many_arguments)]
     async fn start_checkout(
         &self,
         identity: Identity,
@@ -583,6 +595,7 @@ pub trait Storefront: Send + Sync {
         delivery_method: Option<String>,
         shown_total: Option<i64>,
         code: Option<String>,
+        company_id: Option<String>,
     ) -> Result<Order, Error>;
 
     /// Opens a hosted checkout at the named provider for the caller's pending order and

@@ -16,9 +16,10 @@ pub const COMPANY_NOT_ALLOWED: &str = "company_not_allowed";
 /// repeated. The status is `Status::Unavailable`.
 pub const COMPANY_NO_ANSWER: &str = "company_no_answer";
 /// Something of the cart has no known VAT rate, so a company cannot order it: the word of
-/// `CompanyObstacle::reason`.
+/// `CompanyObstacle::reason`, and that of a checkout refused with `Status::Conflict`.
 pub const COMPANY_VAT_UNKNOWN: &str = "company_vat_unknown";
-/// Promo codes do not apply for a company: a `CodeRefusal::reason`, whatever the code.
+/// Promo codes do not apply for a company: a `CodeRefusal::reason` whatever the code, and the word of a
+/// checkout refused with `Status::Conflict`.
 pub const CODE_NOT_FOR_COMPANY: &str = "code_not_for_company";
 
 /// The gross price of a piece when the cart has `least_quantity` pieces of the product or more. `net_price`

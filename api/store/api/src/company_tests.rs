@@ -84,3 +84,13 @@ fn an_order_of_an_older_store_has_no_company_and_one_with_it_names_it() {
     assert_eq!(serde_json::to_value(&order).unwrap(), wire);
     assert_eq!(serde_json::from_value::<crate::Order>(wire).unwrap(), order);
 }
+
+#[test]
+fn a_checkout_names_a_company_only_when_it_is_for_one() {
+    let mut wire = json!({"lines": [], "idempotency_key": "k", "shown_total": 900});
+    let private: crate::storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(private.company_id, None);
+    wire["company_id"] = json!("c1");
+    let company: crate::storefront_rpc::StartCheckoutRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(company.company_id.as_deref(), Some("c1"));
+}

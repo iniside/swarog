@@ -1,7 +1,9 @@
 //! The Orders page: the queue, the payment mismatches, the refund history and the refund actions.
 
+use super::delivery::vat_label;
 use super::refunds::ORDER_KIND;
 use super::*;
+use crate::vat::{breakdown, Taxed};
 
 /// The payment a refund of an order takes: the order's own payment while it is paid, else
 /// its one mismatched payment.
@@ -151,8 +153,18 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
               WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_from, \
        ARRAY(SELECT l.unit_price FROM store.order_line_list_prices p \
                JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
-              WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_to \
+              WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_to, \
+       ARRAY(SELECT v.rate_bp FROM store.order_lines l \
+               LEFT JOIN store.order_line_vat_rates v ON v.order_id = l.order_id AND v.idx = l.idx \
+              WHERE l.order_id = o.id ORDER BY l.idx) AS line_rates, \
+       ARRAY(SELECT l.quantity * l.unit_price FROM store.order_lines l WHERE l.order_id = o.id ORDER BY l.idx) AS line_sums, \
+       dv.rate_bp AS delivery_rate, co.name AS company_name, co.tax_number AS company_number, \
+       concat_ws(', ', NULLIF(co.line1, ''), NULLIF(co.line2, ''), \
+                 NULLIF(concat_ws(' ', NULLIF(co.postal_code, ''), NULLIF(co.city, '')), ''), \
+                 NULLIF(co.country, '')) AS company_address \
   FROM store.orders o \
+  LEFT JOIN store.order_companies co ON co.order_id = o.id \
+  LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
   LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
   LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
@@ -205,6 +217,14 @@ struct OrderRow {
     set_lines: Vec<String>,
     set_from: Vec<i64>,
     set_to: Vec<i64>,
+    /// Of every line, in the same order: its VAT rate and its sum.
+    line_rates: Vec<Option<i32>>,
+    line_sums: Vec<i64>,
+    delivery_rate: Option<i32>,
+    /// The company as the order keeps it; a private order has none.
+    company_name: Option<String>,
+    company_number: Option<String>,
+    company_address: String,
 }
 
 const MISMATCHES_SQL: &str = "\
@@ -618,6 +638,12 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         set_lines,
         set_from,
         set_to,
+        line_rates,
+        line_sums,
+        delivery_rate,
+        company_name,
+        company_number,
+        company_address,
     } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
@@ -652,6 +678,17 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         }
         total_cell.more.extend(lowered(set_lines, set_from, set_to));
         total_cell.more.extend(lowered(cut_lines, cut_from, cut_to));
+    }
+    let taxed = line_rates.into_iter().zip(line_sums);
+    let taxed_delivery: Option<Taxed> = delivery_price.map(|price| (delivery_rate, price));
+    if let Some(vat) = breakdown(taxed, taxed_delivery) {
+        let mono = |value: String| text(CellKind::Mono, value);
+        total_cell.more.push(mono(format!("net {}", money(vat.net, &currency))));
+        total_cell.more.extend(
+            vat.rates
+                .iter()
+                .map(|r| mono(format!("{}: {}", vat_label(r.rate_bp.into()), money(r.vat, &currency)))),
+        );
     }
     let mut created_cell = text(CellKind::Time, created);
     created_cell
@@ -707,6 +744,14 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         None if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
         None => text(CellKind::Text, "no payment"),
     };
+    let company = company_name.zip(company_number).map(|(name, number)| {
+        [
+            text(CellKind::Text, format!("for {name}")),
+            text(CellKind::Mono, format!("NIP {number}")),
+            text(CellKind::Text, company_address),
+        ]
+    });
+    let company: Vec<Cell> = company.into_iter().flatten().collect();
     QueueItem {
         id,
         entity,
@@ -724,6 +769,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
                     kind: "user".to_string(),
                     id: user_id.clone(),
                 })),
+                more: company,
                 ..text(CellKind::User, user_id)
             },
             toned(CellKind::Badge, state.clone(), order_tone(&state)),

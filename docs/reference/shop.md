@@ -200,10 +200,10 @@ reference, a name and a currency; a row is a product, a least quantity and a gro
 
 `store.company_price_lists` names the list of a company by its source and reference. The operator writes it on the admin's
 Price lists page (`modules/store/src/admin_price_lists.rs`): gives a list by the company's NIP, changes or removes it from the
-company's row. A list in another currency than the offers can be given and prices nothing; the page says so. Two calls take a
+company's row. A list in another currency than the offers can be given and prices nothing; the page says so. The checkout and two calls take a
 `company_id` and need a signed-in user who may buy for it (`modules/store/src/company_prices.rs`, `modules/store/src/company_quote.rs`):
 `POST /store/company/prices` (`store.companyPrices`) answers up to 100 products with their breaks, and `POST /store/company/quote`
-(`store.quoteCompanyCart`) what a cart costs, both with the net amounts. The checkout does not take a company yet.
+(`store.quoteCompanyCart`) what a cart costs, both with the net amounts.
 
 - **The price** of a product is the lowest of the public one and of every row of the list, in the currency of the offer, whose least
   quantity all its pieces in the cart reach (`price_company_cart` in `modules/store/src/cart_rule.rs`). When the total would be below
@@ -213,10 +213,14 @@ company's row. A list in another currency than the offers can be given and price
   a cart cannot be ordered for a company.
 - **Refusals** start with a word, as those of the checkout: `company_not_allowed` (403) alike for a stranger, a company that is off and
   one that does not exist, and `company_no_answer` (503) when `companies` gave no answer within 8 s. A quote without a company never asks it.
+- **The checkout.** `POST /store/checkout` with `company_id` prices the locked products by the same `price_company_cart`
+  (`modules/store/src/company_checkout.rs`) and writes the order with its company in one transaction. It needs `shown_total`
+  (400, `shown_total_missing`). A code is a 409 with `code_not_for_company`, a line or a paid delivery without a known VAT rate a 409 with
+  `company_vat_unknown`. A key that has its order answers it without asking `companies`, also after the buyer was removed; the
+  same key with another company, or once with and once without one, is a 409 (`key_used`). Otherwise `companies` is asked before the
+  transaction opens, and `company_no_answer` then means that this request made no order: repeat it under the same key.
 
 ### The company of an order
-
-No checkout makes such an order yet.
 
 - `store.order_companies` keeps the company's id, name, VAT number and address as they were when the order was made
   (`modules/store/src/order_company.rs`). `Order::company` answers them to the buyer and to `Orders::find_order`, and the lines and the
@@ -226,8 +230,10 @@ No checkout makes such an order yet.
   never sold as a private one (`company_of` in `modules/erp/src/worker.rs`). A private order asks nothing.
 - The fake ERP keeps the company in `erp.fake_sales_order_companies` and shows it in "Fake ERP: sales orders". The Odoo adapter cannot
   write a company yet: the job parks, says so, and Odoo gets nothing.
+- The admin's Orders page shows the company under the buyer, and the net amount and the VAT of every order whose rates are known under
+  its total. Refunds and returns of such an order work on the gross prices it paid, as for a private one.
 - The company on the order and at the ERP stays when the buyer's account is deleted.
-- An older `store` or `erp` takes such an order for a private one, so every process runs this version before the first company is made.
+- An older `store`, gateway or `erp` takes such an order for a private one, so every process runs this version before the first company is made.
 
 ### Product families
 
@@ -582,8 +588,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     `code_held_by_unpaid_order` when cancelling the account's own unpaid order would free the code. The order is never made at the
     full price instead.
   - The other words, for orders without a code too: `total_changed` (409) for a total that is not `shown_total`, `key_used` (409)
-    for a used key with other lines, another method or another code, none included, and `shown_total_missing` (400) for a request
-    with a code and no `shown_total`, a repeat too.
+    for a used key with other lines, another method, another code or another company, none included, and `shown_total_missing` (400)
+    for a request with a code or a company and no `shown_total`, a repeat too.
   - An order made with a code answers `code` (`code`, `percent`, `taken_off`) and a `list_price` on every line, to the customer and
     to other modules (`find_order`). They are absent on every other order and from an older store.
 - **A checkout with product sets.** The checkout prices the cart with the function the quote uses (`modules/store/src/cart_rule.rs`) and

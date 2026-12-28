@@ -274,6 +274,7 @@ impl Storefront for FakeStore {
         _delivery_method: Option<String>,
         _shown_total: Option<i64>,
         _code: Option<String>,
+        _company_id: Option<String>,
     ) -> Result<Order, Error> {
         unreachable!("no list asks this")
     }

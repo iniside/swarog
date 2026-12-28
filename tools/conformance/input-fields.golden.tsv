@@ -605,6 +605,7 @@ store.setStock	levels.external_ref	wire
 store.setStock	reflected_orders	wire
 store.setStock	source	wire
 store.startCheckout	code	external
+store.startCheckout	company_id	external
 store.startCheckout	delivery_method	external
 store.startCheckout	idempotency_key	external
 store.startCheckout	lines.product_id	external

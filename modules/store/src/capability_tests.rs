@@ -106,7 +106,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
 
     let o = c
         .front
-        .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None)
+        .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
         .await
         .unwrap();
     let session = c
@@ -123,7 +123,7 @@ async fn every_trait_method_reaches_the_service_through_the_registry() {
 
     let shipped = c
         .front
-        .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None)
+        .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
         .await
         .unwrap();
     assert_eq!(c.svc.mark_paid(payment(&shipped)).await.unwrap(), PaidOutcome::Paid);
@@ -167,7 +167,7 @@ async fn my_orders_pages_newest_first_and_hides_other_users() {
     for _ in 0..3 {
         let o = c
             .front
-            .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None)
+            .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
             .await
             .unwrap();
         made.push(o.id);
@@ -211,7 +211,7 @@ async fn my_orders_pages_across_orders_created_at_the_same_instant() {
     for _ in 0..2 {
         let o = c
             .front
-            .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None)
+            .start_checkout(who.clone(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
             .await
             .unwrap();
         made.push(o.id);
@@ -240,13 +240,13 @@ async fn an_order_call_without_an_identity_is_refused() {
     let id = fed(&c, &pool, 5).await;
     let o = c
         .front
-        .start_checkout(user(), vec![line(&id, 1)], unique("k-"), None, None, None)
+        .start_checkout(user(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
         .await
         .unwrap();
     let none = Identity::none;
     let refused = [
         c.front
-            .start_checkout(none(), vec![line(&id, 1)], unique("k-"), None, None, None)
+            .start_checkout(none(), vec![line(&id, 1)], unique("k-"), None, None, None, None)
             .await
             .map(|_| ()),
         c.front

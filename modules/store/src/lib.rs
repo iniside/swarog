@@ -19,6 +19,7 @@ mod catalog;
     expect(dead_code, reason = "no caller outside the tests until the admin saves the setting")
 )]
 mod code_with_sets;
+mod company_checkout;
 mod company_prices;
 mod company_quote;
 pub mod conformance;

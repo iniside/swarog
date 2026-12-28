@@ -1,7 +1,7 @@
 use opsapi::{Error, Identity, Status};
 use shippingapi::{OrderReturn, ReturnState};
 use sqlx::PgPool;
-use storeapi::{Order, OrderCode, PartialRefundAnswer, PartialRefundState, RefundPieces, RefundRefusal};
+use storeapi::{Order, OrderCode, OrderCompany, PartialRefundAnswer, PartialRefundState, RefundPieces, RefundRefusal};
 use storeevents::{OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason};
 use testdb::test_pool;
 use PartialRefundOutcome::{Failed, Made};
@@ -177,6 +177,36 @@ async fn a_return_is_worth_what_was_paid_with_the_promo_code() {
     let above = press_as(&k, &made.id, 1, 129, 0, None).await.unwrap_err();
     assert_eq!(above.status, Status::Invalid, "the list price was not paid");
     let whole = press_as(&k, &made.id, 1, 128, 0, None).await.unwrap();
+    assert_eq!(whole, Moved::Done { user_gone: false });
+    cleanup(&pool, &order).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_return_of_a_company_is_worth_the_gross_it_paid() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let owner = user();
+    let order = delivered(&k, &owner).await;
+    let mut o = Order {
+        company: Some(OrderCompany {
+            id: "c1".into(),
+            name: "Bistro".into(),
+            ..OrderCompany::default()
+        }),
+        ..bought(&order, &owner)
+    };
+    for line in &mut o.lines {
+        line.net_price = Some(line.unit_price * 100 / 123);
+        line.net_total = Some(line.unit_price * line.quantity * 100 / 123);
+    }
+    store_has(&k, &order, Ok(o));
+    let made = ask(&k, &owner, &order, &[(0, 1), (1, 1)]).await.unwrap();
+    put(&pool, &made.id, "received").await;
+    let above = press_as(&k, &made.id, 1, 151, 0, None).await.unwrap_err();
+    assert_eq!(above.status, Status::Invalid);
+    let whole = press_as(&k, &made.id, 1, 150, 0, None).await.unwrap();
     assert_eq!(whole, Moved::Done { user_gone: false });
     cleanup(&pool, &order).await;
 }

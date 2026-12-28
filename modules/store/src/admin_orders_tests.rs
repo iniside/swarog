@@ -5,8 +5,11 @@ use testdb::test_pool;
 
 use super::*;
 use crate::admin::tests::{admin, mismatch, pending_order, query, table};
-use crate::order_tests::{cleanup, fed_product, level, line, paid_order, wired, Wired};
+use crate::checkout_code_tests::cart;
+use crate::order_company::tests::{bistro, keep};
+use crate::order_tests::{cleanup, fed_product, level, line, paid_order, user, wired, Wired};
 use crate::tests::{unique, DB_LOCK};
+use crate::vat::tests::Kit;
 
 /// A paid order whose product ran out, and its owner.
 async fn short_order(w: &Wired, pool: &sqlx::PgPool) -> (String, String) {
@@ -120,4 +123,41 @@ async fn a_mismatch_the_customer_asked_back_says_so() {
 
     cleanup(&pool, &asked_order).await;
     cleanup(&pool, &held_order).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_shows_the_company_it_is_for_and_its_vat() {
+    let Some(k) = Kit::new().await else { return };
+    let a = admin(k.s.svc(), &k.pool, None);
+    let pan = k.product("pan", 1_230, Some(2_300)).await;
+    let book = k.product("book", 1_050, Some(550)).await;
+    let lines = [line(&pan, 2), line(&book, 1)];
+    let bought = || cart(&lines, None, Some(&k.s.courier), 5_410);
+    let unrated = k.s.svc().checkout(user(), bought()).await.unwrap();
+    k.courier_rate(1, Some(2_300)).await;
+    let made = k.s.svc().checkout(user(), bought()).await.unwrap();
+    keep(&k, &made.id, &bistro()).await;
+
+    let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
+    let who = [
+        made.user_id.as_str(),
+        "for Bistro",
+        "NIP 5260250274",
+        "ul. Prosta 1, lok. 2, 00-001 Warszawa, PL",
+    ];
+    assert_eq!(shown(&cells[1]), who);
+    // 2460 and the courier's 1900 at 23 %, 1050 at 5.5 %.
+    let total = [
+        "54.10 XTS",
+        "lines 35.10 XTS",
+        "net 45.40 XTS",
+        "VAT 23.00 %: 8.15 XTS",
+        "VAT 5.50 %: 0.55 XTS",
+    ];
+    assert_eq!(shown(&cells[5]), total);
+
+    let cells = listed(&a, &unrated.id, "pending", false).await.expect("listed").cells;
+    assert_eq!(shown(&cells[1]), [unrated.user_id.as_str()], "a private order");
+    assert_eq!(shown(&cells[5]), total[..2], "the courier had no rate");
+    k.close().await;
 }

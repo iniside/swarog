@@ -2,6 +2,7 @@
 
 use opsapi::Error;
 use sqlx::PgConnection;
+use storeapi::DeliveryMethod;
 
 use crate::delivery::method_of;
 use crate::service::internal;
@@ -62,22 +63,26 @@ type ChosenRow = (
 );
 
 pub(crate) struct OrderDelivery {
-    key: String,
+    method: DeliveryMethod,
     name_pl: String,
     name_en: String,
-    pub(crate) price: i64,
     erp_ref: Option<String>,
-    kind: Option<String>,
-    vat_rate_bp: Option<i32>,
+    pub(crate) vat_rate_bp: Option<i32>,
 }
 
-/// The delivery of a new order whose lines, in `currency`, sum to `lines_total`. `None` only when no
-/// method was named and none is on in the currency.
+impl OrderDelivery {
+    /// What it costs with lines that sum to `lines_total`.
+    pub(crate) fn price_for(&self, lines_total: i64) -> i64 {
+        self.method.price_for(lines_total)
+    }
+}
+
+/// The delivery of a new order in `currency`. `None` only when no method was named and none is on in the
+/// currency.
 pub(crate) async fn choose_on(
     conn: &mut PgConnection,
     method: Option<&str>,
     currency: &str,
-    lines_total: i64,
 ) -> Result<Option<OrderDelivery>, Error> {
     let Some(key) = method else {
         let offered: bool = sqlx::query_scalar(OFFERED_SQL)
@@ -125,25 +130,29 @@ pub(crate) async fn choose_on(
         )));
     };
     Ok(Some(OrderDelivery {
-        key,
+        method,
         name_pl,
         name_en,
-        price: method.price_for(lines_total),
         erp_ref,
-        kind: method.kind,
         vat_rate_bp,
     }))
 }
 
-pub(crate) async fn store_on(conn: &mut PgConnection, order_id: &str, delivery: &OrderDelivery) -> Result<(), Error> {
+/// `price` is what [`OrderDelivery::price_for`] told for the order.
+pub(crate) async fn store_on(
+    conn: &mut PgConnection,
+    order_id: &str,
+    delivery: &OrderDelivery,
+    price: i64,
+) -> Result<(), Error> {
     sqlx::query(INSERT_SQL)
         .bind(order_id)
-        .bind(&delivery.key)
+        .bind(&delivery.method.key)
         .bind(&delivery.name_pl)
         .bind(&delivery.name_en)
-        .bind(delivery.price)
+        .bind(price)
         .bind(&delivery.erp_ref)
-        .bind(&delivery.kind)
+        .bind(&delivery.method.kind)
         .bind(delivery.vat_rate_bp)
         .execute(conn)
         .await

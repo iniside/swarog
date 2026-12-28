@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use bus::AnyTx;
+use companiesapi::Company;
 use opsapi::{Error, Identity};
 use sqlx::types::Json;
 use sqlx::PgConnection;
@@ -11,9 +12,10 @@ use storeapi::{
 };
 use storeevents::RefundReason;
 
-use crate::cart_rule::PaidPieces;
+use crate::cart_rule::{PaidPieces, PricedCart};
 use crate::catalog::{is_uuid_text, on_sale, LOCK_EXISTING_SQL};
 use crate::delivery::check_key;
+use crate::order_company;
 use crate::order_delivery;
 use crate::order_number;
 use crate::order_promo;
@@ -43,8 +45,8 @@ pub struct VerifiedPayment {
     pub session_id: Option<String>,
 }
 
-/// What a checkout asks for. The caller, `key`, `lines`, `delivery_method` and `code` identify the request;
-/// `shown_total` only guards the creation of the order.
+/// What a checkout asks for. The caller, `key`, `lines`, `delivery_method`, `code` and `company_id`
+/// identify the request; `shown_total` only guards the creation of the order.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckoutRequest {
     pub(crate) lines: Vec<CartLine>,
@@ -53,6 +55,8 @@ pub(crate) struct CheckoutRequest {
     pub(crate) shown_total: Option<i64>,
     /// As the customer typed it.
     pub(crate) code: Option<String>,
+    /// The company it is for; without one the order is private.
+    pub(crate) company_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +225,7 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         delivery_method,
         shown_total,
         code,
+        company_id,
     } = request;
     if idempotency_key.is_empty() || idempotency_key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(Error::invalid(format!(
@@ -229,9 +234,9 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
     }
     check_lines(lines)?;
     delivery_method.as_deref().map_or(Ok(()), check_key)?;
-    if code.is_some() && shown_total.is_none() {
+    if (code.is_some() || company_id.is_some()) && shown_total.is_none() {
         return Err(Error::invalid(format!(
-            "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code needs the total the customer was shown"
+            "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code or for a company needs the total the customer was shown"
         )));
     }
     Ok(())
@@ -258,9 +263,14 @@ fn answers(order: &Order, request: &CheckoutRequest) -> bool {
         (Some(typed), Some(kept)) => code_of(typed).is_some_and(|code| code == kept.code),
         _ => false,
     };
+    let same_company = match (&request.company_id, &order.company) {
+        (None, None) => true,
+        (Some(asked), Some(kept)) => asked.eq_ignore_ascii_case(&kept.id),
+        _ => false,
+    };
     let made = order.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
     let asked = request.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
-    same_code && method == request.delivery_method.as_deref() && folded(made) == folded(asked)
+    same_code && same_company && method == request.delivery_method.as_deref() && folded(made) == folded(asked)
 }
 
 pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
@@ -301,7 +311,7 @@ pub(crate) async fn flag_on(conn: &mut PgConnection, order_id: &str, reason: Att
 }
 
 impl Service {
-    /// A checkout that names no delivery method, no shown total and no code.
+    /// A private checkout that names no delivery method, no shown total and no code.
     #[cfg(test)]
     pub(crate) async fn start_checkout(
         &self,
@@ -315,6 +325,7 @@ impl Service {
             delivery_method: None,
             shown_total: None,
             code: None,
+            company_id: None,
         };
         self.checkout(identity, request).await
     }
@@ -325,8 +336,13 @@ impl Service {
         if let Some(order) = self.replay(&user, &request).await? {
             return Ok(order);
         }
+        // Asked with no connection held, and never for a key that has its order.
+        let company = match &request.company_id {
+            Some(id) => Some(self.company_of_buyer(&identity, id).await?),
+            None => None,
+        };
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        match self.create_pending_on(&mut tx, &user, &request).await {
+        match self.create_pending_on(&mut tx, &user, &request, company.as_ref()).await {
             Ok(Some(id)) => {
                 tx.commit().await.map_err(internal)?;
                 self.load_order(&id)
@@ -579,17 +595,19 @@ impl Service {
             Ok(Some(order))
         } else {
             Err(Error::conflict(format!(
-                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method or promo code"
+                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method, promo code or company"
             )))
         }
     }
 
-    /// `None` when the caller's key already has an order.
+    /// `None` when the caller's key already has an order. `company` is the one `request` names, as `companies`
+    /// answered it.
     pub(crate) async fn create_pending_on(
         &self,
         conn: &mut PgConnection,
         user: &str,
         request: &CheckoutRequest,
+        company: Option<&Company>,
     ) -> Result<Option<String>, Error> {
         let lines = &request.lines;
         let ids: Vec<String> = lines
@@ -641,17 +659,40 @@ impl Service {
             })
             .collect();
         let method = request.delivery_method.as_deref();
-        let delivery = order_delivery::choose_on(conn, method, currency, list_total(&listed)).await?;
-        let delivery_price = delivery.as_ref().map_or(0, |d| d.price);
-        let in_force = InForce::try_from(in_force)?;
-        let code = match &request.code {
-            None => None,
-            Some(typed) => {
-                let code = order_promo::lock_on(conn, typed, &ids, user).await?;
-                Some(code.map_err(Refusal::into_error)?)
+        let delivery = order_delivery::choose_on(conn, method, currency).await?;
+        let sets;
+        let (priced, delivery_price, code): (PricedCart<'_>, i64, _) = match company {
+            Some(company) => {
+                let rates: Vec<Option<i32>> = line_rows.iter().map(|r| r.8).collect();
+                let has_code = request.code.is_some();
+                let (priced, delivery_price) = self
+                    .price_for_company_on(
+                        conn,
+                        &company.id,
+                        currency,
+                        &listed,
+                        &rates,
+                        delivery.as_ref(),
+                        has_code,
+                    )
+                    .await?;
+                (priced, delivery_price, None)
+            }
+            None => {
+                let sum = list_total(&listed);
+                let delivery_price = delivery.as_ref().map_or(0, |d| d.price_for(sum));
+                sets = InForce::try_from(in_force)?;
+                let code = match &request.code {
+                    None => None,
+                    Some(typed) => {
+                        let code = order_promo::lock_on(conn, typed, &ids, user).await?;
+                        Some(code.map_err(Refusal::into_error)?)
+                    }
+                };
+                let priced = self.price_cart(&listed, currency, &sets, code.as_ref(), Some(delivery_price));
+                (priced, delivery_price, code)
             }
         };
-        let priced = self.price_cart(&listed, currency, &in_force, code.as_ref(), Some(delivery_price));
         if let Some(refusal) = priced.refusal {
             return Err(refusal.into_error());
         }
@@ -694,7 +735,10 @@ impl Service {
             .await
             .map_err(internal)?;
         if let Some(delivery) = &delivery {
-            order_delivery::store_on(conn, &id, delivery).await?;
+            order_delivery::store_on(conn, &id, delivery, delivery_price).await?;
+        }
+        if let Some(company) = company {
+            order_company::store_on(conn, &id, company).await?;
         }
         if let Some(code) = &code {
             let before: Vec<i64> = made.iter().map(|p| p.pieces.set_price).collect();

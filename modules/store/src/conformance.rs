@@ -326,6 +326,7 @@ fn checkout_rejected(key: String, delivery_method: Option<String>) -> bool {
         delivery_method,
         shown_total: None,
         code: None,
+        company_id: None,
     };
     rejected(|svc| async move { svc.checkout(Identity::user(PROBE_USER), request).await })
 }

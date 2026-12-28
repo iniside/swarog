@@ -7,7 +7,7 @@ use crate::vat::tests::Kit;
 
 const COMPANY: &str = "00000000-0000-4000-8000-00000000c001";
 
-fn bistro() -> OrderCompany {
+pub(crate) fn bistro() -> OrderCompany {
     OrderCompany {
         id: COMPANY.into(),
         name: "Bistro".into(),
@@ -22,7 +22,7 @@ fn bistro() -> OrderCompany {
     }
 }
 
-async fn keep(k: &Kit, order_id: &str, c: &OrderCompany) {
+pub(crate) async fn keep(k: &Kit, order_id: &str, c: &OrderCompany) {
     sqlx::query(
         "INSERT INTO store.order_companies \
            (order_id, company_id, name, tax_number, line1, line2, postal_code, city, country) \
@@ -45,6 +45,26 @@ async fn keep(k: &Kit, order_id: &str, c: &OrderCompany) {
 fn nets(o: &Order) -> (Option<i64>, Option<i64>, Option<i64>) {
     let delivery = o.delivery.as_ref().unwrap();
     (o.lines[0].net_price, o.lines[0].net_total, delivery.net_price)
+}
+
+/// What the checkout refuses since, an order can still hold: its product had no rate.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_with_an_unknown_rate_leaves_out_the_net_amounts_of_its_line_only() {
+    let Some(k) = Kit::new().await else { return };
+    let pan = k.product("pan", 1_000, None).await;
+    k.courier_rate(1, Some(2_300)).await;
+    let asked = request(&pan, 2, Some(&k.s.courier), Some(3_900));
+    let made = k.s.svc().checkout(user(), asked).await.unwrap();
+    keep(&k, &made.id, &bistro()).await;
+    let o = crate::order_tests::order(k.s.svc(), &made.id).await;
+    assert_eq!((o.company.as_ref(), o.vat.as_ref()), (Some(&bistro()), None));
+    assert_eq!(nets(&o), (None, None, Some(1_545)));
+    let wire = serde_json::to_value(&o.lines[0]).unwrap();
+    assert!(
+        wire.get("net_price").is_none() && wire.get("net_total").is_none(),
+        "{wire}"
+    );
+    k.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

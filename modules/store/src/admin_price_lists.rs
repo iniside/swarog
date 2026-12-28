@@ -7,6 +7,7 @@ use std::time::Duration;
 use companiesapi::{CompanyDirectory, CompanyName, FoundCompany};
 
 use super::*;
+use crate::catalog::on_sale;
 use crate::company_prices::{ListKey, COMPANIES_DEADLINE};
 
 pub(super) const PRICE_LISTS_PAGE: &str = "price-lists";
@@ -33,10 +34,11 @@ const NO_ANSWER: &str = "The companies service did not answer. Nothing was saved
 const NAMES_MISSING: &str = "The companies service did not answer, so companies are shown by their id.";
 const SEARCH_MISSING: &str = "The companies service did not answer, so no company could be looked up by its NIP.";
 
-/// The currencies a product can be bought in.
-const OFFERED_SQL: &str = "\
-SELECT DISTINCT o.currency FROM store.offers o JOIN store.products p ON p.id = o.product_id \
- WHERE o.active AND p.retired_at IS NULL";
+/// The currencies a product can be bought in now.
+const OFFERED_SQL: &str = concat!(
+    "SELECT DISTINCT o.currency FROM store.offers o JOIN store.products p ON p.id = o.product_id WHERE ",
+    on_sale!()
+);
 
 /// The lists of the last finished run of every feeder, or the one of a source and reference.
 const LISTS_SQL: &str = "\
@@ -416,13 +418,15 @@ impl StoreAdmin {
             return Ok(refused(FIELD_NUMBER, "No company has this NIP"));
         };
         let company = found.company;
+        // Read before the save, so a read that fails is not told of a list that was given.
+        let offered = self.offered_currencies().await?;
         if self.svc.give_price_list(&company.id, &list.key, &req.operator).await? {
             let off = if found.active {
                 ""
             } else {
                 ". The company is off, so nobody buys for it yet"
             };
-            let currency = currency_note(&list.currency, &self.offered_currencies().await?);
+            let currency = currency_note(&list.currency, &offered);
             return Ok(done(format!(
                 "{} has the price list {} now{currency}{off}",
                 company.name, list.name

@@ -396,7 +396,7 @@ impl StoreAdmin {
     }
 }
 
-fn vat_label(rate_bp: i64) -> String {
+pub(super) fn vat_label(rate_bp: i64) -> String {
     format!("VAT {}.{:02} %", rate_bp / 100, rate_bp % 100)
 }
 

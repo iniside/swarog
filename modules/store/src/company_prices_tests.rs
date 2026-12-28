@@ -1,6 +1,7 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use companiesapi::{Company, CompanyDirectory, CompanyName, FoundCompany};
+use companiesapi::{Company, CompanyAddress, CompanyDirectory, CompanyName, FoundCompany};
 use lifecycle::Context;
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
@@ -14,12 +15,30 @@ pub(crate) const COMPANY: &str = "00000000-0000-4000-8000-00000000c001";
 pub(crate) const OTHER: &str = "00000000-0000-4000-8000-00000000c002";
 pub(crate) const BUYER: &str = "anna";
 
+/// `COMPANY` as `companies` tells it.
+fn bistro() -> Company {
+    Company {
+        id: COMPANY.into(),
+        name: "Bistro".into(),
+        tax_number: "5260250274".into(),
+        address: CompanyAddress {
+            line1: "ul. Prosta 1".into(),
+            line2: "lok. 2".into(),
+            postal_code: "00-001".into(),
+            city: "Warszawa".into(),
+            country: "PL".into(),
+        },
+    }
+}
+
 /// `BUYER` may buy for `COMPANY`, nobody for another.
 #[derive(Default)]
 pub(crate) struct Companies {
     /// What every question answers instead.
     pub(crate) fails: Mutex<Option<Error>>,
     pub(crate) hangs: bool,
+    /// Set once `BUYER` may not buy for `COMPANY` any more.
+    pub(crate) removed: AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -31,11 +50,8 @@ impl CompanyDirectory for Companies {
         if let Some(e) = self.fails.lock().unwrap().clone() {
             return Err(e);
         }
-        let allowed = user_id == BUYER && company_id.eq_ignore_ascii_case(COMPANY);
-        Ok(allowed.then(|| Company {
-            id: COMPANY.into(),
-            ..Company::default()
-        }))
+        let buys = user_id == BUYER && !self.removed.load(Ordering::SeqCst);
+        Ok((buys && company_id.eq_ignore_ascii_case(COMPANY)).then(bistro))
     }
 
     async fn company_by_number(&self, _: String) -> Result<Option<FoundCompany>, Error> {
@@ -52,6 +68,40 @@ pub(crate) fn provide(ctx: &Context) {
     let companies: Arc<dyn CompanyDirectory> = Arc::new(Companies::default());
     ctx.registry()
         .provide(companiesapi::company_directory_rpc::REGISTRY_KEY, companies);
+}
+
+/// Feeds the run with the one list `reference` of product, least quantity and price.
+pub(crate) async fn feed(svc: &Service, run: i64, reference: &str, currency: &str, rows: &[(&str, i64, i64)]) {
+    let rows = rows.iter().map(|&(external_ref, least_quantity, price)| PriceRowDecl {
+        external_ref: external_ref.into(),
+        least_quantity,
+        price,
+    });
+    let list = PriceListDecl {
+        reference: reference.into(),
+        name: "Restaurants".into(),
+        currency: currency.into(),
+        rows: rows.collect(),
+    };
+    let put = svc.put_price_lists("feed".into(), run, vec![list]).await;
+    assert_eq!(put.unwrap(), PriceRunAnswer::Accepted);
+    let finished = svc.finish_price_run("feed".into(), run).await;
+    assert_eq!(finished.unwrap(), PriceRunAnswer::Accepted);
+}
+
+/// Gives `COMPANY` the list, or takes its list away.
+pub(crate) async fn assign(pool: &PgPool, reference: Option<&str>) {
+    sqlx::query(
+        "INSERT INTO store.company_price_lists (company_id, source, list_reference, updated_by) \
+         VALUES ($1, CASE WHEN $2::text IS NOT NULL THEN 'feed' END, $2, 'tester') \
+         ON CONFLICT (company_id) DO UPDATE \
+            SET source = EXCLUDED.source, list_reference = EXCLUDED.list_reference",
+    )
+    .bind(COMPANY)
+    .bind(reference)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 /// A store in a database of its own, its prices in PLN.
@@ -93,36 +143,12 @@ impl Kit {
 
     /// Feeds the run with the one list `reference` of product, least quantity and price.
     pub(crate) async fn feed(&self, run: i64, reference: &str, currency: &str, rows: &[(&str, i64, i64)]) {
-        let rows = rows.iter().map(|&(external_ref, least_quantity, price)| PriceRowDecl {
-            external_ref: external_ref.into(),
-            least_quantity,
-            price,
-        });
-        let list = PriceListDecl {
-            reference: reference.into(),
-            name: "Restaurants".into(),
-            currency: currency.into(),
-            rows: rows.collect(),
-        };
-        let put = self.svc.put_price_lists("feed".into(), run, vec![list]).await;
-        assert_eq!(put.unwrap(), PriceRunAnswer::Accepted);
-        let finished = self.svc.finish_price_run("feed".into(), run).await;
-        assert_eq!(finished.unwrap(), PriceRunAnswer::Accepted);
+        feed(&self.svc, run, reference, currency, rows).await;
     }
 
     /// Gives `COMPANY` the list, or takes its list away.
     pub(crate) async fn assign(&self, reference: Option<&str>) {
-        sqlx::query(
-            "INSERT INTO store.company_price_lists (company_id, source, list_reference, updated_by) \
-             VALUES ($1, CASE WHEN $2::text IS NOT NULL THEN 'feed' END, $2, 'tester') \
-             ON CONFLICT (company_id) DO UPDATE \
-                SET source = EXCLUDED.source, list_reference = EXCLUDED.list_reference",
-        )
-        .bind(COMPANY)
-        .bind(reference)
-        .execute(&self.pool)
-        .await
-        .unwrap();
+        assign(&self.pool, reference).await;
     }
 
     async fn prices(&self, product_ids: &[&str]) -> Vec<CompanyPrice> {

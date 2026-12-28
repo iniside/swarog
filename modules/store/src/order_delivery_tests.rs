@@ -82,6 +82,7 @@ pub(crate) fn request(product: &str, quantity: i64, method: Option<&str>, shown_
         delivery_method: method.map(Into::into),
         shown_total,
         code: None,
+        company_id: None,
     }
 }
 
@@ -334,7 +335,12 @@ async fn a_press_that_waited_for_the_first_answers_its_order_though_the_method_c
         .fetch_one(&mut *first)
         .await
         .unwrap();
-    let made = s.svc().create_pending_on(&mut first, &id, &r).await.unwrap().unwrap();
+    let made = s
+        .svc()
+        .create_pending_on(&mut first, &id, &r, None)
+        .await
+        .unwrap()
+        .unwrap();
     let second = {
         let (svc, who, r) = (s.svc().clone(), Identity::user(id), r.clone());
         tokio::spawn(async move { svc.checkout(who, r).await })
