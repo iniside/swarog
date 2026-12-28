@@ -308,7 +308,10 @@ a request can be sent, revised, withdrawn and read by the buyer; nothing decides
 - **Changes by the buyer.** A request that is `waiting` or `changes_wanted` takes a new revision, and one that is `approved` can also be withdrawn. Both count
   only from the state and the revision the buyer saw; else the answer is `company_approval_changed` (409) with the state and revision of now after the word.
 - **Event.** `store.company_approval_changed` with the ids, the revision and the state, in the transaction that stores a first or a new revision. A repeated key
-  and a withdrawal send none. So far `audit` listens.
+  and a withdrawal send none. `audit` listens, and `companies` keeps a mail to be sent (`modules/companies/src/approval_jobs.rs`, a row of
+  `companies.approval_mails` per person): to every manager but the buyer when a request waits, to the buyer when it was decided, if they are in the company.
+  Nothing sends these mails yet. Their text (`modules/companies/src/approval_mail.rs`) names the company and links to
+  `#/account/company/{company_id}/requests/{id}`.
 - The buyer's answer never says who decided (`decision.decided_by` is absent).
 - `companies` is asked at every call, a repeated key included: somebody who may not buy for the company any more gets `company_not_allowed` (403)
   also for their own requests, and `company_no_answer` (503) means that it is not known now.
@@ -1408,9 +1411,10 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
   stop tokens, but no email: it reads the address from `accounts` for each mail. `user.deleted` plants a tombstone, from which on the list and the alerts read empty and take nothing and
   a stop link is dead, and the shared `user-purge` sweep deletes them (`modules/wishes/src/purge.rs`). It also deletes stop tokens that are too old.
 - `companies` stores the ids of the people of a company with the names they have there, and the address and the name of whoever was
-  invited. `user.deleted` deletes the rows of the account at once, with the address and the name in the invitations it accepted. The shared
+  invited. `user.deleted` deletes the rows of the account at once, with the address and the name in the invitations it accepted and the
+  mails about requests for approval that wait for it, which hold ids only. The shared
   `user-purge` sweep clears both 30 days after an invitation was used, withdrawn or ran out, and deletes the day-old counts of invitation mails, which hold
-  digests of addresses (`modules/companies/src/purge.rs`).
+  digests of addresses, and the 30 days old mails about requests (`modules/companies/src/purge.rs`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

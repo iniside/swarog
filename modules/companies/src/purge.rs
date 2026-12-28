@@ -2,7 +2,8 @@
 //!
 //! Two subscriptions, in any order and again: an older process takes the deletion under the first one and knows only
 //! the rows of `buyers`, so the rows of every table go under a subscription such a process does not have. The shared
-//! `user-purge` fire clears the invitations that ended long ago and the counts of mails that count no more.
+//! `user-purge` fire clears the invitations that ended long ago, the counts of mails that count no more and the old mails
+//! about requests for approval (`approval_jobs`).
 
 use bus::{Delivery, TxHandler};
 use futures::future::BoxFuture;
@@ -26,6 +27,9 @@ pub(crate) const INVITATION_SWEEP_SUB: bus::SubscriptionSpec = bus::Subscription
 /// How long the address and the name of an ended invitation are kept.
 pub(crate) const KEEP_ADDRESS_DAYS: i32 = 30;
 
+/// How long a mail about a request for approval is kept, sent or not.
+pub(crate) const KEEP_APPROVAL_MAIL_DAYS: i32 = 30;
+
 /// The rows of each table one fire sweeps; a larger backlog drains over several fires.
 pub(crate) const ROWS_PER_FIRE: i64 = 500;
 
@@ -44,9 +48,10 @@ impl TxHandler for InvitationSweepHandler {
             if fired.name != schedulerevents::schedule_names::USER_PURGE {
                 return Ok(());
             }
-            sqlx::query("SELECT companies.sweep_invitations($1, $2)")
+            sqlx::query("SELECT companies.sweep_invitations($1, $2), companies.sweep_approval_mails($3, $2)")
                 .bind(KEEP_ADDRESS_DAYS)
                 .bind(ROWS_PER_FIRE)
+                .bind(KEEP_APPROVAL_MAIL_DAYS)
                 .execute(conn)
                 .await
                 .map_err(bus::Error::transport)?;

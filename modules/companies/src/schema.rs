@@ -30,6 +30,13 @@
 //! - `mail_quotas`: how many invitations were made in a window, by the digest of an address, a company or the
 //!   installation (`companies.count_mail`). The row of the installation is the last lock of a transaction. The sweep
 //!   deletes a row a day after its window began, so no window may be longer.
+//! - `approval_mails`: a mail about a request for approval to one person, one per request, revision, state and account.
+//!   It is to be sent until it ends (`ended_at`): `ended_as` is `mailed` when it was requested, `dropped` when a limit
+//!   took it and `void` when its person is not to be told any more. `next_attempt_at` is when it may be claimed, by
+//!   another once a lease lapsed, and the lease is over when `generation` changed. `attempts` sets the pause after one
+//!   that sent nothing, and `last_error` says why; it never holds an address. The writer that adds them takes the locks
+//!   of the accounts sorted by id and no other lock, and its rows go with the account (`companies.purge_approval_mails`)
+//!   or 30 days after they were kept (`companies.sweep_approval_mails`).
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock with the deletion of its rows
 //!   and checked under that lock before one is added.
 //!
@@ -134,6 +141,24 @@ CREATE TABLE IF NOT EXISTS companies.mail_quotas (
 	key               bytea       CONSTRAINT mail_quotas_pkey PRIMARY KEY,
 	window_started_at timestamptz NOT NULL,
 	mails             integer     NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS companies.approval_mails (
+	id              text        CONSTRAINT approval_mails_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	approval_id     text        NOT NULL,
+	company_id      text        NOT NULL,
+	user_id         text        NOT NULL,
+	revision        bigint      NOT NULL,
+	state           text        NOT NULL,
+	kept_at         timestamptz NOT NULL DEFAULT now(),
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now(),
+	last_error      text,
+	ended_at        timestamptz,
+	ended_as        text        CHECK (octet_length(ended_as) BETWEEN 1 AND 32),
+	CONSTRAINT approval_mails_once_key UNIQUE (approval_id, revision, state, user_id),
+	CONSTRAINT approval_mails_ended_check CHECK ((ended_at IS NULL) = (ended_as IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS companies.purged_users (
@@ -551,6 +576,45 @@ LANGUAGE sql VOLATILE AS $$
 		SELECT q.key FROM companies.mail_quotas q WHERE q.window_started_at <= now() - interval '1 day'
 		 ORDER BY q.window_started_at LIMIT p_limit FOR UPDATE SKIP LOCKED))
 $$;
+
+-- Keeps the mails about a request of p_buyer that came to p_state: to every other manager when it waits, else to the
+-- buyer, and to nobody who is not in the company. A mail that is there already, ended or not, stays as it is.
+CREATE OR REPLACE FUNCTION companies.keep_approval_mails(p_approval text, p_company text, p_buyer text,
+                                                         p_revision bigint, p_state text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_to  text[];
+	v_one text;
+BEGIN
+	v_to := CASE WHEN p_state = 'waiting'
+		THEN ARRAY(SELECT m.user_id FROM companies.managers m WHERE m.company_id = p_company AND m.user_id <> p_buyer)
+		ELSE ARRAY[p_buyer] END;
+	FOR v_one IN SELECT u FROM unnest(v_to) AS u ORDER BY u LOOP
+		PERFORM companies.lock_user(v_one);
+	END LOOP;
+	INSERT INTO companies.approval_mails (approval_id, company_id, user_id, revision, state)
+	SELECT p_approval, p_company, p.user_id, p_revision, p_state
+	  FROM companies.people() p
+	 WHERE p.company_id = p_company AND p.user_id = ANY (v_to) AND (p_state <> 'waiting' OR p.role = 'manager')
+	ON CONFLICT ON CONSTRAINT approval_mails_once_key DO NOTHING;
+END;
+$$;
+
+-- companies.purge_person, after which nothing is kept for the account, and its mails about requests go.
+CREATE OR REPLACE FUNCTION companies.purge_approval_mails(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT companies.purge_person(p_user);
+	DELETE FROM companies.approval_mails WHERE user_id = p_user
+$$;
+
+-- Deletes at most p_limit mails about requests that were kept p_days ago or more. It waits for no lock.
+CREATE OR REPLACE FUNCTION companies.sweep_approval_mails(p_days integer, p_limit bigint) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	DELETE FROM companies.approval_mails
+	 WHERE id = ANY (ARRAY(
+		SELECT m.id FROM companies.approval_mails m WHERE m.kept_at <= now() - make_interval(days => p_days)
+		 ORDER BY m.kept_at LIMIT p_limit FOR UPDATE SKIP LOCKED))
+$$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
@@ -581,6 +645,18 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
             "companies.invitations_ended_idx",
             "CREATE INDEX invitations_ended_idx ON companies.invitations ((COALESCE(ended_at, expires_at))) \
              WHERE email IS NOT NULL",
+        )
+        .index(
+            "companies.approval_mails_due_idx",
+            "CREATE INDEX approval_mails_due_idx ON companies.approval_mails (next_attempt_at) WHERE ended_at IS NULL",
+        )
+        .index(
+            "companies.approval_mails_user_idx",
+            "CREATE INDEX approval_mails_user_idx ON companies.approval_mails (user_id)",
+        )
+        .index(
+            "companies.approval_mails_kept_idx",
+            "CREATE INDEX approval_mails_kept_idx ON companies.approval_mails (kept_at)",
         )
         .sql(FUNCTIONS_DDL)
 }

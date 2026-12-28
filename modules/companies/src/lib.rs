@@ -5,11 +5,15 @@
 //! the people of one (`people`), and lets a manager change them (`manager`) and invite others by email (`invitations`), the latter only while
 //! `COMPANIES_SHOP_BASE_URL` names the shop. Whoever was invited looks at the invitation and accepts it (`accepting`). `CompanyDirectory` tells other modules whether a user may buy for a company,
 //! what they are in it and which company has a VAT number. The operator makes and changes companies and says who buys for
-//! them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
+//! them (`operator`), on the Companies page of the admin (`admin`). `store.company_approval_changed`
+//! leaves a mail to be sent to each person it is told to (`approval_jobs`, its text in `approval_mail`). `user.deleted` takes the account from its
 //! companies, and the `user-purge` schedule clears old invitations (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
 mod accepting;
 mod admin;
+mod approval_jobs;
+#[cfg_attr(not(test), expect(dead_code, reason = "no worker sends these mails yet"))]
+mod approval_mail;
 #[doc(hidden)]
 pub mod conformance;
 mod invitations;
@@ -111,6 +115,26 @@ impl Module for CompaniesModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purge::purge_person(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            approval_jobs::APPROVAL_MAILS_PURGE_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    approval_jobs::purge_mails(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            approval_jobs::APPROVAL_CHANGED_SUB,
+            &storeevents::COMPANY_APPROVAL_CHANGED,
+            |mut delivery, e: storeevents::CompanyApprovalChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    approval_jobs::keep_mails(conn, &e).await
                 })
             },
         );

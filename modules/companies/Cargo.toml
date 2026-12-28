@@ -8,7 +8,8 @@ publish = false
 [package.metadata.swarog]
 category = "economy"
 
-# The companies impl module: owns schema `companies` (companies, their people and invitations and purge tombstones). An impl
+# The companies impl module: owns schema `companies` (companies, their people and invitations, the mails about requests
+# for approval and purge tombstones). An impl
 # crate — no OTHER module imports it.
 [dependencies]
 lifecycle = { workspace = true }
@@ -26,6 +27,8 @@ accountsapi = { workspace = true }
 accountsevents = { workspace = true }
 # The invitation sweep's raw subscription to `scheduler.fired`, guarding on its name.
 schedulerevents = { workspace = true }
+# A request for approval that waits or was decided.
+storeevents = { workspace = true }
 # The command that mails an invitation.
 mailevents = { workspace = true }
 metrics = { workspace = true }

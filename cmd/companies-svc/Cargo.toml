@@ -34,4 +34,5 @@ companiesrpc = { workspace = true }
 opsapi = { workspace = true }
 reqwest = { workspace = true }
 sqlx = { workspace = true }
+storeevents = { workspace = true }
 testdb = { workspace = true }

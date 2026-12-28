@@ -1,6 +1,6 @@
 //! The real companies-svc binary against an empty database of its own: it migrates, gets ready once it reaches
 //! the edge of its `accounts` and answers over its own edge, as gateway-svc and another module's process call it.
-//! Its subscription takes the deletion of an account from the log.
+//! Its subscriptions take the state of a request for approval and the deletion of an account from the log.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -284,6 +284,41 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());
     let mut tx = pool.begin().await.unwrap();
+    for state in [
+        storeevents::CompanyApprovalState::Waiting,
+        storeevents::CompanyApprovalState::Approved,
+    ] {
+        let changed = storeevents::CompanyApprovalChanged {
+            approval_id: NUMBER.into(),
+            company_id: company.clone(),
+            user_id: ANN.into(),
+            revision: 1,
+            state,
+        };
+        bus.emit_tx(AnyTx::new(&mut *tx), &storeevents::COMPANY_APPROVAL_CHANGED, &changed)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let told = async || -> Vec<(String, String)> {
+        sqlx::query_as("SELECT state, user_id FROM companies.approval_mails ORDER BY state")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let to_dan = ("waiting".to_owned(), DAN.to_owned());
+    while told().await != [("approved".to_owned(), ANN.to_owned()), to_dan.clone()] {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}; log:\n{}",
+            told().await,
+            svc.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let mut tx = pool.begin().await.unwrap();
     for user in [ANN, EVE] {
         let deleted = accountsevents::UserDeleted {
             user_id: user.into(),
@@ -304,11 +339,12 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
     let addresses = "SELECT count(email) FROM companies.invitations";
     while may_buy(ANN).await.is_some()
         || role(EVE).await.is_some()
+        || told().await != [to_dan.clone()]
         || sqlx::query_scalar::<_, i64>(addresses).fetch_one(&pool).await.unwrap() > 0
     {
         assert!(
             Instant::now() < deadline,
-            "still in the company, or an address is kept; log:\n{}",
+            "still in the company, or an address or a mail is kept; log:\n{}",
             svc.log_text()
         );
         tokio::time::sleep(Duration::from_millis(100)).await;

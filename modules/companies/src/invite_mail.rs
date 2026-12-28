@@ -15,8 +15,8 @@ const MAILS_PER_HOUR_ENV: &str = "COMPANIES_INVITATION_MAILS_PER_HOUR";
 const DEFAULT_MAILS_PER_HOUR: i32 = 100;
 
 /// Leaves room in a subject for the words beside it.
-const MAX_SUBJECT_NAME_BYTES: usize = 140;
-const MAX_NAME_BYTES: usize = 500;
+pub(crate) const MAX_SUBJECT_NAME_BYTES: usize = 140;
+pub(crate) const MAX_NAME_BYTES: usize = 500;
 
 /// The shop the invitations link to, without which none is made, and how many of them the whole installation mails in
 /// an hour.
