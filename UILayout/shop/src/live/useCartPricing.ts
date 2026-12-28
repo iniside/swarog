@@ -7,15 +7,17 @@ import { useEffect, useRef, useState } from 'react';
 import { session, useAccount } from './account/session';
 import { useCart } from './cart';
 import { useCompany } from './company';
-import { problemOf, quoteForCompany } from './companyPrices';
+import { APPROVAL_OTHER_DELIVERY, APPROVAL_OTHER_LINES, APPROVAL_USED, COMPANY_OVER_LIMIT, problemOf, quoteForCompany } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
-import { companyIgnored, mayHold, sameOrder, useAttempt } from './checkout/attempt';
+import { companyIgnored, mayHold, sameLines, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { wasPaid } from './checkout/settle';
 import { getOrder, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
 import { addSetPieces, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, loweredByCode, probeQuote, quoteCart, useQuoting } from './quote';
-import type { CartPrice, CodeRefusal, CompanyAmounts, Obstacle, SetPieces } from './quote';
+import type { ApprovalFit, CartPrice, CodeRefusal, CompanyAmounts, Obstacle, SetPieces } from './quote';
+import { useRequestOrder } from './requestOrder';
+import type { RequestOrder } from './requestOrder';
 import { linesOf } from './useCartRows';
 import type { CartRow, CartRows } from './useCartRows';
 
@@ -38,6 +40,8 @@ interface Answer {
   refusal?: CodeRefusal & { holder?: Holder };
   /** What a company cannot order of this cart; the price stands. */
   obstacle?: Obstacle;
+  /** Whether the approval of the request being ordered counts; absent for a cart, and while no delivery was asked about. */
+  approval?: ApprovalFit;
 }
 
 export interface Pricing extends Answer {
@@ -101,25 +105,47 @@ function priceOfOrder(order: LiveOrder, code: string | undefined): CartPrice | u
   };
 }
 
-/** `mine` is this customer's attempt with the same code and company. */
-async function answer(cart: CartRows, code: string | undefined, companyId: string | undefined, userId: string, mine: Attempt | undefined, { method, offered }: Asked): Promise<Answer | 'changed'> {
+/** The store's word on the approval, as far as this page asked and knows more of its own order. */
+function judged(fit: ApprovalFit, cart: CartRows, mine: Attempt | undefined, same: boolean, order: LiveOrder | undefined, { method, offered }: Asked): ApprovalFit | undefined {
+  if (fit.reason === APPROVAL_OTHER_DELIVERY && offered === undefined && method !== null) return undefined;
+  if (fit.reason !== APPROVAL_USED || !mine?.approved) return fit;
+  // The answer to the checkout was lost, and the same press goes on with the order it made.
+  if (same && !mine.orderId) return { fits: true };
+  // The page changed what its own unpaid order is for: ordering that cancels the order, as for a cart.
+  return !same && order?.payable && order.id === fit.orderId ? { fits: false, reason: sameLines(mine, linesOf(cart)) ? APPROVAL_OTHER_DELIVERY : APPROVAL_OTHER_LINES } : fit;
+}
+
+/** The approval of an order already sent: one without it says what differs from what was asked for. */
+function sentWith(mine: Attempt, { asked }: RequestOrder): ApprovalFit {
+  if (mine.approved) return { fits: true };
+  if (!sameLines(mine, asked.lines)) return { fits: false, reason: APPROVAL_OTHER_LINES };
+  return { fits: false, ...(mine.method !== asked.method && { reason: APPROVAL_OTHER_DELIVERY }) };
+}
+
+/** `mine` is this customer's attempt with the same code, company and request. */
+async function answer(cart: CartRows, code: string | undefined, companyId: string | undefined, request: RequestOrder | undefined, userId: string, mine: Attempt | undefined, asked: Asked): Promise<Answer | 'changed'> {
+  const { method, offered } = asked;
+  const requestId = request?.id;
   const order = mine?.orderId ? await getOrder(mine.orderId, mine.userId) : undefined;
   // The cart page does not ask how to deliver, and a new tab does not know it.
-  const same = mine !== undefined && sameOrder(mine, linesOf(cart), method === undefined ? mine.method : method, code, companyId);
+  const same = mine !== undefined && sameOrder(mine, { lines: linesOf(cart), method: method === undefined ? mine.method : method, code, companyId, requestId });
   if (order && same && !companyIgnored(mine, order) && (order.payable || wasPaid(order))) {
     const price = priceOfOrder(order, code);
     if (price) {
       // No quote is asked for this cart, and without a code only one tells that the shop takes codes.
       if (companyId === undefined && code === undefined && useQuoting.getState().offered === undefined) void probeQuote(linesOf(cart));
-      return { price, kept: true, order };
+      return { price, kept: true, order, ...(request && { approval: sentWith(mine, request) }) };
     }
   }
   const lines = cart.counted.map(({ line, price }) => ({ product_id: line.productId, quantity: line.quantity, price }));
-  const quoted = companyId === undefined ? await quoteCart(lines, cart.currency!, code, offered) : await quoteForCompany(companyId, lines, cart.currency!, offered, userId);
+  const quoted = companyId === undefined ? await quoteCart(lines, cart.currency!, code, offered) : await quoteForCompany(companyId, lines, cart.currency!, offered, userId, requestId);
   if (!quoted) return {};
   if (quoted.kind === 'changed') return 'changed';
-  const { price, refusal, obstacle } = quoted;
-  if (!refusal) return { price, ...(obstacle && { obstacle }) };
+  const { price, refusal, approval: fit } = quoted;
+  const approval = fit && judged(fit, cart, mine, same, order, asked);
+  /** The limit counts only once the approval is known not to. */
+  const obstacle = fit && !(approval && !approval.fits) && quoted.obstacle?.reason === COMPANY_OVER_LIMIT ? undefined : quoted.obstacle;
+  if (!refusal) return { price, ...(obstacle && { obstacle }), ...(approval && { approval }) };
   if (refusal.reason !== CODE_NOT_VALID || !mine) return { price, refusal };
   if (order?.payable) return { price, refusal: { reason: CODE_HELD_BY_UNPAID_ORDER, holder: { orderId: order.id, userId: mine.userId } } };
   if (mine.orderId || !mayHold(mine)) return { price, refusal };
@@ -130,6 +156,8 @@ async function answer(cart: CartRows, code: string | undefined, companyId: strin
 export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
   const cartCode = useCart((s) => s.code);
   const { companyId, unsure: buyerUnsure } = useCompany();
+  const request = useRequestOrder();
+  const requestId = request?.id;
   const code = companyId === undefined ? cartCode : undefined;
   const quoting = useQuoting((s) => s.offered);
   const { status: who, userId } = useAccount();
@@ -139,7 +167,7 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
   /** The cart was checked again because a quote did not agree with it; once, so the two cannot go round. */
   const rechecked = useRef(false);
 
-  const coded = attempt?.code === code && attempt?.companyId === companyId ? attempt : undefined;
+  const coded = attempt?.code === code && attempt?.companyId === companyId && attempt?.requestId === requestId ? attempt : undefined;
   const mine = who === 'signedIn' && coded?.userId === userId ? coded : undefined;
   /** Whose order it is cannot be told now, so neither can who holds the code nor for whom it is priced. */
   const unsure = buyerUnsure || (who === 'unreachable' && code !== undefined && coded !== undefined);
@@ -147,7 +175,7 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
   const sent = useRef<string>(undefined);
   const { check, counted, currency } = cart;
   const { method, offered, waiting = false } = asked;
-  const key = JSON.stringify([code, companyId, currency, linesOf(cart), counted.map(({ line, price }) => [line.productId, price]), method ?? null, method === undefined, offered, userId, unsure, mine?.key, mine?.orderId]);
+  const key = JSON.stringify([code, companyId, requestId, currency, linesOf(cart), counted.map(({ line, price }) => [line.productId, price]), method ?? null, method === undefined, offered, userId, unsure, mine?.key, mine?.orderId]);
   const idle = counted.length === 0;
 
   useEffect(() => {
@@ -159,7 +187,7 @@ export function useCartPricing(cart: CartRows, asked: Asked = {}): Pricing {
     const wanted = JSON.stringify([code, linesOf(cart)]);
     const send = () => {
       sent.current = wanted;
-      answer(cart, code, companyId, userId, mine, asked).then(
+      answer(cart, code, companyId, request, userId, mine, asked).then(
         (found) => {
           if (!live) return;
           if (found !== 'changed') {

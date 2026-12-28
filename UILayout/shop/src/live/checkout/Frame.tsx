@@ -16,13 +16,14 @@ import { BuyingFor, CompanyCartNotice, useNetGross } from '../CompanyParts';
 import { companyText } from '../companyText';
 import { CodeNotice } from '../CodePanel';
 import { codeText } from '../codeText';
+import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { setRows, setText } from '../setText';
 import { pieceOf, useCartCode } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, priceChanged } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
 import { sameOrder, useAttempt } from './attempt';
-import { useDraft } from './draft';
+import { setDraft, useDraft } from './draft';
 import { checkoutText } from './text';
 
 const STEPS = ['delivery', 'address', 'review'] as const;
@@ -83,8 +84,9 @@ export function useResumed(cart: CartRows) {
   const { method, address, email, typed, savedId, locker } = useDraft();
   const code = useCartCode();
   const { companyId } = useCompany();
+  const requestId = useRequestOrder()?.id;
   const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined || locker !== undefined);
-  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code, companyId) ? attempt : undefined;
+  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, { lines: linesOf(cart), method, code, companyId, requestId }) ? attempt : undefined;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */
@@ -92,17 +94,18 @@ export function Gate({ step, cart, children }: { step: Step; cart: CartRows; chi
   const { status } = useAccount();
   const { guest, email, address, method, toLocker, locker } = useDraft();
   const resumed = useResumed(cart);
+  const { start, products } = useCheckoutPaths();
   // An order that holds its locker does not tell this page which one, and a contact is sent only with it.
   const lockerMissing = toLocker && !locker && !(step === 'review' && resumed);
-  if (cart.rows.length === 0 || (cart.check.status === 'done' && cart.blocked)) return <Navigate to="/cart" replace />;
+  if (cart.rows.length === 0 || (cart.check.status === 'done' && cart.blocked)) return <Navigate to={products} replace />;
   return (
     <Known>
       {status === 'signedOut' && !guest ? (
-        <Navigate to="/checkout" replace />
+        <Navigate to={start} replace />
       ) : step !== 'delivery' && (method === undefined || lockerMissing) ? (
-        <Navigate to="/checkout/delivery" replace />
+        <Navigate to={`${start}/delivery`} replace />
       ) : step === 'review' && !(address && email && isOrderEmail(email)) && !resumed ? (
-        <Navigate to="/checkout/address" replace />
+        <Navigate to={`${start}/address`} replace />
       ) : (
         children
       )}
@@ -118,6 +121,11 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const s = useText(setText);
   const y = useText(companyText);
   const { lang, moneyIn } = useI18n();
+  const { start, products } = useCheckoutPaths();
+  const requestId = useRequestOrder()?.id;
+  useEffect(() => {
+    if (useDraft.getState().requestId !== requestId) setDraft({ requestId });
+  }, [requestId]);
   const { code, price, companyId } = pricing;
   const forCompany = companyId !== undefined;
   const both = useNetGross(price?.currency ?? cart.currency);
@@ -132,7 +140,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const steps = STEPS.map((id, at): CheckoutStep => {
     const state = at === STEPS.indexOf(step) ? 'current' : at < STEPS.indexOf(step) ? 'done' : 'coming';
     const link = (
-      <Link to={`/checkout/${id}`} className="focus-ring inline-flex min-h-11 items-center rounded-sm underline">
+      <Link to={`${start}/${id}`} className="focus-ring inline-flex min-h-11 items-center rounded-sm underline">
         {labels[id]}
       </Link>
     );
@@ -188,7 +196,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
               <Banner tone="warning" title={x.checkFailed} action={<Button variant="secondary" size="sm" onClick={retrying(cart.check.again)}>{x.retry}</Button>} />
             )}
             {changes.length > 0 && (
-              <Banner tone="warning" title={x.changed} action={<Link to="/cart" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toCart}</Link>}>
+              <Banner tone="warning" title={x.changed} action={<Link to={products} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toCart}</Link>}>
                 <ul>
                   {changes.map((change) => (
                     <li key={change.id}>{change.text}</li>

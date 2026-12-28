@@ -18,6 +18,7 @@ import { companyText } from '../companyText';
 import { localized } from '../family';
 import { loadMemberships } from '../memberships';
 import { orderText } from '../orderText';
+import { requestCheckout } from '../requestOrder';
 import { useMemberRead } from '../useMemberRead';
 import { CompanyLines } from './CompanyLines';
 import { useSaveForm } from './Form';
@@ -70,7 +71,7 @@ function Back() {
   );
 }
 
-function None() {
+export function None() {
   const x = useText(approvalText);
   return (
     <>
@@ -90,7 +91,8 @@ export function Request({ company, id, unsure = false }: { company: Company; id:
   const navigate = useNavigate();
   const sent = (state as { sent?: boolean } | null)?.sent === true;
   const [done, setDone] = useState<{ what: Done } | undefined>(sent ? { what: 'sent' } : undefined);
-  const [open, setOpen] = useState<'change' | 'withdraw'>();
+  /** `seen` is the request the buyer read before the question: only that one is withdrawn. */
+  const [open, setOpen] = useState<'change' | { seen: Approval }>();
   const load = useCallback(() => getApproval(company.id, id, userId), [company.id, id, userId]);
   const { read, data: request, reload, put } = useMemberRead(load);
   const title = useRef<HTMLHeadingElement>(null);
@@ -119,10 +121,14 @@ export function Request({ company, id, unsure = false }: { company: Company; id:
     setOpen(undefined);
     setDone({ what });
   };
+  const outdated = () => {
+    setOpen(undefined);
+    setDone({ what: 'moved' });
+  };
   const moved = async () => {
     await reload();
-    if (open === 'withdraw') setOpen(undefined);
-    setDone({ what: 'moved' });
+    if (open === 'change') setDone({ what: 'moved' });
+    else outdated();
   };
   return (
     <>
@@ -151,6 +157,11 @@ export function Request({ company, id, unsure = false }: { company: Company; id:
             />
           ) : (
             <div ref={ways} className="flex flex-wrap gap-2">
+              {request.state === 'approved' && (
+                <Link to={requestCheckout(company.id, request.id)} className={buttonClass({ variant: 'primary' })}>
+                  {x.orderNow}
+                </Link>
+              )}
               {revisable(request.state) && (
                 <Button
                   onClick={() => {
@@ -162,7 +173,7 @@ export function Request({ company, id, unsure = false }: { company: Company; id:
                 </Button>
               )}
               {withdrawable(request.state) && (
-                <Button variant="ghost" onClick={() => setOpen('withdraw')}>
+                <Button variant="ghost" onClick={() => setOpen({ seen: request })}>
                   {x.withdraw}
                 </Button>
               )}
@@ -173,7 +184,17 @@ export function Request({ company, id, unsure = false }: { company: Company; id:
               )}
             </div>
           )}
-          {open === 'withdraw' && withdrawable(request.state) && <WithdrawDialog companyId={company.id} request={request} onDone={answered('taken')} onChanged={moved} onClose={() => setOpen(undefined)} />}
+          {typeof open === 'object' && (
+            <WithdrawDialog
+              companyId={company.id}
+              request={open.seen}
+              outdated={request.revision !== open.seen.revision || request.state !== open.seen.state}
+              onDone={answered('taken')}
+              onChanged={moved}
+              onOutdated={outdated}
+              onClose={() => setOpen(undefined)}
+            />
+          )}
         </Shown>
       )}
       <Back />
@@ -248,7 +269,19 @@ export function Shown({ request, company, words, sentBy, decidedBy, children }: 
   );
 }
 
-function WithdrawDialog({ companyId, request, onDone, onChanged, onClose }: { companyId: string; request: Approval; onDone: (request: Approval) => void; onChanged: () => Promise<void>; onClose: () => void }) {
+interface WithdrawProps {
+  companyId: string;
+  /** As the buyer saw it before the question. */
+  request: Approval;
+  /** The page has read that it does not stand so any more. */
+  outdated: boolean;
+  onDone: (request: Approval) => void;
+  onChanged: () => Promise<void>;
+  onOutdated: () => void;
+  onClose: () => void;
+}
+
+function WithdrawDialog({ companyId, request, outdated, onDone, onChanged, onOutdated, onClose }: WithdrawProps) {
   const x = useText(approvalText);
   const { userId } = useAccount();
   const [why, setWhy] = useState<ApprovalProblem>();
@@ -271,6 +304,12 @@ function WithdrawDialog({ companyId, request, onDone, onChanged, onClose }: { co
     saved: () => undefined,
     refused: () => undefined,
   });
+  // An answer still on its way tells more than the read.
+  const over = outdated && !form.busy && !moving;
+  useEffect(() => {
+    if (over) onOutdated();
+    // Once, as the read tells it.
+  }, [over]);
   return (
     <FormDialog
       id="withdraw-request"

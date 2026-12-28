@@ -24,6 +24,7 @@ import type { Locker, LockerWord } from './lockers';
 import type { ShipmentRead } from './OrderHistory';
 import { setOrderAddress } from './orders';
 import type { LiveOrder } from './orders';
+import { checkoutOf } from './requestOrder';
 
 /** What the last press came to; `rejected` is a refusal of the fields, `changed` of the order as it stands. */
 type Told = LockerWord | 'rejected' | 'changed' | 'unsure';
@@ -88,7 +89,7 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
     title: paid ? p.later : p.refused.no_locker_provider[0],
     body: paid ? p.laterBody : elsewhere ? p.anotherBody : p.cancelBody,
     action: elsewhere && (
-      <Link to="/checkout/delivery" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+      <Link to={`${checkoutOf(mine)}/delivery`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
         {p.otherDelivery}
       </Link>
     ),

@@ -1,3 +1,4 @@
+import { Navigate } from 'react-router';
 import type { RouteObject } from 'react-router';
 import { NotFound } from '../app/StateView';
 import { Account, Overview } from './account/Account';
@@ -25,6 +26,7 @@ import { CartPage } from './CartPage';
 import { AlertsPage } from './AlertsPage';
 import { AddressStep } from './checkout/AddressStep';
 import { DeliveryStep } from './checkout/DeliveryStep';
+import { RequestCheckout } from './checkout/RequestCheckout';
 import { ReviewStep } from './checkout/ReviewStep';
 import { StartPage } from './checkout/StartPage';
 import { Listing } from './Listing';
@@ -47,6 +49,17 @@ export const routes: RouteObject[] = [
       { path: '/checkout/address', element: <AddressStep /> },
       { path: '/checkout/delivery', element: <DeliveryStep /> },
       { path: '/checkout/review', element: <ReviewStep /> },
+      {
+        path: '/checkout/request/:companyId/:id',
+        element: <RequestCheckout />,
+        children: [
+          { index: true, element: <Navigate to="delivery" replace /> },
+          { path: 'products', element: <CartPage /> },
+          { path: 'delivery', element: <DeliveryStep /> },
+          { path: 'address', element: <AddressStep /> },
+          { path: 'review', element: <ReviewStep /> },
+        ],
+      },
       { path: '/orders/:id', element: <OrderPage /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },

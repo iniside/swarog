@@ -9,15 +9,18 @@ import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
 import { cartText } from './cartText';
 import { BuyingFor, CompanyCartNotice, useNetGross } from './CompanyParts';
 import { companyText } from './companyText';
+import { approvalText } from './approvalText';
 import { checkoutText } from './checkout/text';
 import { useDraft } from './checkout/draft';
 import { CodePanel } from './CodePanel';
 import { codeText } from './codeText';
 import { localized } from './family';
+import { useCheckoutPaths, useRequestOrder } from './requestOrder';
 import { inSetNotes, loweredNotes, setRows, setText } from './setText';
 import { pieceOf, useCartPricing } from './useCartPricing';
 import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
+/** The stored cart, or the products of the request being ordered. */
 export function CartPage() {
   const { t, lang, moneyIn } = useI18n();
   const x = useText(cartText);
@@ -32,7 +35,12 @@ export function CartPage() {
   const { price, kept, companyId, obstacle } = pricing;
   const forCompany = companyId !== undefined;
   const both = useNetGross(price?.currency ?? currency);
-  const lines = useCart((s) => s.lines);
+  const a = useText(approvalText).order;
+  const request = useRequestOrder();
+  const { start } = useCheckoutPaths();
+  const title = request ? a.products : x.cart;
+  const stored = useCart((s) => s.lines);
+  const lines = request?.lines ?? stored;
   const ownCode = useCart((s) => s.code);
   const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -41,11 +49,11 @@ export function CartPage() {
 
   useEffect(() => {
     const before = document.title;
-    document.title = `${x.cart} · ${before}`;
+    document.title = `${title} · ${before}`;
     return () => {
       document.title = before;
     };
-  }, [x.cart]);
+  }, [title]);
 
   useLayoutEffect(() => {
     const at = removedAt.current;
@@ -56,7 +64,7 @@ export function CartPage() {
     (next ?? heading.current)?.focus();
   }, [lines]);
 
-  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : (forCompany ? rows.some((row) => row.gone || row.soldOut || check.lowered[row.line.productId] !== undefined) : changed) ? x.checkedChanged : x.checked;
+  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : (forCompany ? rows.some((row) => row.gone || row.soldOut || row.short !== undefined || check.lowered[row.line.productId] !== undefined) : changed) ? x.checkedChanged : x.checked;
 
   const money = (minor: number) => moneyIn(minor, price?.currency ?? currency!);
   const discounts = price
@@ -68,23 +76,29 @@ export function CartPage() {
   const remove = (index: number, productId: string) => {
     removedAt.current = index;
     forget(productId);
-    removeLine(productId);
+    (request?.removeLine ?? removeLine)(productId);
   };
 
   return (
     <div ref={page} className="flex flex-col gap-8">
       <h1 ref={heading} tabIndex={-1} className="focus-ring w-fit type-display-xl">
-        {x.cart}
+        {title}
       </h1>
       <BuyingFor />
       {lines.length === 0 ? (
         <Empty
-          title={x.emptyTitle}
-          body={x.emptyBody}
+          title={request ? a.empty : x.emptyTitle}
+          body={request ? a.emptyBody : x.emptyBody}
           action={
-            <Link to="/products" className={buttonClass({ variant: 'primary', size: 'lg' })}>
-              {x.browse}
-            </Link>
+            request ? (
+              <Button size="lg" onClick={request.restore}>
+                {a.restore}
+              </Button>
+            ) : (
+              <Link to="/products" className={buttonClass({ variant: 'primary', size: 'lg' })}>
+                {x.browse}
+              </Link>
+            )
           }
         />
       ) : (
@@ -120,6 +134,7 @@ export function CartPage() {
                   buyable && row.currency !== currency && x.foreign(row.currency),
                   !forCompany && !kept && priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
                   buyable && lowered !== undefined && x.lowered(lowered),
+                  row.short !== undefined && a.short(row.short),
                   inWay && (obstacle!.reason === 'company_vat_unknown' ? y.obstacleLine : y.obstacle),
                 ].filter(Boolean);
                 return (
@@ -167,7 +182,7 @@ export function CartPage() {
                           max={row.max}
                           onChange={(n) => {
                             check.forget(id);
-                            setQuantity(id, Math.min(n, row.max));
+                            (request?.setQuantity ?? setQuantity)(id, Math.min(n, row.max));
                           }}
                           refusal={(n) => (n === MAX_QUANTITY ? x.mostPerLine(n) : t.product.refusal(n))}
                           decreaseLabel={x.lessOf(full)}
@@ -202,7 +217,7 @@ export function CartPage() {
                     <div aria-live="polite" className="flex flex-col gap-3">
                       <CompanyCartNotice pricing={pricing} cart={cart} refocus={() => heading.current?.focus()} />
                       <p className="type-small text-muted">
-                        {y.noOffers} {ownCode !== undefined && y.codeStays(ownCode)}
+                        {y.noOffers} {!request && ownCode !== undefined && y.codeStays(ownCode)}
                       </p>
                     </div>
                   ) : (
@@ -211,14 +226,14 @@ export function CartPage() {
                   {blocked || (obstacle && obstacle.productIds.length > 0) ? (
                     <div className="flex flex-col gap-2">
                       <p id="cart-blocked" className="type-small text-warning">
-                        {blocked ? x.blocked : y.blocked}
+                        {!blocked ? y.blocked : request ? a.blocked : x.blocked}
                       </p>
                       <Button size="lg" block disabled aria-describedby="cart-blocked">
                         {x.checkout}
                       </Button>
                     </div>
                   ) : (
-                    <Link to="/checkout" className={buttonClass({ variant: 'primary', size: 'lg' })}>
+                    <Link to={start} className={buttonClass({ variant: 'primary', size: 'lg' })}>
                       {x.checkout}
                     </Link>
                   )}

@@ -20,6 +20,8 @@ export interface Draft {
   owner: string;
   /** The visitor chose to go on without an account. */
   guest?: boolean;
+  /** The request whose checkout was last open here; absent for the checkout of the cart. */
+  requestId?: string;
   email?: string;
   /** The typed address as typed. */
   typed?: Fields;
@@ -52,6 +54,7 @@ export function parseDraft(stored: string | null): Draft {
       object(value) &&
       typeof value.owner === 'string' &&
       optional(value.guest, 'boolean') &&
+      optional(value.requestId, 'string') &&
       optional(value.email, 'string') &&
       optional(value.savedId, 'string') &&
       optional(value.save, 'boolean') &&
@@ -93,8 +96,8 @@ export const setDraft = (part: Partial<Draft>) => replace({ ...useDraft.getState
 export const clearDraft = (owner = '') => replace({ owner });
 /** The address, the email and the locker go; who orders and the delivery method stay. */
 export function clearPersonal() {
-  const { owner, guest, method, toLocker } = useDraft.getState();
-  replace({ owner, guest, method, ...(toLocker && { toLocker }) });
+  const { owner, guest, requestId, method, toLocker } = useDraft.getState();
+  replace({ owner, guest, ...(requestId !== undefined && { requestId }), method, ...(toLocker && { toLocker }) });
 }
 
 /** An address given for a courier is none for a locker, and the other way round. */

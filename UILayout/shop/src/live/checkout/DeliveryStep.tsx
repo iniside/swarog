@@ -8,7 +8,9 @@ import { useAsync } from '../../lib/useAsync';
 import { isLocker, listDeliveryMethods, offeredIn, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
+import { approvalText } from '../approvalText';
 import { companyText } from '../companyText';
+import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { deliveryWith, useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { pickLocker, pickMethod, useDraft } from './draft';
@@ -21,6 +23,9 @@ export function DeliveryStep() {
   const x = useText(checkoutText);
   const p = useText(lockerText);
   const cart = useCartRows();
+  const { start, products } = useCheckoutPaths();
+  const request = useRequestOrder();
+  const a = useText(approvalText).order;
   const methods = useAsync(listDeliveryMethods, []);
   const { method, toLocker, locker } = useDraft();
   const { offered, others } = methods.status === 'ready' ? offeredIn(methods.data, cart.currency) : { offered: undefined, others: false };
@@ -35,7 +40,7 @@ export function DeliveryStep() {
   /** An order that holds its address is not asked for it again while its method is kept. */
   const resumed = useResumed(cart);
   const lockerMissing = (toLocker || isLocker(chosen)) && !locker && !resumed;
-  const next = resumed ? { to: '/checkout/review', label: x.review } : { to: '/checkout/address', label: x.toAddressStep };
+  const next = resumed ? { to: `${start}/review`, label: x.review } : { to: `${start}/address`, label: x.toAddressStep };
   return (
     <Gate step="delivery" cart={cart}>
       <CheckoutLayout step="delivery" title={x.deliveryTitle} cart={cart} pricing={pricing} delivery={delivery}>
@@ -66,8 +71,8 @@ export function DeliveryStep() {
           </section>
         )}
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <Link to="/cart" className={buttonClass({ variant: 'ghost' })}>
-            {x.toCart}
+          <Link to={products} className={buttonClass({ variant: 'ghost' })}>
+            {request ? a.toProducts : x.toCart}
           </Link>
           {delivery !== undefined && !lockerMissing ? (
             <Link to={next.to} className={buttonClass({ variant: 'primary', size: 'lg' })}>

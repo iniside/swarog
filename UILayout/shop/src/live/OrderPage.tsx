@@ -16,6 +16,8 @@ import { leave } from './checkout/leave';
 import { choosePayment, PaymentChoice } from './checkout/PaymentChoice';
 import { abandonOrder, payOrder } from './checkout/placeOrder';
 import type { MethodRefusal, Outcome } from './checkout/placeOrder';
+import { requestPage } from './approvals';
+import { approvalText } from './approvalText';
 import { useCart } from './cart';
 import { useCompany } from './company';
 import { useNetGross } from './CompanyParts';
@@ -35,6 +37,7 @@ import { History, Shipment, useShipment } from './OrderHistory';
 import type { ShipmentRead } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
+import { checkoutOf } from './requestOrder';
 import { orderText, stateName } from './orderText';
 import { Returns } from './ReturnsSection';
 import { setRows, setText } from './setText';
@@ -106,6 +109,7 @@ function Order({ id, userId }: { id: string; userId: string }) {
 
 function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read: OrderRead }) {
   const x = useText(orderText);
+  const a = useText(approvalText).order;
   const { attempt } = useAttempt();
   const me = useAsync(() => loadMe(userId), [userId]);
   const mine = attempt?.orderId === order.id && attempt.userId === userId ? attempt : undefined;
@@ -148,9 +152,16 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} />}
       {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
       {!paid && !order.payable && !late && (
-        <Link to="/cart" className={buttonClass({ variant: 'primary', size: 'lg' })}>
-          {x.toCart}
-        </Link>
+        <>
+          {order.approvalId !== undefined && order.company && (
+            <Link to={requestPage(order.company.id, order.approvalId)} className={buttonClass({ variant: 'primary', size: 'lg' })}>
+              {a.toRequest}
+            </Link>
+          )}
+          <Link to="/cart" className={buttonClass({ variant: order.approvalId !== undefined && order.company ? 'secondary' : 'primary', size: 'lg' })}>
+            {x.toCart}
+          </Link>
+        </>
       )}
       <Summary order={order} />
       <History order={order} shipment={shipment.shipment ?? undefined} />
@@ -182,11 +193,13 @@ function useUnsentChange(attempt: Attempt | undefined) {
   const lines = useCart((s) => s.lines);
   const code = useCartCode();
   const { companyId } = useCompany();
-  const { method, address, email, typed, savedId, locker } = useDraft();
+  const { method, address, email, typed, savedId, locker, requestId: begunFor } = useDraft();
+  const requestId = attempt?.requestId;
   const begun = address !== undefined || email !== undefined || typed !== undefined || savedId !== undefined || locker !== undefined;
   const ordered = lines.map(({ productId, quantity }) => ({ product_id: productId, quantity }));
-  if (!begun || !attempt?.addressed || !sameOrder(attempt, ordered, method, code, companyId)) return undefined;
-  return address && email ? '/checkout/review' : '/checkout/address';
+  // The checkout of a request starts from what was sent, for its own company, and not from the cart.
+  if (!begun || !attempt?.addressed || begunFor !== requestId || !sameOrder(attempt, requestId !== undefined ? { ...attempt, code: undefined, companyId: attempt.companyId, requestId, method } : { lines: ordered, method, code, companyId, requestId })) return undefined;
+  return `${checkoutOf(attempt)}/${address && email ? 'review' : 'address'}`;
 }
 
 /** The last press, as the page tells about it. */
@@ -332,7 +345,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
         ) : locker === 'loading' ? (
           <Skeleton className="h-12 w-full" label={c.loading} />
         ) : unaddressed ? (
-          <Banner tone="warning" title={x.noAddress} action={<Link to="/checkout/address" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link>}>
+          <Banner tone="warning" title={x.noAddress} action={<Link to={`${checkoutOf(attempt)}/address`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toAddress}</Link>}>
             {x.noAddressBody}
           </Banner>
         ) : (

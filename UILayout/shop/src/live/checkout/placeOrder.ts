@@ -46,6 +46,9 @@ export interface Shown {
   price?: CartPrice;
   /** The company it is bought for. */
   companyId?: string;
+  /** The request for approval it is made from, and whether its approval counts for it. */
+  requestId?: string;
+  approved?: boolean;
 }
 
 /** `limit` is the buyer's when the order for a company is over it. */
@@ -203,7 +206,7 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
 async function place(userId: string, shown: Shown, addressed: boolean): Promise<Outcome | { attempt: Attempt; order: LiveOrder }> {
   const stored = readAttempt();
   const mine = stored?.userId === userId ? stored : undefined;
-  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.price?.code, shown.companyId);
+  const same = mine !== undefined && sameOrder(mine, { lines: shown.lines, method: shown.method, code: shown.price?.code, companyId: shown.companyId, requestId: shown.requestId, approved: shown.approved ?? false });
   if (mine && (mine.orderId || same)) {
     const found = mine.orderId ? await getOrder(mine.orderId, userId) : await checkout(mine, shown.total);
     if (found && 'kind' in found) return found;
@@ -218,7 +221,7 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
     }
   }
   if (!addressed) return { kind: 'addressNeeded' };
-  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.companyId !== undefined ? { companyId: shown.companyId } : shown.price && { code: shown.price.code, price: shown.price }), at: Date.now() };
+  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.requestId !== undefined && { requestId: shown.requestId, approved: shown.approved ?? false }), ...(shown.companyId !== undefined ? { companyId: shown.companyId } : shown.price && { code: shown.price.code, price: shown.price }), at: Date.now() };
   const made = await checkout(attempt, shown.total);
   if ('kind' in made) return made;
   if (companyIgnored(attempt, made)) return { kind: 'companyIgnored', id: made.id };

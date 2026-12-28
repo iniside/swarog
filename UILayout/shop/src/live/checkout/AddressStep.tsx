@@ -11,6 +11,7 @@ import { useSaveForm } from '../account/Form';
 import { pagesText } from '../account/pagesText';
 import { loadProfile } from '../account/profile';
 import { useAccount } from '../account/session';
+import { useCheckoutPaths } from '../requestOrder';
 import { useCartRows } from '../useCartRows';
 import { ContactFields, EmailField, emailError } from './ContactFields';
 import { setDraft, useDraft } from './draft';
@@ -50,9 +51,10 @@ function useSaved(member: boolean) {
 
 function StepButtons({ busy }: { busy: boolean }) {
   const x = useText(checkoutText);
+  const { start } = useCheckoutPaths();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <Link to="/checkout/delivery" className={buttonClass({ variant: 'ghost' })}>
+      <Link to={`${start}/delivery`} className={buttonClass({ variant: 'ghost' })}>
         {x.backToDelivery}
       </Link>
       <Button type="submit" size="lg" loading={busy}>
@@ -68,6 +70,7 @@ function ContactForm({ member }: { member: boolean }) {
   const p = useText(lockerText);
   const account = useText(pagesText);
   const navigate = useNavigate();
+  const { start } = useCheckoutPaths();
   const draft = useDraft();
   const { book, saved, contact } = useSaved(member);
   const usual = saved.find((entry) => entry.is_default)?.address;
@@ -85,7 +88,7 @@ function ContactForm({ member }: { member: boolean }) {
     // What differs from the default stays as typed, else opening the step again would fill in the default's.
     save: async () =>
       setDraft({ email: email.trim(), savedId: undefined, save: undefined, address: contactOf(fields), ...((fields.recipient !== usual?.recipient || fields.phone !== usual?.phone) && { typed: fields }) }),
-    saved: () => void navigate('/checkout/review'),
+    saved: () => void navigate(`${start}/review`),
     refused: () => {},
   });
 
@@ -122,6 +125,7 @@ function AddressForm({ member }: { member: boolean }) {
   const x = useText(checkoutText);
   const account = useText(pagesText);
   const navigate = useNavigate();
+  const { start } = useCheckoutPaths();
   const draft = useDraft();
   const { book, saved, contact } = useSaved(member);
   // What was picked, else what was typed, else the default address.
@@ -142,7 +146,7 @@ function AddressForm({ member }: { member: boolean }) {
         savedId: picked?.id,
         address: picked ? picked.address : addressOf(typed),
       }),
-    saved: () => void navigate('/checkout/review'),
+    saved: () => void navigate(`${start}/review`),
     refused: () => {},
   });
 

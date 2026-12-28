@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { send, statusOf } from './account/api';
 import { session, useAccount } from './account/session';
 import type { AccountState } from './account/session';
+import { useRequestOrder } from './requestOrder';
 
 export const COMPANY_KEY = 'kovan-live-company';
 
@@ -147,9 +148,15 @@ export const companyLabel = ({ name, taxNumber }: Company, all: Company[]) => (a
 /** Whether the pages that order for a company are offered. */
 export const useMayOrder = () => useCompany().companies.length > 0;
 
+/** The checkout of a request is for the company of the request, whatever is chosen. */
 export function useCompany() {
   const { status, userId } = useAccount();
   const { owner, companies, read, chosen, notice } = useBuying();
+  const request = useRequestOrder();
+  if (request) {
+    const known = status === 'signedIn' && owner === userId;
+    return { companies: known ? companies : [], read, companyId: request.companyId, company: known ? companies.find(({ id }) => id === request.companyId) : undefined, unsure: !known };
+  }
   // A choice of an account that cannot be told now: nobody knows whose prices to show.
   if (status !== 'signedIn' || owner !== userId) return { companies: [], read: 'loading' as const, unsure: status === 'unreachable' && readKept() !== undefined };
   return { companies, read, notice, companyId: chosen, company: companies.find(({ id }) => id === chosen), unsure: false };

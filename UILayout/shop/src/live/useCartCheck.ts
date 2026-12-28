@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { applyCheck, CART_KEY, useCart } from './cart';
+import { applyCheck, CART_KEY } from './cart';
+import type { CartLine } from './cart';
 import { checkProducts } from './catalog';
 import type { ProductCheck } from './catalog';
 import { readWithOwnHold, useHolder } from './ownHold';
@@ -20,9 +21,9 @@ async function checkForCustomer(productIds: string[]): Promise<ProductCheck[]> {
   return value.map((check) => ({ ...check, available: check.available + held(check.productId) }));
 }
 
-/** Asks the server about the cart's products: on opening, when the products change, when an order of this customer starts or stops holding stock, when another tab writes the cart and when the page is shown again. */
-export function useCartCheck(): CartCheck {
-  const ids = useCart((s) => s.lines.map((line) => line.productId).sort().join('\n'));
+/** Asks the server about the cart's products: on opening, when the products change, when an order of this customer starts or stops holding stock, when another tab writes the cart and when the page is shown again. `stored`: these are the lines of the stored cart, which takes the answer over. */
+export function useCartCheck(lines: CartLine[], stored: boolean): CartCheck {
+  const ids = lines.map((line) => line.productId).sort().join('\n');
   const holder = useHolder();
   const [tick, setTick] = useState(0);
   const [state, setState] = useState<Omit<CartCheck, 'again' | 'forget'>>({ status: 'checking', asked: new Set(), answers: new Map(), lowered: {} });
@@ -34,7 +35,7 @@ export function useCartCheck(): CartCheck {
     checkForCustomer(asked).then(
       (checks) => {
         if (!live) return;
-        const lowered = applyCheck(checks);
+        const lowered = stored ? applyCheck(checks) : {};
         setState((before) => ({ status: 'done', asked: new Set(asked), answers: new Map(checks.map((c) => [c.productId, c])), lowered: { ...before.lowered, ...lowered } }));
       },
       () => live && setState((before) => ({ ...before, status: 'failed' })),
@@ -42,7 +43,7 @@ export function useCartCheck(): CartCheck {
     return () => {
       live = false;
     };
-  }, [ids, tick, holder]);
+  }, [ids, tick, holder, stored]);
   useEffect(() => {
     const shown = () => {
       if (document.visibilityState === 'visible') setTick((n) => n + 1);

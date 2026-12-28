@@ -12,6 +12,8 @@ import { COMPANY_OVER_LIMIT, companyPrice, problemOf } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
 import { companyText } from './companyText';
 import type { CartPrice, OrderLimit } from './quote';
+import { RequestNotice } from './RequestNotice';
+import { useRequestOrder } from './requestOrder';
 import type { Pricing } from './useCartPricing';
 import { lineName } from './useCartRows';
 import type { CartRows } from './useCartRows';
@@ -129,6 +131,7 @@ export function PublicPricesNote() {
 
 export function Problem({ problem, retry }: { problem: CompanyProblem; retry: () => void }) {
   const x = useText(companyText);
+  const request = useRequestOrder();
   const [title, body] = x.problem[problem];
   return (
     <Banner
@@ -139,7 +142,7 @@ export function Problem({ problem, retry }: { problem: CompanyProblem; retry: ()
           <Button variant="secondary" size="sm" onClick={retry}>
             {x.retry}
           </Button>
-          {(problem === 'notAllowed' || problem === 'unsupported') && <ForMe />}
+          {!request && (problem === 'notAllowed' || problem === 'unsupported') && <ForMe />}
         </div>
       }
     >
@@ -153,6 +156,7 @@ export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing
   const x = useText(companyText);
   const { lang } = useI18n();
   const overLimit = useOverLimit();
+  const request = useRequestOrder();
   const { problem, obstacle } = pricing;
   if (problem) {
     return (
@@ -165,7 +169,8 @@ export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing
       />
     );
   }
-  if (!obstacle) return null;
+  const notice = request && <RequestNotice pricing={pricing} refocus={refocus} />;
+  if (!obstacle || (notice && obstacle.reason === COMPANY_OVER_LIMIT)) return notice ?? null;
   if (obstacle.reason === COMPANY_OVER_LIMIT) {
     return (
       <Banner
@@ -191,9 +196,12 @@ export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing
   const names = cart.rows.filter((row) => obstacle.productIds.includes(row.line.productId)).map((row) => lineName(row.line, lang));
   const known = obstacle.reason === 'company_vat_unknown';
   return (
-    <Banner tone="warning" title={x.obstacle}>
-      {[known && names.length > 0 && x.obstacleLines(names.join('; ')), known && obstacle.delivery && x.obstacleDelivery].filter(Boolean).join(' ') || x.obstacleOther}
-    </Banner>
+    <>
+      {notice}
+      <Banner tone="warning" title={x.obstacle}>
+        {[known && names.length > 0 && x.obstacleLines(names.join('; ')), known && obstacle.delivery && x.obstacleDelivery].filter(Boolean).join(' ') || x.obstacleOther}
+      </Banner>
+    </>
   );
 }
 

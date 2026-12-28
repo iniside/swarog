@@ -17,14 +17,14 @@ export const mayStillBePaid = (order: LiveOrder) => {
 
 /**
  * Lets go of the attempt whose order is over: the same cart ordered again is a new order. What a paid
- * one bought leaves the cart first, its promo code too. Under the order's lock, so two tabs do it once.
+ * one bought leaves the cart first, its promo code too, unless it was a request, which is apart from the cart. Under the order's lock, so two tabs do it once.
  */
 export const settleOrder = async (order: LiveOrder): Promise<void> => {
   if (order.payable || readAttempt()?.orderId !== order.id) return;
   await browserLock(async () => {
     const attempt = readAttempt();
     if (attempt?.orderId !== order.id) return;
-    if (wasPaid(order)) takeFromCart(attempt.lines, attempt.code);
+    if (wasPaid(order) && attempt.requestId === undefined) takeFromCart(attempt.lines, attempt.code);
     forgetAttempt();
   }, 'kovan-order');
 };

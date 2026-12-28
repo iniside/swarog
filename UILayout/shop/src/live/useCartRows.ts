@@ -2,12 +2,15 @@ import { useRef } from 'react';
 import { MAX_QUANTITY, useCart } from './cart';
 import type { CartLine } from './cart';
 import { localized } from './family';
+import { useRequestOrder } from './requestOrder';
 import { useCartCheck } from './useCartCheck';
 
 export interface CartRow {
   line: CartLine;
   gone: boolean;
   soldOut: boolean;
+  /** What is in stock of a request's line that asks for more; a cart's quantity is lowered instead. */
+  short?: number;
   /** As the server answers it, else as the customer last saw it. */
   price: number;
   currency: string;
@@ -25,10 +28,12 @@ export const lineName = (line: Pick<CartLine, 'names' | 'name' | 'axes' | 'varia
 
 export const priceChanged = (row: CartRow) => row.was !== undefined && (row.was.price !== row.price || row.was.currency !== row.currency);
 
-/** The cart as the server sees it now, and what of it one order can take: the cart page and the checkout show the same. */
+/** The cart, or the request being ordered, as the server sees it now, and what of it one order can take: the cart page and the checkout show the same. */
 export function useCartRows() {
-  const lines = useCart((s) => s.lines);
-  const check = useCartCheck();
+  const stored = useCart((s) => s.lines);
+  const request = useRequestOrder();
+  const lines = request?.lines ?? stored;
+  const check = useCartCheck(lines, request === undefined);
   /** The price this page first drew for a line: what a change is measured from. */
   const seen = useRef(new Map<string, { price: number; currency: string }>());
 
@@ -41,6 +46,7 @@ export function useCartRows() {
       line,
       gone,
       soldOut,
+      ...(request && answer && !gone && !soldOut && answer.available < line.quantity && { short: answer.available }),
       price: answer?.price ?? line.price,
       currency: answer?.currency ?? line.currency,
       was: answer && !gone && !soldOut ? seen.current.get(line.productId) : undefined,
@@ -59,8 +65,8 @@ export function useCartRows() {
     counted,
     sum: counted.reduce((total, row) => total + row.price * row.line.quantity, 0),
     /** A line the order cannot take. */
-    blocked: counted.length < rows.length,
-    changed: rows.some((row) => row.gone || row.soldOut || priceChanged(row) || check.lowered[row.line.productId] !== undefined),
+    blocked: counted.length < rows.length || rows.some((row) => row.short !== undefined),
+    changed: rows.some((row) => row.gone || row.soldOut || row.short !== undefined || priceChanged(row) || check.lowered[row.line.productId] !== undefined),
     check,
     forget: (productId: string) => {
       seen.current.delete(productId);

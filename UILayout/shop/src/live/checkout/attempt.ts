@@ -24,6 +24,10 @@ export interface Attempt {
   price?: CartPrice;
   /** The company it was sent for, whose price is not kept here. */
   companyId?: string;
+  /** The request for approval whose contents these are; the cart then holds none of it. */
+  requestId?: string;
+  /** It was sent with that request's approval. */
+  approved?: boolean;
   /** When something was last sent for it. */
   at: number;
   /** Absent while the answer to the checkout is not known. */
@@ -57,6 +61,8 @@ function parse(stored: string | null): Attempt | undefined {
       (a.method === null || typeof a.method === 'string') &&
       optional(a.code, 'string') &&
       optional(a.companyId, 'string') &&
+      optional(a.requestId, 'string') &&
+      optional(a.approved, 'boolean') &&
       (a.price === undefined || isCartPrice(a.price)) &&
       typeof a.at === 'number' &&
       optional(a.orderId, 'string') &&
@@ -118,16 +124,31 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) useAttempt.setState({ attempt: readAttempt() });
 });
 
-/** The attempt is for exactly these lines, in any order, this method, this promo code and this company. */
-export const sameOrder = (attempt: Attempt, lines: OrderLine[], method: string | null | undefined, code: string | undefined, companyId: string | undefined) =>
-  attempt.method === method && attempt.code === code && attempt.companyId === companyId && attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));
+/** What an order is for. */
+export interface Ordered {
+  lines: OrderLine[];
+  method: string | null | undefined;
+  code: string | undefined;
+  companyId: string | undefined;
+  requestId: string | undefined;
+  /** Absent where either way is meant. */
+  approved?: boolean;
+}
+
+/** In any order. */
+export const sameLines = (attempt: Attempt, lines: OrderLine[]) =>
+  attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));
+
+/** The attempt is for exactly this. */
+export const sameOrder = (attempt: Attempt, { lines, method, code, companyId, requestId, approved = attempt.approved }: Ordered) =>
+  attempt.method === method && attempt.code === code && attempt.companyId === companyId && attempt.requestId === requestId && (attempt.approved ?? false) === (approved ?? false) && sameLines(attempt, lines);
 
 /** Its order, made or not known to be, may still hold stock: what it became is not looked at. */
 export const mayHold = (attempt: Attempt) => Date.now() - attempt.at < HOLD_MS;
 
 /** An earlier order the page neither goes on with nor can cancel, and that may still hold stock. */
-export const strayAttempt = (attempt: Attempt | undefined, userId: string, lines: OrderLine[], method: string | null | undefined, code: string | undefined, companyId: string | undefined) =>
-  attempt !== undefined && mayHold(attempt) && (attempt.userId !== userId || (!attempt.orderId && !sameOrder(attempt, lines, method, code, companyId)));
+export const strayAttempt = (attempt: Attempt | undefined, userId: string, ordered: Ordered) =>
+  attempt !== undefined && mayHold(attempt) && (attempt.userId !== userId || (!attempt.orderId && !sameOrder(attempt, ordered)));
 
 /** An older store or gateway passes over the company and makes a private order, which is not to be paid as the company's. Once it was sent on, it was checked. */
 export const companyIgnored = (attempt: Attempt, order: LiveOrder) => attempt.companyId !== undefined && !attempt.addressed && order.company?.id !== attempt.companyId;

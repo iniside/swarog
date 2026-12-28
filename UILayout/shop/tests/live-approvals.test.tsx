@@ -339,6 +339,32 @@ describe('one request', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('read anew while the question is open is not withdrawn, since the question was about the earlier one', async () => {
+    shop.requests = [request('r1')];
+    open(page('r1'));
+    await press('Change it');
+    shop.refuse = (url) => (url.endsWith('/revise') ? word('company_approval_changed') : refuse(503));
+    await press('Send the changed request');
+    await main().findByText('This request may be out of date');
+    await press('Leave it as it was');
+    let answer = () => {};
+    shop.refuse = undefined;
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/my-approvals/r1')) await new Promise<void>((done) => (answer = done));
+      return fetch(url, init);
+    });
+    await press('Try again');
+    await press('Withdraw it');
+    await screen.findByRole('dialog');
+    shop.requests = [request('r1', { state: 'approved', revision: 2 })];
+    await act(async () => answer());
+    await main().findByText('The request changed meanwhile, so nothing was done');
+    main().getByText('Approved');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(shop.made('/withdraw')).toEqual([]);
+  });
+
   it('is changed from its own lines and sent as the next version', async () => {
     app.useCart.setState({ lines: cart });
     shop.requests = [request('r1', { state: 'changes_wanted', note: 'Kitchen' }, [{ product_id: 'a', quantity: 10 }, { product_id: 'b', quantity: 4 }])];

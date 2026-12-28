@@ -79,6 +79,13 @@ export interface Obstacle {
   limit?: OrderLimit;
 }
 
+/** Whether a manager's approval counts for a cart; `reason` is the store's word when not, and `orderId` the order that used it. */
+export interface ApprovalFit {
+  fits: boolean;
+  reason?: string;
+  orderId?: string;
+}
+
 /** The most one order for a company may come to: net, with the delivery, in minor units. */
 export interface OrderLimit {
   amount: number;
@@ -121,7 +128,7 @@ export interface CodeRefusal {
 
 export type CartAnswer =
   /** With a `refusal` of the asked code the price is that without it. */
-  | { kind: 'price'; price: CartPrice; refusal?: CodeRefusal; obstacle?: Obstacle }
+  | { kind: 'price'; price: CartPrice; refusal?: CodeRefusal; obstacle?: Obstacle; approval?: ApprovalFit }
   /** The products are not on sale as they were asked: the cart has to be checked again. */
   | { kind: 'changed' };
 

@@ -289,7 +289,7 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 
 A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). The
 buyer sends, revises and withdraws a request, a manager decides, and the buyer then orders and pays what was approved like any other order. In the live shop
-the buyer sends and follows requests; ordering with an approval and deciding have no page yet.
+the buyer sends, follows and orders requests, and managers decide on the page of the request.
 
 | Call | Operation |
 |---|---|
@@ -325,6 +325,8 @@ the buyer sends and follows requests; ordering with an approval and deciding hav
     `_higher_total`. It does so also for a cart within the limit, so no other order is made unnoticed; without `approval_id` that cart is ordered as usual.
   - An order made with it names it in `approval_id`, also when it is under the limit, and the idempotency key names it too. One approval has one order at a
     time: the next one is possible once that is cancelled without a payment. A payment that comes after that goes to the operator (`paid_after_cancel`).
+  - The live shop orders a request on pages of its own, `#/checkout/request/{company_id}/{id}`, which take the lines from the request and leave the stored cart
+    as it is (`UILayout/shop/src/live/requestOrder.ts`). Other lines or another delivery there are ordered without `approval_id`, or asked about anew.
   - The checkout locks the products and then the request, a late payment locks the products too, so each sees what the other did.
 - **Who reads.** Managers and accountants read all requests of the company with `decision.decided_by`; everybody else gets `company_approvals_not_allowed` (403),
   whether the company exists or not.

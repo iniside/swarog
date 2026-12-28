@@ -3,12 +3,17 @@ import { Refused, send } from './account/api';
 import { loadCompanies } from './company';
 import type { OrderLine } from './orders';
 import { amount, fields, malformed, present, readLimit, refusalWord, vatOf } from './quote';
-import type { CartAnswer, OrderLimit } from './quote';
+import type { ApprovalFit, CartAnswer, OrderLimit } from './quote';
 
 /** The fixed words of `api/store`. */
 export const COMPANY_NOT_ALLOWED = 'company_not_allowed';
 export const COMPANY_NO_ANSWER = 'company_no_answer';
 export const COMPANY_OVER_LIMIT = 'company_over_limit';
+export const APPROVAL_USED = 'company_approval_used';
+export const APPROVAL_OTHER_LINES = 'company_approval_other_lines';
+export const APPROVAL_OTHER_DELIVERY = 'company_approval_other_delivery';
+/** No word of the store: an older one passes over the approval. */
+export const APPROVAL_UNSUPPORTED = 'company_approval_unsupported';
 
 /** The limit a checkout was refused for, from the refusal's message. */
 export function limitIn(message: string): OrderLimit | undefined {
@@ -70,19 +75,26 @@ export async function companyPrice(companyId: string, productId: string, as: str
   return price;
 }
 
-async function askQuote(companyId: string, lines: OrderLine[], method: string | undefined, as: string) {
-  const body = fields(await ask('/store/company/quote', { company_id: companyId, lines: lines.map(({ product_id, quantity }) => ({ product_id, quantity })), delivery_method: method }, as));
+async function askQuote(companyId: string, lines: OrderLine[], method: string | undefined, as: string, approvalId?: string) {
+  const body = fields(await ask('/store/company/quote', { company_id: companyId, lines: lines.map(({ product_id, quantity }) => ({ product_id, quantity })), delivery_method: method, approval_id: approvalId }, as));
   if (!Array.isArray(body.lines) || !Array.isArray(body.left_out)) throw malformed();
   const quoted = body.lines.map(fields);
   const whole = body.left_out.length === 0 && quoted.length === lines.length && lines.every((line, at) => quoted[at]!.product_id === line.product_id && quoted[at]!.quantity === line.quantity);
   return { body, quoted, leftOut: body.left_out as unknown[], whole };
 }
 
-/** `lines` are as for `quoteCart`. */
-export async function quoteForCompany(companyId: string, lines: (OrderLine & { price: number })[], currency: string, method: string | undefined, as: string): Promise<CartAnswer> {
-  const { body, quoted, whole } = await askQuote(companyId, lines, method, as);
+/** `lines` are as for `quoteCart`. With an `approvalId` the answer tells whether that approval counts for them. */
+export async function quoteForCompany(companyId: string, lines: (OrderLine & { price: number })[], currency: string, method: string | undefined, as: string, approvalId?: string): Promise<CartAnswer> {
+  const { body, quoted, whole } = await askQuote(companyId, lines, method, as, approvalId);
   if (!whole || body.currency !== currency || !lines.every((line, at) => quoted[at]!.public_price === line.price)) return { kind: 'changed' };
-  return toAnswer(body, quoted, lines, currency);
+  return { ...toAnswer(body, quoted, lines, currency), ...(approvalId !== undefined && { approval: approvalFit(body.approval) }) };
+}
+
+function approvalFit(value: unknown): ApprovalFit {
+  if (!present(value)) return { fits: false, reason: APPROVAL_UNSUPPORTED };
+  const { reason, order_id: orderId } = fields(value);
+  if (!present(reason)) return { fits: true };
+  return { fits: false, reason: String(reason), ...(typeof orderId === 'string' && { orderId }) };
 }
 
 /** The same for lines whose public prices the page does not know. `gone`: the ids of those the shop does not sell now. */

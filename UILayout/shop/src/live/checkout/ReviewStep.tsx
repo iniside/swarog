@@ -7,9 +7,10 @@ import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
+import { approvalText } from '../approvalText';
 import { dropCode } from '../cart';
 import { useNetGross, useOverLimit } from '../CompanyParts';
-import { COMPANY_OVER_LIMIT } from '../companyPrices';
+import { APPROVAL_UNSUPPORTED, APPROVAL_USED, COMPANY_OVER_LIMIT } from '../companyPrices';
 import { companyText } from '../companyText';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
@@ -18,6 +19,8 @@ import type { LockerWord } from '../lockers';
 import { getShipment, listPaymentProviders, lockerOf } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
 import type { CartPrice, OrderLimit } from '../quote';
+import { useApprovalReason } from '../RequestNotice';
+import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { inSetNotes, loweredNotes, setText } from '../setText';
 import { pieceOf } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
@@ -102,6 +105,11 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const money = (minor: number) => moneyIn(minor, currency);
   const both = useNetGross(currency);
   const overLimit = useOverLimit();
+  const approvalReason = useApprovalReason();
+  const a = useText(approvalText).order;
+  const { start, products } = useCheckoutPaths();
+  const requestId = useRequestOrder()?.id;
+  const approved = pricing.approval?.fits === true;
   const navigate = useNavigate();
   const { status, userId } = useAccount();
   const { attempt } = useAttempt();
@@ -151,6 +159,9 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   /** Only a manager's approval lets this cart be ordered. */
   const over = pricing.obstacle?.reason === COMPANY_OVER_LIMIT && price !== undefined && delivery !== undefined;
 
+  /** The approval made an order already, or cannot be used here now: this one is neither ordered nor asked about again. */
+  const shut = pricing.approval?.reason === APPROVAL_USED || (over && pricing.approval?.reason === APPROVAL_UNSUPPORTED);
+
   const lineAmount = (row: CartRow) => {
     const amounts = price?.company?.lines[row.line.productId];
     return amounts ? both(amounts.netTotal, amounts.total) : unpriced ? '—' : money(pieceOf(pricing, row).price * row.line.quantity);
@@ -168,7 +179,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     running.current = true;
     setBusy(true);
     setTold(undefined);
-    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, way: paying, companyId, ...(price && { price }) });
+    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, way: paying, companyId, ...(requestId !== undefined && { requestId, approved }), ...(price && { price }) });
     // The customer went elsewhere meanwhile; the order waits for them.
     if (!here.current) return;
     // A second tab may change the method meanwhile: from now on what is remembered says which one is open.
@@ -196,8 +207,9 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       setTold({ kind: outcome.word, total: '', orderId: outcome.id });
       return;
     }
-    const word = outcome.kind === 'refused' ? outcome.word : undefined;
-    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, limit: outcome.kind === 'refused' ? outcome.limit : undefined, price, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
+    const refusal = outcome.kind === 'refused' ? outcome.word : undefined;
+    const word = refusal === COMPANY_OVER_LIMIT && approved ? APPROVAL_UNSUPPORTED : refusal;
+    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, limit: outcome.kind === 'refused' && word === refusal ? outcome.limit : undefined, price, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
     if (outcome.kind === 'refused') {
       if (word === CODE_ALREADY_USED && code !== undefined) dropCode(code);
       cart.check.again();
@@ -239,7 +251,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     ...p.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
-  const known = told?.limit ? overLimit(told.limit, told.price) : Object.entries(y.refused).find(([name]) => name === told?.word)?.[1];
+  const known = told?.limit ? overLimit(told.limit, told.price) : (approvalReason(told?.word) ?? Object.entries(y.refused).find(([name]) => name === told?.word)?.[1]);
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
     <Button
       variant="secondary"
@@ -266,14 +278,14 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       case 'addressRefused':
       case 'addressNeeded':
       case 'locker_phone_needed':
-        return away('/checkout/address', x.toAddress);
+        return away(`${start}/address`, x.toAddress);
       case 'locker_code_needed':
       case 'unknown_locker':
-        return away('/checkout/delivery', p.choose);
+        return away(`${start}/delivery`, p.choose);
       case 'locker_code_not_allowed':
-        return away('/checkout/delivery', x.toDeliveryStep);
+        return away(`${start}/delivery`, x.toDeliveryStep);
       case 'no_locker_provider':
-        return away('/checkout/delivery', p.otherDelivery);
+        return away(`${start}/delivery`, p.otherDelivery);
       case 'companyIgnored':
         return (
           <div className="flex flex-wrap gap-2">
@@ -307,12 +319,12 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           </Banner>
         </div>
       )}
-      {!busy && strayAttempt(attempt, userId, linesOf(cart), method, code, companyId) && (
+      {!busy && strayAttempt(attempt, userId, { lines: linesOf(cart), method, code, companyId, requestId }) && (
         <Banner tone="info" title={x.stray}>
           {x.strayBody}
         </Banner>
       )}
-      <Part title={x.products} change={x.changeCart} to="/cart">
+      <Part title={x.products} change={requestId === undefined ? x.changeCart : a.change} to={products}>
         <ul className="flex flex-col gap-2">
           {cart.counted.map((row) => (
             <li key={row.line.productId} className="flex justify-between gap-4">
@@ -331,7 +343,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           ))}
         </ul>
       </Part>
-      <Part title={x.deliveryStep} change={toLocker ? p.changeLocker : x.changeDelivery} to="/checkout/delivery">
+      <Part title={x.deliveryStep} change={toLocker ? p.changeLocker : x.changeDelivery} to={`${start}/delivery`}>
         {cost !== undefined && (
           <p>
             {way ? `${localized(way.names, lang, way.key)}: ${cost}` : x.noCharge} {chosen && x.days(chosen.estimatedDays)}
@@ -347,13 +359,13 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
         )}
         {stale && (
           <div role="alert">
-            <Banner tone="warning" title={x.methodGone} action={<Link to="/checkout/delivery" className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toDeliveryStep}</Link>}>
+            <Banner tone="warning" title={x.methodGone} action={<Link to={`${start}/delivery`} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toDeliveryStep}</Link>}>
               {x.methodGoneBody}
             </Banner>
           </div>
         )}
       </Part>
-      <Part title={x.addressStep} change={toLocker ? p.changeContact : x.changeAddress} to={toLocker && !locker ? '/checkout/delivery' : '/checkout/address'}>
+      <Part title={x.addressStep} change={toLocker ? p.changeContact : x.changeAddress} to={toLocker && !locker ? `${start}/delivery` : `${start}/address`}>
         {address ? (
           <>
             <address className="not-italic">
@@ -374,7 +386,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           key={userId}
           companyId={companyId}
           userId={userId}
-          order={over ? { lines: linesOf(cart), method: method ?? null, total } : undefined}
+          order={over && !shut ? { lines: linesOf(cart), method: method ?? null, total } : undefined}
           ready={ready && pricing.status === 'ready'}
           sending={() => setTold(undefined)}
           again={() => {
@@ -383,14 +395,14 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           }}
         />
       )}
-      {!over && (
+      {!over && !shut && (
         <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">
           <h2 className="type-title">{x.payment}</h2>
           <PaymentChoice providers={providers} choice={choice} busy={busy} cancelling={cancelling} onPick={setPicked} onCancel={(held) => void abandon(held)} />
           {options.length > 0 && <p className="type-small text-muted">{x.paymentBody}</p>}
         </section>
       )}
-      {over ? null : status === 'off' ? (
+      {over || shut ? null : status === 'off' ? (
         <Banner tone="warning" title={x.noOrders}>
           {x.noOrdersBody}
         </Banner>

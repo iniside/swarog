@@ -62,8 +62,8 @@ export function Shell() {
         <RegisteredNotice />
         <WishNotice />
         <CompanyNotice />
-        {/* One key for every product address, and one for the account: moving within either must not remount the page and drop focus. */}
-        <PageBoundary key={pathname.startsWith('/product/') ? '/product' : pathname.startsWith('/account') ? '/account' : pathname}>
+        {/* One key for every product address, one for the account and one for the checkout of a request: moving within any of them must not remount the page and drop focus. */}
+        <PageBoundary key={pathname.startsWith('/product/') ? '/product' : pathname.startsWith('/account') ? '/account' : pathname.startsWith('/checkout/request/') ? '/checkout/request' : pathname}>
           <Outlet />
         </PageBoundary>
       </main>

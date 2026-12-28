@@ -52,6 +52,8 @@ export interface LiveOrder {
   net?: number;
   /** The company it was made for, as it was then; absent for a private order. */
   company?: { id: string; name: string; taxNumber: string; address: Pick<Address, 'line1' | 'line2' | 'postal_code' | 'city' | 'country'> };
+  /** The request for approval it was made with. */
+  approvalId?: string;
   /** The sum of the lines. */
   linesTotal: number;
   /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
@@ -157,6 +159,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(typeof company.id === 'string' && {
       company: { id: company.id, name: text(company.name), taxNumber: text(company.tax_number), address: { line1: text(seat.line1), line2: text(seat.line2), postal_code: text(seat.postal_code), city: text(seat.city), country: text(seat.country) } },
     }),
+    ...(typeof body.approval_id === 'string' && { approvalId: body.approval_id }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, net: amount(delivery.net_price), ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
     createdAt: made,
@@ -184,9 +187,9 @@ export const shopPrice = (line: LiveOrder['lines'][number]) => line.priceBeforeS
 
 const path = (id: string) => `/store/orders/${encodeURIComponent(id)}`;
 
-/** The same `key` with the same lines, method, code and company answers the same order, whatever `shownTotal` says. */
-export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null; code?: string; companyId?: string }, shownTotal: number, as: string) =>
-  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal, code: request.code, company_id: request.companyId }, as));
+/** The same `key` with the same lines, method, code, company and approval answers the same order, whatever `shownTotal` says. */
+export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null; code?: string; companyId?: string; requestId?: string; approved?: boolean }, shownTotal: number, as: string) =>
+  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal, code: request.code, company_id: request.companyId, approval_id: request.approved ? request.requestId : undefined }, as));
 
 /** Undefined: the user has no such order. */
 export async function getOrder(id: string, as?: string): Promise<LiveOrder | undefined> {
