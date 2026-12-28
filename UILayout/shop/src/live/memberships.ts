@@ -2,6 +2,7 @@
  * The companies the customer is in and as what (`api/companies`: `myMemberships`), and what each role may do on
  * the pages; the server decides. Kept in memory only, for the account that is signed in.
  */
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { send, statusOf } from './account/api';
 import { session, useAccount } from './account/session';
@@ -123,4 +124,18 @@ export function useMemberships(): Pick<State, 'items' | 'read'> {
   const { status, userId } = useAccount();
   const { owner, items, read } = useStored();
   return status === 'signedIn' && owner === userId ? { items, read } : { items: [], read: 'loading' };
+}
+
+/**
+ * The company if the customer oversees it. `waiting` only until the first answer, so a page is not taken away while
+ * the roles are read again; `unsure`: they were not told, and it may be overseen all the same.
+ */
+export function useOverseen(companyId: string | undefined): { company?: Membership; read: 'waiting' | 'unsure' | 'known' } {
+  const { items, read } = useMemberships();
+  const [answered, setAnswered] = useState(false);
+  const waits = read === 'idle' || read === 'loading';
+  useEffect(() => {
+    if (!waits) setAnswered(true);
+  }, [waits]);
+  return { company: items.find(({ id, role }) => id === companyId && oversees(role)), read: waits && !answered ? 'waiting' : read === 'ready' || read === 'absent' ? 'known' : 'unsure' };
 }

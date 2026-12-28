@@ -213,3 +213,6 @@ const pl: typeof en = {
 };
 
 export const approvalText = { en, pl };
+
+/** What the page of a request says differently to its buyer and to who oversees the company. */
+export type RequestWords = Pick<typeof en, 'bodies' | 'yourNote' | 'limitThen' | 'notHeld'>;

@@ -207,8 +207,9 @@ const ORDERS_PER_PAGE = 10;
 /** The user's orders, one page, newest first; an empty `next` says there is no other. */
 export const listOrders = (cursor: string, as: string) => orderPage('/store/orders/list', cursor, as, (item) => toOrder(item));
 
-export async function orderPage<T>(route: string, cursor: string, as: string, read: (item: unknown) => T): Promise<Page<T>> {
-  const { items, next_cursor: next } = fields(await send('POST', route, { cursor, limit: ORDERS_PER_PAGE }, as));
+/** `only` are the fields that narrow the list down. */
+export async function orderPage<T>(route: string, cursor: string, as: string, read: (item: unknown) => T, only: object = {}): Promise<Page<T>> {
+  const { items, next_cursor: next } = fields(await send('POST', route, { ...only, cursor, limit: ORDERS_PER_PAGE }, as));
   if (!Array.isArray(items) || typeof next !== 'string') throw new Refused(0);
   return { orders: items.map(read), next };
 }

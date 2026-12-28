@@ -85,3 +85,29 @@ export function serve({ families = {}, page, config = () => json({ api_key: 'bro
   });
   return calls;
 }
+
+export const netOf = (gross: number) => Math.round(gross / 1.23);
+export const SOON = '2026-12-30T10:00:00Z';
+
+/** A request as the store answers it: a piece is 9.00 gross, the delivery 15.00. */
+export const approval = (id: string, extra: Record<string, unknown> = {}, lines: { product_id: string; quantity: number }[] = [{ product_id: 'a', quantity: 10 }]) => {
+  const products = lines.reduce((sum, l) => sum + l.quantity * 900, 0);
+  return {
+    id,
+    company_id: 'c1',
+    user_id: 'ann',
+    state: 'waiting',
+    revision: 1,
+    currency: 'EUR',
+    lines: lines.map((l) => ({ ...l, title: `Knife ${l.product_id}`, unit_price: 900, net_price: netOf(900), net_total: netOf(900 * l.quantity) })),
+    products_total: products,
+    delivery: { key: 'courier', names: { en: 'Courier', pl: 'Kurier' }, price: 1500, net_price: netOf(1500) },
+    total: products + 1500,
+    net_total: netOf(products + 1500),
+    limit: { amount: 5000, currency: 'EUR' },
+    created_at: '2026-12-20T10:00:00Z',
+    asked_at: '2026-12-20T10:00:00Z',
+    expires_at: SOON,
+    ...extra,
+  };
+};

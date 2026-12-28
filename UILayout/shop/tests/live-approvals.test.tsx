@@ -2,36 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartLine } from '../src/live/cart';
-import { json, refuse } from './live-fixtures';
+import { approval as request, json, netOf, refuse, SOON } from './live-fixtures';
 
 type Lines = { product_id: string; quantity: number }[];
 type Body = Record<string, unknown> & { lines: Lines };
-const netOf = (gross: number) => Math.round(gross / 1.23);
 const word = (reason: string, status = 409) => refuse(status, `${reason}: words: with colons`);
-const SOON = '2026-12-30T10:00:00Z';
-
-/** A request as the store answers it: a piece is 9.00 gross, the delivery 15.00. */
-const request = (id: string, extra: Record<string, unknown> = {}, lines: Lines = [{ product_id: 'a', quantity: 10 }]) => {
-  const products = lines.reduce((sum, l) => sum + l.quantity * 900, 0);
-  return {
-    id,
-    company_id: 'c1',
-    user_id: 'ann',
-    state: 'waiting',
-    revision: 1,
-    currency: 'EUR',
-    lines: lines.map((l) => ({ ...l, title: `Knife ${l.product_id}`, unit_price: 900, net_price: netOf(900), net_total: netOf(900 * l.quantity) })),
-    products_total: products,
-    delivery: { key: 'courier', names: { en: 'Courier', pl: 'Kurier' }, price: 1500, net_price: netOf(1500) },
-    total: products + 1500,
-    net_total: netOf(products + 1500),
-    limit: { amount: 5000, currency: 'EUR' },
-    created_at: '2026-12-20T10:00:00Z',
-    asked_at: '2026-12-20T10:00:00Z',
-    expires_at: SOON,
-    ...extra,
-  };
-};
 
 /** The store as far as a buyer over the limit needs it. The keys of the requests are kept as it keeps them. */
 class Shop {
@@ -381,6 +356,30 @@ describe('one request', () => {
     main().getByText('Waiting for a manager');
     main().getByText(/^Version 2/);
     expect(app.useCart.getState().lines).toEqual(cart);
+  });
+
+  it('keeps the focus on the page while it is changed', async () => {
+    shop.requests = [request('r1', {}, [{ product_id: 'a', quantity: 10 }, { product_id: 'b', quantity: 4 }])];
+    open(page('r1'));
+    await press('Change it');
+    const title = await heading('Change the request');
+    expect(document.activeElement).toBe(title);
+    main().getByRole('button', { name: 'Remove: Knife b' }).focus();
+    await press('Remove: Knife b');
+    expect(document.activeElement).toBe(title);
+    await press('Leave it as it was');
+    expect(document.activeElement).toBe(await button('Change it'));
+  });
+
+  it('changed meanwhile and not read again does not say how it stands', async () => {
+    shop.requests = [request('r1')];
+    open(page('r1'));
+    await press('Withdraw it');
+    shop.refuse = (url) => (url.endsWith('/withdraw') ? word('company_approval_changed') : refuse(503));
+    await act(async () => void fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Withdraw it' })));
+    await main().findByText('The request changed meanwhile, so nothing was done');
+    main().getByText('This request may be out of date');
+    expect(main().queryByText('This is how it stands now.')).toBeNull();
   });
 
   it('decided while it was being changed is not sent, and shown as it stands', async () => {

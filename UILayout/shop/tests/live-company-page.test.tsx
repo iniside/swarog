@@ -273,12 +273,12 @@ describe('the ways on from the page of a company', () => {
     expect(JSON.parse(localStorage.getItem('kovan-live-company')!)).toEqual({ userId: 'ann', companyId: 'bolt' });
   });
 
-  it('do not lead an accountant to ordering, only to the orders', async () => {
+  it('do not lead an accountant to ordering, only to the requests and the orders', async () => {
     shop.user = 'cyd';
     await open();
     await row('Bob');
     const ways = within(screen.getByRole('navigation', { name: 'What you can do for the company' }));
-    expect(ways.queryByRole('link')).toBeNull();
+    expect(ways.getAllByRole('link').map((link) => link.textContent)).toEqual(['Requests for approval']);
     // This shop answers no orders of a company.
     await waitFor(() => expect(ways.queryByRole('button')).toBeNull());
     expect(screen.queryByText(/^When you go to order/)).toBeNull();

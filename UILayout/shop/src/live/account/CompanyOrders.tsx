@@ -20,16 +20,26 @@ import { useOrderPages } from '../useOrderPages';
 import { OrderList, orderTone, ProductNames } from './OrderList';
 import { useAccount } from './session';
 
-/** Who made an order, by the list of people; only a list read just now tells that somebody has left. */
-export function useMaker({ read, people }: PeopleRead) {
+/** What to call an account, by the list of people; only a list read just now tells that somebody has left. */
+export function useNameOf({ read, people }: PeopleRead) {
   const x = useText(companyOrdersText);
   const { unnamed } = useText(peopleText);
   const { userId } = useAccount();
   const labels = labelsOf(people, unnamed);
+  return (id: string) => {
+    const label = labels.get(id);
+    if (label !== undefined) return id === userId ? `${label} (${x.you})` : label;
+    return read === 'loading' ? undefined : read === 'ready' ? x.former : x.unread;
+  };
+}
+
+/** Who made an order. */
+export function useMaker(people: PeopleRead) {
+  const x = useText(companyOrdersText);
+  const nameOf = useNameOf(people);
   return (order: CompanyOrder) => {
-    const label = labels.get(order.userId);
-    if (label !== undefined) return x.by(order.userId === userId ? `${label} (${x.you})` : label);
-    return read === 'loading' ? undefined : x.by(read === 'ready' ? x.former : x.unread);
+    const name = nameOf(order.userId);
+    return name === undefined ? undefined : x.by(name);
   };
 }
 

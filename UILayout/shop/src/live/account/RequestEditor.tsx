@@ -1,5 +1,6 @@
 /** A new version of a request: its own products with other quantities or fewer of them, at the prices of now. */
 import { useEffect, useState } from 'react';
+import type { RefObject } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
@@ -33,9 +34,11 @@ interface RequestEditorProps {
   /** The request does not stand as it was seen. */
   onChanged: () => void;
   onClose: () => void;
+  /** Its heading, which takes the focus. */
+  title: RefObject<HTMLHeadingElement | null>;
 }
 
-export function RequestEditor({ companyId, request, onSent, onChanged, onClose }: RequestEditorProps) {
+export function RequestEditor({ companyId, request, onSent, onChanged, onClose, title }: RequestEditorProps) {
   const x = useText(approvalText);
   const y = useText(companyText);
   const { moneyIn } = useI18n();
@@ -93,15 +96,17 @@ export function RequestEditor({ companyId, request, onSent, onChanged, onClose }
   };
   return (
     <section aria-label={x.changeTitle} className="flex flex-col items-start gap-4 border-t border-line pt-4">
-      <h2 className="type-title">{x.changeTitle}</h2>
+      <h2 ref={title} tabIndex={-1} className="focus-ring rounded-sm type-title">
+        {x.changeTitle}
+      </h2>
       <p className="max-w-prose text-muted">{x.changeBody}</p>
       <NotSent problem={problem} />
       <ul className="flex w-full flex-col gap-4">
-        {rows.map(({ productId, title, typed }) => (
+        {rows.map(({ productId, title: name, typed }) => (
           <li key={productId} className="flex flex-wrap items-end justify-between gap-3">
             <span className="flex min-w-0 flex-col gap-1">
               <Input
-                label={x.quantityOf(title)}
+                label={x.quantityOf(name)}
                 inputMode="numeric"
                 autoComplete="off"
                 disabled={busy}
@@ -110,7 +115,17 @@ export function RequestEditor({ companyId, request, onSent, onChanged, onClose }
                 onChange={(event) => setRows((now) => now.map((row) => (row.productId === productId ? { ...row, typed: event.target.value } : row)))}
               />
             </span>
-            <Button variant="ghost" size="sm" disabled={busy || rows.length === 1} aria-label={x.removeOf(title)} onClick={() => setRows((now) => now.filter((row) => row.productId !== productId))}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || rows.length === 1}
+              aria-label={x.removeOf(name)}
+              onClick={() => {
+                setRows((now) => now.filter((row) => row.productId !== productId));
+                // The button goes with its row.
+                title.current?.focus();
+              }}
+            >
               {x.remove}
             </Button>
           </li>

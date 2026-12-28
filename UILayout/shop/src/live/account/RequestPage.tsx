@@ -1,5 +1,5 @@
 /** One request for approval as its buyer sees it, and what they can do about it now. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
@@ -9,12 +9,14 @@ import { useI18n, useText } from '../../i18n/core';
 import { approvalProblem, getApproval, REQUESTS_PAGE, revisable, withdrawable, withdrawApproval } from '../approvals';
 import type { Approval, ApprovalProblem } from '../approvals';
 import { approvalText } from '../approvalText';
+import type { RequestWords } from '../approvalText';
 import { checkoutText } from '../checkout/text';
 import { loadCompanies, useCompany } from '../company';
 import type { Company } from '../company';
 import { useNetGross } from '../CompanyParts';
 import { companyText } from '../companyText';
 import { localized } from '../family';
+import { loadMemberships } from '../memberships';
 import { orderText } from '../orderText';
 import { useMemberRead } from '../useMemberRead';
 import { CompanyLines } from './CompanyLines';
@@ -24,21 +26,36 @@ import { RequestEditor } from './RequestEditor';
 import { RequestState, Told } from './RequestParts';
 import { useAccount } from './session';
 
-export function RequestPage() {
+/** `unsure`: the roles did not load, so somebody who oversees the company may be here too. */
+export function RequestPage({ unsure }: { unsure: boolean }) {
   const x = useText(approvalText);
   const { userId } = useAccount();
   const { companyId = '', id = '' } = useParams();
   const { companies, read } = useCompany();
   const company = companies.find((one) => one.id === companyId);
-  if (company) return <Request key={`${userId} ${companyId} ${id}`} company={company} id={id} />;
-  if (read === 'failed') return <Failed retry={() => void loadCompanies()} />;
+  if (company) return <Request key={`${userId} ${companyId} ${id}`} company={company} id={id} unsure={unsure} />;
+  const again = () => {
+    void loadMemberships();
+    void loadCompanies();
+  };
+  if (read === 'failed' || (read === 'ready' && unsure)) return <Failed retry={again} />;
   return read === 'ready' ? <None /> : <Skeleton className="h-64 w-full" label={x.loading} />;
 }
 
-function Failed({ retry }: { retry: () => void }) {
+export function Failed({ retry }: { retry: () => void }) {
   const x = useText(approvalText);
   return (
     <Banner tone="danger" title={x.failed} action={<Button variant="secondary" onClick={retry}>{x.retry}</Button>}>
+      {x.failedBody}
+    </Banner>
+  );
+}
+
+/** The last read failed and an earlier one is shown. */
+export function Stale({ retry }: { retry: () => void }) {
+  const x = useText(approvalText);
+  return (
+    <Banner tone="warning" title={x.stale} action={<Button variant="secondary" onClick={retry}>{x.retry}</Button>}>
       {x.failedBody}
     </Banner>
   );
@@ -66,7 +83,7 @@ function None() {
 
 type Done = 'sent' | 'revised' | 'taken' | 'moved';
 
-function Request({ company, id }: { company: Company; id: string }) {
+export function Request({ company, id, unsure = false }: { company: Company; id: string; unsure?: boolean }) {
   const x = useText(approvalText);
   const { userId } = useAccount();
   const { state, pathname } = useLocation();
@@ -76,17 +93,26 @@ function Request({ company, id }: { company: Company; id: string }) {
   const [open, setOpen] = useState<'change' | 'withdraw'>();
   const load = useCallback(() => getApproval(company.id, id, userId), [company.id, id, userId]);
   const { read, data: request, reload, put } = useMemberRead(load);
+  const title = useRef<HTMLHeadingElement>(null);
+  const ways = useRef<HTMLDivElement>(null);
+  const left = useRef(false);
+  // The button pressed is gone with the change of the view.
+  useEffect(() => {
+    if (open === 'change') title.current?.focus();
+    else if (left.current) ways.current?.querySelector('button')?.focus();
+    left.current = false;
+  }, [open]);
   // A reload of the page does not tell it again.
   useEffect(() => {
     if (sent) void navigate(pathname, { replace: true, state: null });
   }, [sent, pathname, navigate]);
 
-  if (read === 'shut') return <None />;
+  if (read === 'shut') return unsure ? <Failed retry={() => void loadMemberships().then(reload)} /> : <None />;
   const told = {
     sent: [x.sent, x.sentBody],
     revised: [x.revised, x.revisedBody],
     taken: [x.taken, undefined],
-    moved: [x.moved, x.movedBody],
+    moved: [x.moved, read === 'ready' ? x.movedBody : undefined],
   }[done?.what ?? 'sent'];
   const answered = (what: Done) => (next: Approval) => {
     put(next);
@@ -107,17 +133,24 @@ function Request({ company, id }: { company: Company; id: string }) {
       </Told>
       {read === 'loading' && <Skeleton className="h-64 w-full" label={x.loading} />}
       {read === 'failed' && <Failed retry={() => void reload()} />}
-      {read === 'stale' && (
-        <Banner tone="warning" title={x.stale} action={<Button variant="secondary" onClick={() => void reload()}>{x.retry}</Button>}>
-          {x.failedBody}
-        </Banner>
-      )}
+      {read === 'stale' && <Stale retry={() => void reload()} />}
       {request && (
         <Shown request={request} company={company}>
           {open === 'change' && revisable(request.state) ? (
-            <RequestEditor key={request.revision} companyId={company.id} request={request} onSent={answered('revised')} onChanged={() => void moved()} onClose={() => setOpen(undefined)} />
+            <RequestEditor
+              key={request.revision}
+              companyId={company.id}
+              request={request}
+              onSent={answered('revised')}
+              onChanged={() => void moved()}
+              title={title}
+              onClose={() => {
+                left.current = true;
+                setOpen(undefined);
+              }}
+            />
           ) : (
-            <div className="flex flex-wrap gap-2">
+            <div ref={ways} className="flex flex-wrap gap-2">
               {revisable(request.state) && (
                 <Button
                   onClick={() => {
@@ -148,9 +181,20 @@ function Request({ company, id }: { company: Company; id: string }) {
   );
 }
 
-/** `children` are what can be done about it. */
-function Shown({ request, company, children }: { request: Approval; company: Company; children: ReactNode }) {
+interface ShownProps {
+  request: Approval;
+  company: Company;
+  /** For somebody else than the buyer. */
+  words?: RequestWords;
+  sentBy?: string;
+  decidedBy?: string;
+  /** What can be done about it. */
+  children: ReactNode;
+}
+
+export function Shown({ request, company, words, sentBy, decidedBy, children }: ShownProps) {
   const x = useText(approvalText);
+  const w = words ?? x;
   const o = useText(orderText);
   const c = useText(checkoutText);
   const y = useText(companyText);
@@ -165,20 +209,22 @@ function Shown({ request, company, children }: { request: Approval; company: Com
       <div className="flex flex-col items-start gap-2">
         <RequestState state={state} />
         <p>{y.listFor(company.name)}</p>
+        {sentBy && <p className="break-words">{sentBy}</p>}
         {revision > 1 && <p className="type-small text-muted">{[x.revision(revision), askedAt !== undefined && date(askedAt)].filter(Boolean).join(' · ')}</p>}
-        <p className="max-w-prose">{[x.bodies[state], until].filter(Boolean).join(' ')}</p>
+        <p className="max-w-prose">{[w.bodies[state], until].filter(Boolean).join(' ')}</p>
       </div>
       {decision && (
         <section aria-label={x.answer} className="flex flex-col gap-1">
           <h2 className="type-title">{x.answer}</h2>
           {decision.at !== undefined && <p className="type-small text-muted">{date(decision.at)}</p>}
+          {decidedBy && <p className="break-words type-small">{decidedBy}</p>}
           <p className="max-w-prose whitespace-pre-wrap break-words">{decision.comment ?? x.noComment}</p>
         </section>
       )}
       {children}
       {note && (
-        <section aria-label={x.yourNote} className="flex flex-col gap-1">
-          <h2 className="type-title">{x.yourNote}</h2>
+        <section aria-label={w.yourNote} className="flex flex-col gap-1">
+          <h2 className="type-title">{w.yourNote}</h2>
           <p className="max-w-prose whitespace-pre-wrap break-words">{note}</p>
         </section>
       )}
@@ -195,8 +241,8 @@ function Shown({ request, company, children }: { request: Approval; company: Com
         totalNote={c.vatIncluded(money(request.total - request.netTotal))}
       />
       <div className="flex max-w-prose flex-col gap-1 type-small text-muted">
-        {limit && <p>{x.limitThen(moneyIn(limit.amount, limit.currency))}</p>}
-        {withdrawable(state) && <p>{x.notHeld}</p>}
+        {limit && <p>{w.limitThen(moneyIn(limit.amount, limit.currency))}</p>}
+        {withdrawable(state) && <p>{w.notHeld}</p>}
       </div>
     </>
   );

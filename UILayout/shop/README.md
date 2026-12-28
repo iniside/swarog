@@ -80,7 +80,13 @@ An order over the buyer's limit is told in the cart and on the review page with 
 limit was lowered meanwhile says the same. In place of the payment the review page then offers to send the order to the managers with a note (`src/live/checkout/AskApproval.tsx`,
 `src/live/approvals.ts`); the note stays in the page only and the cart stays as it is. "Requests for approval" (`src/live/account/RequestsPage.tsx`, `/account/company/requests`) lists the buyer's own for
 the chosen company, and `/account/company/<company>/requests/<id>` (`src/live/account/RequestPage.tsx`) shows one with its state, the manager's answer, a withdrawal and a new
-version (`src/live/account/RequestEditor.tsx`: other quantities, fewer products, another note; the delivery stays). An approved request cannot be ordered there yet. The key needs
+version (`src/live/account/RequestEditor.tsx`: other quantities, fewer products, another note; the delivery stays). An approved request cannot be ordered there yet.
+Managers and accountants see everybody's requests: `/account/company/<company>/requests` (`src/live/account/CompanyRequests.tsx`), first those that wait, all with `?show=all`; for a manager "Requests for approval"
+shows the same list for the chosen company. The page of the company leads there and tells a manager how many wait; nothing else asks for that number. The address of one request serves both sides
+(`src/live/account/CompanyRequestPage.tsx`): the role picks the page, and a manager's own request opens as its buyer's. A manager approves, rejects or asks for changes in a dialog
+(`src/live/account/DecisionDialog.tsx`, `src/live/decisions.ts`); the last two need a comment, and a request that changed meanwhile is shown as it stands. That needs
+`store.companyApprovals`, `store.companyApproval`, `store.waitingCompanyApprovals`, `store.decideCompanyApproval` and `companies.companyPeople` for the names; a server or a key without them is told on the page.
+For a buyer the key needs
 `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval` and `store.withdrawCompanyApproval`. The review page tells that the managers and accountants of the company see the order.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 

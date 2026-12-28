@@ -21,6 +21,7 @@ import { priceTableText } from '../priceTableText';
 import { CompanyInvitations } from './CompanyInvitations';
 import { CompanyOrders } from './CompanyOrders';
 import { CompanyPeople } from './CompanyPeople';
+import { RequestsWay } from './CompanyRequests';
 import { useAccount } from './session';
 
 /** What a press did, or why it did nothing. */
@@ -121,13 +122,14 @@ function Ways({ company, orders }: { company: Membership; orders: HTMLElement | 
           [
             { to: '/account/company/bulk', label: byCode },
             { to: '/account/company/prices', label: prices },
-            { to: REQUESTS_PAGE, label: requests },
+            ...(oversees(company.role) ? [] : [{ to: REQUESTS_PAGE, label: requests }]),
           ].map(({ to, label }) => (
             // A press of the wheel opens a tab, which reads the choice from this browser, and is no click.
             <Link key={to} to={to} className={looks} onClick={choose} onAuxClick={(event) => event.button === 1 && choose()}>
               {label}
             </Link>
           ))}
+        {oversees(company.role) && <RequestsWay company={company} />}
         {orders ? (
           <Button variant="secondary" onClick={() => orders.focus()}>
             {ofCompany}

@@ -130,10 +130,7 @@ function History({ rows, title, emptyText }: { rows: Approval[]; title: string; 
 }
 
 function announceApproval(approval: Approval) {
-  const order = { approval_id: approval.id, buyer_id: approval.buyer_id, lines: approval.lines, total_net: approvalTotal(approval) };
   emit({ name: 'b2b.approval_recorded', plain: { en: 'Swarog recorded the manager’s approval', pl: 'Swarog zapisał akceptację kierownika' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], payload: { approval_id: approval.id, decision: 'approved' }, proposed: true });
-  emit({ name: 'erp.order_sent', plain: { en: 'Swarog sent the order to Odoo on the company account', pl: 'Swarog wysłał zamówienie do Odoo na konto firmy' }, source: 'swarog', destination: 'odoo', path: ['swarog', 'odoo'], payload: order, proposed: true });
-  emit({ name: 'erp.order_confirmed', plain: { en: 'Odoo confirmed the order and reserved the stock', pl: 'Odoo potwierdziło zamówienie i zarezerwowało towar' }, source: 'odoo', destination: 'swarog', path: ['odoo', 'swarog'], payload: { approval_id: approval.id, state: 'confirmed' }, proposed: true });
   emit({ name: 'notification.buyer_informed', plain: { en: 'The buyer got a message about the decision', pl: 'Kupujący dostał wiadomość o decyzji' }, source: 'swarog', destination: 'shop', path: ['swarog', 'shop'], payload: { to: approval.buyer_id, approval_id: approval.id }, proposed: true });
 }
 
@@ -141,20 +138,15 @@ function Manager({ rows }: { rows: Approval[] }) {
   const x = useText(b2bText).approvals;
   const y = useText(approvalsText);
   const hood = useSettings((s) => s.hood);
+  const { money } = useT();
   const toast = useToast();
   const name = useNames();
   const [busy, setBusy] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ kind: 'rejected' | 'changes_requested'; approval: Approval } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: Decision; approval: Approval } | null>(null);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | undefined>();
   const pending = rows.filter((a) => a.status === 'pending').sort((a, b) => b.created_at - a.created_at);
   const decided = rows.filter((a) => a.status !== 'pending');
-
-  const undo = (previous: Approval) => {
-    useB2b.setState((s) => ({ approvals: s.approvals.map((a) => (a.id === previous.id ? previous : a)) }));
-    emit({ name: 'b2b.approval_reopened', plain: { en: 'The manager undid the decision', pl: 'Kierownik cofnął decyzję' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], payload: { approval_id: previous.id }, proposed: true });
-    toast({ tone: 'info', title: y.undone });
-  };
 
   const decide = async (approval: Approval, status: Decision, text?: string) => {
     setBusy(approval.id);
@@ -164,7 +156,7 @@ function Manager({ rows }: { rows: Approval[] }) {
       if (status === 'approved') announceApproval(approval);
       else emit({ name: 'b2b.approval_recorded', plain: { en: 'Swarog recorded the manager’s decision', pl: 'Swarog zapisał decyzję kierownika' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], payload: { approval_id: approval.id, decision: status, comment: text }, proposed: true });
       const title = status === 'approved' ? x.approved(buyer) : status === 'rejected' ? x.rejected : x.asked;
-      toast({ tone: status === 'approved' ? 'success' : 'info', title, body: status === 'approved' ? x.approvedBody : undefined, actionLabel: y.undo, onAction: () => undo(approval) });
+      toast({ tone: status === 'approved' ? 'success' : 'info', title, body: status === 'approved' ? x.approvedBody : undefined });
       setDialog(null);
     } catch {
       toast({ tone: 'danger', title: x.failed });
@@ -173,7 +165,7 @@ function Manager({ rows }: { rows: Approval[] }) {
     }
   };
 
-  const open = (kind: 'rejected' | 'changes_requested', approval: Approval) => {
+  const open = (kind: Decision, approval: Approval) => {
     setComment('');
     setError(undefined);
     setDialog({ kind, approval });
@@ -181,13 +173,14 @@ function Manager({ rows }: { rows: Approval[] }) {
 
   const submit = () => {
     if (!dialog) return;
-    if (comment.trim() === '') {
+    if (dialog.kind !== 'approved' && comment.trim() === '') {
       setError(y.commentMissing);
       return;
     }
     void decide(dialog.approval, dialog.kind, comment);
   };
 
+  const confirm = dialog?.kind === 'approved' ? x.confirmApprove : dialog?.kind === 'rejected' ? x.confirmReject : x.confirmAsk;
   return (
     <div className="grid gap-8 lg:grid-cols-5">
       <section aria-labelledby="approvals-pending" className="flex flex-col gap-4 lg:col-span-3">
@@ -206,7 +199,7 @@ function Manager({ rows }: { rows: Approval[] }) {
                     mine={false}
                     actions={
                       <>
-                        <Button loading={busy === a.id} disabled={busy !== null} onClick={() => void decide(a, 'approved')}>
+                        <Button disabled={busy !== null} onClick={() => open('approved', a)}>
                           {x.approve}
                         </Button>
                         <Button variant="secondary" disabled={busy !== null} onClick={() => open('changes_requested', a)}>
@@ -230,7 +223,7 @@ function Manager({ rows }: { rows: Approval[] }) {
       <Modal
         open={dialog !== null}
         onClose={() => setDialog(null)}
-        title={dialog?.kind === 'rejected' ? x.confirmReject : x.confirmAsk}
+        title={confirm}
         closeLabel={y.close}
         footer={
           <div className="flex flex-wrap justify-end gap-2">
@@ -238,17 +231,19 @@ function Manager({ rows }: { rows: Approval[] }) {
               {y.cancel}
             </Button>
             <Button variant={dialog?.kind === 'rejected' ? 'danger' : 'primary'} loading={busy !== null} onClick={submit}>
-              {dialog?.kind === 'rejected' ? x.confirmReject : x.confirmAsk}
+              {confirm}
             </Button>
           </div>
         }
       >
+        {dialog?.kind === 'approved' && <p>{y.approveEffect(money(approvalTotal(dialog.approval)))}</p>}
+        <p className="font-semibold">{y.final}</p>
         <Textarea
           label={x.comment}
-          hint={x.commentNeeded}
+          hint={dialog?.kind === 'approved' ? y.commentOptional : x.commentNeeded}
           error={error}
           value={comment}
-          required
+          required={dialog?.kind !== 'approved'}
           onChange={(e) => {
             setComment(e.target.value);
             if (error) setError(undefined);

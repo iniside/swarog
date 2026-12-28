@@ -1,6 +1,7 @@
 const en = {
-  undo: 'Undo',
-  undone: 'Decision undone. The request waits again.',
+  final: 'You cannot undo this decision.',
+  approveEffect: (total: string) => `The buyer may then order exactly these products for at most ${total} net, within 7 days, and pays for the order. Nothing is reserved until then.`,
+  commentOptional: 'Optional. The buyer sees it.',
   cancel: 'Cancel',
   close: 'Close',
   commentMissing: 'Write a comment first.',
@@ -20,8 +21,9 @@ const en = {
 export type ApprovalsText = typeof en;
 
 const pl: ApprovalsText = {
-  undo: 'Cofnij',
-  undone: 'Decyzja cofnięta. Prośba znowu czeka.',
+  final: 'Tej decyzji nie można cofnąć.',
+  approveEffect: (total) => `Kupujący będzie mógł przez 7 dni zamówić dokładnie te produkty najwyżej za ${total} netto i sam za nie zapłaci. Do tego czasu nic nie jest zarezerwowane.`,
+  commentOptional: 'Nieobowiązkowy. Zobaczy go kupujący.',
   cancel: 'Anuluj',
   close: 'Zamknij',
   commentMissing: 'Najpierw wpisz komentarz.',

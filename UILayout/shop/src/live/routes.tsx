@@ -9,11 +9,12 @@ import { VerifyPage } from './account/VerifyPage';
 import { BulkOrderPage } from './account/BulkOrderPage';
 import { CompanyOrderPage } from './account/CompanyOrderPage';
 import { CompanyPage } from './account/CompanyPage';
+import { AnyRequestPage } from './account/CompanyRequestPage';
+import { CompanyRequestsPage } from './account/CompanyRequests';
 import { DeletePage } from './account/DeletePage';
 import { Goodbye } from './account/Goodbye';
 import { OrdersPage } from './account/OrdersPage';
 import { PasswordPage } from './account/PasswordPage';
-import { RequestPage } from './account/RequestPage';
 import { RequestsPage } from './account/RequestsPage';
 import { SessionsPage } from './account/SessionsPage';
 import { PriceTablePage } from './account/PriceTablePage';
@@ -65,7 +66,8 @@ export const routes: RouteObject[] = [
           { path: 'company/bulk', element: <BulkOrderPage /> },
           { path: 'company/prices', element: <PriceTablePage /> },
           { path: 'company/requests', element: <RequestsPage /> },
-          { path: 'company/:companyId/requests/:id', element: <RequestPage /> },
+          { path: 'company/:companyId/requests', element: <CompanyRequestsPage /> },
+          { path: 'company/:companyId/requests/:id', element: <AnyRequestPage /> },
           { path: 'company/:companyId/orders/:id', element: <CompanyOrderPage /> },
           { path: 'alerts', element: <AlertsPage /> },
           { path: 'profile', element: <ProfilePage /> },

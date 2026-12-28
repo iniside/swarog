@@ -17,6 +17,25 @@ export interface OrderPages<T> {
   retry: () => void;
 }
 
+/** The same with why the last read failed. Both functions have to stay the same between renders. */
+export function useProblemPages<T extends { id: string }, P>(load: (cursor: string) => Promise<Page<T>>, problemOf: (error: unknown) => P): { pages: OrderPages<T>; problem?: P } {
+  const [problem, setProblem] = useState<P>();
+  const told = useCallback(
+    async (cursor: string) => {
+      try {
+        const page = await load(cursor);
+        setProblem(undefined);
+        return page;
+      } catch (error) {
+        setProblem(() => problemOf(error));
+        throw error;
+      }
+    },
+    [load, problemOf],
+  );
+  return { pages: useOrderPages(told), problem };
+}
+
 /** The list starts over whenever `load` is another function. */
 export function useOrderPages<T extends { id: string }>(load: (cursor: string) => Promise<Page<T>>): OrderPages<T> {
   const [shown, setShown] = useState<Page<T>>();

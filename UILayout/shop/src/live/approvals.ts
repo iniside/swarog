@@ -34,6 +34,8 @@ export interface ApprovalLine {
 /** Everything but `id`, `state` and `createdAt` is of its last `revision`. Amounts are gross unless named net, and the totals have the delivery. */
 export interface Approval {
   id: string;
+  /** The buyer; they may have left the company since. */
+  userId: string;
   state: ApprovalState;
   revision: number;
   currency: string;
@@ -51,7 +53,7 @@ export interface Approval {
   /** Until when it waits, or an approval is good. */
   expiresAt?: number;
   /** What a manager said about this revision. */
-  decision?: { at?: number; comment?: string };
+  decision?: { at?: number; comment?: string; /** Told only to those who oversee the company. */ by?: string };
   /** The order made with it. */
   orderId?: string;
 }
@@ -64,7 +66,7 @@ function needed(value: unknown): string {
   return found;
 }
 
-function toApproval(value: unknown): Approval {
+export function toApproval(value: unknown): Approval {
   const body = fields(value);
   const state = STATES.find((name) => name === body.state);
   if (!state || !Array.isArray(body.lines)) throw malformed();
@@ -72,6 +74,7 @@ function toApproval(value: unknown): Approval {
   const decision = fields(body.decision);
   return {
     id: needed(body.id),
+    userId: needed(body.user_id),
     state,
     revision: amount(body.revision),
     currency: needed(body.currency),
@@ -92,7 +95,7 @@ function toApproval(value: unknown): Approval {
     createdAt: time(body.created_at),
     askedAt: time(body.asked_at),
     expiresAt: time(body.expires_at),
-    ...(present(body.decision) && { decision: { at: time(decision.decided_at), comment: text(decision.comment) } }),
+    ...(present(body.decision) && { decision: { at: time(decision.decided_at), comment: text(decision.comment), by: text(decision.decided_by) } }),
     orderId: text(body.order_id),
   };
 }
