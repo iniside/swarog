@@ -66,6 +66,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, accounts: SocketAddr, d
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
         .env("ACCOUNTS_EDGE_ADDR", accounts.to_string())
+        .env("COMPANIES_SHOP_BASE_URL", "https://shop.example/kovan/")
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -215,6 +216,27 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
     let refused = set_limit(ANN).await.unwrap_err();
     assert_eq!(refused.status, Status::Forbidden);
     assert!(refused.msg.starts_with(NOT_A_MANAGER), "{}", refused.msg);
+
+    let invite = async |by: &str| {
+        let (name, email, role) = ("Gus".into(), "gus@mail.example".into(), CompanyRole::Accountant);
+        let who = Identity::user(by);
+        let call = buyer.invite_person(who, company.clone(), Some(name), Some(email), Some(role), None, None);
+        call.await
+    };
+    assert_eq!(invite(ANN).await.unwrap_err().status, Status::Forbidden);
+    let made = invite(DAN)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+    let open = buyer.company_invitations(Identity::user(DAN), company.clone()).await;
+    let open = open.unwrap();
+    assert_eq!((open.items, open.can_invite), (vec![made.clone()], true));
+    let mailed = "SELECT payload->>'to' FROM asyncevents.events WHERE topic = 'mail.send_requested'";
+    let mailed: Vec<String> = sqlx::query_scalar(mailed).fetch_all(&pool).await.unwrap();
+    assert_eq!(mailed, ["gus@mail.example"]);
+    let withdrawn = buyer
+        .withdraw_invitation(Identity::user(DAN), company.clone(), made.id)
+        .await;
+    withdrawn.unwrap();
 
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());

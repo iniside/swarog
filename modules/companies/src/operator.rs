@@ -117,7 +117,7 @@ pub(crate) fn optional(field: &'static str, value: &str, cap: usize) -> Result<S
     Ok(value.to_owned())
 }
 
-fn required(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
+pub(crate) fn required(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
     let value = optional(field, value, cap)?;
     if value.is_empty() {
         return Err(refused(field, "is required"));
@@ -285,7 +285,8 @@ impl Service {
 
     /// Adds the account to the company as a buyer; false when it is in the company already, whose role then stays. An
     /// account `accounts` does not know and one that was deleted are both `NotFound`. An account in
-    /// `MAX_COMPANIES_PER_BUYER` companies and a company with `MAX_PEOPLE_PER_COMPANY` people are `Conflict`.
+    /// `MAX_COMPANIES_PER_BUYER` companies and a company with `MAX_PEOPLE_PER_COMPANY` people and open
+    /// invitations are `Conflict`.
     pub(crate) async fn add_buyer(&self, company_id: &str, user_id: &str) -> Result<bool, Error> {
         let company = uuid_key(company_id).ok_or_else(no_company)?;
         let user = uuid_key(user_id).ok_or_else(no_account)?;
@@ -293,7 +294,7 @@ impl Service {
         if !known.iter().any(|summary| summary.user_id == user) {
             return Err(no_account());
         }
-        let outcome: String = sqlx::query_scalar("SELECT companies.add_person($1, $2, 'buyer', NULL, $3, $4)")
+        let outcome: String = sqlx::query_scalar("SELECT companies.admit_person($1, $2, 'buyer', NULL, $3, $4)")
             .bind(company)
             .bind(user)
             .bind(MAX_COMPANIES_PER_BUYER)
@@ -310,9 +311,9 @@ impl Service {
                 "an account is in at most {MAX_COMPANIES_PER_BUYER} companies"
             ))),
             "company full" => Err(Error::conflict(format!(
-                "a company has at most {MAX_PEOPLE_PER_COMPANY} people"
+                "a company has at most {MAX_PEOPLE_PER_COMPANY} people and open invitations"
             ))),
-            other => Err(internal(format!("add_person answered {other:?}"))),
+            other => Err(internal(format!("admit_person answered {other:?}"))),
         }
     }
 

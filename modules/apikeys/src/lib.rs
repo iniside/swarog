@@ -159,7 +159,8 @@ webhooks.rotateSecret,webhooks.deliveries,webhooks.delivery,webhooks.redeliver";
 const DEV_STOREFRONT_POLICY: &str = "store.listProducts,store.getProduct,store.listFamilies,store.getFamily,\
 store.familyCards,store.listDeliveryMethods,store.checkProducts,store.quoteCart,store.listPaymentProviders,\
 companies.myCompanies,companies.myMemberships,companies.companyPeople,companies.setPersonRole,\
-companies.setPersonName,companies.setPersonLimit,companies.clearPersonLimit,companies.removePerson,store.companyPrices,store.quoteCompanyCart,\
+companies.setPersonName,companies.setPersonLimit,companies.clearPersonLimit,companies.removePerson,\
+companies.companyInvitations,companies.invitePerson,companies.withdrawInvitation,store.companyPrices,store.quoteCompanyCart,\
 store.companyOrders,store.companyOrder,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\

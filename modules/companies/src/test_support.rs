@@ -59,7 +59,7 @@ pub(crate) async fn companies(pool: &PgPool) -> (Arc<Service>, Arc<FakeAccounts>
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 8);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 11);
     (m.svc(), accounts)
 }
 
@@ -185,6 +185,38 @@ pub(crate) async fn someone_waits(holder: &mut PgConnection) {
     tokio::time::timeout(Duration::from_secs(30), wait)
         .await
         .expect("the other writer waits");
+}
+
+/// An empty database, its name and a pool over it, for tests that need every quota and event of it to be theirs. The
+/// caller ends with [`drop_database`].
+pub(crate) async fn own_database(shared: &PgPool) -> (String, PgPool) {
+    let database: String = sqlx::query_scalar("SELECT 'companies_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(shared)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database);
+    let own = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap();
+    (database, own)
+}
+
+/// No `FORCE`: it may not stop an autovacuum worker in the database, which the server itself does.
+pub(crate) async fn drop_database(shared: &PgPool, database: &str, own: PgPool) {
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(shared)
+        .await
+        .unwrap();
 }
 
 pub(crate) async fn uuid(pool: &PgPool) -> String {

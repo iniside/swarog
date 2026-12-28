@@ -22,6 +22,12 @@
 //!   (`companies.limits`), and `companies.set_person` deletes it when one becomes a manager.
 //! - `accountants`: the accounts that see a company and may not buy for it. An older process may add one of them as a
 //!   buyer; then the row of `buyers` counts (`companies.people`).
+//! - `invitations`: who was invited, by the digest of the token in the mail. One is open until it ends (`ended_at`,
+//!   `ended_as`) or runs out (`companies.open_invitations`), and at most one that has not ended is for an address of a
+//!   company. `invited_by` is the sender, who must still be a manager when it is accepted; `accepted_by` is the account
+//!   that did. Making and withdrawing one takes the lock of the company.
+//! - `mail_quotas`: how many invitations were made in a window, by the digest of an address, a company or the
+//!   installation (`companies.count_mail`). The row of the installation is the last lock of a transaction.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock with the deletion of its rows
 //!   and checked under that lock before one is added.
 //!
@@ -31,6 +37,9 @@
 //! `companies.people` decides who is in which company as what. Under the locks a writer counts by it the companies of
 //! an account (`companiesapi::MAX_COMPANIES_PER_BUYER`) and the people of a company
 //! (`companiesapi::MAX_PEOPLE_PER_COMPANY`); an older process counts only the rows of `buyers` of the account.
+//! A writer that adds a person calls `companies.admit_person`, which counts the open invitations as people.
+//! `companies.add_person` alone does not count them, so a process that calls it can bring a company over the cap by as
+//! many as are open.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
@@ -97,6 +106,32 @@ CREATE TABLE IF NOT EXISTS companies.accountants (
 	name       text        CHECK (octet_length(name) BETWEEN 1 AND 200),
 	added_at   timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT accountants_pkey PRIMARY KEY (company_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS companies.invitations (
+	id             text        CONSTRAINT invitations_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
+	company_id     text        NOT NULL REFERENCES companies.companies (id),
+	email          text        CHECK (octet_length(email) BETWEEN 1 AND 320),
+	name           text        CHECK (octet_length(name) BETWEEN 1 AND 200),
+	role           text        NOT NULL CHECK (role IN ('manager', 'buyer', 'accountant')),
+	limit_amount   bigint      CHECK (limit_amount > 0),
+	limit_currency text        CHECK (limit_currency ~ '^[A-Z]{3}$'),
+	invited_by     text        NOT NULL,
+	token_digest   bytea       NOT NULL CONSTRAINT invitations_token_key UNIQUE,
+	invited_at     timestamptz NOT NULL DEFAULT now(),
+	expires_at     timestamptz NOT NULL,
+	ended_at       timestamptz,
+	ended_as       text        CHECK (ended_as IN ('accepted', 'withdrawn', 'expired')),
+	accepted_by    text,
+	CHECK ((limit_amount IS NULL) = (limit_currency IS NULL)),
+	CHECK (limit_amount IS NULL OR role = 'buyer'),
+	CHECK ((ended_at IS NULL) = (ended_as IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS companies.mail_quotas (
+	key               bytea       CONSTRAINT mail_quotas_pkey PRIMARY KEY,
+	window_started_at timestamptz NOT NULL,
+	mails             integer     NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS companies.purged_users (
@@ -335,6 +370,104 @@ LANGUAGE sql VOLATILE AS $$
 	DELETE FROM companies.buyers WHERE user_id = p_user;
 	DELETE FROM companies.accountants WHERE user_id = p_user
 $$;
+
+-- The invitations that can still be accepted.
+CREATE OR REPLACE FUNCTION companies.open_invitations() RETURNS SETOF companies.invitations
+LANGUAGE sql STABLE AS $$
+	SELECT * FROM companies.invitations WHERE ended_at IS NULL AND expires_at > now()
+$$;
+
+-- companies.add_person with its answers; an open invitation takes the place of a person.
+CREATE OR REPLACE FUNCTION companies.admit_person(p_company text, p_user text, p_role text, p_name text,
+                                                  p_account_cap bigint, p_company_cap bigint) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM companies.lock_company(p_company);
+	RETURN companies.add_person(p_company, p_user, p_role, p_name, p_account_cap, p_company_cap
+		- (SELECT count(*) FROM companies.open_invitations() i WHERE i.company_id = p_company));
+END;
+$$;
+
+-- Counts one mail of p_what in a window that starts with its first one; false when p_limit are counted already.
+CREATE OR REPLACE FUNCTION companies.count_mail(p_what text, p_limit integer, p_window interval) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	INSERT INTO companies.mail_quotas AS q (key, window_started_at, mails)
+	VALUES (sha256(convert_to('companies.mail-quota.v1/' || p_what, 'UTF8')), now(), 1)
+	ON CONFLICT (key) DO UPDATE
+	   SET mails = CASE WHEN q.window_started_at <= now() - p_window THEN 1 ELSE q.mails + 1 END,
+	       window_started_at = CASE WHEN q.window_started_at <= now() - p_window THEN now()
+	                                ELSE q.window_started_at END
+	 WHERE q.mails < p_limit OR q.window_started_at <= now() - p_window;
+	RETURN FOUND;
+END;
+$$;
+
+-- Makes an invitation, or makes the open one to the address over. 'invited'; 'withheld' when the address was sent
+-- p_address_mails today: nothing is to be mailed then, an open invitation keeps its token and a new one has a token
+-- nobody gets; 'not manager', 'company full', or 'company mails' when the company made p_company_mails today. The
+-- caller ends the transaction without a commit after every answer but the first two.
+CREATE OR REPLACE FUNCTION companies.invite(p_company text, p_by text, p_email text, p_name text, p_role text,
+                                            p_amount bigint, p_currency text, p_digest bytea, p_days integer,
+                                            p_company_cap bigint, p_company_mails integer, p_address_mails integer,
+                                            OUT outcome text, OUT company_name text, OUT invitation_id text,
+                                            OUT made_at timestamptz, OUT runs_out_at timestamptz)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_mailed boolean;
+BEGIN
+	PERFORM companies.lock_company(p_company);
+	IF NOT companies.manages(p_company, p_by) THEN
+		outcome := 'not manager';
+		RETURN;
+	END IF;
+	SELECT i.id INTO invitation_id
+	  FROM companies.open_invitations() i WHERE i.company_id = p_company AND i.email = p_email;
+	IF invitation_id IS NULL
+	   AND (SELECT count(*) FROM companies.people() p WHERE p.company_id = p_company)
+	     + (SELECT count(*) FROM companies.open_invitations() i WHERE i.company_id = p_company) >= p_company_cap THEN
+		outcome := 'company full';
+		RETURN;
+	END IF;
+	IF NOT companies.count_mail('company/' || p_company, p_company_mails, interval '1 day') THEN
+		outcome := 'company mails';
+		RETURN;
+	END IF;
+	v_mailed := companies.count_mail('address/' || p_email, p_address_mails, interval '1 day');
+	outcome := CASE WHEN v_mailed THEN 'invited' ELSE 'withheld' END;
+	SELECT c.name INTO company_name FROM companies.companies c WHERE c.id = p_company;
+	made_at := now();
+	runs_out_at := now() + make_interval(days => p_days);
+	IF invitation_id IS NOT NULL THEN
+		UPDATE companies.invitations i
+		   SET name = p_name, role = p_role, limit_amount = p_amount, limit_currency = p_currency,
+		       invited_by = p_by, invited_at = made_at, expires_at = runs_out_at,
+		       token_digest = CASE WHEN v_mailed THEN p_digest ELSE i.token_digest END
+		 WHERE i.id = invitation_id;
+		RETURN;
+	END IF;
+	UPDATE companies.invitations i SET ended_at = i.expires_at, ended_as = 'expired'
+	 WHERE i.company_id = p_company AND i.email = p_email AND i.ended_at IS NULL;
+	INSERT INTO companies.invitations AS i (company_id, email, name, role, limit_amount, limit_currency, invited_by,
+	                                        token_digest, invited_at, expires_at)
+	VALUES (p_company, p_email, p_name, p_role, p_amount, p_currency, p_by, p_digest, made_at, runs_out_at)
+	RETURNING i.id INTO invitation_id;
+END;
+$$;
+
+-- 'withdrawn', 'no invitation' for one that is not open, or 'not manager'.
+CREATE OR REPLACE FUNCTION companies.withdraw_invitation(p_company text, p_invitation text, p_by text) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM companies.lock_company(p_company);
+	IF NOT companies.manages(p_company, p_by) THEN
+		RETURN 'not manager';
+	END IF;
+	UPDATE companies.invitations i SET ended_at = now(), ended_as = 'withdrawn'
+	 WHERE i.id = p_invitation AND i.company_id = p_company AND i.ended_at IS NULL AND i.expires_at > now();
+	RETURN CASE WHEN FOUND THEN 'withdrawn' ELSE 'no invitation' END;
+END;
+$$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
@@ -351,6 +484,10 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .index(
             "companies.accountants_user_idx",
             "CREATE INDEX accountants_user_idx ON companies.accountants (user_id)",
+        )
+        .index(
+            "companies.invitations_open_key",
+            "CREATE UNIQUE INDEX invitations_open_key ON companies.invitations (company_id, email) WHERE ended_at IS NULL",
         )
         .sql(FUNCTIONS_DDL)
 }

@@ -17,6 +17,8 @@ pub const MAX_COMPANY_CITY_BYTES: usize = 100;
 
 /// Byte cap on `Person::name`.
 pub const MAX_PERSON_NAME_BYTES: usize = 200;
+/// Byte cap on the address an invitation goes to.
+pub const MAX_INVITED_EMAIL_BYTES: usize = 320;
 /// Largest `OrderLimit::amount`.
 pub const MAX_ORDER_LIMIT: i64 = 1_000_000_000_000;
 
@@ -31,9 +33,20 @@ pub const NO_PERSON: &str = "no_person";
 /// The person is a manager or an accountant now. The status is `Status::Conflict`.
 pub const LIMIT_ONLY_FOR_BUYER: &str = "limit_only_for_buyer";
 
+/// The company has no such open invitation, or not any more. The status is `Status::NotFound`.
+pub const NO_INVITATION: &str = "no_invitation";
+/// The company has `MAX_PEOPLE_PER_COMPANY` people and open invitations. The status is `Status::Conflict`.
+pub const COMPANY_FULL: &str = "company_full";
+/// The company made as many invitations as it may in a day. The status is `Status::Conflict`.
+pub const TOO_MANY_INVITATIONS: &str = "too_many_invitations";
+/// The installation mailed as many invitations as it may in an hour; try again later. The status is `Status::Conflict`.
+pub const INVITATION_MAILS_SPENT: &str = "invitation_mails_spent";
+/// The installation does not know the address of its shop, so nobody can be invited. The status is `Status::Conflict`.
+pub const INVITATIONS_OFF: &str = "invitations_off";
+
 /// How many companies one account may be in, in all roles together, those that are off included.
 pub const MAX_COMPANIES_PER_BUYER: i64 = 50;
-/// How many people one company may have.
+/// How many people and open invitations one company may have together.
 pub const MAX_PEOPLE_PER_COMPANY: i64 = 200;
 
 /// The seat of a company. `line2` may be empty; `country` is an ISO 3166-1 alpha-2 code in uppercase.
@@ -141,10 +154,42 @@ pub struct CompanyPeople {
     pub items: Vec<Person>,
 }
 
+/// The language of a mail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailLanguage {
+    #[default]
+    En,
+    Pl,
+}
+
+/// An open invitation: nobody accepted or withdrew it and it has not run out. `invited_by` is the user id of the
+/// manager who sent it last; it lets nobody in once they are no manager. The times are RFC 3339 in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invitation {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub role: CompanyRole,
+    #[serde(default)]
+    pub order_limit: Option<OrderLimit>,
+    pub invited_by: String,
+    pub invited_at: String,
+    pub expires_at: String,
+}
+
+/// The open invitations of a company, the oldest first. Without `can_invite` this installation makes none
+/// ([`INVITATIONS_OFF`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyInvitations {
+    pub items: Vec<Invitation>,
+    pub can_invite: bool,
+}
+
 /// What a signed-in customer reads of the companies they are in, and what a manager changes there.
 ///
 /// A change is refused alike in every call that makes one: `Status::NotFound` for a company the caller is not in, one
-/// that is switched off and one that does not exist, and the words from [`NOT_A_MANAGER`] to [`LIMIT_ONLY_FOR_BUYER`].
+/// that is switched off and one that does not exist, and the words from [`NOT_A_MANAGER`] to [`INVITATIONS_OFF`].
 /// Whether the caller is a manager is decided with the change, so one who stopped being it changes nothing.
 #[rpc(prefix = "companies")]
 #[async_trait]
@@ -242,6 +287,59 @@ pub trait Buyer: Send + Sync {
         path_args(company_id = "id", user_id = "user_id")
     )]
     async fn remove_person(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error>;
+
+    /// The open invitations of a company, for its managers.
+    #[http(
+        verb = "GET",
+        path = "/companies/{id}/invitations",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "id")
+    )]
+    #[retry_safe]
+    async fn company_invitations(&self, identity: Identity, company_id: String) -> Result<CompanyInvitations, Error>;
+
+    /// Invites somebody by email and mails them a link, valid for 7 days and once, in `language`, English without one.
+    /// An open invitation to the same address is replaced and keeps its id.
+    ///
+    /// The answer is the same whether the address has an account, is in the company already, or was sent so many
+    /// invitations today, by any company, that this one is not mailed.
+    ///
+    /// A missing `name`, `email` or `role`, a name by the rules of [`Buyer::set_person_name`], a text that is no email
+    /// address and an `order_limit` for somebody who is no buyer are `Status::Invalid`.
+    #[http(
+        verb = "POST",
+        path = "/companies/{id}/invitations",
+        auth = "user",
+        success = 201,
+        path_args(company_id = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn invite_person(
+        &self,
+        identity: Identity,
+        company_id: String,
+        name: Option<String>,
+        email: Option<String>,
+        role: Option<CompanyRole>,
+        order_limit: Option<OrderLimit>,
+        language: Option<MailLanguage>,
+    ) -> Result<Invitation, Error>;
+
+    /// Ends an open invitation; its link lets nobody in from then on.
+    #[http(
+        verb = "DELETE",
+        path = "/companies/{id}/invitations/{invitation_id}",
+        auth = "user",
+        success = 204,
+        path_args(company_id = "id", invitation_id = "invitation_id")
+    )]
+    async fn withdraw_invitation(
+        &self,
+        identity: Identity,
+        company_id: String,
+        invitation_id: String,
+    ) -> Result<(), Error>;
 }
 
 /// The companies, for another module. WIRE-ONLY on purpose: no `#[http]`, so nobody can look companies up

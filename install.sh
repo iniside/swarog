@@ -74,6 +74,9 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       WISHES_ALERT_READ_SECONDS (optional, unset = 300) is the time between two reads of a product somebody
       waits for, WISHES_ALERT_DAYS (optional, unset = 365) how long an alert waits.
       WISHES_ALERT_MAILS=off holds these mails back, WISHES_ALERT_MAILS_PER_HOUR (optional, unset = 100) limits them.
+  - COMPANIES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting companies (optional): the shop's public
+      address. Set, the managers of a company can invite people by email; unset, they cannot.
+      COMPANIES_INVITATION_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - ERP_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting erp when ERP_PROVIDER=odoo, with
       ERP_ODOO_URL, ERP_ODOO_DATABASE and (for a private Odoo address) ERP_OUTBOUND_ALLOWLIST.
       Keep the KEK; a changed one strands the stored Odoo key.

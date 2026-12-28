@@ -8,7 +8,7 @@ publish = false
 [package.metadata.swarog]
 category = "economy"
 
-# The companies impl module: owns schema `companies` (companies, who may buy for them and purge tombstones). An impl
+# The companies impl module: owns schema `companies` (companies, their people and invitations and purge tombstones). An impl
 # crate — no OTHER module imports it.
 [dependencies]
 lifecycle = { workspace = true }
@@ -24,8 +24,21 @@ companiesrpc = { workspace = true }
 accountsapi = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
+# The command that mails an invitation.
+mailevents = { workspace = true }
+metrics = { workspace = true }
+prometheus = { workspace = true }
 # The characters a company's name and address may not hold.
 invisiblechars = { workspace = true }
+# The rule for the address of an invitation, the shop's public address, and how a mail writes a company's name.
+emailaddress = { workspace = true }
+shopaddress = { workspace = true }
+mailtext = { workspace = true }
+url = { workspace = true }
+# The token of an invitation and the digest it is stored as.
+rand = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 # The runtime of the conformance probes.
@@ -36,5 +49,6 @@ tracing = { workspace = true }
 [dev-dependencies]
 # The module subscribes to durable events, so a test context needs `bus::Transport`.
 asyncevents = { workspace = true }
+serde_json = { workspace = true }
 testdb = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

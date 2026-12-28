@@ -46,6 +46,8 @@ services:
       - WISHES_ALERT_DAYS
       - WISHES_ALERT_MAILS
       - WISHES_ALERT_MAILS_PER_HOUR
+      - COMPANIES_SHOP_BASE_URL=http://localhost:${SWAROG_HTTP_PORT:-8080}/kovan/
+      - COMPANIES_INVITATION_MAILS_PER_HOUR
     depends_on:
       admin-seed:
         condition: service_completed_successfully

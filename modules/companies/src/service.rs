@@ -2,18 +2,23 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
+use bus::Bus;
 use companiesapi::{
-    Buyer, Company, CompanyDirectory, CompanyName, CompanyPeople, CompanyRole, FoundCompany, Memberships, MyCompanies,
-    OrderLimit,
+    Buyer, Company, CompanyDirectory, CompanyInvitations, CompanyName, CompanyPeople, CompanyRole, FoundCompany,
+    Invitation, MailLanguage, Memberships, MyCompanies, OrderLimit,
 };
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 
+use crate::invitations::Asked;
+use crate::invite_mail::Inviting;
 use crate::manager::caller;
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) accounts: OnceLock<Arc<dyn Directory>>,
+    pub(crate) bus: OnceLock<Arc<Bus>>,
+    pub(crate) inviting: Inviting,
 }
 
 impl Service {
@@ -21,6 +26,8 @@ impl Service {
         Service {
             pool,
             accounts: OnceLock::new(),
+            bus: OnceLock::new(),
+            inviting: Inviting::default(),
         }
     }
 
@@ -28,6 +35,12 @@ impl Service {
         self.accounts
             .get()
             .ok_or_else(|| Error::internal("companies: the directory of accounts is not wired"))
+    }
+
+    pub(crate) fn bus(&self) -> Result<&Arc<Bus>, Error> {
+        self.bus
+            .get()
+            .ok_or_else(|| Error::internal("companies: the bus is not wired"))
     }
 }
 
@@ -88,6 +101,39 @@ impl Buyer for Service {
 
     async fn remove_person(&self, identity: Identity, company_id: String, user_id: String) -> Result<(), Error> {
         self.take_out(&company_id, &user_id, Some(caller(&identity)?)).await
+    }
+
+    async fn company_invitations(&self, identity: Identity, company_id: String) -> Result<CompanyInvitations, Error> {
+        self.read_invitations(caller(&identity)?, &company_id).await
+    }
+
+    async fn invite_person(
+        &self,
+        identity: Identity,
+        company_id: String,
+        name: Option<String>,
+        email: Option<String>,
+        role: Option<CompanyRole>,
+        order_limit: Option<OrderLimit>,
+        language: Option<MailLanguage>,
+    ) -> Result<Invitation, Error> {
+        let asked = Asked {
+            name,
+            email,
+            role,
+            order_limit,
+            language,
+        };
+        self.invite(caller(&identity)?, &company_id, asked).await
+    }
+
+    async fn withdraw_invitation(
+        &self,
+        identity: Identity,
+        company_id: String,
+        invitation_id: String,
+    ) -> Result<(), Error> {
+        self.withdraw(caller(&identity)?, &company_id, &invitation_id).await
     }
 }
 

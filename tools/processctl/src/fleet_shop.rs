@@ -1,6 +1,6 @@
 //! The `ACCOUNTS_SHOP_*` settings a fleet gives accounts for the shop's session routes, which exist
-//! only where they are set, the shop's address that turns on the order mail of shipping and the alerts of wishes, and
-//! the source of parcel lockers.
+//! only where they are set, the shop's address that turns on the order mail of shipping, the alerts of wishes and the
+//! invitations of companies, and the source of parcel lockers.
 
 use std::collections::BTreeMap;
 
@@ -50,10 +50,18 @@ pub(crate) const DEV_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_B
 /// The shop the alerts of the split `Proof` wishes-svc link to; no process of that fleet serves it.
 pub(crate) const PROOF_ALERTS_ENV: (&str, &str) = (crate::fleet_env::WISHES_SHOP_BASE_URL_ENV, PROOF_ORDER_MAIL_ENV.1);
 
+/// The shop the invitations of a local monolith link to: the one it serves itself.
+pub(crate) const DEV_INVITATIONS_ENV: (&str, &str) =
+    (crate::fleet_env::COMPANIES_SHOP_BASE_URL_ENV, DEV_ORDER_MAIL_ENV.1);
+
+/// The shop the invitations of the split `Proof` companies-svc link to; no process of that fleet serves it.
+pub(crate) const PROOF_INVITATIONS_ENV: (&str, &str) =
+    (crate::fleet_env::COMPANIES_SHOP_BASE_URL_ENV, PROOF_ORDER_MAIL_ENV.1);
+
 /// Where the shipping of every fleet has its parcel lockers from (`shipping::points::PROVIDER_ENV`): invented ones.
 pub(crate) const POINTS_PROVIDER_ENV: (&str, &str) = ("SHIPPING_POINTS_PROVIDER", "fake");
 
-/// Drops every shop key of accounts, shipping and wishes and the alert settings, by prefix, the days to ask for a return and the smallest
+/// Drops every shop key of accounts, shipping, wishes and companies and the alert and invitation settings, by prefix, the days to ask for a return and the smallest
 /// total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
     env.retain(|key, _| {
@@ -61,6 +69,8 @@ pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
             && !key.starts_with("SHIPPING_SHOP_")
             && !key.starts_with("WISHES_SHOP_")
             && !key.starts_with("WISHES_ALERT_")
+            && !key.starts_with("COMPANIES_SHOP_")
+            && !key.starts_with("COMPANIES_INVITATION_")
             && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
             && key.as_str() != crate::fleet_env::STORE_SMALLEST_PAYABLE_ENV
     });

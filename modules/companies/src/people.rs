@@ -46,7 +46,7 @@ struct PersonRow {
     limit: LimitRow,
 }
 
-fn role(text: &str) -> Result<CompanyRole, Error> {
+pub(crate) fn role(text: &str) -> Result<CompanyRole, Error> {
     match text {
         "manager" => Ok(CompanyRole::Manager),
         "buyer" => Ok(CompanyRole::Buyer),

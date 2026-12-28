@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
-use companiesapi::{Buyer, CompanyAddress, CompanyDirectory};
+use companiesapi::{Buyer, CompanyAddress, CompanyDirectory, CompanyRole};
 use controlplane::{InvokeCall, Provider};
 use opsapi::{Error, Identity, Status};
 
@@ -41,13 +41,16 @@ fn dead_service() -> Service {
     Service::new(pool)
 }
 
-fn invalid<T>(call: impl std::future::Future<Output = Result<T, Error>>) -> bool {
-    let answer = tokio::runtime::Builder::new_current_thread()
+fn run<T>(call: impl std::future::Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("current-thread runtime")
-        .block_on(call);
-    matches!(answer, Err(e) if e.status == Status::Invalid)
+        .block_on(call)
+}
+
+fn invalid<T>(call: impl std::future::Future<Output = Result<T, Error>>) -> bool {
+    matches!(run(call), Err(e) if e.status == Status::Invalid)
 }
 
 /// Whether a draft with `set` applied to an accepted one is refused.
@@ -102,6 +105,29 @@ pub fn conformance_person_name_rejected(len: usize) -> bool {
     let (who, id) = (Identity::user(PROBE_ID), PROBE_ID.to_string());
     let name = "a".repeat(len);
     invalid(async move { dead_service().set_person_name(who, id.clone(), id, Some(name)).await })
+}
+
+fn invite_refusal(name: String, email: String) -> Option<Error> {
+    let who = Identity::user(PROBE_ID);
+    let call = async move {
+        let role = Some(CompanyRole::Buyer);
+        dead_service()
+            .invite_person(who, PROBE_ID.into(), Some(name), Some(email), role, None, None)
+            .await
+    };
+    run(call).err()
+}
+
+#[doc(hidden)]
+pub fn conformance_invited_name_rejected(len: usize) -> bool {
+    invite_refusal("a".repeat(len), "a@shop.example".into()).is_some_and(|e| e.status == Status::Invalid)
+}
+
+/// Whether the cap itself refuses the address; one of the cap's length is refused for its shape.
+#[doc(hidden)]
+pub fn conformance_invited_email_rejected(len: usize) -> bool {
+    invite_refusal("a".into(), "a".repeat(len))
+        .is_some_and(|e| e.status == Status::Invalid && e.msg.contains("must be at most"))
 }
 
 #[doc(hidden)]

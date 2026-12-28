@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::na;
 use crate::input_inventory::{Exposure, InputKey};
-use crate::model::{CapCase, Convention, Entry, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
+use crate::model::{CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
 
 const ID_RATIONALE: &str = "an opaque uuid: companies::service::uuid_key admits only the 36-byte hyphenated hex shape and the op answers Ok(None), as for a company the user may not buy for, for anything else before any statement; a bound parameter, never stored or echoed";
 
@@ -21,6 +21,14 @@ const ROLE_RATIONALE: &str = "a closed vocabulary, not free text: serde admits o
 const CURRENCY_RATIONALE: &str = "a fixed shape: companies::manager::check_limit admits only three ASCII uppercase letters and the op answers Invalid, without repeating the text, for anything else before any statement";
 
 const NAME_BASIS: &str = "companies::manager::check_name trims the name and refuses one over companiesapi::MAX_PERSON_NAME_BYTES as the first statement of Service::set_person, before any SQL. The \"companies person name\" CapCase drives Buyer::set_person_name ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
+const INVITATION_ID_RATIONALE: &str = "an opaque uuid: companies::invitations::withdraw admits only what companies::service::uuid_key does and answers NotFound, as for an invitation that is not open, for anything else before any statement; a bound parameter, never stored or echoed";
+
+const LANGUAGE_RATIONALE: &str = "a closed vocabulary, not free text: serde admits only the variants of companiesapi::MailLanguage and the op answers Invalid for anything else before any statement; never stored, it only picks the text of the mail";
+
+const INVITED_NAME_BASIS: &str = "companies::invitations::check trims the name and refuses one over companiesapi::MAX_PERSON_NAME_BYTES as the first statement of Service::invite, before any SQL. The \"companies invited name\" CapCase drives Buyer::invite_person ITSELF on a service without a shop's address, so at the cap it answers Conflict and over it Invalid";
+
+const INVITED_EMAIL_BASIS: &str = "companies::invitations::check caps the trimmed address at companiesapi::MAX_INVITED_EMAIL_BYTES before any SQL. emailaddress::is_email, after the cap, admits at most 318 bytes, so it refuses an address of the cap's length too: the \"companies invited email\" CapCase drives Buyer::invite_person ITSELF and counts only the cap's own refusal, which is given over the cap and not at it";
 
 /// The input policy of the companies operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
@@ -45,6 +53,14 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         cap: companiesapi::MAX_PERSON_NAME_BYTES,
         basis: NAME_BASIS,
     };
+    let invited_name = InputPolicy::Validated {
+        cap: companiesapi::MAX_PERSON_NAME_BYTES,
+        basis: INVITED_NAME_BASIS,
+    };
+    let invited_email = InputPolicy::Validated {
+        cap: companiesapi::MAX_INVITED_EMAIL_BYTES,
+        basis: INVITED_EMAIL_BASIS,
+    };
     let ids = InputKey {
         wire_method: "companies.companyNames".to_owned(),
         wire_field_name: "company_ids".to_owned(),
@@ -61,10 +77,35 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         row("companies.companyRole", "company_id", ID_RATIONALE),
         row("companies.companyRole", "user_id", ID_RATIONALE),
         (ids, ids_policy),
+        external(
+            "companies.companyInvitations",
+            "company_id",
+            opaque(PEOPLE_ID_RATIONALE),
+        ),
         external("companies.companyPeople", "company_id", opaque(PEOPLE_ID_RATIONALE)),
+        external("companies.invitePerson", "company_id", opaque(PEOPLE_ID_RATIONALE)),
+        external("companies.invitePerson", "email", invited_email),
+        external("companies.invitePerson", "language", opaque(LANGUAGE_RATIONALE)),
+        external("companies.invitePerson", "name", invited_name),
+        external(
+            "companies.invitePerson",
+            "order_limit.currency",
+            opaque(CURRENCY_RATIONALE),
+        ),
+        external("companies.invitePerson", "role", opaque(ROLE_RATIONALE)),
         external("companies.setPersonLimit", "limit.currency", opaque(CURRENCY_RATIONALE)),
         external("companies.setPersonName", "name", name_policy),
         external("companies.setPersonRole", "role", opaque(ROLE_RATIONALE)),
+        external(
+            "companies.withdrawInvitation",
+            "company_id",
+            opaque(PEOPLE_ID_RATIONALE),
+        ),
+        external(
+            "companies.withdrawInvitation",
+            "invitation_id",
+            opaque(INVITATION_ID_RATIONALE),
+        ),
     ];
     for method in [
         "companies.clearPersonLimit",
@@ -91,7 +132,21 @@ pub(crate) fn entry() -> Entry {
     Entry {
         module: "companies",
         stances: vec![
-            (Convention::EnvValidation, na("companies reads no environment variable")),
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "COMPANIES_SHOP_BASE_URL",
+                        bad_value: "shop.example/kovan/",
+                        expect: "invalid COMPANIES_SHOP_BASE_URL: must be an absolute http or https URL",
+                    },
+                    EnvCase {
+                        var: "COMPANIES_INVITATION_MAILS_PER_HOUR",
+                        bad_value: "0",
+                        expect: "invalid COMPANIES_INVITATION_MAILS_PER_HOUR",
+                    },
+                ])),
+            ),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(vec![
@@ -112,6 +167,24 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("companies.setPersonName", "name")],
                         probe: Arc::new(companies::conformance::conformance_person_name_rejected),
+                    },
+                    CapCase {
+                        name: "companies invited name",
+                        cap: companiesapi::MAX_PERSON_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("companies.invitePerson", "name")],
+                        probe: Arc::new(companies::conformance::conformance_invited_name_rejected),
+                    },
+                    CapCase {
+                        name: "companies invited email",
+                        cap: companiesapi::MAX_INVITED_EMAIL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("companies.invitePerson", "email")],
+                        probe: Arc::new(companies::conformance::conformance_invited_email_rejected),
                     },
                     CapCase {
                         name: "companies form name",

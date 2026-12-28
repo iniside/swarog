@@ -2,16 +2,17 @@
 //! with no manager in `by`. The functions of `schema` check the caller under the locks, so nothing is asked before.
 
 use companiesapi::{
-    CompanyRole, OrderLimit, LIMIT_ONLY_FOR_BUYER, MAX_ORDER_LIMIT, MAX_PERSON_NAME_BYTES, NOT_A_MANAGER, NO_PERSON,
-    OWN_PERSON,
+    CompanyRole, OrderLimit, COMPANY_FULL, LIMIT_ONLY_FOR_BUYER, MAX_ORDER_LIMIT, MAX_PEOPLE_PER_COMPANY,
+    MAX_PERSON_NAME_BYTES, NOT_A_MANAGER, NO_PERSON, OWN_PERSON, TOO_MANY_INVITATIONS,
 };
 use opsapi::{Error, Identity};
 
+use crate::invitations::{no_invitation, COMPANY_MAILS_PER_DAY};
 use crate::operator::optional;
 use crate::people::no_company;
 use crate::service::{internal, uuid_key, Service};
 
-fn role_text(role: CompanyRole) -> &'static str {
+pub(crate) fn role_text(role: CompanyRole) -> &'static str {
     match role {
         CompanyRole::Manager => "manager",
         CompanyRole::Buyer => "buyer",
@@ -111,21 +112,32 @@ impl Service {
     async fn told(&self, outcome: &str, company: &str, by: Option<&str>) -> Result<(), Error> {
         match outcome {
             "changed" | "same" | "removed" => Ok(()),
-            "no person" => Err(no_person()),
-            "self" => Err(Error::forbidden(format!(
-                "{OWN_PERSON}: nobody changes or removes themselves"
-            ))),
-            "not buyer" => Err(Error::conflict(format!(
-                "{LIMIT_ONLY_FOR_BUYER}: only a buyer has a limit"
-            ))),
+            refused => Err(self.refusal(refused, company, by).await),
+        }
+    }
+
+    /// The error for an outcome that changed nothing.
+    pub(crate) async fn refusal(&self, outcome: &str, company: &str, by: Option<&str>) -> Error {
+        match outcome {
+            "no person" => no_person(),
+            "self" => Error::forbidden(format!("{OWN_PERSON}: nobody changes or removes themselves")),
+            "not buyer" => Error::conflict(format!("{LIMIT_ONLY_FOR_BUYER}: only a buyer has a limit")),
+            "no invitation" => no_invitation(),
+            "company full" => Error::conflict(format!(
+                "{COMPANY_FULL}: a company has at most {MAX_PEOPLE_PER_COMPANY} people and open invitations"
+            )),
+            "company mails" => Error::conflict(format!(
+                "{TOO_MANY_INVITATIONS}: a company makes at most {COMPANY_MAILS_PER_DAY} invitations a day"
+            )),
             // Somebody outside the company is not told that it exists.
-            "not manager" => match self.find_role(by.unwrap_or_default(), company).await? {
-                Some(_) => Err(Error::forbidden(format!(
+            "not manager" => match self.find_role(by.unwrap_or_default(), company).await {
+                Ok(Some(_)) => Error::forbidden(format!(
                     "{NOT_A_MANAGER}: only a manager changes the people of the company"
-                ))),
-                None => Err(no_company()),
+                )),
+                Ok(None) => no_company(),
+                Err(e) => e,
             },
-            other => Err(internal(format!("a change of a person answered {other:?}"))),
+            other => internal(format!("a change of the people answered {other:?}")),
         }
     }
 }

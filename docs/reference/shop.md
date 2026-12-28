@@ -18,7 +18,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
-| `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the people in them: managers, buyers and accountants, one role per person and company, at most 50 companies per account and 200 people per company. An accountant may not buy. A deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. `store` asks it who may buy for a company (**The prices of a company**). The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) and [the one about people](../plans/2026-12-28-1710-company-people-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for; `GET /companies/memberships`, every company they are in with their role; `GET /companies/{id}/people`, for its managers and accountants; a manager's changes under **The people of a company**), `CompanyDirectory` (wire-only: may this user buy for this company and up to which limit, their role in it, the company with this number, and names and numbers by ids) |
+| `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the people in them: managers, buyers and accountants, one role per person and company, at most 50 companies per account and 200 people and open invitations per company. An accountant may not buy. A deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. `store` asks it who may buy for a company (**The prices of a company**). The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) and [the one about people](../plans/2026-12-28-1710-company-people-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for; `GET /companies/memberships`, every company they are in with their role; `GET /companies/{id}/people`, for its managers and accountants; a manager's changes and invitations under **The people of a company**), `CompanyDirectory` (wire-only: may this user buy for this company and up to which limit, their role in it, the company with this number, and names and numbers by ids) |
 | `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed`, `PriceLists`, `Orders` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
@@ -29,7 +29,7 @@ The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions`
 stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
 `profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `notifications` (the shipped and delivered notices),
-`mail` (password reset, order mail, product alerts), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
+`mail` (password reset, order mail, product alerts, invitations to companies), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
 ### The split
@@ -227,7 +227,7 @@ company's row. A list in another currency than the offers can be given and price
 
 ### The people of a company
 
-A manager changes the others of their company (`modules/companies/src/manager.rs`); every call answers 204:
+A manager changes the others of their company (`modules/companies/src/manager.rs`); every call of this table answers 204:
 
 | Call | Operation |
 |---|---|
@@ -239,6 +239,24 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 
 - **Refusals** start with a word: `not_a_manager` (403), `own_person` (403), `no_person` (404) and `limit_only_for_buyer` (409).
   A company the caller is not in, one that is off and one that does not exist are one 404 without a word.
+- **Invitations** (`modules/companies/src/invitations.rs`) are made, read and withdrawn by managers only:
+
+  | Call | Operation |
+  |---|---|
+  | `GET /companies/{id}/invitations`: the open ones, and `can_invite` | `companies.companyInvitations` |
+  | `POST /companies/{id}/invitations` with `name`, `email`, `role` and optional `order_limit` (a buyer's) and `language` (`en`, the default, or `pl`); answers 201 with the invitation | `companies.invitePerson` |
+  | `DELETE /companies/{id}/invitations/{invitation_id}`; answers 204 | `companies.withdrawInvitation` |
+
+  One is valid for 7 days. A new one to the same address replaces the open one, which keeps its id. The mail (`mail.send_requested`, kind
+  `company-invitation`) links to `<COMPANIES_SHOP_BASE_URL>#/invitation?token=<43 characters>`; the table has only the token's digest, and the
+  mail itself stays in the event log and the outbox. The calls that accept an invitation and the page behind the link do not exist yet.
+- **Refusals of an invitation:** `no_invitation` (404), `company_full` (409, 200 people and open invitations together), `too_many_invitations`
+  (409, 20 a day per company), `invitation_mails_spent` (409, the hourly limit of the installation, `companies_invitation_mail_limited_total`) and
+  `invitations_off` (409, no `COMPANIES_SHOP_BASE_URL`).
+- **An address that had 3 of these mails today**, from every company together, gets no more: the manager gets the usual answer, an open
+  invitation keeps its token, and `companies_invitation_mail_withheld_total` counts it. Nor does an answer tell whether the address has an
+  account or is in the company. Without a module that reads `mail.send_requested` each mail logs an error, adds to
+  `companies_invitation_mail_unread_total` and is lost.
 - **The limit** is net and per order, and only a buyer has one: a change to another role deletes it. The person sees theirs in
   `GET /companies/memberships`, managers and accountants see it in the list of people, and `CompanyDirectory::company_for_buyer` answers it in
   `Company::order_limit`, which no other answer fills. `store` refuses an order over it (**The prices of a company**). Two orders under it are allowed, also
@@ -1116,6 +1134,8 @@ a boot, in this order:
 | `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
 | `WISHES_ALERT_MAILS` | wishes | on | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails startup. Off, no alert mail is sent; met alerts wait. |
 | `WISHES_ALERT_MAILS_PER_HOUR` | wishes | 100 | How many alert mails the whole deployment sends in an hour, together, a whole number from 1 to 1000000; the others wait. Another value fails startup. |
+| `COMPANIES_SHOP_BASE_URL` | companies | empty | The shop's public address for the links in the invitations to a company, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can be invited (**The people of a company**). |
+| `COMPANIES_INVITATION_MAILS_PER_HOUR` | companies | 100 | How many invitations the whole deployment makes in an hour, together, a whole number from 1; one over it is refused. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -1165,7 +1185,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart` |
-  | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson` |
+  | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
@@ -1339,7 +1359,7 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
-sets `SHIPPING_SHOP_BASE_URL` and `WISHES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
+sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL` and `COMPANIES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`

@@ -14,7 +14,9 @@ fn only_what_a_customer_calls_has_a_route_and_every_one_needs_a_user() {
         shown,
         [
             ("companies.clearPersonLimit", "DELETE", limit),
+            ("companies.companyInvitations", "GET", "/companies/{id}/invitations"),
             ("companies.companyPeople", "GET", "/companies/{id}/people"),
+            ("companies.invitePerson", "POST", "/companies/{id}/invitations"),
             ("companies.myCompanies", "GET", "/companies/mine"),
             ("companies.myMemberships", "GET", "/companies/memberships"),
             ("companies.removePerson", "DELETE", "/companies/{id}/people/{user_id}"),
@@ -28,6 +30,11 @@ fn only_what_a_customer_calls_has_a_route_and_every_one_needs_a_user() {
                 "companies.setPersonRole",
                 "PUT",
                 "/companies/{id}/people/{user_id}/role"
+            ),
+            (
+                "companies.withdrawInvitation",
+                "DELETE",
+                "/companies/{id}/invitations/{invitation_id}"
             ),
         ]
     );
@@ -54,6 +61,7 @@ fn every_read_is_replayed_and_no_change_is() {
         [
             "companies.companyByNumber",
             "companies.companyForBuyer",
+            "companies.companyInvitations",
             "companies.companyNames",
             "companies.companyPeople",
             "companies.companyRole",
@@ -65,10 +73,12 @@ fn every_read_is_replayed_and_no_change_is() {
         of(RetryMode::Never),
         [
             "companies.clearPersonLimit",
+            "companies.invitePerson",
             "companies.removePerson",
             "companies.setPersonLimit",
             "companies.setPersonName",
-            "companies.setPersonRole"
+            "companies.setPersonRole",
+            "companies.withdrawInvitation"
         ]
     );
 }
