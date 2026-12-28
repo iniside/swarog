@@ -19,6 +19,7 @@ export function useI18n() {
   return {
     t: dicts[lang],
     lang,
+    locale,
     pick: (text: Text) => text[lang],
     moneyIn: (minor: number, currency: string) => formatMoney(minor, currency, locale),
     date: (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(ms),

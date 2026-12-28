@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router';
 import { AccountNav } from '@kovan/ds/components/Account';
 import { Button } from '@kovan/ds/components/Button';
@@ -7,7 +8,9 @@ import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { alertText } from '../alertText';
+import { useMemberships, wantMemberships } from '../memberships';
 import { orderText } from '../orderText';
+import { peopleText } from '../peopleText';
 import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
 import { securityText } from './securityText';
@@ -39,11 +42,16 @@ function Pages() {
   const security = useText(securityText);
   const orders = useText(orderText);
   const alerts = useText(alertText);
+  const people = useText(peopleText);
+  const { items: companies } = useMemberships();
   const { pathname } = useLocation();
+  // A failed read is tried again on the next page.
+  useEffect(wantMemberships, [pathname]);
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
     { id: '/account/orders', label: orders.mine },
+    ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
     { id: '/account/alerts', label: alerts.title },
     { id: '/account/profile', label: text.profile },
     { id: '/account/addresses', label: text.addresses },

@@ -18,8 +18,7 @@ const en = {
   },
   users: {
     summary: (n: number, invited: number) => `${n} ${n === 1 ? 'person' : 'people'}${invited > 0 ? `, ${invited} still invited` : ''}`,
-    deactivateFor: (name: string) => `Deactivate ${name}`,
-    reactivateFor: (name: string) => `Reactivate ${name}`,
+    removeFor: (name: string) => `Remove ${name} from the company`,
     editLimitAria: (name: string) => `Change the spending limit of ${name}`,
     limitNone: 'No limit set',
     inviteRole: 'Role in the company',
@@ -47,8 +46,7 @@ const pl: typeof en = {
   },
   users: {
     summary: (n, invited) => `${n} ${n === 1 ? 'osoba' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'osoby' : 'osób'}${invited > 0 ? `, zaproszone jeszcze: ${invited}` : ''}`,
-    deactivateFor: (name) => `Dezaktywuj: ${name}`,
-    reactivateFor: (name) => `Przywróć: ${name}`,
+    removeFor: (name) => `Usuń z firmy: ${name}`,
     editLimitAria: (name) => `Zmień limit wydatków: ${name}`,
     limitNone: 'Bez ustalonego limitu',
     inviteRole: 'Rola w firmie',

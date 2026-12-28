@@ -79,6 +79,11 @@ export const b2b: B2bApi = {
       useB2b.setState({ users: state().users.map((u) => (u.id === id ? next : u)) });
       return next;
     }),
+  removeUser: (id) =>
+    respond(() => {
+      if (!state().users.some((u) => u.id === id)) throw new ApiError('NotFound', `No user ${id}`);
+      useB2b.setState({ users: state().users.filter((u) => u.id !== id) });
+    }),
   decide: (id, status, comment) =>
     respond(() => {
       const current = state().approvals.find((a) => a.id === id);

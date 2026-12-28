@@ -1,7 +1,7 @@
 import type { Text } from './catalog';
 
 export type CompanyRole = 'manager' | 'buyer' | 'accountant';
-export type UserStatus = 'active' | 'invited' | 'deactivated';
+export type UserStatus = 'active' | 'invited';
 export type InvoiceStatus = 'paid' | 'due' | 'overdue';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'changes_requested';
 
@@ -99,6 +99,7 @@ export interface B2bApi {
   invoices(): Promise<Invoice[]>;
   approvals(): Promise<Approval[]>;
   invite(input: InviteInput): Promise<CompanyUser>;
-  updateUser(id: string, patch: Partial<Pick<CompanyUser, 'role' | 'spending_limit' | 'status'>>): Promise<CompanyUser>;
+  updateUser(id: string, patch: Partial<Pick<CompanyUser, 'role' | 'spending_limit'>>): Promise<CompanyUser>;
+  removeUser(id: string): Promise<void>;
   decide(id: string, status: Exclude<ApprovalStatus, 'pending'>, comment?: string): Promise<Approval>;
 }

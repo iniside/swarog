@@ -75,6 +75,13 @@ A signed-in customer who may buy for a company (`GET /companies/mine`) chooses "
 wishlist keep the public prices and say so. An unpaid order belongs to the choice it was made with, and an order the shop made without the chosen company is told and not paid.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 
+Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`): its details, their role and their limit;
+managers and accountants also see the people, and a manager changes the role, the name and the limit of the others and removes them
+(`src/live/account/CompanyPeople.tsx`, `src/live/account/PersonDialog.tsx`). What a role may do on the pages is decided in `src/live/memberships.ts`; the server
+decides for real. A limit is typed as the language writes amounts (`parseAmount` in `src/lib/money.ts`), and an amount that could mean two things is asked for
+again. Nothing of it is stored in the browser, and a server or a key without the calls shows no entry. The key needs `companies.myMemberships`,
+`companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit` and `companies.removePerson`.
+
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the delivery method
 (`GET /store/delivery-methods`) and then the email and address. With a parcel locker the customer finds one on the delivery step (`LockerSearch.tsx`,
 `POST /shipping/lockers/search`; the key needs `shipping.searchLockers`) and then gives only a name, email and phone: the page sends the locker's code and no

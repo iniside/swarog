@@ -264,6 +264,10 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 - Set limits only once every companies, store, admin and gateway process and the page run the version that knows them: an older
   `store` ignores a limit. Name the first manager or accountant only once every companies and admin process does.
 
+- **In the live shop** the page is `/account/company` (`UILayout/shop/src/live/account/CompanyPage.tsx`), and the entry shows only to somebody in a
+  company. A refused change says why, and the list and the caller's own role are read again. The currencies offered for a limit are
+  those of the delivery methods and the one the limit has now.
+
 ### The company of an order
 
 - `store.order_companies` keeps the company's id, name, VAT number and address as they were when the order was made

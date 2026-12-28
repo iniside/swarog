@@ -21,7 +21,7 @@ import { emit } from '../../state/hood';
 import { useSession } from '../../state/session';
 
 const ROLES: CompanyRole[] = ['manager', 'buyer', 'accountant'];
-const statusTone: Record<UserStatus, Tone> = { active: 'success', invited: 'info', deactivated: 'neutral' };
+const statusTone: Record<UserStatus, Tone> = { active: 'success', invited: 'info' };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function parseLimit(raw: string): number | undefined {
@@ -178,11 +178,12 @@ function UserTable({ users }: { users: CompanyUser[] }) {
   const text = useText(b2bText);
   const x = text.users;
   const more = useText(moreText).users;
-  const { money } = useT();
+  const { t, money } = useT();
   const toast = useToast();
   const selfId = useSession((s) => s.customer?.id);
   const [busy, setBusy] = useState<string>();
   const [editing, setEditing] = useState<CompanyUser>();
+  const [removing, setRemoving] = useState<CompanyUser>();
 
   const run = async (user: CompanyUser, work: () => Promise<unknown>) => {
     setBusy(user.id);
@@ -204,18 +205,14 @@ function UserTable({ users }: { users: CompanyUser[] }) {
       toast({ tone: 'success', title: x.roleChanged(user.name, text.roles[role]) });
     });
 
-  const setStatus = (user: CompanyUser, status: UserStatus, undoable: boolean) =>
-    run(user, async () => {
-      await b2b.updateUser(user.id, { status });
-      const off = status === 'deactivated';
-      report(off ? 'b2b.user_deactivated' : 'b2b.user_reactivated', off ? 'The platform blocked a company user from buying' : 'The platform let a company user buy again', off ? 'Platforma zablokowała zakupy osobie z firmy' : 'Platforma przywróciła zakupy osobie z firmy', { user_id: user.id, status, previous: user.status });
-      toast({
-        tone: off ? 'warning' : 'success',
-        title: off ? x.deactivated(user.name) : x.reactivated(user.name),
-        actionLabel: undoable ? x.undo : undefined,
-        onAction: undoable ? () => void setStatus({ ...user, status }, user.status, false) : undefined,
-      });
+  const remove = async (user: CompanyUser) => {
+    const gone = await run(user, async () => {
+      await b2b.removeUser(user.id);
+      report('b2b.user_removed', 'The manager removed a person from the company', 'Kierownik usunął osobę z firmy', { user_id: user.id, role: user.role });
+      toast({ tone: 'success', title: x.removed(user.name) });
     });
+    if (gone) setRemoving(undefined);
+  };
 
   const columns: Column<CompanyUser>[] = [
     {
@@ -242,7 +239,7 @@ function UserTable({ users }: { users: CompanyUser[] }) {
         ) : (
           <div className="flex flex-col items-start gap-2">
             <RoleBadge role={u.role} label={text.roles[u.role]} />
-            <Select label={x.roleFor(u.name)} hideLabel value={u.role} disabled={busy === u.id || u.status === 'deactivated'} onChange={(e) => void changeRole(u, e.target.value as CompanyRole)} options={ROLES.map((r) => ({ value: r, label: text.roles[r] }))} />
+            <Select label={x.roleFor(u.name)} hideLabel value={u.role} disabled={busy === u.id} onChange={(e) => void changeRole(u, e.target.value as CompanyRole)} options={ROLES.map((r) => ({ value: r, label: text.roles[r] }))} />
           </div>
         ),
     },
@@ -257,7 +254,7 @@ function UserTable({ users }: { users: CompanyUser[] }) {
         ) : (
           <span className="flex flex-col items-end gap-1">
             <span className="type-body tabular-nums">{u.spending_limit !== undefined ? text.net(money(u.spending_limit)) : more.limitNone}</span>
-            <Button variant="ghost" size="sm" aria-label={more.editLimitAria(u.name)} disabled={busy === u.id || u.status === 'deactivated'} onClick={() => setEditing(u)}>
+            <Button variant="ghost" size="sm" aria-label={more.editLimitAria(u.name)} disabled={busy === u.id} onClick={() => setEditing(u)}>
               {x.editLimit}
             </Button>
           </span>
@@ -276,13 +273,9 @@ function UserTable({ users }: { users: CompanyUser[] }) {
       cell: (u) =>
         u.id === selfId ? (
           <span className="type-caption text-muted">{x.you}</span>
-        ) : u.status === 'deactivated' ? (
-          <Button variant="secondary" size="sm" aria-label={more.reactivateFor(u.name)} loading={busy === u.id} onClick={() => void setStatus(u, 'active', true)}>
-            {x.reactivate}
-          </Button>
         ) : (
-          <Button variant="danger" size="sm" aria-label={more.deactivateFor(u.name)} loading={busy === u.id} onClick={() => void setStatus(u, 'deactivated', true)}>
-            {x.deactivate}
+          <Button variant="danger" size="sm" aria-label={more.removeFor(u.name)} disabled={busy === u.id} onClick={() => setRemoving(u)}>
+            {x.remove}
           </Button>
         ),
     },
@@ -293,6 +286,24 @@ function UserTable({ users }: { users: CompanyUser[] }) {
       <DataTable columns={columns} rows={users} rowKey={(u) => u.id} caption={x.caption} />
       {selfId && users.some((u) => u.id === selfId) ? <p className="type-caption text-muted">{x.self}</p> : null}
       {editing ? <LimitModal key={editing.id} user={editing} onClose={() => setEditing(undefined)} /> : null}
+      <Modal
+        open={removing !== undefined}
+        onClose={() => setRemoving(undefined)}
+        title={removing ? x.removeTitle(removing.name) : ''}
+        closeLabel={t.common.close}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setRemoving(undefined)}>
+              {text.cancel}
+            </Button>
+            <Button variant="danger" loading={removing !== undefined && busy === removing.id} onClick={() => removing && void remove(removing)}>
+              {x.remove}
+            </Button>
+          </div>
+        }
+      >
+        <p>{x.removeBody}</p>
+      </Modal>
     </>
   );
 }

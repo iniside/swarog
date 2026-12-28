@@ -64,7 +64,7 @@ export function B2bLayout() {
   const more = useText(moreText).layout;
   const customer = useSession((s) => s.customer);
   const view = useSettings((s) => s.view);
-  const member = useB2b((s) => (customer ? s.users.find((u) => u.id === customer.id && u.status !== 'deactivated') : undefined));
+  const member = useB2b((s) => (customer ? s.users.find((u) => u.id === customer.id) : undefined));
   const pending = useB2b((s) => s.approvals.filter((a) => a.status === 'pending').length);
 
   if (!customer) return <Gate reason={text.gate.notSignedIn} />;
