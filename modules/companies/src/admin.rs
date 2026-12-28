@@ -236,7 +236,7 @@ pub(crate) fn draft_of(input: &BTreeMap<String, String>) -> Result<CompanyDraft,
     let active = match input.get(FIELD_ACTIVE).map(String::as_str) {
         Some("true") => true,
         Some("false") => false,
-        _ => return Err(errors(FIELD_ACTIVE, "must be true or false")),
+        _ => return Err(errors(FIELD_ACTIVE, "On must be true or false")),
     };
     let draft = CompanyDraft {
         name: raw(FIELD_NAME),
@@ -250,7 +250,16 @@ pub(crate) fn draft_of(input: &BTreeMap<String, String>) -> Result<CompanyDraft,
         },
         active,
     };
-    check(draft).map_err(|refused| errors(refused.field, &refused.message))
+    check(draft).map_err(|refused| errors(refused.field, &as_labelled(refused.field, &refused.message)))
+}
+
+/// A refusal of `check` begins with the field's key; the operator knows the field by its label.
+fn as_labelled(key: &str, message: &str) -> String {
+    let fields = company_form(None).fields;
+    match (fields.iter().find(|f| f.key == key), message.strip_prefix(key)) {
+        (Some(field), Some(rest)) => format!("{}{rest}", field.label),
+        _ => message.to_string(),
+    }
 }
 
 fn errors(field: &str, message: &str) -> BTreeMap<String, String> {

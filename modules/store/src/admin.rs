@@ -1,5 +1,5 @@
 //! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods,
-//! Promo codes, Product sets and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
+//! Promo codes, Product sets, Price lists and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,6 +34,8 @@ mod families;
 mod methods;
 #[path = "admin_orders.rs"]
 mod orders;
+#[path = "admin_price_lists.rs"]
+mod price_lists;
 #[path = "admin_products.rs"]
 mod products;
 #[path = "admin_promo.rs"]
@@ -47,6 +49,7 @@ use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use methods::{method_actions, method_label, CHANGE_METHOD_CHOICE, METHOD_CHOICES};
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
+use price_lists::{price_list_actions, ASSIGNED, CHANGE_LIST, GIVE_LIST, LISTS, PRICE_LISTS_PAGE};
 use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
 use sets::{set_actions, CHANGE_SETTING, EDIT_SET, NEW_SET, SETS, SETS_PAGE, SET_SETTING};
@@ -335,6 +338,7 @@ pub(crate) fn manifest() -> Manifest {
             entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
             entry(PROMO_PAGE, "Promo codes", "coins", 27),
             entry(SETS_PAGE, "Product sets", "box", 28),
+            entry(PRICE_LISTS_PAGE, "Price lists", "coins", 29),
             entry(PROVIDERS_PAGE, "Payment providers", "server", 30),
         ],
         pages: vec![
@@ -376,6 +380,14 @@ pub(crate) fn manifest() -> Manifest {
                 "Products that cost less together, and what a promo code does beside a set.",
                 Vec::new(),
                 &[SETS, SET_SETTING],
+                &[],
+            ),
+            page(
+                PRICE_LISTS_PAGE,
+                "Price lists",
+                "The price lists the ERP feeds and the company each one is given to.",
+                Vec::new(),
+                &[ASSIGNED, LISTS],
                 &[],
             ),
             page(
@@ -434,6 +446,19 @@ pub(crate) fn manifest() -> Manifest {
                     20,
                     "A promo code beside a set",
                 )
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(
+                    ASSIGNED,
+                    Point::Page(PRICE_LISTS_PAGE.to_string()),
+                    10,
+                    "Companies with a price list",
+                )
+            },
+            ContributionDecl {
+                cache_ttl_s: None,
+                ..contribution(LISTS, Point::Page(PRICE_LISTS_PAGE.to_string()), 20, "Price lists")
             },
             contribution(
                 FAKE_PROVIDER,
@@ -553,6 +578,7 @@ pub(crate) fn manifest() -> Manifest {
         .chain(promo_actions())
         .chain(set_actions())
         .chain(method_actions())
+        .chain(price_list_actions())
         .chain(refund_actions())
         .collect(),
         search: Vec::new(),
@@ -783,6 +809,8 @@ impl Provider for StoreAdmin {
             FAKE_SECRET => self.fake_secret().await,
             STRIPE_PROVIDER => self.stripe_provider().await,
             METHOD_CHOICES => self.method_choices().await,
+            ASSIGNED => self.assigned_lists(&req).await,
+            LISTS => self.price_lists().await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -821,6 +849,8 @@ impl Provider for StoreAdmin {
             EDIT_SET => self.edit_set(&req).await,
             CHANGE_SETTING => self.change_setting(&req).await,
             CHANGE_METHOD_CHOICE => self.change_method_choice(&req).await,
+            GIVE_LIST => self.give_list(&req).await,
+            CHANGE_LIST => self.change_list(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),
@@ -830,6 +860,8 @@ impl Provider for StoreAdmin {
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
         match req.action.as_str() {
+            GIVE_LIST => self.give_list_form().await.map(Then::Form),
+            CHANGE_LIST => self.change_list_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_PROMO => self.promo_form(req.item.as_deref()).await.map(Then::Form),

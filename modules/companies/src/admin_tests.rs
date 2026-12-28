@@ -168,7 +168,14 @@ async fn each_refused_field_is_named_under_its_input() {
         let mut fields = typed("Alfa", "5260250274");
         fields.insert(field.into(), value.into());
         let outcome = admin.invoke(call(CREATE, None, fields)).await.unwrap();
-        assert_eq!(refused_field(outcome), field, "{value:?}");
+        let InvokeOutcome::FieldErrors(errors) = outcome else {
+            panic!("expected a field error for {value:?}");
+        };
+        let (refused, message) = errors.into_iter().next().unwrap();
+        assert_eq!(refused, field, "{value:?}");
+        let form = company_form(None);
+        let label = &form.fields.iter().find(|f| f.key == field).unwrap().label;
+        assert!(message.starts_with(&format!("{label} ")), "{field}: {message}");
     }
 }
 

@@ -198,7 +198,9 @@ reference, a name and a currency; a row is a product, a least quantity and a gro
 
 ### The prices of a company
 
-`store.company_price_lists` names the list of a company by its source and reference; no page writes it yet. Two calls take a
+`store.company_price_lists` names the list of a company by its source and reference. The operator writes it on the admin's
+Price lists page (`modules/store/src/admin_price_lists.rs`): gives a list by the company's NIP, changes or removes it from the
+company's row. A list in another currency than the offers can be given and prices nothing; the page says so. Two calls take a
 `company_id` and need a signed-in user who may buy for it (`modules/store/src/company_prices.rs`, `modules/store/src/company_quote.rs`):
 `POST /store/company/prices` (`store.companyPrices`) answers up to 100 products with their breaks, and `POST /store/company/quote`
 (`store.quoteCompanyCart`) what a cart costs, both with the net amounts. The checkout does not take a company yet.

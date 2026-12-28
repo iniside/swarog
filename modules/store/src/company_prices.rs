@@ -12,6 +12,88 @@ use crate::delivery::is_goods;
 use crate::service::{caller, internal, Service};
 use crate::vat::net_of;
 
+/// Gives a company without a list one; a row whose list was taken away is one without.
+const GIVE_SQL: &str = "\
+INSERT INTO store.company_price_lists AS cur (company_id, source, list_reference, updated_by) \
+VALUES ($1, $2, $3, $4) \
+ON CONFLICT (company_id) DO UPDATE \
+   SET source = EXCLUDED.source, list_reference = EXCLUDED.list_reference, updated_by = EXCLUDED.updated_by, \
+       updated_at = now(), revision = cur.revision + 1 \
+ WHERE cur.source IS NULL";
+
+const CHANGE_SQL: &str = "\
+UPDATE store.company_price_lists \
+   SET source = $3, list_reference = $4, updated_by = $5, updated_at = now(), revision = revision + 1 \
+ WHERE company_id = $1 AND revision = $2";
+
+const ASSIGNMENT_SQL: &str = "\
+SELECT source, list_reference, revision, updated_by FROM store.company_price_lists WHERE company_id = $1";
+
+/// A price list as its feeder names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ListKey {
+    pub(crate) source: String,
+    pub(crate) reference: String,
+}
+
+/// What a company has now; `list` is `None` once it was taken away.
+pub(crate) struct Assignment {
+    pub(crate) list: Option<ListKey>,
+    pub(crate) revision: i64,
+    pub(crate) updated_by: String,
+}
+
+impl Service {
+    pub(crate) async fn assignment(&self, company_id: &str) -> Result<Option<Assignment>, Error> {
+        let row: Option<(Option<String>, Option<String>, i64, String)> = sqlx::query_as(ASSIGNMENT_SQL)
+            .bind(company_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(row.map(|(source, reference, revision, updated_by)| Assignment {
+            list: source
+                .zip(reference)
+                .map(|(source, reference)| ListKey { source, reference }),
+            revision,
+            updated_by,
+        }))
+    }
+
+    /// False, and nothing written, when the company already has a list.
+    pub(crate) async fn give_price_list(&self, company_id: &str, list: &ListKey, by: &str) -> Result<bool, Error> {
+        let done = sqlx::query(GIVE_SQL)
+            .bind(company_id)
+            .bind(&list.source)
+            .bind(&list.reference)
+            .bind(by)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Changes or, with no `list`, takes away the list, only from the revision the operator saw; false when the
+    /// row is at another.
+    pub(crate) async fn change_price_list(
+        &self,
+        company_id: &str,
+        revision: i64,
+        list: Option<&ListKey>,
+        by: &str,
+    ) -> Result<bool, Error> {
+        let done = sqlx::query(CHANGE_SQL)
+            .bind(company_id)
+            .bind(revision)
+            .bind(list.map(|l| &l.source))
+            .bind(list.map(|l| &l.reference))
+            .bind(by)
+            .execute(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(done.rows_affected() == 1)
+    }
+}
+
 /// `company_id` is the id in `companies`. A list is named by the source that feeds it and its reference, so it
 /// outlives the runs; while no finished run names it the public prices count. A company whose list was taken
 /// away keeps its row without one, so its revision never comes again.
@@ -62,7 +144,7 @@ const PRICES_SQL: &str = concat!(
 type PriceRow = (String, i64, String, Option<i32>, Option<Vec<i64>>, Option<Vec<i64>>);
 
 /// Longer than one dial of a peer that is down takes, and well inside the time a request has.
-const COMPANIES_DEADLINE: Duration = Duration::from_secs(8);
+pub(crate) const COMPANIES_DEADLINE: Duration = Duration::from_secs(8);
 
 /// What [`company_rows_join`] answers.
 pub(crate) fn quantity_prices(least_quantities: Option<&[i64]>, prices: Option<&[i64]>) -> Vec<QuantityPrice> {

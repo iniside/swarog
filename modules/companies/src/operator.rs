@@ -129,7 +129,7 @@ fn required(field: &'static str, value: &str, cap: usize) -> Result<String, Refu
 pub(crate) fn check(draft: CompanyDraft) -> Result<CompanyDraft, Refused> {
     let name = required("name", &draft.name, MAX_COMPANY_NAME_BYTES)?;
     let tax_number = tax_number::parse(&draft.tax_number)
-        .ok_or_else(|| refused("tax_number", "must be a NIP: ten digits with a right check digit"))?;
+        .ok_or_else(|| refused("tax_number", "must be ten digits with a right check digit"))?;
     let address = CompanyAddress {
         line1: required("line1", &draft.address.line1, MAX_COMPANY_LINE_BYTES)?,
         line2: optional("line2", &draft.address.line2, MAX_COMPANY_LINE_BYTES)?,
