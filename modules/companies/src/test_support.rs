@@ -11,6 +11,7 @@ use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
 use sqlx::{PgConnection, PgPool};
 
+use crate::invite_mail::Inviting;
 use crate::operator::CompanyDraft;
 use crate::{tax_number, CompaniesModule, Service};
 
@@ -304,4 +305,26 @@ pub(crate) async fn forget(pool: &PgPool, companies: &[&str], users: &[&str]) {
     ] {
         sqlx::query(sql).bind(ids).execute(pool).await.unwrap();
     }
+}
+
+/// Another process of the shop, over the database of [`companies`].
+pub(crate) fn process(pool: &PgPool, accounts: &Arc<FakeAccounts>, shop: Option<&str>, per_hour: i32) -> Service {
+    let mut svc = Service::new(pool.clone());
+    svc.inviting = Inviting {
+        shop: shop.map(|shop| shop.parse().unwrap()),
+        per_hour,
+    };
+    let _ = svc.accounts.set(accounts.clone());
+    let _ = svc.contacts.set(accounts.clone());
+    let transport = asyncevents::testing::transport(pool.clone());
+    let _ = svc.bus.set(Arc::new(bus::Bus::with_transport(transport.handle())));
+    svc
+}
+
+/// A new account that is in the company; its id.
+pub(crate) async fn person(pool: &PgPool, company: &str, role: &str) -> String {
+    let user = uuid(pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(add(&mut conn, company, &user, role, "").await, "added");
+    user
 }

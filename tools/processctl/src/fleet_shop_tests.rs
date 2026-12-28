@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
-    COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV, SHIPPING_RETURN_DAYS_ENV,
-    SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV,
-    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
+    COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV, COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV,
+    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV,
+    WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV,
+    WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV,
@@ -159,21 +160,25 @@ fn the_shop_address_of_the_alerts_reaches_only_the_process_that_hosts_wishes() {
     }
 }
 
-/// Invitations can be made in a local monolith and in the companies-svc of the split `Proof` fleet. A shell reaches
+/// Invitations can be made, and mails about requests for approval go out, in a local monolith and in the companies-svc of the split `Proof` fleet. A shell reaches
 /// the development fleets only, and there only the process that hosts companies.
 #[test]
 fn the_invitation_settings_reach_only_the_process_that_hosts_companies() {
-    let keys = [COMPANIES_SHOP_BASE_URL_ENV, COMPANIES_INVITATION_MAILS_PER_HOUR_ENV];
+    let keys = [
+        COMPANIES_SHOP_BASE_URL_ENV,
+        COMPANIES_INVITATION_MAILS_PER_HOUR_ENV,
+        COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV,
+    ];
     let shell = ambient(&keys);
     let set = keys.map(|key| shell.value(key).map(str::to_owned));
     let none = EnvironmentSnapshot::from_values([]);
-    let only = |address: &str| [Some(address.to_owned()), None];
+    let only = |address: &str| [Some(address.to_owned()), None, None];
     let (dev, proof) = (only(DEV_INVITATIONS_ENV.1), only(PROOF_INVITATIONS_ENV.1));
     for (flavor, environment, monolith, split) in [
-        (FleetFlavor::Development, &none, dev, [None, None]),
+        (FleetFlavor::Development, &none, dev, [None, None, None]),
         (FleetFlavor::Development, &shell, set.clone(), set),
-        (FleetFlavor::Proof, &none, [None, None], proof.clone()),
-        (FleetFlavor::Proof, &shell, [None, None], proof),
+        (FleetFlavor::Proof, &none, [None, None, None], proof.clone()),
+        (FleetFlavor::Proof, &shell, [None, None, None], proof),
     ] {
         let of = |env: &BTreeMap<String, String>| keys.map(|key| env.get(key).cloned());
         let spec = game_backend_monolith(&inputs(), flavor, environment);
@@ -182,7 +187,7 @@ fn the_invitation_settings_reach_only_the_process_that_hosts_companies() {
             let want = if svc.name == "companies-svc" {
                 split.clone()
             } else {
-                [None, None]
+                [None, None, None]
             };
             assert_eq!(of(&svc.env), want, "{flavor:?} {}", svc.name);
         }

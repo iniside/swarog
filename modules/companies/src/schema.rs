@@ -28,13 +28,15 @@
 //!   that did. Making, withdrawing and accepting one takes the lock of the company. `email` and `name` go 30 days after
 //!   the end (`companies.sweep_invitations`), or with the account that accepted (`companies.purge_account`).
 //! - `mail_quotas`: how many invitations were made in a window, by the digest of an address, a company or the
-//!   installation (`companies.count_mail`). The row of the installation is the last lock of a transaction. The sweep
-//!   deletes a row a day after its window began, so no window may be longer.
+//!   installation (`companies.count_mail`), and under keys of their own how many mails about requests for approval went
+//!   to a person about a company and out of the installation. The row of an installation is the last lock of a
+//!   transaction. The sweep deletes a row a day after its window began, so no window may be longer.
 //! - `approval_mails`: a mail about a request for approval to one person, one per request, revision, state and account.
 //!   It is to be sent until it ends (`ended_at`): `ended_as` is `mailed` when it was requested, `dropped` when a limit
-//!   took it and `void` when its person is not to be told any more. `next_attempt_at` is when it may be claimed, by
+//!   took it and `void` when its person is not to be told any more or it waited 3 days. `next_attempt_at` is when it may be claimed, by
 //!   another once a lease lapsed, and the lease is over when `generation` changed. `attempts` sets the pause after one
-//!   that sent nothing, and `last_error` says why; it never holds an address. The writer that adds them takes the locks
+//!   that sent nothing, and `last_error` says why; it never holds an address. The worker that hands one over takes the
+//!   lock of the account and then the row (`companies.hand_over_approval_mail`). The writer that adds them takes the locks
 //!   of the accounts sorted by id and no other lock, and its rows go with the account (`companies.purge_approval_mails`)
 //!   or 30 days after they were kept (`companies.sweep_approval_mails`).
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock with the deletion of its rows
@@ -597,6 +599,65 @@ BEGIN
 	  FROM companies.people() p
 	 WHERE p.company_id = p_company AND p.user_id = ANY (v_to) AND (p_state <> 'waiting' OR p.role = 'manager')
 	ON CONFLICT ON CONSTRAINT approval_mails_once_key DO NOTHING;
+END;
+$$;
+
+-- Whether p_limit mails of p_what are counted in the window that runs now, as companies.count_mail counts them.
+CREATE OR REPLACE FUNCTION companies.mails_spent(p_what text, p_limit integer, p_window interval) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+	SELECT EXISTS (SELECT 1 FROM companies.mail_quotas q
+	                WHERE q.key = sha256(convert_to('companies.mail-quota.v1/' || p_what, 'UTF8'))
+	                  AND q.mails >= p_limit AND q.window_started_at > now() - p_window)
+$$;
+
+-- Ends the mail p_id for the worker that holds it under p_generation. 'mailed' with the name of the company: the caller
+-- requests the mail in this transaction. 'void' when the company is off or the person is not in it any more, or no
+-- manager for a request that waits; 'dropped' when p_day_mails went to the person about the company today; 'lost',
+-- which changes nothing, when the worker does not hold it any more.
+CREATE OR REPLACE FUNCTION companies.hand_over_approval_mail(p_id text, p_generation integer, p_day_mails integer,
+                                                             OUT outcome text, OUT company_name text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_user text;
+	v_one  companies.approval_mails%ROWTYPE;
+BEGIN
+	outcome := 'lost';
+	SELECT m.user_id INTO v_user FROM companies.approval_mails m WHERE m.id = p_id;
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
+	PERFORM companies.lock_user(v_user);
+	SELECT * INTO v_one FROM companies.approval_mails m
+	 WHERE m.id = p_id AND m.generation = p_generation AND m.ended_at IS NULL FOR UPDATE;
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
+	SELECT c.name INTO company_name
+	  FROM companies.companies c JOIN companies.people() p ON p.company_id = c.id
+	 WHERE c.id = v_one.company_id AND c.active AND p.user_id = v_user
+	   AND (v_one.state <> 'waiting' OR p.role = 'manager');
+	IF NOT FOUND THEN
+		outcome := 'void';
+	ELSIF NOT companies.count_mail('approval/person/' || v_one.company_id || '/' || v_user, p_day_mails,
+	                               interval '1 day') THEN
+		outcome := 'dropped';
+	ELSE
+		outcome := 'mailed';
+	END IF;
+	UPDATE companies.approval_mails m SET ended_at = now(), ended_as = outcome WHERE m.id = p_id;
+END;
+$$;
+
+-- Counts one mail about a request in the hour of the installation: 'counted', 'last' when it is the p_limit-th, or
+-- 'spent' when there were as many already; the caller then rolls back.
+CREATE OR REPLACE FUNCTION companies.count_approval_mail(p_limit integer) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	IF NOT companies.count_mail('approval/installation', p_limit, interval '1 hour') THEN
+		RETURN 'spent';
+	END IF;
+	RETURN CASE WHEN companies.mails_spent('approval/installation', p_limit, interval '1 hour')
+		THEN 'last' ELSE 'counted' END;
 END;
 $$;
 

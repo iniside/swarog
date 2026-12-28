@@ -781,6 +781,10 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
         "COMPANIES_INVITATION_MAILS_PER_HOUR",
         "read only with COMPANIES_SHOP_BASE_URL",
     ),
+    (
+        "COMPANIES_APPROVAL_MAILS_PER_HOUR",
+        "read only with COMPANIES_SHOP_BASE_URL",
+    ),
 ];
 
 /// The run-specific values of the native server env.

@@ -61,7 +61,7 @@ pub(crate) const PROOF_INVITATIONS_ENV: (&str, &str) =
 /// Where the shipping of every fleet has its parcel lockers from (`shipping::points::PROVIDER_ENV`): invented ones.
 pub(crate) const POINTS_PROVIDER_ENV: (&str, &str) = ("SHIPPING_POINTS_PROVIDER", "fake");
 
-/// Drops every shop key of accounts, shipping, wishes and companies and the alert and invitation settings, by prefix, the days to ask for a return and the smallest
+/// Drops every shop key of accounts, shipping, wishes and companies and the alert, invitation and approval settings, by prefix, the days to ask for a return and the smallest
 /// total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
     env.retain(|key, _| {
@@ -71,6 +71,7 @@ pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
             && !key.starts_with("WISHES_ALERT_")
             && !key.starts_with("COMPANIES_SHOP_")
             && !key.starts_with("COMPANIES_INVITATION_")
+            && !key.starts_with("COMPANIES_APPROVAL_")
             && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
             && key.as_str() != crate::fleet_env::STORE_SMALLEST_PAYABLE_ENV
     });

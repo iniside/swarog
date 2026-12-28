@@ -29,7 +29,7 @@ accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
 # A request for approval that waits or was decided.
 storeevents = { workspace = true }
-# The command that mails an invitation.
+# The command that mails an invitation or the news of a request for approval.
 mailevents = { workspace = true }
 metrics = { workspace = true }
 prometheus = { workspace = true }
@@ -46,8 +46,8 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
-# The runtime of the conformance probes.
-tokio = { workspace = true, features = ["rt", "time"] }
+# The worker that sends the mails about requests for approval, and the runtime of the conformance probes.
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 async-trait = { workspace = true }
 # `bus::TxHandler` returns a `futures::future::BoxFuture`.
 futures = { workspace = true }

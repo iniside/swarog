@@ -10,9 +10,8 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
-use crate::invite_mail::Inviting;
 use crate::test_support::{
-    add, companies, draft, drop_database, own_database, plant, someone_waits, uuid, FakeAccounts,
+    add, companies, draft, drop_database, own_database, person, plant, process, someone_waits, uuid, FakeAccounts,
 };
 
 #[path = "accepting_tests.rs"]
@@ -64,14 +63,7 @@ impl Kit {
     }
 
     async fn mails(&self) -> Vec<SendRequested> {
-        let rows: Vec<serde_json::Value> = sqlx::query_scalar(
-            "SELECT payload FROM asyncevents.events WHERE topic = 'mail.send_requested' \
-              ORDER BY producer_xid, tie_breaker",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .unwrap();
-        rows.into_iter().map(|p| serde_json::from_value(p).unwrap()).collect()
+        mails(&self.pool).await
     }
 
     /// The open invitation the link in the mail leads to.
@@ -90,36 +82,27 @@ impl Kit {
     }
 }
 
+/// The mails requested so far, in order.
+async fn mails(pool: &PgPool) -> Vec<SendRequested> {
+    let rows: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT payload FROM asyncevents.events WHERE topic = 'mail.send_requested' \
+          ORDER BY producer_xid, tie_breaker",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter().map(|p| serde_json::from_value(p).unwrap()).collect()
+}
+
 fn token_in(mail: &SendRequested) -> &str {
     let (_, rest) = mail.body.split_once("#/invitation?token=").unwrap();
     rest.lines().next().unwrap()
-}
-
-/// A process of the shop.
-fn process(pool: &PgPool, accounts: &Arc<FakeAccounts>, shop: Option<&str>, per_hour: i32) -> Service {
-    let mut svc = Service::new(pool.clone());
-    svc.inviting = Inviting {
-        shop: shop.map(|shop| shop.parse().unwrap()),
-        per_hour,
-    };
-    let _ = svc.accounts.set(accounts.clone());
-    let _ = svc.contacts.set(accounts.clone());
-    let transport = asyncevents::testing::transport(pool.clone());
-    let _ = svc.bus.set(Arc::new(bus::Bus::with_transport(transport.handle())));
-    svc
 }
 
 async fn company_of(pool: &PgPool, svc: &Service) -> (String, String) {
     let company = plant(pool, svc, "Alfa").await;
     let boss = person(pool, &company, "manager").await;
     (company, boss)
-}
-
-async fn person(pool: &PgPool, company: &str, role: &str) -> String {
-    let user = uuid(pool).await;
-    let mut conn = pool.acquire().await.unwrap();
-    assert_eq!(add(&mut conn, company, &user, role, "").await, "added");
-    user
 }
 
 fn asked(email: &str) -> Asked {

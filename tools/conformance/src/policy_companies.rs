@@ -149,6 +149,11 @@ pub(crate) fn entry() -> Entry {
                         bad_value: "0",
                         expect: "invalid COMPANIES_INVITATION_MAILS_PER_HOUR",
                     },
+                    EnvCase {
+                        var: "COMPANIES_APPROVAL_MAILS_PER_HOUR",
+                        bad_value: "0",
+                        expect: "invalid COMPANIES_APPROVAL_MAILS_PER_HOUR",
+                    },
                 ])),
             ),
             (

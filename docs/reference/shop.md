@@ -310,8 +310,16 @@ a request can be sent, revised, withdrawn and read by the buyer; nothing decides
 - **Event.** `store.company_approval_changed` with the ids, the revision and the state, in the transaction that stores a first or a new revision. A repeated key
   and a withdrawal send none. `audit` listens, and `companies` keeps a mail to be sent (`modules/companies/src/approval_jobs.rs`, a row of
   `companies.approval_mails` per person): to every manager but the buyer when a request waits, to the buyer when it was decided, if they are in the company.
-  Nothing sends these mails yet. Their text (`modules/companies/src/approval_mail.rs`) names the company and links to
-  `#/account/company/{company_id}/requests/{id}`.
+  Their text (`modules/companies/src/approval_mail.rs`) names the company and links to `#/account/company/{company_id}/requests/{id}`.
+- **Sending these mails** (`modules/companies/src/approval_sending.rs`, kind `company-approval`). A worker in every process that hosts `companies` takes them one by
+  one and asks `accounts` for the address. Right before the hand-over it looks again: a company that is off, a person who left it, and one who is no manager
+  any more when a request waits get nothing (`ended_as` `void`). Whether the request still stands is not looked at, so the mail says to see how it stands.
+  - Without a verified address the mail is tried again after pauses from a minute to 6 hours, with `accounts` away from a minute to 15 minutes. After 3 days it is `void`.
+    The 3 days count from when `companies` read the event, which has no time of its own: an event read late is mailed late.
+  - `COMPANIES_APPROVAL_MAILS_PER_HOUR` is for the whole installation; over it the mails wait, and `companies_approval_mail_limited_total` counts the hour. A
+    person gets 20 a day about one company; the next ones are dropped (`dropped`) and counted in `companies_approval_mail_dropped_total`. Invitations have limits of their own.
+  - Without `COMPANIES_SHOP_BASE_URL` none goes out, and those of the last 3 days go once it is set. Without a module that reads `mail.send_requested` each mail logs an error,
+    adds to `companies_approval_mail_unread_total` and is lost.
 - The buyer's answer never says who decided (`decision.decided_by` is absent).
 - `companies` is asked at every call, a repeated key included: somebody who may not buy for the company any more gets `company_not_allowed` (403)
   also for their own requests, and `company_no_answer` (503) means that it is not known now.
@@ -1203,8 +1211,9 @@ a boot, in this order:
 | `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
 | `WISHES_ALERT_MAILS` | wishes | on | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails startup. Off, no alert mail is sent; met alerts wait. |
 | `WISHES_ALERT_MAILS_PER_HOUR` | wishes | 100 | How many alert mails the whole deployment sends in an hour, together, a whole number from 1 to 1000000; the others wait. Another value fails startup. |
-| `COMPANIES_SHOP_BASE_URL` | companies | empty | The shop's public address for the links in the invitations to a company, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can be invited (**The people of a company**). |
+| `COMPANIES_SHOP_BASE_URL` | companies | empty | The shop's public address for the links in the invitations to a company, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can be invited (**The people of a company**) and no mail tells of a request for approval. |
 | `COMPANIES_INVITATION_MAILS_PER_HOUR` | companies | 100 | How many invitations the whole deployment makes in an hour, together, a whole number from 1; one over it is refused. Another value fails startup. |
+| `COMPANIES_APPROVAL_MAILS_PER_HOUR` | companies | 100 | How many mails about requests for approval the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.

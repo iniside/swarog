@@ -1,6 +1,7 @@
 //! The real companies-svc binary against an empty database of its own: it migrates, gets ready once it reaches
 //! the edge of its `accounts` and answers over its own edge, as gateway-svc and another module's process call it.
-//! Its subscriptions take the state of a request for approval and the deletion of an account from the log.
+//! Its subscriptions take the state of a request for approval and the deletion of an account from the log, and its
+//! worker mails the people of the request.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const GUS: &str = "00000000-0000-4000-8000-00000000000c";
 const NUMBER: &str = "5260250274";
 
-/// The `accounts` companies-svc dials: everybody has verified the address of Gus.
+/// The `accounts` companies-svc dials: everybody has verified the address of Gus and reads Polish.
 struct Addresses;
 
 #[async_trait]
@@ -315,6 +316,14 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
             told().await,
             svc.log_text()
         );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let news = "SELECT payload->>'subject' FROM asyncevents.events \
+                 WHERE topic = 'mail.send_requested' AND payload->>'kind' = 'company-approval' ORDER BY 1";
+    let both = ["Prośba o zgodę na zamówienie: Alfa", "Zgoda na zamówienie: Alfa"];
+    while sqlx::query_scalar::<_, String>(news).fetch_all(&pool).await.unwrap() != both {
+        assert!(Instant::now() < deadline, "not mailed; log:\n{}", svc.log_text());
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 

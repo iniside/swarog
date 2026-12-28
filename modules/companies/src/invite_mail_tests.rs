@@ -70,10 +70,13 @@ fn a_name_with_the_characters_of_a_mail_header_stays_on_one_line() {
 
 #[test]
 fn the_hourly_limit_is_a_whole_number_from_one() {
-    assert_eq!(parse_mails_per_hour(" ").unwrap(), DEFAULT_MAILS_PER_HOUR);
-    assert_eq!(parse_mails_per_hour(" 7 ").unwrap(), 7);
+    assert_eq!(
+        parse_mails_per_hour(MAILS_PER_HOUR_ENV, " ").unwrap(),
+        DEFAULT_MAILS_PER_HOUR
+    );
+    assert_eq!(parse_mails_per_hour(MAILS_PER_HOUR_ENV, " 7 ").unwrap(), 7);
     for bad in ["0", "-1", "ten", "1.5", "99999999999"] {
-        let e = parse_mails_per_hour(bad).unwrap_err().to_string();
+        let e = parse_mails_per_hour(MAILS_PER_HOUR_ENV, bad).unwrap_err().to_string();
         assert!(e.contains(MAILS_PER_HOUR_ENV), "{bad}: {e}");
     }
 }

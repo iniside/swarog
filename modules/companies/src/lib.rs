@@ -6,14 +6,14 @@
 //! `COMPANIES_SHOP_BASE_URL` names the shop. Whoever was invited looks at the invitation and accepts it (`accepting`). `CompanyDirectory` tells other modules whether a user may buy for a company,
 //! what they are in it and which company has a VAT number. The operator makes and changes companies and says who buys for
 //! them (`operator`), on the Companies page of the admin (`admin`). `store.company_approval_changed`
-//! leaves a mail to be sent to each person it is told to (`approval_jobs`, its text in `approval_mail`). `user.deleted` takes the account from its
+//! leaves a mail to be sent to each person it is told to (`approval_jobs`, its text in `approval_mail`), and a worker hands those to `mail` while the shop has its address (`approval_sending`). `user.deleted` takes the account from its
 //! companies, and the `user-purge` schedule clears old invitations (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
 mod accepting;
 mod admin;
 mod approval_jobs;
-#[cfg_attr(not(test), expect(dead_code, reason = "no worker sends these mails yet"))]
 mod approval_mail;
+mod approval_sending;
 #[doc(hidden)]
 pub mod conformance;
 mod invitations;
@@ -27,10 +27,11 @@ mod reads;
 mod schema;
 mod service;
 mod tax_number;
+mod worker;
 
 pub(crate) use service::Service;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use accountsapi::{Contacts, Directory};
 use async_trait::async_trait;
@@ -40,6 +41,7 @@ use lifecycle::{Context, Module};
 #[derive(Default)]
 pub struct CompaniesModule {
     svc: OnceLock<Arc<Service>>,
+    sending: Mutex<Option<worker::Worker>>,
 }
 
 impl CompaniesModule {
@@ -69,6 +71,7 @@ impl Module for CompaniesModule {
             .clone();
         let mut svc = Service::new(pool);
         svc.inviting = invite_mail::Inviting::from_env()?;
+        svc.approval_mails_per_hour = invite_mail::mails_per_hour(approval_sending::MAILS_PER_HOUR_ENV)?;
         let _ = svc.bus.set(ctx.bus().clone());
         let svc = Arc::new(svc);
         self.svc
@@ -160,6 +163,24 @@ impl Module for CompaniesModule {
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, companiesrpc::buyer_rpc::describe());
         ctx.contribute(opsapi::DESCRIBE_SLOT, companiesrpc::company_directory_rpc::describe());
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+        let sending = worker::Worker::spawn("sending", move || {
+            let svc = svc.clone();
+            async move { svc.send_approval_mails().await }
+        });
+        *self.sending.lock().unwrap() = Some(sending);
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let sending = self.sending.lock().unwrap().take();
+        if let Some(sending) = sending {
+            sending.stop().await;
+        }
         Ok(())
     }
 }

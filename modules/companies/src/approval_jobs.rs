@@ -25,6 +25,18 @@ pub(crate) fn state_text(state: CompanyApprovalState) -> &'static str {
     }
 }
 
+/// `None` for a state only a newer process writes.
+pub(crate) fn parse_state(text: &str) -> Option<CompanyApprovalState> {
+    [
+        CompanyApprovalState::Waiting,
+        CompanyApprovalState::Approved,
+        CompanyApprovalState::Rejected,
+        CompanyApprovalState::ChangesWanted,
+    ]
+    .into_iter()
+    .find(|state| state_text(*state) == text)
+}
+
 pub(crate) async fn keep_mails(conn: &mut PgConnection, changed: &CompanyApprovalChanged) -> Result<(), bus::Error> {
     sqlx::query("SELECT companies.keep_approval_mails($1, $2, $3, $4, $5)")
         .bind(&changed.approval_id)

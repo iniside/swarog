@@ -12,7 +12,7 @@ use crate::invitations::INVITATION_DAYS;
 pub(crate) const SHOP_BASE_URL_ENV: &str = "COMPANIES_SHOP_BASE_URL";
 const MAILS_PER_HOUR_ENV: &str = "COMPANIES_INVITATION_MAILS_PER_HOUR";
 
-const DEFAULT_MAILS_PER_HOUR: i32 = 100;
+pub(crate) const DEFAULT_MAILS_PER_HOUR: i32 = 100;
 
 /// Leaves room in a subject for the words beside it.
 pub(crate) const MAX_SUBJECT_NAME_BYTES: usize = 140;
@@ -37,25 +37,29 @@ impl Default for Inviting {
 
 impl Inviting {
     pub(crate) fn from_env() -> anyhow::Result<Inviting> {
-        let per_hour = match std::env::var(MAILS_PER_HOUR_ENV) {
-            Ok(raw) => parse_mails_per_hour(&raw)?,
-            Err(std::env::VarError::NotPresent) => DEFAULT_MAILS_PER_HOUR,
-            Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {MAILS_PER_HOUR_ENV}: not UTF-8"),
-        };
+        let per_hour = mails_per_hour(MAILS_PER_HOUR_ENV)?;
         let shop = shopaddress::from_env(SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
         Ok(Inviting { shop, per_hour })
     }
 }
 
-fn parse_mails_per_hour(raw: &str) -> anyhow::Result<i32> {
+/// The hourly limit of the installation in the variable `key`.
+pub(crate) fn mails_per_hour(key: &str) -> anyhow::Result<i32> {
+    match std::env::var(key) {
+        Ok(raw) => parse_mails_per_hour(key, &raw),
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_MAILS_PER_HOUR),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {key}: not UTF-8"),
+    }
+}
+
+fn parse_mails_per_hour(key: &str, raw: &str) -> anyhow::Result<i32> {
     match raw.trim() {
         "" => Ok(DEFAULT_MAILS_PER_HOUR),
-        raw => raw.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
-            anyhow::anyhow!(
-                "invalid {MAILS_PER_HOUR_ENV} {raw:?}: must be a whole number from 1 to {}",
-                i32::MAX
-            )
-        }),
+        raw => raw
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| anyhow::anyhow!("invalid {key} {raw:?}: must be a whole number from 1 to {}", i32::MAX)),
     }
 }
 

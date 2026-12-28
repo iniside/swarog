@@ -128,7 +128,7 @@ pub(crate) fn token_digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-fn counter(cell: &'static OnceLock<IntCounter>, name: &str, help: &str) -> &'static IntCounter {
+pub(crate) fn counter(cell: &'static OnceLock<IntCounter>, name: &str, help: &str) -> &'static IntCounter {
     cell.get_or_init(|| {
         let c = IntCounter::new(name, help).expect("valid companies mail counter");
         let _ = metrics::register(Box::new(c.clone()));

@@ -11,7 +11,7 @@ use opsapi::{Error, Identity};
 use sqlx::PgPool;
 
 use crate::invitations::Asked;
-use crate::invite_mail::Inviting;
+use crate::invite_mail::{Inviting, DEFAULT_MAILS_PER_HOUR};
 use crate::manager::caller;
 
 pub(crate) struct Service {
@@ -19,7 +19,9 @@ pub(crate) struct Service {
     pub(crate) accounts: OnceLock<Arc<dyn Directory>>,
     pub(crate) contacts: OnceLock<Arc<dyn Contacts>>,
     pub(crate) bus: OnceLock<Arc<Bus>>,
+    /// Its `shop` is also the one the mails about requests for approval link to.
     pub(crate) inviting: Inviting,
+    pub(crate) approval_mails_per_hour: i32,
 }
 
 impl Service {
@@ -30,6 +32,7 @@ impl Service {
             contacts: OnceLock::new(),
             bus: OnceLock::new(),
             inviting: Inviting::default(),
+            approval_mails_per_hour: DEFAULT_MAILS_PER_HOUR,
         }
     }
 
