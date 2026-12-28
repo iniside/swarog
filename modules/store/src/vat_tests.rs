@@ -81,15 +81,15 @@ fn one_unknown_rate_leaves_the_breakdown_out_unless_it_is_of_a_free_delivery() {
 }
 
 /// A shop in a database of its own; its courier costs `PRICE`, nothing from 20000 on, and has no rate yet.
-struct Kit {
+pub(crate) struct Kit {
     shared: PgPool,
     database: String,
-    pool: PgPool,
-    s: Shop,
+    pub(crate) pool: PgPool,
+    pub(crate) s: Shop,
 }
 
 impl Kit {
-    async fn new() -> Option<Kit> {
+    pub(crate) async fn new() -> Option<Kit> {
         let shared = test_pool().await?;
         let (database, pool) = own_database(&shared).await;
         let s = shop(&pool).await;
@@ -101,13 +101,13 @@ impl Kit {
         })
     }
 
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         drop(self.s);
         drop_database(&self.shared, &self.database, self.pool).await;
     }
 
     /// Declares the product, again with another price or rate when it exists.
-    async fn product(&self, external_ref: &str, price: i64, vat_rate_bp: Option<u32>) -> String {
+    pub(crate) async fn product(&self, external_ref: &str, price: i64, vat_rate_bp: Option<u32>) -> String {
         let mut d = decl(external_ref, price);
         d.offer.currency = CURRENCY.into();
         d.vat_rate_bp = vat_rate_bp;
@@ -119,7 +119,7 @@ impl Kit {
         id_of(&self.pool, "feed", external_ref).await
     }
 
-    async fn courier_rate(&self, revision: u64, vat_rate_bp: Option<i64>) {
+    pub(crate) async fn courier_rate(&self, revision: u64, vat_rate_bp: Option<i64>) {
         let settings = MethodSettings {
             vat_rate_bp,
             ..method_settings(PRICE)

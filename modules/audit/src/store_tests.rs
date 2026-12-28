@@ -627,6 +627,7 @@ async fn derives_every_logged_topic() {
                 total: 4200,
                 lines: Vec::new(),
                 delivery: None,
+                company_id: None,
             }),
             [
                 SYSTEM_ACTOR.into(),

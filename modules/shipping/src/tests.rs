@@ -378,6 +378,7 @@ pub(crate) async fn mark_paid(k: &Kit, order_id: &str, owner: &Identity) {
         total: 100,
         lines: Vec::new(),
         delivery: None,
+        company_id: None,
     };
     k.svc.on_order_paid(&mut tx, &e).await.unwrap();
     tx.commit().await.unwrap();

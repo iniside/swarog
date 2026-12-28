@@ -22,7 +22,7 @@ use crate::adapter::{
 };
 use crate::config::{OdooSettings, ODOO_PROVIDER, ODOO_URL_ENV, PROVIDER_ENV, SECRETS_KEK_ENV};
 use crate::secrets::{load_secret, ODOO_API_KEY};
-use crate::worker::CALL_TIMEOUT;
+use crate::worker::{BY_HAND, CALL_TIMEOUT};
 
 pub(crate) use client::{ApiKey, Json2, TargetError};
 
@@ -309,6 +309,12 @@ impl ErpAdapter for OdooErp {
     }
 
     async fn create_sales_order(&self, order: &NewSalesOrder) -> Result<String, ErpError> {
+        if let Some(company) = &order.company {
+            return Err(ErpError::Rejected(format!(
+                "odoo: the order is for the company {}, and orders for companies are not sent to Odoo yet; {BY_HAND}",
+                company.id
+            )));
+        }
         let rpc = self.begin();
         let mut codes = Vec::new();
         let mut ids = Vec::new();

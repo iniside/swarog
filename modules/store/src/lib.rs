@@ -39,6 +39,7 @@ mod media_route;
 mod media_types;
 mod method_change;
 mod order_choices;
+mod order_company;
 mod order_delivery;
 mod order_number;
 mod order_promo;
@@ -471,6 +472,7 @@ impl Module for StoreModule {
             .sql(vat::METHOD_VAT_TABLES_DDL)
             .sql(vat::METHOD_VAT_FUNCTIONS_DDL)
             .sql(vat::ORDER_VAT_TABLES_DDL)
+            .sql(order_company::ORDER_COMPANY_TABLES_DDL)
             .sql(order_number::ORDER_NUMBER_TABLES_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_TABLES_DDL)
             .sql(partial_refund_worker::REFUND_SENDS_DDL)

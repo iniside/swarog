@@ -8,7 +8,7 @@ use storeapi::{CartLine, CodeRefusal, CompanyObstacle, CompanyQuote, CompanyQuot
 use crate::cart_rule::QuantityPrice;
 use crate::quote::{check_asked, OnSale};
 use crate::service::Service;
-use crate::vat::{breakdown, net_of, unrated, Taxed};
+use crate::vat::{breakdown, net_of, net_of_delivery, unrated, Taxed};
 
 impl Service {
     /// `Storefront::quote_company_cart`.
@@ -56,10 +56,7 @@ impl Service {
             currency: cart.first.currency.clone(),
             products_total: priced.products_total,
             delivery: priced.delivery,
-            delivery_net: taxed_delivery.and_then(|(rate, price)| match rate {
-                _ if price == 0 => Some(0),
-                rate => rate.map(|rate| net_of(price, rate)),
-            }),
+            delivery_net: taxed_delivery.and_then(net_of_delivery),
             total: priced.products_total + priced.delivery.unwrap_or(0),
             refusal: priced.refusal.map(|refusal| CodeRefusal {
                 reason: refusal.word().into(),

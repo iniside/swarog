@@ -47,3 +47,40 @@ fn what_is_not_known_is_absent_on_the_wire() {
     assert_eq!(serde_json::to_value(&price).unwrap(), wire);
     assert_eq!(serde_json::from_value::<PriceBreak>(wire).unwrap(), price);
 }
+
+#[test]
+fn an_order_of_an_older_store_has_no_company_and_one_with_it_names_it() {
+    let mut wire = json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "paid", "currency": "PLN", "total": 1_230,
+        "lines": [{"index": 0, "product_id": "p", "kind": "physical", "external_ref": "r", "title": "Pan",
+                   "quantity": 1, "unit_price": 1_230}],
+        "delivery": {"key": "courier", "names": {}, "price": 0},
+        "attention": [], "created_at": "2026-12-20T00:00:00Z",
+    });
+    let mut order: crate::Order = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(order.company, None);
+    assert_eq!(serde_json::to_value(&order).unwrap(), wire);
+
+    order.company = Some(OrderCompany {
+        id: "c1".into(),
+        name: "Bistro".into(),
+        tax_number: "5260250274".into(),
+        address: OrderCompanyAddress {
+            line1: "Prosta 1".into(),
+            city: "Warszawa".into(),
+            ..OrderCompanyAddress::default()
+        },
+    });
+    order.lines[0].net_price = Some(1_000);
+    order.lines[0].net_total = Some(1_000);
+    order.delivery.as_mut().unwrap().net_price = Some(0);
+    wire["company"] = json!({
+        "id": "c1", "name": "Bistro", "tax_number": "5260250274",
+        "address": {"line1": "Prosta 1", "line2": "", "postal_code": "", "city": "Warszawa", "country": ""},
+    });
+    wire["lines"][0]["net_price"] = json!(1_000);
+    wire["lines"][0]["net_total"] = json!(1_000);
+    wire["delivery"]["net_price"] = json!(0);
+    assert_eq!(serde_json::to_value(&order).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<crate::Order>(wire).unwrap(), order);
+}

@@ -41,6 +41,8 @@ WITH job AS ( \
          total = EXCLUDED.total, lines = EXCLUDED.lines, updated_at = now() \
    WHERE order_jobs.lines IS NULL \
   RETURNING order_id \
+), company AS ( \
+  INSERT INTO erp.order_job_companies (order_id, company_id) SELECT order_id, $9 FROM job WHERE $9::text IS NOT NULL \
 ) \
 INSERT INTO erp.order_job_deliveries (order_id, method_key, price, erp_ref) \
 SELECT order_id, $6, $7, $8 FROM job WHERE $6::text IS NOT NULL";
@@ -69,6 +71,7 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &storeevents::Orde
         .bind(e.delivery.as_ref().map(|d| &d.key))
         .bind(e.delivery.as_ref().map(|d| d.price))
         .bind(e.delivery.as_ref().and_then(|d| d.erp_ref.as_ref()))
+        .bind(e.company_id.as_ref())
         .execute(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;

@@ -8,8 +8,8 @@ use opsapi::Error;
 use shippingapi::{Address, OrderAddress, ShipmentStatus, Shipments};
 use sqlx::PgPool;
 use storeapi::{
-    CatalogFeed, MediaDecl, MediaFile, MediaListOutcome, PriceListDecl, PriceLists, PriceRunAnswer, ProductDecl,
-    StockLevel, MAX_TITLE_BYTES,
+    CatalogFeed, MediaDecl, MediaFile, MediaListOutcome, Orders, PriceListDecl, PriceLists, PriceRunAnswer,
+    ProductDecl, StockLevel, MAX_TITLE_BYTES,
 };
 use storeevents::{Line, OrderPaid, OrderRefunded, RefundReason};
 use testdb::test_pool;
@@ -308,6 +308,7 @@ pub(crate) struct Kit {
     fake: FakeErp,
     shipments: Arc<FakeShipments>,
     store: Arc<FakeCatalog>,
+    orders: Arc<company::FakeOrders>,
     _transport: asyncevents::testing::TestTransport,
 }
 
@@ -322,6 +323,9 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
         .provide::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY, store.clone());
     ctx.registry()
         .provide::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY, Arc::new(NoPriceLists));
+    let orders = Arc::new(company::FakeOrders::default());
+    ctx.registry()
+        .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, orders.clone());
     let m = ErpModule::with_provider("fake");
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
@@ -332,6 +336,7 @@ pub(crate) async fn kit(pool: &PgPool) -> Kit {
         fake: FakeErp::new(pool.clone()),
         shipments,
         store,
+        orders,
         _transport: transport,
     }
 }
@@ -387,6 +392,7 @@ impl Kit {
             total: 9_998,
             lines: lines(source),
             delivery: None,
+            company_id: None,
         };
         projection::on_order_paid(&mut conn, &e).await.unwrap();
     }
@@ -519,6 +525,7 @@ async fn an_order_with_one_product_at_two_prices_is_sold_line_by_line() {
             Line { index: 1, ..second },
         ],
         delivery: None,
+        company_id: None,
     };
     let mut conn = pool.acquire().await.unwrap();
     projection::on_order_paid(&mut conn, &e).await.unwrap();
@@ -793,6 +800,10 @@ async fn a_missing_provider_builds_and_fails_at_migrate() {
     );
     ctx.registry()
         .provide::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY, Arc::new(NoPriceLists));
+    ctx.registry().provide::<dyn Orders>(
+        storeapi::orders_rpc::REGISTRY_KEY,
+        Arc::new(company::FakeOrders::default()),
+    );
     let m = ErpModule::with_provider("");
     m.register(&ctx).unwrap();
     m.init(&ctx).unwrap();
@@ -830,6 +841,7 @@ async fn a_purged_buyer_parks_the_job_with_address_purged() {
 
 mod anonymize;
 pub(crate) mod catalogue;
+mod company;
 mod delivery;
 pub(crate) mod details;
 pub(crate) mod families;

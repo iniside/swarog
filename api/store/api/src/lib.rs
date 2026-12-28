@@ -150,6 +150,9 @@ pub struct Attention {
 /// of a piece before it: both are there or none. What the set took off a piece is `price_before_set` less
 /// `list_price`, or less `unit_price` without a `list_price`. Pieces of one asked line that differ in set or
 /// price are neighbouring lines.
+///
+/// `net_price` and `net_total` are the net amounts of `unit_price` and of that times `quantity`, each rounded on
+/// its own; only the lines of an order with a `company` have them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderLine {
     pub index: u32,
@@ -165,6 +168,10 @@ pub struct OrderLine {
     pub set: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_before_set: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_price: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_total: Option<i64>,
 }
 
 /// The promo code an order was made with, in capitals, as it was then: a later change of the code
@@ -267,6 +274,9 @@ pub struct Order {
     /// and from an older store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vat: Option<VatBreakdown>,
+    /// The company the order was made for; absent for a private order and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<OrderCompany>,
 }
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which

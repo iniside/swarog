@@ -39,6 +39,10 @@ pub struct Delivery {
 /// An order was paid (a verified provider event or `status()` answer). Every line is priced
 /// in `currency`; `total`, in minor units of `currency`, is the sum of the lines plus the price of
 /// `delivery`, which is `null` when the order has none.
+///
+/// `company_id` names the company the order was made for and is left out for a private order. The event never
+/// tells the company's name or number: a consumer that needs them reads the order, and must not take an order
+/// with a `company_id` for a private one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderPaid {
     pub order_id: String,
@@ -48,6 +52,8 @@ pub struct OrderPaid {
     pub lines: Vec<Line>,
     #[serde(default)]
     pub delivery: Option<Delivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company_id: Option<String>,
 }
 
 /// Why a paid order was reversed. On the wire as `"refund"` or `"chargeback"`.
@@ -144,7 +150,7 @@ fn sample_lines() -> Vec<Line> {
     }]
 }
 
-fn sample_paid(delivery: Option<Delivery>) -> serde_json::Value {
+fn sample_paid(delivery: Option<Delivery>, company_id: Option<&str>) -> serde_json::Value {
     let total = 9_998 + delivery.as_ref().map_or(0, |d| d.price);
     serde_json::to_value(OrderPaid {
         order_id: "order-1".to_string(),
@@ -153,6 +159,7 @@ fn sample_paid(delivery: Option<Delivery>) -> serde_json::Value {
         total,
         lines: sample_lines(),
         delivery,
+        company_id: company_id.map(str::to_string),
     })
     .expect("OrderPaid serializes to json")
 }
@@ -172,10 +179,11 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         (
             "store.order_paid",
             1,
-            sample_paid(Some(sample_delivery(Some("DELIVERY".to_string())))),
+            sample_paid(Some(sample_delivery(Some("DELIVERY".to_string()))), None),
         ),
-        ("store.order_paid", 1, sample_paid(Some(sample_delivery(None)))),
-        ("store.order_paid", 1, sample_paid(None)),
+        ("store.order_paid", 1, sample_paid(Some(sample_delivery(None)), None)),
+        ("store.order_paid", 1, sample_paid(None, None)),
+        ("store.order_paid", 1, sample_paid(None, Some("company-1"))),
         (
             "store.order_refunded",
             1,

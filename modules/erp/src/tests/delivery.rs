@@ -36,6 +36,7 @@ impl Kit {
             total,
             lines,
             delivery,
+            company_id: None,
         };
         for _ in 0..2 {
             projection::on_order_paid(&mut conn, &e).await.unwrap();
@@ -127,6 +128,7 @@ async fn an_order_with_a_promo_code_is_sold_at_the_prices_that_were_paid() {
         total: 2 * 4_249 + 1_900,
         lines: paid,
         delivery: delivery(1_900, Some("DELIVERY")),
+        company_id: None,
     };
     projection::on_order_paid(&mut pool.acquire().await.unwrap(), &e)
         .await
@@ -201,6 +203,7 @@ async fn a_paid_delivery_without_an_erp_product_parks_until_the_order_is_made_by
             email: None,
             currency: "PLN".into(),
             lines: Vec::new(),
+            company: None,
         })
         .await
         .unwrap();

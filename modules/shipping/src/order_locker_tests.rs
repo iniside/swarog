@@ -73,6 +73,7 @@ fn delivered_by(k: &Kit, id: &str, kind: Option<&str>) {
             names: LocalText::default(),
             price: 0,
             kind: kind.map(str::to_owned),
+            net_price: None,
         })
     });
 }

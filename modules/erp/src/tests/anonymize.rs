@@ -246,6 +246,7 @@ async fn a_record_the_erp_writes_after_the_call_ended_is_anonymized() {
             email: Some("jan@x.io".into()),
             currency: "PLN".into(),
             lines: Vec::new(),
+            company: None,
         })
         .await
         .unwrap();

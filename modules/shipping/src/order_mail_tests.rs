@@ -164,6 +164,7 @@ async fn a_change_that_rolls_back_or_is_refused_queues_nothing() {
         total: 100,
         lines: Vec::new(),
         delivery: None,
+        company_id: None,
     };
     k.svc.on_order_paid(&mut tx, &e).await.unwrap();
     tx.rollback().await.unwrap();

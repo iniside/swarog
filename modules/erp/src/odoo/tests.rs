@@ -42,6 +42,7 @@ fn order(currency: &str) -> NewSalesOrder {
                 unit_price: 1_999,
             },
         ],
+        company: None,
     }
 }
 

@@ -11,11 +11,12 @@ SELECT external_ref, title, description, price, currency, active, level \
   FROM erp.fake_products WHERE external_ref = $1";
 
 const FAKE_ORDERS_SQL: &str = "\
-SELECT id, reference, customer, state, picking_done, tracking \
-  FROM erp.fake_sales_orders ORDER BY created_at DESC LIMIT $1";
+SELECT o.id, o.reference, o.customer, c.name || ' (' || c.tax_number || ')', o.state, o.picking_done, o.tracking \
+  FROM erp.fake_sales_orders o LEFT JOIN erp.fake_sales_order_companies c ON c.sales_order_id = o.id \
+ ORDER BY o.created_at DESC LIMIT $1";
 
 type ProductRow = (String, String, String, i64, String, bool, i64);
-type SalesOrderRow = (String, String, String, String, bool, String);
+type SalesOrderRow = (String, String, String, Option<String>, String, bool, String);
 
 pub(super) fn fake_actions() -> Vec<ActionDecl> {
     vec![
@@ -299,7 +300,7 @@ impl ErpAdmin {
             .map_err(internal)?;
         let rows = rows
             .into_iter()
-            .map(|(id, reference, customer, state, picking_done, tracking)| {
+            .map(|(id, reference, customer, company, state, picking_done, tracking)| {
                 let open = state == "sale" && !picking_done;
                 let tone = match state.as_str() {
                     "sale" => Some(Tone::Ok),
@@ -311,6 +312,7 @@ impl ErpAdmin {
                         text(CellKind::Mono, id),
                         text(CellKind::Mono, reference.clone()),
                         text(CellKind::Mono, customer),
+                        opt(CellKind::Text, company),
                         toned(CellKind::Badge, state, tone),
                         if picking_done {
                             toned(CellKind::Badge, "done", Some(Tone::Ok))
@@ -333,6 +335,7 @@ impl ErpAdmin {
                 column("id", "Sales order", CellKind::Mono, Align::Left),
                 column("reference", "Reference", CellKind::Mono, Align::Left),
                 column("customer", "Customer", CellKind::Mono, Align::Left),
+                column("company", "Company", CellKind::Text, Align::Left),
                 column("state", "State", CellKind::Badge, Align::Left),
                 column("picking", "Picking", CellKind::Badge, Align::Left),
                 column("tracking", "Tracking", CellKind::Mono, Align::Left),

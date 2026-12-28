@@ -99,6 +99,26 @@ pub struct CompanyQuote {
     pub vat: Option<VatBreakdown>,
 }
 
+/// The seat of the company of an order. `line2` may be empty; `country` is an ISO 3166-1 alpha-2 code.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderCompanyAddress {
+    pub line1: String,
+    pub line2: String,
+    pub postal_code: String,
+    pub city: String,
+    pub country: String,
+}
+
+/// The company an order was made for, as it was then: a later change of the company changes no order.
+/// `tax_number` is its Polish VAT number (NIP), ten digits without separators.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderCompany {
+    pub id: String,
+    pub name: String,
+    pub tax_number: String,
+    pub address: OrderCompanyAddress,
+}
+
 #[cfg(test)]
 #[path = "company_tests.rs"]
 mod tests;

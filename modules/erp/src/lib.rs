@@ -2,7 +2,7 @@
 //! `store.order_refunded` write the order outbox in the delivery transaction; the worker, outside
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
 //! order (with the address from `shippingapi::Shipments`), whose lines, the paid delivery among them,
-//! add up to the amount paid, cancels it on refund, and raises an
+//! add up to the amount paid; for a company also with what `storeapi::Orders` says of it. It cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
 //! customers, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use sealing::Kek;
 use shippingapi::Shipments;
-use storeapi::{CatalogFeed, PriceLists};
+use storeapi::{CatalogFeed, Orders, PriceLists};
 
 const SCHEMA_CREATE_DDL: &str = "CREATE SCHEMA IF NOT EXISTS erp;";
 
@@ -73,6 +73,11 @@ CREATE TABLE IF NOT EXISTS erp.order_job_deliveries (
 	erp_ref    text
 );
 
+CREATE TABLE IF NOT EXISTS erp.order_job_companies (
+	order_id   text CONSTRAINT order_job_companies_pkey PRIMARY KEY REFERENCES erp.order_jobs (order_id),
+	company_id text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS erp.attention (
 	order_id   text        NOT NULL REFERENCES erp.order_jobs (order_id),
 	reason     text        NOT NULL CHECK (reason IN ('refund_after_shipped', 'address_purged')),
@@ -98,6 +103,15 @@ CREATE TABLE IF NOT EXISTS erp.fake_sales_orders (
 	picking_done boolean     NOT NULL DEFAULT false,
 	tracking     text        NOT NULL DEFAULT '',
 	created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS erp.fake_sales_order_companies (
+	sales_order_id text  CONSTRAINT fake_sales_order_companies_pkey PRIMARY KEY
+		REFERENCES erp.fake_sales_orders (id) ON DELETE CASCADE,
+	company_id     text  NOT NULL,
+	name           text  NOT NULL,
+	tax_number     text  NOT NULL,
+	address        jsonb NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS erp.fake_products (
@@ -387,6 +401,9 @@ impl Module for ErpModule {
             ctx.registry()
                 .require::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY),
         );
+        let _ = svc
+            .orders
+            .set(ctx.registry().require::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY));
 
         ctx.bus()
             .on_tx_raw(sync::SYNC_SUB, schedulerevents::FIRED.topic(), Arc::new(sync::SyncDue));

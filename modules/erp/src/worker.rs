@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opsapi::{Error, Status};
+use storeapi::OrderCompany;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -10,11 +11,11 @@ use crate::adapter::{wrong_currency, ErpAdapter, ErpError, NewSalesOrder, OrderL
 use crate::service::{internal, Service};
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
-/// The bound on each ERP or shipping call the worker makes.
+/// The bound on each ERP, store or shipping call the worker makes.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// The most calls one job makes: search, address, create, confirm; each ends, all its HTTP
+/// The most calls one job makes: search, company, address, create, confirm; each ends, all its HTTP
 /// requests included, within `CALL_TIMEOUT`.
-pub(crate) const CALLS_PER_JOB: u32 = 4;
+pub(crate) const CALLS_PER_JOB: u32 = 5;
 pub(crate) const BACKOFF_MAX_SECS: f64 = 300.0;
 const WORKER_TICK: Duration = Duration::from_secs(5);
 const WORKER_BATCH: usize = 64;
@@ -30,8 +31,9 @@ WITH due AS ( \
 ) \
 UPDATE erp.order_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
        next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
-  FROM due LEFT JOIN erp.order_job_deliveries d ON d.order_id = due.order_id WHERE j.order_id = due.order_id \
-RETURNING j.order_id, j.user_id, j.currency, j.total, j.lines::text, d.method_key, d.price, d.erp_ref, \
+  FROM due LEFT JOIN erp.order_job_deliveries d ON d.order_id = due.order_id \
+           LEFT JOIN erp.order_job_companies c ON c.order_id = due.order_id WHERE j.order_id = due.order_id \
+RETURNING j.order_id, j.user_id, j.currency, j.total, j.lines::text, d.method_key, d.price, d.erp_ref, c.company_id, \
           j.refunded_at IS NOT NULL, j.attempts, j.generation";
 
 const FINISH_JOB_SQL: &str = "\
@@ -84,12 +86,15 @@ pub(crate) struct ClaimedJob {
     pub(crate) total: i64,
     pub(crate) lines: Option<String>,
     pub(crate) delivery: Option<JobDelivery>,
+    /// The company the paid event named; `None` for a private order.
+    pub(crate) company_id: Option<String>,
     pub(crate) refunded: bool,
     pub(crate) attempts: i32,
     pub(crate) generation: i32,
 }
 
-const BY_HAND: &str = "create the sales order in the ERP with the order id as its customer reference, then try again";
+pub(crate) const BY_HAND: &str =
+    "create the sales order in the ERP with the order id as its customer reference, then try again";
 
 impl ClaimedJob {
     /// The lines of the sales order, the delivery among them when it cost anything; they add up to the
@@ -196,6 +201,7 @@ impl Service {
             Option<String>,
             Option<i64>,
             Option<String>,
+            Option<String>,
             bool,
             i32,
             i32,
@@ -216,6 +222,7 @@ impl Service {
                 method_key,
                 price,
                 erp_ref,
+                company_id,
                 refunded,
                 attempts,
                 generation,
@@ -230,6 +237,7 @@ impl Service {
                     price,
                     erp_ref,
                 }),
+                company_id,
                 refunded,
                 attempts,
                 generation,
@@ -287,6 +295,10 @@ impl Service {
                     Ok(false) => {}
                     Err(e) => return Outcome::Retry(e.msg),
                 }
+                let company = match self.company_of(job).await {
+                    Ok(company) => company,
+                    Err(why) => return Outcome::Retry(why),
+                };
                 let shipments = match self.shipments() {
                     Ok(s) => s.clone(),
                     Err(e) => return Outcome::Retry(e.msg),
@@ -303,6 +315,7 @@ impl Service {
                     email: to.email,
                     currency: job.currency.clone(),
                     lines,
+                    company,
                 };
                 if let Err(o) = self.mark_sent(job).await {
                     return o;
@@ -312,6 +325,25 @@ impl Service {
                     Err(o) => o,
                 }
             }
+        }
+    }
+
+    /// What store says of the company the paid event named. Anything else store answers is a reason to ask
+    /// again: such an order is never sold as a private one. A private order asks nothing.
+    async fn company_of(&self, job: &ClaimedJob) -> Result<Option<OrderCompany>, String> {
+        let Some(company_id) = &job.company_id else {
+            return Ok(None);
+        };
+        let orders = self.orders().map_err(|e| e.msg)?;
+        let waiting = |why: &str| format!("waiting for the company of the order: {why}");
+        match tokio::time::timeout(CALL_TIMEOUT, orders.find_order(job.order_id.clone())).await {
+            Err(_) => Err(waiting("the store call timed out")),
+            Ok(Err(e)) => Err(waiting(&e.msg)),
+            Ok(Ok(None)) => Err(waiting("the store does not know the order")),
+            Ok(Ok(Some(order))) => match order.company {
+                Some(company) if company.id == *company_id => Ok(Some(company)),
+                _ => Err(waiting("the store did not name the company of the paid order")),
+            },
         }
     }
 

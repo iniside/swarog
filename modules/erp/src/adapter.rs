@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shippingapi::Address;
-use storeapi::{AxisValue, Category, LocalText, PriceListDecl, ProductGroup, ProductTexts};
+use storeapi::{AxisValue, Category, LocalText, OrderCompany, PriceListDecl, ProductGroup, ProductTexts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ErpError {
@@ -120,6 +120,9 @@ pub(crate) struct NewSalesOrder {
     pub(crate) currency: String,
     /// What the customer paid for, the delivery included.
     pub(crate) lines: Vec<OrderLine>,
+    /// Who buys, when it is a company. An adapter that cannot write it rejects the order: it is never sold as
+    /// a private one.
+    pub(crate) company: Option<OrderCompany>,
 }
 
 /// One ERP. `reference` is the store order id; `create_sales_order` is not idempotent, so a
@@ -166,6 +169,6 @@ pub(crate) trait ErpAdapter: Send + Sync {
     async fn done_pickings(&self) -> Result<Vec<DonePicking>, ErpError>;
 
     /// Strips the personal data from every customer record made for `customer` (a deleted user);
-    /// a customer with none is done.
+    /// a customer with none is done. The company of a sales order stays.
     async fn anonymize_customer(&self, customer: &str) -> Result<(), ErpError>;
 }

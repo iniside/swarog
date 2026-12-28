@@ -605,6 +605,7 @@ fn wire_types_round_trip() {
             },
             price: 0,
             kind: None,
+            net_price: Some(0),
         }),
         number: Some("7K3M9QXA".into()),
         lines: vec![OrderLine {
@@ -618,6 +619,8 @@ fn wire_types_round_trip() {
             list_price: Some(5_554),
             set: Some("s1".into()),
             price_before_set: Some(6_171),
+            net_price: Some(4_064),
+            net_total: Some(8_128),
         }],
         attention: vec![
             Attention {
@@ -663,6 +666,7 @@ fn wire_types_round_trip() {
             state: MismatchState::Asked,
         }],
         vat: None,
+        company: Some(OrderCompany::default()),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),

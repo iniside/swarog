@@ -30,6 +30,7 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             ("store.order_paid", 1),
             ("store.order_paid", 1),
             ("store.order_paid", 1),
+            ("store.order_paid", 1),
             ("store.order_refunded", 1),
             ("store.partial_refund_settled", 1),
             ("store.order_short_of_stock", 1)
@@ -75,6 +76,7 @@ fn order_paid_wire_shape() {
             unit_price: 5,
         }],
         delivery: None,
+        company_id: None,
     };
     let mut wire = json!({
         "order_id": "o",
@@ -109,7 +111,13 @@ fn order_paid_wire_shape() {
     assert_eq!(stored, paid);
     wire["delivery"]["erp_ref"] = json!(null);
     assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
-    let stored: OrderPaid = serde_json::from_value(wire).expect("an event with a delivery parses");
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an event with a delivery parses");
+    assert_eq!(stored, paid);
+
+    paid.company_id = Some("c".into());
+    wire["company_id"] = json!("c");
+    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
+    let stored: OrderPaid = serde_json::from_value(wire).expect("an event with a company parses");
     assert_eq!(stored, paid);
 }
 

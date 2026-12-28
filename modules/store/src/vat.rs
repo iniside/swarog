@@ -68,6 +68,14 @@ pub(crate) fn net_of(gross: i64, rate_bp: i32) -> i64 {
     (gross * 10_000 + whole / 2) / whole
 }
 
+/// The net amount of a delivery; one that costs nothing needs no rate.
+pub(crate) fn net_of_delivery((rate_bp, price): Taxed) -> Option<i64> {
+    if price == 0 {
+        return Some(0);
+    }
+    rate_bp.map(|rate| net_of(price, rate))
+}
+
 /// The VAT of a document of these `lines` and its delivery. `None` when the rate of a line, or of a delivery
 /// that costs something, is not known.
 pub(crate) fn breakdown(lines: impl IntoIterator<Item = Taxed>, delivery: Option<Taxed>) -> Option<VatBreakdown> {
@@ -112,4 +120,4 @@ pub(crate) fn unrated(lines: &[Taxed], delivery: Option<Taxed>) -> Option<Unrate
 
 #[cfg(test)]
 #[path = "vat_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -87,6 +87,7 @@ fn retried_job() -> ClaimedJob {
         total: 4_500,
         lines: Some(r#"[{"external_ref":"FURN_0001","quantity":1,"unit_price":4500}]"#.into()),
         delivery: None,
+        company_id: None,
         refunded: false,
         attempts: 2,
         generation: 2,
@@ -294,6 +295,7 @@ async fn a_deleted_users_erp_customer_is_anonymized_once_and_a_failure_backs_off
             email: Some("jan@x.io".into()),
             currency: "PLN".into(),
             lines: Vec::new(),
+            company: None,
         })
         .await
         .unwrap();

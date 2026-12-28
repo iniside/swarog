@@ -12,8 +12,9 @@ use storeapi::{
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
 use crate::order_choices::{mismatched, parse_decision};
+use crate::order_company::CompanyColumns;
 use crate::service::{caller, internal, Service};
-use crate::vat::{breakdown, Taxed};
+use crate::vat::{breakdown, net_of, net_of_delivery, Taxed};
 
 macro_rules! ts {
     ($col:literal) => {
@@ -37,6 +38,9 @@ const ORDERS_SQL: &str = concat!(
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
        dk.kind AS delivery_kind, dv.rate_bp AS delivery_vat_rate_bp, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
+       co.company_id, co.name AS company_name, co.tax_number AS company_tax_number, co.line1 AS company_line1, \
+       co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
+       co.country AS company_country, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
     ts!("sc.chosen_at"),
     " AS stock_chosen_at, \
@@ -68,6 +72,7 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
        LEFT JOIN store.order_delivery_kinds dk ON dk.order_id = o.id \
        LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
+       LEFT JOIN store.order_companies co ON co.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
        LEFT JOIN LATERAL ( \
@@ -141,6 +146,8 @@ struct OrderRow {
     charged_back_at: Option<String>,
     refunded_in_parts: Option<i64>,
     sets: Option<Json<Vec<OrderSet>>>,
+    #[sqlx(flatten)]
+    company: CompanyColumns,
 }
 
 #[derive(sqlx::FromRow)]
@@ -239,6 +246,8 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             list_price: l.list_price,
             set: l.set_id,
             price_before_set: l.price_before_set,
+            net_price: None,
+            net_total: None,
         });
     }
     let flags: Vec<(String, String, String)> = sqlx::query_as(ATTENTION_SQL)
@@ -255,9 +264,18 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
     }
     let mut orders = HashMap::with_capacity(rows.len());
     for row in rows {
-        let lines = lines.remove(&row.id).unwrap_or_default();
+        let mut lines = lines.remove(&row.id).unwrap_or_default();
         let taxed = taxed.remove(&row.id).unwrap_or_default();
-        let vat = breakdown(taxed, row.delivery_price.map(|price| (row.delivery_vat_rate_bp, price)));
+        let taxed_delivery = row.delivery_price.map(|price| (row.delivery_vat_rate_bp, price));
+        let company = row.company.company();
+        if company.is_some() {
+            for (line, (rate, gross)) in lines.iter_mut().zip(&taxed) {
+                line.net_price = rate.map(|rate| net_of(line.unit_price, rate));
+                line.net_total = rate.map(|rate| net_of(*gross, rate));
+            }
+        }
+        let delivery_net = taxed_delivery.filter(|_| company.is_some()).and_then(net_of_delivery);
+        let vat = breakdown(taxed, taxed_delivery);
         let mut attention = attention.remove(&row.id).unwrap_or_default();
         attention.sort_by_key(|a| a.reason);
         let delivery = row
@@ -271,6 +289,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
                 },
                 price,
                 kind: row.delivery_kind,
+                net_price: delivery_net,
             });
         let code = row.code.zip(row.code_percent).zip(row.code_taken_off);
         let code = code.map(|((code, percent), taken_off)| OrderCode {
@@ -325,6 +344,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             open_stock_choices,
             mismatched_payments,
             vat,
+            company,
         };
         orders.insert(id, order);
     }

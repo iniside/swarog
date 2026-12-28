@@ -45,6 +45,9 @@ pub struct OrderDelivery {
     pub price: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The net amount of `price`; only an order with a `company` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_price: Option<i64>,
 }
 
 impl DeliveryMethod {

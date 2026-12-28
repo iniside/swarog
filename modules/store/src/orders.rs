@@ -122,7 +122,9 @@ const MARK_PAID_SQL: &str = concat!(
 );
 
 const PAID_ROW_SQL: &str = "\
-SELECT user_id, source, state, currency, total, paid_provider, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE";
+SELECT user_id, source, state, currency, total, paid_provider, payment_ref, \
+       (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id) \
+  FROM store.orders WHERE id = $1 FOR UPDATE";
 
 /// The recorded session at another provider, and with the paid session `$3` the order's other known ones at this one.
 const EXPIRE_OTHER_SESSIONS_SQL: &str = "\
@@ -199,7 +201,16 @@ WITH due AS ( \
     ") SELECT count(*)::bigint FROM cancelled"
 );
 
-type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
+type PaidRow = (
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 type CartRow = (String, String, String, String, String, i64, String, bool, Option<i32>);
 
@@ -406,7 +417,7 @@ impl Service {
             .fetch_optional(&mut *conn)
             .await
             .map_err(internal)?;
-        let Some((user_id, source, state, currency, total, paid_provider, payment_ref)) = row else {
+        let Some((user_id, source, state, currency, total, paid_provider, payment_ref, company_id)) = row else {
             return Err(Error::not_found("no such order"));
         };
         let another_payment = payment_ref.is_some()
@@ -478,6 +489,7 @@ impl Service {
             total,
             lines: event_lines_on(conn, &fact.order_id, &source).await?,
             delivery: order_delivery::paid_part_on(conn, &fact.order_id).await?,
+            company_id,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_PAID, &paid)

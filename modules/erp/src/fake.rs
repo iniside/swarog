@@ -299,14 +299,23 @@ impl ErpAdapter for FakeErp {
             email: order.email.clone(),
         };
         sqlx::query_scalar(
-            "INSERT INTO erp.fake_sales_orders (reference, customer, address, currency, lines) \
-             VALUES ($1, $2, $3::jsonb, $4, $5::jsonb) RETURNING id",
+            "WITH made AS ( \
+               INSERT INTO erp.fake_sales_orders (reference, customer, address, currency, lines) \
+               VALUES ($1, $2, $3::jsonb, $4, $5::jsonb) RETURNING id \
+             ), company AS ( \
+               INSERT INTO erp.fake_sales_order_companies (sales_order_id, company_id, name, tax_number, address) \
+               SELECT made.id, c.id, c.name, c.tax_number, c.address \
+                 FROM made, jsonb_to_record($6::jsonb) AS c(id text, name text, tax_number text, address jsonb) \
+                WHERE $6::text IS NOT NULL \
+             ) \
+             SELECT id FROM made",
         )
         .bind(&order.reference)
         .bind(&order.customer)
         .bind(json(&customer)?)
         .bind(&order.currency)
         .bind(json(&order.lines)?)
+        .bind(order.company.as_ref().map(json).transpose()?)
         .fetch_one(&self.pool)
         .await
         .map_err(unavailable)

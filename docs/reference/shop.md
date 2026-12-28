@@ -19,7 +19,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
 | `companies` (`modules/companies`) | Companies with a name, a Polish VAT number (one company per number) and an address, on or off, and the accounts that may buy for them, at most 50 companies each; a deleted account leaves them and cannot be added again. The operator makes and changes companies and says who buys for them on the Companies page of the admin's Shop section. `store` asks it who may buy for a company (**The prices of a company**). The rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md) | `accounts` | `api/companies`: `Buyer` (`GET /companies/mine`, the companies the caller may buy for), `CompanyDirectory` (wire-only: may this user buy for this company, the company with this number, and names and numbers by ids) |
-| `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed`, `PriceLists` and `Shipments` |
+| `erp` (`modules/erp`) | Product and stock sync from the ERP, paid orders out as ERP sales orders, picking state back | `store`, `shipping` | none of its own; it calls `CatalogFeed`, `PriceLists`, `Orders` and `Shipments` |
 | `shop` (`demos/shop`) | The built storefront app at `/kovan/` | none | none |
 
 Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`, `api/shipping/api/src/lib.rs:92-154`,
@@ -213,6 +213,21 @@ company's row. A list in another currency than the offers can be given and price
   a cart cannot be ordered for a company.
 - **Refusals** start with a word, as those of the checkout: `company_not_allowed` (403) alike for a stranger, a company that is off and
   one that does not exist, and `company_no_answer` (503) when `companies` gave no answer within 8 s. A quote without a company never asks it.
+
+### The company of an order
+
+No checkout makes such an order yet.
+
+- `store.order_companies` keeps the company's id, name, VAT number and address as they were when the order was made
+  (`modules/store/src/order_company.rs`). `Order::company` answers them to the buyer and to `Orders::find_order`, and the lines and the
+  delivery then have their net amounts.
+- `erp` keeps the `company_id` of `store.order_paid` in `erp.order_job_companies` and asks `find_order` for the rest when it makes the
+  sales order. An error, an unknown order and an order without that very company all make the job wait and ask again, so the order is
+  never sold as a private one (`company_of` in `modules/erp/src/worker.rs`). A private order asks nothing.
+- The fake ERP keeps the company in `erp.fake_sales_order_companies` and shows it in "Fake ERP: sales orders". The Odoo adapter cannot
+  write a company yet: the job parks, says so, and Odoo gets nothing.
+- The company on the order and at the ERP stays when the buyer's account is deleted.
+- An older `store` or `erp` takes such an order for a private one, so every process runs this version before the first company is made.
 
 ### Product families
 
@@ -497,7 +512,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   currency (400), unknown (404) or off (409). The same key with other lines or another method is a 409 (`key_used`); the same request again answers
   its order, whatever `shown_total` it carries and whatever changed since.
 - `store.order_paid` carries the delivery as the optional `delivery`: key, Polish name as `title`, price and ERP product. It is `null`
-  for an order without a method, as `erp_ref` is for a method without an ERP product.
+  for an order without a method, as `erp_ref` is for a method without an ERP product. An order for a company adds `company_id` and never
+  the company's name or number.
 - A method is switched off, never deleted, and the store holds at most 50.
 - **VAT.** Prices are gross; net and VAT are counted from them (`modules/store/src/vat.rs`). The gross amounts of one rate are summed over the
   whole document, the net is that sum divided by one plus the rate, rounded half up, and the VAT is the difference. The quote and the order

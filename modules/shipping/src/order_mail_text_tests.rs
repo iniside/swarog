@@ -16,6 +16,8 @@ pub(crate) fn line(title: &str, quantity: i64, unit_price: i64) -> OrderLine {
         list_price: None,
         set: None,
         price_before_set: None,
+        net_price: None,
+        net_total: None,
     }
 }
 
@@ -38,6 +40,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
             },
             price: 1_500,
             kind: None,
+            net_price: None,
         }),
         number: Some("KV-1024".into()),
         attention: Vec::new(),
@@ -57,6 +60,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         open_stock_choices: None,
         mismatched_payments: Vec::new(),
         vat: None,
+        company: None,
     }
 }
 
