@@ -24,6 +24,7 @@ mod order;
 mod order_problems;
 mod partial_refunds;
 mod price_lists;
+mod product;
 mod quote;
 mod vat;
 
@@ -40,77 +41,9 @@ pub use order::*;
 pub use order_problems::*;
 pub use partial_refunds::*;
 pub use price_lists::*;
+pub use product::*;
 pub use quote::*;
 pub use vat::*;
-
-/// The source of products the store owns itself (created by the operator in admin).
-pub const SOURCE_OWN: &str = "own";
-
-/// Reserved for in-game products; refused as a product source until the in-game plan.
-pub const SOURCE_VIRTUAL: &str = "virtual";
-
-/// How a product is fulfilled. On the wire as `"physical"`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProductKind {
-    Physical,
-}
-
-/// What a price is paid in. On the wire as `"fiat"`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PriceSource {
-    Fiat,
-}
-
-/// A catalog product, keyed `(source, external_ref)`. Store never interprets `source`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Product {
-    pub id: String,
-    pub source: String,
-    pub external_ref: String,
-    pub kind: ProductKind,
-    pub title: String,
-    pub description: String,
-}
-
-/// A product's offer. `price` is in minor units of `currency` (ISO 4217). The window bounds
-/// are RFC 3339 timestamps; an absent bound is open.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Offer {
-    pub price: i64,
-    pub price_source: PriceSource,
-    pub currency: String,
-    pub available_from: Option<String>,
-    pub available_until: Option<String>,
-    pub active: bool,
-}
-
-/// Units a customer can still buy: level minus live reservations minus committed paid lines.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StockView {
-    pub available: i64,
-}
-
-/// A price reduction the store can prove. `lowest_price` is the lowest price of the 30 days before
-/// the reduction, in minor units of the offer's currency and above the offer's price; a percentage is
-/// counted from it. `starts_at` is when the reduction began, an RFC 3339 timestamp.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PriceReduction {
-    pub lowest_price: i64,
-    pub starts_at: String,
-}
-
-/// A product as the storefront shows it. `reduction` is absent when there is none to announce; it
-/// speaks of the offer's price, on sale or not.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProductView {
-    pub product: Product,
-    pub offer: Offer,
-    pub stock: StockView,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reduction: Option<PriceReduction>,
-}
 
 /// One requested cart line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,39 +63,6 @@ pub struct CheckoutSession {
     pub expires_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
-}
-
-/// A feeder's declaration of one product and its offer under the feeder's source.
-///
-/// The fields after `offer` are optional and an absent one clears what an earlier declaration
-/// gave: no `group` takes the product out of its family. `axes` need a `group`. Their texts hold
-/// no control character, except that `texts.description` may hold newlines and tabs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProductDecl {
-    pub external_ref: String,
-    pub kind: ProductKind,
-    pub title: String,
-    pub description: String,
-    pub offer: Offer,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<ProductGroup>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub axes: Vec<AxisValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<Category>,
-    /// In basis points: 2300 is 23 %.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vat_rate_bp: Option<u32>,
-    #[serde(default, skip_serializing_if = "ProductTexts::is_empty")]
-    pub texts: ProductTexts,
-}
-
-/// A feeder's stock level for one product. `source_rev` is monotonic per source.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StockLevel {
-    pub external_ref: String,
-    pub level: i64,
-    pub source_rev: i64,
 }
 
 /// Byte cap on an idempotency key.
@@ -196,14 +96,6 @@ pub const MAX_CURSOR_BYTES: usize = 256;
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size of a paged read when `limit == 0`.
 pub const DEFAULT_PAGE_LIMIT: i64 = 50;
-
-/// One page of products. `next_cursor` is opaque and empty on the last page: a caller pages
-/// until it is empty, never on a short page.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProductPage {
-    pub items: Vec<ProductView>,
-    pub next_cursor: String,
-}
 
 /// One page of orders. `next_cursor` is opaque and empty on the last page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -673,6 +565,90 @@ pub trait Storefront: Send + Sync {
         approval_id: String,
         seen_state: Option<ApprovalState>,
         seen_revision: i64,
+    ) -> Result<CompanyApproval, Error>;
+
+    /// The requests for approval of everybody in the company, one page, newest first by the time of the first revision,
+    /// for its managers and accountants. With a `state` only those that stand so now. `decision.decided_by` tells who
+    /// decided.
+    ///
+    /// Anybody else gets `Status::Forbidden` with `COMPANY_APPROVALS_NOT_ALLOWED`, and `Status::Unavailable` with
+    /// `COMPANY_NO_ANSWER` when the caller's role is not known now. It is never `Status::NotFound`: that is a process
+    /// that does not know the call yet.
+    #[http(
+        verb = "POST",
+        path = "/store/companies/{company_id}/approvals/list",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id")
+    )]
+    #[retry_safe]
+    async fn company_approvals(
+        &self,
+        identity: Identity,
+        company_id: String,
+        state: Option<ApprovalState>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CompanyApprovalPage, Error>;
+
+    /// How many requests of the company wait now, as many as `company_approvals` lists as `Waiting`, with its errors.
+    #[http(
+        verb = "GET",
+        path = "/store/companies/{company_id}/waiting-approvals",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id")
+    )]
+    #[retry_safe]
+    async fn waiting_company_approvals(
+        &self,
+        identity: Identity,
+        company_id: String,
+    ) -> Result<WaitingApprovals, Error>;
+
+    /// One request of the company, with the errors of `company_approvals`. An unknown one and one of another company
+    /// are `Status::NotFound`, both alike.
+    #[http(
+        verb = "GET",
+        path = "/store/companies/{company_id}/approvals/{id}",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id", approval_id = "id")
+    )]
+    #[retry_safe]
+    async fn company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+    ) -> Result<CompanyApproval, Error>;
+
+    /// Decides about a request that waits and answers it. Only a manager of the company does; an accountant and
+    /// everybody else gets `Status::Forbidden` with `COMPANY_APPROVALS_NOT_ALLOWED`, and a manager whose own request it
+    /// is `Status::Forbidden` with `COMPANY_APPROVAL_OWN`. The other errors of `company_approval` count too.
+    ///
+    /// `seen_revision` is the one the caller saw. A `comment`, at most `MAX_APPROVAL_TEXT_BYTES`, may go with an
+    /// approval and must go with any other verdict; without it, and without a `verdict`, it is `Status::Invalid`. When
+    /// the request does not wait at that revision any more it is `Status::Conflict` with `COMPANY_APPROVAL_CHANGED` and
+    /// nothing changes. An approval is good for 7 days, and a buyer has 14 days to send what a manager wants changed.
+    ///
+    /// Retry-safe because the same decision of the same manager about that revision answers the request as it stands now.
+    #[http(
+        verb = "POST",
+        path = "/store/companies/{company_id}/approvals/{id}/decide",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id", approval_id = "id")
+    )]
+    #[retry_safe]
+    async fn decide_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_revision: i64,
+        verdict: Option<ApprovalVerdict>,
+        comment: Option<String>,
     ) -> Result<CompanyApproval, Error>;
 
     /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open

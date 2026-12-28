@@ -288,7 +288,7 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 ### Requests for approval
 
 A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). So far
-a request can be sent, revised, withdrawn and read by the buyer; nothing decides about one or orders with it yet, and the live shop has no page for it.
+a request can be sent, revised and withdrawn by the buyer and decided by a manager; nothing orders with it yet, and the live shop has no page for it.
 
 | Call | Operation |
 |---|---|
@@ -297,6 +297,10 @@ a request can be sent, revised, withdrawn and read by the buyer; nothing decides
 | `GET /store/companies/{company_id}/my-approvals/{id}`: one of them | `store.myCompanyApproval` |
 | `POST /store/companies/{company_id}/my-approvals/{id}/revise` with `seen_state`, `seen_revision` and the fields of the first call: new contents, which wait again | `store.reviseCompanyApproval` |
 | `POST /store/companies/{company_id}/my-approvals/{id}/withdraw` with `seen_state` and `seen_revision` | `store.withdrawCompanyApproval` |
+| `POST /store/companies/{company_id}/approvals/list` with `cursor`, `limit` and optional `state`: those of everybody in the company, newest first | `store.companyApprovals` |
+| `GET /store/companies/{company_id}/waiting-approvals`: how many wait, as `count` | `store.waitingCompanyApprovals` |
+| `GET /store/companies/{company_id}/approvals/{id}`: one of them | `store.companyApproval` |
+| `POST /store/companies/{company_id}/approvals/{id}/decide` with `verdict` (`approved`, `rejected`, `changes_wanted`), `seen_revision` and `comment` | `store.decideCompanyApproval` |
 
 - **What it keeps.** The lines with title, quantity and price, the delivery, the net and gross total, the limit of that moment and the note
   (1000 bytes). No address, phone or email. It holds no goods, and stock is not looked at.
@@ -307,6 +311,17 @@ a request can be sent, revised, withdrawn and read by the buyer; nothing decides
   time (`store.company_approval_standing`), and an approval counts as ordered while an order made with it is not cancelled.
 - **Changes by the buyer.** A request that is `waiting` or `changes_wanted` takes a new revision, and one that is `approved` can also be withdrawn. Both count
   only from the state and the revision the buyer saw; else the answer is `company_approval_changed` (409) with the state and revision of now after the word.
+- **Deciding** (`modules/store/src/company_approval_decisions.rs`). Only a manager, asked from `companies` right before the write, and never about their own
+  request (`company_approval_own`, 403). A verdict but an approval needs a `comment` (1000 bytes). It counts only for a request that waits at `seen_revision`,
+  judged once the request is locked; else the answer is `company_approval_changed`. The same verdict and comment of the same manager again answers the request and sends no second event; the first
+  one sends the event below in its transaction. An approval is
+  good for 7 days, and the buyer has 14 days to send what a manager wants changed.
+- **Who reads.** Managers and accountants read all requests of the company with `decision.decided_by`; everybody else gets `company_approvals_not_allowed` (403),
+  whether the company exists or not.
+- **What goes** (`modules/store/src/company_approval_purge.rs`). `user.deleted` (`store.user-deleted.v1`) withdraws the open requests of the account, empties the notes and
+  comments it wrote and leaves its id in `store.purged_users`, after which it sends and decides nothing. The `store-reservations` fire empties the notes and
+  comments of requests that ended 90 days ago, 256 requests at a time. An emptied text is stored as `''` and read as none; a repeated key with an emptied note
+  still answers its request.
 - **Event.** `store.company_approval_changed` with the ids, the revision and the state, in the transaction that stores a first or a new revision. A repeated key
   and a withdrawal send none. `audit` listens, and `companies` keeps a mail to be sent (`modules/companies/src/approval_jobs.rs`, a row of
   `companies.approval_mails` per person): to every manager but the buyer when a request waits, to the buyer when it was decided, if they are in the company.
@@ -1265,7 +1280,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart`, `store.productsByCode` |
   | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation`, `companies.lookAtInvitation`, `companies.acceptInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
-  | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval`, `store.withdrawCompanyApproval` |
+  | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval`, `store.withdrawCompanyApproval`, `store.companyApprovals`, `store.waitingCompanyApprovals`, `store.companyApproval`, `store.decideCompanyApproval` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -1278,7 +1293,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people, the two for its orders and the five for approvals once every companies process does too.
+  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people, the two for its orders and the nine for approvals once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and
@@ -1425,7 +1440,8 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
   `user-purge` sweep clears both 30 days after an invitation was used, withdrawn or ran out, and deletes the day-old counts of invitation mails, which hold
   digests of addresses, and the 30 days old mails about requests (`modules/companies/src/purge.rs`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
-  subscription.
+  subscription for them; the one it has empties the notes and comments the account wrote about requests for approval and withdraws its
+  open ones (**Requests for approval**).
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
   worker anonymize the customer records it created in the ERP, the email included. The ERP keeps its sales documents.
   An order job that sent the user's data counts 3 minutes after its last run, and the worker runs again for each one

@@ -165,6 +165,7 @@ companies.lookAtInvitation,companies.acceptInvitation,store.companyPrices,store.
 store.companyOrders,store.companyOrder,\
 store.askCompanyApproval,store.myCompanyApprovals,store.myCompanyApproval,\
 store.reviseCompanyApproval,store.withdrawCompanyApproval,\
+store.companyApprovals,store.waitingCompanyApprovals,store.companyApproval,store.decideCompanyApproval,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\

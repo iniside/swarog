@@ -14,6 +14,13 @@ pub const COMPANY_APPROVALS_FULL: &str = "company_approvals_full";
 /// more. The text after it tells the state and the revision it has now.
 pub const COMPANY_APPROVAL_CHANGED: &str = "company_approval_changed";
 
+/// The word of a refused read of the requests of a company, or of a decision: the caller is no manager and, for a read,
+/// no accountant of it, it is switched off or it does not exist; which of them is not told. The status is
+/// `Status::Forbidden`.
+pub const COMPANY_APPROVALS_NOT_ALLOWED: &str = "company_approvals_not_allowed";
+/// The word of a decision refused with `Status::Forbidden` because the request is the caller's own.
+pub const COMPANY_APPROVAL_OWN: &str = "company_approval_own";
+
 /// Most open requests of one buyer for one company. Open is one that waits, one a manager wants changed, and an
 /// approved one that was not ordered, each until its `CompanyApproval::expires_at`.
 pub const MAX_OPEN_APPROVALS: i64 = 10;
@@ -107,6 +114,12 @@ pub struct CompanyApproval {
     pub decision: Option<ApprovalDecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<String>,
+}
+
+/// How many requests of a company wait for a manager now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingApprovals {
+    pub count: i64,
 }
 
 /// One page of requests. `next_cursor` is opaque and empty on the last page.

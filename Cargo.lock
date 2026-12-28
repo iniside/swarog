@@ -7039,6 +7039,7 @@ dependencies = [
 name = "store"
 version = "0.1.0"
 dependencies = [
+ "accountsevents",
  "admin",
  "anyhow",
  "async-trait",

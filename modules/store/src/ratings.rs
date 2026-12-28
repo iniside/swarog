@@ -70,4 +70,4 @@ pub(crate) fn rating(count: Option<i64>, stars: Option<i64>) -> Option<FamilyRat
 
 #[cfg(test)]
 #[path = "ratings_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -33,7 +33,7 @@ async fn withdraw(svc: &Service, saw: Saw<'_>) -> Result<CompanyApproval, Error>
         .await
 }
 
-fn again(r: &ApprovalRequest) -> ApprovalRequest {
+pub(crate) fn again(r: &ApprovalRequest) -> ApprovalRequest {
     ApprovalRequest {
         key: unique("a-"),
         ..r.clone()
@@ -42,7 +42,7 @@ fn again(r: &ApprovalRequest) -> ApprovalRequest {
 
 impl Kit {
     /// The events about requests in the log, oldest first.
-    async fn waits_told(&self) -> Vec<CompanyApprovalChanged> {
+    pub(crate) async fn waits_told(&self) -> Vec<CompanyApprovalChanged> {
         let payloads: Vec<serde_json::Value> = sqlx::query_scalar(
             "SELECT payload FROM asyncevents.events WHERE topic = 'store.company_approval_changed' \
                 AND contract_version = 1 ORDER BY producer_xid, tie_breaker",
@@ -245,7 +245,7 @@ async fn a_change_counts_only_from_the_state_and_the_revision_the_buyer_saw() {
 }
 
 /// Waits until this many sessions of the database are held up by another.
-async fn wait_queued(k: &Kit, sessions: i64) {
+pub(crate) async fn wait_queued(k: &Kit, sessions: i64) {
     for _ in 0..500 {
         let queued: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity \

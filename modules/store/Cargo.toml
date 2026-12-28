@@ -28,6 +28,8 @@ storeevents = { workspace = true }
 schedulerevents = { workspace = true }
 # The review totals of a product, for the stars of the listing.
 opinionsevents = { workspace = true }
+# A deleted account's requests for approval.
+accountsevents = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

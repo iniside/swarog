@@ -25,7 +25,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 #[test]
 fn method_names_are_distinct_across_the_seven_traits() {
     // These methods are asserted here and left out of the count below.
-    const UNCOUNTED: [&str; 18] = [
+    const UNCOUNTED: [&str; 22] = [
         "store.listFamilies",
         "store.getFamily",
         "store.familyCards",
@@ -42,6 +42,10 @@ fn method_names_are_distinct_across_the_seven_traits() {
         "store.myCompanyApproval",
         "store.reviseCompanyApproval",
         "store.withdrawCompanyApproval",
+        "store.companyApprovals",
+        "store.waitingCompanyApprovals",
+        "store.companyApproval",
+        "store.decideCompanyApproval",
         "store.listPaymentProviders",
         "store.cancelOrder",
     ];
@@ -181,6 +185,30 @@ fn only_the_reads_before_an_order_are_public() {
             "/store/companies/{company_id}/my-approvals/{id}/withdraw",
             AuthReq::User,
         ),
+        (
+            "store.companyApprovals",
+            "POST",
+            "/store/companies/{company_id}/approvals/list",
+            AuthReq::User,
+        ),
+        (
+            "store.waitingCompanyApprovals",
+            "GET",
+            "/store/companies/{company_id}/waiting-approvals",
+            AuthReq::User,
+        ),
+        (
+            "store.companyApproval",
+            "GET",
+            "/store/companies/{company_id}/approvals/{id}",
+            AuthReq::User,
+        ),
+        (
+            "store.decideCompanyApproval",
+            "POST",
+            "/store/companies/{company_id}/approvals/{id}/decide",
+            AuthReq::User,
+        ),
         ("store.cancelOrder", "POST", "/store/orders/{id}/cancel", AuthReq::User),
     ]
     .into_iter()
@@ -209,6 +237,7 @@ fn paged_reads_take_cursor_and_limit_from_the_body() {
         ("store.myOrders", &[][..]),
         ("store.companyOrders", &["company_id"][..]),
         ("store.myCompanyApprovals", &["company_id"][..]),
+        ("store.companyApprovals", &["company_id", "state"][..]),
     ] {
         let op = storefront_rpc::describe()
             .ops
@@ -224,14 +253,18 @@ fn paged_reads_take_cursor_and_limit_from_the_body() {
 #[test]
 fn a_change_of_a_request_takes_the_company_and_the_request_from_the_path() {
     let ops = storefront_rpc::describe().ops;
-    for method in ["store.reviseCompanyApproval", "store.withdrawCompanyApproval"] {
+    for (method, own) in [
+        ("store.reviseCompanyApproval", ["seen_state", "seen_revision"]),
+        ("store.withdrawCompanyApproval", ["seen_state", "seen_revision"]),
+        ("store.decideCompanyApproval", ["verdict", "seen_revision"]),
+    ] {
         let op = ops.iter().find(|o| o.method == method).expect("routed");
         let source = |param: &str| &op.args.iter().find(|a| a.param == param).expect("an argument").source;
         for (param, wildcard) in [("company_id", "company_id"), ("approval_id", "id")] {
             let wildcard = wildcard.into();
             assert_eq!(source(param), &ArgSource::Path { wildcard }, "{method} {param}");
         }
-        for param in ["seen_state", "seen_revision"] {
+        for param in own {
             assert!(!matches!(source(param), ArgSource::Path { .. }), "{method} {param}");
         }
     }

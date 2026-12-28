@@ -18,11 +18,11 @@ use crate::{Service, StoreModule};
 
 const UNRATED: [i64; 5] = [0; 5];
 
-type Subscription = (SubscriptionSpec, String, Arc<dyn TxHandler>);
+pub(crate) type Subscription = (SubscriptionSpec, String, Arc<dyn TxHandler>);
 
 /// Keeps what the module subscribes, for a test to deliver to.
 #[derive(Default)]
-struct Subscribed(Mutex<Vec<Subscription>>);
+pub(crate) struct Subscribed(pub(crate) Mutex<Vec<Subscription>>);
 
 #[async_trait::async_trait]
 impl bus::Transport for Subscribed {

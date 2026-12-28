@@ -358,7 +358,7 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         .iter()
         .map(|o| o.method.clone())
         .collect();
-    assert_eq!(storefront.len(), 24, "{storefront:?}");
+    assert_eq!(storefront.len(), 28, "{storefront:?}");
     let wire = methods(&[
         "store.upsertProducts",
         "store.setStock",

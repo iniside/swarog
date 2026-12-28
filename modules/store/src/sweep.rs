@@ -23,7 +23,7 @@ struct FiredName {
 }
 
 /// Cancels expired pending orders, deletes expired reservations, then one batch of old price
-/// history and one of media files no product links. Expired reservations already count for nothing in `store.available`, so
+/// history, one of media files no product links and one of the texts of old requests for approval. Expired reservations already count for nothing in `store.available`, so
 /// deleting them only keeps the table small.
 pub(crate) struct ReservationSweep;
 
@@ -81,7 +81,14 @@ impl TxHandler for ReservationSweep {
             crate::prices::sweep_history_on(&mut *conn)
                 .await
                 .map_err(BusError::transport)?;
-            crate::media::sweep_media_on(conn).await.map_err(BusError::transport)
+            crate::media::sweep_media_on(&mut *conn)
+                .await
+                .map_err(BusError::transport)?;
+            // Last: it keeps locks of requests until the delivery commits, and whoever holds products waits for them.
+            crate::company_approval_purge::empty_ended_on(conn)
+                .await
+                .map_err(BusError::transport)?;
+            Ok(())
         })
     }
 }

@@ -10,7 +10,7 @@ use serde::Serialize;
 use sqlx::types::Json;
 use sqlx::{Connection, PgConnection};
 use storeapi::{
-    ApprovalState, CartLine, CompanyApproval, COMPANY_APPROVALS_FULL, COMPANY_APPROVAL_NOT_NEEDED,
+    ApprovalState, CartLine, CompanyApproval, COMPANY_APPROVALS_FULL, COMPANY_APPROVAL_NOT_NEEDED, COMPANY_NOT_ALLOWED,
     MAX_APPROVAL_TEXT_BYTES, MAX_OPEN_APPROVALS,
 };
 use storeevents::{CompanyApprovalChanged, CompanyApprovalState, COMPANY_APPROVAL_CHANGED};
@@ -26,9 +26,9 @@ use crate::service::{caller, internal, Service};
 /// How long a request waits for a manager.
 pub(crate) const WAITS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-const SEND_SQL: &str = "SELECT outcome, made FROM store.send_company_approval($1, $2, $3, $4, $5, $6)";
-const REVISE_SQL: &str = "SELECT store.revise_company_approval($1, $2, $3, $4, $5, $6, $7, $8), $6";
-const WITHDRAW_SQL: &str = "SELECT store.withdraw_company_approval($1, $2, $3, $4, $5)";
+const SEND_SQL: &str = "SELECT outcome, made FROM store.send_approval($1, $2, $3, $4, $5, $6)";
+const REVISE_SQL: &str = "SELECT store.revise_approval($1, $2, $3, $4, $5, $6, $7, $8), $6";
+const WITHDRAW_SQL: &str = "SELECT store.withdraw_approval($1, $2, $3, $4, $5)";
 
 /// What a buyer sends. The caller, the company, `key`, `lines`, `delivery_method` and `note` identify the contents;
 /// `shown_total` only guards that they are stored.
@@ -60,9 +60,7 @@ impl Seen {
         let Some(state) = state.filter(|state| open.contains(state)) else {
             return Err(Error::invalid("seen_state is not one a request takes this change from"));
         };
-        if revision < 1 {
-            return Err(Error::invalid("seen_revision must be at least 1"));
-        }
+        check_revision(revision)?;
         Ok(Seen {
             approval_id,
             state,
@@ -77,6 +75,8 @@ enum Stored {
     Sent,
     Full,
     Changed,
+    /// Not at all: the account was deleted.
+    Gone,
 }
 
 /// The contents of a revision as `store.add_approval_revision` takes them.
@@ -107,15 +107,27 @@ struct AskedLine<'a> {
     vat_rate_bp: Option<i32>,
 }
 
-/// Checks the request and takes the spaces around its note away; a blank note is none.
+pub(crate) fn check_revision(seen: i64) -> Result<(), Error> {
+    if seen < 1 {
+        return Err(Error::invalid("seen_revision must be at least 1"));
+    }
+    Ok(())
+}
+
+/// The text without the spaces around it; a blank one is none.
+pub(crate) fn written(what: &str, text: Option<&str>) -> Result<Option<String>, Error> {
+    let text = text.map(str::trim).filter(|text| !text.is_empty());
+    if let Some(text) = text {
+        check_text(what, text, MAX_APPROVAL_TEXT_BYTES)?;
+    }
+    Ok(text.map(str::to_owned))
+}
+
+/// Checks the request and writes its note as it is stored.
 fn checked(mut request: ApprovalRequest) -> Result<ApprovalRequest, Error> {
     check_idempotency_key(&request.key)?;
     check_asked(&request.lines, request.delivery_method.as_deref())?;
-    let note = request.note.as_deref().map(str::trim).filter(|note| !note.is_empty());
-    if let Some(note) = note {
-        check_text("note", note, MAX_APPROVAL_TEXT_BYTES)?;
-    }
-    request.note = note.map(str::to_owned);
+    request.note = written("note", request.note.as_deref())?;
     Ok(request)
 }
 
@@ -208,6 +220,9 @@ impl Service {
                 let now = self.approval_of_buyer(user, &company.id, &seen.approval_id).await?;
                 Err(changed(&now))
             }
+            (Stored::Gone, _) => Err(Error::forbidden(format!(
+                "{COMPANY_NOT_ALLOWED}: the caller may not buy for this company"
+            ))),
             (Stored::Full | Stored::Changed, _) => Err(Error::conflict(format!(
                 "{COMPANY_APPROVALS_FULL}: at most {MAX_OPEN_APPROVALS} open requests per buyer and company"
             ))),
@@ -249,19 +264,25 @@ impl Service {
                     revision: seen.map_or(1, |seen| seen.revision + 1),
                     state: CompanyApprovalState::Waiting,
                 };
-                self.bus
-                    .emit_tx(AnyTx::new(&mut *tx), &COMPANY_APPROVAL_CHANGED, &waits)
-                    .await
-                    .map_err(internal)?;
+                self.tell(&mut tx, &waits).await?;
                 Stored::Sent
             }
             ("used", _) => Stored::Sent,
             ("full", _) => Stored::Full,
             ("changed", _) => Stored::Changed,
+            ("gone", _) => Stored::Gone,
             (other, _) => return Err(internal(format!("unknown outcome of a sending {other:?}"))),
         };
         tx.commit().await.map_err(internal)?;
         Ok(stored)
+    }
+
+    /// Tells how the request stands in the transaction that made it so.
+    pub(crate) async fn tell(&self, tx: &mut PgConnection, now: &CompanyApprovalChanged) -> Result<(), Error> {
+        self.bus
+            .emit_tx(AnyTx::new(tx), &COMPANY_APPROVAL_CHANGED, now)
+            .await
+            .map_err(internal)
     }
 
     /// The contents at the prices of now, or why the company's checkout would refuse them for more than the limit.
@@ -314,7 +335,7 @@ impl Service {
     }
 }
 
-fn changed(now: &CompanyApproval) -> Error {
+pub(crate) fn changed(now: &CompanyApproval) -> Error {
     let (state, revision) = (state_text(now.state), now.revision);
     Error::conflict(format!(
         "{}: the request is {state} at revision {revision}",
@@ -324,7 +345,7 @@ fn changed(now: &CompanyApproval) -> Error {
 
 #[cfg(test)]
 #[path = "company_approval_changes_tests.rs"]
-mod changes_tests;
+pub(crate) mod changes_tests;
 #[cfg(test)]
 #[path = "company_approvals_tests.rs"]
-mod tests;
+pub(crate) mod tests;

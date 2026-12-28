@@ -22,6 +22,8 @@ mod catalog;
 )]
 mod code_with_sets;
 mod codes;
+mod company_approval_decisions;
+mod company_approval_purge;
 mod company_approval_read;
 mod company_approval_tables;
 mod company_approvals;
@@ -589,6 +591,26 @@ impl Module for StoreModule {
                  (company_id, user_id, created_at DESC, id DESC)",
             )
             .index(
+                "store.company_approvals_company_idx",
+                "CREATE INDEX company_approvals_company_idx ON store.company_approvals \
+                 (company_id, created_at DESC, id DESC)",
+            )
+            .index(
+                "store.company_approvals_waiting_idx",
+                "CREATE INDEX company_approvals_waiting_idx ON store.company_approvals (company_id, expires_at) \
+                 WHERE state = 'waiting'",
+            )
+            .index(
+                "store.company_approval_revisions_decider_idx",
+                "CREATE INDEX company_approval_revisions_decider_idx ON store.company_approval_revisions (decided_by) \
+                 WHERE decided_by IS NOT NULL",
+            )
+            .index(
+                "store.company_approval_revisions_texts_idx",
+                "CREATE INDEX company_approval_revisions_texts_idx ON store.company_approval_revisions (asked_at) \
+                 WHERE note <> '' OR comment <> ''",
+            )
+            .index(
                 "store.company_approval_orders_approval_idx",
                 "CREATE INDEX company_approval_orders_approval_idx ON store.company_approval_orders (approval_id)",
             )
@@ -664,6 +686,16 @@ impl Module for StoreModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     ratings::keep_newest(conn, &e).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            company_approval_purge::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    company_approval_purge::purge_user(conn, &e.user_id).await
                 })
             },
         );

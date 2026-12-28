@@ -7,9 +7,9 @@ use std::sync::Arc;
 use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
-    ApprovalState, AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
-    PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup, ProductKind,
-    ProductTexts, RefundRefusal, StockLevel,
+    ApprovalState, ApprovalVerdict, AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText,
+    MediaDecl, Offer, PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup,
+    ProductKind, ProductTexts, RefundRefusal, StockLevel,
 };
 
 use crate::admin::{StoreAdmin, REFUND};
@@ -391,6 +391,17 @@ fn approval_request() -> ApprovalRequest {
     }
 }
 
+/// The comment of a decision, driven as the texts of [`conformance_approval_field_rejected`] are.
+#[doc(hidden)]
+pub fn conformance_decision_comment_rejected(len: usize) -> bool {
+    rejected(|svc| async move {
+        let who = Identity::user(PROBE_USER);
+        let verdict = Some(ApprovalVerdict::Rejected);
+        svc.decide_company_approval(who, PROBE_ID.into(), PROBE_ID.into(), 1, verdict, Some(text(len)))
+            .await
+    })
+}
+
 struct UnavailableCompanies;
 
 #[async_trait::async_trait]
@@ -440,7 +451,7 @@ pub async fn conformance_company_orders_outage() -> Result<(), Error> {
     asked.map(|_| ())
 }
 
-/// A request for approval, its changes and the reads of one's own over the same `companies`: an error, never "may not buy".
+/// Every call about requests for approval over the same `companies`: an error, never "may not".
 #[doc(hidden)]
 pub async fn conformance_company_approvals_outage() -> Result<(), Error> {
     let who = || Identity::user(PROBE_USER);
@@ -451,7 +462,15 @@ pub async fn conformance_company_approvals_outage() -> Result<(), Error> {
     let (seen, id) = (Some(ApprovalState::Waiting), || PROBE_ID.to_owned());
     let revised = svc.revise_company_approval(who(), id(), id(), seen, 1, approval_request());
     let withdrawn = svc.withdraw_company_approval(who(), id(), id(), seen, 1);
+    let of_all = svc.company_approvals(who(), id(), None, String::new(), 0);
+    let one_of_all = svc.company_approval(who(), id(), id());
+    let waiting = svc.waiting_company_approvals(who(), id());
+    let decided = svc.decide_company_approval(who(), id(), id(), 1, Some(ApprovalVerdict::Approved), None);
     let others = [
+        of_all.await.map(|_| ()),
+        one_of_all.await.map(|_| ()),
+        waiting.await.map(|_| ()),
+        decided.await.map(|_| ()),
         listed.await.map(|_| ()),
         one.await.map(|_| ()),
         revised.await.map(|_| ()),

@@ -16,6 +16,9 @@ SELECT o.id FROM store.order_companies co JOIN store.orders o ON o.id = co.order
           WHERE c.id = $2 AND cc.company_id = $1)) \
  ORDER BY o.created_at DESC, o.id DESC LIMIT $3";
 
+/// Who sees what others do for the company.
+pub(crate) const READERS: [CompanyRole; 2] = [CompanyRole::Manager, CompanyRole::Accountant];
+
 /// Names every field it tells, so a new one of `Order` stays with the person who made it.
 fn told(o: Order) -> CompanyOrder {
     CompanyOrder {
@@ -39,14 +42,17 @@ fn told(o: Order) -> CompanyOrder {
 }
 
 impl Service {
-    /// The id of the company as it is stored, when the caller may see its orders now.
-    async fn company_of_reader(&self, identity: &Identity, company_id: &str) -> Result<String, Error> {
-        let user = caller(identity, "reading the orders of a company")?;
-        let not_allowed = || {
-            Error::forbidden(format!(
-                "{COMPANY_ORDERS_NOT_ALLOWED}: the caller may not see the orders of this company"
-            ))
-        };
+    /// The id of the company as it is stored, when the caller is one of `roles` in it now. Everybody else gets the
+    /// same `refusal`.
+    pub(crate) async fn company_of_role(
+        &self,
+        identity: &Identity,
+        company_id: &str,
+        roles: &[CompanyRole],
+        refusal: &str,
+    ) -> Result<String, Error> {
+        let user = caller(identity, "acting for a company")?;
+        let not_allowed = || Error::forbidden(refusal);
         if !is_uuid_text(company_id) {
             return Err(not_allowed());
         }
@@ -54,9 +60,14 @@ impl Service {
         let asked = company_id.clone();
         let role = self.ask_companies(|companies| async move { companies.company_role(user, asked).await });
         match role.await? {
-            Some(CompanyRole::Manager | CompanyRole::Accountant) => Ok(company_id),
-            Some(CompanyRole::Buyer) | None => Err(not_allowed()),
+            Some(role) if roles.contains(&role) => Ok(company_id),
+            _ => Err(not_allowed()),
         }
+    }
+
+    async fn company_of_reader(&self, identity: &Identity, company_id: &str) -> Result<String, Error> {
+        let refusal = format!("{COMPANY_ORDERS_NOT_ALLOWED}: the caller may not see the orders of this company");
+        self.company_of_role(identity, company_id, &READERS, &refusal).await
     }
 
     /// `Storefront::company_orders`. The role is asked for before a connection is taken.

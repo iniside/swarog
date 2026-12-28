@@ -9,10 +9,10 @@ use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    ApprovalState, AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage,
-    CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage,
-    FamilySort, FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
-    ReceivedProduct, Storefront,
+    ApprovalState, ApprovalVerdict, AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval,
+    CompanyApprovalPage, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard,
+    FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck,
+    ProductPage, ProductView, ReceivedProduct, Storefront, WaitingApprovals,
 };
 use tokio::sync::oneshot;
 use wishesapi::Wishlist;
@@ -379,6 +379,46 @@ impl Storefront for FakeStore {
         _approval_id: String,
         _seen_state: Option<ApprovalState>,
         _seen_revision: i64,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn company_approvals(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _state: Option<ApprovalState>,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<CompanyApprovalPage, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn waiting_company_approvals(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+    ) -> Result<WaitingApprovals, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn decide_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+        _seen_revision: i64,
+        _verdict: Option<ApprovalVerdict>,
+        _comment: Option<String>,
     ) -> Result<CompanyApproval, Error> {
         unreachable!("no list asks this")
     }

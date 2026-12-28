@@ -35,11 +35,17 @@ const ASK_KEY: &str = "store::orders::check_idempotency_key checks the key is 1.
 
 const ASK_METHOD: &str = "store::quote::check_asked runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method before the company is asked for. The \"store ask company approval delivery method\" and \"store revise company approval delivery method\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
 
-const ASK_NOTE: &str = "store::company_approvals::checked trims the note and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store ask company approval note\" and \"store revise company approval note\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
+const ASK_NOTE: &str = "store::company_approvals::written trims the note and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store ask company approval note\" and \"store revise company approval note\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
 
 const APPROVAL: &str = "an opaque uuid: store::company_approval_read answers NotFound for any id store::catalog::is_uuid_text does not admit, before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
 
 const SEEN_STATE: &str = "a closed vocabulary, not free text: storeapi::ApprovalState is an enum, so the request decode refuses any other value, and store::company_approvals::Seen refuses a state the change is not taken from";
+
+const VERDICT: &str = "a closed vocabulary, not free text: storeapi::ApprovalVerdict is an enum, so the request decode refuses any other value";
+
+const STATE_FILTER: &str = "a closed vocabulary, not free text: storeapi::ApprovalState is an enum, so the request decode refuses any other value; it only filters a read";
+
+const COMMENT: &str = "store::company_approvals::written trims the comment and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store decide company approval comment\" CapCase drives Service::decide_company_approval ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
 
 const PRICES_CALL: &str = "store.companyPrices";
 const CODES_CALL: &str = "store.productsByCode";
@@ -52,6 +58,10 @@ const APPROVALS_CALL: &str = "store.myCompanyApprovals";
 const APPROVAL_CALL: &str = "store.myCompanyApproval";
 const REVISE_CALL: &str = "store.reviseCompanyApproval";
 const WITHDRAW_CALL: &str = "store.withdrawCompanyApproval";
+const ALL_APPROVALS_CALL: &str = "store.companyApprovals";
+const WAITING_CALL: &str = "store.waitingCompanyApprovals";
+const ANY_APPROVAL_CALL: &str = "store.companyApproval";
+const DECIDE_CALL: &str = "store.decideCompanyApproval";
 
 fn key(method: &str, field: &str) -> InputKey {
     InputKey {
@@ -93,6 +103,19 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(WITHDRAW_CALL, "approval_id"), opaque(APPROVAL)),
         (key(WITHDRAW_CALL, "company_id"), opaque(COMPANY)),
         (key(WITHDRAW_CALL, "seen_state"), opaque(SEEN_STATE)),
+        (key(ALL_APPROVALS_CALL, "company_id"), opaque(COMPANY)),
+        (key(ALL_APPROVALS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
+        (key(ALL_APPROVALS_CALL, "state"), opaque(STATE_FILTER)),
+        (key(WAITING_CALL, "company_id"), opaque(COMPANY)),
+        (key(ANY_APPROVAL_CALL, "approval_id"), opaque(APPROVAL)),
+        (key(ANY_APPROVAL_CALL, "company_id"), opaque(COMPANY)),
+        (key(DECIDE_CALL, "approval_id"), opaque(APPROVAL)),
+        (
+            key(DECIDE_CALL, "comment"),
+            validated(storeapi::MAX_APPROVAL_TEXT_BYTES, COMMENT),
+        ),
+        (key(DECIDE_CALL, "company_id"), opaque(COMPANY)),
+        (key(DECIDE_CALL, "verdict"), opaque(VERDICT)),
         (key(APPROVALS_CALL, "company_id"), opaque(COMPANY)),
         (key(APPROVALS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
         (key(APPROVAL_CALL, "company_id"), opaque(COMPANY)),
@@ -133,6 +156,15 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
             credential: None,
             proves: &[(QUOTE_CALL, "delivery_method")],
             probe: Arc::new(store::conformance::conformance_company_quote_delivery_method_rejected),
+        },
+        CapCase {
+            name: "store decide company approval comment",
+            cap: storeapi::MAX_APPROVAL_TEXT_BYTES,
+            exact: false,
+            writer: None,
+            credential: None,
+            proves: &[(DECIDE_CALL, "comment")],
+            probe: Arc::new(store::conformance::conformance_decision_comment_rejected),
         },
         approval(
             false,

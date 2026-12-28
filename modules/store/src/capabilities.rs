@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    ApprovalState, AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CodeMatch, CompanyApproval,
-    CompanyApprovalPage, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter,
-    FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems,
-    Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer,
-    ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces,
-    StockLevel, Storefront,
+    ApprovalState, ApprovalVerdict, AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CodeMatch,
+    CompanyApproval, CompanyApprovalPage, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod,
+    FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage,
+    OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists,
+    PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct,
+    RefundPieces, StockLevel, Storefront, WaitingApprovals,
 };
 
 use crate::company_approvals::ApprovalRequest;
@@ -231,6 +231,46 @@ impl Storefront for Service {
         seen_revision: i64,
     ) -> Result<CompanyApproval, Error> {
         Service::withdraw_company_approval(self, identity, company_id, approval_id, seen_state, seen_revision).await
+    }
+
+    async fn company_approvals(
+        &self,
+        identity: Identity,
+        company_id: String,
+        state: Option<ApprovalState>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CompanyApprovalPage, Error> {
+        Service::company_approvals(self, identity, company_id, state, cursor, limit).await
+    }
+
+    async fn waiting_company_approvals(
+        &self,
+        identity: Identity,
+        company_id: String,
+    ) -> Result<WaitingApprovals, Error> {
+        Service::waiting_company_approvals(self, identity, company_id).await
+    }
+
+    async fn company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+    ) -> Result<CompanyApproval, Error> {
+        Service::company_approval(self, identity, company_id, approval_id).await
+    }
+
+    async fn decide_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_revision: i64,
+        verdict: Option<ApprovalVerdict>,
+        comment: Option<String>,
+    ) -> Result<CompanyApproval, Error> {
+        Service::decide_company_approval(self, identity, company_id, approval_id, seen_revision, verdict, comment).await
     }
 
     async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {

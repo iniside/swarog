@@ -1,5 +1,5 @@
-//! The modules of store-svc against a live edge of `companies`: the questions who may buy for a company and
-//! who may see its orders go over it, and an older peer or none at all is never a "no" and does not make the process unready.
+//! The modules of store-svc against a live edge of `companies`: the questions who may buy for a company,
+//! who may see its orders and who decides about a request go over it, and an older peer or none at all is never a "no" and does not make the process unready.
 
 use std::sync::Arc;
 
@@ -7,9 +7,9 @@ use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCom
 use lifecycle::{Context, ProcessWiring};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
-    CartLine, CatalogFeed, CompanyOrderPage, CompanyPrice, Offer, PriceSource, ProductDecl, ProductKind, ProductTexts,
-    Storefront, COMPANY_APPROVAL_NOT_NEEDED, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_ORDERS_NOT_ALLOWED,
-    COMPANY_OVER_LIMIT,
+    ApprovalState, ApprovalVerdict, CartLine, CatalogFeed, CompanyOrderPage, CompanyPrice, Offer, PriceSource,
+    ProductDecl, ProductKind, ProductTexts, Storefront, COMPANY_APPROVALS_NOT_ALLOWED, COMPANY_APPROVAL_NOT_NEEDED,
+    COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_ORDERS_NOT_ALLOWED, COMPANY_OVER_LIMIT,
 };
 
 const COMPANY: &str = "00000000-0000-4000-8000-00000000c001";
@@ -44,6 +44,7 @@ impl CompanyDirectory for Companies {
         Ok(match user_id.as_str() {
             "anna" => Some(CompanyRole::Buyer),
             "adam" => Some(CompanyRole::Accountant),
+            "mary" => Some(CompanyRole::Manager),
             _ => None,
         })
     }
@@ -212,7 +213,19 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
     let sent = ask("anna", 1_230).await.unwrap();
     assert_eq!((sent.limit.amount, sent.net_total), (999, 1_000));
     let mine = store.my_company_approvals(Identity::user("anna"), COMPANY.into(), String::new(), 0);
-    assert_eq!(mine.await.unwrap().items, [sent]);
+    assert_eq!(mine.await.unwrap().items, std::slice::from_ref(&sent));
+    let decide = |user: &str| {
+        let verdict = Some(ApprovalVerdict::Approved);
+        store.decide_company_approval(Identity::user(user), COMPANY.into(), sent.id.clone(), 1, verdict, None)
+    };
+    for user in ["anna", "adam"] {
+        assert_refused(decide(user).await, Status::Forbidden, COMPANY_APPROVALS_NOT_ALLOWED);
+    }
+    let waiting = store.waiting_company_approvals(Identity::user("adam"), COMPANY.into());
+    assert_eq!(waiting.await.unwrap().count, 1);
+    let decided = decide("mary").await.unwrap();
+    assert_eq!(decided.state, ApprovalState::Approved);
+    assert_eq!(decided.decision.unwrap().decided_by.as_deref(), Some("mary"));
     assert_refused(ask("mary", 1_230).await, Status::Conflict, COMPANY_APPROVAL_NOT_NEEDED);
     assert_refused(ask("bob", 1_230).await, Status::Forbidden, COMPANY_NOT_ALLOWED);
 
