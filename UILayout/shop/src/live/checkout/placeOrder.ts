@@ -15,6 +15,7 @@ import { useSettings } from '../../state/settings';
 import { loadCompanies } from '../company';
 import { lockerWord } from '../lockers';
 import type { LockerWord } from '../lockers';
+import { newKey } from '../newKey';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
 import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED, limitIn } from '../companyPrices';
@@ -90,9 +91,6 @@ interface Recipient {
 
 /** The longest the way to the payment waits for the address book. */
 const BOOK_MS = 2_000;
-
-/** As text and not `crypto.randomUUID`, which an insecure origin lacks. */
-const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /** The order's page in this app, where the provider sends the customer back. */
 export const orderUrl = (id: string) => `${window.location.origin}${window.location.pathname}#/orders/${encodeURIComponent(id)}`;

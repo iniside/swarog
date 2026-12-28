@@ -16,6 +16,7 @@ import { companyPage, loadMemberships, oversees, useMemberships } from '../membe
 import type { Membership } from '../memberships';
 import { orderText } from '../orderText';
 import { usePeople } from '../people';
+import { CompanyLines } from './CompanyLines';
 import { CompanyOrderState, useMaker } from './CompanyOrders';
 import { useAccount } from './session';
 
@@ -98,22 +99,7 @@ function Shown({ order, company, maker }: { order: CompanyOrder; company: Member
         {order.createdAt !== undefined && <p>{o.placed(date(order.createdAt))}</p>}
         <p className="type-small text-muted">{x.notShown}</p>
       </div>
-      <section aria-label={o.products} className="flex flex-col gap-3 border-t border-line pt-4">
-        <h2 className="type-title">{o.products}</h2>
-        <ul className="flex flex-col gap-2">
-          {order.lines.map((line, at) => (
-            <li key={at} className="flex justify-between gap-4">
-              <span className="flex flex-col">
-                <span>
-                  {line.title} × {line.quantity}
-                </span>
-                <span className="type-small text-muted">{y.each(both(line.net, line.unitPrice))}</span>
-              </span>
-              <span className="tabular-nums">{both(line.netTotal, line.unitPrice * line.quantity)}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <CompanyLines title={o.products} lines={order.lines} currency={order.currency} />
       <OrderSummary
         title={o.summary}
         rows={[

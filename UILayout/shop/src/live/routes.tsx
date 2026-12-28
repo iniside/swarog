@@ -13,6 +13,8 @@ import { DeletePage } from './account/DeletePage';
 import { Goodbye } from './account/Goodbye';
 import { OrdersPage } from './account/OrdersPage';
 import { PasswordPage } from './account/PasswordPage';
+import { RequestPage } from './account/RequestPage';
+import { RequestsPage } from './account/RequestsPage';
 import { SessionsPage } from './account/SessionsPage';
 import { PriceTablePage } from './account/PriceTablePage';
 import { ProfilePage } from './account/ProfilePage';
@@ -62,6 +64,8 @@ export const routes: RouteObject[] = [
           { path: 'company', element: <CompanyPage /> },
           { path: 'company/bulk', element: <BulkOrderPage /> },
           { path: 'company/prices', element: <PriceTablePage /> },
+          { path: 'company/requests', element: <RequestsPage /> },
+          { path: 'company/:companyId/requests/:id', element: <RequestPage /> },
           { path: 'company/:companyId/orders/:id', element: <CompanyOrderPage /> },
           { path: 'alerts', element: <AlertsPage /> },
           { path: 'profile', element: <ProfilePage /> },

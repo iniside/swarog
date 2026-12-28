@@ -76,8 +76,12 @@ A signed-in customer who may buy for a company (`GET /companies/mine`) chooses "
 "for me" with a notice. For a company the product page, the cart, the checkout and the order show the net amounts first, all of them from `store`
 (`src/live/companyPrices.ts`): the page counts no VAT, sets and codes do not apply, and without the company's prices it shows none and takes no order. The listing and the
 wishlist keep the public prices and say so. An unpaid order belongs to the choice it was made with, and an order the shop made without the chosen company is told and not paid.
-An order over the buyer's limit is stopped in the cart and on the review page with the limit, the net amount and what the buyer can do; a checkout refused because the
-limit was lowered meanwhile says the same. The review page tells that the managers and accountants of the company see the order.
+An order over the buyer's limit is told in the cart and on the review page with the limit, the net amount and what the buyer can do; a checkout refused because the
+limit was lowered meanwhile says the same. In place of the payment the review page then offers to send the order to the managers with a note (`src/live/checkout/AskApproval.tsx`,
+`src/live/approvals.ts`); the note stays in the page only and the cart stays as it is. "Requests for approval" (`src/live/account/RequestsPage.tsx`, `/account/company/requests`) lists the buyer's own for
+the chosen company, and `/account/company/<company>/requests/<id>` (`src/live/account/RequestPage.tsx`) shows one with its state, the manager's answer, a withdrawal and a new
+version (`src/live/account/RequestEditor.tsx`: other quantities, fewer products, another note; the delivery stays). An approved request cannot be ordered there yet. The key needs
+`store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval` and `store.withdrawCompanyApproval`. The review page tells that the managers and accountants of the company see the order.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 
 Whoever may buy for a company finds "Price table" in the account menu (`src/live/account/PriceTablePage.tsx`, `/account/company/prices`): every product on sale with its

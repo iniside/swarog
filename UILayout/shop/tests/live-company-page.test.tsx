@@ -264,6 +264,7 @@ describe('the ways on from the page of a company', () => {
     expect(ways.getAllByRole('link').map((one) => [one.textContent, one.getAttribute('href')])).toEqual([
       ['Order by code', '/account/company/bulk'],
       ['Price table', '/account/company/prices'],
+      ['Requests for approval', '/account/company/requests'],
       ['My orders', '/account/orders'],
     ]);
     await act(async () => void fireEvent.click(ways.getByRole('link', { name: 'Price table' })));

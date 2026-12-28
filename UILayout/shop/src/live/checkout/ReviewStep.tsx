@@ -9,6 +9,7 @@ import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
 import { dropCode } from '../cart';
 import { useNetGross, useOverLimit } from '../CompanyParts';
+import { COMPANY_OVER_LIMIT } from '../companyPrices';
 import { companyText } from '../companyText';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
@@ -22,6 +23,7 @@ import { pieceOf } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, useCartRows } from '../useCartRows';
 import type { CartRow, CartRows } from '../useCartRows';
+import { AskApproval } from './AskApproval';
 import { strayAttempt, useAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { useDraft } from './draft';
@@ -145,6 +147,9 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const total = price?.total ?? cart.sum + (delivery ?? 0);
   /** Ordered only at the shop's own total, and with a code only when it counts: else the customer takes it off. */
   const priced = pricing.status === 'none' || (price !== undefined && pricing.status === 'ready' && !pricing.refusal && !pricing.obstacle);
+
+  /** Only a manager's approval lets this cart be ordered. */
+  const over = pricing.obstacle?.reason === COMPANY_OVER_LIMIT && price !== undefined && delivery !== undefined;
 
   const lineAmount = (row: CartRow) => {
     const amounts = price?.company?.lines[row.line.productId];
@@ -364,12 +369,28 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           <p>{toLocker ? p.heldContact : x.addressHeld}</p>
         )}
       </Part>
-      <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">
-        <h2 className="type-title">{x.payment}</h2>
-        <PaymentChoice providers={providers} choice={choice} busy={busy} cancelling={cancelling} onPick={setPicked} onCancel={(held) => void abandon(held)} />
-        {options.length > 0 && <p className="type-small text-muted">{x.paymentBody}</p>}
-      </section>
-      {status === 'off' ? (
+      {companyId !== undefined && (
+        <AskApproval
+          key={userId}
+          companyId={companyId}
+          userId={userId}
+          order={over ? { lines: linesOf(cart), method: method ?? null, total } : undefined}
+          ready={ready && pricing.status === 'ready'}
+          sending={() => setTold(undefined)}
+          again={() => {
+            cart.check.again();
+            methods.reload();
+          }}
+        />
+      )}
+      {!over && (
+        <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">
+          <h2 className="type-title">{x.payment}</h2>
+          <PaymentChoice providers={providers} choice={choice} busy={busy} cancelling={cancelling} onPick={setPicked} onCancel={(held) => void abandon(held)} />
+          {options.length > 0 && <p className="type-small text-muted">{x.paymentBody}</p>}
+        </section>
+      )}
+      {over ? null : status === 'off' ? (
         <Banner tone="warning" title={x.noOrders}>
           {x.noOrdersBody}
         </Banner>

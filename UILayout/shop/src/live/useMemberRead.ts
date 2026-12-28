@@ -8,11 +8,13 @@ export interface MemberRead<T> {
   read: 'loading' | 'failed' | 'shut' | 'stale' | 'ready';
   data?: T;
   reload: () => Promise<void>;
+  /** Shows what a change was answered with; a read still on its way is older and is dropped. */
+  put: (data: T) => void;
 }
 
 /** It is read anew whenever `load` is another function. */
 export function useMemberRead<T>(load: () => Promise<T>): MemberRead<T> {
-  const [state, setState] = useState<Omit<MemberRead<T>, 'reload'>>({ read: 'loading' });
+  const [state, setState] = useState<Omit<MemberRead<T>, 'reload' | 'put'>>({ read: 'loading' });
   const newest = useRef(0);
   const reload = useCallback(async () => {
     const turn = ++newest.current;
@@ -34,5 +36,9 @@ export function useMemberRead<T>(load: () => Promise<T>): MemberRead<T> {
     void reload();
     return () => void newest.current++;
   }, [reload]);
-  return { ...state, reload };
+  const put = useCallback((data: T) => {
+    newest.current++;
+    setState({ read: 'ready', data });
+  }, []);
+  return { ...state, reload, put };
 }

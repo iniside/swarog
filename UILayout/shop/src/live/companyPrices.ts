@@ -70,17 +70,32 @@ export async function companyPrice(companyId: string, productId: string, as: str
   return price;
 }
 
-/** `lines` are as for `quoteCart`. */
-export async function quoteForCompany(companyId: string, lines: (OrderLine & { price: number })[], currency: string, method: string | undefined, as: string): Promise<CartAnswer> {
+async function askQuote(companyId: string, lines: OrderLine[], method: string | undefined, as: string) {
   const body = fields(await ask('/store/company/quote', { company_id: companyId, lines: lines.map(({ product_id, quantity }) => ({ product_id, quantity })), delivery_method: method }, as));
   if (!Array.isArray(body.lines) || !Array.isArray(body.left_out)) throw malformed();
   const quoted = body.lines.map(fields);
-  const agrees =
-    body.currency === currency &&
-    body.left_out.length === 0 &&
-    quoted.length === lines.length &&
-    lines.every((line, at) => quoted[at]!.product_id === line.product_id && quoted[at]!.quantity === line.quantity && quoted[at]!.public_price === line.price);
-  if (!agrees) return { kind: 'changed' };
+  const whole = body.left_out.length === 0 && quoted.length === lines.length && lines.every((line, at) => quoted[at]!.product_id === line.product_id && quoted[at]!.quantity === line.quantity);
+  return { body, quoted, leftOut: body.left_out as unknown[], whole };
+}
+
+/** `lines` are as for `quoteCart`. */
+export async function quoteForCompany(companyId: string, lines: (OrderLine & { price: number })[], currency: string, method: string | undefined, as: string): Promise<CartAnswer> {
+  const { body, quoted, whole } = await askQuote(companyId, lines, method, as);
+  if (!whole || body.currency !== currency || !lines.every((line, at) => quoted[at]!.public_price === line.price)) return { kind: 'changed' };
+  return toAnswer(body, quoted, lines, currency);
+}
+
+/** The same for lines whose public prices the page does not know. `gone`: the ids of those the shop does not sell now. */
+export async function requoteForCompany(companyId: string, lines: OrderLine[], method: string | undefined, as: string): Promise<PricedAnswer | { kind: 'gone'; productIds: string[] }> {
+  const { body, quoted, leftOut, whole } = await askQuote(companyId, lines, method, as);
+  if (leftOut.length > 0) return { kind: 'gone', productIds: leftOut.flatMap((at) => lines[at as number]?.product_id ?? []) };
+  if (!whole || typeof body.currency !== 'string') throw malformed();
+  return toAnswer(body, quoted, lines, body.currency);
+}
+
+type PricedAnswer = Extract<CartAnswer, { kind: 'price' }>;
+
+function toAnswer(body: Record<string, unknown>, quoted: Record<string, unknown>[], lines: OrderLine[], currency: string): PricedAnswer {
   const { net, vat } = vatOf(body.vat);
   const productsTotal = amount(body.products_total);
   const obstacle = present(body.obstacle) ? fields(body.obstacle) : undefined;

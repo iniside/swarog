@@ -8,6 +8,8 @@ import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { alertText } from '../alertText';
+import { REQUESTS_PAGE } from '../approvals';
+import { approvalText } from '../approvalText';
 import { bulkText } from '../bulkText';
 import { useMayOrder } from '../company';
 import { invitationPageText } from '../invitationPageText';
@@ -52,6 +54,7 @@ function Pages() {
   const mayOrder = useMayOrder();
   const bulk = useText(bulkText);
   const priceTable = useText(priceTableText);
+  const requests = useText(approvalText);
   const invitation = useText(invitationPageText);
   const { token: invited } = useMailLink('invitation');
   const { pathname } = useLocation();
@@ -62,7 +65,7 @@ function Pages() {
     { id: '/account', label: text.overview },
     { id: '/account/orders', label: orders.mine },
     ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
-    ...(mayOrder ? [{ id: '/account/company/bulk', label: bulk.title }, { id: '/account/company/prices', label: priceTable.title }] : []),
+    ...(mayOrder ? [{ id: '/account/company/bulk', label: bulk.title }, { id: '/account/company/prices', label: priceTable.title }, { id: REQUESTS_PAGE, label: requests.title }] : []),
     // A way back from the profile, where an address is given or verified first.
     ...(invited ? [{ id: '/invitation', label: invitation.page }] : []),
     { id: '/account/alerts', label: alerts.title },

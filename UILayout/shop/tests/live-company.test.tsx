@@ -425,7 +425,10 @@ describe('the prices of a company', () => {
 });
 
 describe('the limit of a buyer', () => {
-  const blocked = async (name: string) => expect((await main().findByRole<HTMLButtonElement>('button', { name })).disabled).toBe(true);
+  const notOrdered = () => {
+    main().getByRole('button', { name: 'Send for approval' });
+    expect(main().queryByRole('button', { name: 'Order with obligation to pay' })).toBeNull();
+  };
 
   it('is not spoken of by an order that comes to exactly it', async () => {
     shop.limit = { amount: netOf(2400), currency: 'EUR' };
@@ -435,13 +438,13 @@ describe('the limit of a buyer', () => {
     await gone();
   });
 
-  it('stops the cart and says what it comes to, until the limit is raised', async () => {
+  it('is told in the cart with what it comes to, and lets the cart go on to a request', async () => {
     shop.limit = { amount: 700, currency: 'EUR' };
     await signedIn();
     app.chooseCompany('c1');
     open('/cart');
-    await main().findByText(/^Your limit for one order is €7\.00 net, with delivery\. Without delivery this cart comes to €7\.32 net\. Order less, ask a manager/);
-    await blocked('Go to checkout');
+    await main().findByText(/^Your limit for one order is €7\.00 net, with delivery\. Without delivery this cart comes to €7\.32 net\. Order less, send the order for approval/);
+    await main().findByRole('link', { name: 'Go to checkout' });
     act(() => app.useSettings.setState({ lang: 'pl' }));
     await main().findByText(/Twój limit na jedno zamówienie to 7,00\s€ netto, z dostawą\. Bez dostawy ten koszyk wynosi 7,32\s€ netto\./);
     act(() => app.useSettings.setState({ lang: 'en' }));
@@ -451,7 +454,7 @@ describe('the limit of a buyer', () => {
     expect(main().queryByText('This is over your limit')).toBeNull();
   });
 
-  it('crossed by the delivery alone lets the cart go on and stops the order', async () => {
+  it('crossed by the delivery alone is told on the last step, which offers no payment', async () => {
     shop.limit = { amount: 1950, currency: 'EUR' };
     await signedIn();
     app.chooseCompany('c1');
@@ -460,7 +463,7 @@ describe('the limit of a buyer', () => {
     await main().findByRole('link', { name: 'Go to checkout' });
     await act(() => router.navigate('/checkout/review'));
     await main().findByText(/^Your limit for one order is €19\.50 net, with delivery\. This order comes to €19\.51 net\./);
-    await blocked('Order with obligation to pay');
+    notOrdered();
   });
 
   it('in another currency than the cart says so', async () => {
@@ -468,8 +471,8 @@ describe('the limit of a buyer', () => {
     await signedIn();
     app.chooseCompany('c1');
     open('/cart');
-    await main().findByText(/This order is in EUR, and an order in another currency counts as over the limit\. Ask a manager/);
-    await blocked('Go to checkout');
+    await main().findByText(/This order is in EUR, and an order in another currency counts as over the limit\. Send the order for approval/);
+    await main().findByRole('link', { name: 'Go to checkout' });
   });
 
   it('lowered before the press refuses the order in the same words', async () => {
@@ -478,7 +481,7 @@ describe('the limit of a buyer', () => {
     await press();
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Your limit for one order is €10\.00 net, with delivery\. This order comes to €19\.51 net\./));
     await main().findByText('This is over your limit');
-    await blocked('Order with obligation to pay');
+    notOrdered();
     expect(shop.orders).toEqual([]);
     expect(app.readAttempt()).toBeUndefined();
     expect(left).not.toHaveBeenCalled();
@@ -488,7 +491,7 @@ describe('the limit of a buyer', () => {
     await review();
     shop.refuseCheckout = () => word('company_over_limit: 1951 EUR', 409);
     await press();
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Your limit for one order is €19\.51 net, with delivery\. Order less, ask a manager/));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Your limit for one order is €19\.51 net, with delivery\. Order less, send the order for approval/));
     expect(screen.getByRole('alert').textContent).not.toContain('This order comes to');
   });
 
@@ -500,14 +503,13 @@ describe('the limit of a buyer', () => {
     expect(shop.orders).toEqual([]);
   });
 
-  it('told by a quote without the limit still stops the cart', async () => {
+  it('told by a quote without the limit is still told', async () => {
     shop.limit = { amount: 700, currency: 'EUR' };
     shop.untoldLimit = true;
     await signedIn();
     app.chooseCompany('c1');
     open('/cart');
     await main().findByText(/^The order is over your limit for one order for this company\./);
-    await blocked('Go to checkout');
   });
 
   it('goes from loading over loaded to signed out, and leaves nothing behind', async () => {
@@ -516,10 +518,10 @@ describe('the limit of a buyer', () => {
     app.chooseCompany('c1');
     const router = await reloadChecking('/checkout/review');
     await main().findByText('This is over your limit');
-    main().getByText(/^Managers and accountants of the company see this order/);
+    main().getByRole('region', { name: 'Send for approval' });
     await act(async () => void (await app.session.signOut()));
     await waitFor(() => expect(router.state.location.pathname).toBe('/checkout'));
-    expect(document.body.textContent).not.toMatch(/Acme|over your limit|Managers and accountants/);
+    expect(document.body.textContent).not.toMatch(/Acme|over your limit|Send for approval/);
     expect(stored()).not.toMatch(/c1|Acme/);
   });
 });

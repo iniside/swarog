@@ -7,6 +7,8 @@ import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Select } from '@kovan/ds/components/Field';
 import { Empty, NotFound } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
+import { REQUESTS_PAGE } from '../approvals';
+import { approvalText } from '../approvalText';
 import { bulkText } from '../bulkText';
 import { chooseCompany, companyLabel, useCompany } from '../company';
 import { companyOrdersText } from '../companyOrdersText';
@@ -105,6 +107,7 @@ function Ways({ company, orders }: { company: Membership; orders: HTMLElement | 
   const x = useText(peopleText);
   const { title: byCode } = useText(bulkText);
   const { title: prices } = useText(priceTableText);
+  const { title: requests } = useText(approvalText);
   const { mine } = useText(orderText);
   const { orders: ofCompany } = useText(companyOrdersText);
   const { companyId } = useCompany();
@@ -118,6 +121,7 @@ function Ways({ company, orders }: { company: Membership; orders: HTMLElement | 
           [
             { to: '/account/company/bulk', label: byCode },
             { to: '/account/company/prices', label: prices },
+            { to: REQUESTS_PAGE, label: requests },
           ].map(({ to, label }) => (
             // A press of the wheel opens a tab, which reads the choice from this browser, and is no click.
             <Link key={to} to={to} className={looks} onClick={choose} onAuxClick={(event) => event.button === 1 && choose()}>
