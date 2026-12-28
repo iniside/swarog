@@ -15,6 +15,8 @@ lifecycle = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The admin's Companies page.
+controlplane = { workspace = true }
 companiesapi = { workspace = true }
 # The edge register_server face of the companies contract (its own glue).
 companiesrpc = { workspace = true }
@@ -26,6 +28,8 @@ accountsevents = { workspace = true }
 invisiblechars = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
+# The runtime of the conformance probes.
+tokio = { workspace = true, features = ["rt", "time"] }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 

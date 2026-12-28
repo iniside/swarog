@@ -28,6 +28,7 @@ fn every_call_is_a_read_and_is_replayed() {
         [
             "companies.companyByNumber",
             "companies.companyForBuyer",
+            "companies.companyNames",
             "companies.myCompanies"
         ]
     );

@@ -51,6 +51,17 @@ pub struct FoundCompany {
     pub active: bool,
 }
 
+/// Maximum number of ids one [`CompanyDirectory::company_names`] call may carry.
+pub const MAX_COMPANY_IDS: usize = 100;
+
+/// The name and the VAT number of a company as they are now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyName {
+    pub id: String,
+    pub name: String,
+    pub tax_number: String,
+}
+
 /// What a signed-in customer reads of the companies they buy for.
 #[rpc(prefix = "companies")]
 #[async_trait]
@@ -79,6 +90,12 @@ pub trait CompanyDirectory: Send + Sync {
     /// `Ok(None)` when no company has it, and for a text that is no VAT number.
     #[retry_safe]
     async fn company_by_number(&self, tax_number: String) -> Result<Option<FoundCompany>, Error>;
+
+    /// The names and numbers of the companies with these ids, those that are off included, in one lookup. An id of
+    /// no company is left out and the order does not follow `company_ids`. More than [`MAX_COMPANY_IDS`] ids is
+    /// `Invalid`.
+    #[retry_safe]
+    async fn company_names(&self, company_ids: Vec<String>) -> Result<Vec<CompanyName>, Error>;
 }
 
 #[cfg(test)]

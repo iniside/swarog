@@ -94,7 +94,7 @@ async fn an_account_is_added_once_and_only_when_accounts_knows_it() {
     assert!(!svc.add_buyer(&id, &ann.to_uppercase()).await.unwrap());
     assert!(svc.add_buyer(&id, &bob).await.unwrap());
     let buyers = async |after: Option<&str>| {
-        let rows = svc.buyers(&id, after).await.unwrap();
+        let rows = svc.buyers(&id, after).await.unwrap().0;
         rows.into_iter().map(|buyer| buyer.user_id).collect::<Vec<_>>()
     };
     let mut both = vec![ann.clone(), bob.clone()];
@@ -154,12 +154,14 @@ async fn the_list_is_searched_by_name_and_number_and_read_in_pages() {
     }
     ids.sort_unstable();
     let search = tag.to_uppercase();
-    let first = svc.companies(&search, None).await.unwrap();
+    let (first, more) = svc.companies(&search, None).await.unwrap();
+    assert!(more);
     let of = |rows: &[super::CompanyRecord]| -> Vec<String> {
         rows.iter().map(|row| row.found.company.id.clone()).collect()
     };
     let last = of(&first).pop().unwrap();
-    let rest = svc.companies(&search, Some(&last)).await.unwrap();
+    let (rest, more) = svc.companies(&search, Some(&last)).await.unwrap();
+    assert!(!more);
     assert_eq!((first.len() as i64, rest.len()), (PAGE_ROWS, 1));
     let mut read = of(&first);
     read.extend(of(&rest));
@@ -168,9 +170,9 @@ async fn the_list_is_searched_by_name_and_number_and_read_in_pages() {
 
     let number = &first[0].found.company.tax_number;
     let written = format!("{}-{}", &number[..3], &number[3..]);
-    let found = svc.companies(&written, None).await.unwrap();
+    let found = svc.companies(&written, None).await.unwrap().0;
     assert_eq!(of(&found), [first[0].found.company.id.as_str()]);
-    assert!(svc.companies(&format!("%{tag}"), None).await.unwrap().is_empty());
+    assert!(svc.companies(&format!("%{tag}"), None).await.unwrap().0.is_empty());
     let all: Vec<&str> = ids.iter().map(String::as_str).collect();
     forget(&pool, &all, &[]).await;
 }

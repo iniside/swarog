@@ -1088,6 +1088,7 @@ pub fn game_backend_fleet_with_environment(
             "erp-svc",
             "opinions-svc",
             "wishes-svc",
+            "companies-svc",
         ],
     );
     for (name, port) in [
@@ -1112,6 +1113,7 @@ pub fn game_backend_fleet_with_environment(
         ("ERP", 9025),
         ("OPINIONS", 9026),
         ("WISHES", 9027),
+        ("COMPANIES", 9028),
     ] {
         peer(&mut admin.env, name, port);
     }

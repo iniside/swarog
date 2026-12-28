@@ -1,12 +1,21 @@
-//! The factual probe `tools/conformance` consumes.
+//! The factual probes `tools/conformance` consumes. The form probes check a draft as `Service::create_company`
+//! does before any statement; the others run over a pool that cannot connect.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
-use opsapi::Error;
+use companiesapi::{CompanyAddress, CompanyDirectory};
+use controlplane::{InvokeCall, Provider};
+use opsapi::{Error, Status};
 
+use crate::admin::{CompaniesAdmin, MODULE};
+use crate::operator::{check, CompanyDraft};
 use crate::service::Service;
+
+/// The byte cap the provider applies to every `cp.invoke` input value.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 const PROBE_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -24,14 +33,95 @@ impl Directory for UnavailableDirectory {
     }
 }
 
-/// Adding a buyer over an `accounts` that answers Unavailable: an error, never "no such account".
-#[doc(hidden)]
-pub async fn conformance_accounts_outage() -> Result<(), Error> {
+fn dead_service() -> Service {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy(DEAD_DSN)
         .expect("lazy pool from a well-formed DSN");
-    let svc = Service::new(pool);
+    Service::new(pool)
+}
+
+fn invalid<T>(call: impl std::future::Future<Output = Result<T, Error>>) -> bool {
+    let answer = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime")
+        .block_on(call);
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+/// Whether a draft with `set` applied to an accepted one is refused.
+fn draft_rejected(set: impl FnOnce(&mut CompanyDraft)) -> bool {
+    let mut draft = CompanyDraft {
+        name: "a".into(),
+        tax_number: "5260250274".into(),
+        address: CompanyAddress {
+            line1: "a".into(),
+            line2: String::new(),
+            postal_code: "a".into(),
+            city: "a".into(),
+            country: "PL".into(),
+        },
+        active: true,
+    };
+    set(&mut draft);
+    check(draft).is_err()
+}
+
+#[doc(hidden)]
+pub fn conformance_name_rejected(len: usize) -> bool {
+    draft_rejected(|d| d.name = "a".repeat(len))
+}
+
+/// Both address lines, which share a cap: refused only when each is.
+#[doc(hidden)]
+pub fn conformance_address_line_rejected(len: usize) -> bool {
+    let first = draft_rejected(|d| d.address.line1 = "a".repeat(len));
+    let second = draft_rejected(|d| d.address.line2 = "a".repeat(len));
+    first && second
+}
+
+#[doc(hidden)]
+pub fn conformance_postal_code_rejected(len: usize) -> bool {
+    draft_rejected(|d| d.address.postal_code = "a".repeat(len))
+}
+
+#[doc(hidden)]
+pub fn conformance_city_rejected(len: usize) -> bool {
+    draft_rejected(|d| d.address.city = "a".repeat(len))
+}
+
+#[doc(hidden)]
+pub fn conformance_company_ids_rejected(count: usize) -> bool {
+    let ids = vec![PROBE_ID.to_string(); count];
+    invalid(async move { dead_service().company_names(ids).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    let input = BTreeMap::from([("value".to_string(), "a".repeat(len))]);
+    invalid(async move {
+        CompaniesAdmin::new(Arc::new(dead_service()))
+            .invoke(InvokeCall {
+                module: MODULE.into(),
+                action: "unknown".into(),
+                entity: None,
+                input,
+                expected_revision: None,
+                reason: None,
+                operator: "probe".into(),
+                item: None,
+                items: Vec::new(),
+                request_id: None,
+            })
+            .await
+    })
+}
+
+/// Adding a buyer over an `accounts` that answers Unavailable: an error, never "no such account".
+#[doc(hidden)]
+pub async fn conformance_accounts_outage() -> Result<(), Error> {
+    let svc = dead_service();
     let _ = svc.accounts.set(Arc::new(UnavailableDirectory) as Arc<dyn Directory>);
     svc.add_buyer(PROBE_ID, PROBE_ID).await.map(|_| ())
 }

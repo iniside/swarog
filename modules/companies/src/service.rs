@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
-use companiesapi::{Buyer, Company, CompanyDirectory, FoundCompany, MyCompanies};
+use companiesapi::{Buyer, Company, CompanyDirectory, CompanyName, FoundCompany, MyCompanies};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 
@@ -41,6 +41,10 @@ impl CompanyDirectory for Service {
 
     async fn company_by_number(&self, tax_number: String) -> Result<Option<FoundCompany>, Error> {
         self.find_by_number(&tax_number).await
+    }
+
+    async fn company_names(&self, company_ids: Vec<String>) -> Result<Vec<CompanyName>, Error> {
+        self.names_of(&company_ids).await
     }
 }
 

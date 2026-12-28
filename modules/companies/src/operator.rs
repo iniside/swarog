@@ -14,6 +14,28 @@ use crate::tax_number;
 /// How many companies or buyers one read answers.
 pub(crate) const PAGE_ROWS: i64 = 50;
 
+pub(crate) const TAX_NUMBER_TAKEN: &str = "another company has this tax_number";
+
+/// The field of a draft that is refused, and why.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Refused {
+    pub(crate) field: &'static str,
+    pub(crate) message: String,
+}
+
+impl From<Refused> for Error {
+    fn from(refused: Refused) -> Error {
+        Error::invalid(refused.message)
+    }
+}
+
+fn refused(field: &'static str, what: impl std::fmt::Display) -> Refused {
+    Refused {
+        field,
+        message: format!("{field} {what}"),
+    }
+}
+
 const CREATE_SQL: &str = "\
 INSERT INTO companies.companies (name, tax_number, line1, line2, postal_code, city, country, active) \
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id";
@@ -84,32 +106,30 @@ pub(crate) struct BuyerRecord {
     pub(crate) added_at: String,
 }
 
-fn optional(field: &str, value: &str, cap: usize) -> Result<String, Error> {
+fn optional(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
     let value = value.trim();
     if value.len() > cap {
-        return Err(Error::invalid(format!("{field} must be at most {cap} bytes")));
+        return Err(refused(field, format_args!("must be at most {cap} bytes")));
     }
     if value.chars().any(|c| c.is_control() || invisiblechars::is_invisible(c)) {
-        return Err(Error::invalid(format!(
-            "{field} must not contain control or invisible characters"
-        )));
+        return Err(refused(field, "must not contain control or invisible characters"));
     }
     Ok(value.to_owned())
 }
 
-fn required(field: &str, value: &str, cap: usize) -> Result<String, Error> {
+fn required(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
     let value = optional(field, value, cap)?;
     if value.is_empty() {
-        return Err(Error::invalid(format!("{field} is required")));
+        return Err(refused(field, "is required"));
     }
     Ok(value)
 }
 
 /// The draft as it is stored: trimmed, the number without separators and the country in uppercase.
-fn check(draft: CompanyDraft) -> Result<CompanyDraft, Error> {
+pub(crate) fn check(draft: CompanyDraft) -> Result<CompanyDraft, Refused> {
     let name = required("name", &draft.name, MAX_COMPANY_NAME_BYTES)?;
     let tax_number = tax_number::parse(&draft.tax_number)
-        .ok_or_else(|| Error::invalid("tax_number must be a NIP: ten digits with a right check digit"))?;
+        .ok_or_else(|| refused("tax_number", "must be a NIP: ten digits with a right check digit"))?;
     let address = CompanyAddress {
         line1: required("line1", &draft.address.line1, MAX_COMPANY_LINE_BYTES)?,
         line2: optional("line2", &draft.address.line2, MAX_COMPANY_LINE_BYTES)?,
@@ -118,7 +138,7 @@ fn check(draft: CompanyDraft) -> Result<CompanyDraft, Error> {
         country: draft.address.country.trim().to_ascii_uppercase(),
     };
     if address.country.len() != 2 || !address.country.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(Error::invalid("country must be a two-letter code"));
+        return Err(refused("country", "must be a two-letter code"));
     }
     Ok(CompanyDraft {
         name,
@@ -130,7 +150,7 @@ fn check(draft: CompanyDraft) -> Result<CompanyDraft, Error> {
 
 fn write_error(e: sqlx::Error) -> Error {
     match e.as_database_error().and_then(|db| db.constraint()) {
-        Some(TAX_NUMBER_KEY) => Error::conflict("another company has this tax_number"),
+        Some(TAX_NUMBER_KEY) => Error::conflict(TAX_NUMBER_TAKEN),
         _ => internal(e),
     }
 }
@@ -212,8 +232,12 @@ impl Service {
     }
 
     /// At most `PAGE_ROWS` companies by name, those after the company `after`, whose name holds `search` or whose
-    /// number holds its digits.
-    pub(crate) async fn companies(&self, search: &str, after: Option<&str>) -> Result<Vec<CompanyRecord>, Error> {
+    /// number holds its digits; true when more follow.
+    pub(crate) async fn companies(
+        &self,
+        search: &str,
+        after: Option<&str>,
+    ) -> Result<(Vec<CompanyRecord>, bool), Error> {
         let after = after
             .map(|id| uuid_key(id).ok_or_else(|| Error::invalid("malformed cursor")))
             .transpose()?;
@@ -228,15 +252,20 @@ impl Service {
             .bind(search)
             .bind(digits)
             .bind(after)
-            .bind(PAGE_ROWS)
+            .bind(PAGE_ROWS + 1)
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(rows.into_iter().map(CompanyRecord::from).collect())
+        Ok(one_page(rows.into_iter().map(CompanyRecord::from).collect()))
     }
 
-    /// At most `PAGE_ROWS` accounts that buy for the company, by id, those after the account `after`.
-    pub(crate) async fn buyers(&self, company_id: &str, after: Option<&str>) -> Result<Vec<BuyerRecord>, Error> {
+    /// At most `PAGE_ROWS` accounts that buy for the company, by id, those after the account `after`; true when more
+    /// follow.
+    pub(crate) async fn buyers(
+        &self,
+        company_id: &str,
+        after: Option<&str>,
+    ) -> Result<(Vec<BuyerRecord>, bool), Error> {
         let company = uuid_key(company_id).ok_or_else(no_company)?;
         let after = after
             .map(|id| uuid_key(id).ok_or_else(|| Error::invalid("malformed cursor")))
@@ -244,14 +273,14 @@ impl Service {
         let rows: Vec<(String, String)> = sqlx::query_as(BUYERS_SQL)
             .bind(company)
             .bind(after)
-            .bind(PAGE_ROWS)
+            .bind(PAGE_ROWS + 1)
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(rows
+        let rows = rows
             .into_iter()
-            .map(|(user_id, added_at)| BuyerRecord { user_id, added_at })
-            .collect())
+            .map(|(user_id, added_at)| BuyerRecord { user_id, added_at });
+        Ok(one_page(rows.collect()))
     }
 
     /// Lets the account buy for the company; false when it did already. An account `accounts` does not know and one
@@ -295,6 +324,13 @@ impl Service {
             .map_err(internal)?;
         Ok(removed.rows_affected() == 1)
     }
+}
+
+/// The first `PAGE_ROWS` of one row more than them, and whether that one was there.
+fn one_page<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
+    let more = rows.len() as i64 > PAGE_ROWS;
+    rows.truncate(PAGE_ROWS as usize);
+    (rows, more)
 }
 
 #[cfg(test)]

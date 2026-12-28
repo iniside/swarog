@@ -1,4 +1,4 @@
-use companiesapi::{Buyer, CompanyDirectory};
+use companiesapi::{Buyer, CompanyDirectory, MAX_COMPANY_IDS};
 use opsapi::{Identity, Status};
 use testdb::test_pool;
 
@@ -80,6 +80,33 @@ async fn nobody_buys_for_a_company_that_is_off_and_its_number_still_finds_it() {
     forget(&pool, &[&id], &[]).await;
 }
 
+#[tokio::test]
+async fn names_and_numbers_are_told_by_a_bounded_list_of_ids() {
+    let Some(pool) = test_pool().await else { return };
+    let (svc, _) = companies(&pool).await;
+    let number = free_number(&pool).await;
+    let mut off = draft("Alfa", &number);
+    off.active = false;
+    let first = svc.create_company(off).await.unwrap();
+    let second = plant(&pool, &svc, "Beta").await;
+
+    let asked = vec![first.to_uppercase(), uuid(&pool).await, "no\0id".into(), second.clone()];
+    let mut told = svc.company_names(asked).await.unwrap();
+    told.sort_by(|a, b| a.name.cmp(&b.name));
+    let ids: Vec<&str> = told.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, [first.as_str(), second.as_str()]);
+    assert_eq!(
+        (told[0].name.as_str(), told[0].tax_number.as_str()),
+        ("Alfa", number.as_str())
+    );
+    assert!(svc.company_names(Vec::new()).await.unwrap().is_empty());
+    let most = vec![first.clone(); MAX_COMPANY_IDS];
+    assert_eq!(svc.company_names(most).await.unwrap().len(), 1);
+    let over = svc.company_names(vec![first.clone(); MAX_COMPANY_IDS + 1]).await;
+    assert_eq!(over.unwrap_err().status, Status::Invalid);
+    forget(&pool, &[&first, &second], &[]).await;
+}
+
 /// The pool cannot connect: an outage is an error, never "no".
 #[tokio::test]
 async fn no_identity_is_refused_and_a_dead_database_is_an_error() {
@@ -92,6 +119,7 @@ async fn no_identity_is_refused_and_a_dead_database_is_an_error() {
     assert_eq!(nobody.status, Status::Invalid);
     let id = "00000000-0000-4000-8000-000000000001".to_string();
     let answers = [
+        svc.company_names(vec![id.clone()]).await.map(|_| ()),
         svc.my_companies(Identity::user(id.clone())).await.map(|_| ()),
         svc.company_for_buyer(id.clone(), id).await.map(|_| ()),
         svc.company_by_number("5260250274".into()).await.map(|_| ()),

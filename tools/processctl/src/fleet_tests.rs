@@ -557,6 +557,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "erp-svc",
                 "opinions-svc",
                 "wishes-svc",
+                "companies-svc",
             ],
         ),
     ];

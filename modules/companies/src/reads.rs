@@ -1,7 +1,7 @@
 //! What a customer and other modules read. A deleted account has no row in `buyers`, so no read asks for its
 //! tombstone.
 
-use companiesapi::{Company, CompanyAddress, FoundCompany, MyCompanies};
+use companiesapi::{Company, CompanyAddress, CompanyName, FoundCompany, MyCompanies, MAX_COMPANY_IDS};
 use opsapi::{Error, Identity};
 
 use crate::service::{internal, uuid_key, Service};
@@ -21,6 +21,8 @@ SELECT c.id, c.name, c.tax_number, c.line1, c.line2, c.postal_code, c.city, c.co
 const BY_NUMBER_SQL: &str = "\
 SELECT id, name, tax_number, line1, line2, postal_code, city, country, active \
   FROM companies.companies WHERE tax_number = $1";
+
+const NAMES_SQL: &str = "SELECT id, name, tax_number FROM companies.companies WHERE id = ANY ($1)";
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct CompanyRow {
@@ -80,6 +82,25 @@ impl Service {
             .await
             .map_err(internal)?;
         Ok(row.map(|row| row.found().company))
+    }
+
+    pub(crate) async fn names_of(&self, company_ids: &[String]) -> Result<Vec<CompanyName>, Error> {
+        if company_ids.len() > MAX_COMPANY_IDS {
+            return Err(Error::invalid(format!("at most {MAX_COMPANY_IDS} company ids")));
+        }
+        let ids: Vec<String> = company_ids.iter().filter_map(|id| uuid_key(id)).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(String, String, String)> = sqlx::query_as(NAMES_SQL)
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, tax_number)| CompanyName { id, name, tax_number })
+            .collect())
     }
 
     pub(crate) async fn find_by_number(&self, number: &str) -> Result<Option<FoundCompany>, Error> {

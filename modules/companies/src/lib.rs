@@ -3,12 +3,12 @@
 //!
 //! `Buyer` tells a customer the companies they may buy for, and `CompanyDirectory` tells other modules whether
 //! a user may buy for a company and which company has a VAT number (both in `reads`). The operator makes and
-//! changes companies and says who buys for them (`operator`). `user.deleted` takes the account from its
+//! changes companies and says who buys for them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
 //! companies (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
+mod admin;
 #[doc(hidden)]
 pub mod conformance;
-#[cfg_attr(not(test), expect(dead_code, reason = "no page of the admin calls all of it yet"))]
 mod operator;
 mod purge;
 mod reads;
@@ -90,6 +90,8 @@ impl Module for CompaniesModule {
             },
         );
 
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::CompaniesAdmin::new(svc.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in companiesapi::buyer_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
