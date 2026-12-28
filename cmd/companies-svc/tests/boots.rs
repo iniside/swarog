@@ -8,16 +8,33 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use accountsapi::{Contacts, UserContact};
+use async_trait::async_trait;
 use bus::AnyTx;
-use companiesapi::{Buyer, CompanyDirectory, CompanyRole, OrderLimit, NOT_A_MANAGER};
+use companiesapi::{Buyer, CompanyDirectory, CompanyRole, OrderLimit, NOT_A_MANAGER, NO_INVITATION};
 use lifecycle::Context;
-use opsapi::{Caller, Identity, Status};
+use opsapi::{Caller, Error, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const DAN: &str = "00000000-0000-4000-8000-00000000000d";
 const EVE: &str = "00000000-0000-4000-8000-00000000000e";
+const GUS: &str = "00000000-0000-4000-8000-00000000000c";
 const NUMBER: &str = "5260250274";
+
+/// The `accounts` companies-svc dials: everybody has verified the address of Gus.
+struct Addresses;
+
+#[async_trait]
+impl Contacts for Addresses {
+    async fn contact_of(&self, _user_id: String) -> Result<UserContact, Error> {
+        Ok(UserContact::Address {
+            email: "gus@mail.example".into(),
+            verified: true,
+            language: "pl".into(),
+        })
+    }
+}
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -128,7 +145,9 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
     )
     .expect("write dev ca");
     let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-    let accounts = edge::Server::new()
+    let mut accounts = edge::Server::new();
+    accountsrpc::contacts_rpc::register_server(&mut accounts, Arc::new(Addresses));
+    let accounts = accounts
         .listen("127.0.0.1:0".parse().unwrap(), &ca)
         .expect("listen as accounts");
     let mut svc = spawn_svc(&dir, http_port, edge_port, accounts.local_addr(), &dsn);
@@ -238,6 +257,30 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
         .await;
     withdrawn.unwrap();
 
+    invite(DAN).await.unwrap();
+    let body = "SELECT payload->>'body' FROM asyncevents.events WHERE topic = 'mail.send_requested' \
+                 ORDER BY producer_xid DESC, tie_breaker DESC LIMIT 1";
+    let body: String = sqlx::query_scalar(body).fetch_one(&pool).await.unwrap();
+    let (_, link) = body.split_once("#/invitation?token=").expect("a link");
+    let token = link.lines().next().unwrap().to_owned();
+    let offered = buyer.look_at_invitation(token.clone()).await.unwrap();
+    assert_eq!(offered.role, CompanyRole::Accountant);
+    let accepted = buyer.accept_invitation(Identity::user(GUS), token.clone()).await;
+    let accepted = accepted.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+    assert_eq!(
+        (accepted.company_id.as_str(), accepted.joined),
+        (company.as_str(), true)
+    );
+    assert_eq!(role(GUS).await, Some(CompanyRole::Accountant));
+    let used = buyer.look_at_invitation(token.clone()).await.unwrap_err();
+    assert!(used.msg.starts_with(NO_INVITATION), "{}", used.msg);
+    let log = svc.log_text();
+    assert!(!log.contains(&token) && !log.contains("mail.example"), "{log}");
+    sqlx::query("UPDATE companies.invitations SET ended_at = now() - interval '31 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());
     let mut tx = pool.begin().await.unwrap();
@@ -250,12 +293,22 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
             .await
             .unwrap();
     }
+    let fire = schedulerevents::Fired {
+        name: schedulerevents::schedule_names::USER_PURGE.into(),
+    };
+    bus.emit_tx(AnyTx::new(&mut *tx), &schedulerevents::FIRED, &fire)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let deadline = Instant::now() + BOOT_HANG_GUARD;
-    while may_buy(ANN).await.is_some() || role(EVE).await.is_some() {
+    let addresses = "SELECT count(email) FROM companies.invitations";
+    while may_buy(ANN).await.is_some()
+        || role(EVE).await.is_some()
+        || sqlx::query_scalar::<_, i64>(addresses).fetch_one(&pool).await.unwrap() > 0
+    {
         assert!(
             Instant::now() < deadline,
-            "still in the company; log:\n{}",
+            "still in the company, or an address is kept; log:\n{}",
             svc.log_text()
         );
         tokio::time::sleep(Duration::from_millis(100)).await;

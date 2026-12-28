@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use accountsapi::{Directory, UserSummary};
+use accountsapi::{Contacts, Directory, UserContact, UserSummary};
 use async_trait::async_trait;
 use companiesapi::{Buyer, CompanyAddress, CompanyDirectory, CompanyRole};
 use controlplane::{InvokeCall, Provider};
@@ -29,6 +29,13 @@ impl Directory for UnavailableDirectory {
     }
 
     async fn find_by_handle(&self, _handle: String) -> Result<Option<UserSummary>, Error> {
+        Err(Error::unavailable("peer offline"))
+    }
+}
+
+#[async_trait]
+impl Contacts for UnavailableDirectory {
+    async fn contact_of(&self, _user_id: String) -> Result<UserContact, Error> {
         Err(Error::unavailable("peer offline"))
     }
 }
@@ -128,6 +135,15 @@ pub fn conformance_invited_name_rejected(len: usize) -> bool {
 pub fn conformance_invited_email_rejected(len: usize) -> bool {
     invite_refusal("a".into(), "a".repeat(len))
         .is_some_and(|e| e.status == Status::Invalid && e.msg.contains("must be at most"))
+}
+
+/// Accepting an invitation over an `accounts` that answers Unavailable: an error, never "no verified email".
+#[doc(hidden)]
+pub async fn conformance_contacts_outage() -> Result<(), Error> {
+    let svc = dead_service();
+    let _ = svc.contacts.set(Arc::new(UnavailableDirectory) as Arc<dyn Contacts>);
+    let token = "a".repeat(crate::invitations::TOKEN_BYTES);
+    svc.accept(PROBE_ID, &token).await.map(|_| ())
 }
 
 #[doc(hidden)]

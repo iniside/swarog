@@ -114,6 +114,9 @@ pub(crate) fn no_invitation() -> Error {
     Error::not_found(format!("{NO_INVITATION}: the company has no such open invitation"))
 }
 
+/// The length of [`new_token`].
+pub(crate) const TOKEN_BYTES: usize = 43;
+
 fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);

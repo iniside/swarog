@@ -1,9 +1,10 @@
 //! The module over the test database and a scripted `accounts`, shared by the tests.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use accountsapi::{Directory, UserSummary};
+use accountsapi::{Contacts, Directory, UserContact, UserSummary};
 use async_trait::async_trait;
 use companiesapi::{Buyer, CompanyAddress};
 use lifecycle::{Context, Module};
@@ -13,12 +14,25 @@ use sqlx::{PgConnection, PgPool};
 use crate::operator::CompanyDraft;
 use crate::{tax_number, CompaniesModule, Service};
 
-/// Knows every account but `unknown` under the display name `display_name`, or answers `fails` instead.
+/// Knows every account but `unknown` under the display name `display_name` and the `contacts` of those that have one,
+/// or answers `fails` instead.
 #[derive(Default)]
 pub(crate) struct FakeAccounts {
     pub(crate) unknown: Mutex<Vec<String>>,
     pub(crate) fails: Mutex<Option<Status>>,
     pub(crate) display_name: Mutex<String>,
+    pub(crate) contacts: Mutex<HashMap<String, UserContact>>,
+}
+
+#[async_trait]
+impl Contacts for FakeAccounts {
+    async fn contact_of(&self, user_id: String) -> Result<UserContact, Error> {
+        if let Some(status) = *self.fails.lock().unwrap() {
+            return Err(Error::new(status, "scripted answer"));
+        }
+        let known = self.contacts.lock().unwrap().get(&user_id).cloned();
+        Ok(known.unwrap_or(UserContact::NoAddress))
+    }
 }
 
 #[async_trait]
@@ -55,11 +69,13 @@ pub(crate) async fn companies(pool: &PgPool) -> (Arc<Service>, Arc<FakeAccounts>
     let accounts = Arc::new(FakeAccounts::default());
     ctx.registry()
         .provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, accounts.clone());
+    ctx.registry()
+        .provide::<dyn Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY, accounts.clone());
     let m = CompaniesModule::new();
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 11);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 13);
     (m.svc(), accounts)
 }
 

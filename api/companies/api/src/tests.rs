@@ -3,7 +3,7 @@ use opsapi::{AuthReq, RetryMode};
 use crate::*;
 
 #[test]
-fn only_what_a_customer_calls_has_a_route_and_every_one_needs_a_user() {
+fn only_what_a_customer_calls_has_a_route_and_only_a_look_at_an_invitation_needs_no_user() {
     let ops = buyer_rpc::describe().ops;
     let shown: Vec<_> = ops
         .iter()
@@ -13,10 +13,12 @@ fn only_what_a_customer_calls_has_a_route_and_every_one_needs_a_user() {
     assert_eq!(
         shown,
         [
+            ("companies.acceptInvitation", "POST", "/companies/invitations/accept"),
             ("companies.clearPersonLimit", "DELETE", limit),
             ("companies.companyInvitations", "GET", "/companies/{id}/invitations"),
             ("companies.companyPeople", "GET", "/companies/{id}/people"),
             ("companies.invitePerson", "POST", "/companies/{id}/invitations"),
+            ("companies.lookAtInvitation", "POST", "/companies/invitations/look"),
             ("companies.myCompanies", "GET", "/companies/mine"),
             ("companies.myMemberships", "GET", "/companies/memberships"),
             ("companies.removePerson", "DELETE", "/companies/{id}/people/{user_id}"),
@@ -38,7 +40,9 @@ fn only_what_a_customer_calls_has_a_route_and_every_one_needs_a_user() {
             ),
         ]
     );
-    assert!(ops.iter().all(|op| op.auth == AuthReq::User));
+    let open = ops.iter().filter(|op| op.auth != AuthReq::User);
+    let open: Vec<_> = open.map(|op| op.method.as_str()).collect();
+    assert_eq!(open, ["companies.lookAtInvitation"]);
     assert!(company_directory_rpc::describe().ops.is_empty());
     assert!(company_directory_rpc::route_bindings().is_empty());
 }
@@ -65,6 +69,7 @@ fn every_read_is_replayed_and_no_change_is() {
             "companies.companyNames",
             "companies.companyPeople",
             "companies.companyRole",
+            "companies.lookAtInvitation",
             "companies.myCompanies",
             "companies.myMemberships"
         ]
@@ -72,6 +77,7 @@ fn every_read_is_replayed_and_no_change_is() {
     assert_eq!(
         of(RetryMode::Never),
         [
+            "companies.acceptInvitation",
             "companies.clearPersonLimit",
             "companies.invitePerson",
             "companies.removePerson",

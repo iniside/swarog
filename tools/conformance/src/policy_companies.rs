@@ -26,6 +26,8 @@ const INVITATION_ID_RATIONALE: &str = "an opaque uuid: companies::invitations::w
 
 const LANGUAGE_RATIONALE: &str = "a closed vocabulary, not free text: serde admits only the variants of companiesapi::MailLanguage and the op answers Invalid for anything else before any statement; never stored, it only picks the text of the mail";
 
+const TOKEN_RATIONALE: &str = "an opaque token: companies::accepting::digest admits exactly 43 base64url characters and the op answers NotFound, as for an unknown token, for anything else before any statement; only its SHA-256 digest is a bound parameter, and it is never echoed or logged";
+
 const INVITED_NAME_BASIS: &str = "companies::invitations::check trims the name and refuses one over companiesapi::MAX_PERSON_NAME_BYTES as the first statement of Service::invite, before any SQL. The \"companies invited name\" CapCase drives Buyer::invite_person ITSELF on a service without a shop's address, so at the cap it answers Conflict and over it Invalid";
 
 const INVITED_EMAIL_BASIS: &str = "companies::invitations::check caps the trimmed address at companiesapi::MAX_INVITED_EMAIL_BYTES before any SQL. emailaddress::is_email, after the cap, admits at most 318 bytes, so it refuses an address of the cap's length too: the \"companies invited email\" CapCase drives Buyer::invite_person ITSELF and counts only the cap's own refusal, which is given over the cap and not at it";
@@ -77,6 +79,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         row("companies.companyRole", "company_id", ID_RATIONALE),
         row("companies.companyRole", "user_id", ID_RATIONALE),
         (ids, ids_policy),
+        external("companies.acceptInvitation", "token", opaque(TOKEN_RATIONALE)),
+        external("companies.lookAtInvitation", "token", opaque(TOKEN_RATIONALE)),
         external(
             "companies.companyInvitations",
             "company_id",
@@ -235,12 +239,20 @@ pub(crate) fn entry() -> Entry {
             ),
             (
                 Convention::InfraOutage503,
-                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
-                    name: "companies add_buyer over a Directory capability that answers Unavailable",
-                    probe: Arc::new(|| {
-                        Box::pin(async { outage(companies::conformance::conformance_accounts_outage().await) })
-                    }),
-                }])),
+                Stance::Applies(Fixture::InfraOutage503(vec![
+                    OutageCase {
+                        name: "companies add_buyer over a Directory capability that answers Unavailable",
+                        probe: Arc::new(|| {
+                            Box::pin(async { outage(companies::conformance::conformance_accounts_outage().await) })
+                        }),
+                    },
+                    OutageCase {
+                        name: "companies accept_invitation over a Contacts capability that answers Unavailable",
+                        probe: Arc::new(|| {
+                            Box::pin(async { outage(companies::conformance::conformance_contacts_outage().await) })
+                        }),
+                    },
+                ])),
             ),
             (Convention::ArgonParity, na("companies performs no password hashing")),
         ],

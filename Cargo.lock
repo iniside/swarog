@@ -1286,6 +1286,7 @@ dependencies = [
  "controlplane",
  "edge",
  "emailaddress",
+ "futures",
  "invisiblechars",
  "lifecycle",
  "mailevents",
@@ -1294,6 +1295,8 @@ dependencies = [
  "opsapi",
  "prometheus",
  "rand 0.8.6",
+ "schedulerevents",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "shopaddress",
@@ -1308,10 +1311,12 @@ dependencies = [
 name = "companies-svc"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
  "accountsrpc",
  "anyhow",
  "app",
+ "async-trait",
  "asyncevents",
  "bus",
  "companies",
@@ -1323,6 +1328,7 @@ dependencies = [
  "opsapi",
  "remote",
  "reqwest",
+ "schedulerevents",
  "sqlx",
  "testdb",
  "tokio",

@@ -25,9 +25,11 @@
 //! - `invitations`: who was invited, by the digest of the token in the mail. One is open until it ends (`ended_at`,
 //!   `ended_as`) or runs out (`companies.open_invitations`), and at most one that has not ended is for an address of a
 //!   company. `invited_by` is the sender, who must still be a manager when it is accepted; `accepted_by` is the account
-//!   that did. Making and withdrawing one takes the lock of the company.
+//!   that did. Making, withdrawing and accepting one takes the lock of the company. `email` and `name` go 30 days after
+//!   the end (`companies.sweep_invitations`), or with the account that accepted (`companies.purge_account`).
 //! - `mail_quotas`: how many invitations were made in a window, by the digest of an address, a company or the
-//!   installation (`companies.count_mail`). The row of the installation is the last lock of a transaction.
+//!   installation (`companies.count_mail`). The row of the installation is the last lock of a transaction. The sweep
+//!   deletes a row a day after its window began, so no window may be longer.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock with the deletion of its rows
 //!   and checked under that lock before one is added.
 //!
@@ -468,6 +470,87 @@ BEGIN
 	RETURN CASE WHEN FOUND THEN 'withdrawn' ELSE 'no invitation' END;
 END;
 $$;
+
+-- Lets p_user in by the invitation with this digest, which ends; p_email is their verified address, NULL for none.
+-- 'added', or 'there' for somebody in the company already, who keeps what they have; also when p_user used this very
+-- invitation before. Else nothing changes: 'no invitation' for one that is not open or whose sender does not manage the
+-- company now, 'no verified email', 'another email', and 'purged', 'account full' and 'company full' as
+-- companies.add_person.
+CREATE OR REPLACE FUNCTION companies.accept_invitation(p_digest bytea, p_user text, p_email text,
+                                                       p_account_cap bigint, p_company_cap bigint,
+                                                       OUT outcome text, OUT in_company text, OUT in_name text,
+                                                       OUT in_role text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_one companies.invitations%ROWTYPE;
+BEGIN
+	outcome := 'no invitation';
+	SELECT i.company_id INTO in_company FROM companies.invitations i WHERE i.token_digest = p_digest;
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
+	PERFORM companies.lock_company(in_company);
+	SELECT * INTO v_one FROM companies.invitations i WHERE i.token_digest = p_digest;
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
+	IF v_one.ended_as = 'accepted' AND v_one.accepted_by = p_user THEN
+		outcome := 'there';
+	ELSIF v_one.ended_at IS NOT NULL OR v_one.expires_at <= now()
+	   OR NOT companies.manages(in_company, v_one.invited_by) THEN
+		RETURN;
+	ELSIF p_email IS NULL THEN
+		outcome := 'no verified email';
+		RETURN;
+	ELSIF v_one.email IS DISTINCT FROM p_email THEN
+		outcome := 'another email';
+		RETURN;
+	ELSE
+		-- Ended first: an open one counts as a person of the company.
+		UPDATE companies.invitations i SET ended_at = now(), ended_as = 'accepted', accepted_by = p_user
+		 WHERE i.id = v_one.id;
+		outcome := companies.admit_person(in_company, p_user, v_one.role, v_one.name, p_account_cap, p_company_cap);
+		IF outcome NOT IN ('added', 'there') THEN
+			UPDATE companies.invitations i SET ended_at = NULL, ended_as = NULL, accepted_by = NULL
+			 WHERE i.id = v_one.id;
+			RETURN;
+		END IF;
+		IF outcome = 'added' AND v_one.limit_amount IS NOT NULL THEN
+			PERFORM companies.set_limit(in_company, p_user, v_one.limit_amount, v_one.limit_currency, NULL);
+		END IF;
+	END IF;
+	SELECT c.name, p.role INTO in_name, in_role
+	  FROM companies.people() p JOIN companies.companies c ON c.id = p.company_id
+	 WHERE p.company_id = in_company AND p.user_id = p_user AND c.active;
+	IF NOT FOUND THEN
+		outcome := 'no invitation';
+	END IF;
+END;
+$$;
+
+-- companies.purge_person, and the address and the name leave the invitations the account accepted.
+CREATE OR REPLACE FUNCTION companies.purge_account(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT companies.purge_person(p_user);
+	UPDATE companies.invitations SET email = NULL, name = NULL WHERE accepted_by = p_user AND email IS NOT NULL
+$$;
+
+-- Clears the address and the name of at most p_limit invitations that ended p_days ago or more, and deletes at most
+-- p_limit counts of mails whose window is over. It waits for no lock; what is locked is left to the next call.
+CREATE OR REPLACE FUNCTION companies.sweep_invitations(p_days integer, p_limit bigint) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	UPDATE companies.invitations
+	   SET email = NULL, name = NULL, ended_at = COALESCE(ended_at, expires_at),
+	       ended_as = COALESCE(ended_as, 'expired')
+	 WHERE id = ANY (ARRAY(
+		SELECT i.id FROM companies.invitations i
+		 WHERE i.email IS NOT NULL AND COALESCE(i.ended_at, i.expires_at) <= now() - make_interval(days => p_days)
+		 ORDER BY COALESCE(i.ended_at, i.expires_at) LIMIT p_limit FOR UPDATE SKIP LOCKED));
+	DELETE FROM companies.mail_quotas
+	 WHERE key = ANY (ARRAY(
+		SELECT q.key FROM companies.mail_quotas q WHERE q.window_started_at <= now() - interval '1 day'
+		 ORDER BY q.window_started_at LIMIT p_limit FOR UPDATE SKIP LOCKED))
+$$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
@@ -488,6 +571,16 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .index(
             "companies.invitations_open_key",
             "CREATE UNIQUE INDEX invitations_open_key ON companies.invitations (company_id, email) WHERE ended_at IS NULL",
+        )
+        .index(
+            "companies.invitations_accepted_idx",
+            "CREATE INDEX invitations_accepted_idx ON companies.invitations (accepted_by) \
+             WHERE accepted_by IS NOT NULL AND email IS NOT NULL",
+        )
+        .index(
+            "companies.invitations_ended_idx",
+            "CREATE INDEX invitations_ended_idx ON companies.invitations ((COALESCE(ended_at, expires_at))) \
+             WHERE email IS NOT NULL",
         )
         .sql(FUNCTIONS_DDL)
 }

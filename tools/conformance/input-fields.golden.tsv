@@ -129,6 +129,7 @@ characters.create	class	external
 characters.create	name	external
 characters.delete	character_id	external
 characters.ownerOf	character_id	wire
+companies.acceptInvitation	token	external
 companies.clearPersonLimit	company_id	external
 companies.clearPersonLimit	user_id	external
 companies.companyByNumber	tax_number	wire
@@ -145,6 +146,7 @@ companies.invitePerson	language	external
 companies.invitePerson	name	external
 companies.invitePerson	order_limit.currency	external
 companies.invitePerson	role	external
+companies.lookAtInvitation	token	external
 companies.removePerson	company_id	external
 companies.removePerson	user_id	external
 companies.setPersonLimit	company_id	external

@@ -1,13 +1,14 @@
 //! `companies` — the companies that buy in the shop and the people in them. It requires
-//! `accounts`, which knows whether an account exists.
+//! `accounts`, which knows whether an account exists and which email it verified.
 //!
 //! `Buyer` tells a customer the companies they may buy for (`reads`), all companies they are in with their role, and
 //! the people of one (`people`), and lets a manager change them (`manager`) and invite others by email (`invitations`), the latter only while
-//! `COMPANIES_SHOP_BASE_URL` names the shop. `CompanyDirectory` tells other modules whether a user may buy for a company,
+//! `COMPANIES_SHOP_BASE_URL` names the shop. Whoever was invited looks at the invitation and accepts it (`accepting`). `CompanyDirectory` tells other modules whether a user may buy for a company,
 //! what they are in it and which company has a VAT number. The operator makes and changes companies and says who buys for
 //! them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
-//! companies (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
+//! companies, and the `user-purge` schedule clears old invitations (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
+mod accepting;
 mod admin;
 #[doc(hidden)]
 pub mod conformance;
@@ -27,7 +28,7 @@ pub(crate) use service::Service;
 
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::Directory;
+use accountsapi::{Contacts, Directory};
 use async_trait::async_trait;
 use companiesapi::{Buyer, CompanyDirectory};
 use lifecycle::{Context, Module};
@@ -89,6 +90,10 @@ impl Module for CompaniesModule {
             ctx.registry()
                 .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY),
         );
+        let _ = svc.contacts.set(
+            ctx.registry()
+                .require::<dyn Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY),
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -108,6 +113,11 @@ impl Module for CompaniesModule {
                     purge::purge_person(conn, &e.user_id).await
                 })
             },
+        );
+        ctx.bus().on_tx_raw(
+            purge::INVITATION_SWEEP_SUB,
+            schedulerevents::FIRED.topic(),
+            Arc::new(purge::InvitationSweepHandler),
         );
 
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::CompaniesAdmin::new(svc.clone()));

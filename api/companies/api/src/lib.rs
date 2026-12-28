@@ -44,6 +44,13 @@ pub const INVITATION_MAILS_SPENT: &str = "invitation_mails_spent";
 /// The installation does not know the address of its shop, so nobody can be invited. The status is `Status::Conflict`.
 pub const INVITATIONS_OFF: &str = "invitations_off";
 
+/// The account that accepts has no contact email, or has not verified it. The status is `Status::Forbidden`.
+pub const EMAIL_NOT_VERIFIED: &str = "email_not_verified";
+/// The verified contact email of the account that accepts is not the invited one. The status is `Status::Forbidden`.
+pub const OTHER_EMAIL_INVITED: &str = "other_email_invited";
+/// The account that accepts is in `MAX_COMPANIES_PER_BUYER` companies. The status is `Status::Conflict`.
+pub const TOO_MANY_COMPANIES: &str = "too_many_companies";
+
 /// How many companies one account may be in, in all roles together, those that are off included.
 pub const MAX_COMPANIES_PER_BUYER: i64 = 50;
 /// How many people and open invitations one company may have together.
@@ -184,6 +191,23 @@ pub struct Invitation {
 pub struct CompanyInvitations {
     pub items: Vec<Invitation>,
     pub can_invite: bool,
+}
+
+/// What an open invitation is for, as anybody with its token sees it. `expires_at` is RFC 3339 in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferedInvitation {
+    pub company_name: String,
+    pub role: CompanyRole,
+    pub expires_at: String,
+}
+
+/// The company the caller is in now, and as what. Without `joined` they were in it before and kept their role.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptedInvitation {
+    pub company_id: String,
+    pub company_name: String,
+    pub role: CompanyRole,
+    pub joined: bool,
 }
 
 /// What a signed-in customer reads of the companies they are in, and what a manager changes there.
@@ -340,6 +364,25 @@ pub trait Buyer: Send + Sync {
         company_id: String,
         invitation_id: String,
     ) -> Result<(), Error>;
+
+    /// What the invitation with this `token` is for, before its reader signs in. It names neither the invited address
+    /// nor the invited person.
+    ///
+    /// `Status::NotFound` with [`NO_INVITATION`] for one that was used, replaced or withdrawn or ran out, one whose
+    /// sender is no manager any more, one of a company that is switched off and an unknown token, all alike.
+    #[http(verb = "POST", path = "/companies/invitations/look", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn look_at_invitation(&self, token: String) -> Result<OfferedInvitation, Error>;
+
+    /// Lets the caller in with the role, the name and the limit of the invitation, which ends. Somebody who is in the
+    /// company already keeps what they have there, and the invitation ends too. The account that used an invitation and
+    /// is still in the company gets the same answer again, without `joined`.
+    ///
+    /// Refused as [`Buyer::look_at_invitation`], and with [`EMAIL_NOT_VERIFIED`], [`OTHER_EMAIL_INVITED`],
+    /// [`TOO_MANY_COMPANIES`] and [`COMPANY_FULL`]; the invitation then stays open. `Status::Unavailable` when
+    /// nothing says which email the caller has: nothing changed, ask again.
+    #[http(verb = "POST", path = "/companies/invitations/accept", auth = "user", success = 200)]
+    async fn accept_invitation(&self, identity: Identity, token: String) -> Result<AcceptedInvitation, Error>;
 }
 
 /// The companies, for another module. WIRE-ONLY on purpose: no `#[http]`, so nobody can look companies up

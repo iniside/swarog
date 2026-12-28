@@ -249,7 +249,19 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 
   One is valid for 7 days. A new one to the same address replaces the open one, which keeps its id. The mail (`mail.send_requested`, kind
   `company-invitation`) links to `<COMPANIES_SHOP_BASE_URL>#/invitation?token=<43 characters>`; the table has only the token's digest, and the
-  mail itself stays in the event log and the outbox. The calls that accept an invitation and the page behind the link do not exist yet.
+  mail itself stays in the event log and the outbox. The page behind the link does not exist yet.
+- **Accepting one** (`modules/companies/src/accepting.rs`). Both calls take the `token` in the body, since paths are logged:
+
+  | Call | Operation |
+  |---|---|
+  | `POST /companies/invitations/look`, without a sign-in; answers `company_name`, `role` and `expires_at`, never the invited address or name | `companies.lookAtInvitation` |
+  | `POST /companies/invitations/accept`; answers `company_id`, `company_name`, `role` and `joined` | `companies.acceptInvitation` |
+
+  The account needs the invited address as its verified contact email, and the sender must still manage the company. Somebody who is in the
+  company already keeps their role, name and limit, the invitation ends and `joined` is false; so it is when the account that used the
+  invitation asks again. `no_invitation` (404) stands alike for one that was used, replaced or withdrawn or ran out, a sender who is no manager any more, a company
+  that is off and an unknown token. `email_not_verified` (403), `other_email_invited` (403), `too_many_companies` (409, 50 per account),
+  `company_full` (409) and a 503, when `accounts` gave no answer within 8 s, leave the invitation open.
 - **Refusals of an invitation:** `no_invitation` (404), `company_full` (409, 200 people and open invitations together), `too_many_invitations`
   (409, 20 a day per company), `invitation_mails_spent` (409, the hourly limit of the installation, `companies_invitation_mail_limited_total`) and
   `invitations_off` (409, no `COMPANIES_SHOP_BASE_URL`).
@@ -1185,7 +1197,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the call `POST /wishes/alerts/stop` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the calls `POST /wishes/alerts/stop` and `POST /companies/invitations/look` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
   `dev-key-client` does not reach the family reads, the delivery methods, the product check, the quote, the payment providers, the search for lockers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
@@ -1194,7 +1206,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart` |
-  | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation` |
+  | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation`, `companies.lookAtInvitation`, `companies.acceptInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
@@ -1349,6 +1361,10 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
 - `wishes` stores the ids of the products on a user's list and of those they ask an alert for, with its price and target, and digests of
   stop tokens, but no email: it reads the address from `accounts` for each mail. `user.deleted` plants a tombstone, from which on the list and the alerts read empty and take nothing and
   a stop link is dead, and the shared `user-purge` sweep deletes them (`modules/wishes/src/purge.rs`). It also deletes stop tokens that are too old.
+- `companies` stores the ids of the people of a company with the names they have there, and the address and the name of whoever was
+  invited. `user.deleted` deletes the rows of the account at once, with the address and the name in the invitations it accepted. The shared
+  `user-purge` sweep clears both 30 days after an invitation was used, withdrawn or ran out, and deletes the day-old counts of invitation mails, which hold
+  digests of addresses (`modules/companies/src/purge.rs`).
 - `store` keeps orders: they are sales records and hold only the opaque `user_id`. It has no `user.deleted`
   subscription.
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a

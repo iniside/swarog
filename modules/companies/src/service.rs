@@ -1,11 +1,11 @@
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::Directory;
+use accountsapi::{Contacts, Directory};
 use async_trait::async_trait;
 use bus::Bus;
 use companiesapi::{
-    Buyer, Company, CompanyDirectory, CompanyInvitations, CompanyName, CompanyPeople, CompanyRole, FoundCompany,
-    Invitation, MailLanguage, Memberships, MyCompanies, OrderLimit,
+    AcceptedInvitation, Buyer, Company, CompanyDirectory, CompanyInvitations, CompanyName, CompanyPeople, CompanyRole,
+    FoundCompany, Invitation, MailLanguage, Memberships, MyCompanies, OfferedInvitation, OrderLimit,
 };
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
@@ -17,6 +17,7 @@ use crate::manager::caller;
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) accounts: OnceLock<Arc<dyn Directory>>,
+    pub(crate) contacts: OnceLock<Arc<dyn Contacts>>,
     pub(crate) bus: OnceLock<Arc<Bus>>,
     pub(crate) inviting: Inviting,
 }
@@ -26,6 +27,7 @@ impl Service {
         Service {
             pool,
             accounts: OnceLock::new(),
+            contacts: OnceLock::new(),
             bus: OnceLock::new(),
             inviting: Inviting::default(),
         }
@@ -35,6 +37,12 @@ impl Service {
         self.accounts
             .get()
             .ok_or_else(|| Error::internal("companies: the directory of accounts is not wired"))
+    }
+
+    pub(crate) fn contacts(&self) -> Result<&Arc<dyn Contacts>, Error> {
+        self.contacts
+            .get()
+            .ok_or_else(|| Error::internal("companies: the contacts of accounts are not wired"))
     }
 
     pub(crate) fn bus(&self) -> Result<&Arc<Bus>, Error> {
@@ -134,6 +142,14 @@ impl Buyer for Service {
         invitation_id: String,
     ) -> Result<(), Error> {
         self.withdraw(caller(&identity)?, &company_id, &invitation_id).await
+    }
+
+    async fn look_at_invitation(&self, token: String) -> Result<OfferedInvitation, Error> {
+        self.look(&token).await
+    }
+
+    async fn accept_invitation(&self, identity: Identity, token: String) -> Result<AcceptedInvitation, Error> {
+        self.accept(caller(&identity)?, &token).await
     }
 }
 

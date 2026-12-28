@@ -15,6 +15,9 @@ use crate::test_support::{
     add, companies, draft, drop_database, own_database, plant, someone_waits, uuid, FakeAccounts,
 };
 
+#[path = "accepting_tests.rs"]
+mod accepting;
+
 const ANN: &str = "ann@mail.example";
 
 /// A shop with a database of its own, and a company with a manager.
@@ -73,9 +76,8 @@ impl Kit {
 
     /// The open invitation the link in the mail leads to.
     async fn opened_by(&self, mail: &SendRequested) -> Option<String> {
-        let (_, rest) = mail.body.split_once("#/invitation?token=").unwrap();
-        let token = rest.lines().next().unwrap();
-        assert_eq!(token.len(), 43);
+        let token = token_in(mail);
+        assert_eq!(token.len(), TOKEN_BYTES);
         sqlx::query_scalar("SELECT id FROM companies.open_invitations() WHERE token_digest = $1")
             .bind(token_digest(token))
             .fetch_optional(&self.pool)
@@ -88,6 +90,11 @@ impl Kit {
     }
 }
 
+fn token_in(mail: &SendRequested) -> &str {
+    let (_, rest) = mail.body.split_once("#/invitation?token=").unwrap();
+    rest.lines().next().unwrap()
+}
+
 /// A process of the shop.
 fn process(pool: &PgPool, accounts: &Arc<FakeAccounts>, shop: Option<&str>, per_hour: i32) -> Service {
     let mut svc = Service::new(pool.clone());
@@ -96,6 +103,7 @@ fn process(pool: &PgPool, accounts: &Arc<FakeAccounts>, shop: Option<&str>, per_
         per_hour,
     };
     let _ = svc.accounts.set(accounts.clone());
+    let _ = svc.contacts.set(accounts.clone());
     let transport = asyncevents::testing::transport(pool.clone());
     let _ = svc.bus.set(Arc::new(bus::Bus::with_transport(transport.handle())));
     svc
