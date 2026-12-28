@@ -1,3 +1,4 @@
+import { pieceGross } from '../features/b2b/pricing';
 import { useSettings } from '../state/settings';
 import { useI18n } from './core';
 
@@ -15,7 +16,8 @@ export function useT() {
     ...shared,
     b2b,
     money,
-    unit: (gross: number) => (b2b ? Math.round(gross * 0.88) : gross),
+    /** The price of one of `quantity` pieces. */
+    unit: (gross: number, quantity = 1) => (b2b ? pieceGross(gross, quantity) : gross),
     net,
   };
 }

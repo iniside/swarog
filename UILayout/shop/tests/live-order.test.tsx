@@ -477,7 +477,8 @@ describe('another user', () => {
     };
     const outcome = await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } });
     expect(outcome).toEqual({ kind: 'otherUser' });
-    expect(shop.calls.filter((c) => c.user === 'bob')).toEqual([]);
+    // The new customer's own companies are read, whoever orders.
+    expect(shop.calls.filter((c) => c.user === 'bob' && c.route !== 'GET /companies/mine')).toEqual([]);
     expect(app.readAttempt()).toMatchObject({ userId: 'ann', orderId: 'o1' });
   });
 });

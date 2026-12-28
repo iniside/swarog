@@ -57,6 +57,24 @@ export interface CartPrice {
   total: number;
   /** The VAT in `total`; absent when the shop does not tell it. */
   vat?: number;
+  /** Set when it is counted for a company; `listPrices` are then the company's. Never kept in the browser. */
+  company?: CompanyAmounts;
+}
+
+/** The net amounts of a cart. An absent one has no known VAT rate. */
+export interface CompanyAmounts {
+  /** Of the whole `total`; it can differ from the sum of the net amounts of the lines. */
+  net?: number;
+  deliveryNet?: number;
+  /** By product id: a piece and all its pieces, gross and net. */
+  lines: Record<string, { price: number; total: number; net?: number; netTotal?: number }>;
+}
+
+/** Why a cart cannot be ordered for a company, and what of it is in the way. */
+export interface Obstacle {
+  reason: string;
+  productIds: string[];
+  delivery: boolean;
 }
 
 /** Joins the pieces with those of the same set price. */
@@ -95,7 +113,7 @@ export interface CodeRefusal {
 
 export type CartAnswer =
   /** With a `refusal` of the asked code the price is that without it. */
-  | { kind: 'price'; price: CartPrice; refusal?: CodeRefusal }
+  | { kind: 'price'; price: CartPrice; refusal?: CodeRefusal; obstacle?: Obstacle }
   /** The products are not on sale as they were asked: the cart has to be checked again. */
   | { kind: 'changed' };
 
@@ -103,13 +121,20 @@ export type CartAnswer =
 export const useQuoting = create<{ offered?: boolean }>()(() => ({}));
 
 type Fields = Record<string, unknown>;
-const fields = (value: unknown): Fields => (typeof value === 'object' && value !== null ? (value as Fields) : {});
-const present = (value: unknown) => value !== undefined && value !== null;
-const malformed = () => new ApiError('Unavailable', 'The shop answered with something that is not a quote.');
+export const fields = (value: unknown): Fields => (typeof value === 'object' && value !== null ? (value as Fields) : {});
+export const present = (value: unknown) => value !== undefined && value !== null;
+export const malformed = () => new ApiError('Unavailable', 'The shop answered with something that is not a quote.');
 
-function amount(value: unknown): number {
+export function amount(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) throw malformed();
   return value as number;
+}
+
+/** The VAT breakdown only adds to a price: one this page cannot read is left out and the price stands. */
+export function vatOf(value: unknown): { net?: number; vat?: number } {
+  const { net, vat } = fields(value);
+  const readable = [net, vat].every((one) => Number.isSafeInteger(one) && (one as number) >= 0);
+  return readable ? { net: net as number, vat: vat as number } : {};
 }
 
 const whole = (n: unknown) => Number.isSafeInteger(n);
@@ -195,6 +220,7 @@ export async function quoteCart(lines: (OrderLine & { price: number })[], curren
     applied = { code, percent: amount(answered.percent) };
   }
   const sets = Array.isArray(body.sets) ? body.sets.map(quotedSet) : [];
+  const { vat } = vatOf(body.vat);
   const lowered = sets.length > 0 ? loweredByCode(quoted.flatMap((line) => (Array.isArray(line.pieces) ? line.pieces.map(fields) : []).map((piece) => ({ productId: String(line.product_id), quantity: amount(piece.quantity), before: amount(piece.set_price), price: amount(piece.unit_price) })))) : undefined;
   return {
     kind: 'price',
@@ -210,7 +236,7 @@ export async function quoteCart(lines: (OrderLine & { price: number })[], curren
       productsTotal: amount(body.products_total),
       ...(present(body.delivery) && { delivery: amount(body.delivery) }),
       total: amount(body.total),
-      ...(present(body.vat) && { vat: amount(fields(body.vat).vat) }),
+      ...(vat !== undefined && { vat }),
     },
   };
 }

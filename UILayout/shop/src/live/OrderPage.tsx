@@ -9,7 +9,7 @@ import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
 import { loadMe } from './account/me';
 import { useAccount } from './account/session';
-import { readAttempt, sameOrder, useAttempt } from './checkout/attempt';
+import { companyIgnored, readAttempt, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
 import { leave } from './checkout/leave';
@@ -17,6 +17,9 @@ import { choosePayment, PaymentChoice } from './checkout/PaymentChoice';
 import { abandonOrder, payOrder } from './checkout/placeOrder';
 import type { MethodRefusal, Outcome } from './checkout/placeOrder';
 import { useCart } from './cart';
+import { useCompany } from './company';
+import { useNetGross } from './CompanyParts';
+import { companyText } from './companyText';
 import { useCartCode } from './useCartPricing';
 import { useDraft } from './checkout/draft';
 import { lockerText } from './checkout/lockerText';
@@ -178,10 +181,11 @@ function lockerState(order: LiveOrder, { shipment, failed }: ShipmentRead) {
 function useUnsentChange(attempt: Attempt | undefined) {
   const lines = useCart((s) => s.lines);
   const code = useCartCode();
+  const { companyId } = useCompany();
   const { method, address, email, typed, savedId, locker } = useDraft();
   const begun = address !== undefined || email !== undefined || typed !== undefined || savedId !== undefined || locker !== undefined;
   const ordered = lines.map(({ productId, quantity }) => ({ product_id: productId, quantity }));
-  if (!begun || !attempt?.addressed || !sameOrder(attempt, ordered, method, code)) return undefined;
+  if (!begun || !attempt?.addressed || !sameOrder(attempt, ordered, method, code, companyId)) return undefined;
   return address && email ? '/checkout/review' : '/checkout/address';
 }
 
@@ -192,6 +196,8 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
   const p = useText(lockerText);
   const locker = lockerState(order, shipment);
   const unsent = useUnsentChange(attempt);
+  const y = useText(companyText);
+  const ignored = attempt !== undefined && companyIgnored(attempt, order);
   const x = useText(orderText);
   const c = useText(checkoutText);
   const providers = useAsync(listPaymentProviders, []);
@@ -211,7 +217,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
   /** Paying an order that holds no address would leave it with nowhere to go. */
   const unaddressed = locker !== 'held' && attempt !== undefined && !attempt.addressed;
   /** The payment is not offered: the order has nowhere to go, or it is not yet known whether it has. */
-  const held = locker === 'missing' || locker === 'loading' || unaddressed;
+  const held = locker === 'missing' || locker === 'loading' || unaddressed || ignored;
 
   const { again } = read;
   useEffect(() => {
@@ -317,7 +323,11 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
         </div>
       )}
       <section aria-label={c.payment} className="flex flex-col gap-3 border-t border-line pt-4">
-        {locker === 'missing' ? (
+        {ignored ? (
+          <Banner tone="warning" title={y.ignored}>
+            {y.ignoredBody}
+          </Banner>
+        ) : locker === 'missing' ? (
           <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={attempt} kept={kept} again={again} />
         ) : locker === 'loading' ? (
           <Skeleton className="h-12 w-full" label={c.loading} />
@@ -359,12 +369,24 @@ function Summary({ order }: { order: LiveOrder }) {
   const c = useText(checkoutText);
   const s = useText(setText);
   const { lang, moneyIn } = useI18n();
+  const y = useText(companyText);
   const money = (minor: number) => moneyIn(minor, order.currency);
-  const { delivery, code, sets } = order;
+  const both = useNetGross(order.currency);
+  const { delivery, code, sets, company } = order;
   /** What the lines come to at the shop's prices. */
   const before = (sets ?? []).reduce((sum, set) => sum + set.takenOff, order.linesTotal + (code?.takenOff ?? 0));
   return (
     <section aria-label={x.products} className="flex flex-col gap-3 border-t border-line pt-4">
+      {company && (
+        <section aria-label={y.company} className="flex flex-col gap-2">
+          <h2 className="type-title">{y.company}</h2>
+          <address className="not-italic">
+            {[company.name, company.taxNumber && y.taxNumber(company.taxNumber), company.address.line1, company.address.line2, [company.address.postal_code, company.address.city].filter(Boolean).join(' '), company.address.country].filter(Boolean).map((row, at) => (
+              <div key={at}>{row}</div>
+            ))}
+          </address>
+        </section>
+      )}
       <h2 className="type-title">{x.products}</h2>
       <ul className="flex flex-col gap-2">
         {order.lines.map((line, at) => {
@@ -375,10 +397,11 @@ function Summary({ order }: { order: LiveOrder }) {
                 <span>
                   {line.title} × {line.quantity}
                 </span>
+                {company && <span className="type-small text-muted">{y.each(both(line.net, line.unitPrice))}</span>}
                 {set && <span className="type-small text-success">{s.inSet(line.quantity, s.tag(set.percent), money(line.listPrice ?? line.unitPrice))}</span>}
                 {code && line.listPrice! > line.unitPrice && <span className="type-small text-muted">{x.withCode(money(line.unitPrice))}</span>}
               </span>
-              <span className="tabular-nums">{money(shopPrice(line) * line.quantity)}</span>
+              <span className="tabular-nums">{company ? both(line.netTotal, line.unitPrice * line.quantity) : money(shopPrice(line) * line.quantity)}</span>
             </li>
           );
         })}
@@ -386,12 +409,13 @@ function Summary({ order }: { order: LiveOrder }) {
       <OrderSummary
         title={x.summary}
         rows={[
-          { label: x.sum, value: money(before) },
+          { label: company ? y.sumGross : x.sum, value: money(before) },
           ...setRows(sets, s, lang, money),
           ...(code ? [{ label: sets ? x.codeRow(code.code) : x.code(code.code, code.percent), value: `−${money(code.takenOff)}` }] : []),
-          ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : money(delivery.price) }] : []),
+          ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : company ? both(delivery.net, delivery.price) : money(delivery.price) }] : []),
+          ...(company && order.net !== undefined ? [{ label: y.netTotal, value: money(order.net) }] : []),
         ]}
-        totalLabel={x.total}
+        totalLabel={company ? y.toPay : x.total}
         total={money(order.total)}
         totalNote={order.vat === undefined ? undefined : c.vatIncluded(money(order.vat))}
       />

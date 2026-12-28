@@ -68,6 +68,13 @@ which is gone on with at its own numbers. A code that does not count stops the o
 cancels an earlier order that holds it. The code leaves the cart when an order with it is paid. Where the quote answers 404 or
 403 there is no code field and nothing is sent with a code.
 
+A signed-in customer who may buy for a company (`GET /companies/mine`) chooses "for me" or the company in the header (`src/live/company.ts`,
+`src/live/CompanyParts.tsx`); nobody else sees the choice. The browser keeps the two ids only and forgets them at sign-out, and a company that is gone gives way to
+"for me" with a notice. For a company the product page, the cart, the checkout and the order show the net amounts first, all of them from `store`
+(`src/live/companyPrices.ts`): the page counts no VAT, sets and codes do not apply, and without the company's prices it shows none and takes no order. The listing and the
+wishlist keep the public prices and say so. An unpaid order belongs to the choice it was made with, and an order the shop made without the chosen company is told and not paid.
+The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
+
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the delivery method
 (`GET /store/delivery-methods`) and then the email and address. With a parcel locker the customer finds one on the delivery step (`LockerSearch.tsx`,
 `POST /shipping/lockers/search`; the key needs `shipping.searchLockers`) and then gives only a name, email and phone: the page sends the locker's code and no

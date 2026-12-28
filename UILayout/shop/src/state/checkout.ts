@@ -3,6 +3,7 @@ import type { CheckoutItem, CheckoutSession, DeliveryChoice, PaymentOutcome, Sta
 import type { Address, DeliveryKind, Order, PaymentMethod } from '../api/contract/orders';
 import { seedLine, trackingFor } from '../api/mock/seed/orders';
 import { findOrder, nextOrderId, patchOrder, putOrder, withHistory } from '../api/orders';
+import { pieceGross } from '../features/b2b/pricing';
 import { quote, useCart } from './cart';
 import { clock } from './clock';
 import { emit } from './hood';
@@ -147,7 +148,7 @@ function buildOrder(session: CheckoutSession, method: PaymentMethod): Order {
     shipment: { state: 'awaiting', kind, carrier: session.delivery?.carrier ?? 'DPD', locker_id: session.delivery?.locker_id, eta: session.delivery?.eta, events: [], progress: 0 },
     lines: items.map((i) => {
       const line = seedLine(i.product_id, i.quantity, { engraving: i.engraving, gift_wrap: i.gift_wrap });
-      return session.b2b ? { ...line, unit_price: Math.round(line.unit_price * 0.88) } : line;
+      return session.b2b ? { ...line, unit_price: pieceGross(line.unit_price, i.quantity) } : line;
     }),
     totals: { lines_total: q.lines_total + services, discount, delivery: q.delivery, amount_due: q.amount_due, amount_paid: 0, amount_refunded: 0 },
     payment: { method, provider_ref: `pi_3Q${Math.random().toString(36).slice(2, 12)}` },

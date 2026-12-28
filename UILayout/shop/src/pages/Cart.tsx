@@ -139,7 +139,7 @@ export function Cart() {
         name={name}
         detail={detail}
         shape={family.shape}
-        price={money(unit(variant.price) * item.quantity)}
+        price={money(unit(variant.price, item.quantity) * item.quantity)}
         note={note}
         quantity={
           saved ? null : (

@@ -31,6 +31,6 @@ export default mergeConfig(
   defineConfig({
     plugins: [liveEntry()],
     build: { outDir: 'dist-live', emptyOutDir: true, rolldownOptions: { input: entry } },
-    server: { open: '/live.html', proxy: { '/store': gateway, '/accounts': gateway, '/shipping': gateway, '/opinions': gateway, '/wishes': gateway } },
+    server: { open: '/live.html', proxy: { '/store': gateway, '/accounts': gateway, '/companies': gateway, '/shipping': gateway, '/opinions': gateway, '/wishes': gateway } },
   }),
 );

@@ -10,6 +10,7 @@ import type { TimelineStep } from '@kovan/ds/components/Structure';
 import { useI18n, useText } from '../i18n/core';
 import { statusOf, Refused } from './account/api';
 import { checkoutText } from './checkout/text';
+import { companyText } from './companyText';
 import type { LiveOrder } from './orders';
 import { askReturn, isOpen, NOTE_BYTES, REASONS, withdrawReturn } from './returns';
 import type { LiveReturn, LiveReturns, ReturnReason } from './returns';
@@ -137,6 +138,7 @@ const nameOf = (order: LiveOrder, line: LiveOrder['lines'][number], money: (mino
 
 function Ask({ order, userId, left, close, sent, refused }: AskProps) {
   const x = useText(returnText);
+  const y = useText(companyText);
   const { moneyIn } = useI18n();
   const money = (minor: number) => moneyIn(minor, order.currency);
   const id = useId();
@@ -195,7 +197,7 @@ function Ask({ order, userId, left, close, sent, refused }: AskProps) {
                 disabled={max === 0}
                 onChange={(e) => setPicks((now) => ({ ...now, [at]: e.target.checked ? max : 0 }))}
                 label={nameOf(order, line, money)}
-                hint={`${max === 0 ? x.held : max < line.quantity ? x.left(max, line.quantity) : x.bought(line.quantity)} · ${x.piecePrice(money(line.unitPrice))}`}
+                hint={`${max === 0 ? x.held : max < line.quantity ? x.left(max, line.quantity) : x.bought(line.quantity)} · ${x.piecePrice(order.company ? y.gross(money(line.unitPrice)) : money(line.unitPrice))}`}
               />
               {picked > 0 && max > 1 && (
                 <QuantityControl

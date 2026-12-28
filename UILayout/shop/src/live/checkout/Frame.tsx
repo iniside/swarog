@@ -11,6 +11,9 @@ import { useI18n, useText } from '../../i18n/core';
 import { isOrderEmail } from '../account/rules';
 import { session, useAccount } from '../account/session';
 import { cartText } from '../cartText';
+import { useCompany } from '../company';
+import { BuyingFor, CompanyCartNotice, useNetGross } from '../CompanyParts';
+import { companyText } from '../companyText';
 import { CodeNotice } from '../CodePanel';
 import { codeText } from '../codeText';
 import { setRows, setText } from '../setText';
@@ -70,7 +73,7 @@ export function Known({ children }: { children: ReactNode }) {
 }
 
 /**
- * The order of exactly this cart, code and method that this user has sent and that already holds its address
+ * The order of exactly this cart, code, method and company that this user has sent and that already holds its address
  * and locker, while no other address, email or locker is begun here: a change counts from the first keystroke or pick, and is
  * passed only by sending it on from the address step.
  */
@@ -79,8 +82,9 @@ export function useResumed(cart: CartRows) {
   const { userId } = useAccount();
   const { method, address, email, typed, savedId, locker } = useDraft();
   const code = useCartCode();
+  const { companyId } = useCompany();
   const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined || locker !== undefined);
-  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code) ? attempt : undefined;
+  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, linesOf(cart), method, code, companyId) ? attempt : undefined;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */
@@ -112,13 +116,16 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const words = useText(cartText);
   const k = useText(codeText);
   const s = useText(setText);
+  const y = useText(companyText);
   const { lang, moneyIn } = useI18n();
-  const { code, price } = pricing;
+  const { code, price, companyId } = pricing;
+  const forCompany = companyId !== undefined;
+  const both = useNetGross(price?.currency ?? cart.currency);
   const money = (minor: number) => moneyIn(minor, price?.currency ?? cart.currency!);
   // Said here: the check has written the cart, so the cart page opened next has nothing to compare with.
   const changes = cart.rows.flatMap((row) => {
     const lowered = cart.check.lowered[row.line.productId];
-    const notes = [!pricing.kept && priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
+    const notes = [!forCompany && !pricing.kept && priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
     return notes.length ? [{ id: row.line.productId, text: `${lineName(row.line, lang)}: ${notes.join(' ')}` }] : [];
   });
   const labels = { delivery: x.deliveryStep, address: x.addressStep, review: x.reviewStep };
@@ -138,7 +145,9 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const discounts = price
     ? [...setRows(price.sets, s, lang, money), ...(price.code ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : [])]
     : [];
-  const total = price
+  const total = forCompany
+    ? { label: delivery === undefined ? y.sumGross : y.toPay, amount: !price ? unknown : money(delivery === undefined ? price.productsTotal : price.total) }
+    : price
     ? delivery === undefined
       ? { label: price.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum, amount: money(price.productsTotal) }
       : { label: x.total, amount: money(price.total) }
@@ -150,19 +159,22 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
     // The review page lists the products itself.
     ...(step === 'review'
       ? price || own
-        ? [{ label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
+        ? [price?.company ? { label: y.sumGross, value: money(price.productsTotal) } : { label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
         : []
       : cart.counted.map((row) => {
           const sets = inSets(row.line.productId);
+          const amounts = price?.company?.lines[row.line.productId];
+          if (forCompany) return { label: `${lineName(row.line, lang)} × ${row.line.quantity}`, value: amounts ? both(amounts.netTotal, amounts.total) : unknown };
           return { label: `${lineName(row.line, lang)} × ${row.line.quantity}${sets && ` (${sets})`}`, value: money(pieceOf(pricing, row).price * row.line.quantity) };
         })),
     ...discounts,
     ...(asking && code !== undefined ? [{ label: k.discount(code), value: k.counting, tone: 'muted' as const }] : []),
     {
       label: x.delivery,
-      value: delivery === undefined ? x.deliveryLater : delivery === null ? x.noChargeShort : delivery === 0 ? x.free : money(delivery),
+      value: delivery === undefined ? x.deliveryLater : delivery === null ? x.noChargeShort : forCompany && !price ? unknown : delivery === 0 ? x.free : price?.company ? both(price.company.deliveryNet, delivery) : money(delivery),
       ...(delivery === undefined && { tone: 'muted' as const }),
     },
+    ...(vat !== undefined && price?.company?.net !== undefined ? [{ label: y.netTotal, value: money(price.company.net) }] : []),
   ];
   return (
     <div className="flex flex-col gap-8">
@@ -170,6 +182,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
       <div className="grid gap-8 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
           <StepHeading title={title} />
+          <BuyingFor />
           <div aria-live="polite" className="flex flex-col gap-3">
             {cart.check.status === 'failed' && (
               <Banner tone="warning" title={x.checkFailed} action={<Button variant="secondary" size="sm" onClick={retrying(cart.check.again)}>{x.retry}</Button>} />
@@ -183,7 +196,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
                 </ul>
               </Banner>
             )}
-            <CodeNotice pricing={pricing} currency={cart.currency} refocus={focusHeading} />
+            {forCompany ? <CompanyCartNotice pricing={pricing} cart={cart} refocus={focusHeading} /> : <CodeNotice pricing={pricing} currency={cart.currency} refocus={focusHeading} />}
           </div>
           {children}
         </div>

@@ -13,7 +13,7 @@ import type { LineActions } from '../../features/b2b/BulkLines';
 import { orderText } from '../../features/b2b/orderText';
 import { lowerLine, parseList, replaceLine, sampleLists } from '../../features/b2b/parse';
 import type { ParsedLine } from '../../features/b2b/parse';
-import { vatOf, yourNet } from '../../features/b2b/pricing';
+import { pieceNet, vatOf } from '../../features/b2b/pricing';
 import { useText, useT } from '../../i18n';
 import { useAsync } from '../../lib/useAsync';
 import { useCart } from '../../state/cart';
@@ -52,7 +52,7 @@ function Workbench({ families }: { families: Family[] }) {
   const ready = own.filter((l) => l.check.kind === 'ok');
   const problems = lines.filter((l) => l.check.kind !== 'ok' && l.check.kind !== 'merged');
   const partnerReady = partner.filter((l) => l.check.kind === 'ok');
-  const net = ready.reduce((s, l) => s + yourNet(l.variant!.price) * l.quantity, 0);
+  const net = ready.reduce((s, l) => s + pieceNet(l.variant!.price, l.quantity) * l.quantity, 0);
   const cartHasOwn = cart.items.some((i) => findVariantSync(i.product_id)?.family.source === 'own');
 
   const actions: LineActions = {

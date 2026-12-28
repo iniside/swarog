@@ -13,7 +13,7 @@ import { catalog } from '../../api/catalog';
 import type { Category, Family, Variant } from '../../api/contract/catalog';
 import { Empty, StateView } from '../../app/StateView';
 import { orderText } from '../../features/b2b/orderText';
-import { QUANTITY_BREAKS, listNet, withBreak, yourGross, yourNet } from '../../features/b2b/pricing';
+import { QUANTITY_BREAKS, breakFor, listNet, pieceGross, pieceNet } from '../../features/b2b/pricing';
 import { useText, useT } from '../../i18n';
 import { useAsync } from '../../lib/useAsync';
 import { useCart } from '../../state/cart';
@@ -29,7 +29,6 @@ interface Row {
   search: string;
 }
 
-const breakFor = (qty: number) => [...QUANTITY_BREAKS].reverse().find((b) => qty >= b.min);
 
 function CatalogueSkeleton() {
   const { t } = useT();
@@ -79,11 +78,7 @@ function Table({ families, categories }: { families: Family[]; categories: Categ
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
   const listPrice = (r: Row) => (gross ? r.variant.price : listNet(r.variant.price));
-  const basePrice = (r: Row) => (gross ? yourGross(r.variant.price) : yourNet(r.variant.price));
-  const unitPrice = (r: Row) => {
-    const b = breakFor(quantityOf(r.sku));
-    return b ? withBreak(basePrice(r), b.percent) : basePrice(r);
-  };
+  const unitPrice = (r: Row) => (gross ? pieceGross : pieceNet)(r.variant.price, quantityOf(r.sku));
   const inCart = (sku: string) => cart.items.find((i) => i.product_id === sku)?.quantity ?? 0;
   const chosen = all.filter((r) => quantityOf(r.sku) > 0);
 

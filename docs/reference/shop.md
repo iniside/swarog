@@ -219,6 +219,8 @@ company's row. A list in another currency than the offers can be given and price
   `company_vat_unknown`. A key that has its order answers it without asking `companies`, also after the buyer was removed; the
   same key with another company, or once with and once without one, is a 409 (`key_used`). Otherwise `companies` is asked before the
   transaction opens, and `company_no_answer` then means that this request made no order: repeat it under the same key.
+- **The live shop** (`UILayout/shop/src/live/company.ts`, `UILayout/shop/src/live/companyPrices.ts`) sends the chosen company with the quote and the checkout. It keeps
+  the checkout's key after `company_not_allowed` and `company_no_answer`, and begins no payment of an order whose answer lacks the chosen company.
 
 ### The company of an order
 

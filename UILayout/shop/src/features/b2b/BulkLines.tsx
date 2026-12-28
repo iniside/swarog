@@ -5,7 +5,7 @@ import type { Tone } from '@kovan/ds/components/Feedback';
 import { useText, useT } from '../../i18n';
 import { orderText } from './orderText';
 import type { ParsedLine } from './parse';
-import { yourNet } from './pricing';
+import { pieceNet } from './pricing';
 
 export function lineTone(line: ParsedLine): Tone {
   switch (line.check.kind) {
@@ -149,7 +149,7 @@ export function BulkLines({ lines, actions, caption }: { lines: ParsedLine[]; ac
         </thead>
         <tbody>
           {lines.map((line) => {
-            const unit = line.variant ? yourNet(line.variant.price) : undefined;
+            const unit = line.variant ? pieceNet(line.variant.price, line.quantity) : undefined;
             const counted = line.check.kind === 'ok' || line.check.kind === 'short';
             return (
               <tr key={line.index} className="border-t border-line align-top">

@@ -6,6 +6,7 @@ import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
 import type { LocalText } from './catalog';
 import { connect } from './client';
+import { vatOf } from './quote';
 import type { SetSaving } from './quote';
 
 const STATES = ['pending', 'paid', 'fulfilled', 'refunded', 'chargeback', 'cancelled'] as const;
@@ -34,9 +35,10 @@ export interface LiveOrder {
   /**
    * `index` is the store's name for the line, which a return asks by; absent from an older server.
    * `unitPrice` is what a piece is paid with; `listPrice`, its price without the order's code. `set` is the
-   * product set of the pieces and `priceBeforeSet` their price before it.
+   * product set of the pieces and `priceBeforeSet` their price before it. `net` of a piece and `netTotal` of the
+   * line are there for a company's order.
    */
-  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number; set?: string; priceBeforeSet?: number }[];
+  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number; set?: string; priceBeforeSet?: number; net?: number; netTotal?: number }[];
   /** The product sets it was made with; absent while there is none. */
   sets?: SetSaving[];
   /** The promo code and what it took off `linesTotal`; present only when every line has its `listPrice`. */
@@ -45,10 +47,14 @@ export interface LiveOrder {
   refundedInParts?: number;
   /** The VAT in `total` as the order was made; absent when the store does not tell it. */
   vat?: number;
+  /** `total` without that VAT. */
+  net?: number;
+  /** The company it was made for, as it was then; absent for a private order. */
+  company?: { id: string; name: string; taxNumber: string; address: Pick<Address, 'line1' | 'line2' | 'postal_code' | 'city' | 'country'> };
   /** The sum of the lines. */
   linesTotal: number;
   /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
-  delivery?: { key: string; names: LocalText; price: number; kind?: string };
+  delivery?: { key: string; names: LocalText; price: number; net?: number; kind?: string };
   createdAt?: number;
   /** When each of these happened, as the store keeps it; absent while it did not. */
   paidAt?: number;
@@ -111,7 +117,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const { id, number, state, currency, total, payable_until: until } = body;
   const known = STATES.find((name) => name === state);
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
-  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }) }));
+  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total) }));
   const sets = list(body.sets).flatMap((set) => {
     const percent = amount(set.percent);
     const takenOff = amount(set.taken_off);
@@ -121,7 +127,10 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const percent = amount(coded.percent);
   const takenOff = amount(coded.taken_off);
   const delivery = fields(body.delivery);
-  const vat = amount(fields(body.vat).vat);
+  const { vat, net } = vatOf(body.vat);
+  const company = fields(body.company);
+  const seat = fields(company.address);
+  const text = (part: unknown) => (typeof part === 'string' ? part : '');
   const made = time(body.created_at);
   const payable = known === 'pending' && typeof until === 'string';
   const left = payable ? Date.parse(until) - now : NaN;
@@ -138,9 +147,12 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     ...(sets.length > 0 && { sets }),
     ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
-    ...(vat !== undefined && { vat }),
+    ...(vat !== undefined && { vat, net }),
+    ...(typeof company.id === 'string' && {
+      company: { id: company.id, name: text(company.name), taxNumber: text(company.tax_number), address: { line1: text(seat.line1), line2: text(seat.line2), postal_code: text(seat.postal_code), city: text(seat.city), country: text(seat.country) } },
+    }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
-    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
+    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, net: amount(delivery.net_price), ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
     createdAt: made,
     paidAt: time(body.paid_at),
     ...(typeof body.paid_provider === 'string' && { paidProvider: body.paid_provider }),
@@ -166,9 +178,9 @@ export const shopPrice = (line: LiveOrder['lines'][number]) => line.priceBeforeS
 
 const path = (id: string) => `/store/orders/${encodeURIComponent(id)}`;
 
-/** The same `key` with the same lines, method and code answers the same order, whatever `shownTotal` says. */
-export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null; code?: string }, shownTotal: number, as: string) =>
-  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal, code: request.code }, as));
+/** The same `key` with the same lines, method, code and company answers the same order, whatever `shownTotal` says. */
+export const startCheckout = async (request: { key: string; lines: OrderLine[]; method: string | null; code?: string; companyId?: string }, shownTotal: number, as: string) =>
+  toOrder(await send('POST', '/store/checkout', { lines: request.lines, idempotency_key: request.key, delivery_method: request.method, shown_total: shownTotal, code: request.code, company_id: request.companyId }, as));
 
 /** Undefined: the user has no such order. */
 export async function getOrder(id: string, as?: string): Promise<LiveOrder | undefined> {

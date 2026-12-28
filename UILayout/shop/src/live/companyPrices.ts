@@ -1,0 +1,93 @@
+/** The prices of a company and what a cart costs it, as `store` counts them (`api/store`: `CompanyPrice`, `CompanyQuote`). */
+import { Refused, send } from './account/api';
+import { loadCompanies } from './company';
+import type { OrderLine } from './orders';
+import { amount, fields, malformed, present, refusalWord, vatOf } from './quote';
+import type { CartAnswer } from './quote';
+
+/** The fixed words of `api/store`. */
+export const COMPANY_NOT_ALLOWED = 'company_not_allowed';
+export const COMPANY_NO_ANSWER = 'company_no_answer';
+
+/** Why there are no prices of the company; `unsupported` is a server or a key that does not have the call. */
+export type CompanyProblem = 'notAllowed' | 'noAnswer' | 'unsupported' | 'failed';
+
+export function problemOf(error: unknown): CompanyProblem {
+  if (!(error instanceof Refused)) return 'failed';
+  const word = refusalWord(error.reason);
+  if (word === COMPANY_NOT_ALLOWED) return 'notAllowed';
+  if (word === COMPANY_NO_ANSWER) return 'noAnswer';
+  return error.status === 404 || error.status === 403 ? 'unsupported' : 'failed';
+}
+
+async function ask(path: string, body: object, as: string): Promise<unknown> {
+  try {
+    return await send('POST', path, body, as);
+  } catch (error) {
+    if (problemOf(error) === 'notAllowed') void loadCompanies();
+    throw error;
+  }
+}
+
+/** What a piece costs when at least `least` pieces are bought; without `net` its VAT rate is not known. */
+export interface Break {
+  least: number;
+  price: number;
+  net?: number;
+}
+
+export async function companyPrice(companyId: string, productId: string, as: string): Promise<{ currency: string; breaks: Break[] }> {
+  const body = await ask('/store/company/prices', { company_id: companyId, product_ids: [productId] }, as);
+  const one = (Array.isArray(body) ? body.map(fields) : []).find((item) => item.product_id === productId);
+  if (!one || typeof one.currency !== 'string' || !Array.isArray(one.breaks) || one.breaks.length === 0) throw malformed();
+  return {
+    currency: one.currency,
+    breaks: one.breaks.map(fields).map((row) => ({ least: amount(row.least_quantity), price: amount(row.price), ...(present(row.net_price) && { net: amount(row.net_price) }) })),
+  };
+}
+
+/** `lines` are as for `quoteCart`. */
+export async function quoteForCompany(companyId: string, lines: (OrderLine & { price: number })[], currency: string, method: string | undefined, as: string): Promise<CartAnswer> {
+  const body = fields(await ask('/store/company/quote', { company_id: companyId, lines: lines.map(({ product_id, quantity }) => ({ product_id, quantity })), delivery_method: method }, as));
+  if (!Array.isArray(body.lines) || !Array.isArray(body.left_out)) throw malformed();
+  const quoted = body.lines.map(fields);
+  const agrees =
+    body.currency === currency &&
+    body.left_out.length === 0 &&
+    quoted.length === lines.length &&
+    lines.every((line, at) => quoted[at]!.product_id === line.product_id && quoted[at]!.quantity === line.quantity && quoted[at]!.public_price === line.price);
+  if (!agrees) return { kind: 'changed' };
+  const { net, vat } = vatOf(body.vat);
+  const productsTotal = amount(body.products_total);
+  const obstacle = present(body.obstacle) ? fields(body.obstacle) : undefined;
+  return {
+    kind: 'price',
+    ...(obstacle && {
+      obstacle: {
+        reason: String(obstacle.reason),
+        productIds: (Array.isArray(obstacle.lines) ? obstacle.lines : []).flatMap((at) => lines[at as number]?.product_id ?? []),
+        delivery: obstacle.delivery === true,
+      },
+    }),
+    price: {
+      currency,
+      listPrices: Object.fromEntries(quoted.map((line) => [String(line.product_id), amount(line.unit_price)])),
+      listTotal: productsTotal,
+      takenOff: 0,
+      productsTotal,
+      ...(present(body.delivery) && { delivery: amount(body.delivery) }),
+      total: amount(body.total),
+      ...(vat !== undefined && { vat }),
+      company: {
+        ...(net !== undefined && { net }),
+        ...(present(body.delivery_net) && { deliveryNet: amount(body.delivery_net) }),
+        lines: Object.fromEntries(
+          quoted.map((line) => [
+            String(line.product_id),
+            { price: amount(line.unit_price), total: amount(line.total), ...(present(line.net_price) && { net: amount(line.net_price) }), ...(present(line.net_total) && { netTotal: amount(line.net_total) }) },
+          ]),
+        ),
+      },
+    },
+  };
+}

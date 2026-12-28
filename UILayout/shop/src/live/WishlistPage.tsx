@@ -11,6 +11,7 @@ import { browseText } from '../i18n/browse';
 import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
 import { session } from './account/session';
+import { PublicPricesNote } from './CompanyParts';
 import { placed, summary } from './cards';
 import type { LiveCard } from './catalog';
 import { localized } from './family';
@@ -126,6 +127,7 @@ export function WishlistPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="type-display-xl">{text.wish.title}</h1>
+      <PublicPricesNote />
       {mode === 'failed' && banner(x.loadFailedTitle, () => void refreshWishes())}
       {failed && banner(x.loadFailedTitle, retry)}
       {rows.length === 0 && (loading || mode === 'unknown') && !failed && (

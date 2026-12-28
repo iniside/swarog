@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { bundleAdjustment, findVariantSync } from '../api/catalog';
+import { pieceGross } from '../features/b2b/pricing';
 import { services } from '../api/mock/seed/catalog';
 
 export interface CartItem {
@@ -104,18 +105,18 @@ export function quote(items: CartItem[], promo: string | undefined, delivery = 0
   let lines_total = 0;
   let extras = 0;
   let count = 0;
-  const unitOf = (price: number) => (b2b ? Math.round(price * 0.88) : price);
+  const unitOf = (price: number, quantity: number) => (b2b ? pieceGross(price, quantity) : price);
   for (const item of items) {
     const found = findVariantSync(item.product_id);
     if (!found) continue;
-    lines_total += unitOf(found.variant.price) * item.quantity;
+    lines_total += unitOf(found.variant.price, item.quantity) * item.quantity;
     count += item.quantity;
     if (item.engraving) extras += services.engraving.price;
     if (item.gift_wrap) extras += services.gift_wrap.price;
   }
   const adjustments: Quote['adjustments'] = [];
   if (extras > 0) adjustments.push({ code: 'services', amount: extras });
-  const bundled = bundleAdjustment(items, (id) => unitOf(findVariantSync(id)?.variant.price ?? 0)).reduce((sum, one) => sum + one.amount, 0);
+  const bundled = bundleAdjustment(items, (id) => unitOf(findVariantSync(id)?.variant.price ?? 0, items.find((item) => item.product_id === id)?.quantity ?? 1)).reduce((sum, one) => sum + one.amount, 0);
   if (bundled < 0) adjustments.push({ code: 'bundle', amount: bundled });
   const percent = promo ? promoCodes[promo.toUpperCase()] : undefined;
   if (percent) adjustments.push({ code: 'promo', amount: -Math.round((lines_total * percent) / 100) });

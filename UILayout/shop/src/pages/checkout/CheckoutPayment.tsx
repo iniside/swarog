@@ -148,7 +148,7 @@ function Review({ session }: { session: CheckoutSession }) {
                     {item.gift_wrap ? <span className="type-small text-muted">{xb.payment.wrap}</span> : null}
                     <span className="type-caption text-muted">{xb.payment.qty(item.quantity)}</span>
                   </div>
-                  <span className="type-body tabular-nums">{show(unit(variant.price) * item.quantity)}</span>
+                  <span className="type-body tabular-nums">{show(unit(variant.price, item.quantity) * item.quantity)}</span>
                 </li>
               );
             })}

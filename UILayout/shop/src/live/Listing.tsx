@@ -10,6 +10,7 @@ import { ShopCard } from '../features/ShopCard';
 import { useI18n, useText } from '../i18n/core';
 import { browseText } from '../i18n/browse';
 import { percentOff } from '../lib/reduction';
+import { PublicPricesNote } from './CompanyParts';
 import { placed, summary } from './cards';
 import { HeartIcon } from './Heart';
 import type { LiveCard } from './catalog';
@@ -90,6 +91,7 @@ export function Listing() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="type-display-xl">{t.nav.all}</h1>
+      <PublicPricesNote />
       <SearchBox />
       <div className="grid gap-8 lg:grid-cols-4">
         <aside className="hidden lg:col-span-1 lg:block">{bare ? null : <FilterPanel {...filters} />}</aside>

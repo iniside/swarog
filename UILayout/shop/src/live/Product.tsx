@@ -12,6 +12,8 @@ import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
 import { AddToCart } from './AddToCart';
 import { ProductAlerts } from './ProductAlerts';
+import { useCompany } from './company';
+import { CompanyOffer } from './CompanyParts';
 import type { LiveFamily, LiveVariant } from './catalog';
 import { axesOf, localized, preferred } from './family';
 import type { Axis } from './family';
@@ -30,20 +32,28 @@ function Offer({ variant }: { variant: LiveVariant }) {
   const { t, lang, moneyIn } = useI18n();
   const x = useText(liveText);
   const level = useStock()(Math.max(0, variant.available));
+  const { companyId } = useCompany();
   const off = percentOff(variant.price, variant.lowestPrice);
   const percent = new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { style: 'percent', maximumFractionDigits: 2 });
   return (
     <>
-      {off ? (
-        <Badge tone="danger" className="w-fit">
-          −{off}%
-        </Badge>
-      ) : null}
-      <Price
-        size="lg"
-        amount={moneyIn(variant.price, variant.currency)}
-        reduction={off === undefined ? undefined : { lowest: moneyIn(variant.lowestPrice!, variant.currency), label: t.product.lowestBefore, current: t.product.priceNow }}
-      />
+      {companyId !== undefined ? (
+        // Mounted anew for each, so one company's price is never drawn for another.
+        <CompanyOffer key={`${companyId} ${variant.id}`} companyId={companyId} productId={variant.id} />
+      ) : (
+        <>
+          {off ? (
+            <Badge tone="danger" className="w-fit">
+              −{off}%
+            </Badge>
+          ) : null}
+          <Price
+            size="lg"
+            amount={moneyIn(variant.price, variant.currency)}
+            reduction={off === undefined ? undefined : { lowest: moneyIn(variant.lowestPrice!, variant.currency), label: t.product.lowestBefore, current: t.product.priceNow }}
+          />
+        </>
+      )}
       {variant.vatRateBp !== undefined && <p className="type-caption text-muted">{x.vat(percent.format(variant.vatRateBp / 10_000))}</p>}
       <StockIndicator tone={level.tone} label={level.label} />
     </>
@@ -87,6 +97,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
   const { t, lang } = useI18n();
   const x = useText(liveText);
   const { search } = useLocation();
+  const { companyId } = useCompany();
   const navigate = useNavigate();
   const asFamily = id === family.id && !family.variants.some((v) => v.id === id);
   const chosen = asFamily ? preferred(family.variants) : family.variants.find((v) => v.id === id);
@@ -165,7 +176,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           )}
         </div>
       </article>
-      <SetOffers family={family} viewed={chosen} />
+      {companyId === undefined && <SetOffers family={family} viewed={chosen} />}
     {reviewed && <ReviewsSection key={family.id} family={family} productId={reviewed} canWrite={chosen !== undefined} />}
     </>
   );

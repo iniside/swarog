@@ -6,6 +6,7 @@ import type { Tone } from '@kovan/ds/components/Feedback';
 import { OrderCard } from '@kovan/ds/components/Orders';
 import { Empty } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
+import { companyText } from '../companyText';
 import { mayStillBePaid } from '../checkout/settle';
 import { orderText, stateName } from '../orderText';
 import type { LiveOrder } from '../orders';
@@ -99,6 +100,7 @@ function Row({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
   const { moneyIn, date } = useI18n();
   const s = useText(setText);
+  const y = useText(companyText);
   // A line split by a set is one product here.
   const products = new Map<string, { title: string; quantity: number }>();
   order.lines.forEach((line, at) => {
@@ -127,13 +129,14 @@ function Row({ order }: { order: LiveOrder }) {
             ))}
           </ul>
           {rest > 0 && <p className="type-small text-muted">{x.moreLines(rest)}</p>}
+          {order.company && <p className="break-words type-small">{y.listFor(order.company.name)}</p>}
           {bySets > 0 && <p className="type-small">{s.taken(moneyIn(bySets, order.currency))}</p>}
           {order.code && <p className="type-small">{x.codeTaken(order.code.code, moneyIn(order.code.takenOff, order.currency))}</p>}
           {order.refundedInParts !== undefined && <p className="type-small font-semibold">{x.refundedPart(moneyIn(order.refundedInParts, order.currency))}</p>}
           {order.payableUntil && <p className="type-small font-semibold">{x.payUntil(date(Date.parse(order.payableUntil)))}</p>}
         </div>
       }
-      total={moneyIn(order.total, order.currency)}
+      total={order.company ? y.gross(moneyIn(order.total, order.currency)) : moneyIn(order.total, order.currency)}
     />
   );
 }

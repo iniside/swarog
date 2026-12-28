@@ -66,7 +66,7 @@ export function SummaryPanel({ session, delivery }: { session: CheckoutSession; 
                         {detail ? <span className="type-caption truncate text-muted">{detail}</span> : null}
                         {item.engraving ? <span className="type-caption truncate text-muted">“{item.engraving}”</span> : null}
                       </div>
-                      <span className="type-small tabular-nums">{show(unit(variant.price) * item.quantity)}</span>
+                      <span className="type-small tabular-nums">{show(unit(variant.price, item.quantity) * item.quantity)}</span>
                     </li>
                   );
                 })}

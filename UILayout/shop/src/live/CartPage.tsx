@@ -7,6 +7,9 @@ import { Empty } from '../app/StateView';
 import { useI18n, useText } from '../i18n/core';
 import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
 import { cartText } from './cartText';
+import { BuyingFor, CompanyCartNotice, useNetGross } from './CompanyParts';
+import { companyText } from './companyText';
+import { checkoutText } from './checkout/text';
 import { useDraft } from './checkout/draft';
 import { CodePanel } from './CodePanel';
 import { codeText } from './codeText';
@@ -20,12 +23,17 @@ export function CartPage() {
   const x = useText(cartText);
   const k = useText(codeText);
   const s = useText(setText);
+  const y = useText(companyText);
+  const c = useText(checkoutText);
   const cart = useCartRows();
   const { rows, currency, sum, blocked, changed, check, forget } = cart;
   const { method } = useDraft();
   const pricing = useCartPricing(cart, { method });
-  const { price, kept } = pricing;
+  const { price, kept, companyId, obstacle } = pricing;
+  const forCompany = companyId !== undefined;
+  const both = useNetGross(price?.currency ?? currency);
   const lines = useCart((s) => s.lines);
+  const ownCode = useCart((s) => s.code);
   const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   /** The place of a removed line, until focus has moved to what took it. */
@@ -48,7 +56,7 @@ export function CartPage() {
     (next ?? heading.current)?.focus();
   }, [lines]);
 
-  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : changed ? x.checkedChanged : x.checked;
+  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : (forCompany ? rows.some((row) => row.gone || row.soldOut || check.lowered[row.line.productId] !== undefined) : changed) ? x.checkedChanged : x.checked;
 
   const money = (minor: number) => moneyIn(minor, price?.currency ?? currency!);
   const discounts = price
@@ -68,6 +76,7 @@ export function CartPage() {
       <h1 ref={heading} tabIndex={-1} className="focus-ring w-fit type-display-xl">
         {x.cart}
       </h1>
+      <BuyingFor />
       {lines.length === 0 ? (
         <Empty
           title={x.emptyTitle}
@@ -101,13 +110,17 @@ export function CartPage() {
                 const full = [name, detail].filter(Boolean).join(', ');
                 const buyable = !gone && !soldOut;
                 const piece = pieceOf(pricing, row);
+                /** Of a company; until they are known the public price does not stand in for them. */
+                const amounts = price?.company?.lines[id];
+                const inWay = obstacle?.productIds.includes(id);
                 const lowered = check.lowered[id];
                 const notes = [
                   gone && x.gone,
                   soldOut && x.soldOut,
                   buyable && row.currency !== currency && x.foreign(row.currency),
-                  !kept && priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
+                  !forCompany && !kept && priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
                   buyable && lowered !== undefined && x.lowered(lowered),
+                  inWay && (obstacle!.reason === 'company_vat_unknown' ? y.obstacleLine : y.obstacle),
                 ].filter(Boolean);
                 return (
                   <CartLine
@@ -116,10 +129,20 @@ export function CartPage() {
                     detail={detail}
                     shape="neutral"
                     image={line.image}
-                    price={buyable ? moneyIn(piece.price * line.quantity, piece.currency) : '—'}
+                    price={
+                      !buyable || (forCompany && !amounts)
+                        ? '—'
+                        : !amounts
+                          ? moneyIn(piece.price * line.quantity, piece.currency)
+                          : amounts.netTotal === undefined
+                            ? y.gross(money(amounts.total))
+                            : y.net(money(amounts.netTotal))
+                    }
                     note={
                       <div className="flex flex-col gap-1">
-                        {buyable && <p className="type-small text-muted">{x.unit(moneyIn(piece.price, piece.currency))}</p>}
+                        {buyable && !forCompany && <p className="type-small text-muted">{x.unit(moneyIn(piece.price, piece.currency))}</p>}
+                        {buyable && amounts && <p className="type-small text-muted">{y.each(both(amounts.net, amounts.price))}</p>}
+                        {buyable && amounts?.netTotal !== undefined && <p className="type-small text-muted">{y.lineGross(money(amounts.total))}</p>}
                         {buyable &&
                           [...inSetNotes(price?.inSets?.[id], s, money), ...loweredNotes(price?.lowered?.[id], s, money)].map((note) => (
                             <p key={note} className="type-small text-success">
@@ -167,17 +190,28 @@ export function CartPage() {
               title={x.summary}
               rows={[
                 ...(price && discounts.length > 0 ? [{ label: x.sum, value: money(price.listTotal) }, ...discounts] : []),
+                ...(price?.company?.net !== undefined && price.total === price.productsTotal ? [{ label: y.sumNet, value: money(price.company.net) }] : []),
                 { label: x.delivery, value: x.deliveryLater, tone: 'muted' },
               ]}
-              totalLabel={price?.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum}
+              totalNote={price?.company && price.vat !== undefined && price.total === price.productsTotal ? c.vatIncluded(money(price.vat)) : undefined}
+              totalLabel={forCompany ? y.sumGross : price?.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum}
               total={price ? money(price.productsTotal) : unknown ? (pricing.status === 'failed' ? '—' : k.counting) : money(sum)}
               footer={
                 <div className="flex flex-col gap-4">
-                  <CodePanel pricing={pricing} currency={currency} />
-                  {blocked ? (
+                  {forCompany ? (
+                    <div aria-live="polite" className="flex flex-col gap-3">
+                      <CompanyCartNotice pricing={pricing} cart={cart} refocus={() => heading.current?.focus()} />
+                      <p className="type-small text-muted">
+                        {y.noOffers} {ownCode !== undefined && y.codeStays(ownCode)}
+                      </p>
+                    </div>
+                  ) : (
+                    <CodePanel pricing={pricing} currency={currency} />
+                  )}
+                  {blocked || (obstacle && obstacle.productIds.length > 0) ? (
                     <div className="flex flex-col gap-2">
                       <p id="cart-blocked" className="type-small text-warning">
-                        {x.blocked}
+                        {blocked ? x.blocked : y.blocked}
                       </p>
                       <Button size="lg" block disabled aria-describedby="cart-blocked">
                         {x.checkout}

@@ -8,6 +8,7 @@ import { useAsync } from '../../lib/useAsync';
 import { isLocker, listDeliveryMethods, offeredIn, priceFor } from '../delivery';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
+import { companyText } from '../companyText';
 import { deliveryWith, useCartPricing } from '../useCartPricing';
 import { useCartRows } from '../useCartRows';
 import { pickLocker, pickMethod, useDraft } from './draft';
@@ -46,7 +47,7 @@ export function DeliveryStep() {
             </Banner>
           </div>
         )}
-        {offered && (confirmed || !none) && <Methods offered={offered} others={others} sum={pricing.price?.listTotal ?? cart.sum} confirmed={confirmed} />}
+        {offered && (confirmed || !none) && <Methods offered={offered} others={others} sum={pricing.price?.listTotal ?? (pricing.companyId === undefined ? cart.sum : undefined)} forCompany={pricing.companyId !== undefined} confirmed={confirmed} />}
         {isLocker(chosen) && (
           <section aria-labelledby="locker-title" className="flex flex-col gap-4 border-t border-line pt-4">
             <h2 id="locker-title" className="type-title">
@@ -88,9 +89,10 @@ export function DeliveryStep() {
   );
 }
 
-/** `others`: the shop also has methods this page cannot take an order for. */
-function Methods({ offered, others, sum, confirmed }: { offered: DeliveryMethod[]; others: boolean; sum: number; confirmed: boolean }) {
+/** `others`: the shop also has methods this page cannot take an order for. `sum` is absent while the company's prices are not known. */
+function Methods({ offered, others, sum, forCompany, confirmed }: { offered: DeliveryMethod[]; others: boolean; sum?: number; forCompany: boolean; confirmed: boolean }) {
   const x = useText(checkoutText);
+  const y = useText(companyText);
   const p = useText(lockerText);
   const { lang, moneyIn } = useI18n();
   const { method, toLocker = false } = useDraft();
@@ -130,15 +132,17 @@ function Methods({ offered, others, sum, confirmed }: { offered: DeliveryMethod[
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-2 type-title">{x.methods}</legend>
         {offered.map((m) => {
-          const price = priceFor(m, sum);
-          const free = m.freeFrom === undefined || m.price === 0 ? '' : price === 0 ? x.reached : `${x.freeFrom(moneyIn(m.freeFrom, m.currency))} ${x.missing(moneyIn(m.freeFrom - sum, m.currency))}`;
+          const price = sum === undefined ? m.price : priceFor(m, sum);
+          const free =
+            m.freeFrom === undefined || m.price === 0 ? '' : price === 0 ? x.reached : [x.freeFrom(moneyIn(m.freeFrom, m.currency)), sum !== undefined && x.missing(moneyIn(m.freeFrom - sum, m.currency))].filter(Boolean).join(' ');
+          const amount = moneyIn(price, m.currency);
           return (
             <Radio
               key={m.key}
               name="checkout-delivery"
               checked={method === m.key}
               onChange={() => pickMethod(m.key, isLocker(m))}
-              label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : moneyIn(price, m.currency)}`}
+              label={`${localized(m.names, lang, m.key)}: ${price === 0 ? x.free : forCompany ? y.gross(amount) : amount}`}
               hint={[x.days(m.estimatedDays), free].filter(Boolean).join(' ')}
             />
           );

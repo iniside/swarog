@@ -12,13 +12,15 @@ import { loadMe } from '../account/me';
 import { clean, isOrderEmail } from '../account/rules';
 import { session } from '../account/session';
 import { useSettings } from '../../state/settings';
+import { loadCompanies } from '../company';
 import { lockerWord } from '../lockers';
 import type { LockerWord } from '../lockers';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
+import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED } from '../companyPrices';
 import { refusalWord } from '../quote';
 import type { CartPrice } from '../quote';
-import { forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
+import { companyIgnored, forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, dropStreet, setDraft, useDraft } from './draft';
 import type { Draft } from './draft';
@@ -41,6 +43,8 @@ export interface Shown {
   way: Way;
   /** The shop's price `total` is from, with its code and sets. */
   price?: CartPrice;
+  /** The company it is bought for. */
+  companyId?: string;
 }
 
 type Refusal = { kind: 'refused'; word?: string };
@@ -59,6 +63,8 @@ export type Outcome =
   | { kind: 'addressChanged' | 'addressGone' | 'addressRefused' }
   /** The order waits, but it did not take the locker; `word` says why. */
   | { kind: 'lockerRefused'; word: LockerWord; id: string }
+  /** The shop made a private order where one for a company was asked; it is not paid. */
+  | { kind: 'companyIgnored'; id: string }
   /** An order has to be made anew and its address is no longer here. */
   | { kind: 'addressNeeded' }
   | { kind: 'otherUser' }
@@ -198,13 +204,14 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
 async function place(userId: string, shown: Shown, addressed: boolean): Promise<Outcome | { attempt: Attempt; order: LiveOrder }> {
   const stored = readAttempt();
   const mine = stored?.userId === userId ? stored : undefined;
-  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.price?.code);
+  const same = mine !== undefined && sameOrder(mine, shown.lines, shown.method, shown.price?.code, shown.companyId);
   if (mine && (mine.orderId || same)) {
     const found = mine.orderId ? await getOrder(mine.orderId, userId) : await checkout(mine, shown.total);
     if (found && 'kind' in found) return found;
     if (found) {
       const { id, state, payable } = found;
       if (state !== 'pending' && state !== 'cancelled') return { kind: 'order', id };
+      if (same && payable && companyIgnored(mine, found)) return { kind: 'companyIgnored', id };
       if (same && payable && found.total === shown.total && found.currency === shown.currency) return { attempt: readAttempt() ?? mine, order: found };
       if (!addressed) return payable ? { kind: 'addressNeeded' } : { kind: 'order', id };
       // Its stock is freed for the order that replaces it.
@@ -212,9 +219,10 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
     }
   }
   if (!addressed) return { kind: 'addressNeeded' };
-  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.price && { code: shown.price.code, price: shown.price }), at: Date.now() };
+  const attempt: Attempt = { key: newKey(), userId, lines: shown.lines, method: shown.method, ...(shown.companyId !== undefined ? { companyId: shown.companyId } : shown.price && { code: shown.price.code, price: shown.price }), at: Date.now() };
   const made = await checkout(attempt, shown.total);
   if ('kind' in made) return made;
+  if (companyIgnored(attempt, made)) return { kind: 'companyIgnored', id: made.id };
   return { attempt: readAttempt() ?? attempt, order: made };
 }
 
@@ -228,9 +236,16 @@ async function checkout(attempt: Attempt, total: number): Promise<LiveOrder | Re
   } catch (error) {
     // The store looks for the key's order before it judges the request, so its refusal says there is none, or
     // that the key is of no more use here.
-    if (!(error instanceof Refused) || ![400, 404, 409].includes(error.status)) throw error;
+    if (!(error instanceof Refused)) throw error;
+    const word = refusalWord(error.reason);
+    // These two say nothing of an earlier press with this key, which may have made the order: a repeat answers it.
+    if (word === COMPANY_NOT_ALLOWED || word === COMPANY_NO_ANSWER) {
+      if (word === COMPANY_NOT_ALLOWED) void loadCompanies();
+      return { kind: 'refused', word };
+    }
+    if (![400, 404, 409].includes(error.status)) throw error;
     forgetAttempt();
-    return { kind: 'refused', word: refusalWord(error.reason) };
+    return { kind: 'refused', word };
   }
 }
 
