@@ -82,6 +82,8 @@ export interface LiveCardVariant extends LiveOption {
 }
 
 export interface LiveCard extends LiveHead {
+  /** The shop's source of the products; one order takes one. */
+  source: string;
   image?: LiveImage;
   /** Absent without a review, and from a server that knows none. */
   rating?: LiveRating;
@@ -254,7 +256,7 @@ function readCard(value: unknown): LiveCard {
     };
     return v.filtered_out === true ? { ...read, filteredOut: true } : read;
   });
-  return { ...head(view), image: view.image === undefined ? undefined : image(view.image), rating: rating(view.rating), variants };
+  return { ...head(view), source: id(view.source), image: view.image === undefined ? undefined : image(view.image), rating: rating(view.rating), variants };
 }
 
 function toVariant(value: unknown): LiveVariant {

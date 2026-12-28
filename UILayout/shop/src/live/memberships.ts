@@ -75,10 +75,10 @@ function agreeWithHeader(items: Membership[]) {
 
 let turn = 0;
 
-/** Reads them again; what is known stays until there is an answer, and after a failed read. */
-export async function loadMemberships(): Promise<void> {
+/** Reads them again; what is known stays until there is an answer, and after a failed read. Answers whether this read told them. */
+export async function loadMemberships(): Promise<boolean> {
   const { owner, read } = useStored.getState();
-  if (owner === '') return;
+  if (owner === '') return false;
   const mine = ++turn;
   if (read !== 'ready') useStored.setState({ read: 'loading' });
   let next: Partial<State>;
@@ -90,9 +90,10 @@ export async function loadMemberships(): Promise<void> {
     const status = statusOf(error);
     next = status === 404 || status === 403 ? { items: [], read: 'absent' } : read === 'ready' ? {} : { read: 'failed' };
   }
-  if (mine !== turn || useStored.getState().owner !== owner) return;
+  if (mine !== turn || useStored.getState().owner !== owner) return false;
   useStored.setState(next);
   if (next.read === 'ready') agreeWithHeader(next.items!);
+  return next.read === 'ready';
 }
 
 /** For a page that only needs to know whether there are any. */

@@ -85,6 +85,9 @@ code, options, stock, the prices of the chosen company and their breaks, asked 1
 of the listing and live in the address; the text typed is also looked up as a code (`src/live/priceTable.ts`), and what has it stands first. The key needs
 `store.productsByCode`; without it, or with an older server, nothing is found by a code and the rows show no codes. Pages that order for a company stand in
 `src/live/account/ForBuyers.tsx`, which offers the companies to somebody who buys for themselves and tells everybody else what the page is for.
+A quantity typed in a row stays over searches, filters and further pages (`src/live/useTableOrder.ts`) and shows the price of the break it reaches. One button adds
+all of them (`addRows` in `src/live/priceTable.ts`): each goes in whole or is refused with its reason, and what is refused keeps its quantity. The company page
+starts with links to the pages that order; they choose its company in the header first and show only to a role that may buy.
 
 The same people find "Order by code" there (`src/live/account/BulkOrderPage.tsx`, `/account/company/bulk`): a pasted list of codes and quantities, read by the rules in
 `src/live/bulkList.ts`, whose codes are looked up in parts of 50 (`src/live/useBulkList.ts`; `store.productsByCode`, and a server or a key without it is told on the page).

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/error';
 import { listPage } from './catalog';
-import type { Facets, LiveCard } from './catalog';
+import type { Facets, LiveCard, Page } from './catalog';
 import { readQuestion, requestOf } from './question';
 import type { Question } from './question';
 
@@ -32,8 +32,11 @@ const fresh = (have: LiveCard[], add: LiveCard[]) => {
   return [...have, ...add.filter((card) => !ids.has(card.id) && ids.add(card.id))];
 };
 
-/** `search` is `writeQuestion` of the question, so a new object for the same question asks nothing. */
-export function useListing(search: string): Listing {
+/**
+ * `search` is `writeQuestion` of the question, so a new object for the same question asks nothing. A page that reads
+ * more than the list with `read` names in `about` what that depends on: a change of it asks again from the first page.
+ */
+export function useListing(search: string, read: (asked: object, cursor: string) => Promise<Page> = listPage, about = ''): Listing {
   const [shown, setShown] = useState<Shown>();
   const [status, setStatus] = useState<Listing['status']>('loading');
   const [more, setMore] = useState<Listing['more']>('idle');
@@ -52,7 +55,7 @@ export function useListing(search: string): Listing {
     setStatus('loading');
     setMore('idle');
     setRefusedSearch(undefined);
-    listPage(requestOf(question.current!), '').then(
+    read(requestOf(question.current!), '').then(
       (page) => {
         if (turn.current !== mine) return;
         setShown({ ...page, search, cards: fresh([], page.cards) });
@@ -67,7 +70,7 @@ export function useListing(search: string): Listing {
     return () => {
       turn.current += 1;
     };
-  }, [search, tick]);
+  }, [search, tick, about]);
 
   const retry = useCallback(() => setTick((n) => n + 1), []);
   const loadMore = () => {
@@ -76,7 +79,7 @@ export function useListing(search: string): Listing {
     const { cursor } = shown;
     busy.current = true;
     setMore('loading');
-    listPage(requestOf(question.current!), cursor).then(
+    read(requestOf(question.current!), cursor).then(
       (page) => {
         if (turn.current !== mine) return;
         busy.current = false;

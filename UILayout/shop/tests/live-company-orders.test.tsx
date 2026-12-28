@@ -246,3 +246,15 @@ it('the next account sees nothing of the one before', async () => {
   other.close();
   expect(document.body.textContent).not.toMatch(/ACME|bob|K-3/);
 });
+
+it('has a way from the top of the page to the orders, and none where there are no orders to see', async () => {
+  await open();
+  await card('3');
+  await press('Orders of the company');
+  expect(document.activeElement).toBe(section());
+  cleanup();
+  shop.refuse = () => refuse(404);
+  await open();
+  await waitFor(() => expect(section()).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Orders of the company' })).toBeNull());
+});

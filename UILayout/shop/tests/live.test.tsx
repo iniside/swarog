@@ -14,6 +14,7 @@ describe('the live catalogue', () => {
   it('reads a card and a family with their absent fields', () => {
     expect(toCard(card('f', [{ id: 'a', price: 1299, currency: 'HUF', available: 0 }]))).toEqual({
       id: 'f',
+      source: 'fake',
       name: 'Name f',
       names: {},
       tagline: {},

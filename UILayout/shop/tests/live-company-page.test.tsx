@@ -252,6 +252,89 @@ describe('the page of a company', () => {
   });
 });
 
+describe('the ways on from the page of a company', () => {
+  const chooser = () => screen.findByLabelText<HTMLSelectElement>('You buy');
+
+  it('choose that company before they lead to a page that orders', async () => {
+    shop.people.bolt = [person('ann', 'buyer')];
+    const router = await open('/account/company?company=bolt');
+    fireEvent.change(await chooser(), { target: { value: 'acme' } });
+    await screen.findByText('When you go to order, you buy for Bolt, and your cart is for it too.');
+    const ways = within(screen.getByRole('navigation', { name: 'What you can do for the company' }));
+    expect(ways.getAllByRole('link').map((one) => [one.textContent, one.getAttribute('href')])).toEqual([
+      ['Order by code', '/account/company/bulk'],
+      ['Price table', '/account/company/prices'],
+      ['My orders', '/account/orders'],
+    ]);
+    await act(async () => void fireEvent.click(ways.getByRole('link', { name: 'Price table' })));
+    expect(router.state.location.pathname).toBe('/account/company/prices');
+    expect((await chooser()).value).toBe('bolt');
+    expect(JSON.parse(localStorage.getItem('kovan-live-company')!)).toEqual({ userId: 'ann', companyId: 'bolt' });
+  });
+
+  it('do not lead an accountant to ordering, only to the orders', async () => {
+    shop.user = 'cyd';
+    await open();
+    await row('Bob');
+    const ways = within(screen.getByRole('navigation', { name: 'What you can do for the company' }));
+    expect(ways.queryByRole('link')).toBeNull();
+    // This shop answers no orders of a company.
+    await waitFor(() => expect(ways.queryByRole('button')).toBeNull());
+    expect(screen.queryByText(/^When you go to order/)).toBeNull();
+  });
+
+  it('say that the company of the address is not one of the reader, and which one is shown', async () => {
+    await open('/account/company?company=bolt');
+    await screen.findByText('You are not in the company of this link');
+    main().getByText(/Below is Acme\.$/);
+    await row('Bob');
+    await open('/account/company?company=acme');
+    await row('Bob');
+    await settle();
+    expect(screen.queryByText('You are not in the company of this link')).toBeNull();
+  });
+
+  it('do not call a company unknown before the memberships were read again', async () => {
+    const router = await open();
+    await row('Bob');
+    shop.people.bolt = [person('ann', 'buyer')];
+    let answer = () => {};
+    shop.held = new Promise<void>((done) => (answer = done));
+    await act(() => router.navigate('/account'));
+    await act(() => router.navigate('/account/company?company=bolt'));
+    expect(screen.queryByText('You are not in the company of this link')).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Which company').value).toBe('bolt'));
+    expect(screen.queryByText('You are not in the company of this link')).toBeNull();
+  });
+});
+
+describe('a link to a company while the memberships are not read', () => {
+  const stranger = () => screen.queryByText('You are not in the company of this link');
+
+  it('does not call it unknown when reading them again failed', async () => {
+    const router = await open();
+    await row('Bob');
+    shop.people.bolt = [person('ann', 'buyer')];
+    await act(() => router.navigate('/account'));
+    shop.membershipsDown = 503;
+    await act(() => router.navigate('/account/company?company=bolt'));
+    await row('Bob');
+    await settle();
+    expect(stranger()).toBeNull();
+  });
+
+  it('tells it after a new try is answered', async () => {
+    shop.membershipsDown = 503;
+    await open('/account/company?company=bolt');
+    await screen.findByText('Your company did not load');
+    expect(stranger()).toBeNull();
+    shop.membershipsDown = undefined;
+    await press('Try again');
+    await waitFor(() => expect(stranger()).toBeTruthy());
+  });
+});
+
 describe('a change by a manager', () => {
   it('gives another role and says so, the limit going with it', async () => {
     await open();

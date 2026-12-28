@@ -47,7 +47,7 @@ function split(row: string): [code: string, typed: string] {
   return typed.startsWith(',') ? [code, typed.slice(1)] : [code.replace(/\s*,$/, ''), typed];
 }
 
-function quantityOf(typed: string): number | undefined {
+export function quantityOf(typed: string): number | undefined {
   const quantity = /^\d+$/.test(typed) ? Number(typed) : 0;
   return Number.isSafeInteger(quantity) && quantity > 0 ? quantity : undefined;
 }
@@ -135,7 +135,7 @@ export interface CheckedLine extends ListLine {
 export type Choices = Readonly<Record<string, string>>;
 
 /** The product as a line of the cart. */
-export const itemOf = (product: CodeProduct): Wanted['item'] => ({
+export const itemOf = (product: Omit<CodeProduct, 'code' | 'titles'>): Wanted['item'] => ({
   productId: product.productId,
   familyId: product.familyId,
   name: product.name,

@@ -14,6 +14,7 @@ interface Item {
 }
 interface Family {
   id: string;
+  image?: string;
   items: Item[];
 }
 
@@ -76,7 +77,7 @@ class Shop {
     if (url === '/companies/memberships') return json({ items: this.companies.map((one) => ({ company: one, role: this.role, order_limit: null })) });
     if (url === '/store/families/list') {
       const at = Number(body.cursor || 0);
-      const items = this.pages[at]!.map(({ id, items: variants }) => ({ id, source: 'fake', name: `Family ${id}`, variants: variants.map(this.variant) }));
+      const items = this.pages[at]!.map(({ id, image, items: variants }) => ({ id, ...(image && { image: { path: image } }), source: 'fake', name: `Family ${id}`, variants: variants.map(this.variant) }));
       const categories = [{ source: 'fake', reference: 'knives', name: { en: 'Knives' }, families: 1 }];
       return json({ items, next_cursor: at + 1 < this.pages.length ? String(at + 1) : '', ...(at === 0 && { facets: facets({ categories }) }) });
     }
@@ -89,6 +90,7 @@ class Shop {
         }),
       );
     }
+    if (url === '/store/families/cards') return json((body.product_ids as string[]).map((id) => ({ product_ids: [id], card: { id: `f-${id}`, source: 'fake', name: id, image: { path: `/media/${id}.webp` } } })));
     if (url === '/store/company/prices') {
       await this.held[body.company_id as string];
       return this.prices(body as Parameters<Shop['prices']>[0]);
@@ -135,7 +137,8 @@ const press = async (name: string) => {
   await act(async () => void fireEvent.click(button));
 };
 const settle = () => act(() => new Promise((done) => setTimeout(done, 30)));
-const rows = () => screen.queryAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent));
+/** Without the quantity. */
+const rows = () => screen.queryAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').slice(0, 6).map((cell) => cell.textContent));
 const priced = (count: number) => waitFor(() => expect(rows().filter((cells) => /net|gross/.test(cells[4]!))).toHaveLength(count), { timeout: 5000 });
 const search = async (text: string) => {
   fireEvent.change(await screen.findByLabelText('Search by name or code'), { target: { value: text } });
@@ -262,6 +265,203 @@ describe('the price table', () => {
     await open();
     await screen.findByText('This shop does not sell to companies now');
     expect(rows()[0]![4]).toBe('No price now');
+  });
+});
+
+const field = (code: string) => screen.getByRole<HTMLInputElement>('textbox', { name: new RegExp(`^Quantity: ${code}( |$)`) });
+const type = (code: string, quantity: string) => fireEvent.change(field(code), { target: { value: quantity } });
+const inCart = () => ((JSON.parse(localStorage.getItem('kovan-live-cart') ?? '{}') as { lines?: Record<string, unknown>[] }).lines ?? []);
+const pieces = () => Object.fromEntries(inCart().map((line) => [line.productId, line.quantity]));
+
+describe('ordering from the price table', () => {
+  it('shows the price of the break a quantity reaches, and offers none where nothing can be ordered', async () => {
+    shop.noVat.add('c');
+    shop.pages = [[{ id: 'f', items: [{ id: 'a', available: 50 }, { id: 'b', available: 0 }, { id: 'c' }] }]];
+    await open();
+    await priced(3);
+    expect(screen.getAllByRole('textbox', { name: /^Quantity/ })).toHaveLength(1);
+    type('CODE-a', '9');
+    expect(rows()[0]![4]).toBe('€7.32 net');
+    type('CODE-a', '10');
+    expect(rows()[0]![4]).toBe('€6.50 netFrom 10 pcs');
+    type('CODE-a', 'ten');
+    expect(rows()[0]![4]).toBe('€7.32 net');
+  });
+
+  it('keeps the quantities over a search, a filter and a further page, counts them and clears them', async () => {
+    shop.pages = [[{ id: 'f', items: [{ id: 'a' }, { id: 'b' }] }], [{ id: 'g', items: [{ id: 'c' }] }]];
+    await open();
+    await priced(2);
+    type('CODE-a', '2');
+    await press('Show more');
+    await priced(3);
+    type('CODE-c', '3');
+    screen.getByText('Products with a quantity: 2.');
+    shop.pages = [[{ id: 'g', items: [{ id: 'c' }] }]];
+    await search('oak');
+    await priced(1);
+    expect(field('CODE-c').value).toBe('3');
+    screen.getByText('Products with a quantity: 2. Not in the table now: 1.');
+    fireEvent.click(screen.getByLabelText('In stock only'));
+    await settle();
+    screen.getByText('Products with a quantity: 2. Not in the table now: 1.');
+    await press('Clear the quantities');
+    screen.getByText('Products with a quantity: 0.');
+    expect(field('CODE-c').value).toBe('');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add to cart' }).disabled).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('adds all of them, those not on screen too, as lines the cart can check', async () => {
+    shop.codes = { 'KN-9': { items: [{ id: 'z', code: 'KN-9', size: '21 cm' }] } };
+    shop.pages[0]![0]!.image = '/media/f.webp';
+    await open();
+    await priced(1);
+    type('KN-1', '2');
+    shop.pages = [[]];
+    await search('KN-9');
+    await priced(1);
+    type('KN-9', '1');
+    await press('Add to cart');
+    await screen.findByText('Products added to the cart: 2');
+    const common = { source: 'fake', price: 1000, currency: 'EUR' };
+    expect(inCart()).toMatchObject([
+      { ...common, productId: 'a', familyId: 'f', name: 'Family f', image: '/media/f.webp', quantity: 2 },
+      { ...common, productId: 'z', familyId: 'f-z', name: 'Family f-z', image: '/media/z.webp', quantity: 1 },
+    ]);
+    screen.getByText('Products with a quantity: 0.');
+    expect(field('KN-9').value).toBe('');
+    expect(document.activeElement!.textContent).toContain('Products added to the cart: 2');
+  });
+
+  it('refuses each with its reason, keeps those quantities, and takes them once they fit', async () => {
+    shop.pages = [[{ id: 'f', items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }] }]];
+    await open();
+    await priced(4);
+    type('CODE-a', '4');
+    await press('Add to cart');
+    type('CODE-a', '2');
+    type('CODE-b', '6');
+    type('CODE-c', '1,5');
+    type('CODE-d', '5');
+    await press('Add to cart');
+    await screen.findByText('Not added: 3. Their quantities stay, so you can change them.');
+    screen.getByText('Products added to the cart: 1');
+    screen.getByText('CODE-a · Title a: Your cart already holds 4, and only 1 more are in stock.');
+    screen.getByText('CODE-b · Title b: Only 5 in stock.');
+    screen.getByText('CODE-c · Title c: Write a whole number above zero.');
+    expect(pieces()).toEqual({ a: 4, d: 5 });
+    expect(['a', 'b', 'c', 'd'].map((id) => field(`CODE-${id}`).value)).toEqual(['2', '6', '1,5', '']);
+    screen.getByText('Only 5 in stock.');
+    type('CODE-b', '5');
+    expect(screen.queryByText('Only 5 in stock.')).toBeNull();
+    type('CODE-a', '1');
+    type('CODE-c', '');
+    await press('Add to cart');
+    expect(pieces()).toEqual({ a: 5, d: 5, b: 5 });
+  });
+
+  it('judges a product by what the table shows of it now, and by the source the cart is of', async () => {
+    shop.pages = [[{ id: 'f', items: [{ id: 'a' }, { id: 'b' }] }]];
+    const line = { productId: 'x', familyId: 'x', name: 'Mug', names: {}, axes: [], price: 1, currency: 'EUR', source: 'partner', quantity: 1 };
+    localStorage.setItem('kovan-live-cart', JSON.stringify({ version: 1, lines: [line] }));
+    await open();
+    await priced(2);
+    type('CODE-a', '1');
+    type('CODE-b', '1');
+    shop.pages = [[{ id: 'f', items: [{ id: 'a', available: 0 }, { id: 'b' }] }]];
+    await search('oak');
+    await waitFor(() => expect(rows()[0]![3]).toBe('Sold out'));
+    await press('Add to cart');
+    await screen.findByText('Nothing was added');
+    screen.getByText('CODE-a · Title a: It is sold out.');
+    screen.getByText(/^CODE-b · Title b: This product comes from another supplier/);
+    expect(pieces()).toEqual({ x: 1 });
+  });
+
+  it('adds nothing whose price did not come, and asks for the price of one that left the screen', async () => {
+    let answer = () => {};
+    shop.held.c1 = new Promise<void>((done) => (answer = done));
+    shop.pages = [[{ id: 'f', items: many('a', 101) }]];
+    await open();
+    await waitFor(() => expect(rows()).toHaveLength(101), { timeout: 5000 });
+    type('CODE-a100', '1');
+    await press('Add to cart');
+    await screen.findByText('CODE-a100 · Title a100: Its price for the company is not known now.');
+    expect(inCart()).toEqual([]);
+    shop.pages = [[{ id: 'g', items: [{ id: 'b' }] }]];
+    await search('oak');
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await act(async () => answer());
+    await priced(1);
+    await settle();
+    await press('Add to cart');
+    expect(pieces()).toEqual({ a100: 1 });
+  }, 20_000);
+
+  it('asks for the prices of a later search after a part failed, and keeps the focus on every new try', async () => {
+    shop.refusePrices = () => refuse(503, 'company_no_answer: words');
+    shop.codesDown = 503;
+    await open(`${PAGE}?q=KN-1`);
+    await screen.findByText('The company could not be checked');
+    expect(rows()[0]![4]).toBe('No price now');
+    shop.refusePrices = undefined;
+    shop.pages = [[{ id: 'g', items: [{ id: 'b' }] }]];
+    await search('oak');
+    await priced(1);
+    expect(screen.queryByText('The company could not be checked')).toBeNull();
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    again.focus();
+    await press('Try again');
+    expect(document.activeElement).toBe(screen.getByRole('table').closest('[tabindex="-1"]'));
+  });
+
+  it('forgets the quantities with a change of the company, and at the sign-out', async () => {
+    await open();
+    await priced(1);
+    type('KN-1', '2');
+    fireEvent.change(await chooser(), { target: { value: 'c2' } });
+    await waitFor(() => expect(rows()[0]![4]).toBe('€5.69 net'));
+    expect(field('KN-1').value).toBe('');
+    screen.getByText('Products with a quantity: 0.');
+    type('KN-1', '3');
+    shop.user = '';
+    const { session } = await import('../src/live/account/session');
+    await act(async () => void (await session.signOut()));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Quantity/ })).toBeNull());
+    expect(inCart()).toEqual([]);
+  });
+
+  it('counts what the own unpaid order holds as the customer\'s, until that order ends', async () => {
+    // The store tells what is left beside the order: 8 of a, and all 3 of z, which is found by its code.
+    shop.codes = { 'KN-9': { items: [{ id: 'z', code: 'KN-9', available: 0 }] } };
+    shop.pages = [[{ id: 'f', items: [{ id: 'a', available: 2 }, { id: 'b', available: 2 }] }]];
+    const attempt = { key: 'k', userId: 'ann', lines: [{ product_id: 'a', quantity: 8 }, { product_id: 'z', quantity: 3 }], method: null, at: Date.now() };
+    localStorage.setItem('kovan-live-order', JSON.stringify(attempt));
+    const line = { productId: 'a', familyId: 'f', name: 'Family f', names: {}, axes: [], price: 1000, currency: 'EUR', source: 'fake', quantity: 8 };
+    localStorage.setItem('kovan-live-cart', JSON.stringify({ version: 1, lines: [line] }));
+    await open(`${PAGE}?q=KN-9`);
+    await priced(3);
+    expect(rows().map((cells) => cells[3])).toEqual(['3', '10', '2']);
+    type('KN-9', '3');
+    type('CODE-a', '2');
+    await press('Add to cart');
+    await screen.findByText('Products added to the cart: 2');
+    expect(pieces()).toEqual({ a: 10, z: 3 });
+    localStorage.removeItem('kovan-live-order');
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'kovan-live-order', newValue: null })));
+    await waitFor(() => expect(rows().map((cells) => cells[3])).toEqual(['Sold out', '2', '2']));
+  });
+
+  it('has Polish words', async () => {
+    await open();
+    await priced(1);
+    type('KN-1', '9');
+    act(() => setLang('pl'));
+    await press('Dodaj do koszyka');
+    await screen.findByText('Nic nie dodano');
+    screen.getByText('Na stanie jest tylko 5.');
+    screen.getByText('Produkty z podaną ilością: 1.');
   });
 });
 

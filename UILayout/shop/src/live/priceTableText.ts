@@ -23,6 +23,24 @@ const en = {
   waiting: 'Loading',
   pricesLoading: 'Loading the prices of the company…',
   rows: (n: number) => `Rows in the table: ${n}`,
+
+  quantity: 'Quantity',
+  quantityOf: (name: string) => `Quantity: ${name}`,
+  chosen: (n: number) => `Products with a quantity: ${n}.`,
+  away: (n: number) => `Not in the table now: ${n}.`,
+  add: 'Add to cart',
+  clear: 'Clear the quantities',
+  added: (n: number) => `Products added to the cart: ${n}`,
+  addedNone: 'Nothing was added',
+  refused: (n: number) => `Not added: ${n}. Their quantities stay, so you can change them.`,
+  short: (left: number, held: number) => (held === 0 ? `Only ${left} in stock.` : left === 0 ? `Your cart already holds ${held}, and there are no more in stock.` : `Your cart already holds ${held}, and only ${left} more are in stock.`),
+  tooMany: (most: number, left: number) => `One cart takes at most ${most} pieces of a product. You can add ${left}.`,
+  why: {
+    quantity: 'Write a whole number above zero.',
+    noPrice: 'Its price for the company is not known now.',
+    noVat: 'It cannot be ordered for a company: its VAT rate is not known.',
+    soldOut: 'It is sold out.',
+  },
 };
 
 const pl: typeof en = {
@@ -50,6 +68,24 @@ const pl: typeof en = {
   waiting: 'Wczytywanie',
   pricesLoading: 'Wczytujemy ceny firmy…',
   rows: (n: number) => `Wiersze w tabeli: ${n}`,
+
+  quantity: 'Ilość',
+  quantityOf: (name: string) => `Ilość: ${name}`,
+  chosen: (n: number) => `Produkty z podaną ilością: ${n}.`,
+  away: (n: number) => `Teraz poza tabelą: ${n}.`,
+  add: 'Dodaj do koszyka',
+  clear: 'Wyczyść ilości',
+  added: (n: number) => `Produkty dodane do koszyka: ${n}`,
+  addedNone: 'Nic nie dodano',
+  refused: (n: number) => `Nie dodano: ${n}. Ich ilości zostają, możesz je zmienić.`,
+  short: (left: number, held: number) => (held === 0 ? `Na stanie jest tylko ${left}.` : left === 0 ? `W koszyku jest już ${held}, a więcej nie ma na stanie.` : `W koszyku jest już ${held}, a na stanie jeszcze tylko ${left}.`),
+  tooMany: (most: number, left: number) => `Jeden koszyk mieści najwyżej ${most} sztuk produktu. Możesz dodać ${left}.`,
+  why: {
+    quantity: 'Wpisz liczbę całkowitą większą od zera.',
+    noPrice: 'Jego cena dla firmy nie jest teraz znana.',
+    noVat: 'Nie można go zamówić na firmę: stawka VAT nie jest znana.',
+    soldOut: 'Jest wyprzedany.',
+  },
 };
 
 export const priceTableText = { en, pl };

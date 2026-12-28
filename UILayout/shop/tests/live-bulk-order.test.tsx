@@ -94,7 +94,7 @@ class Shop {
       return this.codesDown ? refuse(this.codesDown) : json(codes.map((code) => ({ products: this.fits(code).map(this.product) })));
     }
     if (url === '/store/families/cards') {
-      return this.cardsDown ? refuse(503) : json((body.product_ids as string[]).map((id) => ({ product_ids: [id], card: { id: `f-${id}`, name: id, image: { path: `/media/${id}.webp` } } })));
+      return this.cardsDown ? refuse(503) : json((body.product_ids as string[]).map((id) => ({ product_ids: [id], card: { id: `f-${id}`, source: 'erp', name: id, image: { path: `/media/${id}.webp` } } })));
     }
     if (url === '/store/company/quote') {
       await this.beforeQuote?.(body.company_id as string);
@@ -253,6 +253,38 @@ describe('ordering from a list', () => {
     await screen.findByText('This shop cannot find products by code now');
     expect(states()).toEqual(['Not checked']);
     expect(addButton().disabled).toBe(true);
+  });
+
+  it('keeps the parts of a long list that were checked when a later one fails or the text changes', async () => {
+    const codes = Array.from({ length: 120 }, (_, n) => `X-${n}`);
+    const list = codes.map((code) => `${code} 1`).join('\n');
+    const sizes = () => shop.made(CODES).map((body) => (body.codes as string[]).length);
+    shop.beforeCodes = (part) => void (shop.codesDown = part.includes('X-50') ? 503 : undefined);
+    await open();
+    await paste(list);
+    await screen.findByText('The codes could not be checked', undefined, { timeout: 4000 });
+    expect(states().filter((state) => state!.startsWith('Unknown code'))).toHaveLength(50);
+    let answer = () => {};
+    shop.codesDown = undefined;
+    shop.beforeCodes = (part) => (part.includes('X-100') ? new Promise<void>((done) => (answer = done)) : undefined);
+    await press('Try again');
+    await waitFor(() => expect(sizes()).toEqual([50, 50, 50, 20]));
+    shop.beforeCodes = undefined;
+    await paste(`${list}\nX-120 1`);
+    await waitFor(() => expect(sizes()).toEqual([50, 50, 50, 20, 21]), { timeout: 4000 });
+    await act(async () => answer());
+    await waitFor(() => expect(states().filter((state) => state!.startsWith('Unknown code'))).toHaveLength(121));
+  }, 20_000);
+
+  it('keeps the focus on the page when the list is cleared', async () => {
+    await open();
+    await paste('KN-1 1');
+    const clear = screen.getByRole('button', { name: 'Clear the list' });
+    clear.focus();
+    fireEvent.click(clear);
+    expect((await box()).value).toBe('');
+    expect(document.activeElement!.contains(screen.getByRole('heading', { name: 'This list' }))).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it('keeps the states of the lines without a quote, and asks for it again', async () => {

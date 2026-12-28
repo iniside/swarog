@@ -39,7 +39,8 @@ export function CompanyOrderState({ state }: { state: CompanyOrder['state'] }) {
   return <Badge tone={orderTone(order, false)}>{stateName(x, order, false)}</Badge>;
 }
 
-export function CompanyOrders({ company, people }: { company: Membership; people: PeopleRead }) {
+/** `at` is told where the list stands, for a way to it. */
+export function CompanyOrders({ company, people, at }: { company: Membership; people: PeopleRead; at: (section: HTMLElement | null) => void }) {
   const x = useText(companyOrdersText);
   const { userId } = useAccount();
   const makerOf = useMaker(people);
@@ -62,7 +63,7 @@ export function CompanyOrders({ company, people }: { company: Membership; people
   const pages = useOrderPages(load);
   if (problem === 'absent' && !pages.shown) return null;
   return (
-    <section aria-label={x.orders} className="flex flex-col gap-4">
+    <section ref={at} tabIndex={-1} aria-label={x.orders} className="focus-ring flex flex-col gap-4 rounded-skin">
       <div className="flex flex-col gap-1">
         <h2 className="type-heading">{x.orders}</h2>
         <p className="text-muted">{x.lead}</p>

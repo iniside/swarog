@@ -68,7 +68,15 @@ function BulkOrder({ company }: { company: Company }) {
           {list.heading !== undefined && <p className="break-all type-small text-muted">{x.heading(list.heading)}</p>}
           {list.over > 0 && <p className="type-small text-warning">{x.over(MAX_LIST_LINES, list.over)}</p>}
           <p className="type-small text-muted">{x.cartTakes(MAX_LINES)}</p>
-          <Button variant="ghost" size="sm" disabled={text === ''} onClick={() => write('')}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={text === ''}
+            onClick={() => {
+              told.current?.focus();
+              write('');
+            }}
+          >
             {x.clear}
           </Button>
         </div>

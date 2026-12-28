@@ -4,11 +4,12 @@ import { useAccount } from './account/session';
 import { checkList, lookUpCodes, quoteLines, readList, wantedLines, withoutAdded } from './bulkList';
 import type { Choices, Matches } from './bulkList';
 import { addMany, codeOf, useCart } from './cart';
-import { familyCards } from './catalog';
+import { MAX_ASKED_CODES } from './catalog';
 import { problemOf, quoteForCompany } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
 import { readWithOwnHold, useHolder } from './ownHold';
 import type { CartPrice, Obstacle } from './quote';
+import { usePictures } from './usePictures';
 
 /** The least time between the last change and what is asked about it. */
 const LOOKUP_DELAY_MS = 400;
@@ -37,7 +38,9 @@ export function useBulkList(companyId: string) {
   const [tick, setTick] = useState(0);
   /** The codes were looked up again because the quote did not agree with them; once, so the two cannot go round. */
   const rechecked = useRef(false);
-  const pictures = useRef(new Map<string, string | undefined>());
+  /** The text whose codes were last asked for: only a newer one waits for the typing to stop. */
+  const asked = useRef('');
+  const pictures = usePictures();
 
   // The stock was read with what this customer's own order holds.
   const matches = found.holder === holder ? found.matches : NONE;
@@ -54,7 +57,9 @@ export function useBulkList(companyId: string) {
     let wanted = true;
     setLookup('going');
     const timer = setTimeout(() => {
-      readWithOwnHold(() => lookUpCodes(JSON.parse(missing) as string[], () => wanted)).then(
+      asked.current = text;
+      // One part at a time: what it answers makes `missing` shorter, which asks for the next one and stays if that fails.
+      readWithOwnHold(() => lookUpCodes((JSON.parse(missing) as string[]).slice(0, MAX_ASKED_CODES), () => wanted)).then(
         ({ value, held }) => {
           if (!wanted || value.kind === 'stopped') return;
           if (value.kind === 'unsupported') {
@@ -66,7 +71,7 @@ export function useBulkList(companyId: string) {
         },
         () => wanted && setLookup('failed'),
       );
-    }, LOOKUP_DELAY_MS);
+    }, asked.current === text ? 0 : LOOKUP_DELAY_MS);
     return () => {
       wanted = false;
       clearTimeout(timer);
@@ -84,7 +89,7 @@ export function useBulkList(companyId: string) {
     let live = true;
     const settle = (answer: Omit<Quoted, 'key'>) => setQuoted({ key, ...answer });
     const timer = setTimeout(() => {
-      void readPictures(lines.map((line) => line.product_id));
+      void pictures.read(lines.map((line) => line.product_id));
       quoteForCompany(companyId, lines, currency!, undefined, userId).then(
         (answer) => {
           if (!live) return;
@@ -107,18 +112,6 @@ export function useBulkList(companyId: string) {
     };
     // The lines and their currency are in `key`.
   }, [key, idle, companyId, userId]);
-
-  /** A picture that was not read is left out: the line goes into the cart without it. */
-  async function readPictures(productIds: string[]) {
-    const wanted = productIds.filter((id) => !pictures.current.has(id));
-    if (wanted.length === 0) return;
-    for (const id of wanted) pictures.current.set(id, undefined);
-    try {
-      for (const { productIds: ids, card } of await familyCards(wanted)) for (const id of ids) pictures.current.set(id, card.image?.path);
-    } catch {
-      for (const id of wanted) pictures.current.delete(id);
-    }
-  }
 
   const quote = !idle && quoted?.key === key ? quoted : undefined;
   const addable = !idle && !quote?.obstacle?.productIds.length;
@@ -148,8 +141,7 @@ export function useBulkList(companyId: string) {
     /** Puts the ready lines into the cart and leaves the others in the text; answers how many products went in and how many the cart refused. */
     add(): { added: number; refused: number } {
       if (!addable) return { added: 0, refused: 0 };
-      const own = new Set(useCart.getState().lines.flatMap((line) => (line.image === undefined ? [] : [line.productId])));
-      const { added, refused } = addMany(wantedLines(checked, (id) => (own.has(id) ? undefined : pictures.current.get(id))));
+      const { added, refused } = addMany(wantedLines(checked, pictures.of));
       setText(withoutAdded(text, checked, added));
       return { added: added.length, refused: refused.length };
     },
