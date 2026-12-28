@@ -8,6 +8,7 @@ import type { LocalText } from './catalog';
 import { connect } from './client';
 import { vatOf } from './quote';
 import type { SetSaving } from './quote';
+import type { Page } from './useOrderPages';
 
 const STATES = ['pending', 'paid', 'fulfilled', 'refunded', 'chargeback', 'cancelled'] as const;
 export type OrderState = (typeof STATES)[number];
@@ -105,19 +106,24 @@ export interface PaymentOption {
 const fields = (value: unknown) => (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
 
 const list = (value: unknown) => (Array.isArray(value) ? value.map(fields) : []);
-const amount = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : undefined);
-const time = (value: unknown) => {
+export const amount = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : undefined);
+export const time = (value: unknown) => {
   const at = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(at) ? at : undefined;
 };
+
+export const orderState = (word: unknown) => STATES.find((name) => name === word);
+
+export const orderLines = (value: unknown): LiveOrder['lines'] =>
+  list(value).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total) }));
 
 /** An answer that is no order leaves open what happened, as no answer does. `now` is the server's time of the answer. */
 function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const body = fields(value);
   const { id, number, state, currency, total, payable_until: until } = body;
-  const known = STATES.find((name) => name === state);
+  const known = orderState(state);
   if (typeof id !== 'string' || id === '' || !known || typeof currency !== 'string' || !Number.isSafeInteger(total)) throw new Refused(0);
-  const lines = list(body.lines).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total) }));
+  const lines = orderLines(body.lines);
   const sets = list(body.sets).flatMap((set) => {
     const percent = amount(set.percent);
     const takenOff = amount(set.taken_off);
@@ -199,10 +205,12 @@ export async function getOrder(id: string, as?: string): Promise<LiveOrder | und
 const ORDERS_PER_PAGE = 10;
 
 /** The user's orders, one page, newest first; an empty `next` says there is no other. */
-export async function listOrders(cursor: string, as: string): Promise<{ orders: LiveOrder[]; next: string }> {
-  const { items, next_cursor: next } = fields(await send('POST', '/store/orders/list', { cursor, limit: ORDERS_PER_PAGE }, as));
+export const listOrders = (cursor: string, as: string) => orderPage('/store/orders/list', cursor, as, (item) => toOrder(item));
+
+export async function orderPage<T>(route: string, cursor: string, as: string, read: (item: unknown) => T): Promise<Page<T>> {
+  const { items, next_cursor: next } = fields(await send('POST', route, { cursor, limit: ORDERS_PER_PAGE }, as));
   if (!Array.isArray(items) || typeof next !== 'string') throw new Refused(0);
-  return { orders: items.map((item) => toOrder(item)), next };
+  return { orders: items.map(read), next };
 }
 
 export const cancelOrder = (id: string, as: string) => send('POST', `${path(id)}/cancel`, {}, as);

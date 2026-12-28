@@ -7,7 +7,8 @@ import { send, statusOf } from './account/api';
 import { session, useAccount } from './account/session';
 import type { AccountState } from './account/session';
 import { loadCompanies, useBuying } from './company';
-import { amount, fields, malformed, present } from './quote';
+import { fields, malformed, readLimit } from './quote';
+import type { OrderLimit } from './quote';
 
 export const ROLES = ['manager', 'buyer', 'accountant'] as const;
 export type CompanyRole = (typeof ROLES)[number];
@@ -20,12 +21,6 @@ export const oversees = (role: CompanyRole) => role === 'manager' || role === 'a
 export const buys = (role: CompanyRole) => role !== 'accountant';
 /** Has a limit when a manager set one. */
 export const canHaveLimit = (role: CompanyRole) => role === 'buyer';
-
-/** The most one order may come to: net, with the delivery, in minor units. */
-export interface OrderLimit {
-  amount: number;
-  currency: string;
-}
 
 export interface Membership {
   id: string;
@@ -52,13 +47,6 @@ export function readRole(value: unknown): CompanyRole {
   const role = ROLES.find((one) => one === value);
   if (!role) throw malformed();
   return role;
-}
-
-export function readLimit(value: unknown): OrderLimit | undefined {
-  if (!present(value)) return undefined;
-  const limit = fields(value);
-  if (typeof limit.currency !== 'string') throw malformed();
-  return { amount: amount(limit.amount), currency: limit.currency };
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -113,7 +101,10 @@ export function wantMemberships() {
   if (read === 'idle' || read === 'failed') void loadMemberships();
 }
 
-export const isIn = (companyId: string) => useStored.getState().items.some(({ id }) => id === companyId);
+/** As last answered. */
+export const membershipOf = (companyId: string) => useStored.getState().items.find(({ id }) => id === companyId);
+
+export const isIn = (companyId: string) => membershipOf(companyId) !== undefined;
 
 function follow({ status, userId }: AccountState) {
   const { owner } = useStored.getState();

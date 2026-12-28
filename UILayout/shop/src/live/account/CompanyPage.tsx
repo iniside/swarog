@@ -9,8 +9,11 @@ import { useI18n, useText } from '../../i18n/core';
 import { useCompany } from '../company';
 import { canHaveLimit, loadMemberships, oversees, useMemberships } from '../memberships';
 import type { Membership } from '../memberships';
+import { usePeople } from '../people';
 import { peopleText } from '../peopleText';
+import { CompanyOrders } from './CompanyOrders';
 import { CompanyPeople } from './CompanyPeople';
+import { useAccount } from './session';
 
 /** What a press did, or why it did nothing. */
 export interface Notice {
@@ -68,7 +71,19 @@ export function CompanyPage() {
         />
       )}
       {company && <Details company={company} />}
-      {company && oversees(company.role) && <CompanyPeople key={company.id} company={company} say={setNotice} />}
+      {company && oversees(company.role) && <Overseen key={company.id} company={company} say={setNotice} />}
+    </>
+  );
+}
+
+/** One read of the people serves their list and the makers of the orders, so both follow a change. */
+function Overseen({ company, say }: { company: Membership; say: (notice?: Notice) => void }) {
+  const { userId } = useAccount();
+  const people = usePeople(company.id, userId, company.role);
+  return (
+    <>
+      <CompanyPeople company={company} list={people} say={say} />
+      <CompanyOrders company={company} people={people} />
     </>
   );
 }

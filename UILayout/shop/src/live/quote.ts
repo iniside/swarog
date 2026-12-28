@@ -75,6 +75,14 @@ export interface Obstacle {
   reason: string;
   productIds: string[];
   delivery: boolean;
+  /** The buyer's, with `company_over_limit`. */
+  limit?: OrderLimit;
+}
+
+/** The most one order for a company may come to: net, with the delivery, in minor units. */
+export interface OrderLimit {
+  amount: number;
+  currency: string;
 }
 
 /** Joins the pieces with those of the same set price. */
@@ -128,6 +136,13 @@ export const malformed = () => new ApiError('Unavailable', 'The shop answered wi
 export function amount(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) throw malformed();
   return value as number;
+}
+
+export function readLimit(value: unknown): OrderLimit | undefined {
+  if (!present(value)) return undefined;
+  const limit = fields(value);
+  if (typeof limit.currency !== 'string') throw malformed();
+  return { amount: amount(limit.amount), currency: limit.currency };
 }
 
 /** The VAT breakdown only adds to a price: one this page cannot read is left out and the price stands. */

@@ -30,9 +30,14 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const alert = useRef<HTMLDivElement>(null);
+  /** The field the last refusal is about. */
+  const refusedField = useRef<string>(undefined);
 
+  // After the render that enables the fields again: a disabled one takes no focus.
   useEffect(() => {
-    if (attempt > 0) alert.current?.focus();
+    if (attempt === 0) return;
+    if (refusedField.current) document.getElementById(refusedField.current)?.focus();
+    else alert.current?.focus();
   }, [attempt]);
 
   async function submit(event: FormEvent) {
@@ -52,11 +57,9 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
     } catch (error) {
       setStatus(statusOf(error));
       const about = refused(statusOf(error), error instanceof Refused ? error.reason : '') ?? {};
-      const wrong = Object.keys(about).find((id) => about[id]);
-      if (wrong) {
-        setErrors(about);
-        document.getElementById(wrong)?.focus();
-      } else setAttempt((n) => n + 1);
+      refusedField.current = Object.keys(about).find((id) => about[id]);
+      if (refusedField.current) setErrors(about);
+      setAttempt((n) => n + 1);
       return;
     } finally {
       setBusy(false);

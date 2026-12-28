@@ -24,6 +24,8 @@ class Shop {
   membershipsDown?: number;
   peopleDown?: number;
   changeDown?: number;
+  /** A change is answered when this settles. */
+  changeHeld?: Promise<void>;
   /** The next change is carried out and its answer is lost. */
   lose = false;
   currencies = ['EUR'];
@@ -76,6 +78,7 @@ class Shop {
     if (id && userId) {
       const body = init.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : {};
       this.changes.push({ route: `${method} ${url}`, body });
+      await this.changeHeld;
       const answer = this.change(method, id, userId, what, body);
       if (this.lose) {
         this.lose = false;
@@ -352,6 +355,64 @@ describe('a change by a manager', () => {
     if (role === 'buyer') expect(screen.queryByText('Cyd')).toBeNull();
     // The choice in the header follows.
     await waitFor(() => expect(screen.queryByLabelText('You buy') === null).toBe(role === 'accountant'));
+  });
+
+  it('offers no more changes to one refused as no manager, also when their role cannot be read again', async () => {
+    await open();
+    await start('Remove from the company: Cyd');
+    shop.people.acme![0]!.role = 'accountant';
+    shop.membershipsDown = 503;
+    await inDialog('Remove');
+    await screen.findByText('You are not a manager of this company any more.');
+    await closed();
+    expect(screen.queryByRole('button', { name: /^(Change|Remove)/ })).toBeNull();
+    await row('Cyd');
+  });
+
+  it('takes the focus to a name the shop refused', async () => {
+    await open();
+    await start('Change the name: Bob');
+    type('Name in the company', 'Lee');
+    shop.changeDown = 400;
+    await inDialog('Save');
+    await screen.findByText('The shop did not take this name. Leave out unusual characters.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Name in the company'));
+    shop.changeDown = undefined;
+    await inDialog('Save');
+    await screen.findByText('The name is saved: Lee.');
+  });
+
+  it.each([
+    [400, 'The shop did not take this change. Check it and try again.'],
+    [429, 'Too many attempts. Wait a moment and try again.'],
+    [503, 'The shop did not answer. Try again.'],
+  ])('answered with %i says so, changes nothing and may be sent again', async (status, words) => {
+    await open();
+    await start('Remove from the company: Cyd');
+    shop.changeDown = status;
+    await inDialog('Remove');
+    const said = await screen.findByText(words);
+    screen.getByText('Nothing was changed');
+    expect(document.activeElement!.contains(said)).toBe(true);
+    shop.changeDown = undefined;
+    await inDialog('Remove');
+    await screen.findByText('Cyd is no longer in Acme.');
+  });
+
+  it('is sent once however often it is pressed, and stays open until it is answered', async () => {
+    let answer = () => {};
+    shop.changeHeld = new Promise<void>((done) => (answer = done));
+    await open();
+    await start('Remove from the company: Cyd');
+    await inDialog('Remove');
+    const form = document.getElementById('person-form')!;
+    await act(async () => void fireEvent.submit(form));
+    await inDialog('Cancel');
+    screen.getByRole('dialog');
+    expect(shop.changes).toHaveLength(1);
+    await act(async () => answer());
+    await screen.findByText('Cyd is no longer in Acme.');
+    expect(shop.changes).toHaveLength(1);
   });
 
   it('ends with the company for a manager who was removed', async () => {

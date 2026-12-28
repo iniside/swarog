@@ -17,9 +17,9 @@ import { lockerWord } from '../lockers';
 import type { LockerWord } from '../lockers';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, setOrderAddress, startCheckout } from '../orders';
 import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
-import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED } from '../companyPrices';
+import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED, limitIn } from '../companyPrices';
 import { refusalWord } from '../quote';
-import type { CartPrice } from '../quote';
+import type { CartPrice, OrderLimit } from '../quote';
 import { companyIgnored, forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, dropStreet, setDraft, useDraft } from './draft';
@@ -47,7 +47,8 @@ export interface Shown {
   companyId?: string;
 }
 
-type Refusal = { kind: 'refused'; word?: string };
+/** `limit` is the buyer's when the order for a company is over it. */
+type Refusal = { kind: 'refused'; word?: string; limit?: OrderLimit };
 
 export type Outcome =
   /** To the provider's page. */
@@ -245,7 +246,7 @@ async function checkout(attempt: Attempt, total: number): Promise<LiveOrder | Re
     }
     if (![400, 404, 409].includes(error.status)) throw error;
     forgetAttempt();
-    return { kind: 'refused', word };
+    return { kind: 'refused', word, limit: limitIn(error.reason) };
   }
 }
 

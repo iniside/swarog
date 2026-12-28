@@ -2,12 +2,19 @@
 import { Refused, send } from './account/api';
 import { loadCompanies } from './company';
 import type { OrderLine } from './orders';
-import { amount, fields, malformed, present, refusalWord, vatOf } from './quote';
-import type { CartAnswer } from './quote';
+import { amount, fields, malformed, present, readLimit, refusalWord, vatOf } from './quote';
+import type { CartAnswer, OrderLimit } from './quote';
 
 /** The fixed words of `api/store`. */
 export const COMPANY_NOT_ALLOWED = 'company_not_allowed';
 export const COMPANY_NO_ANSWER = 'company_no_answer';
+export const COMPANY_OVER_LIMIT = 'company_over_limit';
+
+/** The limit a checkout was refused for, from the refusal's message. */
+export function limitIn(message: string): OrderLimit | undefined {
+  const [, minor, currency] = /^company_over_limit: (\d+) ([A-Z]{3}): /.exec(message) ?? [];
+  return currency !== undefined && Number.isSafeInteger(Number(minor)) ? { amount: Number(minor), currency } : undefined;
+}
 
 /** Why there are no prices of the company; `unsupported` is a server or a key that does not have the call. */
 export type CompanyProblem = 'notAllowed' | 'noAnswer' | 'unsupported' | 'failed';
@@ -67,6 +74,7 @@ export async function quoteForCompany(companyId: string, lines: (OrderLine & { p
         reason: String(obstacle.reason),
         productIds: (Array.isArray(obstacle.lines) ? obstacle.lines : []).flatMap((at) => lines[at as number]?.product_id ?? []),
         delivery: obstacle.delivery === true,
+        limit: readLimit(obstacle.limit),
       },
     }),
     price: {

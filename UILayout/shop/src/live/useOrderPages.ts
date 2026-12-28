@@ -1,11 +1,15 @@
-/** The customer's orders, read page by page. */
+/** Orders read page by page, newest first. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listOrders } from './orders';
-import type { LiveOrder } from './orders';
 
-export interface MyOrders {
+export interface Page<T> {
+  orders: T[];
+  /** The cursor of the next page; empty on the last one. */
+  next: string;
+}
+
+export interface OrderPages<T> {
   /** Absent until the first page is read. */
-  shown?: { orders: LiveOrder[]; next: string };
+  shown?: Page<T>;
   /** The first page was not read. */
   failed: boolean;
   more: 'idle' | 'loading' | 'error';
@@ -13,10 +17,11 @@ export interface MyOrders {
   retry: () => void;
 }
 
-export function useMyOrders(userId: string): MyOrders {
-  const [shown, setShown] = useState<MyOrders['shown']>();
+/** The list starts over whenever `load` is another function. */
+export function useOrderPages<T extends { id: string }>(load: (cursor: string) => Promise<Page<T>>): OrderPages<T> {
+  const [shown, setShown] = useState<Page<T>>();
   const [failed, setFailed] = useState(false);
-  const [more, setMore] = useState<MyOrders['more']>('idle');
+  const [more, setMore] = useState<OrderPages<T>['more']>('idle');
   const [round, setRound] = useState(0);
   const busy = useRef(false);
   /** Grows when the list starts over or is left: an older answer is dropped. */
@@ -27,14 +32,14 @@ export function useMyOrders(userId: string): MyOrders {
     busy.current = false;
     setFailed(false);
     setMore('idle');
-    listOrders('', userId).then(
+    load('').then(
       (page) => turn.current === mine && setShown(page),
       () => turn.current === mine && setFailed(true),
     );
     return () => {
       turn.current += 1;
     };
-  }, [userId, round]);
+  }, [load, round]);
 
   const retry = useCallback(() => setRound((n) => n + 1), []);
   const loadMore = () => {
@@ -43,7 +48,7 @@ export function useMyOrders(userId: string): MyOrders {
     const cursor = shown.next;
     busy.current = true;
     setMore('loading');
-    listOrders(cursor, userId).then(
+    load(cursor).then(
       (page) => {
         if (turn.current !== mine) return;
         busy.current = false;

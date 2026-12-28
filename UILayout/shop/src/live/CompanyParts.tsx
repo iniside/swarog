@@ -8,9 +8,10 @@ import { useI18n, useText } from '../i18n/core';
 import { useAsync } from '../lib/useAsync';
 import { useAccount } from './account/session';
 import { chooseCompany, loadCompanies, useBuying, useCompany } from './company';
-import { companyPrice, problemOf } from './companyPrices';
+import { COMPANY_OVER_LIMIT, companyPrice, problemOf } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
 import { companyText } from './companyText';
+import type { CartPrice, OrderLimit } from './quote';
 import type { Pricing } from './useCartPricing';
 import { lineName } from './useCartRows';
 import type { CartRows } from './useCartRows';
@@ -22,6 +23,18 @@ export function useNetGross(currency: string | undefined) {
   return (net: number | undefined, gross: number) => {
     const named = x.gross(moneyIn(gross, currency!));
     return net === undefined ? named : `${x.net(moneyIn(net, currency!))} (${named})`;
+  };
+}
+
+/** The limit of the buyer, what `price` comes to beside it, and what they can do. */
+export function useOverLimit() {
+  const x = useText(companyText);
+  const { moneyIn } = useI18n();
+  return (limit: OrderLimit, price: CartPrice | undefined) => {
+    const known = x.limitIs(moneyIn(limit.amount, limit.currency));
+    if (price && price.currency !== limit.currency) return [known, x.otherCurrency(price.currency), x.limitWaysCurrency].join(' ');
+    const net = price?.company?.net;
+    return [known, net !== undefined && (price!.delivery === undefined ? x.comesToBare : x.comesTo)(moneyIn(net, price!.currency)), x.limitWays].filter(Boolean).join(' ');
   };
 }
 
@@ -140,6 +153,7 @@ function Problem({ problem, retry }: { problem: CompanyProblem; retry: () => voi
 export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing; cart: CartRows; refocus: () => void }) {
   const x = useText(companyText);
   const { lang } = useI18n();
+  const overLimit = useOverLimit();
   const { problem, obstacle } = pricing;
   if (problem) {
     return (
@@ -153,6 +167,28 @@ export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing
     );
   }
   if (!obstacle) return null;
+  if (obstacle.reason === COMPANY_OVER_LIMIT) {
+    return (
+      <Banner
+        tone="warning"
+        title={x.overLimit}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              refocus();
+              pricing.again();
+            }}
+          >
+            {x.checkAgain}
+          </Button>
+        }
+      >
+        {obstacle.limit ? overLimit(obstacle.limit, pricing.price) : x.refused.company_over_limit}
+      </Banner>
+    );
+  }
   const names = cart.rows.filter((row) => obstacle.productIds.includes(row.line.productId)).map((row) => lineName(row.line, lang));
   const known = obstacle.reason === 'company_vat_unknown';
   return (

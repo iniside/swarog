@@ -8,7 +8,7 @@ import { useAsync } from '../../lib/useAsync';
 import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
 import { dropCode } from '../cart';
-import { useNetGross } from '../CompanyParts';
+import { useNetGross, useOverLimit } from '../CompanyParts';
 import { companyText } from '../companyText';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
@@ -16,6 +16,7 @@ import { localized } from '../family';
 import type { LockerWord } from '../lockers';
 import { getShipment, listPaymentProviders, lockerOf } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
+import type { CartPrice, OrderLimit } from '../quote';
 import { inSetNotes, loweredNotes, setText } from '../setText';
 import { pieceOf } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
@@ -35,7 +36,7 @@ import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; forCompany?: boolean };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; forCompany?: boolean; limit?: OrderLimit; price?: CartPrice };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -98,6 +99,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const currency = price?.currency ?? cart.currency!;
   const money = (minor: number) => moneyIn(minor, currency);
   const both = useNetGross(currency);
+  const overLimit = useOverLimit();
   const navigate = useNavigate();
   const { status, userId } = useAccount();
   const { attempt } = useAttempt();
@@ -190,7 +192,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       return;
     }
     const word = outcome.kind === 'refused' ? outcome.word : undefined;
-    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, forCompany: companyId !== undefined, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
+    setTold({ kind: outcome.kind === 'methodRefused' ? outcome.word : outcome.kind, total: money(total), code, word, forCompany: companyId !== undefined, limit: outcome.kind === 'refused' ? outcome.limit : undefined, price, namesEarlier: outcome.kind === 'methodRefused' && outcome.namesEarlier });
     if (outcome.kind === 'refused') {
       if (word === CODE_ALREADY_USED && code !== undefined) dropCode(code);
       cart.check.again();
@@ -232,7 +234,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     ...p.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
-  const companyWord = told?.forCompany ? Object.entries(y.refused).find(([name]) => name === told.word)?.[1] : undefined;
+  const companyWord = told?.limit ? overLimit(told.limit, told.price) : told?.forCompany ? Object.entries(y.refused).find(([name]) => name === told.word)?.[1] : undefined;
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
     <Button
       variant="secondary"
@@ -378,6 +380,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
               {companyId === undefined ? x.total : y.toPay}: <span className="tabular-nums">{money(total)}</span>
             </p>
           )}
+          {companyId !== undefined && <p className="max-w-prose type-small text-muted">{y.seenBy}</p>}
           <Button size="lg" loading={busy} disabled={!busy && !(ready && priced && delivery !== undefined && options.length > 0)} onClick={() => void press()}>
             {x.order}
           </Button>

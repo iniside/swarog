@@ -8,6 +8,7 @@ import { useI18n, useText } from '../i18n/core';
 import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
 import { cartText } from './cartText';
 import { BuyingFor, CompanyCartNotice, useNetGross } from './CompanyParts';
+import { COMPANY_OVER_LIMIT } from './companyPrices';
 import { companyText } from './companyText';
 import { checkoutText } from './checkout/text';
 import { useDraft } from './checkout/draft';
@@ -208,7 +209,7 @@ export function CartPage() {
                   ) : (
                     <CodePanel pricing={pricing} currency={currency} />
                   )}
-                  {blocked || (obstacle && obstacle.productIds.length > 0) ? (
+                  {blocked || (obstacle && (obstacle.productIds.length > 0 || obstacle.reason === COMPANY_OVER_LIMIT)) ? (
                     <div className="flex flex-col gap-2">
                       <p id="cart-blocked" className="type-small text-warning">
                         {blocked ? x.blocked : y.blocked}

@@ -37,6 +37,8 @@ class Shop {
   refuseCheckout?: () => Response;
   /** Products without a known VAT rate. */
   noVat = new Set<string>();
+  /** The most one order of the buyer may come to, net. */
+  limit?: { amount: number; currency: string };
   /** The checkout passes over the company, as an older version does. */
   older = false;
   loseCheckout = false;
@@ -70,10 +72,13 @@ class Shop {
     };
   }
 
+  private isOver = (total: number) => this.limit !== undefined && (this.limit.currency !== 'EUR' || netOf(total) > this.limit.amount);
+
   private quote({ company_id: companyId, lines, delivery_method: method }: { company_id: string; lines: Lines; delivery_method?: string }) {
     const products = this.sum(lines, companyId);
     const delivery = method === undefined ? undefined : 1500;
     const total = products + (delivery ?? 0);
+    const over = this.isOver(total);
     const unknown = lines.flatMap((l, at) => (this.noVat.has(l.product_id) ? [at] : []));
     return json({
       currency: 'EUR',
@@ -85,7 +90,7 @@ class Shop {
       products_total: products,
       ...(delivery !== undefined && { delivery, delivery_net: netOf(delivery) }),
       total,
-      ...(unknown.length ? { obstacle: { reason: 'company_vat_unknown', lines: unknown, delivery: false } } : { vat: { net: netOf(total), vat: total - netOf(total), gross: total, rates: [] } }),
+      ...(unknown.length ? { obstacle: { reason: 'company_vat_unknown', lines: unknown, delivery: false } } : { ...(over && { obstacle: { reason: 'company_over_limit', lines: [], delivery: false, limit: this.limit } }), vat: { net: netOf(total), vat: total - netOf(total), gross: total, rates: [] } }),
     });
   }
 
@@ -98,6 +103,7 @@ class Shop {
     if (!order) {
       if (body.company_id !== undefined && this.refuseCheckout) return this.refuseCheckout();
       if (companyId !== undefined && !this.allowed(companyId)) return word('company_not_allowed', 403);
+      if (companyId !== undefined && this.isOver(this.sum(lines, companyId) + 1500)) return word(`company_over_limit: ${this.limit!.amount} ${this.limit!.currency}`, 409);
       if (!this.older && shown !== this.sum(lines, companyId) + 1500) return word('total_changed', 409);
       order = { id: `o${this.orders.length + 1}`, key, asked, lines, companyId, state: 'pending' };
       this.orders.push(order);
@@ -414,6 +420,87 @@ describe('the prices of a company', () => {
     await main().findByText(/The VAT rate of these products is not known: Knife b\./);
     expect((await orderButton()).disabled).toBe(true);
   });
+});
+
+describe('the limit of a buyer', () => {
+  const blocked = async (name: string) => expect((await main().findByRole<HTMLButtonElement>('button', { name })).disabled).toBe(true);
+
+  it('is not spoken of by an order that comes to exactly it', async () => {
+    shop.limit = { amount: netOf(2400), currency: 'EUR' };
+    await review();
+    expect(main().queryByText('This is over your limit')).toBeNull();
+    await press();
+    await gone();
+  });
+
+  it('stops the cart and says what it comes to, until the limit is raised', async () => {
+    shop.limit = { amount: 700, currency: 'EUR' };
+    await signedIn();
+    app.chooseCompany('c1');
+    open('/cart');
+    await main().findByText(/^Your limit for one order is €7\.00 net, with delivery\. Without delivery this cart comes to €7\.32 net\. Order less, ask a manager/);
+    await blocked('Go to checkout');
+    act(() => app.useSettings.setState({ lang: 'pl' }));
+    await main().findByText(/Twój limit na jedno zamówienie to 7,00\s€ netto, z dostawą\. Bez dostawy ten koszyk wynosi 7,32\s€ netto\./);
+    act(() => app.useSettings.setState({ lang: 'en' }));
+    shop.limit = undefined;
+    await click('Check again');
+    await main().findByRole('link', { name: 'Go to checkout' });
+    expect(main().queryByText('This is over your limit')).toBeNull();
+  });
+
+  it('crossed by the delivery alone lets the cart go on and stops the order', async () => {
+    shop.limit = { amount: 1950, currency: 'EUR' };
+    await signedIn();
+    app.chooseCompany('c1');
+    const router = open('/cart');
+    await sums('Sum of products, gross€9.00');
+    await main().findByRole('link', { name: 'Go to checkout' });
+    await act(() => router.navigate('/checkout/review'));
+    await main().findByText(/^Your limit for one order is €19\.50 net, with delivery\. This order comes to €19\.51 net\./);
+    await blocked('Order with obligation to pay');
+  });
+
+  it('in another currency than the cart says so', async () => {
+    shop.limit = { amount: 100000, currency: 'PLN' };
+    await signedIn();
+    app.chooseCompany('c1');
+    open('/cart');
+    await main().findByText(/This order is in EUR, and an order in another currency counts as over the limit\. Ask a manager/);
+    await blocked('Go to checkout');
+  });
+
+  it('lowered before the press refuses the order in the same words', async () => {
+    await review();
+    shop.limit = { amount: 1000, currency: 'EUR' };
+    await press();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Your limit for one order is €10\.00 net, with delivery\. This order comes to €19\.51 net\./));
+    await main().findByText('This is over your limit');
+    await blocked('Order with obligation to pay');
+    expect(shop.orders).toEqual([]);
+    expect(app.readAttempt()).toBeUndefined();
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  it('goes from loading over loaded to signed out, and leaves nothing behind', async () => {
+    shop.limit = { amount: 1000, currency: 'EUR' };
+    await signedIn();
+    app.chooseCompany('c1');
+    const router = await reloadChecking('/checkout/review');
+    await main().findByText('This is over your limit');
+    main().getByText(/^Managers and accountants of the company see this order/);
+    await act(async () => void (await app.session.signOut()));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/checkout'));
+    expect(document.body.textContent).not.toMatch(/Acme|over your limit|Managers and accountants/);
+    expect(stored()).not.toMatch(/c1|Acme/);
+  });
+});
+
+it('a private checkout says nothing of managers', async () => {
+  await signedIn();
+  open('/checkout/review');
+  await sums('Total€25.00');
+  expect(main().queryByText(/Managers and accountants/)).toBeNull();
 });
 
 describe('an order for a company', () => {

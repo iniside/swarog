@@ -1,9 +1,10 @@
 /** The people of a company, for its managers and accountants, and what a manager changes (`api/companies`: `Buyer`). */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { send, statusOf } from './account/api';
-import { loadMemberships, readLimit, readRole } from './memberships';
-import type { CompanyRole, OrderLimit } from './memberships';
-import { fields, malformed, refusalWord } from './quote';
+import { loadMemberships, readRole } from './memberships';
+import type { CompanyRole } from './memberships';
+import { fields, malformed, readLimit, refusalWord } from './quote';
+import type { OrderLimit } from './quote';
 
 export interface Person {
   userId: string;
@@ -86,8 +87,10 @@ interface State {
   people: Person[];
 }
 
+export type PeopleRead = State & { reload: () => Promise<void> };
+
 /** Everybody in the company as `as` sees them; `role` is what the page takes `as` for. */
-export function usePeople(companyId: string, as: string, role: CompanyRole) {
+export function usePeople(companyId: string, as: string, role: CompanyRole): PeopleRead {
   const [state, setState] = useState<State>({ read: 'loading', people: [] });
   const newest = useRef(0);
   const read = useCallback(async () => {

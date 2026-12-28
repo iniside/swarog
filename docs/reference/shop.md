@@ -270,7 +270,8 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 
 - **In the live shop** the page is `/account/company` (`UILayout/shop/src/live/account/CompanyPage.tsx`), and the entry shows only to somebody in a
   company. A refused change says why, and the list and the caller's own role are read again. The currencies offered for a limit are
-  those of the delivery methods and the one the limit has now.
+  those of the delivery methods and the one the limit has now. Managers and accountants find the orders of the company there too, and the
+  cart and the checkout tell a buyer over the limit the limit, the net amount and what to do.
 
 ### The company of an order
 

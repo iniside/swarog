@@ -73,6 +73,8 @@ A signed-in customer who may buy for a company (`GET /companies/mine`) chooses "
 "for me" with a notice. For a company the product page, the cart, the checkout and the order show the net amounts first, all of them from `store`
 (`src/live/companyPrices.ts`): the page counts no VAT, sets and codes do not apply, and without the company's prices it shows none and takes no order. The listing and the
 wishlist keep the public prices and say so. An unpaid order belongs to the choice it was made with, and an order the shop made without the chosen company is told and not paid.
+An order over the buyer's limit is stopped in the cart and on the review page with the limit, the net amount and what the buyer can do; a checkout refused because the
+limit was lowered meanwhile says the same. The review page tells that the managers and accountants of the company see the order.
 The key needs `companies.myCompanies`, `store.companyPrices` and `store.quoteCompanyCart`.
 
 Whoever is in a company finds "Company" in the account menu (`src/live/account/CompanyPage.tsx`, `/account/company`): its details, their role and their limit;
@@ -81,6 +83,9 @@ managers and accountants also see the people, and a manager changes the role, th
 decides for real. A limit is typed as the language writes amounts (`parseAmount` in `src/lib/money.ts`), and an amount that could mean two things is asked for
 again. Nothing of it is stored in the browser, and a server or a key without the calls shows no entry. The key needs `companies.myMemberships`,
 `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit` and `companies.removePerson`.
+Below the people, managers and accountants find the orders of the company (`src/live/account/CompanyOrders.tsx`), each with a page of its own
+(`/account/company/:companyId/orders/:id`, `src/live/account/CompanyOrderPage.tsx`). The maker is named by the list of people, and somebody who is not in it any more is
+"a former person". A server or a key without `store.companyOrders` and `store.companyOrder` shows no orders.
 
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the delivery method
 (`GET /store/delivery-methods`) and then the email and address. With a parcel locker the customer finds one on the delivery step (`LockerSearch.tsx`,
