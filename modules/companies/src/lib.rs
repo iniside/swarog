@@ -15,6 +15,7 @@ mod invitations;
 mod invite_mail;
 mod manager;
 mod operator;
+mod operator_people;
 mod people;
 mod purge;
 mod reads;

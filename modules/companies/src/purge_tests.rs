@@ -38,7 +38,7 @@ async fn a_deleted_account_leaves_its_companies_and_is_not_added_again() {
         assert_eq!(refused.status, Status::NotFound);
     }
     user_deleted(&pool, &gone).await;
-    assert_eq!(svc.company(&one).await.unwrap().unwrap().buyers, 1);
+    assert_eq!(svc.company(&one).await.unwrap().unwrap().people, 1);
     forget(&pool, &[&one, &two], &[&gone]).await;
 }
 
@@ -56,7 +56,7 @@ async fn an_account_deleted_while_it_is_added_is_not_added() {
     };
     let (added, ()) = tokio::join!(svc.add_buyer(&id, &user), release);
     assert_eq!(added.unwrap_err().status, Status::NotFound);
-    assert_eq!(svc.company(&id).await.unwrap().unwrap().buyers, 0);
+    assert_eq!(svc.company(&id).await.unwrap().unwrap().people, 0);
     forget(&pool, &[&id], &[&user]).await;
 }
 
@@ -74,7 +74,7 @@ async fn a_deletion_waits_for_an_adding_under_way_and_takes_its_row() {
         adding.commit().await.unwrap();
     };
     tokio::join!(user_deleted(&pool, &user), release);
-    assert_eq!(svc.company(&id).await.unwrap().unwrap().buyers, 0);
+    assert_eq!(svc.company(&id).await.unwrap().unwrap().people, 0);
     forget(&pool, &[&id], &[&user]).await;
 }
 

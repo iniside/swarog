@@ -379,3 +379,30 @@ async fn a_limit_set_while_the_buyer_becomes_a_manager_is_refused() {
     assert_eq!(told_limit(&svc, &boss, &id, &ann).await, [None, None, None]);
     forget(&pool, &[&id], &[]).await;
 }
+
+/// On a pool of one a refusal that asked for a second connection while holding the first would wait out
+/// `acquire_timeout` and answer an internal error.
+#[tokio::test]
+async fn a_refused_change_needs_one_connection_of_the_pool() {
+    let Some(pool) = test_pool().await else { return };
+    let (svc, _) = companies(&pool).await;
+    let (id, [ann, bob]) = with(&pool, &svc, ["buyer", "buyer"]).await;
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect(&testdb::dsn())
+        .await
+        .unwrap();
+    let small = Service::new(one);
+    let stranger = uuid(&pool).await;
+    for call in [Call::Role(CompanyRole::Manager), Call::Limit(5), Call::Remove] {
+        let member = refused(ask(&small, &ann, &id, &bob, call).await);
+        assert_eq!(member, (Status::Forbidden, NOT_A_MANAGER.into()), "{call:?}");
+        assert_eq!(
+            refused(ask(&small, &stranger, &id, &bob, call).await),
+            outside(),
+            "{call:?}"
+        );
+    }
+    forget(&pool, &[&id], &[]).await;
+}

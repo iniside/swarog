@@ -261,6 +261,10 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
   `GET /companies/memberships`, managers and accountants see it in the list of people, and `CompanyDirectory::company_for_buyer` answers it in
   `Company::order_limit`, which no other answer fills. `store` refuses an order over it (**The prices of a company**). Two orders under it are allowed, also
   when their sum is above it.
+- **The operator** (`modules/companies/src/admin_people.rs`) sees every person on the company's page with name, role, limit and since when, adds existing
+  accounts with a role and a name, changes role, name and limit, and removes anybody, the last manager too after being told what that means. A company
+  without a manager is marked in the list and on its page. A change or a removal of somebody who is not as the operator was shown any more is a conflict
+  (`modules/companies/src/operator_people.rs`). The operator invites nobody, and an open invitation takes a place of the 200 when the operator adds.
 - Set limits only once every companies, store, admin and gateway process and the page run the version that knows them: an older
   `store` ignores a limit. Name the first manager or accountant only once every companies and admin process does.
 

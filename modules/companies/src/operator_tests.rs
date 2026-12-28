@@ -94,14 +94,14 @@ async fn an_account_is_added_once_and_only_when_accounts_knows_it() {
     assert!(!svc.add_buyer(&id, &ann.to_uppercase()).await.unwrap());
     assert!(svc.add_buyer(&id, &bob).await.unwrap());
     let buyers = async |after: Option<&str>| {
-        let rows = svc.buyers(&id, after).await.unwrap().0;
-        rows.into_iter().map(|buyer| buyer.user_id).collect::<Vec<_>>()
+        let rows = svc.people_of(&id, after).await.unwrap().0;
+        rows.into_iter().map(|person| person.user_id).collect::<Vec<_>>()
     };
     let mut both = vec![ann.clone(), bob.clone()];
     both.sort_unstable();
     assert_eq!(buyers(None).await, both);
     assert_eq!(buyers(Some(&both[0])).await, both[1..]);
-    assert_eq!(svc.company(&id).await.unwrap().unwrap().buyers, 2);
+    assert_eq!(svc.company(&id).await.unwrap().unwrap().people, 2);
 
     for (company, user) in [(&id, &ghost), (&ghost, &ann)] {
         let refused = svc.add_buyer(company, user).await.unwrap_err();

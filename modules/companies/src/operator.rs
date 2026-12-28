@@ -1,8 +1,8 @@
-//! What the operator does: makes, changes and lists companies, and says which accounts buy for them.
+//! What the operator does with the companies themselves: makes, changes and lists them.
 
 use companiesapi::{
-    CompanyAddress, FoundCompany, MAX_COMPANIES_PER_BUYER, MAX_COMPANY_CITY_BYTES, MAX_COMPANY_LINE_BYTES,
-    MAX_COMPANY_NAME_BYTES, MAX_COMPANY_POSTAL_CODE_BYTES, MAX_PEOPLE_PER_COMPANY,
+    CompanyAddress, FoundCompany, MAX_COMPANY_CITY_BYTES, MAX_COMPANY_LINE_BYTES, MAX_COMPANY_NAME_BYTES,
+    MAX_COMPANY_POSTAL_CODE_BYTES,
 };
 use opsapi::Error;
 
@@ -11,7 +11,7 @@ use crate::schema::TAX_NUMBER_KEY;
 use crate::service::{internal, uuid_key, Service};
 use crate::tax_number;
 
-/// How many companies or buyers one read answers.
+/// How many companies or people one read answers.
 pub(crate) const PAGE_ROWS: i64 = 50;
 
 pub(crate) const TAX_NUMBER_TAKEN: &str = "another company has this tax_number";
@@ -48,21 +48,18 @@ UPDATE companies.companies \
 
 const ONE_SQL: &str = "\
 SELECT id, name, tax_number, line1, line2, postal_code, city, country, active, version, \
-       (SELECT count(*) FROM companies.buyers b WHERE b.company_id = c.id) AS buyers \
+       (SELECT count(*) FROM companies.people() p WHERE p.company_id = c.id) AS people, \
+       (SELECT count(*) FROM companies.managers m WHERE m.company_id = c.id) AS managers \
   FROM companies.companies c WHERE id = $1";
 
 const PAGE_SQL: &str = "\
 SELECT id, name, tax_number, line1, line2, postal_code, city, country, active, version, \
-       (SELECT count(*) FROM companies.buyers b WHERE b.company_id = c.id) AS buyers \
+       (SELECT count(*) FROM companies.people() p WHERE p.company_id = c.id) AS people, \
+       (SELECT count(*) FROM companies.managers m WHERE m.company_id = c.id) AS managers \
   FROM companies.companies c \
  WHERE (strpos(lower(name), lower($1)) > 0 OR ($2 <> '' AND strpos(tax_number, $2) > 0)) \
    AND ($3::text IS NULL OR (name, id) > (SELECT a.name, a.id FROM companies.companies a WHERE a.id = $3)) \
  ORDER BY name, id LIMIT $4";
-
-const BUYERS_SQL: &str = "\
-SELECT user_id, to_char(added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-  FROM companies.buyers WHERE company_id = $1 AND ($2::text IS NULL OR user_id > $2) \
- ORDER BY user_id LIMIT $3";
 
 /// A company as the operator writes it.
 #[derive(Clone, Debug)]
@@ -78,7 +75,8 @@ pub(crate) struct CompanyDraft {
 pub(crate) struct CompanyRecord {
     pub(crate) found: FoundCompany,
     pub(crate) version: i64,
-    pub(crate) buyers: i64,
+    pub(crate) people: i64,
+    pub(crate) managers: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -86,7 +84,8 @@ struct RecordRow {
     #[sqlx(flatten)]
     company: CompanyRow,
     version: i64,
-    buyers: i64,
+    people: i64,
+    managers: i64,
 }
 
 impl From<RecordRow> for CompanyRecord {
@@ -94,16 +93,10 @@ impl From<RecordRow> for CompanyRecord {
         CompanyRecord {
             found: row.company.found(),
             version: row.version,
-            buyers: row.buyers,
+            people: row.people,
+            managers: row.managers,
         }
     }
-}
-
-/// An account that buys for a company. `added_at` is RFC 3339 in UTC.
-#[derive(Debug, PartialEq)]
-pub(crate) struct BuyerRecord {
-    pub(crate) user_id: String,
-    pub(crate) added_at: String,
 }
 
 pub(crate) fn optional(field: &'static str, value: &str, cap: usize) -> Result<String, Refused> {
@@ -157,10 +150,6 @@ fn write_error(e: sqlx::Error) -> Error {
 
 fn no_company() -> Error {
     Error::not_found("no such company")
-}
-
-fn no_account() -> Error {
-    Error::not_found("no such account")
 }
 
 impl Service {
@@ -258,86 +247,10 @@ impl Service {
             .map_err(internal)?;
         Ok(one_page(rows.into_iter().map(CompanyRecord::from).collect()))
     }
-
-    /// At most `PAGE_ROWS` accounts that buy for the company, by id, those after the account `after`; true when more
-    /// follow.
-    pub(crate) async fn buyers(
-        &self,
-        company_id: &str,
-        after: Option<&str>,
-    ) -> Result<(Vec<BuyerRecord>, bool), Error> {
-        let company = uuid_key(company_id).ok_or_else(no_company)?;
-        let after = after
-            .map(|id| uuid_key(id).ok_or_else(|| Error::invalid("malformed cursor")))
-            .transpose()?;
-        let rows: Vec<(String, String)> = sqlx::query_as(BUYERS_SQL)
-            .bind(company)
-            .bind(after)
-            .bind(PAGE_ROWS + 1)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(internal)?;
-        let rows = rows
-            .into_iter()
-            .map(|(user_id, added_at)| BuyerRecord { user_id, added_at });
-        Ok(one_page(rows.collect()))
-    }
-
-    /// Adds the account to the company as a buyer; false when it is in the company already, whose role then stays. An
-    /// account `accounts` does not know and one that was deleted are both `NotFound`. An account in
-    /// `MAX_COMPANIES_PER_BUYER` companies and a company with `MAX_PEOPLE_PER_COMPANY` people and open
-    /// invitations are `Conflict`.
-    pub(crate) async fn add_buyer(&self, company_id: &str, user_id: &str) -> Result<bool, Error> {
-        let company = uuid_key(company_id).ok_or_else(no_company)?;
-        let user = uuid_key(user_id).ok_or_else(no_account)?;
-        let known = self.accounts()?.users_by_id(vec![user.clone()]).await?;
-        if !known.iter().any(|summary| summary.user_id == user) {
-            return Err(no_account());
-        }
-        let outcome: String = sqlx::query_scalar("SELECT companies.admit_person($1, $2, 'buyer', NULL, $3, $4)")
-            .bind(company)
-            .bind(user)
-            .bind(MAX_COMPANIES_PER_BUYER)
-            .bind(MAX_PEOPLE_PER_COMPANY)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal)?;
-        match outcome.as_str() {
-            "added" => Ok(true),
-            "there" => Ok(false),
-            "purged" => Err(no_account()),
-            "no company" => Err(no_company()),
-            "account full" => Err(Error::conflict(format!(
-                "an account is in at most {MAX_COMPANIES_PER_BUYER} companies"
-            ))),
-            "company full" => Err(Error::conflict(format!(
-                "a company has at most {MAX_PEOPLE_PER_COMPANY} people and open invitations"
-            ))),
-            other => Err(internal(format!("admit_person answered {other:?}"))),
-        }
-    }
-
-    /// Takes the account from the company, whatever its role; false when it was not in it.
-    pub(crate) async fn remove_buyer(&self, company_id: &str, user_id: &str) -> Result<bool, Error> {
-        let (Some(company), Some(user)) = (uuid_key(company_id), uuid_key(user_id)) else {
-            return Ok(false);
-        };
-        let outcome: String = sqlx::query_scalar("SELECT companies.remove_person($1, $2, NULL)")
-            .bind(company)
-            .bind(user)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal)?;
-        match outcome.as_str() {
-            "removed" => Ok(true),
-            "no person" => Ok(false),
-            other => Err(internal(format!("remove_person answered {other:?}"))),
-        }
-    }
 }
 
 /// The first `PAGE_ROWS` of one row more than them, and whether that one was there.
-fn one_page<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
+pub(crate) fn one_page<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
     let more = rows.len() as i64 > PAGE_ROWS;
     rows.truncate(PAGE_ROWS as usize);
     (rows, more)

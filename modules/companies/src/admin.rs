@@ -1,6 +1,5 @@
 //! The Companies page of the admin's Shop section and the page of one company: the operator makes and changes
-//! companies and says which accounts buy for them. An account is named by its user id, which the form's picker
-//! finds by handle, name or email.
+//! companies and, in `admin_people`, their people.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,24 +15,27 @@ use controlplane::{
 };
 use opsapi::{Error, Status};
 
-use crate::operator::{check, BuyerRecord, CompanyDraft, CompanyRecord, PAGE_ROWS, TAX_NUMBER_TAKEN};
+use crate::operator::{check, CompanyDraft, CompanyRecord, PAGE_ROWS, TAX_NUMBER_TAKEN};
 use crate::service::{uuid_key, Service};
 
 pub(crate) const MODULE: &str = "companies";
 const PAGE: &str = "companies";
 pub(crate) const COMPANY_KIND: &str = "company";
 const USER_KIND: &str = "user";
+
+#[path = "admin_people.rs"]
+mod people;
+
+use people::{ADD_PERSON, CHANGE_PERSON, REMOVE_PERSON};
 const TAB: &str = "company";
 
 pub(crate) const LIST: &str = "companies.list";
 pub(crate) const HEADER: &str = "company.header";
 pub(crate) const DETAILS: &str = "company.details";
-pub(crate) const BUYERS: &str = "company.buyers";
+pub(crate) const PEOPLE: &str = "company.people";
 
 pub(crate) const CREATE: &str = "company.create";
 pub(crate) const EDIT: &str = "company.edit";
-pub(crate) const ADD_BUYER: &str = "buyer.add";
-pub(crate) const REMOVE_BUYER: &str = "buyer.remove";
 
 pub(crate) const FIELD_NAME: &str = "name";
 pub(crate) const FIELD_TAX_NUMBER: &str = "tax_number";
@@ -44,8 +46,6 @@ pub(crate) const FIELD_CITY: &str = "city";
 pub(crate) const FIELD_COUNTRY: &str = "country";
 pub(crate) const FIELD_ACTIVE: &str = "active";
 pub(crate) const FIELD_USER: &str = "user";
-
-const NO_ACCOUNT: &str = "No account has this user id";
 
 /// What the operator must know before the first company: an older `store` or `erp` takes its order as a private one.
 pub(crate) const UPGRADE_NOTE: &str = "Make the first company only when every companies, store, erp, admin and \
@@ -68,7 +68,8 @@ impl CompaniesAdmin {
             column("name", "Name", CellKind::Text, Align::Left),
             column("tax_number", "NIP", CellKind::Mono, Align::Left),
             column("city", "City", CellKind::Text, Align::Left),
-            column("buyers", "Buyers", CellKind::Number, Align::Right),
+            column("people", "People", CellKind::Number, Align::Right),
+            column("managers", "Managers", CellKind::Number, Align::Right),
             column("state", "State", CellKind::Badge, Align::Left),
         ];
         let rows = records.into_iter().map(company_row).collect();
@@ -91,7 +92,7 @@ impl CompaniesAdmin {
             crumb: None,
             subtitle: format!("NIP {}", company.tax_number),
             status: Some(state_cell(record.found.active)),
-            badges: Vec::new(),
+            badges: (record.managers == 0).then(no_manager_cell).into_iter().collect(),
             avatar_seed: company.id,
         })))
     }
@@ -108,7 +109,8 @@ impl CompaniesAdmin {
             ("Postal code", text(CellKind::Text, address.postal_code)),
             ("City", text(CellKind::Text, address.city)),
             ("Country", text(CellKind::Text, address.country)),
-            ("Buyers", text(CellKind::Number, record.buyers.to_string())),
+            ("People", text(CellKind::Number, record.people.to_string())),
+            ("Managers", managers_cell(record.managers)),
         ];
         Ok(PanelBody::new(Primitive::PropertyList(PropertyList {
             items: items.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
@@ -116,19 +118,6 @@ impl CompaniesAdmin {
             item: Some(company.id),
             code: None,
         })))
-    }
-
-    async fn buyers_panel(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = self.shown(req.entity.as_ref()).await?.found.company.id;
-        let (buyers, more) = self.svc.buyers(&id, req.cursor.as_deref()).await?;
-        let next_cursor = buyers.last().filter(|_| more).map(|b| b.user_id.clone());
-        let columns = vec![
-            column("account", "Account", CellKind::User, Align::Left),
-            column("added", "Added (UTC)", CellKind::Text, Align::Left),
-        ];
-        let rows = buyers.into_iter().map(buyer_row).collect();
-        let table = table(columns, rows, next_cursor, Noun::new("buyer", "buyers"));
-        Ok(PanelBody::new(Primitive::DataTable(table)))
     }
 
     /// The account's handle for a modal or a message; its id when `accounts` does not tell.
@@ -178,39 +167,6 @@ impl CompaniesAdmin {
             Err(e) => taken(e),
         }
     }
-
-    async fn add(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let company = self.shown(req.entity.as_ref()).await?.found.company.id;
-        let user = req.input.get(FIELD_USER).map_or("", |v| v.trim());
-        if user.is_empty() {
-            return Ok(field_error(FIELD_USER, "User is required"));
-        }
-        match self.svc.add_buyer(&company, user).await {
-            Ok(true) => Ok(done(&format!("{} buys for the company now", self.label(user).await))),
-            Ok(false) => Ok(InvokeOutcome::NoOp {
-                message: format!("{} is already in the company", self.label(user).await),
-            }),
-            // A company is never deleted, so the one just read is there and the account is not.
-            Err(e) if e.status == Status::NotFound => Ok(field_error(FIELD_USER, NO_ACCOUNT)),
-            // A 409 would draw the "changed since you opened it" banner.
-            Err(e) if e.status == Status::Conflict => Ok(field_error(FIELD_USER, e.msg)),
-            Err(e) => Err(e),
-        }
-    }
-
-    async fn remove(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let company = company_of(req.entity.as_ref())?;
-        let user = bound_user(req.item.as_deref())?;
-        let removed = self.svc.remove_buyer(company, user).await?;
-        let label = self.label(user).await;
-        Ok(if removed {
-            done(&format!("{label} no longer buys for the company"))
-        } else {
-            InvokeOutcome::NoOp {
-                message: format!("{label} did not buy for the company"),
-            }
-        })
-    }
 }
 
 /// The id of the company the call or the panel is about.
@@ -219,11 +175,6 @@ fn company_of(entity: Option<&EntityRef>) -> Result<&str, Error> {
         Some(e) if e.kind == COMPANY_KIND && uuid_key(&e.id).is_some() => Ok(&e.id),
         _ => Err(Error::invalid("companies: this needs a company")),
     }
-}
-
-fn bound_user(item: Option<&str>) -> Result<&str, Error> {
-    item.filter(|user| uuid_key(user).is_some())
-        .ok_or_else(|| Error::invalid("companies: this action needs a buyer"))
 }
 
 fn no_company() -> Error {
@@ -314,6 +265,20 @@ fn state_cell(active: bool) -> Cell {
     }
 }
 
+fn no_manager_cell() -> Cell {
+    Cell {
+        tone: Some(Tone::Warn),
+        ..text(CellKind::Badge, "No manager")
+    }
+}
+
+fn managers_cell(managers: i64) -> Cell {
+    match managers {
+        0 => no_manager_cell(),
+        n => text(CellKind::Number, n.to_string()),
+    }
+}
+
 fn column(key: &str, label: &str, kind: CellKind, align: Align) -> Column {
     Column {
         key: key.to_string(),
@@ -337,31 +302,13 @@ fn company_row(record: CompanyRecord) -> Row {
             },
             text(CellKind::Mono, company.tax_number),
             text(CellKind::Text, company.address.city),
-            text(CellKind::Number, record.buyers.to_string()),
+            text(CellKind::Number, record.people.to_string()),
+            managers_cell(record.managers),
             state_cell(record.found.active),
         ],
         highlight: false,
         item: None,
         actions: Vec::new(),
-    }
-}
-
-/// No `entity`, so the remove is bound to the page's company and `item` names the account.
-fn buyer_row(buyer: BuyerRecord) -> Row {
-    let account = Cell {
-        link: Some(Link::Entity(EntityRef {
-            kind: USER_KIND.to_string(),
-            id: buyer.user_id.clone(),
-        })),
-        ..text(CellKind::User, buyer.user_id.as_str())
-    };
-    let added = buyer.added_at.get(..16).unwrap_or(&buyer.added_at).replace('T', " ");
-    Row {
-        entity: None,
-        cells: vec![account, text(CellKind::Text, added)],
-        highlight: false,
-        item: Some(buyer.user_id),
-        actions: vec![REMOVE_BUYER.to_string()],
     }
 }
 
@@ -460,27 +407,6 @@ pub(crate) fn company_form(record: Option<&CompanyRecord>) -> FormSpec {
     }
 }
 
-fn buyer_form() -> FormSpec {
-    let user = Field {
-        help: Some("An existing account: search by handle, name or email, or give its user id.".to_string()),
-        ..field(FIELD_USER, "User", FieldKind::Ref(USER_KIND.to_string()), true)
-    };
-    form(vec![user], "Add buyer")
-}
-
-fn remove_confirm(body: String) -> ConfirmSpec {
-    ConfirmSpec {
-        title: "Remove buyer".to_string(),
-        body,
-        tone: ConfirmTone::Warn,
-        impact: Vec::new(),
-        reason: ReasonReq::None,
-        reason_hint: None,
-        type_to_confirm: None,
-        confirm_label: "Remove".to_string(),
-    }
-}
-
 fn action(id: &str, point: ActionPoint, label: &str, icon: &str, then: Then) -> ActionDecl {
     ActionDecl {
         id: id.to_string(),
@@ -488,7 +414,7 @@ fn action(id: &str, point: ActionPoint, label: &str, icon: &str, then: Then) -> 
         label: label.to_string(),
         icon: icon.to_string(),
         order: 0,
-        danger: id == REMOVE_BUYER,
+        danger: id == REMOVE_PERSON,
         multi: false,
         min_role: Role::Operator,
         then,
@@ -496,9 +422,9 @@ fn action(id: &str, point: ActionPoint, label: &str, icon: &str, then: Then) -> 
         emphasis: Emphasis::Default,
         trailing_icon: false,
         icon_only: false,
-        // An empty list of buyers still offers the first one.
-        when_empty: id == ADD_BUYER,
-        prepare: id == EDIT || id == REMOVE_BUYER,
+        // An empty list of people still offers the first one.
+        when_empty: id == ADD_PERSON,
+        prepare: [EDIT, CHANGE_PERSON, REMOVE_PERSON].contains(&id),
     }
 }
 
@@ -543,7 +469,7 @@ pub(crate) fn manifest() -> Manifest {
         pages: vec![PageDecl {
             id: PAGE.to_string(),
             title: "Companies".to_string(),
-            subtitle: format!("Companies that buy in the shop and the accounts that buy for them. {UPGRADE_NOTE}"),
+            subtitle: format!("Companies that buy in the shop and the people in them. {UPGRADE_NOTE}"),
             head_actions: vec![CREATE.to_string()],
             tiles: Vec::new(),
             layout: Layout::Stack(vec![LIST.to_string()]),
@@ -558,7 +484,7 @@ pub(crate) fn manifest() -> Manifest {
             contribution(LIST, Point::Page(PAGE.to_string()), 0, "Companies"),
             contribution(HEADER, Point::EntityHeader(COMPANY_KIND.to_string()), 0, "Company"),
             contribution(DETAILS, tab(), 10, "Details"),
-            contribution(BUYERS, tab(), 20, "Buyers"),
+            contribution(PEOPLE, tab(), 20, "People"),
         ],
         actions: vec![
             action(
@@ -575,21 +501,10 @@ pub(crate) fn manifest() -> Manifest {
                 "edit",
                 Then::Form(company_form(None)),
             ),
-            action(
-                ADD_BUYER,
-                ActionPoint::PanelTool(BUYERS.to_string()),
-                "Add buyer…",
-                "plus",
-                Then::Form(buyer_form()),
-            ),
-            action(
-                REMOVE_BUYER,
-                ActionPoint::TableRow(BUYERS.to_string()),
-                "Remove",
-                "trash",
-                Then::Confirm(remove_confirm("Remove this buyer from the company?".to_string())),
-            ),
-        ],
+        ]
+        .into_iter()
+        .chain(people::actions())
+        .collect(),
         search: Vec::new(),
         writes: true,
     }
@@ -606,7 +521,7 @@ impl Provider for CompaniesAdmin {
             LIST => self.list(&req).await,
             HEADER => self.header(&req).await,
             DETAILS => self.details(&req).await,
-            BUYERS => self.buyers_panel(&req).await,
+            PEOPLE => self.people_panel(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -625,8 +540,9 @@ impl Provider for CompaniesAdmin {
         match req.action.as_str() {
             CREATE => self.create(&req).await,
             EDIT => self.change(&req).await,
-            ADD_BUYER => self.add(&req).await,
-            REMOVE_BUYER => self.remove(&req).await,
+            ADD_PERSON => self.add(&req).await,
+            CHANGE_PERSON => self.change_person(&req).await,
+            REMOVE_PERSON => self.remove(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }
@@ -637,12 +553,8 @@ impl Provider for CompaniesAdmin {
                 let record = self.shown(req.entity.as_ref()).await?;
                 Ok(Then::Form(company_form(Some(&record))))
             }
-            REMOVE_BUYER => {
-                let user = bound_user(req.item.as_deref())?;
-                let company = self.shown(req.entity.as_ref()).await?.found.company.name;
-                let body = format!("Remove {} from the buyers of {company}?", self.label(user).await);
-                Ok(Then::Confirm(remove_confirm(body)))
-            }
+            CHANGE_PERSON => self.change_form(&req).await,
+            REMOVE_PERSON => self.remove_confirm(&req).await,
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }

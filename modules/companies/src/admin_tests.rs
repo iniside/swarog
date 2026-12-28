@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use companiesapi::{MAX_COMPANIES_PER_BUYER, MAX_COMPANY_LINE_BYTES, MAX_COMPANY_NAME_BYTES};
+use companiesapi::{MAX_COMPANY_LINE_BYTES, MAX_COMPANY_NAME_BYTES};
 use opsapi::Status;
 use testdb::test_pool;
 
+use super::people::{FIELD_PERSON_NAME, FIELD_ROLE};
 use super::*;
 use crate::test_support::{companies, forget, free_number, mine, plant, uuid};
 
@@ -123,7 +124,11 @@ fn submit_edit(company: &str, form: &FormSpec, name: &str) -> InvokeCall {
 
 async fn add(admin: &CompaniesAdmin, company: &str, user: &str) -> Result<InvokeOutcome, Error> {
     admin
-        .invoke(call(ADD_BUYER, Some(company), input(&[(FIELD_USER, user)])))
+        .invoke(call(
+            ADD_PERSON,
+            Some(company),
+            input(&[(FIELD_USER, user), (FIELD_ROLE, "buyer"), (FIELD_PERSON_NAME, "")]),
+        ))
         .await
 }
 
@@ -131,15 +136,23 @@ async fn add(admin: &CompaniesAdmin, company: &str, user: &str) -> Result<Invoke
 fn every_write_needs_an_operator_and_the_page_tells_the_upgrade_order() {
     let manifest = manifest();
     let ids: Vec<&str> = manifest.actions.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(ids, [CREATE, EDIT, ADD_BUYER, REMOVE_BUYER]);
+    assert_eq!(ids, [CREATE, EDIT, ADD_PERSON, CHANGE_PERSON, REMOVE_PERSON]);
     assert!(manifest.actions.iter().all(|a| a.min_role == Role::Operator));
     assert!(manifest.writes);
     assert!(manifest.contributions.iter().all(|c| c.min_role == Role::Viewer));
     assert!(manifest.pages[0].subtitle.contains(UPGRADE_NOTE));
     let create = company_form(None);
     assert_eq!(create.note.as_deref(), Some(UPGRADE_NOTE));
-    for form in [create, buyer_form()] {
-        assert_eq!(controlplane::form_spec_errors(&form), Vec::<String>::new());
+    assert_eq!(controlplane::form_spec_errors(&create), Vec::<String>::new());
+    for action in manifest.actions {
+        if let Then::Form(form) = action.then {
+            assert_eq!(
+                controlplane::form_spec_errors(&form),
+                Vec::<String>::new(),
+                "{}",
+                action.id
+            );
+        }
     }
 }
 
@@ -206,7 +219,7 @@ async fn a_made_company_is_listed_shown_and_changed_and_a_taken_number_is_its_fi
     assert_eq!(refused_field(admin.invoke(taken).await.unwrap()), FIELD_TAX_NUMBER);
 
     let nobody = uuid(&pool).await;
-    for contribution in [HEADER, DETAILS, BUYERS] {
+    for contribution in [HEADER, DETAILS, PEOPLE] {
         let missing = admin.panel(query(contribution, Some(&nobody), None)).await;
         assert_eq!(missing.unwrap_err().status, Status::NotFound, "{contribution}");
     }
@@ -245,66 +258,5 @@ async fn two_operators_at_once_neither_overwrite_nor_double() {
     forget(&pool, &[&id], &[]).await;
 }
 
-#[tokio::test]
-async fn a_buyer_is_added_and_removed_and_an_unknown_account_is_refused() {
-    let Some(pool) = test_pool().await else { return };
-    let (svc, accounts) = companies(&pool).await;
-    let admin = CompaniesAdmin::new(svc.clone());
-    let id = plant(&pool, &svc, "Alfa").await;
-    let (ann, ghost) = (uuid(&pool).await, uuid(&pool).await);
-    accounts.unknown.lock().unwrap().push(ghost.clone());
-
-    for user in [ghost.as_str(), "ann@example.com", ""] {
-        let outcome = add(&admin, &id, user).await.unwrap();
-        assert_eq!(refused_field(outcome), FIELD_USER, "{user:?}");
-    }
-    let nobody = uuid(&pool).await;
-    let missing = add(&admin, &nobody, &ann).await.unwrap_err();
-    assert_eq!(missing.status, Status::NotFound);
-
-    let added = add(&admin, &id, &format!(" {ann} ")).await.unwrap();
-    assert!(matches!(added, InvokeOutcome::Ok { .. }), "{added:?}");
-    assert_eq!(mine(&svc, &ann).await, [id.as_str()]);
-    let buyers = table_of(&admin, query(BUYERS, Some(&id), None)).await;
-    let row = &buyers.rows[0];
-    assert_eq!((row.item.as_deref(), &row.entity), (Some(ann.as_str()), &None));
-    assert_eq!(row.actions, [REMOVE_BUYER]);
-
-    let confirm = admin.prepare(prepare(REMOVE_BUYER, &id, Some(&ann))).await.unwrap();
-    assert!(
-        matches!(&confirm, Then::Confirm(c) if c.body.contains(&ann)),
-        "{confirm:?}"
-    );
-    let mut remove = call(REMOVE_BUYER, Some(&id), BTreeMap::new());
-    remove.item = Some(ann.clone());
-    let removed = admin.invoke(remove.clone()).await.unwrap();
-    assert!(matches!(removed, InvokeOutcome::Ok { .. }), "{removed:?}");
-    let again = admin.invoke(remove).await.unwrap();
-    assert!(matches!(again, InvokeOutcome::NoOp { .. }), "{again:?}");
-    assert!(mine(&svc, &ann).await.is_empty());
-
-    *accounts.fails.lock().unwrap() = Some(Status::Unavailable);
-    let down = add(&admin, &id, &ann).await.unwrap_err();
-    assert_eq!(down.status, Status::Unavailable);
-    forget(&pool, &[&id], &[]).await;
-}
-
-/// A full account answers on the field, not with the portal's "changed since you opened it".
-#[tokio::test]
-async fn an_account_that_buys_for_too_many_companies_is_the_fields_error() {
-    let Some(pool) = test_pool().await else { return };
-    let (svc, _) = companies(&pool).await;
-    let admin = CompaniesAdmin::new(svc.clone());
-    let ann = uuid(&pool).await;
-    let mut ids = Vec::new();
-    for _ in 0..=MAX_COMPANIES_PER_BUYER {
-        ids.push(plant(&pool, &svc, "Alfa").await);
-    }
-    let (last, full) = ids.split_last().unwrap();
-    for id in full {
-        assert!(svc.add_buyer(id, &ann).await.unwrap());
-    }
-    assert_eq!(refused_field(add(&admin, last, &ann).await.unwrap()), FIELD_USER);
-    let all: Vec<&str> = ids.iter().map(String::as_str).collect();
-    forget(&pool, &all, &[]).await;
-}
+#[path = "admin_people_tests.rs"]
+mod people;

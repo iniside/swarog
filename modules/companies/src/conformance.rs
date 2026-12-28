@@ -151,10 +151,12 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     })
 }
 
-/// Adding a buyer over an `accounts` that answers Unavailable: an error, never "no such account".
+/// Adding a person over an `accounts` that answers Unavailable: an error, never "no such account".
 #[doc(hidden)]
 pub async fn conformance_accounts_outage() -> Result<(), Error> {
     let svc = dead_service();
     let _ = svc.accounts.set(Arc::new(UnavailableDirectory) as Arc<dyn Directory>);
-    svc.add_buyer(PROBE_ID, PROBE_ID).await.map(|_| ())
+    svc.add_person(PROBE_ID, PROBE_ID, CompanyRole::Buyer, "")
+        .await
+        .map(|_| ())
 }

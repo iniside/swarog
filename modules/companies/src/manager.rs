@@ -6,6 +6,7 @@ use companiesapi::{
     MAX_PERSON_NAME_BYTES, NOT_A_MANAGER, NO_PERSON, OWN_PERSON, TOO_MANY_INVITATIONS,
 };
 use opsapi::{Error, Identity};
+use sqlx::PgConnection;
 
 use crate::invitations::{no_invitation, COMPANY_MAILS_PER_DAY};
 use crate::operator::optional;
@@ -41,12 +42,12 @@ pub(crate) fn caller(identity: &Identity) -> Result<&str, Error> {
         .ok_or_else(|| Error::invalid("a change of the people needs the caller's identity"))
 }
 
-fn keys(company_id: &str, user_id: &str) -> Result<(String, String), Error> {
+pub(crate) fn keys(company_id: &str, user_id: &str) -> Result<(String, String), Error> {
     let company = uuid_key(company_id).ok_or_else(no_company)?;
     Ok((company, uuid_key(user_id).ok_or_else(no_person)?))
 }
 
-fn no_person() -> Error {
+pub(crate) fn no_person() -> Error {
     Error::not_found(format!("{NO_PERSON}: nobody with this id is in the company"))
 }
 
@@ -62,15 +63,10 @@ impl Service {
     ) -> Result<(), Error> {
         let name = name.map(check_name).transpose()?;
         let (company, user) = keys(company_id, user_id)?;
-        let outcome: String = sqlx::query_scalar("SELECT companies.set_person($1, $2, $3, $4, $5)")
-            .bind(&company)
-            .bind(user)
-            .bind(role.map(role_text))
-            .bind(name)
-            .bind(by)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal)?;
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        let outcome = set_person_on(&mut conn, &company, &user, role, name.as_deref(), by).await?;
+        // `told` may ask the pool for a connection of its own.
+        drop(conn);
         self.told(&outcome, &company, by).await
     }
 
@@ -84,32 +80,22 @@ impl Service {
     ) -> Result<(), Error> {
         limit.map(check_limit).transpose()?;
         let (company, user) = keys(company_id, user_id)?;
-        let outcome: String = sqlx::query_scalar("SELECT companies.set_limit($1, $2, $3, $4, $5)")
-            .bind(&company)
-            .bind(user)
-            .bind(limit.map(|limit| limit.amount))
-            .bind(limit.map(|limit| limit.currency.as_str()))
-            .bind(by)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal)?;
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        let outcome = set_limit_on(&mut conn, &company, &user, limit, by).await?;
+        drop(conn);
         self.told(&outcome, &company, by).await
     }
 
     pub(crate) async fn take_out(&self, company_id: &str, user_id: &str, by: Option<&str>) -> Result<(), Error> {
         let (company, user) = keys(company_id, user_id)?;
-        let outcome: String = sqlx::query_scalar("SELECT companies.remove_person($1, $2, $3)")
-            .bind(&company)
-            .bind(user)
-            .bind(by)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal)?;
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        let outcome = remove_person_on(&mut conn, &company, &user, by).await?;
+        drop(conn);
         self.told(&outcome, &company, by).await
     }
 
     /// What the outcome of a change is to the caller.
-    async fn told(&self, outcome: &str, company: &str, by: Option<&str>) -> Result<(), Error> {
+    pub(crate) async fn told(&self, outcome: &str, company: &str, by: Option<&str>) -> Result<(), Error> {
         match outcome {
             "changed" | "same" | "removed" => Ok(()),
             refused => Err(self.refusal(refused, company, by).await),
@@ -140,6 +126,59 @@ impl Service {
             other => internal(format!("a change of the people answered {other:?}")),
         }
     }
+}
+
+/// `companies.set_person` on `conn`, for a `name` that passed [`check_name`]; its answer is for [`Service::told`].
+pub(crate) async fn set_person_on(
+    conn: &mut PgConnection,
+    company: &str,
+    user: &str,
+    role: Option<CompanyRole>,
+    name: Option<&str>,
+    by: Option<&str>,
+) -> Result<String, Error> {
+    sqlx::query_scalar("SELECT companies.set_person($1, $2, $3, $4, $5)")
+        .bind(company)
+        .bind(user)
+        .bind(role.map(role_text))
+        .bind(name)
+        .bind(by)
+        .fetch_one(conn)
+        .await
+        .map_err(internal)
+}
+
+pub(crate) async fn set_limit_on(
+    conn: &mut PgConnection,
+    company: &str,
+    user: &str,
+    limit: Option<&OrderLimit>,
+    by: Option<&str>,
+) -> Result<String, Error> {
+    sqlx::query_scalar("SELECT companies.set_limit($1, $2, $3, $4, $5)")
+        .bind(company)
+        .bind(user)
+        .bind(limit.map(|limit| limit.amount))
+        .bind(limit.map(|limit| limit.currency.as_str()))
+        .bind(by)
+        .fetch_one(conn)
+        .await
+        .map_err(internal)
+}
+
+pub(crate) async fn remove_person_on(
+    conn: &mut PgConnection,
+    company: &str,
+    user: &str,
+    by: Option<&str>,
+) -> Result<String, Error> {
+    sqlx::query_scalar("SELECT companies.remove_person($1, $2, $3)")
+        .bind(company)
+        .bind(user)
+        .bind(by)
+        .fetch_one(conn)
+        .await
+        .map_err(internal)
 }
 
 #[cfg(test)]
