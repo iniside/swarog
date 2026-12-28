@@ -78,6 +78,8 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("store.quoteCart", "none"),
         ("store.listPaymentProviders", "none"),
         ("companies.myCompanies", "user"),
+        ("companies.myMemberships", "user"),
+        ("companies.companyPeople", "user"),
         ("store.companyPrices", "user"),
         ("store.quoteCompanyCart", "user"),
         ("store.startCheckout", "user"),
@@ -215,6 +217,8 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("wishes.stopAlert", STOREFRONT_ONLY),
     ("wishes.stopAlertsByLink", STOREFRONT_ONLY),
     ("companies.myCompanies", STOREFRONT_ONLY),
+    ("companies.myMemberships", STOREFRONT_ONLY),
+    ("companies.companyPeople", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

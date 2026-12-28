@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use companiesapi::{Company, CompanyDirectory, CompanyName, FoundCompany};
+use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
     AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
@@ -366,6 +366,10 @@ impl CompanyDirectory for UnavailableCompanies {
     }
 
     async fn company_names(&self, _: Vec<String>) -> Result<Vec<CompanyName>, Error> {
+        Err(Error::unavailable("companies is down"))
+    }
+
+    async fn company_role(&self, _: String, _: String) -> Result<Option<CompanyRole>, Error> {
         Err(Error::unavailable("companies is down"))
     }
 }

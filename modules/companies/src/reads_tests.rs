@@ -121,8 +121,13 @@ async fn no_identity_is_refused_and_a_dead_database_is_an_error() {
     let answers = [
         svc.company_names(vec![id.clone()]).await.map(|_| ()),
         svc.my_companies(Identity::user(id.clone())).await.map(|_| ()),
-        svc.company_for_buyer(id.clone(), id).await.map(|_| ()),
+        svc.company_for_buyer(id.clone(), id.clone()).await.map(|_| ()),
         svc.company_by_number("5260250274".into()).await.map(|_| ()),
+        svc.my_memberships(Identity::user(id.clone())).await.map(|_| ()),
+        svc.company_people(Identity::user(id.clone()), id.clone())
+            .await
+            .map(|_| ()),
+        svc.company_role(id.clone(), id).await.map(|_| ()),
     ];
     for answer in answers {
         assert_eq!(answer.unwrap_err().status, Status::Internal);

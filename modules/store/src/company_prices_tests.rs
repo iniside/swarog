@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use companiesapi::{Company, CompanyAddress, CompanyDirectory, CompanyName, FoundCompany};
+use companiesapi::{Company, CompanyAddress, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
 use lifecycle::Context;
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
@@ -59,6 +59,10 @@ impl CompanyDirectory for Companies {
     }
 
     async fn company_names(&self, _: Vec<String>) -> Result<Vec<CompanyName>, Error> {
+        unreachable!("no buyer asks this")
+    }
+
+    async fn company_role(&self, _: String, _: String) -> Result<Option<CompanyRole>, Error> {
         unreachable!("no buyer asks this")
     }
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use companiesapi::{Company, CompanyDirectory, CompanyName, FoundCompany};
+use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
 use lifecycle::{Context, ProcessWiring};
 use opsapi::{Error, Identity, Status};
 use storeapi::{CompanyPrice, Storefront, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER};
@@ -26,6 +26,10 @@ impl CompanyDirectory for Companies {
     }
 
     async fn company_names(&self, _: Vec<String>) -> Result<Vec<CompanyName>, Error> {
+        unreachable!("no buyer asks this")
+    }
+
+    async fn company_role(&self, _: String, _: String) -> Result<Option<CompanyRole>, Error> {
         unreachable!("no buyer asks this")
     }
 }

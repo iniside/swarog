@@ -1,22 +1,24 @@
 //! The module over the test database and a scripted `accounts`, shared by the tests.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use companiesapi::{Buyer, CompanyAddress};
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::operator::CompanyDraft;
 use crate::{tax_number, CompaniesModule, Service};
 
-/// Knows every account but `unknown`, or answers `fails` instead.
+/// Knows every account but `unknown` under the display name `display_name`, or answers `fails` instead.
 #[derive(Default)]
 pub(crate) struct FakeAccounts {
     pub(crate) unknown: Mutex<Vec<String>>,
     pub(crate) fails: Mutex<Option<Status>>,
+    pub(crate) display_name: Mutex<String>,
 }
 
 #[async_trait]
@@ -30,6 +32,7 @@ impl Directory for FakeAccounts {
         Ok(known
             .map(|user_id| UserSummary {
                 user_id,
+                display_name: self.display_name.lock().unwrap().clone(),
                 ..UserSummary::default()
             })
             .collect())
@@ -56,8 +59,132 @@ pub(crate) async fn companies(pool: &PgPool) -> (Arc<Service>, Arc<FakeAccounts>
     m.register(&ctx).unwrap();
     m.migrate(&ctx).await.unwrap();
     m.init(&ctx).unwrap();
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 1);
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 3);
     (m.svc(), accounts)
+}
+
+/// The function by which a process from before the roles adds a buyer, as that process writes it at its start.
+const OLDER_ADD_BUYER_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION companies.add_buyer(p_company text, p_user text, p_cap bigint) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM companies.lock_user(p_user);
+	IF EXISTS (SELECT 1 FROM companies.purged_users WHERE user_id = p_user) THEN
+		RETURN 'purged';
+	END IF;
+	IF NOT EXISTS (SELECT 1 FROM companies.companies WHERE id = p_company) THEN
+		RETURN 'no company';
+	END IF;
+	IF EXISTS (SELECT 1 FROM companies.buyers WHERE company_id = p_company AND user_id = p_user) THEN
+		RETURN 'there';
+	END IF;
+	IF (SELECT count(*) FROM companies.buyers WHERE user_id = p_user) >= p_cap THEN
+		RETURN 'full';
+	END IF;
+	INSERT INTO companies.buyers (company_id, user_id) VALUES (p_company, p_user);
+	RETURN 'added';
+END;
+$$;
+"#;
+
+/// The database as after the start of an older process beside this one.
+pub(crate) async fn older_process(pool: &PgPool) {
+    lifecycle::Ddl::new(pool).sql(OLDER_ADD_BUYER_DDL).run().await.unwrap();
+}
+
+pub(crate) async fn older_add(conn: &mut PgConnection, company: &str, user: &str) -> String {
+    sqlx::query_scalar("SELECT companies.add_buyer($1, $2, 50)")
+        .bind(company)
+        .bind(user)
+        .fetch_one(conn)
+        .await
+        .unwrap()
+}
+
+/// The removal of a buyer in the admin of an older process; how many rows it took.
+pub(crate) async fn older_remove(conn: &mut PgConnection, company: &str, user: &str) -> u64 {
+    sqlx::query("DELETE FROM companies.buyers WHERE company_id = $1 AND user_id = $2")
+        .bind(company)
+        .bind(user)
+        .execute(conn)
+        .await
+        .unwrap()
+        .rows_affected()
+}
+
+pub(crate) async fn add(conn: &mut PgConnection, company: &str, user: &str, role: &str, name: &str) -> String {
+    sqlx::query_scalar("SELECT companies.add_person($1, $2, $3, $4, 50, 200)")
+        .bind(company)
+        .bind(user)
+        .bind(role)
+        .bind(name)
+        .fetch_one(conn)
+        .await
+        .unwrap()
+}
+
+/// `by` is the manager who does it, `None` the operator.
+pub(crate) async fn change(
+    conn: &mut PgConnection,
+    company: &str,
+    user: &str,
+    role: Option<&str>,
+    name: Option<&str>,
+    by: Option<&str>,
+) -> String {
+    sqlx::query_scalar("SELECT companies.change_person($1, $2, $3, $4, $5)")
+        .bind(company)
+        .bind(user)
+        .bind(role)
+        .bind(name)
+        .bind(by)
+        .fetch_one(conn)
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn remove(conn: &mut PgConnection, company: &str, user: &str, by: Option<&str>) -> String {
+    sqlx::query_scalar("SELECT companies.remove_person($1, $2, $3)")
+        .bind(company)
+        .bind(user)
+        .bind(by)
+        .fetch_one(conn)
+        .await
+        .unwrap()
+}
+
+/// In how many rows of each table of people the account stands: buyers, managers, names and accountants.
+pub(crate) async fn rows(pool: &PgPool, user: &str) -> [i64; 4] {
+    let (buyers, managers, names, accountants) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM companies.buyers WHERE user_id = $1), \
+                (SELECT count(*) FROM companies.managers WHERE user_id = $1), \
+                (SELECT count(*) FROM companies.buyer_names WHERE user_id = $1), \
+                (SELECT count(*) FROM companies.accountants WHERE user_id = $1)",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    [buyers, managers, names, accountants]
+}
+
+/// Returns once another session waits for a lock of `holder`. Not by `pg_stat_activity`, which shows a transaction
+/// the sessions of its first look, so never one that connects later.
+pub(crate) async fn someone_waits(holder: &mut PgConnection) {
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                    WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))";
+    let wait = async {
+        while !sqlx::query_scalar::<_, bool>(blocked)
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), wait)
+        .await
+        .expect("the other writer waits");
 }
 
 pub(crate) async fn uuid(pool: &PgPool) -> String {
@@ -120,6 +247,10 @@ pub(crate) async fn mine(svc: &Service, user: &str) -> Vec<String> {
 pub(crate) async fn forget(pool: &PgPool, companies: &[&str], users: &[&str]) {
     for (sql, ids) in [
         ("DELETE FROM companies.buyers WHERE company_id = ANY ($1)", companies),
+        (
+            "DELETE FROM companies.accountants WHERE company_id = ANY ($1)",
+            companies,
+        ),
         ("DELETE FROM companies.companies WHERE id = ANY ($1)", companies),
         ("DELETE FROM companies.purged_users WHERE user_id = ANY ($1)", users),
     ] {

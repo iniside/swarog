@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::AnyTx;
-use companiesapi::{Buyer, CompanyDirectory};
+use companiesapi::{Buyer, CompanyDirectory, CompanyRole};
 use lifecycle::Context;
 use opsapi::{Caller, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const EVE: &str = "00000000-0000-4000-8000-00000000000e";
 const NUMBER: &str = "5260250274";
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
@@ -144,14 +145,17 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
     .fetch_one(&pool)
     .await
     .unwrap();
-    for user in [ANN, BOB] {
-        let outcome: String = sqlx::query_scalar("SELECT companies.add_buyer($1, $2, 50)")
+    let add = async |user: &str, role: &str| -> String {
+        sqlx::query_scalar("SELECT companies.add_person($1, $2, $3, NULL, 50, 200)")
             .bind(&company)
             .bind(user)
+            .bind(role)
             .fetch_one(&pool)
             .await
-            .unwrap();
-        assert_eq!(outcome, "added");
+            .unwrap()
+    };
+    for (user, role) in [(ANN, "buyer"), (BOB, "buyer"), (EVE, "accountant")] {
+        assert_eq!(add(user, role).await, "added");
     }
 
     let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
@@ -174,6 +178,17 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
         let answer = directory.company_for_buyer(user.to_string(), company.clone()).await;
         answer.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()))
     };
+    let role = async |user: &str| {
+        let answer = directory.company_role(user.to_string(), company.clone()).await;
+        answer.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()))
+    };
+    assert_eq!(role(EVE).await, Some(CompanyRole::Accountant));
+    assert_eq!(may_buy(EVE).await, None);
+    let told = buyer.my_memberships(Identity::user(EVE)).await.unwrap().items;
+    assert_eq!((told.len(), told[0].role), (1, CompanyRole::Accountant));
+    let strange = buyer.company_people(Identity::user(NUMBER), company.clone()).await;
+    assert_eq!(strange.unwrap_err().status, Status::NotFound);
+
     let seen = mine(ANN).await;
     assert_eq!((seen.len(), seen[0].tax_number.as_str()), (1, NUMBER));
     assert_eq!(may_buy(ANN).await.as_ref(), Some(&seen[0]));
@@ -187,29 +202,29 @@ async fn companies_svc_answers_over_its_edge_and_a_deleted_account_leaves_its_co
 
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());
-    let deleted = accountsevents::UserDeleted {
-        user_id: ANN.into(),
-        handle: "Gone#0000".into(),
-    };
     let mut tx = pool.begin().await.unwrap();
-    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
-        .await
-        .unwrap();
+    for user in [ANN, EVE] {
+        let deleted = accountsevents::UserDeleted {
+            user_id: user.into(),
+            handle: "Gone#0000".into(),
+        };
+        bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
+            .await
+            .unwrap();
+    }
     tx.commit().await.unwrap();
     let deadline = Instant::now() + BOOT_HANG_GUARD;
-    while may_buy(ANN).await.is_some() {
-        assert!(Instant::now() < deadline, "still a buyer; log:\n{}", svc.log_text());
+    while may_buy(ANN).await.is_some() || role(EVE).await.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "still in the company; log:\n{}",
+            svc.log_text()
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(mine(ANN).await.is_empty());
     assert_eq!(mine(BOB).await, seen);
-    let outcome: String = sqlx::query_scalar("SELECT companies.add_buyer($1, $2, 50)")
-        .bind(&company)
-        .bind(ANN)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(outcome, "purged");
+    assert_eq!(add(ANN, "buyer").await, "purged");
 
     drop(svc);
     pool.close().await;

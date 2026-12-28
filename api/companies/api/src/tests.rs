@@ -3,7 +3,7 @@ use opsapi::{AuthReq, RetryMode};
 use crate::*;
 
 #[test]
-fn only_the_callers_own_companies_have_a_route() {
+fn only_what_a_customer_reads_has_a_route() {
     let ops = buyer_rpc::describe().ops;
     let shown: Vec<_> = ops
         .iter()
@@ -11,7 +11,21 @@ fn only_the_callers_own_companies_have_a_route() {
         .collect();
     assert_eq!(
         shown,
-        [("companies.myCompanies", "GET", "/companies/mine", AuthReq::User)]
+        [
+            (
+                "companies.companyPeople",
+                "GET",
+                "/companies/{id}/people",
+                AuthReq::User
+            ),
+            ("companies.myCompanies", "GET", "/companies/mine", AuthReq::User),
+            (
+                "companies.myMemberships",
+                "GET",
+                "/companies/memberships",
+                AuthReq::User
+            ),
+        ]
     );
     assert!(company_directory_rpc::describe().ops.is_empty());
     assert!(company_directory_rpc::route_bindings().is_empty());
@@ -29,7 +43,10 @@ fn every_call_is_a_read_and_is_replayed() {
             "companies.companyByNumber",
             "companies.companyForBuyer",
             "companies.companyNames",
-            "companies.myCompanies"
+            "companies.companyPeople",
+            "companies.companyRole",
+            "companies.myCompanies",
+            "companies.myMemberships"
         ]
     );
     assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));

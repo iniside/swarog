@@ -2,7 +2,7 @@
 
 use companiesapi::{
     CompanyAddress, FoundCompany, MAX_COMPANIES_PER_BUYER, MAX_COMPANY_CITY_BYTES, MAX_COMPANY_LINE_BYTES,
-    MAX_COMPANY_NAME_BYTES, MAX_COMPANY_POSTAL_CODE_BYTES,
+    MAX_COMPANY_NAME_BYTES, MAX_COMPANY_POSTAL_CODE_BYTES, MAX_PEOPLE_PER_COMPANY,
 };
 use opsapi::Error;
 
@@ -283,8 +283,9 @@ impl Service {
         Ok(one_page(rows.collect()))
     }
 
-    /// Lets the account buy for the company; false when it did already. An account `accounts` does not know and one
-    /// that was deleted are both `NotFound`, and one that buys for `MAX_COMPANIES_PER_BUYER` is `Conflict`.
+    /// Adds the account to the company as a buyer; false when it is in the company already, whose role then stays. An
+    /// account `accounts` does not know and one that was deleted are both `NotFound`. An account in
+    /// `MAX_COMPANIES_PER_BUYER` companies and a company with `MAX_PEOPLE_PER_COMPANY` people are `Conflict`.
     pub(crate) async fn add_buyer(&self, company_id: &str, user_id: &str) -> Result<bool, Error> {
         let company = uuid_key(company_id).ok_or_else(no_company)?;
         let user = uuid_key(user_id).ok_or_else(no_account)?;
@@ -292,10 +293,11 @@ impl Service {
         if !known.iter().any(|summary| summary.user_id == user) {
             return Err(no_account());
         }
-        let outcome: String = sqlx::query_scalar("SELECT companies.add_buyer($1, $2, $3)")
+        let outcome: String = sqlx::query_scalar("SELECT companies.add_person($1, $2, 'buyer', NULL, $3, $4)")
             .bind(company)
             .bind(user)
             .bind(MAX_COMPANIES_PER_BUYER)
+            .bind(MAX_PEOPLE_PER_COMPANY)
             .fetch_one(&self.pool)
             .await
             .map_err(internal)?;
@@ -304,25 +306,32 @@ impl Service {
             "there" => Ok(false),
             "purged" => Err(no_account()),
             "no company" => Err(no_company()),
-            "full" => Err(Error::conflict(format!(
-                "an account buys for at most {MAX_COMPANIES_PER_BUYER} companies"
+            "account full" => Err(Error::conflict(format!(
+                "an account is in at most {MAX_COMPANIES_PER_BUYER} companies"
             ))),
-            other => Err(internal(format!("add_buyer answered {other:?}"))),
+            "company full" => Err(Error::conflict(format!(
+                "a company has at most {MAX_PEOPLE_PER_COMPANY} people"
+            ))),
+            other => Err(internal(format!("add_person answered {other:?}"))),
         }
     }
 
-    /// Takes the account from the company; false when it did not buy for it.
+    /// Takes the account from the company, whatever its role; false when it was not in it.
     pub(crate) async fn remove_buyer(&self, company_id: &str, user_id: &str) -> Result<bool, Error> {
         let (Some(company), Some(user)) = (uuid_key(company_id), uuid_key(user_id)) else {
             return Ok(false);
         };
-        let removed = sqlx::query("DELETE FROM companies.buyers WHERE company_id = $1 AND user_id = $2")
+        let outcome: String = sqlx::query_scalar("SELECT companies.remove_person($1, $2, NULL)")
             .bind(company)
             .bind(user)
-            .execute(&self.pool)
+            .fetch_one(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(removed.rows_affected() == 1)
+        match outcome.as_str() {
+            "removed" => Ok(true),
+            "no person" => Ok(false),
+            other => Err(internal(format!("remove_person answered {other:?}"))),
+        }
     }
 }
 

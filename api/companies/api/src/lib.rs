@@ -1,5 +1,5 @@
 //! `companiesapi` — the companies module's pure, transport-free capability contract: the companies a
-//! customer may buy for. The edge glue lives in `companiesrpc`.
+//! customer may buy for and the people of a company. The edge glue lives in `companiesrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -15,8 +15,10 @@ pub const MAX_COMPANY_POSTAL_CODE_BYTES: usize = 20;
 /// Byte cap on `CompanyAddress::city`.
 pub const MAX_COMPANY_CITY_BYTES: usize = 100;
 
-/// How many companies one account may buy for, those that are off included.
+/// How many companies one account may be in, in all roles together, those that are off included.
 pub const MAX_COMPANIES_PER_BUYER: i64 = 50;
+/// How many people one company may have.
+pub const MAX_PEOPLE_PER_COMPANY: i64 = 200;
 
 /// The seat of a company. `line2` may be empty; `country` is an ISO 3166-1 alpha-2 code in uppercase.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +64,50 @@ pub struct CompanyName {
     pub tax_number: String,
 }
 
-/// What a signed-in customer reads of the companies they buy for.
+/// What a person is in a company; one role per person and company.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanyRole {
+    /// Buys for the company and changes its people.
+    Manager,
+    Buyer,
+    /// Sees the company and may not buy for it.
+    Accountant,
+}
+
+/// A company the caller is in, and as what.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Membership {
+    pub company: Company,
+    pub role: CompanyRole,
+}
+
+/// The companies the caller is in, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memberships {
+    pub items: Vec<Membership>,
+}
+
+/// Somebody in a company. `name` is the one they were given inside the company, `display_name` the one of their
+/// account; each is `None` when there is none, and `display_name` also when it holds an email address. `since` is RFC 3339 in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub user_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    pub role: CompanyRole,
+    pub since: String,
+}
+
+/// The people of a company, those who are in it longest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyPeople {
+    pub items: Vec<Person>,
+}
+
+/// What a signed-in customer reads of the companies they are in.
 #[rpc(prefix = "companies")]
 #[async_trait]
 pub trait Buyer: Send + Sync {
@@ -71,6 +116,24 @@ pub trait Buyer: Send + Sync {
     #[http(verb = "GET", path = "/companies/mine", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_companies(&self, identity: Identity) -> Result<MyCompanies, Error>;
+
+    /// Every company the caller is in now with their role, the ones they may not buy for included; one that is
+    /// switched off is left out.
+    #[http(verb = "GET", path = "/companies/memberships", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_memberships(&self, identity: Identity) -> Result<Memberships, Error>;
+
+    /// The people of a company, for its managers and accountants. A buyer of it is `Status::Forbidden`. A company the
+    /// caller is not in, one that is switched off and one that does not exist are `Status::NotFound`, all alike.
+    #[http(
+        verb = "GET",
+        path = "/companies/{id}/people",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "id")
+    )]
+    #[retry_safe]
+    async fn company_people(&self, identity: Identity, company_id: String) -> Result<CompanyPeople, Error>;
 }
 
 /// The companies, for another module. WIRE-ONLY on purpose: no `#[http]`, so nobody can look companies up
@@ -96,6 +159,11 @@ pub trait CompanyDirectory: Send + Sync {
     /// `Invalid`.
     #[retry_safe]
     async fn company_names(&self, company_ids: Vec<String>) -> Result<Vec<CompanyName>, Error>;
+
+    /// What `user_id` is in the company now. `Ok(None)` for somebody who is not in it, a company that is switched
+    /// off and one that does not exist, all alike.
+    #[retry_safe]
+    async fn company_role(&self, user_id: String, company_id: String) -> Result<Option<CompanyRole>, Error>;
 }
 
 #[cfg(test)]

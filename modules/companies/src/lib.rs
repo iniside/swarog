@@ -1,15 +1,17 @@
-//! `companies` — the companies that buy in the shop and the accounts that may buy for them. It requires
+//! `companies` — the companies that buy in the shop and the people in them. It requires
 //! `accounts`, which knows whether an account exists.
 //!
-//! `Buyer` tells a customer the companies they may buy for, and `CompanyDirectory` tells other modules whether
-//! a user may buy for a company and which company has a VAT number (both in `reads`). The operator makes and
-//! changes companies and says who buys for them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
+//! `Buyer` tells a customer the companies they may buy for (`reads`), all companies they are in with their role, and
+//! the people of one (`people`). `CompanyDirectory` tells other modules whether a user may buy for a company, what
+//! they are in it and which company has a VAT number. The operator makes and changes companies and says who buys for
+//! them (`operator`), on the Companies page of the admin (`admin`). `user.deleted` takes the account from its
 //! companies (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
 mod admin;
 #[doc(hidden)]
 pub mod conformance;
 mod operator;
+mod people;
 mod purge;
 mod reads;
 mod schema;
@@ -86,6 +88,16 @@ impl Module for CompaniesModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purge::purge_user(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            purge::PERSON_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::purge_person(conn, &e.user_id).await
                 })
             },
         );

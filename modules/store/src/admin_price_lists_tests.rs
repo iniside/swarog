@@ -66,6 +66,10 @@ impl CompanyDirectory for Directory {
         };
         Ok(ids.into_iter().filter_map(name).collect())
     }
+
+    async fn company_role(&self, _: String, _: String) -> Result<Option<companiesapi::CompanyRole>, Error> {
+        unreachable!("the admin asks no role")
+    }
 }
 
 /// A store with the lists "a" and "b", its admin and the directory behind it.

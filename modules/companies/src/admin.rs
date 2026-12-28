@@ -188,7 +188,7 @@ impl CompaniesAdmin {
         match self.svc.add_buyer(&company, user).await {
             Ok(true) => Ok(done(&format!("{} buys for the company now", self.label(user).await))),
             Ok(false) => Ok(InvokeOutcome::NoOp {
-                message: format!("{} already buys for the company", self.label(user).await),
+                message: format!("{} is already in the company", self.label(user).await),
             }),
             // A company is never deleted, so the one just read is there and the account is not.
             Err(e) if e.status == Status::NotFound => Ok(field_error(FIELD_USER, NO_ACCOUNT)),

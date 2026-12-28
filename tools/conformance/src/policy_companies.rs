@@ -12,7 +12,9 @@ const NUMBER_RATIONALE: &str = "a fixed shape: companies::tax_number::parse admi
 
 const IDS_BASIS: &str = "companies::reads::names_of refuses a list over companiesapi::MAX_COMPANY_IDS before any statement; the cap bounds ITEM COUNT, like accounts.usersById's ids, and an id that is no uuid is dropped. The \"companies names by ids count\" CapCase drives CompanyDirectory::company_names ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
-/// The input policy of the operations of `CompanyDirectory`; `Buyer` takes no text.
+const PEOPLE_ID_RATIONALE: &str = "an opaque uuid: companies::service::uuid_key admits only the 36-byte hyphenated hex shape and the op answers NotFound, as for a company the caller is not in, for anything else before any statement; a bound parameter, never stored or echoed";
+
+/// The input policy of the companies operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |method: &str, field: &str, rationale| {
         let key = InputKey {
@@ -21,6 +23,14 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
             exposure: Exposure::Wire,
         };
         (key, InputPolicy::Opaque { rationale })
+    };
+    let people_id = InputKey {
+        wire_method: "companies.companyPeople".to_owned(),
+        wire_field_name: "company_id".to_owned(),
+        exposure: Exposure::External,
+    };
+    let people_id_policy = InputPolicy::Opaque {
+        rationale: PEOPLE_ID_RATIONALE,
     };
     let ids = InputKey {
         wire_method: "companies.companyNames".to_owned(),
@@ -35,7 +45,10 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         row("companies.companyByNumber", "tax_number", NUMBER_RATIONALE),
         row("companies.companyForBuyer", "company_id", ID_RATIONALE),
         row("companies.companyForBuyer", "user_id", ID_RATIONALE),
+        row("companies.companyRole", "company_id", ID_RATIONALE),
+        row("companies.companyRole", "user_id", ID_RATIONALE),
         (ids, ids_policy),
+        (people_id, people_id_policy),
     ]
 }
 
